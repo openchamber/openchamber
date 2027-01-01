@@ -7,16 +7,6 @@ priv const RELAY_BLOCKED: str = "In enterprise mode the relay runs on your own e
 // this belongs to the owner.
 priv fn relay_route(route: u32) -> bool { route == 1740 || (route >= 1795 && route <= 1797) }
 
-priv fn relay_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-        return .Reply(problem(400, "Ambiguous credentials"))
-    }
-    if valid { return .Proceed }
-    if hub(req, config).is_none() { return .Reply(problem(401, "Authentication required")) }
-    .Reply(problem(403, "Owner access required"))
-}
-
 // The relay knows a machine by the digest of its public signing key.
 priv fn relay_server_id(key: std.json.Value) -> Option<str> {
     if field_text(key, "crv") != "P-256" || field_text(key, "kty") != "EC" { return .None }

@@ -17,6 +17,7 @@ priv struct WalkOwner {
     pub engine: ocwalkthrough.Engine
     pub queued: Map<u64,WalkJob> = Map.new()
     pub stopped: bool = false
+    pub pruned: bool = false
 }
 
 priv fn walk_owner(config: Access) -> std.sync.Mutex<WalkOwner> {
@@ -37,52 +38,40 @@ priv fn walk_invalid() -> ocwalkthrough.Reply {
 
 priv fn walk_field(v: std.json.Value, key: str) -> str { (v.get(key) ?? .Null).as_str() ?? "" }
 
-// Git prints a combined diff or a bare notice for these, never a patch with hunks.
-priv fn walk_unmerged(index: str, work: str) -> bool {
-    index == "U" || work == "U" || (index == work && (index == "A" || index == "D"))
+priv const WALK_DIFF: [str; 7] = ["diff","--no-color","--full-index","--no-ext-diff","--src-prefix=a/","--dst-prefix=b/","-U3"]
+
+// The whole diff at once: Git pairs a rename only when it sees both files.
+priv fn walk_diff(root: str, staged: bool) -> Result<str,ocwalkthrough.Reply> needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let args: Vec<str> = []
+    for arg in WALK_DIFF { args.push(arg.clone()) }
+    if staged { args.push("--cached") }
+    let ran = tree_call(root,args)
+    if ran.code != 0 { return .Err(walk_failed(500,if ran.err.is_empty() { ran.message } else { ran.err })) }
+    .Ok(ran.out)
 }
 
 // Keep untracked files separate: the web source joins those patches with one
 // additional newline. That newline participates in the preceding hunk's ID.
-priv fn walk_files(root: str, staged: bool, untracked: bool) -> Result<Vec<str>,ocwalkthrough.Reply>
-    needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native } {
-    let status = ocgit.status(root,true)
-    if status.code != 200 { return .Err(ocwalkthrough.Reply { status: status.code.to_u16(), body: status.body.clone() }) }
-    let v = std.json.Value.parse(status.body) ?? return .Err(walk_invalid())
-    let .List { items } = v.get("files") ?? .Null else { return .Err(walk_invalid()) }
+priv fn walk_untracked(root: str) -> Vec<str> needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, ocgitdiff.Native } {
     let result: Vec<str> = []
-    let size: u64 = 0
-    for i in 0..items.len() {
-        let entry = items[i]
-        let index = walk_field(entry,"index")
-        let work = walk_field(entry,"working_dir")
-        let flag = if staged { index } else { work }
-        if flag.trim() == "" || (flag == "?") != untracked || walk_unmerged(index,work) { continue }
-        let path = walk_field(entry,"path")
+    let ran = tree_call(root,["ls-files","--others","--exclude-standard","-z"])
+    if ran.code != 0 { return result }
+    for path in ran.out.split("\0") {
         // A repository inside this one is listed as a folder and has no patch.
-        if path.ends_with("/") { continue }
-        let previous = if staged { walk_field(entry,"previousPath") } else { "" }
-        let diff = ocgitdiff.diff(root,root,ocgitdiff.Query { path, previous, staged })
-        // An untracked file can vanish or be unreadable. The rest still counts.
-        if untracked && diff.code != 200 && diff.code != 413 { continue }
-        if diff.code != 200 { return .Err(ocwalkthrough.Reply { status: diff.code.to_u16(), body: diff.body.clone() }) }
-        let doc = std.json.Value.parse(diff.body) ?? return .Err(walk_invalid())
-        let patch = (doc.get("diff") ?? .Null).as_str() ?? return .Err(walk_invalid())
-        size += patch.len()
-        if size > 16777216 { return .Err(ocwalkthrough.Reply { status: 413, body: r#"{"error":"Diff too large"}"# }) }
-        result.push(move patch)
+        if path.is_empty() || path.ends_with("/") { continue }
+        // A file can vanish or be unreadable. The rest still counts.
+        let diff = ocgitdiff.diff(root,root,ocgitdiff.Query { path: path.clone(), previous: "", staged: false })
+        if diff.code != 200 { continue }
+        result.push(walk_field(std.json.Value.parse(diff.body) ?? .Null,"diff"))
     }
-    .Ok(move result)
+    result
 }
 
-priv layer WalkReader: ocwalkthrough.Reader needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native } {
-    fn patch(directory: str, op: ocwalkthrough.Read) -> Result<str,ocwalkthrough.Reply> {
-        if op is .Staged || op is .Working {
-            return match walk_files(directory,op is .Staged,false) {
-                .Ok(patches) => .Ok(std.text.join(patches,"")),
-                .Err(r) => .Err(r.clone()),
-            }
-        }
+// Every read starts at the top of the repository, wherever in it the request points.
+priv layer WalkReader(top: str, config: Access): ocwalkthrough.Reader needs { http.Client, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native } {
+    fn patch(_directory: str, op: ocwalkthrough.Read) -> Result<str,ocwalkthrough.Reply> {
+        let directory = top
+        if op is .Staged || op is .Working { return walk_diff(directory,op is .Staged) }
         if op is .Commit(hash) {
             let options = ocgitlog.DiffOptions {}
             let result = ocgitlog.commit_diff(directory,hash,options) catch {
@@ -98,35 +87,53 @@ priv layer WalkReader: ocwalkthrough.Reader needs { std.sys.Fs, std.sys.Env, ocg
             let doc = std.json.Value.parse(body) ?? return .Err(walk_invalid())
             return .Ok(walk_field(doc,"diff"))
         }
-        .Err(walk_failed(500,"Pull request diffs are unavailable"))
+        let .ChangePatch(request) = op else { return .Err(walk_failed(500,"Pull request diffs are unavailable")) }
+        let ask = std.json.Value.parse(request) ?? .Null
+        let binding = walk_forge_binding(config,ask)
+        provide { WalkForgeWire(binding,config) } {
+            try { .Ok(walk_forge_patch(binding,ask)?) } catch { WalkFault { reply } => .Err(reply.clone()) }
+        }
     }
-    fn untracked(directory: str) -> Result<Vec<str>,ocwalkthrough.Reply> {
-        walk_files(directory,false,true)
-    }
-    fn file(_directory: str, _request: str) -> Result<std.json.Value,ocwalkthrough.Reply> {
-        .Err(walk_failed(500,"Pull request files are unavailable"))
+    fn untracked(_directory: str) -> Result<Vec<str>,ocwalkthrough.Reply> { .Ok(walk_untracked(top)) }
+    fn file(_directory: str, request: str) -> Result<std.json.Value,ocwalkthrough.Reply> {
+        let ask = std.json.Value.parse(request) ?? .Null
+        let binding = walk_forge_binding(config,ask)
+        provide { WalkForgeWire(binding,config) } {
+            try { .Ok(walk_forge_file(binding,ask)?) } catch { WalkFault { reply } => .Err(reply.clone()) }
+        }
     }
 }
 
+// A repeated parameter was a list for the old handlers, so it counted as absent.
+// The pull request reads took the first one.
 priv fn walk_input(req: http.Request) -> Option<std.json.Value> {
-    if req.method() == http.Method.Post {
-        let kind = (req.header("content-type") ?? "").split(";")
-        if !kind[0].trim().eq_ignore_ascii_case("application/json") { return .Some(.Null) }
-        let body = std.text.from_utf8_slice(req.body_bytes()) ?? return .None
-        return .Some(request_body(std.json.Value.parse(body) ?? return .None))
+    if req.method() == http.Method.Post { return .Some(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null) }
+    let pairs = request_query(std.text.from_utf8_slice(req.query()) ?? return .None) ?? return .None
+    let first = req.route_id == 612 || req.route_id == 613
+    let seen: Map<str,u64> = Map.new()
+    for (name,_) in pairs { seen.insert(name.clone(),(seen.lookup(name) ?? 0)+1) }
+    let out = std.json.object()
+    let done: Set<str> = Set.new()
+    for (name,value) in pairs {
+        if !done.insert(name.clone()) || (!first && (seen.lookup(name) ?? 1) > 1) { continue }
+        out.push(name,.Str(value.clone()))
     }
-    let pairs = parameters(req) ?? return .None
-    let w = std.json.Writer.new()
-    w.begin_object()
-    for (name,value) in pairs { w.field_str(name,value) }
-    w.end_object()
-    .Some(std.json.Value.parse(std.json.Writer.finish(move w)) ?? return .None)
+    .Some(out.finish())
+}
+
+priv fn walk_path(route: u32) -> str {
+    match route {
+        610 => "/api/walkthrough", 611 => "/api/walkthrough/progress", 612 => "/api/walkthrough/pr-diff",
+        613 => "/api/walkthrough/pr-file", 614 => "/api/walkthrough/generate", _ => "/api/walkthrough/cancel",
+    }
 }
 
 priv fn walk_begin(mut owner: WalkOwner, auth: ocwalkthrough.Authority, method: str, path: str, input: std.json.Value,
     meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     pending: std.sync.Channel<u64>) -> ocwalkthrough.Step needs { std.sys.Fs } {
     let step = owner.engine.begin(auth,method,path,input)
+    // The first request clears what is kept for folders that are gone.
+    if !owner.pruned { owner.pruned = true; let _ = owner.engine.prune() }
     let id = match step {
         .Join(n) => n,
         .Collect(t) => if t.operation == "generate" { t.id } else { 0u64 },
@@ -262,7 +269,7 @@ priv layer WalkLane(pages: std.sync.Shared<std.sync.Mutex<Pages>>, signal: std.s
 }
 
 priv fn walk_cancelled() -> ocwalkthrough.Reply {
-    ocwalkthrough.Reply { status: 499, body: r#"{"error":"Generation cancelled"}"# }
+    ocwalkthrough.Reply { status: 500, body: r#"{"error":"This operation was aborted","code":20}"# }
 }
 
 priv fn walk_take(mut owner: WalkOwner) -> Option<WalkJob> {
@@ -276,7 +283,7 @@ priv fn walk_take(mut owner: WalkOwner) -> Option<WalkJob> {
 
 priv fn walk_loop(_config: Access, home: str, walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, signal: std.sync.Mutex<http.OffloadWake>)
-    needs { std.sys.Fs, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, std.sys.Clock, http.Client, std.os.Libc, std.tasks.Tasks } {
+    needs { std.sys.Fs, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocrepo.Native, FetchNative, std.sys.Process, std.sys.Clock, http.Client, std.os.Libc, std.tasks.Tasks } {
     let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
     provide { std.sys.Env.Fixed(move env) } {
         while true {
@@ -292,9 +299,9 @@ priv fn walk_loop(_config: Access, home: str, walks: std.sync.Mutex<WalkOwner>, 
 }
 
 priv fn walk_run(config: Access, t: ocwalkthrough.Ticket, walks: std.sync.Mutex<WalkOwner>) -> ocwalkthrough.Reply
-    needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, std.sys.Clock, http.Client, std.os.Libc, std.tasks.Tasks } {
+    needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocrepo.Native, FetchNative, std.sys.Process, std.sys.Clock, http.Client, std.os.Libc, std.tasks.Tasks } {
     let data = walk_description(config,t)
-    provide { WalkReader } { ocwalkthrough.collect_diff(t,mut data) }
+    provide { WalkReader(t.top(),config) } { ocwalkthrough.collect_diff(t,mut data) }
     let step = walks.with { mut owner => owner.engine.collected(t.clone(),data) }
     while true {
         match step {
@@ -316,12 +323,30 @@ priv fn walk_run(config: Access, t: ocwalkthrough.Ticket, walks: std.sync.Mutex<
 
 priv fn walk_http(req: http.Request, meta: http.RequestMeta, config: Access, walks: std.sync.Mutex<WalkOwner>,
     pending: std.sync.Channel<u64>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, std.tasks.Tasks, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, http.Client } {
-    let path = std.text.from_utf8_slice(req.path()) ?? return problem(400,"Invalid path")
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, http.Client, FetchNative, ocrepo.Native } {
+    let path = walk_path(req.route_id)
     let method = if req.method() == http.Method.Post { "POST" } else { "GET" }
-    if !ocwalkthrough.handles(method,path) { return problem(404,"Not found") }
     let input = walk_input(req) ?? return problem(400,"Invalid request")
-    let auth = walk_authority(config)
+    let named = walk_field(input,"directory")
+    let folder = if named.trim().is_empty() { "" } else { tree_target(named) }
+    let config = if folder.is_empty() { config.clone() } else { git_group_scope(config,folder) }
+    let auth = walk_authority(config,folder)
+    let source = input.get("source") ?? .Null
+    if source is .Str(text) { source = std.json.Value.parse(text) ?? .Null }
+    if walk_field(source,"kind") == "pr" {
+        match walk_binding(config,named.trim(),input) {
+            .Err(refused) => { auth.denied = .Some(refused.clone()) },
+            .Ok(bound) => {
+                config.git_origin = repo_bind(config.root)
+                auth.binding = bound.clone()
+                auth.directory = walk_field(bound,"directory")
+                auth.patch = true
+                auth.revisions = walk_field(bound,"provider") == "gerrit"
+                auth.top_level = auth.revisions
+                auth.label = walk_label(walk_field(bound,"provider"))
+            },
+        }
+    }
     let step = walks.with { mut owner => walk_begin(mut owner,auth,method,path,input,meta,config,pages,pending) }
     if step is .Done(r) { return walk_reply(r) }
     if step is .Cancel(id,r) {

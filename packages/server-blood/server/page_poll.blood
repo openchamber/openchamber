@@ -1,0 +1,157 @@
+namespace server
+
+// Follows the links of shared pages: reads what the relay knows about them,
+// brings answers to their chats and closes what nobody needs any more.
+
+priv struct PagePoll { due: u64 = 0, line: u64 = 0, retry: u64 = 0, tries: u64 = 0, started: bool = false }
+
+priv fn page_rows(config: Access) -> Vec<(std.json.Value, std.json.Value)> needs { std.sys.Fs, std.sys.Clock } {
+    let list: Vec<(std.json.Value, std.json.Value)> = []
+    let .Ok(groups) = page_load(config, false) else { return list }
+    for group in groups {
+        let rows = queue_value(group, "recipients")
+        for i in 0..rows.len() { list.push((group.clone(), rows.at(i) ?? .Null)) }
+    }
+    list
+}
+
+priv fn page_owes(row: std.json.Value) -> bool { queue_value(row, "delivery").is_object() && !queue_flag(queue_value(row, "delivery"), "delivered") }
+
+priv fn page_closable(row: std.json.Value) -> bool {
+    let status = field_text(row, "status")
+    !field_text(row, "shareId").is_empty() && !queue_flag(row, "relayClosed") && (queue_flag(queue_value(row, "delivery"), "delivered") || status == "failed" ||
+        (status == "answered" && !queue_value(row, "answer").is_object()))
+}
+
+// Changes one recipient as it is saved now, if its link is still the same.
+@inline
+priv fn page_commit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, group: std.json.Value, old: std.json.Value,
+    change: (std.json.Value, std.json.Value) -> std.json.Value) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let id = field_text(group, "id")
+    page_wait(pages, id)
+    defer page_done(pages, id)
+    let .Ok(groups) = page_load(config, false) else { return .None }
+    let now = page_find(groups, id)?
+    let rows = queue_value(now, "recipients")
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if field_text(row, "recipientId") != field_text(old, "recipientId") || queue_value(row, "shareId") != queue_value(old, "shareId") { continue }
+        let next = change(now, row)
+        if next != row && !page_keep(config, pages, false, page_row(now, i, next)) { return .None }
+        return .Some(next)
+    }
+    .None
+}
+
+priv fn page_poll(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut poll: PagePoll)
+    needs { ocrepo.Native, DispatchGate, http.Client, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Clock, std.sys.Random } {
+    let now = machine_time()
+    let line = pages.with_mutex { mut p => p.page_work.line }
+    if line != poll.line { poll.line = line; poll.due = 0 }
+    if now < poll.due {
+        if poll.retry != 0 && now >= poll.retry { page_hand_over(config, pages, queue, mut poll) }
+        return
+    }
+    poll.due = now + 60000
+    poll.tries = 0
+    let side = page_side(config)
+    if !poll.started { poll.started = true; page_resume(config, pages, side) }
+    let links: Map<str, Vec<(std.json.Value, std.json.Value)>> = Map.new()
+    for (group, row) in page_rows(config) {
+        let base = field_text(group, "relayBase")
+        if field_text(row, "shareId").is_empty() || !page_live(row) || !side.takes(base) { continue }
+        let list = links.lookup(base) ?? []
+        list.push((group.clone(), row.clone()))
+        links.insert(base, list)
+    }
+    for base in links.keys() {
+        let list = links.lookup(base) ?? []
+        for part in 0..(list.len() + 49) / 50 {
+            let from = part * 50
+            let ids: Vec<std.json.Value> = []
+            for i in from..std.num.min(from + 50, list.len()) { ids.push(queue_value(list[i].1, "shareId")) }
+            let reply = page_relay(config, side, base, squad_fields([("action", .Str("states")), ("ids", queue_list(ids))]))
+            if !page_failure(reply).is_empty() { break }
+            for state in page_states(reply) {
+                for (group, row) in list {
+                    if queue_value(row, "shareId") != queue_value(state, "id") { continue }
+                    let _ = page_commit(config, pages, group, row) { whole, kept => if page_live(kept) { page_merged(config, side, whole, kept, state) } else { kept.clone() } }
+                }
+            }
+        }
+    }
+    // The relay forgets a link eight days after its end.
+    for (group, row) in page_rows(config) {
+        if page_live(row) && queue_now().to_f64() > page_time(page_or(row, "expiresAt", queue_value(group, "expiresAt"))) + 691200000.0 {
+            let _ = page_commit(config, pages, group, row) { _whole, kept => page_put(kept, "status", .Str("expired")) }
+        }
+    }
+    page_hand_over(config, pages, queue, mut poll)
+    for (group, row) in page_rows(config) {
+        let base = field_text(group, "relayBase")
+        if page_by_account(row) || !page_closable(row) || !side.takes(base) { continue }
+        let reply = page_relay(config, side, base, squad_fields([("action", .Str("revoke")), ("id", queue_value(row, "shareId"))]))
+        if !page_failure(reply).is_empty() && !page_gone(reply) { continue }
+        let state = page_shape(reply, "state") ?? .Null
+        let _ = page_commit(config, pages, group, row) { _whole, kept => page_closed(config, side, kept, state) }
+    }
+}
+
+// Uploads that a restart cut short.
+priv fn page_resume(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, side: PageSide)
+    needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Ok(groups) = page_load(config, false) else { return }
+    if !side.open() { return }
+    for group in groups {
+        if field_text(group, "documentState") != "ready" || !side.takes(field_text(group, "relayBase")) { continue }
+        let rows = queue_value(group, "recipients")
+        let waits = false
+        for i in 0..rows.len() { let row = rows.at(i) ?? .Null; waits = waits || (field_text(row, "shareId").is_empty() && field_text(row, "status") == "preparing") }
+        if !waits { continue }
+        let id = field_text(group, "id")
+        page_wait(pages, id)
+        defer page_done(pages, id)
+        let .Ok(.Some(saved)) = page_one(config, id) else { continue }
+        let work = PageJob { config: config.clone(), pages: pages.share(), side: side.clone(), group: saved }
+        defer page_over(move work)
+        let _ = work.upload(.Null, ["preparing"])
+    }
+}
+
+priv fn page_one(config: Access, id: str) -> Result<Option<std.json.Value>, str> needs { std.sys.Fs, std.sys.Clock } {
+    match page_load(config, false) { .Ok(list) => .Ok(page_find(list, id)), .Err(text) => .Err(text.clone()) }
+}
+
+// Four tries with growing pauses, then again with the next reading.
+priv fn page_hand_over(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut poll: PagePoll)
+    needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    poll.retry = 0
+    let left = false
+    for (group, row) in page_rows(config) {
+        if !page_owes(row) { continue }
+        if !DispatchGate.current() { return }
+        let message = page_message(group, row, .Null)
+        let answer = page_answer_from(message)
+        // A view can arrive while OpenCode accepts the message.
+        queue.with_mutex { mut q => q.agent.shared.admitting = answer.session.clone() }
+        defer { queue.with_mutex { mut q => q.agent.shared.admitting = "" } }
+        let path = "/api/session/${service_part(answer.session)}/synthetic"
+        let (body, kept) = (queue_value(message, "body"), row.clone())
+        let status: u16 = 0
+        for turn in 0..4 {
+            status = if page_ask(config, path, .Some(body.encode())) is .Some(reply) { reply.status } else { 0 }
+            if status != 409 { break }
+            if turn != 1 { continue }
+            // The same ID was refused twice, so another message holds it.
+            let id = "msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? break)}"
+            let renamed = page_commit(config, pages, group, kept) { _whole, now => page_put(now, "delivery", squad_fields([("messageId", .Str(id.clone())), ("delivered", .Bool(false))])) }
+            kept = renamed ?? break
+            body = queue_value(page_message(group, kept, .Null), "body")
+        }
+        if status < 200 || status > 299 { left = left || (status != 404 && status != 409); continue }
+        let saved = page_commit(config, pages, group, kept) { _whole, now => page_put(now, "delivery", page_put(queue_value(now, "delivery"), "delivered", .Bool(true))) }
+        if saved.is_none() { left = true; continue }
+        queue.with_mutex { mut q => if q.agent.shared.admitting == answer.session { local_share_add(mut q.agent.shared, answer, false, machine_time()) } }
+    }
+    if left && poll.tries < 3 { poll.retry = machine_time() + (2000u64 << poll.tries.to_u32()); poll.tries += 1 }
+}

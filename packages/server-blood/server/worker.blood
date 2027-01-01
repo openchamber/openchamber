@@ -260,10 +260,10 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
         if meta.route_id == 608 {
             if !call_live(pages,meta) { return .Abort }
             provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
-                return .Reply(publication_http(req,config,reader,writes))
+                return .Reply(publication_http(mut req,config,pages))
             }
         }
-        if meta.route_id >= 610 && meta.route_id <= 615 {
+        if walk_route(meta.route_id) {
             let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
             provide { std.sys.Env.Fixed(move env) } {
                 return .Reply(walk_http(req, meta, config, walks, pending, pages))
@@ -273,7 +273,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
         if push_route(meta.route_id) { return .Reply(push_http(config,req,meta,queue,pages)) }
         if (meta.route_id >= 601 && meta.route_id <= 607) || (meta.route_id >= 1360 && meta.route_id <= 1371) ||
             (meta.route_id >= 630 && meta.route_id <= 646) || (meta.route_id >= 2660 && meta.route_id <= 2665) {
-            if image_request(req, meta, config, pages, account_turn, reader) is .Some(answer) { return answer }
+            if image_request(mut req, meta, config, pages, account_turn, reader) is .Some(answer) { return answer }
         }
         if meta.route_id == 413 { return .Reply(local_manual(req,meta,config,pages,queue)) }
         if meta.route_id == NODE_PREVIEW { return .Reply(node_preview_request(req,meta,config,pages)) }
@@ -455,6 +455,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             return .Reply(routing_request(req, meta, config, pages, writes))
         }
         if memory_route(meta.route_id) {
+            if memory_body(mut req, config) is .Some(answer) { return .Reply(answer) }
             return reader.with { mut _state => http.Outcome.Reply(memory_request(req, meta, config, pages)) }
         }
         if meta.route_id == 1299 { return .Reply(usage_sync(reports, meta, config, pages)) }

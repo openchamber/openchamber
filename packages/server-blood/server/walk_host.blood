@@ -1,7 +1,5 @@
 namespace server
 
-priv const NO_REPOSITORY: str = r#"{"error":"fatal: not a git repository (or any of the parent directories): .git\n"}"#
-
 priv fn walk_failed(status: u16, message: str) -> ocwalkthrough.Reply {
     ocwalkthrough.Reply { status, body: "{\"error\":${std.json.encode(message)}}" }
 }
@@ -13,18 +11,19 @@ priv fn walk_response(r: http.Response) -> ocwalkthrough.Reply {
 
 // Every read of a local source starts from the repository root, so a folder
 // without one fails before the diff, the model and the saved walkthrough.
-priv fn walk_repository(config: Access) -> Option<ocwalkthrough.Reply> needs { std.sys.Fs, std.sys.Env } {
-    let top = ocgit.toplevel(config.root,config.root)
-    if top.code != 200 { return .Some(ocwalkthrough.Reply { status: top.code.to_u16(), body: top.body.clone() }) }
-    let doc = std.json.Value.parse(top.body) ?? .Null
-    if doc.get_view("prefix").is_none() { return .Some(ocwalkthrough.Reply { status: 500, body: NO_REPOSITORY }) }
-    .None
-}
-
-priv fn walk_authority(config: Access) -> ocwalkthrough.Authority needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+priv fn walk_authority(config: Access, folder: str) -> ocwalkthrough.Authority
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.os.Libc } {
     let settings = assist_settings(config) ?? .Null
-    ocwalkthrough.Authority { root: config.root.clone(), directory: config.root.clone(), unreadable: walk_repository(config),
+    let auth = ocwalkthrough.Authority { root: "", directory: folder.clone(),
         saved_model: field_text(settings,"walkthroughModelOverride"), variant: field_text(settings,"walkthroughModelVariant") }
+    if folder.is_empty() {
+        auth.unreadable = .Some(walk_failed(500,"Git directory is required"))
+        return auth
+    }
+    let ran = tree_call(folder,["rev-parse","--show-toplevel"])
+    if ran.code != 0 { auth.unreadable = .Some(walk_failed(500,if ran.err.is_empty() { ran.message } else { ran.err })) }
+    else { auth.root = std.path.normalize(ran.out.trim()) }
+    auth
 }
 
 // The Walkthrough Magic Prompt, a project's own text over the global one.

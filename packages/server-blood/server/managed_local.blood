@@ -21,15 +21,15 @@ priv fn managed_local_routes(mut b: http.RouterBuilder) fails { http.RouteConfli
     b.add(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, large_body(WEB_WIRE))?
     b.add(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, large_body(WEB_WIRE))?
     b.add(http.Method.Patch, "/api/project-context/{projectId}/todos/{item}", 1253, large_body(WEB_WIRE))?
-    b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/todos/{item}", 1254, read)?
+    b.add(http.Method.Delete, "/api/project-context/{projectId}/todos/{item}", 1254, large_body(WEB_WIRE))?
     b.add(http.Method.Post, "/api/project-context/{projectId}/notes", 1255, large_body(WEB_WIRE))?
     b.add(http.Method.Patch, "/api/project-context/{projectId}/notes/{item}", 1256, large_body(WEB_WIRE))?
-    b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/notes/{item}", 1257, read)?
+    b.add(http.Method.Delete, "/api/project-context/{projectId}/notes/{item}", 1257, large_body(WEB_WIRE))?
     b.add(http.Method.Post, "/api/project-context/{projectId}/plans", 1258, large_body(WEB_WIRE))?
     b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}/plans/{item}", 1259, read)?
     b.add(http.Method.Put, "/api/project-context/{projectId}/plans/{item}", 1260, large_body(WEB_WIRE))?
     b.add(http.Method.Patch, "/api/project-context/{projectId}/plans/{item}", 1261, large_body(WEB_WIRE))?
-    b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/plans/{item}", 1262, read)?
+    b.add(http.Method.Delete, "/api/project-context/{projectId}/plans/{item}", 1262, large_body(WEB_WIRE))?
     b.add(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/share", 1263, large_body(WEB_WIRE))?
     b.add(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/unshare", 1264, large_body(WEB_WIRE))?
     b.add(http.Method.Put, "/api/project-context/{projectId}/plans/{item}/session", 1265, large_body(WEB_WIRE))?
@@ -42,9 +42,10 @@ priv fn managed_local_routes(mut b: http.RouterBuilder) fails { http.RouteConfli
     b.add_with_plan(http.Method.Get, "/api/config/skills/{name}/files/*file", 170, read)?
     b.add_with_plan(http.Method.Get, "/api/agent-memory", 196, read)?
     b.add_with_plan(http.Method.Get, "/api/agent-memory/all", 197, read)?
-    b.add_with_plan(http.Method.Patch, "/api/agent-memory/{id}", 198, write)?
-    b.add_with_plan(http.Method.Delete, "/api/agent-memory/{id}", 199, read)?
-    b.add_with_plan(http.Method.Post, "/api/agent-memory/dream/undo", 200, write)?
+    b.add(http.Method.Patch, "/api/agent-memory/{id}", 198, named_body(WEB_WIRE))?
+    b.add(http.Method.Delete, "/api/agent-memory/{id}", 199, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/agent-memory/dream/undo", 200, named_body(WEB_WIRE))?
+    for id in 196u32..201 { b.take_any_tail(id) }
     b.add_with_plan(http.Method.Get, "/api/session-folders", 51, read)?
     b.add_with_plan(http.Method.Patch, "/api/session-folders", 53, folders)?
     b.add_with_plan(http.Method.Get, "/api/session-drafts", 54, read)?

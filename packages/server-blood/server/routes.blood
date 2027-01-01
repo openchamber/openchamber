@@ -79,13 +79,13 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             b.add_with_plan(http.Method.Get, "/api/desktop/idle", 1598, http.BodyPlan.Worker { max_bytes: .Some(0) })?
         }
         let walk_get = http.BodyPlan.Worker { max_bytes: .Some(0) }
-        let walk_post = http.BodyPlan.Worker { max_bytes: .Some(65536) }
         b.add_with_plan(http.Method.Get, "/api/walkthrough", 610, walk_get)?
         b.add_with_plan(http.Method.Get, "/api/walkthrough/progress", 611, walk_get)?
         b.add_with_plan(http.Method.Get, "/api/walkthrough/pr-diff", 612, walk_get)?
         b.add_with_plan(http.Method.Get, "/api/walkthrough/pr-file", 613, walk_get)?
-        b.add_with_plan(http.Method.Post, "/api/walkthrough/generate", 614, walk_post)?
-        b.add_with_plan(http.Method.Post, "/api/walkthrough/cancel", 615, walk_post)?
+        b.add(http.Method.Post, "/api/walkthrough/generate", 614, large_body(WEB_WIRE))?
+        b.add(http.Method.Post, "/api/walkthrough/cancel", 615, large_body(WEB_WIRE))?
+        for id in 610u32..616 { b.take_any_tail(id) }
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover", 826, .Worker { max_bytes: .Some(262144) })?
         b.add(http.Method.Post, "/api/credential/{id}/activate", 828, http.RoutePolicy { max_body: .Some(536870912), body_plan: forward_copy_plan(), encoding: .Encoded })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover/settle", 827, .Buffer { max_bytes: .Some(16384) })?
@@ -394,15 +394,15 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         b.add(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, named_body(WEB_WIRE))?
         b.add(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, named_body(WEB_WIRE))?
         b.add(http.Method.Patch, "/api/project-context/{projectId}/todos/{item}", 1253, named_body(WEB_WIRE))?
-        b.add(http.Method.Delete, "/api/project-context/{projectId}/todos/{item}", 1254, named_read(read))?
+        b.add(http.Method.Delete, "/api/project-context/{projectId}/todos/{item}", 1254, named_body(WEB_WIRE))?
         b.add(http.Method.Post, "/api/project-context/{projectId}/notes", 1255, named_body(WEB_WIRE))?
         b.add(http.Method.Patch, "/api/project-context/{projectId}/notes/{item}", 1256, named_body(WEB_WIRE))?
-        b.add(http.Method.Delete, "/api/project-context/{projectId}/notes/{item}", 1257, named_read(read))?
+        b.add(http.Method.Delete, "/api/project-context/{projectId}/notes/{item}", 1257, named_body(WEB_WIRE))?
         b.add(http.Method.Post, "/api/project-context/{projectId}/plans", 1258, named_body(WEB_WIRE))?
         b.add(http.Method.Get, "/api/project-context/{projectId}/plans/{item}", 1259, named_read(read))?
         b.add(http.Method.Put, "/api/project-context/{projectId}/plans/{item}", 1260, named_body(WEB_WIRE))?
         b.add(http.Method.Patch, "/api/project-context/{projectId}/plans/{item}", 1261, named_body(WEB_WIRE))?
-        b.add(http.Method.Delete, "/api/project-context/{projectId}/plans/{item}", 1262, named_read(read))?
+        b.add(http.Method.Delete, "/api/project-context/{projectId}/plans/{item}", 1262, named_body(WEB_WIRE))?
         b.add(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/share", 1263, named_body(WEB_WIRE))?
         b.add(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/unshare", 1264, named_body(WEB_WIRE))?
         b.add(http.Method.Put, "/api/project-context/{projectId}/plans/{item}/session", 1265, named_body(WEB_WIRE))?
@@ -414,9 +414,10 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         b.add_with_plan(http.Method.Put, "/api/routing", 1601, .Worker { max_bytes: .Some(1048576) })?
         b.add_with_plan(http.Method.Get, "/api/agent-memory", 196, read)?
         b.add_with_plan(http.Method.Get, "/api/agent-memory/all", 197, read)?
-        b.add_with_plan(http.Method.Patch, "/api/agent-memory/{id}", 198, write)?
-        b.add_with_plan(http.Method.Delete, "/api/agent-memory/{id}", 199, read)?
-        b.add_with_plan(http.Method.Post, "/api/agent-memory/dream/undo", 200, write)?
+        b.add(http.Method.Patch, "/api/agent-memory/{id}", 198, named_body(WEB_WIRE))?
+        b.add(http.Method.Delete, "/api/agent-memory/{id}", 199, named_body(WEB_WIRE))?
+        b.add(http.Method.Post, "/api/agent-memory/dream/undo", 200, named_body(WEB_WIRE))?
+        for id in 196u32..201 { b.take_any_tail(id) }
         b.add_with_plan(http.Method.Post, "/api/git/diffs", 82, write)?
         b.add_with_plan(http.Method.Post, "/api/session/{id}/model", 27, write)?
         b.add(http.Method.Post, "/api/session/{id}/prompt", 28, large_body(ocproxy.PROMPT_BODY))?
