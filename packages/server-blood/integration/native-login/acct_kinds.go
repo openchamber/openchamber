@@ -16,7 +16,9 @@ func (r *acctRuntime) syncAdapters(at acctPlace) []*acctAdapter {
 	config := r.configStore(at)
 	return []*acctAdapter{r.profileKind(), r.themesKind(), r.promptsKind(), r.snippetsKind(),
 		r.markdownKind("agents", "agent", "modes", "mode"), r.markdownKind("commands", "command"),
-		r.skillsKind(), r.pluginsKind(), r.catalogsKind(), config.documentKind(), config.serversKind()}
+		r.skillsKind(), r.pluginsKind(), r.catalogsKind(),
+		r.secretsKind(config), r.sshKind(), r.signinsKind(at), config.documentKind(), config.serversKind(),
+		r.memoryKind(), r.contextKind("notes"), r.contextKind("todos"), r.plansKind()}
 }
 
 func (r *acctRuntime) markdownKind(ns string, legacy ...string) *acctAdapter {

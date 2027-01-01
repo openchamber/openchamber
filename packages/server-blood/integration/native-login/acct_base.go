@@ -67,10 +67,16 @@ type acctRuntime struct {
 	refused  map[string]bool
 	channels map[string]*acctChannel
 
-	sync  *acctSync
-	asked int
-	asks  map[int]chan any
-	shown *acctProjected
+	sync       *acctSync
+	asked      int
+	asks       map[int]chan any
+	memoryGate chan struct{}
+	// What other machines said about their chats, drafts somebody has open and
+	// how many chat changes this server saw.
+	folders   acctReports
+	opening   map[string]int
+	chatEdits atomic.Int64
+	shown     *acctProjected
 
 	events []string
 	woken  chan struct{}
