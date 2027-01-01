@@ -365,3 +365,9 @@ pub fn service_settings(file: str, guest: std.json.Value) -> Option<std.json.Val
     for name in ocext.names(own.secrets) { out = ocext.assign(out, name, ocext.field(own.secrets, name)) }
     .Some(out)
 }
+
+// Saved addresses for the tool cards of this extension, .Null when there is none to show.
+pub fn saved_links(file: str, guest: std.json.Value) -> std.json.Value needs { std.sys.Fs } {
+    if tool_link_ids(ocext.field(guest, "tools")).is_empty() { return .Null }
+    tool_link_settings(read_auth(file, ocext.text(guest, "id")).saved ?? .Null, guest)
+}

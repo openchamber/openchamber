@@ -22,9 +22,11 @@ priv struct ProjectAnswer { code: u16 = 503, body: str = "", changed: u64 = 0 }
 
 priv fn project_context_route(id: u32) -> bool { id >= 1250 && id <= 1268 }
 
-// Notes, plans, memory and setup take any project ID from anyone signed in,
+// Notes, plans, memory, setup and shared pages take any ID from anyone signed in,
 // a paired device and another machine included.
-priv fn knowledge_group(id: u32) -> bool { project_context_route(id) || id == 453 || tracked_route(id) }
+priv fn knowledge_group(id: u32) -> bool { project_context_route(id) || id == 453 || tracked_route(id) || walk_route(id) || (id >= 601 && id <= 608) }
+
+priv fn walk_route(id: u32) -> bool { id >= 610 && id <= 615 }
 
 priv fn tracked_route(id: u32) -> bool { id >= 871 && id <= 873 }
 

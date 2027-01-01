@@ -219,21 +219,43 @@ priv fn normalize(body: str, d: Digest) -> Option<Walkthrough> {
         chapters, routine })
 }
 
-priv fn reconcile(w: Walkthrough, d: Digest) -> str {
+// String(value) of JavaScript.
+priv fn js(v: Option<std.json.Value>) -> str {
+    match v {
+        .None => "undefined",
+        .Some(.Null) => "null",
+        .Some(.Str(s)) => s.clone(),
+        .Some(other) => if other.is_object() { "[object Object]" } else { other.encode() },
+    }
+}
+
+priv fn reconcile(w: std.json.Value, d: Digest) -> Result<str,str> {
     let current: Set<str> = Set.new()
     for id in d.ids { let _ = current.insert(id.clone()) }
+    let covered: Set<str> = Set.new()
     let missing: Vec<str> = []
     let stale: Vec<str> = []
-    for chapter in w.chapters {
-        for stop in chapter.stops {
+    for chapter in rows(w,"chapters") {
+        if chapter.is_null() { return .Err("Cannot read properties of null (reading 'stops')") }
+        let stops = get(chapter,"stops")
+        if stops is .Str(s) {
+            return .Err(if s == "" { "chapter.stops.flatMap is not a function" } else { "Cannot read properties of undefined (reading 'filter')" })
+        }
+        if !stops.is_array() { return .Err("chapter.stops is not iterable") }
+        for stop in rows(chapter,"stops") {
+            if stop.is_null() { return .Err("Cannot read properties of null (reading 'hunkIds')") }
+            let ids = field(stop,"hunkIds")
+            if ids is .None | .Some(.Null) { return .Err("Cannot read properties of ${js(ids)} (reading 'filter')") }
+            if !get(stop,"hunkIds").is_array() { return .Err("stop.hunkIds.filter is not a function") }
             let before = missing.len()
-            for id in stop.hunkIds {
-                if !current.remove(id) { missing.push(id.clone()) }
+            for id in rows(stop,"hunkIds") {
+                let name = id.as_str() ?? ""
+                if current.contains(name) { let _ = covered.insert(move name) } else { missing.push(id.encode()) }
             }
-            if before != missing.len() { stale.push(stop.id.clone()) }
+            if before != missing.len() { stale.push(get(stop,"id").encode()) }
         }
     }
     let uncovered: Vec<str> = []
-    for id in d.ids { if current.contains(id) { uncovered.push(id.clone()) } }
-    "\"isStale\":${!missing.is_empty()},\"missingHunkIds\":${std.json.encode(missing)},\"staleStopIds\":${std.json.encode(stale)},\"uncoveredHunkIds\":${std.json.encode(uncovered)}"
+    for id in d.ids { if !covered.contains(id) { uncovered.push(id.clone()) } }
+    .Ok("\"isStale\":${!missing.is_empty()},\"missingHunkIds\":${list(missing)},\"staleStopIds\":${list(stale)},\"uncoveredHunkIds\":${std.json.encode(uncovered)}")
 }

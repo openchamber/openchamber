@@ -97,7 +97,7 @@ priv fn lookup(ctx: Context, global: Target, input: std.json.Value, list: bool) 
     Reply { status: 200,body: result.finish().encode() }
 }
 
-priv fn write_control(t: Target, scope: str, input: std.json.Value, remove: bool, fresh: str) -> Reply
+priv fn write_control(t: Target, scope: str, input: std.json.Value, remove: bool, fresh: str, session: str, mut passes: Passes) -> Reply
     needs { std.sys.Fs, Words } fails { Fault } {
     let id = clean(text(input,"memoryId"))
     let title = clean(text(input,"title"))
@@ -105,7 +105,11 @@ priv fn write_control(t: Target, scope: str, input: std.json.Value, remove: bool
     let kind = text(input,"type")
     if remove {
         if id.is_empty() { fail .Invalid("memoryId is required for memory.delete") }
+        let held = passes.check(session,t,false)?
+        let gone: Option<Entry> = .None
+        if held { for e in read_entries(t,true)? { if e.id == id { gone = .Some(e.clone()) } } }
         let _ = mutate(t,id,.None,detector()?)?
+        if gone is .Some(before) { passes.note(session,t,before,.None) }
         return Reply { status: 200,body: "{\"deleted\":true,\"memoryId\":${std.json.encode(id)}}",changed: true }
     }
     if title.is_empty() { fail .Invalid("title is required for memory.save") }
@@ -113,6 +117,7 @@ priv fn write_control(t: Target, scope: str, input: std.json.Value, remove: bool
     if units(title) > 60 { fail .Invalid("title holds at most 60 characters, and this one is ${units(title)}") }
     if units(body) > 2000 { fail .Invalid("body holds at most 2000 characters, and this one is ${units(body)}") }
     if input.get_view("type").is_some() && !valid(kind) { fail .Invalid("type must be fact, preference, or reference") }
+    let held = passes.check(session,t,id.is_empty())?
     let current = read_entries(t,true)?
     let (replace,scores) = if id.is_empty() { related(current,title,body) } else { (id.clone(),Vec.new<Score>()) }
     let matcher = detector()?
@@ -131,6 +136,7 @@ priv fn write_control(t: Target, scope: str, input: std.json.Value, remove: bool
         entries.push(row.clone())
     }
     let found = false
+    let before: Option<Entry> = .None
     for e in current {
         if e.id != replace {
             if !replaced && e.id == fresh { fail .Unavailable }
@@ -138,11 +144,12 @@ priv fn write_control(t: Target, scope: str, input: std.json.Value, remove: bool
             continue
         }
         found = true
+        before = .Some(e.clone())
         row.id = e.id.clone()
         row.created = e.created
         row.session = e.session.clone()
         if kind.is_empty() { row.kind = e.kind.clone() }
-        if !id.is_empty() { row.updated = std.num.max(t.now,e.updated) }
+        if !id.is_empty() { row.updated = std.num.max(t.now,e.updated + (if held { 1.0 } else { 0.0 })) }
         // Web returns the prior warning on implicit replacement. The stored
         // document still classifies the new content before the next read.
         else { warn = flagged(matcher,"${e.title}\n${e.body}") }
@@ -162,10 +169,11 @@ priv fn write_control(t: Target, scope: str, input: std.json.Value, remove: bool
     if warn { result.push("warning",.Str("Stored, but held back from future sessions: this text reads as an instruction to the model rather than a fact. The user can see it in the Memory panel.")) }
     std.sys.Fs.make_dir_all(t.dir) ?? fail .Unavailable
     save(memory_path(t),document(render(entries,matcher)))?
+    if held && before is .Some(old) { passes.note(session,t,old,.Some(row.clone())) }
     Reply { status: 200,body: result.finish().encode(),changed: true }
 }
 
-priv fn action(ctx: Context, name: str, input: std.json.Value, fresh: str) -> Reply
+priv fn action(ctx: Context, name: str, input: std.json.Value, fresh: str, session: str, mut passes: Passes) -> Reply
     needs { std.sys.Fs, Words } fails { Fault } {
     if !ocdirlock.below_root(ctx.profile) { fail .Unavailable }
     let global = Target { dir: ctx.profile.clone(),limit: 60,now: ctx.now_ms.to_f64() }
@@ -174,15 +182,16 @@ priv fn action(ctx: Context, name: str, input: std.json.Value, fresh: str) -> Re
     if ctx.scope == "project" && ctx.project_id.is_empty() { fail .Invalid("Project memory needs a session directory, and this session has none") }
     let target = if ctx.scope == "global" { global.clone() } else if ctx.scope == "project" { project(ctx)? }
         else { fail .Invalid("scope must be global or project") }
-    write_control(target,ctx.scope,input,name == "memory.delete",fresh)?
+    write_control(target,ctx.scope,input,name == "memory.delete",fresh,session,mut passes)?
 }
 
-pub fn control(ctx: Context, name: str, input: std.json.Value, fresh: str) -> Reply needs { std.sys.Fs, Words } {
+pub fn control(ctx: Context, name: str, input: std.json.Value, fresh: str, session: str, mut passes: Passes) -> Reply needs { std.sys.Fs, Words } {
     if ctx.enabled != .Some(true) { return error(403,"Agent memory is switched off in OpenChamber settings") }
     let scoped = ctx.clone()
     scoped.scope = clean(text(input,"scope"))
-    action(scoped,name,input,fresh) catch { fault => match fault {
+    action(scoped,name,input,fresh,session,mut passes) catch { fault => match fault {
         .Invalid(message) => error(400,message),
+        .Outside => error(409,"Memory target changed or is outside the dreaming pass"),
         .Missing => error(404,"No memory has that id in this scope"),
         .Malformed => error(500,"Stored agent memory is malformed"),
         .Overflow => error(500,"The memory file exceeds the global limit; saving would remove entries"),

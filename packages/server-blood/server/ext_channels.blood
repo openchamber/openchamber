@@ -128,25 +128,31 @@ priv fn ext_channel_value(given: ocnotify.Credential) -> str {
     }
 }
 
+// A one-time word a service gives back to reach `origin` with a credential it never sees.
+// Empty header: no credential. Trackers and Git hosts take theirs here too.
+priv fn ext_handle_mint(pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: str, origin: str, header: str, value: str, limit: u64) -> Option<str> needs { std.sys.Random, std.sys.Clock } {
+    let handle = std.enc.base64_str((std.sys.Random.bytes(32) ?? []).view_of(), .UrlNoPad)
+    if handle.len() < 40 { return .None }
+    pages.with_mutex { mut p => p.extensions.channels.handles.insert(handle.clone(), ExtHandle { guest: guest.clone(), origin: origin.clone(), header: header.clone(), value: value.clone(), until: machine_time() + limit }) }
+    .Some(handle)
+}
+
+// Ends the word. The statuses the other side answered with while it was good.
+priv fn ext_handle_revoke(pages: std.sync.Shared<std.sync.Mutex<Pages>>, handle: str) -> Vec<u16> {
+    pages.with_mutex { mut p => if p.extensions.channels.handles.shift_remove(handle) is .Some(row) { row.answered } else { [] } }
+}
+
 priv fn ext_channel_call(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value, method: str, instance: str, credential: Option<ocnotify.Credential>, account: std.json.Value, input: std.json.Value) -> Result<std.json.Value, ExtChannelFault>
     needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
     let id = ocext.text(guest, "id")
     let provider = "ext-$id"
     let name = ocext.text(guest, "name")
     let limit: u64 = if method == "notify" { 10000 } else { 15000 }
-    let handle = std.enc.base64_str((std.sys.Random.bytes(32) ?? []).view_of(), .UrlNoPad)
-    if handle.len() < 40 { return .Err(.Gone { code: "", message: "No random numbers." }) }
-    let row = ExtHandle { guest: id.clone(), origin: instance.clone(), header: "", value: "", until: machine_time() + limit }
-    if credential is .Some(given) {
-        row.header = ocext.text(ocext.field(ocext.field(guest, "notifications"), "token"), "header")
-        row.value = ext_channel_value(given)
-    }
-    let turn: Option<u64> = pages.with_mutex { mut p =>
-        if !p.extensions.channels.active.contains(provider) { return .None }
-        p.extensions.channels.handles.insert(handle.clone(), row)
-        .Some(p.extensions.channels.turns.lookup(provider) ?? 0)
-    }
+    let turn: Option<u64> = pages.with_mutex { mut p => if p.extensions.channels.active.contains(provider) { .Some(p.extensions.channels.turns.lookup(provider) ?? 0) } else { .None } }
     let .Some(mine) = turn else { return .Err(.Gone { code: "CANCELLED", message: "The channel is no longer active." }) }
+    let header = if credential.is_some() { ocext.text(ocext.field(ocext.field(guest, "notifications"), "token"), "header") } else { "" }
+    let value = if credential is .Some(given) { ext_channel_value(given) } else { "" }
+    let .Some(handle) = ext_handle_mint(pages, id, instance, header, value, limit) else { return .Err(.Gone { code: "", message: "No random numbers." }) }
     let session = std.json.object()
     session.push("instance", .Str(instance.clone()))
     session.push("handle", .Str(handle.clone()))
@@ -160,7 +166,7 @@ priv fn ext_channel_call(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     body.push("input", input)
     let ask = ExtAsk { method: "POST", path: "/notifications", body: .Some(ext_bytes(body.finish().encode())), timeout_ms: limit, max: 16000, idle_ms: 600000 }
     let said = ext_service(config, pages, env, guest, ask, || pages.with_mutex { mut p => (p.extensions.channels.turns.lookup(provider) ?? 0) != mine })
-    let refused = pages.with_mutex { mut p => if p.extensions.channels.handles.shift_remove(handle) is .Some(row) { row.answered.contains(401) } else { false } }
+    let refused = ext_handle_revoke(pages, handle).contains(401)
     let got = match said {
         .Ok(got) => got.clone(),
         .Err((code, message)) => {

@@ -97,16 +97,19 @@ priv fn ext_with_update(pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: st
     ocext.assign(guest, "update", ocext.one("version", .Str(check.next)))
 }
 
-priv fn ext_row(guest: std.json.Value) -> http.Response {
+// What the service said is still to be set up.
+priv fn ext_note(pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value) -> str { pages.with_mutex { mut p => p.extensions.memory.notes.lookup(ocext.text(guest, "id")) ?? "" } }
+
+priv fn ext_row(pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value) -> http.Response {
     if guest.is_null() { return problem(404, "not-found") }
-    ext_answer(200, ocext.one("guest", ocext.public_guest(guest)))
+    ext_answer(200, ocext.one("guest", ocext.public_guest(guest, ext_note(pages, guest))))
 }
 
 priv fn ext_catalog(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let .Some(guests) = ext_list(config, pages) else { return ext_failed("Failed to list guests") }
     let rows: Vec<std.json.Value> = []
-    for guest in guests { rows.push(ocext.public_guest(ext_with_update(pages, guest))) }
+    for guest in guests { rows.push(ocext.public_guest(ext_with_update(pages, guest), ext_note(pages, guest), ocextauth.saved_links(ext_auth_file(config), guest))) }
     let out = std.json.object()
     out.push("guests", ocext.list(rows))
     out.push("opencodePlugins", ext_plugins(config, pages, guests))
@@ -131,7 +134,7 @@ priv fn ext_installed(pages: std.sync.Shared<std.sync.Mutex<Pages>>, result: Opt
     match done {
         .Done { guest, replaced } => {
             ext_changed(pages, ocext.text(guest, "id"))
-            ext_answer(if replaced { 200 } else { 201 }, ocext.one("guest", ocext.public_guest(guest)))
+            ext_answer(if replaced { 200 } else { 201 }, ocext.one("guest", ocext.public_guest(guest, ext_note(pages, guest))))
         },
         .Failed { code, id, reason, required, capabilities } => {
             let out = std.json.object()
@@ -334,7 +337,7 @@ priv fn ext_update(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     pages.with_mutex { mut p => let _ = p.extensions.checks.remove(id) }
     ext_changed(pages, id)
     let .Some(next) = ext_find(config, pages, id) else { return broken }
-    ext_row(if next.is_null() { next } else { ext_with_update(pages, next) })
+    ext_row(pages, if next.is_null() { next } else { ext_with_update(pages, next) })
 }
 
 priv fn ext_check_updates(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value) -> http.Response
@@ -398,7 +401,7 @@ priv fn ext_capabilities(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
         ocext.Host.stop(id)
         ext_deactivated(pages, id)
     } else { ext_activated(pages, id) }
-    ext_row(ext_find(config, pages, id) ?? return broken)
+    ext_row(pages, ext_find(config, pages, id) ?? return broken)
 }
 
 priv fn ext_edit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, change: std.json.Value -> Option<std.json.Value>) -> bool
@@ -430,7 +433,7 @@ priv fn ext_switch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         pages.with_mutex { mut p => p.extensions.memory.forget() }
         if !known { return problem(404, "not-found") }
         ext_announce(pages)
-        return ext_row(ext_find(config, pages, id) ?? return broken)
+        return ext_row(pages, ext_find(config, pages, id) ?? return broken)
     }
     let saved = ext_edit(config, pages) { store =>
         if on {
@@ -442,7 +445,7 @@ priv fn ext_switch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         ocext.Host.stop(id)
         ext_deactivated(pages, id)
     }
-    ext_row(ext_find(config, pages, id) ?? return broken)
+    ext_row(pages, ext_find(config, pages, id) ?? return broken)
 }
 
 priv fn ext_save_folders(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, body: std.json.Value) -> http.Response
@@ -454,7 +457,7 @@ priv fn ext_save_folders(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     if !ocext.save_folders(ext_file(config), id, folders) { return broken }
     pages.with_mutex { mut p => p.extensions.memory.forget() }
     ext_announce(pages)
-    ext_row(ext_find(config, pages, id) ?? return broken)
+    ext_row(pages, ext_find(config, pages, id) ?? return broken)
 }
 
 // A removal another computer asked for. Keeping the extension turns it on again.
@@ -468,7 +471,7 @@ priv fn ext_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
     if !asked { return problem(404, "not-found") }
     pages.with_mutex { mut p => p.extensions.memory.forget() }
     ext_activated(pages, id)
-    ext_row(ext_find(config, pages, id) ?? return broken)
+    ext_row(pages, ext_find(config, pages, id) ?? return broken)
 }
 
 priv fn ext_storage(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> http.Response
@@ -502,7 +505,7 @@ priv fn ext_frame(req: http.Request, config: Access, pages: std.sync.Shared<std.
 
 // A file whose name climbs out. The router gives it no address, and OpenCode is not asked about it either.
 priv fn ext_stray(req: http.Request, path: str) -> bool {
-    (req.method() == http.Method.Get || req.method() == http.Method.Head) && proxy_route(req, path) &&
+    (req.method() == http.Method.Get || req.method() == http.Method.Head) && !ext_route(req.route_id) && req.route_id != EXT_SURFACE &&
         (path.starts_with("/api/guest-files/") || path.starts_with("/api/guests/") && path[12..path.len()].contains("/"))
 }
 

@@ -556,7 +556,7 @@ priv fn ext_socket_path(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     ext_stop(pages, id)
     ext_announce(pages)
     let .Some(now) = ext_find(config, pages, id) else { return ext_failed(internal) }
-    ext_row(now)
+    ext_row(pages, now)
 }
 
 // Filled by the surface bridge.

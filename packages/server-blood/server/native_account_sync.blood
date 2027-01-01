@@ -199,3 +199,16 @@ priv fn native_account_sync(req: http.Request, config: Access, mut event: str) -
         move response
     }
 }
+
+// Memory that an account also keeps is complete only after its first round.
+priv fn dream_synced(config: Access) -> bool needs { SyncIO, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if config.image.api.is_empty() && !config.image.dev_sync { return true }
+    let blocked = native_account_blocked(config)
+    let pin = config.profile
+    let handle = SyncIO.begin(pin.path, pin.dev, pin.inode, if blocked { 1 } else { 0 }, "-status", config.root, knowledge_sync_pin(config))
+    if handle == 0 { return false }
+    defer { let _ = SyncIO.close(handle) }
+    let doc = std.json.Value.parse_bytes(sync_read(handle, -1) ?? return false) ?? return false
+    let view = sync_view(doc, pin.path, blocked) ?? return false
+    dream_settled(if view.identity.is_some() { view.board } else { .Null })
+}
