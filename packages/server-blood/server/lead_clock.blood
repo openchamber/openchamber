@@ -116,7 +116,10 @@ priv fn lead_clock_save(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     }
     for prompt in prompts {
         let continued = pages.with_mutex { mut p => p.lead_time.continuing.contains(prompt.member) }
-        let (kept,changed) = db.transaction({ tx => try oclead.save_prompt(tx,prompt,continued) }) ?? continue
+        let (kept,changed) = db.transaction({ tx => try oclead.save_prompt(tx,prompt,continued) }) ?? {
+            pages.with_mutex { mut p => p.lead_time.prompts.push(prompt.clone()) }
+            continue
+        }
         pages.with_mutex { mut p =>
             if kept != "" { p.lead_time.continuing.insert(prompt.member.clone(),kept) }
             else if !prompt.peer { let _ = p.lead_time.continuing.remove(prompt.member) }
@@ -127,7 +130,37 @@ priv fn lead_clock_save(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         let reply = oclead.reply_input(carried) ?? continue
         if oclead.reply_matches(db,owner,message,reply) ?? false { let _ = oclead.confirm_reply(db,owner,message) ?? false }
     }
-    for id in gone { let _ = try db.transaction { tx => try oclead.remove_lead(tx,id) } }
+    for id in gone {
+        if (try db.transaction { tx => try oclead.remove_lead(tx,id) }).is_err() { pages.with_mutex { mut p => p.lead_time.gone.push(id.clone()) } }
+    }
+}
+
+// Background commands of a team count as its work: the lead hears when the last one stops.
+priv fn lead_clock_work(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { ocorchestrator.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let seen = pages.with_mutex { mut p => std.mem.replace(mut p.lead_time.work,[]) }
+    if seen.is_empty() { return }
+    let db = orchestrator(config)
+    let timer = std.sync.Mutex.new(WatchTimer {})
+    defer {
+        orchestrator_stop(move db,timer)
+        let _ = timer.into_inner()
+    }
+    let left: Vec<(str,oclead.JobNews)> = []
+    for (owner,kind) in seen {
+        let nonce = "$owner-${machine_time()}"
+        let done = db.with { mut slots =>
+            if slots.is_empty() { return false }
+            match kind {
+                .Started => (try slots[0].access(.Watch,.Create) { conn => try ocwatch.work_started(conn,owner,nonce) }).is_ok(),
+                .Own => (try slots[0].access(.Watch,.Existing) { conn => try ocwatch.own_result(conn,owner,nonce) }).is_ok(),
+                .Stopped => true,
+            }
+        }
+        if !done { left.push((owner.clone(),kind)) }
+    }
+    if !left.is_empty() { pages.with_mutex { mut p => for (owner,kind) in left { p.lead_time.work.push((owner.clone(),kind)) } }; return }
+    queue.with_mutex { mut q => q.team_due = 0; q.hurry = true }
 }
 
 priv fn lead_clock_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
@@ -152,6 +185,7 @@ priv fn lead_clock_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         pages.with_mutex { mut p => if p.lead_time.planned(owner) { p.lead_time.checkpoint(owner,machine_time()) } }
     }
     lead_clock_save(config,pages,queue)
+    lead_clock_work(config,pages,queue)
     if !called.is_empty() {
         let db = ocorchestrator.open(config.profile.path) ?? return
         defer db.close()

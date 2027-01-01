@@ -252,17 +252,28 @@ priv fn dispatch_ending(entry: ocdispatch.Pending, title: str) -> Option<ocdispa
         previous: entry.cursor.clone(), turn: "", outcome: "", answer: "", title: title.clone(), message: "msg_${std.enc.hex_str(random)}" })
 }
 
+// 200 chats report back at most. One that answered and rests gives its place to a new one.
+priv fn make_room(config: Access, mut owner: ResultOwner) needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    if !owner.file.journal.full() { return }
+    if dispatch_active(config) is .Some(.Object { keys, .. }) {
+        let running: Set<str> = Set.new()
+        for i in 0..keys.len() { let _ = running.insert(keys.get(i).clone()) }
+        owner.file.journal.make_room(running)
+    }
+}
+
 // Tells the owner how a worker ended whose session is gone or archived. False stops the whole pass.
 priv fn dispatch_last(config: Access, mut owner: ResultOwner, entry: ocdispatch.Pending, parent: DispatchSession, live: ocdispatch.Live, deleted: bool,
     defer_post: (ocdispatch.Post, DispatchSession) -> Option<bool>) -> bool
-    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Some(outgoing) = owner.file.journal.finish(live,deleted) else {
         owner.file.journal.retire(entry.parent,entry.child)
         return save_results(mut owner,config)
     }
     if !save_results(mut owner,config) { return false }
     let status: u16 = 200
-    if !(defer_post(outgoing,parent) ?? return false) {
+    if entry.remote is .Some(remote) { if !remote_put(config,remote,outgoing,true,false) { return false } }
+    else if !(defer_post(outgoing,parent) ?? return false) {
         if !dispatch_allowed(config) { return false }
         let reply = execute(config,"/api/session/${entry.parent}/synthetic",.Some(outgoing.shown())) ?? return true
         status = reply.status
@@ -291,21 +302,52 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
         }
         let .Some(entry) = selected else { return true }
         if owner.file.quarantined.contains(entry.parent) || owner.file.quarantined.contains(entry.child) { continue }
-        let .Some(parent) = dispatch_owner(config, entry) else { continue }
+        let .Some(parent) = dispatch_owner(config, entry) else {
+            // Nobody is left to hear it.
+            if entry.remote.is_none() && workflow_missing(config,entry.parent) {
+                owner.file.journal.retire(entry.parent,entry.child)
+                if !save_results(mut owner,config) { return false }
+            }
+            continue
+        }
+        if !entry.follow && entry.saved_turn == "@end" {
+            // The last message was ready when the server stopped.
+            if !dispatch_last(config,mut owner,entry,parent,dispatch_ending(entry,"") ?? return false,true,defer_post) { return false }
+            continue
+        }
         let .Some(child) = dispatch_session(config, entry.child) else {
             if !workflow_missing(config,entry.child) { continue }
             if entry.remote.is_some() { if !remote_end(config,mut owner,entry,"") { return false } }
             else if !dispatch_last(config,mut owner,entry,parent,dispatch_ending(entry,"") ?? return false,true,defer_post) { return false }
             continue
         }
+        if entry.rewinds() {
+            let rows = queue_value(dispatch_get(config,"/api/session/${entry.child}/message?limit=100&order=desc") ?? continue,"data")
+            if !rows.is_array() { continue }
+            owner.file.journal.rewind(entry.parent,entry.child,rows,rows.len() < 100)
+            if !save_results(mut owner,config) { return false }
+            let _ = handled.remove("${entry.parent}:${entry.child}")
+            continue
+        }
         let followed = entry.follow || !entry.saved_turn.is_empty()
-        if child.archived && followed && child.parent == entry.parent && entry.remote.is_none() {
+        if child.archived && followed && child.parent == entry.parent {
             // Its last turn still counts, so it has to end first.
             if (dispatch_active(config) ?? continue).get_view(entry.child).is_some() { continue }
             let rows = dispatch_history(config,entry.child,if entry.cursor.starts_with("@lead-by-time:") { "" } else { entry.cursor.clone() }) ?? continue
             let live = dispatch_ending(entry,child.title) ?? return false
             live.report = child.report.clone()
-            if oclead.read_turn(mut live,rows,true,entry.saved_turn) {
+            let found = oclead.read_turn(mut live,rows,true,entry.saved_turn)
+            if found && !entry.cursor.starts_with("@") { live.read_all(rows) }
+            if entry.saved_turn.is_empty() && ocdispatch.unended(rows) {
+                // A turn that stopped without an end gets five minutes for it.
+                if !owner.file.journal.gives_up(entry.parent,entry.child,machine_time()) {
+                    if !save_results(mut owner,config) { return false }
+                    continue
+                }
+                live.cut_off(rows,found)
+                found = true
+            }
+            if found {
                 live.reply = live.answer.clone()
                 live.assignment = ocdispatch.measured(rows,live.turn)
                 live.context = context_line(config,entry.child) ?? ""

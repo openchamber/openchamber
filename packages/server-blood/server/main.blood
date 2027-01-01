@@ -313,7 +313,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let waits = fork { provide { LivePullReader } { waits_lanes(config, pages, queue, waits_ready) } }
             let dispatch = fork {
                 let next = boot
-                if config.writer_pin.path == "schedule.lock" { dispatch_import(config) }
+                let taken = config.writer_pin.path != "schedule.lock" || dispatch_import(config)
                 while !queue.with_mutex({ mut q => q.stopped }) {
                     queue_tick(config, queue,pages)
                     let (results, trees_left) = queue.with_mutex { mut q => (queue_has_results(q), q.tasks.sweepable(task_clock())) }
@@ -321,6 +321,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     if trees_left { let _ = task_sweep.try_send(1) }
                     let hurry = queue.with_mutex { mut q => std.mem.replace(mut q.hurry,false) }
                     if config.writer_pin.path == "schedule.lock" && (hurry || machine_time() >= next) {
+                        if !taken { taken = dispatch_import(config) }
                         if pages.with_mutex({ mut p => !p.cron_timers.is_empty() }) ||
                             (std.sys.Fs.exists("${config.profile.path}/workflow-runs-native") ?? false) {
                             let _ = cron_ready.try_send(1)
@@ -1064,10 +1065,11 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                 review_wake.close()
                 std.tasks.Task.join_ok<()>(move reviewing)
             }
-            let first = fork { walk_loop(config,home,walks,pending,pages,wake) }
-            let second = fork { walk_loop(config,home,walks,pending,pages,wake) }
-            let third = fork { walk_loop(config,home,walks,pending,pages,wake) }
-            let fourth = fork { walk_loop(config,home,walks,pending,pages,wake) }
+            let walk_env = so_cli_env()
+            let first = fork { walk_loop(config,home,walk_env,walks,pending,pages,wake) }
+            let second = fork { walk_loop(config,home,walk_env,walks,pending,pages,wake) }
+            let third = fork { walk_loop(config,home,walk_env,walks,pending,pages,wake) }
+            let fourth = fork { walk_loop(config,home,walk_env,walks,pending,pages,wake) }
             defer {
                 walks.with { mut owner => owner.stopped = true }
                 pending.close()
