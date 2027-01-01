@@ -19,14 +19,15 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { signals.close() ?? () }
     let jobs = jobs_checked(std.tasks.Tasks.carrier_limit())
+    defer jobs.release()
     let pool = http.WorkerPool.new(http.WorkerConfig { workers: 8, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
     defer pool.release()
     // A repository download can take a minute. It must not hold a normal worker.
-    let slow = http.WorkerPool.new(http.WorkerConfig { workers: 4, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    let slow = http.WorkerPool.new(http.WorkerConfig { workers: 4, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 256 } })?
     defer slow.release()
     let usage = git_pool(8)?
     defer usage.release()
-    let commands = http.WorkerPool.new(http.WorkerConfig { workers: 8, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    let commands = http.WorkerPool.new(http.WorkerConfig { workers: 8, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 256 } })?
     defer commands.release()
     let transfers = git_pool(8)?
     defer transfers.release()
@@ -40,9 +41,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     defer voices.release()
     let forwards = git_pool(FORWARD_WORKERS)?
     defer forwards.release()
-    let calls = git_pool(96)?
+    let calls = git_pool(CALL_WORKERS)?
     defer calls.release()
-    let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 64, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 64 } })?
+    let helpers = http.WorkerPool.new(http.WorkerConfig { workers: HELPER_WORKERS, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: HELPER_WORKERS } })?
     defer helpers.release()
     // What services of extensions ask of this server.
     let callers = git_pool(16)?
@@ -140,24 +141,26 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
         let share_stop = std.sync.Channel.new<u8>(1)
         defer share_stop.release()
         scope {
+            // First, or it would wait in the same line as the loops it watches.
+            let threads = fork { threads_watch(queue) }
             let previews = fork { preview_loop(pages,queue,bells) }
             let lanes = fork { upload_lanes(uploads, config, upload_rules, upload_max, upload_root, pages) }
             let decoder = fork {
                 if config.native_voice { dictation_lanes(config, pages, voice, bells) }
             }
             let voices_kept = fork { if config.native_voice { voice_lanes(config, pages) } }
-            let forward_workers = fork { forwards.run_within(jobs, KEPT_JOBS) }
-            let call_workers = fork { calls.run_within(jobs, KEPT_JOBS) }
-            let helper_workers = fork { helpers.run_within(jobs, KEPT_JOBS) }
-            let workers = fork { pool.run_within(jobs, KEPT_JOBS) }
-            let speaking = fork { voices.run_within(jobs, KEPT_JOBS) }
-            let downloads = fork { slow.run_within(jobs, KEPT_JOBS) }
-            let running = fork { commands.run_within(jobs, KEPT_JOBS) }
-            let readings = fork { usage.run_within(jobs, KEPT_JOBS) }
-            let git_transfers = fork { transfers.run_within(jobs, KEPT_JOBS) }
-            let git_repositories = fork { repositories.run_within(jobs, KEPT_JOBS) }
-            let git_checkouts = fork { checkouts.run_within(jobs, KEPT_JOBS) }
-            let git_cancels = fork { cancels.run_within(jobs, KEPT_JOBS) }
+            let forward_workers = fork { jobs.with { budget => forwards.run_within(budget, KEPT_JOBS) } }
+            let call_workers = fork { jobs.with { budget => calls.run_within(budget, KEPT_JOBS) } }
+            let helper_workers = fork { jobs.with { budget => helpers.run_within(budget, KEPT_JOBS) } }
+            let workers = fork { jobs.with { budget => pool.run_within(budget, KEPT_JOBS) } }
+            let speaking = fork { jobs.with { budget => voices.run_within(budget, KEPT_JOBS) } }
+            let downloads = fork { jobs.with { budget => slow.run_within(budget, KEPT_JOBS) } }
+            let running = fork { jobs.with { budget => commands.run_within(budget, KEPT_JOBS) } }
+            let readings = fork { jobs.with { budget => usage.run_within(budget, KEPT_JOBS) } }
+            let git_transfers = fork { jobs.with { budget => transfers.run_within(budget, KEPT_JOBS) } }
+            let git_repositories = fork { jobs.with { budget => repositories.run_within(budget, KEPT_JOBS) } }
+            let git_checkouts = fork { jobs.with { budget => checkouts.run_within(budget, KEPT_JOBS) } }
+            let git_cancels = fork { jobs.with { budget => cancels.run_within(budget, KEPT_JOBS) } }
             let services = fork { if ext_open(config) { ext_supervise(config, pages, bells) } }
             let asked_env = worker_env()
             let panel_env = worker_env()
@@ -309,7 +312,6 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     local_squad_tick(config,pages,queue,mut squads)
                 }
             }
-            let threads = fork { threads_watch(queue) }
             let scheduled = fork { task_lanes(config, tree_env, pages, queue, task_ready, task_sweep) }
             let waits = fork { waits_lanes(config, pages, queue, waits_ready) }
             let dispatch = fork {
@@ -484,9 +486,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move services)
                 pages.with_mutex { mut p => warming_stop(mut p.warming, config) }
             }
-            provide { GitLane(helpers,.Extension) } { provide { GitLane(calls,.Control) } { provide { GitLane(forwards,.Forward) } { provide { GitLane(voices,.Speech) } { provide { GitLane(transfers,.Network) } {
-                provide { GitLane(repositories,.Repository) } { provide { GitLane(checkouts,.Worktree) } {
-                    provide { GitLane(cancels,.Cancel) } { provide { GitLane(usage,.Usage) } {
+            provide { GitLane(helpers,.Extension,jobs) } { provide { GitLane(calls,.Control,jobs) } { provide { GitLane(forwards,.Forward,jobs) } { provide { GitLane(voices,.Speech,jobs) } { provide { GitLane(transfers,.Network,jobs) } {
+                provide { GitLane(repositories,.Repository,jobs) } { provide { GitLane(checkouts,.Worktree,jobs) } {
+                    provide { GitLane(cancels,.Cancel,jobs) } { provide { GitLane(usage,.Usage,jobs) } {
                         provide { WaitLane(line,handle), WaitHead(line) } {
                             provide { BrowserLane(config,pages) } {
                                 provide { WalkLane(pages,wake) } {
