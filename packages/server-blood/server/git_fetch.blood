@@ -46,6 +46,9 @@ priv shareable extern service FetchNative {
     // Starts requests, a JSON list. models_state and models_read give the replies.
     fn forge(input: [u8]) -> u64 = "ocfetch_forge"
     fn guest_zip(url: std.ffi.CStr) -> u64 = "ocfetch_guest_zip"
+    // One request as JavaScript's fetch sends it: the size of a JSON head, the head and the bytes, in and out. Read like a download.
+    fn outside(input: [u8]) -> u64 = "ocfetch_outside"
+    fn outside_cancel(id: u64) = "ocfetch_outside_cancel"
     fn models_state(id: u64) -> i64 = "ocfetch_models_state"
     fn models_read(id: u64, mut out: [u8]) = "ocfetch_models_read"
     fn models_stop() = "ocfetch_models_stop"

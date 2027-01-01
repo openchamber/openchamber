@@ -1,0 +1,704 @@
+namespace ocextplugin
+
+priv const KEYCHAIN_SERVICE: str = "com.openchamber.plugin-secrets"
+priv const KEYCHAIN_ENCODING: str = "openchamber:b64:"
+priv const DPAPI_PROTECT_SCRIPT: str = r#"$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Security; $raw = [Console]::In.ReadToEnd().Trim(); $bytes = [Convert]::FromBase64String($raw); $out = [Security.Cryptography.ProtectedData]::Protect($bytes, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($out))"#
+priv const DPAPI_UNPROTECT_SCRIPT: str = r#"$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Security; $raw = [Console]::In.ReadToEnd().Trim(); $bytes = [Convert]::FromBase64String($raw); $out = [Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($out))"#
+
+pub struct VaultOptions {
+    pub data_dir: str
+    pub platform: str = ""
+    pub security_binary: str = ""
+    pub keychain_path: str = ""
+    pub powershell_binary: str = ""
+    pub secret_tool_binary: str = ""
+}
+
+// Plain vault data. The caller can build this from another package and pass it to every function.
+pub struct Vault {
+    pub available: bool = false
+    pub reason: str = ""
+    pub version_prefix: str = ""
+    pub backend: str = "unavailable"
+    pub platform: str = ""
+    pub data_dir: str = ""
+    pub binary: str = ""
+    pub keychain_path: str = ""
+    pub directory: str = ""
+    pub credential: str = ""
+    pub key_hex: str = ""
+}
+
+pub struct VaultStatus {
+    pub available: bool
+    pub reason: str = ""
+    pub version_prefix: str = ""
+}
+
+// serverPluginSecretVault kept the first key prefix per data dir in a Map.
+// The caller keeps this value and passes it back on the next call.
+pub struct MountedMemory {
+    pub known: bool = false
+    pub prefix: Option<str> = .None
+}
+
+priv fn unavailable(reason: str, platform: str, data_dir: str) -> Vault {
+    Vault { available: false, reason: reason.clone(), backend: "unavailable", platform: platform.clone(), data_dir: data_dir.clone() }
+}
+
+priv fn storage_error(message: str) -> VaultFailure { VaultFailure { message: message.clone(), storage: true } }
+priv fn plain_error(message: str) -> VaultFailure { VaultFailure { message: message.clone(), storage: false } }
+
+pub fn create_marker() -> std.json.Value {
+    let out = std.json.object()
+    out.push(PLUGIN_SECRET_MARKER_KEY, std.json.Value.from_u64(PLUGIN_SECRET_MARKER_VERSION))
+    out.finish()
+}
+
+pub fn is_marker(value: std.json.Value) -> bool {
+    if !value.is_object() { return false }
+    let marker = ocext.field(value, PLUGIN_SECRET_MARKER_KEY)
+    if marker.as_f64() is .Some(n) { n == 1.0 } else { false }
+}
+
+pub fn vault_status(vault: Vault) -> VaultStatus {
+    VaultStatus { available: vault.available, reason: vault.reason.clone(), version_prefix: vault.version_prefix.clone() }
+}
+
+pub fn accepts_version(vault: Vault, version: str) -> bool {
+    vault.available && (if !vault.version_prefix.is_empty() { version.starts_with(vault.version_prefix.clone()) } else { !version.starts_with("sealed_") })
+}
+
+priv fn hash_hex(text: str) -> str {
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text).view_of()))
+}
+
+priv fn scope_of(data_dir: str) -> str needs { std.sys.Fs } {
+    let h = hash_hex(node_resolve(data_dir))
+    h[0..24].clone()
+}
+
+priv fn account_of(data_dir: str, key: PluginSecretKey) -> Result<str, VaultFailure> needs { std.sys.Fs } {
+    if !(valid_secret_id(key.guest_id) && valid_field_id(key.field_id) && valid_installation_id(key.installation_id) && valid_secret_version(key.version)) {
+        return .Err(plain_error("Invalid plugin secret key"))
+    }
+    let h = hash_hex("${key.installation_id}:${key.version}")
+    .Ok("${scope_of(data_dir)}:${key.guest_id}:${h[0..40]}:${key.field_id}")
+}
+
+priv fn real_existing(path: str) -> Option<str> needs { std.sys.Fs } {
+    if !ocext.exists(path) { return .None }
+    .Some(std.sys.Fs.resolve(path) ?? return .None)
+}
+
+priv fn follows_file(path: str) -> bool needs { std.sys.Fs } {
+    if !ocext.exists(path) { return false }
+    ocext.is_file(path)
+}
+
+priv fn host_find_on_path(binary: str, env_path: str) -> Option<str> needs { Tool } {
+    if host_absolute(binary) { return if Tool.executable(binary.clone()) { .Some(binary.clone()) } else { .None } }
+    for directory in std.path.split_paths(env_path) {
+        if directory.is_empty() { continue }
+        let candidate = node_join(directory, binary)
+        if Tool.executable(candidate.clone()) { return .Some(candidate) }
+    }
+    .None
+}
+
+priv fn has_secret_service_session() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dbus = occonfig.js_trim(std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "")
+    if !dbus.is_empty() { return true }
+    let runtime = occonfig.js_trim(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "")
+    !runtime.is_empty() && ocext.exists(node_join(runtime, "bus"))
+}
+
+priv fn valid_hex64(text: str) -> bool {
+    if text.len() != 64 { return false }
+    for i in 0..64 {
+        let c = text.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return false }
+    }
+    true
+}
+
+priv fn create_mounted_vault(data_dir: str, platform: str, credential: str) -> Vault needs { std.sys.Fs } {
+    let invalid = unavailable("invalid-credential", platform, data_dir)
+    if !host_absolute(credential) { return invalid }
+    let .Some(file) = real_existing(credential.clone()) else { return invalid }
+    let .Some(stat) = lstat_exists(file.clone()) else { return invalid }
+    if stat.kind != .File || stat.len > 66 { return invalid }
+    let actual_windows = match std.os.target() { .Windows => true, _ => false }
+    if !actual_windows && (stat.mode & 0o077) != 0 { return invalid }
+    let .Some(data_real) = real_existing(data_dir.clone()) else { return invalid }
+    let sep = if actual_windows { "\\" } else { "/" }
+    if file.starts_with("$data_real$sep") { return invalid }
+    let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => return invalid }
+    let hex = occonfig.js_trim(std.text.from_utf8_lossy(bytes.view_of()))
+    if !valid_hex64(hex.clone()) { return invalid }
+    let lower = std.text.ascii_lower_str(hex)
+    let key = std.enc.hex_decode_vec(lower.clone()) ?? return invalid
+    let prefix = "sealed_${hash_hex_bytes_slice(std.crypto.sha256(key.view_of()), 0, 32)}_"
+    Vault {
+        available: true,
+        version_prefix: prefix,
+        backend: "mounted",
+        platform: platform.clone(),
+        data_dir: data_dir.clone(),
+        directory: node_join(data_dir, "plugin-secrets-vault"),
+        credential: file.clone(),
+        key_hex: lower,
+    }
+}
+
+priv fn hash_hex_bytes_slice(bytes: [u8; 32], from: u64, to: u64) -> str {
+    let h = std.enc.hex_str(bytes)
+    h[from..to].clone()
+}
+
+pub fn create_vault(options: VaultOptions) -> Vault needs { std.sys.Fs, std.sys.Env, Tool } {
+    let platform = if options.platform.is_empty() {
+        match std.os.target() {
+            .Linux => "linux",
+            .MacOs => "darwin",
+            .Windows => "win32",
+            _ => "other",
+        }
+    } else {
+        options.platform.clone()
+    }
+    if options.data_dir.is_empty() || !host_absolute(options.data_dir) {
+        return unavailable("no-data-dir", platform, options.data_dir)
+    }
+    if std.sys.Env.var("OPENCHAMBER_PLUGIN_KEY_FILE") is .Some(credential) {
+        return create_mounted_vault(options.data_dir, platform, credential)
+    }
+    if platform == "darwin" {
+        let binary = if options.security_binary.is_empty() { "/usr/bin/security" } else { options.security_binary.clone() }
+        if !Tool.executable(binary.clone()) { return unavailable("no-system-keychain", platform, options.data_dir) }
+        return Vault {
+            available: true,
+            backend: "darwin",
+            platform: platform.clone(),
+            data_dir: options.data_dir.clone(),
+            binary: binary.clone(),
+            keychain_path: options.keychain_path.clone(),
+        }
+    }
+    if platform == "linux" {
+        let wanted = if options.secret_tool_binary.is_empty() { "secret-tool" } else { options.secret_tool_binary.clone() }
+        let path_value = std.sys.Env.var("PATH") ?? ""
+        let .Some(binary) = host_find_on_path(wanted, path_value) else {
+            return unavailable("no-libsecret", platform, options.data_dir)
+        }
+        if !has_secret_service_session() { return unavailable("no-secret-service", platform, options.data_dir) }
+        return Vault {
+            available: true,
+            backend: "linux",
+            platform: platform.clone(),
+            data_dir: options.data_dir.clone(),
+            binary: binary,
+        }
+    }
+    if platform == "win32" {
+        let system_root = if std.sys.Env.var("SystemRoot") is .Some(v) { occonfig.js_trim(v) } else { occonfig.js_trim(std.sys.Env.var("SYSTEMROOT") ?? "") }
+        let fallback = if system_root.is_empty() { "" } else { node_join(node_join(node_join(node_join(system_root, "System32"), "WindowsPowerShell"), "v1.0"), "powershell.exe") }
+        let wanted = if options.powershell_binary.is_empty() { "powershell.exe" } else { options.powershell_binary.clone() }
+        let path_value = std.sys.Env.var("PATH") ?? ""
+        let found = host_find_on_path(wanted, path_value)
+        let binary = if found is .Some(b) { b.clone() } else if !fallback.is_empty() && Tool.executable(fallback.clone()) { fallback.clone() } else { "" }
+        if binary.is_empty() { return unavailable("no-dpapi-powershell", platform, options.data_dir) }
+        return Vault {
+            available: true,
+            backend: "win32",
+            platform: platform.clone(),
+            data_dir: options.data_dir.clone(),
+            binary: binary,
+            directory: node_join(options.data_dir, "plugin-secrets-vault"),
+        }
+    }
+    unavailable("unsupported-platform", platform, options.data_dir)
+}
+
+pub fn server_vault(options: VaultOptions, memory: MountedMemory) -> (Vault, MountedMemory) needs { std.sys.Fs, std.sys.Env, Tool } {
+    let vault = create_vault(options.clone())
+    if std.sys.Env.var("OPENCHAMBER_PLUGIN_KEY_FILE").is_none() { return (vault, memory.clone()) }
+    let version: Option<str> = if vault.version_prefix.is_empty() { .None } else { .Some(vault.version_prefix.clone()) }
+    let have = version.is_some()
+    let next = memory.clone()
+    if !next.known {
+        next.known = true
+        next.prefix = version.clone()
+    }
+    let same = match (next.prefix.clone(), version) {
+        (.Some(a), .Some(b)) => a == b,
+        _ => false,
+    }
+    if !have || !same {
+        next.known = true
+        next.prefix = .None
+        return (unavailable("invalid-credential", vault.platform.clone(), vault.data_dir.clone()), next)
+    }
+    (vault, next)
+}
+
+priv fn tool_run(vault: Vault, args: Vec<str>, input: Option<str>) -> Result<Ran, VaultFailure> needs { Tool } {
+    let ran = Tool.run(vault.binary.clone(), args, input, 15000)
+    if ran.error.is_some() { return .Err(storage_error("Could not run protected plugin secret storage command")) }
+    .Ok(ran)
+}
+
+priv fn code_text(code: Option<i64>) -> str {
+    if code is .Some(n) { "$n" } else { "none" }
+}
+
+priv fn code_is(code: Option<i64>, want: i64) -> bool { code is .Some(n) && n == want }
+
+priv fn lookup_missing(ran: Ran) -> bool {
+    if !code_is(ran.code, 1) || !ran.stdout.is_empty() { return false }
+    let err = occonfig.js_trim(ran.stderr)
+    if err.is_empty() { return true }
+    let low = std.text.ascii_lower_str(err)
+    low.contains("no such secret") || low.contains("not found")
+}
+
+priv fn shell_quote_interactive(value: str) -> str {
+    let out = "\""
+    for c in value.chars() {
+        if c == '\\' { out.push("\\\\") }
+        else if c == '"' { out.push("\\\"") }
+        else if c == '\n' { continue }
+        else { std.text.push_char(mut out, c) }
+    }
+    out.push("\"")
+    out
+}
+
+priv fn printable_keychain_text(value: str) -> bool {
+    if value.is_empty() || value.starts_with(KEYCHAIN_ENCODING) { return false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b < 32 || b > 126 { return false }
+    }
+    true
+}
+
+priv fn mac_get(vault: Vault, key: PluginSecretKey) -> Result<Option<str>, VaultFailure> needs { Tool, std.sys.Fs } {
+    let account = account_of(vault.data_dir, key)?
+    let args: Vec<str> = ["find-generic-password", "-a", account.clone(), "-s", KEYCHAIN_SERVICE, "-w"]
+    if !vault.keychain_path.is_empty() { args.push(vault.keychain_path.clone()) }
+    let ran = tool_run(vault, args, .None)?
+    if code_is(ran.code, 44) { return .Ok(.None) }
+    if !code_is(ran.code, 0) { return .Err(storage_error("Could not read protected plugin secret (exit ${code_text(ran.code)})")) }
+    let text = strip_newline(ran.stdout)
+    if text.starts_with(KEYCHAIN_ENCODING) {
+        let decoded = base64_decode_lenient(text[KEYCHAIN_ENCODING.len()..text.len()])
+        return .Ok(.Some(std.text.from_utf8_lossy(decoded.view_of())))
+    }
+    .Ok(.Some(text))
+}
+
+priv fn mac_set(vault: Vault, key: PluginSecretKey, value: str) -> Result<(), VaultFailure> needs { Tool, std.sys.Fs } {
+    let account = account_of(vault.data_dir, key)?
+    let text = if printable_keychain_text(value) { value.clone() } else { "${KEYCHAIN_ENCODING}${base64_encode(std.bytes.of_str(value).view_of())}" }
+    let hex = std.enc.hex_str(std.bytes.of_str(text).view_of())
+    let keychain = if vault.keychain_path.is_empty() { "" } else { " ${shell_quote_interactive(vault.keychain_path)}" }
+    let input = "add-generic-password -a ${shell_quote_interactive(account.clone())} -s ${shell_quote_interactive(KEYCHAIN_SERVICE)} -U -X ${hex}${keychain}\n"
+    let args: Vec<str> = ["-i"]
+    let ran = tool_run(vault, args, .Some(input))?
+    if !code_is(ran.code, 0) { return .Err(storage_error("Could not store protected plugin secret (exit ${code_text(ran.code)})")) }
+    let stored = mac_get(vault, key)?
+    let kept = match stored {
+        .Some(s) => s == value,
+        .None => false,
+    }
+    if !kept { return .Err(storage_error("Protected plugin secret storage did not keep the new value")) }
+    .Ok(())
+}
+
+priv fn mac_delete(vault: Vault, key: PluginSecretKey) -> Result<(), VaultFailure> needs { Tool, std.sys.Fs } {
+    let account = account_of(vault.data_dir, key)?
+    let keychain = if vault.keychain_path.is_empty() { "" } else { " ${shell_quote_interactive(vault.keychain_path)}" }
+    let input = "delete-generic-password -a ${shell_quote_interactive(account.clone())} -s ${shell_quote_interactive(KEYCHAIN_SERVICE)}${keychain}\n"
+    let args: Vec<str> = ["-i"]
+    let ran = tool_run(vault, args, .Some(input))?
+    if !code_is(ran.code, 0) && !code_is(ran.code, 44) { return .Err(storage_error("Could not delete protected plugin secret (exit ${code_text(ran.code)})")) }
+    if mac_get(vault, key)? is .Some(_) { return .Err(storage_error("Protected plugin secret storage did not delete the secret")) }
+    .Ok(())
+}
+
+priv fn linux_get(vault: Vault, key: PluginSecretKey) -> Result<Option<str>, VaultFailure> needs { Tool, std.sys.Fs } {
+    let account = account_of(vault.data_dir, key)?
+    let args: Vec<str> = ["lookup", "service", KEYCHAIN_SERVICE, "account", account.clone()]
+    let ran = tool_run(vault, args, .None)?
+    if code_is(ran.code, 0) { return .Ok(.Some(strip_newline(ran.stdout))) }
+    if lookup_missing(ran) { return .Ok(.None) }
+    .Err(storage_error("Could not read protected plugin secret (exit ${code_text(ran.code)})"))
+}
+
+priv fn linux_set(vault: Vault, key: PluginSecretKey, value: str) -> Result<(), VaultFailure> needs { Tool, std.sys.Fs } {
+    let account = account_of(vault.data_dir, key)?
+    let args: Vec<str> = ["store", "--label=OpenChamber plugin secret", "service", KEYCHAIN_SERVICE, "account", account.clone()]
+    let ran = tool_run(vault, args, .Some(value.clone()))?
+    if !code_is(ran.code, 0) { return .Err(storage_error("Could not store protected plugin secret (exit ${code_text(ran.code)})")) }
+    .Ok(())
+}
+
+priv fn linux_delete(vault: Vault, key: PluginSecretKey) -> Result<(), VaultFailure> needs { Tool, std.sys.Fs } {
+    let account = account_of(vault.data_dir, key)?
+    let args: Vec<str> = ["clear", "service", KEYCHAIN_SERVICE, "account", account.clone()]
+    let ran = tool_run(vault, args, .None)?
+    if !code_is(ran.code, 0) && !lookup_missing(ran.clone()) {
+        return .Err(storage_error("Could not delete protected plugin secret (exit ${code_text(ran.code)})"))
+    }
+    .Ok(())
+}
+
+priv fn win_file(vault: Vault, key: PluginSecretKey) -> Result<str, VaultFailure> needs { std.sys.Fs } {
+    let account = account_of(vault.data_dir, key)?
+    .Ok(node_join(vault.directory, "${hash_hex(account)}.sealed"))
+}
+
+priv fn win_powershell(vault: Vault, script: str, input: str) -> Result<str, VaultFailure> needs { Tool } {
+    let args: Vec<str> = ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script.clone()]
+    let ran = tool_run(vault, args, .Some(input.clone()))?
+    if !code_is(ran.code, 0) { return .Err(storage_error("Windows protected plugin secret command failed (exit ${code_text(ran.code)})")) }
+    .Ok(occonfig.js_trim(ran.stdout))
+}
+
+priv fn valid_base64_text(text: str) -> bool {
+    if text.is_empty() { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !(is_alnum(c) || c == '+' || c == '/' || c == '=') { return false }
+    }
+    true
+}
+
+priv fn win_get(vault: Vault, key: PluginSecretKey) -> Result<Option<str>, VaultFailure> needs { Tool, std.sys.Fs } {
+    let file = win_file(vault, key)?
+    let bytes = std.sys.Fs.read(file) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Ok(.None),
+        std.sys.IoError { .. } => return .Err(storage_error("Could not read protected plugin secret from disk")),
+    }
+    let sealed = occonfig.js_trim(std.text.from_utf8_lossy(bytes.view_of()))
+    if !valid_base64_text(sealed.clone()) { return .Err(storage_error("Protected plugin secret storage is corrupt")) }
+    let base64 = win_powershell(vault, DPAPI_UNPROTECT_SCRIPT, sealed)?
+    let plain = base64_decode_lenient(base64)
+    .Ok(.Some(std.text.from_utf8_lossy(plain.view_of())))
+}
+
+priv fn win_set(vault: Vault, key: PluginSecretKey, value: str) -> Result<(), VaultFailure> needs { Tool, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let file = win_file(vault, key)?
+    let input = base64_encode(std.bytes.of_str(value).view_of())
+    let sealed = win_powershell(vault, DPAPI_PROTECT_SCRIPT, input)?
+    if !valid_base64_text(sealed.clone()) { return .Err(storage_error("Windows protected plugin secret command returned no data")) }
+    if !ensure_private_dir(vault.directory) { return .Err(storage_error("Could not write protected plugin secret to disk")) }
+    if !write_private_atomic(file, sealed) { return .Err(storage_error("Could not write protected plugin secret to disk")) }
+    .Ok(())
+}
+
+priv fn win_delete(vault: Vault, key: PluginSecretKey) -> Result<(), VaultFailure> needs { std.sys.Fs } {
+    let file = win_file(vault, key)?
+    std.sys.Fs.remove(file) catch {
+        std.sys.IoError { kind: .NotFound, .. } => (),
+        std.sys.IoError { .. } => return .Err(storage_error("Could not delete protected plugin secret from disk")),
+    }
+    std.sys.Fs.remove(vault.directory) catch { std.sys.IoError { .. } => () }
+    .Ok(())
+}
+
+priv fn sealed_identity(key: PluginSecretKey) -> Vec<u8> {
+    let rows: Vec<std.json.Value> = [.Str(key.guest_id.clone()), .Str(key.installation_id.clone()), .Str(key.field_id.clone()), .Str(key.version.clone())]
+    let text = ocext.list(rows).encode()
+    std.bytes.of_str(text)
+}
+
+priv fn mounted_record(vault: Vault, key: PluginSecretKey) -> Result<(Vec<u8>, str), VaultFailure> {
+    if !key.version.starts_with(vault.version_prefix.clone()) { return .Err(storage_error("Restore the original plugin storage key.")) }
+    let identity = sealed_identity(key)
+    let h = hash_hex(std.text.from_utf8_lossy(identity.view_of()))
+    .Ok((identity.clone(), node_join(vault.directory, "$h.sealed")))
+}
+
+priv fn mounted_get(vault: Vault, key: PluginSecretKey) -> Result<Option<str>, VaultFailure> needs { std.sys.Fs } {
+    let (identity, file) = mounted_record(vault, key)?
+    let raw = std.sys.Fs.read(file) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Ok(.None),
+        std.sys.IoError { .. } => return .Err(storage_error("Could not read encrypted plugin secret.")),
+    }
+    let text = std.text.from_utf8_lossy(raw.view_of())
+    let bytes = base64_decode_lenient(text)
+    if bytes.len() < 29 { return .Err(storage_error("Could not read encrypted plugin secret.")) }
+    let key_bytes = std.enc.hex_decode_vec(vault.key_hex.clone()) ?? return .Err(storage_error("Could not read encrypted plugin secret."))
+    let sealed = std.bytes.Bytes.new()
+    sealed.push_bytes(bytes.view_of()[28..bytes.len()])
+    sealed.push_bytes(bytes.view_of()[12..28])
+    let plain = std.bytes.Bytes.new()
+    std.crypto.aes_gcm_open(key_bytes.view_of(), bytes.view_of()[0..12], identity.view_of(), sealed.view_of(), mut plain) catch {
+        _ => return .Err(storage_error("Could not read encrypted plugin secret.")),
+    }
+    .Ok(.Some(std.text.from_utf8_lossy(plain.view_of())))
+}
+
+priv fn mounted_set(vault: Vault, key: PluginSecretKey, value: str) -> Result<(), VaultFailure> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let (identity, file) = mounted_record(vault, key)?
+    let iv = std.sys.Random.bytes(12) ?? return .Err(plain_error("Could not get random bytes"))
+    let key_bytes = std.enc.hex_decode_vec(vault.key_hex.clone()) ?? return .Err(plain_error("Invalid plugin secret key"))
+    let sealed = std.bytes.Bytes.new()
+    std.crypto.aes_gcm_seal(key_bytes.view_of(), iv.view_of(), identity.view_of(), std.bytes.of_str(value).view_of(), mut sealed) catch {
+        _ => return .Err(plain_error("Could not encrypt plugin secret")),
+    }
+    let file_bytes = std.bytes.Bytes.new()
+    file_bytes.push_bytes(iv.view_of())
+    file_bytes.push_bytes(sealed.view_of()[sealed.len() - 16..sealed.len()])
+    file_bytes.push_bytes(sealed.view_of()[0..sealed.len() - 16])
+    if !ensure_private_dir(vault.directory) { return .Err(plain_error("Could not write protected plugin secret")) }
+    if !write_private_atomic(file, base64_encode(file_bytes.view_of())) { return .Err(plain_error("Could not write protected plugin secret")) }
+    .Ok(())
+}
+
+priv fn mounted_delete(vault: Vault, key: PluginSecretKey) -> Result<(), VaultFailure> needs { std.sys.Fs } {
+    let (_identity, file) = mounted_record(vault, key)?
+    std.sys.Fs.remove(file) catch {
+        std.sys.IoError { kind: .NotFound, .. } => (),
+        std.sys.IoError { .. } => return .Err(plain_error("Could not delete protected plugin secret")),
+    }
+    .Ok(())
+}
+
+pub fn vault_get(vault: Vault, key: PluginSecretKey) -> Result<Option<str>, VaultFailure> needs { std.sys.Fs, Tool } {
+    if !vault.available { return .Err(storage_error("Protected plugin secret storage is unavailable: ${vault.reason}")) }
+    match vault.backend.clone() {
+        "mounted" => mounted_get(vault, key),
+        "linux" => linux_get(vault, key),
+        "darwin" => mac_get(vault, key),
+        "win32" => win_get(vault, key),
+        _ => .Err(storage_error("Protected plugin secret storage is unavailable: ${vault.reason}")),
+    }
+}
+
+pub fn vault_set(vault: Vault, key: PluginSecretKey, value: str) -> Result<(), VaultFailure> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Tool } {
+    if !vault.available { return .Err(storage_error("Protected plugin secret storage is unavailable: ${vault.reason}")) }
+    match vault.backend.clone() {
+        "mounted" => mounted_set(vault, key, value),
+        "linux" => linux_set(vault, key, value),
+        "darwin" => mac_set(vault, key, value),
+        "win32" => win_set(vault, key, value),
+        _ => .Err(storage_error("Protected plugin secret storage is unavailable: ${vault.reason}")),
+    }
+}
+
+pub fn vault_delete(vault: Vault, key: PluginSecretKey) -> Result<(), VaultFailure> needs { std.sys.Fs, Tool } {
+    if !vault.available { return .Err(storage_error("Protected plugin secret storage is unavailable: ${vault.reason}")) }
+    match vault.backend.clone() {
+        "mounted" => mounted_delete(vault, key),
+        "linux" => linux_delete(vault, key),
+        "darwin" => mac_delete(vault, key),
+        "win32" => win_delete(vault, key),
+        _ => .Err(storage_error("Protected plugin secret storage is unavailable: ${vault.reason}")),
+    }
+}
+
+// `fields` is the object of field id to version, in the order to report them.
+pub fn unreadable_fields(vault: Vault, guest_id: str, installation_id: str, fields: std.json.Value) -> Vec<str> needs { std.sys.Fs, Tool } {
+    let unreadable: Vec<str> = []
+    if vault.version_prefix.is_empty() { return unreadable }
+    for field_id in ocext.names(fields) {
+        let version = ocext.text(fields, field_id.clone())
+        if !accepts_version(vault, version.clone()) { continue }
+        let key = PluginSecretKey { guest_id: guest_id.clone(), installation_id: installation_id.clone(), field_id: field_id.clone(), version: version.clone() }
+        let value: Option<str> = match vault_get(vault, key) { .Ok(v) => v, .Err(_) => .None }
+        if value.is_none() { unreadable.push(field_id.clone()) }
+    }
+    unreadable
+}
+
+pub fn bindings_file(data_dir: str) -> str { node_join(data_dir, PLUGIN_SECRET_BINDINGS_FILE) }
+
+pub struct Binding {
+    pub directory: str
+    pub guest_id: str
+    pub installation_id: str
+    pub fields: std.json.Value
+}
+
+priv fn binding_json(binding: Binding) -> Option<std.json.Value> {
+    if binding.directory.is_empty() || binding.directory.contains("\0") || !host_absolute(binding.directory) { return .None }
+    if !valid_secret_id(binding.guest_id) || !valid_installation_id(binding.installation_id) { return .None }
+    if !binding.fields.is_object() { return .None }
+    let names = ocext.names(binding.fields)
+    if names.len() > 32 { return .None }
+    let fields = std.json.object()
+    for key in names {
+        if !valid_field_id(key.clone()) { return .None }
+        let value = ocext.field(binding.fields, key.clone())
+        let .Some(text_value) = value.as_str() else { return .None }
+        if !valid_secret_version(text_value.clone()) { return .None }
+        fields.push(key, .Str(text_value.clone()))
+    }
+    let out = std.json.object()
+    out.push("directory", .Str(binding.directory.clone()))
+    out.push("guestId", .Str(binding.guest_id.clone()))
+    out.push("installationId", .Str(binding.installation_id.clone()))
+    out.push("fields", fields.finish())
+    .Some(out.finish())
+}
+
+// readPluginSecretBindings: any unreadable or malformed file is an empty list.
+pub fn read_bindings(data_dir: str) -> Vec<Binding> needs { std.sys.Fs } {
+    let bindings: Vec<Binding> = []
+    let bytes = std.sys.Fs.read(bindings_file(data_dir)) catch { std.sys.IoError { .. } => return bindings }
+    let doc = std.json.Value.parse(std.text.from_utf8_lossy(bytes.view_of())) ?? return bindings
+    let doc = dedupe_json(doc)
+    if !doc.is_object() { return bindings }
+    if ocext.names(doc).len() != 2 || !occonfig.has(doc, "version") || !occonfig.has(doc, "plugins") { return bindings }
+    let version = ocext.field(doc, "version")
+    if version.as_f64() != .Some(1.0) { return bindings }
+    let plugins = ocext.field(doc, "plugins")
+    if !plugins.is_array() { return bindings }
+    for i in 0..plugins.len() {
+        let item = plugins.at(i) ?? return []
+        if !item.is_object() || ocext.names(item).len() != 4 { return [] }
+        for key in ["directory", "guestId", "installationId", "fields"] { if !occonfig.has(item, key) { return [] } }
+        let directory = ocext.field(item, "directory")
+        let guest_id = ocext.field(item, "guestId")
+        let installation_id = ocext.field(item, "installationId")
+        let fields = ocext.field(item, "fields")
+        let .Some(directory_text) = directory.as_str() else { return [] }
+        let .Some(guest_text) = guest_id.as_str() else { return [] }
+        let .Some(installation_text) = installation_id.as_str() else { return [] }
+        if !fields.is_object() { return [] }
+        let names = ocext.names(fields)
+        if names.len() > 32 { return [] }
+        let canonical = std.json.object()
+        for key in names {
+            if !valid_field_id(key.clone()) { return [] }
+            let .Some(value_text) = ocext.field(fields, key.clone()).as_str() else { return [] }
+            if !valid_secret_version(value_text.clone()) { return [] }
+            canonical.push(key, .Str(value_text.clone()))
+        }
+        let binding = Binding { directory: directory_text.clone(), guest_id: guest_text.clone(), installation_id: installation_text.clone(), fields: canonical.finish() }
+        if binding_json(binding.clone()).is_none() { return [] }
+        bindings.push(binding)
+    }
+    bindings
+}
+
+pub fn write_bindings(data_dir: str, bindings: Vec<Binding>) -> Result<(), str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let rows: Vec<std.json.Value> = []
+    for binding in bindings.clone() {
+        let normalized = Binding {
+            directory: node_resolve(binding.directory),
+            guest_id: binding.guest_id.clone(),
+            installation_id: binding.installation_id.clone(),
+            fields: binding.fields.clone(),
+        }
+        let .Some(row) = binding_json(normalized) else { return .Err("Invalid plugin secret bindings") }
+        rows.push(row)
+    }
+    let doc = std.json.object()
+    doc.push("version", std.json.Value.from_u64(1))
+    doc.push("plugins", ocext.list(rows))
+    let text = "${pretty_value(doc.finish())}\n"
+    if !ensure_dir(data_dir) { return .Err("Could not create plugin secret bindings folder") }
+    if !write_private_atomic(bindings_file(data_dir), text) { return .Err("Could not write plugin secret bindings") }
+    .Ok(())
+}
+
+pub fn resolve_markers(target: str, options: std.json.Value, vault: Option<Vault>, bindings: Vec<Binding>) -> ResolvedOptions needs { std.sys.Fs, Tool } {
+    let empty_options = std.json.object().finish()
+    if options.is_null() { return ResolvedOptions { options: empty_options } }
+    if !options.is_object() { return ResolvedOptions { options: options.clone() } }
+    let entries = ocext.names(options)
+    let has_marker = false
+    for key in entries.clone() { if is_marker(ocext.field(options, key)) { has_marker = true } }
+    if !has_marker { return ResolvedOptions { options: options.clone() } }
+    let target_dir = node_resolve(target)
+    let found: Option<Binding> = .None
+    for binding in bindings.clone() {
+        if node_resolve(binding.directory.clone()) == target_dir { found = .Some(binding.clone()); break }
+    }
+    let resolved_rows: Vec<(str, std.json.Value)> = []
+    for key in entries {
+        let value = ocext.field(options, key.clone())
+        if !is_marker(value.clone()) {
+            resolved_rows.push((key.clone(), value.clone()))
+            continue
+        }
+        let .Some(binding) = found.clone() else { continue }
+        if !occonfig.has(binding.fields, key.clone()) { continue }
+        let version = ocext.text(binding.fields, key.clone())
+        let .Some(actual_vault) = vault.clone() else { continue }
+        if !accepts_version(actual_vault.clone(), version.clone()) { continue }
+        let secret_key = PluginSecretKey {
+            guest_id: binding.guest_id.clone(),
+            installation_id: binding.installation_id.clone(),
+            field_id: key.clone(),
+            version: version.clone(),
+        }
+        let secret: Option<str> = match vault_get(actual_vault, secret_key) {
+            .Ok(.Some(value)) => if !value.is_empty() { .Some(value.clone()) } else { .None },
+            _ => .None,
+        }
+        if secret is .Some(secret_value) { resolved_rows.push((key.clone(), .Str(secret_value.clone()))) }
+    }
+    let resolved = object_value(resolved_rows.clone())
+    let sorted = resolved_rows.clone()
+    sorted.sort_by() { a, b => locale_order(a.0, b.0) }
+    let pairs: Vec<std.json.Value> = []
+    for (key, value) in sorted {
+        let pair: Vec<std.json.Value> = [.Str(key.clone()), plain_value(value)]
+        pairs.push(ocext.list(pair))
+    }
+    let digest = hash_hex(ocext.list(pairs).encode())
+    ResolvedOptions { options: resolved, revision: .Some(digest) }
+}
+
+pub fn runtime_resolve(target: str, options: std.json.Value, provided: Option<Vault>) -> ResolvedOptions needs { std.sys.Fs, std.sys.Env, Tool } {
+    if options.is_null() { return ResolvedOptions { options: std.json.object().finish() } }
+    if !options.is_object() { return ResolvedOptions { options: options.clone() } }
+    let has_marker = false
+    for key in ocext.names(options.clone()) { if is_marker(ocext.field(options.clone(), key)) { has_marker = true } }
+    if !has_marker { return ResolvedOptions { options: options.clone() } }
+    let data_dir = occonfig.js_trim(std.sys.Env.var(PLUGIN_SECRETS_DIR_ENV) ?? "")
+    let has_dir = !data_dir.is_empty() && host_absolute(data_dir.clone())
+    let vault: Option<Vault> = if provided is .Some(v) { .Some(v.clone()) } else if has_dir {
+        .Some(create_vault(VaultOptions { data_dir: data_dir.clone() }))
+    } else { .None }
+    let bindings = if has_dir { read_bindings(data_dir) } else { [] }
+    resolve_markers(target, options, vault, bindings)
+}
+
+// The default locale's order for ASCII option keys: punctuation before digits before letters,
+// letters folded for the primary weight, lowercase before uppercase on a tie.
+priv fn locale_order(a: str, b: str) -> Ordering {
+    let n = std.num.min(a.len(), b.len())
+    for i in 0..n {
+        let wa = collation_primary(a.byte(i))
+        let wb = collation_primary(b.byte(i))
+        if wa != wb { return if wa < wb { std.Ordering.Less } else { std.Ordering.Greater } }
+    }
+    if a.len() != b.len() { return if a.len() < b.len() { std.Ordering.Less } else { std.Ordering.Greater } }
+    for i in 0..a.len() {
+        let ca = a.byte(i)
+        let cb = b.byte(i)
+        if ca != cb {
+            let la = is_letter(ca) && ca >= 'A' && ca <= 'Z'
+            let lb = is_letter(cb) && cb >= 'A' && cb <= 'Z'
+            if la != lb { return if lb { std.Ordering.Less } else { std.Ordering.Greater } }
+            return if ca < cb { std.Ordering.Less } else { std.Ordering.Greater }
+        }
+    }
+    std.Ordering.Equal
+}
+
+priv fn collation_primary(c: u8) -> u64 {
+    if c == '_' { return 1 }
+    if c == '-' { return 2 }
+    if c == '.' { return 3 }
+    if c >= '0' && c <= '9' { return 4 + (c - '0').to_u64() }
+    let low = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+    if low >= 'a' && low <= 'z' { return 14 + (low - 'a').to_u64() }
+    100 + c.to_u64()
+}

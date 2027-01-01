@@ -1,0 +1,222 @@
+namespace ocextwork
+
+priv fn wt_read_json(path: str) -> std.json.Value needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if text.is_empty() { return .Null }
+    std.json.Value.parse(text) ?? .Null
+}
+
+priv fn wt_write_json(path: str, value: std.json.Value) needs { std.sys.Fs } {
+    std.sys.write_text(path, value.encode()) ?? ()
+}
+
+priv fn wt_clear(base: str) needs { std.sys.Fs } {
+    wt_write_json("$base/asks.json", ocext.list([]))
+    wt_write_json("$base/responses.json", ocext.list([]))
+}
+
+priv fn wt_response(status: u16, body: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("status", std.json.Value.from_u64(status.to_u64()))
+    o.push("body", .Str(body.clone()))
+    o.finish()
+}
+
+priv fn wt_error(code: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("error", .Str(code.clone()))
+    o.push("message", .Str("failed".clone()))
+    o.finish()
+}
+
+priv fn wt_set_responses(base: str, rows: Vec<std.json.Value>) needs { std.sys.Fs } {
+    wt_write_json("$base/responses.json", ocext.list(rows))
+}
+
+priv fn wt_ask_json(guest: std.json.Value, ask: Ask) -> std.json.Value {
+    let o = std.json.object()
+    o.push("guestId", .Str(occonfig.text(guest, "id")))
+    o.push("method", .Str(ask.method.clone()))
+    o.push("path", .Str(ask.path.clone()))
+    match ask.body.clone() {
+        .Some(text) => o.push("body", .Str(text)),
+        .None => o.push("body", .Null),
+    }
+    o.push("accept", .Str(ask.accept.clone()))
+    o.push("timeout_ms", std.json.Value.from_u64(ask.timeout_ms))
+    o.push("idle_ms", std.json.Value.from_u64(ask.idle_ms))
+    o.push("max_bytes", std.json.Value.from_u64(ask.max_bytes))
+    o.finish()
+}
+
+priv layer FakeWidgetService(base: str): Service needs { std.sys.Fs } {
+    fn ask(guest: std.json.Value, request: Ask) -> Result<Got, (str, str)> {
+        let asks = ocext.items(wt_read_json("$base/asks.json"))
+        asks.push(wt_ask_json(guest.clone(), request))
+        wt_write_json("$base/asks.json", ocext.list(asks))
+        let responses = ocext.items(wt_read_json("$base/responses.json"))
+        if responses.is_empty() { return .Err(("NO_SERVICE".clone(), "empty".clone())) }
+        let first = responses[0].clone()
+        let rest: Vec<std.json.Value> = []
+        for i in 1..responses.len() { rest.push(responses[i].clone()) }
+        wt_write_json("$base/responses.json", ocext.list(rest))
+        if occonfig.field(first.clone(), "error").as_str() is .Some(code) {
+            return .Err((code.clone(), "failed".clone()))
+        }
+        let status = (occonfig.field(first.clone(), "status").as_u64() ?? 0).to_u16()
+        .Ok(Got { status, body: occonfig.text(first, "body") })
+    }
+}
+
+priv fn wt_asks(base: str) -> Vec<std.json.Value> needs { std.sys.Fs } {
+    ocext.items(wt_read_json("$base/asks.json"))
+}
+
+priv fn wt_guest() -> std.json.Value {
+    ocmanifest.parse_json(r#"{"id":"ci","name":"CI","packageRoot":"/pkg","enabled":true,"storageId":"install-1","version":"1.0.0","revision":0,"service":{"entry":"service/main.js","runtime":"host"},"inlineWidgets":[{"name":"CiRun","description":"A CI run","args":["id"],"widget":{"parts":[{"text":"Build #{id}"}]},"content":{"path":"/widgets/run"}},{"name":"CiAction","args":["id"]}],"capabilityGrants":["service","inlineWidgets"]}"#) ?? .Null
+}
+
+priv fn wt_content_request(args: str = r#"{"id":"7"}"#, installation: str = r#"{"storageId":"install-1","version":"1.0.0"}"#) -> std.json.Value {
+    let raw = "{\"name\":\"CiRun\",\"args\":$args,\"installation\":$installation}"
+    ocmanifest.parse_json(raw) ?? .Null
+}
+
+priv fn wt_action_request(path: str = "/rerun", extra: str = r#","body":{"id":"7"}"#) -> std.json.Value {
+    let raw = "{\"name\":\"CiRun\",\"args\":{\"id\":\"7\"},\"installation\":{\"storageId\":\"install-1\",\"version\":\"1.0.0\"},\"path\":\"$path\"$extra}"
+    ocmanifest.parse_json(raw) ?? .Null
+}
+
+test "inline widget content and action routes with a fake service" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocwork-widgets")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        wt_clear(base.clone())
+        let guest = wt_guest()
+        let drawn = r#"{"tone":"success","parts":[{"icon":"checkbox-circle-line"},{"text":"Build #1234"},{"badge":"passed","tone":"success"}]}"#
+        let expected_widget = std.json.Value.parse(drawn) ?? .Null
+        wt_set_responses(base.clone(), [wt_response(200, drawn.clone()), wt_response(204, "".clone()), wt_response(200, r#"{"ok":true}"#)])
+        provide { FakeWidgetService(base.clone()) } {
+            let content = widget_content(guest.clone(), wt_content_request())
+            assert content.status == 200
+            assert ocmanifest.same_value(occonfig.field(content.clone().body, "widget"), expected_widget.clone())
+            let asks = wt_asks(base.clone())
+            assert asks.len() == 1
+            assert occonfig.text(asks[0].clone(), "method") == "POST" && occonfig.text(asks[0].clone(), "path") == "/widgets/run"
+            assert occonfig.text(asks[0].clone(), "body") == r#"{"name":"CiRun","args":{"id":"7"}}"#
+            assert occonfig.field(asks[0].clone(), "timeout_ms").as_u64() == .Some(5000)
+            assert occonfig.field(asks[0].clone(), "idle_ms").as_u64() == .Some(600000)
+            assert occonfig.field(asks[0].clone(), "max_bytes").as_u64() == .Some(64000)
+            let action = widget_action(guest.clone(), wt_action_request())
+            assert action.status == 200 && ocmanifest.same_value(.Bool(true), occonfig.field(action.clone().body, "ok"))
+            let asks2 = wt_asks(base.clone())
+            assert asks2.len() == 2
+            assert occonfig.text(asks2[1].clone(), "path") == "/rerun" && occonfig.text(asks2[1].clone(), "body") == r#"{"id":"7"}"#
+            assert occonfig.field(asks2[1].clone(), "timeout_ms").as_u64() == .Some(20000)
+            assert occonfig.field(asks2[1].clone(), "max_bytes").as_u64() == .Some(16000)
+            let action2 = widget_action(guest.clone(), wt_action_request("/other", ""))
+            assert action2.status == 200
+            let asks3 = wt_asks(base.clone())
+            assert occonfig.field(asks3[2].clone(), "body").is_null()
+            // Null and string bodies are JSON encoded.
+            wt_set_responses(base.clone(), [wt_response(200, ""), wt_response(200, "")])
+            assert widget_action(guest.clone(), wt_action_request("/null", r#","body":null"#)).status == 200
+            assert widget_action(guest.clone(), wt_action_request("/str", r#","body":"x""#)).status == 200
+            let asks4 = wt_asks(base.clone())
+            assert occonfig.text(asks4[3].clone(), "body") == "null" && occonfig.text(asks4[4].clone(), "body") == "\"x\""
+            // Actions succeed only on a 2xx status.
+            wt_set_responses(base.clone(), [wt_response(199, ""), wt_response(300, ""), wt_response(299, "")])
+            assert widget_action(guest.clone(), wt_action_request()).status == 502
+            assert widget_action(guest.clone(), wt_action_request()).status == 502
+            assert widget_action(guest.clone(), wt_action_request()).status == 200
+            // Keep-running services have no idle stop.
+            let keep = ocext.assign(guest.clone(), "service", ocext.assign(occonfig.field(guest.clone(), "service"), "keepRunning", .Bool(true)))
+            wt_set_responses(base.clone(), [wt_response(200, drawn.clone()), wt_response(200, "")])
+            assert widget_content(keep.clone(), wt_content_request()).status == 200
+            assert widget_action(keep.clone(), wt_action_request()).status == 200
+            let asks5 = wt_asks(base.clone())
+            assert occonfig.field(asks5[8].clone(), "idle_ms").as_u64() == .Some(0)
+            assert occonfig.field(asks5[9].clone(), "idle_ms").as_u64() == .Some(0)
+            // Bad service answers all become WIDGET_FAILED.
+            wt_clear(base.clone())
+            wt_set_responses(base.clone(), [
+                wt_response(200, r#"{"parts":[]}"#),
+                wt_response(200, r#"{"parts":[{"text":"x","onclick":"y"}]}"#),
+                wt_response(200, r#"not json"#),
+                wt_response(500, drawn.clone()),
+                wt_error("NO_SERVICE"),
+            ])
+            for _ in 0..5 {
+                let bad = widget_content(guest.clone(), wt_content_request())
+                assert bad.status == 502 && occonfig.text(bad.body, "error") == "WIDGET_FAILED"
+            }
+            // Installation changes refuse before calling the service.
+            wt_clear(base.clone())
+            let reinstalled = ocext.assign(guest.clone(), "storageId", .Str("install-2".clone()))
+            let updated = ocext.assign(guest.clone(), "version", .Str("1.0.1".clone()))
+            let replaced = ocext.assign(guest.clone(), "revision", std.json.Value.from_u64(1))
+            assert widget_content(reinstalled.clone(), wt_content_request()).status == 404
+            assert widget_content(updated.clone(), wt_content_request()).status == 404
+            assert widget_content(replaced.clone(), wt_content_request()).status == 404
+            assert widget_action(reinstalled, wt_action_request()).status == 404
+            assert wt_asks(base.clone()).is_empty()
+            wt_set_responses(base.clone(), [wt_response(200, drawn.clone())])
+            assert widget_content(updated.clone(), wt_content_request(r#"{"id":"7"}"#, r#"{"storageId":"install-1","version":"1.0.1"}"#)).status == 200
+            assert widget_action(replaced.clone(), wt_action_request()).status == 404
+            // Matching installation without version/revision keeps the old undefined and zero rules.
+            let bare = ocmanifest.parse_json(r#"{"id":"bare","name":"Bare","packageRoot":"/p","enabled":true,"service":{"entry":"s"},"inlineWidgets":[{"name":"CiRun","args":["id"],"content":{"path":"/w"}}],"capabilityGrants":["service","inlineWidgets"]}"#) ?? .Null
+            wt_set_responses(base.clone(), [wt_response(200, drawn.clone())])
+            let bare_req = ocmanifest.parse_json(r#"{"name":"CiRun","args":{"id":"1"},"installation":{}}"#) ?? .Null
+            assert widget_content(bare.clone(), bare_req).status == 200
+            let empty_version = ocmanifest.parse_json(r#"{"name":"CiRun","args":{"id":"1"},"installation":{"version":""}}"#) ?? .Null
+            assert widget_content(bare.clone(), empty_version).status == 404
+            // Request validation errors.
+            let asks_before = wt_asks(base.clone()).len()
+            assert widget_content(guest.clone(), ocmanifest.parse_json(r#"{"name":"CiRun","args":{"id":"7"}}"#) ?? .Null).status == 400
+            assert widget_content(guest.clone(), .Null).status == 400
+            assert widget_content(guest.clone(), ocmanifest.parse_json(r#"{"name":"ciRun","args":{},"installation":{}}"#) ?? .Null).status == 400
+            assert widget_content(guest.clone(), wt_content_request(r#"{"a":"1","b":"2","c":"3","d":"4","e":"5"}"#)).status == 400
+            assert widget_content(guest.clone(), wt_content_request(r#"{"id":"7"}"#, r#"{"revision":1.5}"#)).status == 400
+            assert widget_content(guest.clone(), ocmanifest.parse_json(r#"{"name":"CiRun","args":{},"installation":{},"extra":1}"#) ?? .Null).status == 400
+            assert widget_action(guest.clone(), ocmanifest.parse_json(r#"{"name":"CiRun","args":{},"installation":{}}"#) ?? .Null).status == 400
+            assert widget_action(guest.clone(), wt_action_request("rerun", "")).status == 400
+            assert widget_action(guest.clone(), wt_action_request("/a/../b", "")).status == 400
+            assert widget_action(guest.clone(), wt_action_request("/a\\\\b", "")).status == 400
+            let long_path = "/${"a".repeat(2000)}"
+            assert widget_action(guest.clone(), wt_action_request(long_path, "")).status == 400
+            assert widget_action(guest.clone(), wt_action_request("/x", r#","extra":1"#)).status == 400
+            assert wt_asks(base.clone()).len() == asks_before
+            // Declared widget rules.
+            assert widget_content(guest.clone(), ocmanifest.parse_json(r#"{"name":"CiAction","args":{"id":"1"},"installation":{}}"#) ?? .Null).status == 404
+            assert widget_action(guest.clone(), ocmanifest.parse_json(r#"{"name":"CiAction","args":{"id":"1"},"installation":{},"path":"/x"}"#) ?? .Null).status == 404
+            assert widget_content(guest.clone(), ocmanifest.parse_json(r#"{"name":"CiRun","args":{"other":"1"},"installation":{}}"#) ?? .Null).status == 404
+            assert widget_content(guest.clone(), ocmanifest.parse_json(r#"{"name":"CiRun","args":{"id":"1","x":"2"},"installation":{}}"#) ?? .Null).status == 404
+            assert widget_content(guest.clone(), ocmanifest.parse_json(r#"{"name":"CiB","args":{"id":"1"},"installation":{}}"#) ?? .Null).status == 404
+            assert widget_action(guest.clone(), ocmanifest.parse_json(r#"{"name":"CiRun","args":{"other":"1"},"installation":{},"path":"/x"}"#) ?? .Null).status == 404
+            // A widget without content can still run its action.
+            let widgets = ocext.items(occonfig.field(guest.clone(), "inlineWidgets"))
+            let one_widget: Vec<std.json.Value> = [widgets[1].clone()]
+            let with_action = ocext.assign(guest.clone(), "inlineWidgets", ocext.list(one_widget))
+            wt_set_responses(base.clone(), [wt_response(200, "")])
+            let action_req = ocmanifest.parse_json(r#"{"name":"CiAction","args":{"id":"1"},"installation":{"storageId":"install-1","version":"1.0.0"},"path":"/go"}"#) ?? .Null
+            assert widget_action(with_action.clone(), action_req.clone()).status == 200
+            let content_req = ocmanifest.parse_json(r#"{"name":"CiAction","args":{"id":"1"},"installation":{"storageId":"install-1","version":"1.0.0"}}"#) ?? .Null
+            assert widget_content(with_action.clone(), content_req).status == 404
+            // Paused, unapproved or incomplete grants cannot draw or act.
+            let paused = ocext.assign(guest.clone(), "enabled", .Bool(false))
+            assert widget_content(paused.clone(), wt_content_request()).status == 404
+            let no_grant = ocext.assign(guest.clone(), "capabilityGrants", ocext.string_list(["service".clone()]))
+            assert widget_content(no_grant.clone(), wt_content_request()).status == 404
+            let no_service_grant = ocext.assign(guest.clone(), "capabilityGrants", ocext.string_list(["inlineWidgets".clone()]))
+            assert widget_content(no_service_grant.clone(), wt_content_request()).status == 404
+            let no_service = ocext.without(guest.clone(), "service")
+            assert widget_content(no_service.clone(), wt_content_request()).status == 404
+            let unapproved = ocext.assign(guest.clone(), "filesystem", ocext.string_list(["/x/**".clone()]))
+            assert widget_content(unapproved.clone(), wt_content_request()).status == 404
+            let no_widgets = ocext.assign(guest.clone(), "inlineWidgets", ocext.list([]))
+            assert widget_content(no_widgets, wt_content_request()).status == 404
+            assert widget_content(.Null, wt_content_request()).status == 404
+            assert wt_asks(base.clone()).len() == asks_before + 1
+        }
+    }
+}

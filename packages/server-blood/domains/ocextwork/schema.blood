@@ -1,0 +1,221 @@
+namespace ocextwork
+
+priv fn kind_name(v: Option<std.json.Value>) -> str {
+    match v {
+        .None => "undefined",
+        .Some(x) => {
+            if x.is_null() { return "null" }
+            if x.is_str() { return "string" }
+            if x.is_bool() { return "boolean" }
+            if x.is_number() { return "number" }
+            if x.is_array() { return "array" }
+            "object"
+        }
+    }
+}
+
+priv fn type_error(expected: str, v: Option<std.json.Value>) -> str {
+    "Invalid input: expected $expected, received ${kind_name(v)}"
+}
+
+priv fn get_field(obj: std.json.Value, key: str) -> Option<std.json.Value> {
+    match obj.get_view(key) {
+        .Some(v) => .Some(v.to_owned()),
+        .None => .None,
+    }
+}
+
+priv fn obj_value(v: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    match v {
+        .Some(x) => if x.is_object() { .Ok(x.clone()) } else { .Err(type_error("object", .Some(x.clone()))) },
+        .None => .Err(type_error("object", .None)),
+    }
+}
+
+priv fn record_value(v: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    match v {
+        .Some(x) => if x.is_object() { .Ok(x.clone()) } else { .Err(type_error("record", .Some(x.clone()))) },
+        .None => .Err(type_error("record", .None)),
+    }
+}
+
+priv fn string_value(v: Option<std.json.Value>) -> Result<str, str> {
+    match v {
+        .Some(x) => match x.as_str() {
+            .Some(s) => .Ok(s.clone()),
+            .None => .Err(type_error("string", .Some(x.clone()))),
+        },
+        .None => .Err(type_error("string", .None)),
+    }
+}
+
+priv fn string_trimmed(v: Option<std.json.Value>, min: u64, max: u64) -> Result<str, str> {
+    let raw = match string_value(v) { .Ok(s) => s, .Err(e) => return .Err(e) }
+    let s = occonfig.js_trim(raw)
+    let n = occonfig.js_length(s.clone())
+    if n < min { return .Err("Too small: expected string to have >=$min characters") }
+    if n > max { return .Err("Too big: expected string to have <=$max characters") }
+    .Ok(s)
+}
+
+priv fn string_max(v: Option<std.json.Value>, max: u64) -> Result<str, str> {
+    let s = match string_value(v) { .Ok(s) => s, .Err(e) => return .Err(e) }
+    if occonfig.js_length(s.clone()) > max {
+        return .Err("Too big: expected string to have <=$max characters")
+    }
+    .Ok(s)
+}
+
+priv fn string_pattern(v: Option<std.json.Value>, ok: bool, pattern: str) -> Result<str, str> {
+    let s = match string_value(v) { .Ok(s) => s, .Err(e) => return .Err(e) }
+    if !ok { return .Err("Invalid string: must match pattern $pattern") }
+    .Ok(s)
+}
+
+priv fn enum_value(v: Option<std.json.Value>, options: Vec<str>) -> Result<str, str> {
+    if v is .Some(x) {
+        if x.as_str() is .Some(s) {
+            if options.contains(s.clone()) { return .Ok(s.clone()) }
+        }
+    }
+    let joined: Vec<str> = []
+    for option in options { joined.push("\"$option\"") }
+    .Err("Invalid option: expected one of ${std.text.join(joined, "|")}")
+}
+
+priv fn bool_value(v: Option<std.json.Value>) -> Result<bool, str> {
+    match v {
+        .Some(x) => match x.as_bool() {
+            .Some(b) => .Ok(b),
+            .None => .Err(type_error("boolean", .Some(x.clone()))),
+        },
+        .None => .Err(type_error("boolean", .None)),
+    }
+}
+
+priv fn number_value(v: Option<std.json.Value>) -> Result<f64, str> {
+    match v {
+        .Some(x) => if x.is_number() {
+            let n = x.as_f64() ?? 0.0
+            if n.is_finite() { return .Ok(n) }
+            .Err(type_error("number", .Some(x.clone())))
+        } else { .Err(type_error("number", .Some(x.clone()))) },
+        .None => .Err(type_error("number", .None)),
+    }
+}
+
+priv fn int_value(v: Option<std.json.Value>) -> Result<f64, str> {
+    let n = match number_value(v) { .Ok(n) => n, .Err(e) => return .Err(e) }
+    if std.f64.floor(n) != n { return .Err("Invalid input: expected int, received number") }
+    if n > 9007199254740991.0 { return .Err("Too big: expected int to be <=9007199254740991") }
+    if n < -9007199254740991.0 { return .Err("Too small: expected int to be >=-9007199254740991") }
+    .Ok(n)
+}
+
+priv fn array_value(v: Option<std.json.Value>) -> Result<Vec<std.json.Value>, str> {
+    match v {
+        .Some(x) => if x.is_array() {
+            let out: Vec<std.json.Value> = []
+            for i in 0..x.len() { out.push(x.at(i) ?? .Null) }
+            .Ok(out)
+        } else { .Err(type_error("array", .Some(x.clone()))) },
+        .None => .Err(type_error("array", .None)),
+    }
+}
+
+priv fn unknown_keys(v: std.json.Value, allowed: Vec<str>) -> Result<(), str> {
+    let found: Vec<str> = []
+    for key in occonfig.names(v) {
+        if !allowed.contains(key.clone()) { found.push(key.clone()) }
+    }
+    if found.is_empty() { return .Ok(()) }
+    let quoted: Vec<str> = []
+    for key in found.clone() { quoted.push(std.json.encode(key.clone())) }
+    if found.len() == 1 { return .Err("Unrecognized key: ${quoted[0]}") }
+    .Err("Unrecognized keys: ${std.text.join(quoted, ", ")}")
+}
+
+priv fn canonical_number(n: f64) -> std.json.Value { std.json.Value.from_f64(n) }
+
+priv fn contains_key(v: std.json.Value, key: str) -> bool { v.get_view(key).is_some() }
+
+priv fn is_letter_ascii(b: u8) -> bool { (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
+priv fn is_digit_ascii(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn block_name_ok(value: str) -> bool {
+    let n = occonfig.js_length(value.clone())
+    if n < 2 || n > 32 { return false }
+    if !(value.byte(0) >= 'A' && value.byte(0) <= 'Z') { return false }
+    for i in 1..value.len() {
+        let b = value.byte(i)
+        if !(is_letter_ascii(b) || is_digit_ascii(b)) { return false }
+    }
+    true
+}
+
+priv fn status_icon_ok(value: str) -> bool {
+    let n = occonfig.js_length(value.clone())
+    if n < 1 || n > 40 { return false }
+    let first = value.byte(0)
+    if !((first >= 'a' && first <= 'z') || (first >= '0' && first <= '9')) { return false }
+    for i in 1..value.len() {
+        let b = value.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-') { return false }
+    }
+    true
+}
+
+priv fn safe_plugin_key(key: str) -> bool {
+    let n = occonfig.js_length(key.clone())
+    if n < 1 || n > 64 { return false }
+    if !is_letter_ascii(key.byte(0)) { return false }
+    for i in 1..key.len() {
+        let b = key.byte(i)
+        if !(is_letter_ascii(b) || is_digit_ascii(b) || b == '_' || b == '.' || b == '-') { return false }
+    }
+    key != "prototype" && key != "constructor"
+}
+
+priv fn valid_https_url(value: str) -> bool {
+    let parsed: std.url.Url = std.url.parse(value) catch { std.Malformed { .. } => return false }
+    std.text.eq_ignore_ascii_case(parsed.scheme.clone(), "https")
+        && parsed.username().len() == 0
+        && parsed.password().len() == 0
+        && !parsed.host.is_empty()
+}
+
+priv fn zone_text(v: std.json.Value) -> str { v.as_str() ?? "" }
+
+// z.union of string/number/boolean, optionally an array of short strings.
+priv fn value_union(v: Option<std.json.Value>, string_max: u64, allow_array: bool) -> Result<std.json.Value, str> {
+    let .Some(x) = v else { return .Err(type_error("string", .None)) }
+    if x.as_str() is .Some(s) {
+        if occonfig.js_length(s.clone()) > string_max {
+            return .Err("Too big: expected string to have <=$string_max characters")
+        }
+        return .Ok(x.clone())
+    }
+    if x.is_number() {
+        let n = x.as_f64() ?? 0.0
+        if n.is_finite() { return .Ok(x.clone()) }
+        return .Err("Invalid input")
+    }
+    if x.is_bool() { return .Ok(x.clone()) }
+    if allow_array && x.is_array() {
+        let all_strings = true
+        for i in 0..x.len() { if !(x.at(i) ?? .Null).is_str() { all_strings = false } }
+        if !all_strings { return .Err("Invalid input") }
+        if x.len() > 100 { return .Err("Invalid input") }
+        let out: Vec<std.json.Value> = []
+        for i in 0..x.len() {
+            let item = x.at(i) ?? .Null
+            let s = item.as_str() ?? ""
+            if occonfig.js_length(s.clone()) > 1000 {
+                return .Err("Too big: expected string to have <=1000 characters")
+            }
+            out.push(item.clone())
+        }
+        return .Ok(ocext.list(out))
+    }
+    .Err("Invalid input")
+}

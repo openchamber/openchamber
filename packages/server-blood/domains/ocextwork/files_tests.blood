@@ -1,0 +1,288 @@
+namespace ocextwork
+
+priv fn ft_mkdir(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(path) ?? ()
+}
+
+priv fn ft_write(path: str, text: str) needs { std.sys.Fs } {
+    let parent = std.path.parent_in(std.path.host_flavor(), path.clone()) ?? ""
+    if !parent.is_empty() { ft_mkdir(parent) }
+    std.sys.write_text(path, text) ?? ()
+}
+
+priv fn ft_read(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+priv fn ft_chmod(path: str, mode: u32) needs { std.os.Libc } fails { std.os.Errno } {
+    let fd = std.os.open(path.clone(), std.os.O_RDONLY | std.os.O_CLOEXEC, 0)?
+    defer std.os.close_quiet(move fd)
+    std.os.fchmod(fd.borrow().raw_fd(), mode)?
+}
+
+priv fn ft_guest(grants: Vec<str>, patterns: Vec<str> = []) -> std.json.Value {
+    let g = std.json.object()
+    g.push("id", .Str("ga".clone()))
+    g.push("name", .Str("Guest A".clone()))
+    g.push("enabled", .Bool(true))
+    g.push("capabilityGrants", ocext.string_list(grants))
+    if !patterns.is_empty() { g.push("filesystem", ocext.string_list(patterns)) }
+    g.finish()
+}
+
+priv fn ft_req(op: str, path: str, content: Option<str> = .None) -> std.json.Value {
+    let o = std.json.object()
+    o.push("op", .Str(op.clone()))
+    o.push("path", .Str(path.clone()))
+    match content {
+        .Some(text) => o.push("content", .Str(text.clone())),
+        .None => {},
+    }
+    o.finish()
+}
+
+priv fn ft_pad5(n: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    let count = if digits.len() < 5 { 5 - digits.len() } else { 0 }
+    for _ in 0..count { out.push("0") }
+    out.push(digits)
+    out
+}
+
+test "file operations stay inside the project and keep old answers" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocwork-files")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let project = "$base/project"
+        let outside = "$base/outside"
+        let home = "$base/home"
+        ft_mkdir(project.clone())
+        ft_mkdir(outside.clone())
+        ft_mkdir(home.clone())
+        ft_write("$project/README.md", "# hi")
+        ft_write("$outside/secret.txt", "secret")
+        let guest = ft_guest(["files".clone(), "filesystem".clone()], ["$base/probe/**".clone(), "~/.config/guest/**".clone()])
+        // Guest lookup, disabled and request validation order.
+        assert file_operation(.Null, ft_req("read", "README.md"), false, .Some(project.clone()), home.clone()).status == 404
+        let disabled = file_operation(guest.clone(), .Null, true, .Some(project.clone()), home.clone())
+        assert disabled.status == 400 && occonfig.text(disabled.clone().body, "error") == "DISABLED"
+        assert occonfig.text(disabled.body, "message") == "Guest A is disabled in Settings → Extensions."
+        let bad_bodies = [
+            std.json.Value.Null,
+            std.json.Value.parse("[]") ?? .Null,
+            ocmanifest.parse_json("{}") ?? .Null,
+            ft_req("unknown", "README.md"),
+            ft_req("read", ""),
+            ft_req("write", "x.txt"),
+            ft_req("read", "x".repeat(1025)),
+            ft_req("read", "README.md", .Some("not allowed but fine")),
+            ocmanifest.parse_json("{\"op\":\"read\",\"path\":1}") ?? .Null,
+            ocmanifest.parse_json("{\"op\":\"read\",\"path\":\"README.md\",\"content\":5}") ?? .Null,
+        ]
+        for body in bad_bodies {
+            let answer = file_operation(guest.clone(), body, false, .Some(project.clone()), home.clone())
+            assert answer.status == 400 && occonfig.text(answer.clone().body, "error") == "invalid-request"
+        }
+        // Grants come before path checks; malformed project paths need the project grant.
+        let no_grant = ft_guest([])
+        let refused_project = file_operation(no_grant.clone(), ft_req("read", "README.md"), false, .Some(project.clone()), home.clone())
+        assert refused_project.status == 400 && occonfig.text(refused_project.clone().body, "error") == "NOT_GRANTED"
+        assert occonfig.text(refused_project.body, "message") == "This extension has not been allowed to read and write project files."
+        let refused_outside = file_operation(ft_guest(["files".clone()]), ft_req("read", "/x"), false, .Some(project.clone()), home.clone())
+        assert refused_outside.status == 400 && occonfig.text(refused_outside.clone().body, "error") == "NOT_GRANTED"
+        assert occonfig.text(refused_outside.body, "message") == "This extension has not been allowed to read and write files outside the project."
+        let files_only = ft_guest(["files".clone()])
+        let malformed_needs_grant = file_operation(files_only.clone(), ft_req("read", "~/../x"), false, .Some(project.clone()), home.clone())
+        assert occonfig.text(malformed_needs_grant.body, "error") == "NOT_GRANTED"
+        for path in ["../etc/passwd", "src/../../x", "~x/../y", "a\\\\b"] {
+            let answer = file_operation(guest.clone(), ft_req("read", path), false, .Some(project.clone()), home.clone())
+            assert answer.status == 400 && occonfig.text(answer.clone().body, "error") == "BAD_PATH"
+            assert occonfig.text(answer.body, "message") == "File path is malformed or leaves its scope."
+        }
+        let with_nul = file_operation(guest.clone(), ft_req("read", "a\u{0}b"), false, .Some(project.clone()), home.clone())
+        assert with_nul.status == 400 && occonfig.text(with_nul.body, "message") == "File path is malformed or leaves its scope."
+        // Missing project directory.
+        let no_project = file_operation(guest.clone(), ft_req("read", "README.md"), false, .None, home.clone())
+        assert no_project.status == 400 && occonfig.text(no_project.clone().body, "error") == "NO_DIRECTORY"
+        assert occonfig.text(no_project.body, "message") == "No project is open."
+        let gone_project = file_operation(guest.clone(), ft_req("read", "README.md"), false, .Some("$base/missing".clone()), home.clone())
+        assert occonfig.text(gone_project.clone().body, "error") == "NO_DIRECTORY"
+        assert occonfig.text(gone_project.body, "message") == "The open project directory is not available."
+        // Read, stat and missing entries.
+        let read = file_operation(guest.clone(), ft_req("read", "README.md"), false, .Some(project.clone()), home.clone())
+        assert read.status == 200 && occonfig.text(occonfig.field(read.clone().body, "result"), "content") == "# hi"
+        assert occonfig.field(read.body, "ok").as_bool() == .Some(true)
+        let stat = file_operation(guest.clone(), ft_req("stat", "README.md"), false, .Some(project.clone()), home.clone())
+        let stat_result = occonfig.field(stat.body, "result")
+        assert occonfig.text(stat_result.clone(), "kind") == "file" && occonfig.field(stat_result.clone(), "size").as_u64() == .Some(4)
+        assert (occonfig.field(stat_result, "mtime").as_f64() ?? 0.0) > 0.0
+        let missing = file_operation(guest.clone(), ft_req("read", "missing.md"), false, .Some(project.clone()), home.clone())
+        assert missing.status == 404 && occonfig.text(missing.clone().body, "error") == "NOT_FOUND"
+        assert occonfig.text(missing.body, "message") == "No file at that path."
+        let stat_missing = file_operation(guest.clone(), ft_req("stat", "missing.md"), false, .Some(project.clone()), home.clone())
+        let missing_result = occonfig.field(stat_missing.body, "result")
+        assert occonfig.text(missing_result.clone(), "kind") == "missing" && occonfig.field(missing_result.clone(), "size").as_u64() == .Some(0)
+        assert occonfig.field(missing_result, "mtime").as_u64() == .Some(0)
+        let dir_read = file_operation(guest.clone(), ft_req("read", "."), false, .Some(project.clone()), home.clone())
+        assert dir_read.status == 400 && occonfig.text(dir_read.clone().body, "error") == "BAD_PATH"
+        assert occonfig.text(dir_read.body, "message") == "That path is a directory."
+        let dot_stat = file_operation(guest.clone(), ft_req("stat", "."), false, .Some(project.clone()), home.clone())
+        assert occonfig.text(occonfig.field(dot_stat.body, "result"), "kind") == "directory"
+        // Atomic write creates parents, replaces through links and keeps the old mode.
+        let nested = "nested/deep/config.json"
+        let wrote = file_operation(guest.clone(), ft_req("write", nested, .Some("{\"a\":1}".clone())), false, .Some(project.clone()), home.clone())
+        assert wrote.status == 200 && occonfig.field(occonfig.field(wrote.body, "result"), "written").as_bool() == .Some(true)
+        assert ft_read("$project/$nested") == "{\"a\":1}"
+        let control = "$base/control-mode"
+        let cfd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(control.clone()), .CreateNew, 0o666)?
+        std.sys.Fs.close(move cfd)?
+        let target_mode = std.sys.Fs.stat("$project/$nested")?.mode & 0o777
+        assert target_mode == (std.sys.Fs.stat(control)?.mode & 0o777)
+        assert file_operation(guest.clone(), ft_req("write", nested, .Some("{\"a\":2}".clone())), false, .Some(project.clone()), home.clone()).status == 200
+        assert ft_read("$project/$nested") == "{\"a\":2}"
+        let names: Vec<str> = []
+        for entry in std.sys.Fs.list("$project/nested/deep") ?? [] { names.push(entry.name.clone()) }
+        assert names.len() == 1 && names[0] == "config.json"
+        let too_big = file_operation(guest.clone(), ft_req("write", nested, .Some("x".repeat(2000001))), false, .Some(project.clone()), home.clone())
+        assert too_big.status == 400 && occonfig.text(too_big.body, "error") == "invalid-request"
+        assert ft_read("$project/$nested") == "{\"a\":2}"
+        // Oversized read and invalid UTF-8 replacement.
+        ft_write("$project/big.txt", "x".repeat(2000001))
+        let big = file_operation(guest.clone(), ft_req("read", "big.txt"), false, .Some(project.clone()), home.clone())
+        assert big.status == 400 && occonfig.text(big.clone().body, "error") == "FILE_TOO_LARGE"
+        assert occonfig.text(big.body, "message") == "File is over 2000000 characters."
+        let raw: Vec<u8> = [0xff, 0x61]
+        std.sys.Fs.write("$project/bad.txt", raw)?
+        let lossy = file_operation(guest.clone(), ft_req("read", "bad.txt"), false, .Some(project.clone()), home.clone())
+        let expected_lossy = "${std.text.from_scalar(0xfffd)}a"
+        assert lossy.status == 200 && occonfig.text(occonfig.field(lossy.body, "result"), "content") == expected_lossy
+        // List sorted entries, kinds and refusals.
+        ft_mkdir("$project/src")
+        ft_write("$project/a.txt", "a")
+        ft_write("$project/b.txt", "b")
+        std.os.symlink("$project/a.txt", "$project/link")?
+        let listed = file_operation(guest.clone(), ft_req("list", "."), false, .Some(project.clone()), home.clone())
+        let entries = ocext.items(occonfig.field(listed.body, "result"))
+        let rows = ocext.items(occonfig.field(entries[0].clone(), "entries"))
+        assert rows.len() >= 6
+        let names_out: Vec<str> = []
+        let kinds_out: Vec<str> = []
+        for row in rows.clone() { names_out.push(occonfig.text(row.clone(), "name")); kinds_out.push(occonfig.text(row, "kind")) }
+        let link_index = names_out.index_of("link".clone()) ?? 0
+        assert names_out.contains("a.txt".clone()) && names_out.contains("b.txt".clone()) && names_out.contains("src".clone())
+        assert kinds_out[link_index] == "other"
+        let src_index = names_out.index_of("src".clone()) ?? 0
+        assert kinds_out[src_index] == "directory"
+        // The sorted order is stable and the list caps at 2000 entries.
+        let sorted = names_out.clone()
+        ocext.js_sort(mut sorted)
+        assert sorted == names_out
+        let list_file = file_operation(guest.clone(), ft_req("list", "a.txt"), false, .Some(project.clone()), home.clone())
+        assert list_file.status == 400 && occonfig.text(list_file.clone().body, "error") == "BAD_PATH"
+        assert occonfig.text(list_file.body, "message") == "That path is not the right kind of entry for this operation."
+        let list_missing = file_operation(guest.clone(), ft_req("list", "nope"), false, .Some(project.clone()), home.clone())
+        assert list_missing.status == 404 && occonfig.text(list_missing.body, "error") == "NOT_FOUND"
+        let many = "$base/many"
+        ft_mkdir(many.clone())
+        for i in 0..2005 { ft_write("$many/f${ft_pad5(i)}", "") }
+        let capped = file_operation(guest.clone(), ft_req("list", "."), false, .Some(many.clone()), home.clone())
+        let capped_rows = ocext.items(occonfig.field(occonfig.field(capped.body, "result"), "entries"))
+        assert capped_rows.len() == 2000 && occonfig.text(capped_rows[0].clone(), "name") == "f00000"
+        // Links may not leave the project, and links inside resolve to their target.
+        std.os.symlink(outside.clone(), "$project/link-out")?
+        std.os.symlink("$project/README.md", "$project/alias")?
+        let escape = file_operation(guest.clone(), ft_req("read", "link-out/secret.txt"), false, .Some(project.clone()), home.clone())
+        assert escape.status == 400 && occonfig.text(escape.clone().body, "error") == "BAD_PATH"
+        assert occonfig.text(escape.body, "message") == "File path leaves the open project."
+        let escape_new = file_operation(guest.clone(), ft_req("write", "link-out/new.txt", .Some("x".clone())), false, .Some(project.clone()), home.clone())
+        assert occonfig.text(escape_new.body, "message") == "File path leaves the open project."
+        let outside_new = std.sys.Fs.exists("$outside/new.txt") catch { std.sys.IoError { .. } => false }; assert !outside_new
+        let inside_link = file_operation(guest.clone(), ft_req("read", "alias"), false, .Some(project.clone()), home.clone())
+        assert occonfig.text(occonfig.field(inside_link.clone().body, "result"), "content") == "# hi"
+        assert file_operation(guest.clone(), ft_req("write", "alias", .Some("# changed".clone())), false, .Some(project.clone()), home.clone()).status == 200
+        assert ft_read("$project/README.md") == "# changed"
+        // Dot-dot segments are refused even when they would stay inside.
+        let dotdot = file_operation(guest.clone(), ft_req("read", "src/../README.md"), false, .Some(project.clone()), home.clone())
+        assert dotdot.status == 400 && occonfig.text(dotdot.body, "message") == "File path is malformed or leaves its scope."
+        // Permission errors from the OS become DENIED.
+        ft_write("$project/locked.txt", "locked")
+        ft_chmod("$project/locked.txt", 0o000)?
+        let denied = file_operation(guest.clone(), ft_req("read", "locked.txt"), false, .Some(project.clone()), home.clone())
+        assert denied.status == 400 && occonfig.text(denied.clone().body, "error") == "DENIED"
+        assert occonfig.text(denied.body, "message") == "The operating system refused access to that path."
+        ft_chmod("$project/locked.txt", 0o600)?
+    }
+}
+
+test "filesystem patterns, links and glob rules match the old server" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocwork-files")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let probe = "$base/probe"
+        let outside = "$base/outside"
+        let home = "$base/home"
+        let real = "$base/real"
+        let holder = "$base/holder"
+        ft_mkdir("$probe/a/b".clone())
+        ft_mkdir(outside.clone())
+        ft_mkdir("$home/.config/guest".clone())
+        ft_mkdir(real.clone())
+        ft_mkdir(holder.clone())
+        ft_write("$probe/top.txt", "top")
+        ft_write("$probe/a/b/deep.txt", "deep")
+        ft_write("$outside/secret.txt", "secret")
+        ft_write("$home/.config/guest/prefs.json", "{\"a\":1}")
+        std.os.symlink(real.clone(), "$holder/link")?
+        std.os.symlink(outside.clone(), "$real/escape")?
+        // Direct glob checks from the old files tests.
+        assert glob_match("/a/**/c.txt".clone(), "/a/c.txt".clone())
+        assert glob_match("/a/**/c.txt".clone(), "/a/b/x/c.txt".clone())
+        assert glob_match("/a/*.txt".clone(), "/a/c.txt".clone())
+        assert !glob_match("/a/*.txt".clone(), "/a/b/c.txt".clone())
+        assert glob_match("/a/?.txt".clone(), "/a/c.txt".clone())
+        assert !glob_match("/a/?.txt".clone(), "/a/cc.txt".clone())
+        assert !glob_match("/a/b.txt".clone(), "/a/bxtxt".clone())
+        assert glob_match("/tmp/probe/**".clone(), "/tmp/probe".clone())
+        assert glob_match("/tmp/probe/**".clone(), "/tmp/probe/a".clone())
+        assert glob_match("/tmp/probe/**".clone(), "/tmp/probe/a/b/c".clone())
+        assert !glob_match("/tmp/probe/**".clone(), "/tmp/probes".clone())
+        assert !glob_match("/tmp/probe/**".clone(), "/tmp".clone())
+        assert glob_match("**/*.txt".clone(), "a.txt".clone())
+        assert glob_match("**/*.txt".clone(), "x/a.txt".clone())
+        assert !glob_match("/a/b+c.txt".clone(), "/a/bb+c.txt".clone())
+        // Filesystem paths need a declared pattern and expand the home directory.
+        let guest = ft_guest(["filesystem".clone()], ["$probe/**".clone(), "~/.config/guest/**".clone(), "$holder/link/**".clone(), "~".clone()])
+        let undeclared = file_operation(guest.clone(), ft_req("read", "$outside/secret.txt"), false, .None, "$home/".clone())
+        assert undeclared.status == 400 && occonfig.text(undeclared.clone().body, "error") == "BAD_PATH"
+        assert occonfig.text(undeclared.body, "message") == "File path is not covered by a declared filesystem pattern."
+        let none = file_operation(ft_guest(["filesystem".clone()]), ft_req("stat", "$probe/top.txt"), false, .None, home.clone())
+        assert occonfig.text(none.body, "message") == "File path is not covered by a declared filesystem pattern."
+        let read = file_operation(guest.clone(), ft_req("read", "$probe/a/b/deep.txt"), false, .None, "$home/".clone())
+        assert read.status == 200 && occonfig.text(occonfig.field(read.body, "result"), "content") == "deep"
+        let pref = file_operation(guest.clone(), ft_req("read", "~/.config/guest/prefs.json"), false, .None, "$home/".clone())
+        assert pref.status == 200 && occonfig.text(occonfig.field(pref.body, "result"), "content") == "{\"a\":1}"
+        let sibling = file_operation(guest.clone(), ft_req("read", "$probe-two/x"), false, .None, home.clone())
+        assert occonfig.text(sibling.body, "error") == "BAD_PATH"
+        let home_stat = file_operation(guest.clone(), ft_req("stat", "~"), false, .None, "$home/".clone())
+        assert home_stat.status == 200 && occonfig.text(occonfig.field(home_stat.body, "result"), "kind") == "directory"
+        // A symlinked prefix in the pattern canonicalizes to the real tree.
+        let through_link = file_operation(guest.clone(), ft_req("write", "$holder/link/x.txt", .Some("linked".clone())), false, .None, home.clone())
+        assert through_link.status == 200 && ft_read("$real/x.txt") == "linked"
+        let through_link_read = file_operation(guest.clone(), ft_req("read", "$holder/link/x.txt"), false, .None, home.clone())
+        assert through_link_read.status == 200 && occonfig.text(occonfig.field(through_link_read.body, "result"), "content") == "linked"
+        // A link inside the granted tree cannot lead out.
+        let escape = file_operation(guest.clone(), ft_req("read", "$real/escape/secret.txt"), false, .None, home.clone())
+        assert escape.status == 400 && occonfig.text(escape.body, "error") == "BAD_PATH"
+        let escape_new = file_operation(guest.clone(), ft_req("write", "$real/escape/new.txt", .Some("x".clone())), false, .None, home.clone())
+        assert occonfig.text(escape_new.body, "error") == "BAD_PATH"
+        let outside_new = std.sys.Fs.exists("$outside/new.txt") catch { std.sys.IoError { .. } => false }; assert !outside_new
+        // Direct access to a granted file works; dot-dot is malformed before matching.
+        let direct_guest = ft_guest(["filesystem".clone()], ["$probe/top.txt".clone()])
+        assert file_operation(direct_guest.clone(), ft_req("read", "$probe/top.txt"), false, .None, home.clone()).status == 200
+        let dotdot = file_operation(direct_guest, ft_req("read", "$probe/a/../top.txt"), false, .None, home.clone())
+        assert dotdot.status == 400 && occonfig.text(dotdot.body, "message") == "File path is malformed or leaves its scope."
+    }
+}

@@ -41,6 +41,8 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     defer forwards.release()
     let calls = git_pool(32)?
     defer calls.release()
+    let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 24, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 24 } })?
+    defer helpers.release()
     let desk = std.sync.Shared.new_mutex(HubDesk {})
     defer desk.release_mutex()
     let hub_ready = std.sync.Channel.unbounded<u64>()
@@ -138,6 +140,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
             let voices_kept = fork { if config.native_voice { voice_lanes(config, pages) } }
             let forward_workers = fork { forwards.run() }
             let call_workers = fork { calls.run() }
+            let helper_workers = fork { helpers.run() }
             let workers = fork { pool.run() }
             let speaking = fork { voices.run() }
             let downloads = fork { slow.run() }
@@ -153,6 +156,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                     hub_host(config,pages,desk,hub_ready,line,handle,queue,bells)
                 }
             }
+            let services = fork { if ext_open(config) { ext_supervise(config, pages, bells) } }
             let environments = fork { environment_loop(config, pages, bells) }
             let restarts = fork { opencode_loop(config, pages, children, handle, bells) }
             let share_stop = std.sync.Channel.new<u8>(1)
@@ -366,6 +370,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 voices.close()
                 forwards.close()
                 calls.close()
+                helpers.close()
                 usage.close()
                 FetchNative.skill_stop()
                 stop_models()
@@ -374,6 +379,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 net_stop_all(pages)
                 pages.with_mutex { mut p =>
                     p.dispatch_closed = true
+                    p.extensions.services.closed = true
                     p.opencode.stopped = true
                 }
                 bells_close(bells)
@@ -429,11 +435,13 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 std.tasks.Task.join_ok<()>(move speaking)
                 std.tasks.Task.join_ok<()>(move forward_workers)
                 std.tasks.Task.join_ok<()>(move call_workers)
+                std.tasks.Task.join_ok<()>(move helper_workers)
                 std.tasks.Task.join_ok<()>(move github)
                 std.tasks.Task.join_ok<()>(move environments)
+                std.tasks.Task.join_ok<()>(move services)
                 pages.with_mutex { mut p => warming_stop(mut p.warming, config) }
             }
-            provide { GitLane(calls,.Control) } { provide { GitLane(forwards,.Forward) } { provide { GitLane(voices,.Speech) } { provide { GitLane(transfers,.Network) } {
+            provide { GitLane(helpers,.Extension) } { provide { GitLane(calls,.Control) } { provide { GitLane(forwards,.Forward) } { provide { GitLane(voices,.Speech) } { provide { GitLane(transfers,.Network) } {
                 provide { GitLane(repositories,.Repository) } { provide { GitLane(checkouts,.Worktree) } {
                     provide { GitLane(cancels,.Cancel) } { provide { GitLane(usage,.Usage) } {
                         provide { HubLane(desk,hub_ready,bells) } { provide { WaitLane(line,handle), WaitHead(line) } {
@@ -457,7 +465,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                         } }
                     } }
                 } }
-            } } } }
+            } } } } }
         }
     }
 }
