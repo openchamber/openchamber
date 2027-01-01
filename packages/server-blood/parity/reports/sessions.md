@@ -1,6 +1,6 @@
 # sessions: old server at ee5b826bb2 against `blood`
 
-The group lives through time, so it is compared as scenes: requests, turns that start and end, restarts, second connections. Every scene runs on both servers against one OpenCode stand-in. Compared: status, body, headers, files of the profile, requests to OpenCode, events in order, sockets. 254 scenes, run with `parity/daily.sh sessions`. Old against old: 0 differences.
+The group lives through time, so it is compared as scenes: requests, turns that start and end, restarts, second connections. Every scene runs on both servers against one OpenCode stand-in. Compared: status, body, headers, files of the profile, requests to OpenCode, events in order, sockets. 269 scenes, run with `parity/daily.sh sessions`. Old against old: 0 differences.
 
 | Address | Requests | Scenes | Callers | Differences | Accepted |
 |---|---:|---:|---|---:|---:|
@@ -24,13 +24,13 @@ The group lives through time, so it is compared as scenes: requests, turns that 
 | `POST /api/openchamber/agent-tool/lead-compaction` | 9 | 2 | none, owner | 0 | 0 |
 | `POST /api/openchamber/agent-tool/lead-review` | 10 | 3 | hub, none, owner | 0 | 0 |
 | `POST /api/openchamber/agent-tool/subagent-context` | 11 | 3 | device, none, owner | 0 | 0 |
-| `POST /api/openchamber/control` | 225 | 38 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
+| `POST /api/openchamber/control` | 225 | 38 | device, foreign origin, hub, no origin, none, owner | 3 | 0 |
 | `GET /api/openchamber/message-search` | 33 | 9 | foreign origin, no origin, none, owner | 0 | 0 |
 | `DELETE /api/openchamber/message-search/index` | 6 | 4 | foreign origin, owner | 0 | 0 |
 | `GET /api/openchamber/message-search/sessions` | 27 | 6 | owner | 0 | 0 |
 | `GET /api/openchamber/message-search/status` | 14 | 6 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/node/agent-action` | 7 | 2 | hub, owner | 0 | 0 |
-| `POST /api/openchamber/permission-evaluate` | 20 | 3 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
+| `POST /api/openchamber/permission-evaluate` | 36 | 9 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/render/answer` | 18 | 5 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `GET /api/openchamber/render/later` | 14 | 5 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/secret/answer` | 15 | 3 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
@@ -45,7 +45,7 @@ The group lives through time, so it is compared as scenes: requests, turns that 
 | `POST /api/openchamber/sessions/{}/fork` | 7 | 2 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/links` | 15 | 2 | owner | 0 | 0 |
 | `GET /api/openchamber/sessions/{}/metadata` | 26 | 11 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
-| `POST /api/openchamber/sessions/{}/metadata` | 20 | 9 | owner | 0 | 0 |
+| `POST /api/openchamber/sessions/{}/metadata` | 23 | 12 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/metadata/compare-and-set` | 14 | 2 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/send` | 14 | 2 | owner | 0 | 0 |
 | `GET /api/permission-auto-accept` | 11 | 3 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
@@ -77,6 +77,7 @@ The group lives through time, so it is compared as scenes: requests, turns that 
 | While a queued message is being sent, `message-queue.json` no longer lists it | An old server started after a crash would send it twice. The new server keeps it in its own file |
 | A damaged `session-drafts.json` answers a fixed message | The old one repeats the parser text of V8 |
 | The queue moves with its chat when the running send ends, not in the middle of it. Its event names the next message | The same file rule: a message on its way belongs to the new server alone |
+| Moving a kept permission mode out of `settings.json` writes only that change | The old one also writes defaults that every reader fills in anyway |
 | A running review remembers the id of its message while it waits for the answer | The new server names its prompts itself, so a repeated request cannot arrive twice |
 
 The player hides three more on purpose: ids of prompts the new server names itself, its private files (`message-queue.blood*.json`, `dispatch-results.blood.*.json`, `control-uncertain.json`, `hub-folders.blood.json`) and the size of the search index.
@@ -101,7 +102,6 @@ Results of child sessions that an old server still held when it stopped stay in 
 - The limits inside the todo store.
 - A page or a secret card an agent waits on until the person answers.
 - A `goal` in `session.create`.
-- A live answer of a classifier, so neither the safety check of permissions nor the progress check of a goal with a verdict. Package tests cover their decisions.
 - Auto choosing a model again between rounds of a review.
 - Acknowledging results in the outbox for another computer. What is written there is compared.
 - Checkouts of an extension that are in the archive, and the blocks built-in extensions add to the instructions.

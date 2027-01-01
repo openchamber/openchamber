@@ -24,3 +24,16 @@ queue-retries-after-a-failure	3 wait for /prompt file message-queue.json: nothin
 queue-slow-send	4 wait for /prompt file message-queue.json: nothing -> {"revision":"<now>","sessions":{},"version":1}
 # review-holds-the-queue: the review names its message itself, so a repeated request cannot arrive twice
 review-holds-the-queue	1 1200 ms later file auto-review.json.runs.0.awaiting.messageID: nothing -> <msg 1>
+# permissions-kept-in-the-settings: a save writes what changed. The old one also writes the defaults every reader fills in anyway
+permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.darkThemeId: openchamber-dark -> nothing
+permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.lightThemeId: openchamber-light -> nothing
+permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.notificationTemplates: {"completion":{"message":"","title":""},"error":{"message":"","title":""},"question":{"message":"","title":""},"subtask":{"message":"","title":""},"waitingOnYou":{"message":"","title":""},"workDone":{"message":"","title":""}} -> nothing
+permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.notifyOnCompletion: true -> nothing
+permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.notifyOnError: true -> nothing
+permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.notifyOnPullRequests: true -> nothing
+permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.notifyOnQuestion: true -> nothing
+permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.notifyOnSubagentErrors: false -> nothing
+permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.notifyOnSubtasks: true -> nothing
+permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.notifyOnWaitingOnYou: false -> nothing
+permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.notifyOnWorkDone: false -> nothing
+permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.securityScopedBookmarks: [] -> nothing
