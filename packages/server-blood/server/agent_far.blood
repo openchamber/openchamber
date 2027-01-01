@@ -1,0 +1,202 @@
+namespace server
+
+// What an agent does with a chat on another computer, named by the id of the
+// chat alone, as nodes/machine-work.ts does it.
+
+priv const FAR_ACTIONS: str = "session.send session.fork session.status session.messages session.archive session.stop"
+
+priv fn far_action(action: str) -> bool {
+    FAR_ACTIONS.split(" ").contains(action) || far_marks(action)
+}
+
+// These take the paired route, which an older computer does not have.
+priv fn far_marks(action: str) -> bool {
+    let known: Vec<str> = ["session.markDone","session.track","session.link","session.unlink","work.name","session.moveToWorktree"]
+    known.contains(action)
+}
+
+// The computer that holds a chat. OpenCode here wins over what others say.
+priv fn far_holder(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<str>
+    needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !safe_id(id) { return .None }
+    if pages.with_mutex({ mut p => p.node_events.claims.lookup(id) }) is .Some(node) { return node_session_confirm(config,pages,id,node) }
+    let known = ""
+    if return_book(config) is .Some(book) { for row in book.rows { if row.session == id { known = row.node.clone() } } }
+    if !known.is_empty() { return node_session_confirm(config,pages,id,known) }
+    let asked = std.sync.Channel.new<u8>(1)
+    defer asked.release()
+    node_session_find(config,pages,id,asked)
+}
+
+
+priv fn far_call(config: Access, call: occaller.Call, node: str) -> Result<std.json.Value,occaller.Failure>
+    needs { ModelCollation, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna, DesktopChannel, PushDisk,
+        std.sys.Clock, std.sys.Random, ocorchestrator.Native } {
+    let id = service_text(call.input,"sessionId")
+    let given = agent_without(call.input,"action teamRules")
+    let book = return_book(config) ?? return .Err(agent_issue(503,"This computer cannot read its record of work on other machines"))
+    let now = machine_time()
+    let own = far_owned(book.find(node,id),call.session)
+    let closed: Option<ocnodes.Delegation> = if call.action == "session.send" && own.is_none() { far_owned(book.recent(node,id,now),call.session) } else { .None }
+    let child: Option<ocnodes.Delegation> = if own.is_some() { own.clone() } else { closed.clone() }
+    let lead = false
+    let wake: std.json.Value = .Null
+    if call.action == "session.send" {
+        let row = control_exists(config,call.session) catch { ServiceStop { status, message, code, .. } => return .Err(occaller.Failure { status,message,code }) }
+        lead = ocknowledge.lead_mark(row)
+        // The plan asks whether the chat is this one's, whether or not its record closed.
+        let plan = work_plan(call.action,given,call.session,lead,child.is_some()) catch {
+            ServiceStop { status, message, code, .. } => return .Err(occaller.Failure { status,message,code })
+        }
+        given = plan.input.clone()
+        wake = plan.wake.clone()
+    }
+    let machine = match agent_machine(config,node) { .Ok(value) => value, .Err(reason) => return .Err(reason) }
+    let status = call.action == "session.status"
+    let silent = squad_fields([("sessionId",.Str(id.clone())),("directory",.Null),("sessionStatus",return_state("unreachable"))])
+    let link = match agent_link(config,machine) {
+        .Ok(value) => value,
+        .Err(reason) => return if status && return_transport(reason) { .Ok(silent) } else { .Err(reason) },
+    }
+    if far_marks(call.action) { if agent_support(link,call.action,given) is .Some(reason) { return .Err(reason) } }
+    if call.action == "session.stop" {
+        let row = own ?? return .Err(agent_issue(403,"Only the owner can stop this session"))
+        return agent_call(config,link,AGENT_CONTROL,call.action,squad_fields([("sessionId",.Str(id)),("remoteOwner",squad_fields([("sessionId",.Str(row.parent))]))]))
+    }
+    if call.action == "session.archive" {
+        if own.is_none() { return .Err(agent_issue(403,"$id is not a session you created with ownWork; only those can be archived here")) }
+        let answer = match agent_call(config,link,AGENT_CONTROL,call.action,squad_fields([("sessionId",.Str(id.clone()))])) { .Ok(value) => value, .Err(reason) => return .Err(reason) }
+        let _ = return_change(config) { mut book => book.close(node,id,now) }
+        return .Ok(answer)
+    }
+    let asked = queue_value(given,"returnResult")
+    if asked == .Bool(true) && call.action != "session.send" {
+        return .Err(agent_issue(400,"returnResult on another machine works with session.send to a session you created there with ownWork"))
+    }
+    if asked == .Bool(true) && child.is_none() {
+        return .Err(agent_issue(400,"$id runs on another machine and was not created by you with ownWork, so its answer cannot come back here"))
+    }
+    let body = push_change(agent_without(given,"returnResult ownWork target directory projectId"),"sessionId",.Str(id.clone()))
+    if asked == .Bool(false) { body = push_change(body,"returnResult",.Bool(false)) }
+    if status {
+        let answer = return_send(config,link,AGENT_CONTROL,.Some(squad_fields([("action",.Str(call.action.clone())),("input",body)]).encode()),5000)
+        return match answer {
+            .Ok(data) => .Ok(service_replace(agent_keyed(node,call.action,data),"session",.None)),
+            .Err(reason) => {
+                if reason.status == 404 && reason.code == "session_not_found" { let _ = return_change(config) { mut book => book.close(node,id,now) } }
+                if return_transport(reason) { .Ok(silent) } else { .Err(reason) }
+            }
+        }
+    }
+    if call.action != "session.send" {
+        return match agent_call(config,link,if far_marks(call.action) { AGENT_PEER } else { AGENT_CONTROL },call.action,body) {
+            .Ok(data) => .Ok(far_plain(node,call.action,data)),
+            .Err(reason) => .Err(reason),
+        }
+    }
+    let rules: Option<str> = if lead { .Some((team_file(config,call.session) ?? "").trim()) } else { .None }
+    if child is .Some(row) && (asked == .Bool(true) || row.returns || rules.is_some()) {
+        let owner = std.json.object()
+        owner.push("sessionId",.Str(row.parent.clone()))
+        if rules is .Some(text) { owner.push("teamRules",.Str(text.clone())) }
+        if asked != .Bool(true) { owner.push("returnResult",.Bool(false)) }
+        if !row.returns && asked != .Bool(true) { owner.push("rulesOnly",.Bool(true)) }
+        body = push_change(body,"remoteOwner",owner.finish())
+    }
+    far_send(config,call,link,node,id,body,wake,lead,child,closed.is_some(),asked == .Bool(true))
+}
+
+priv fn far_owned(row: Option<ocnodes.Delegation>, session: str) -> Option<ocnodes.Delegation> {
+    let found = row?
+    if found.owned && found.parent == session { .Some(found.clone()) } else { .None }
+}
+
+// The answer without what only the two servers tell each other.
+priv fn far_plain(node: str, action: str, data: std.json.Value) -> std.json.Value {
+    agent_without(agent_keyed(node,action,data),"remoteResultScheduled remoteOwnerConfirmed baselineIdleRecordId baselineAssistantMessageId commandPosition")
+}
+
+// The lead's wake is ready before the prompt leaves: the work may end before the answer comes back.
+priv fn far_send(config: Access, call: occaller.Call, link: AgentLink, node: str, id: str, body: std.json.Value, wake: std.json.Value, lead: bool,
+    child: Option<ocnodes.Delegation>, closed: bool, returns: bool) -> Result<std.json.Value,occaller.Failure>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna, PushDisk, std.sys.Clock, std.sys.Random, ocorchestrator.Native } {
+    let sent = machine_time()
+    let member = "$node:$id"
+    let work = RemoteWork { owner:ocdispatch.Remote { hub:"",label:"",session:"" },own:false,returns,local:call.session.clone(),wake:wake.clone(),token:work_nonce() }
+    let before = ""
+    if !wake.is_null() {
+        let alarms = agent_issue(503,WORK_ALARMS)
+        let db = ocorchestrator.open(config.profile.path) ?? return .Err(alarms)
+        defer db.close()
+        before = ocwatch.standing_wakes(db,call.session) ?? return .Err(alarms)
+    }
+    lead_bind(config,work,member) catch { ServiceStop { status, message, code, .. } => return .Err(occaller.Failure { status,message,code }) }
+    let data = match agent_call(config,link,AGENT_CONTROL,call.action,body) {
+        .Ok(value) => value,
+        .Err(reason) => { lead_unbind(config,work,before); return .Err(reason) }
+    }
+    let prompted = queue_flag(data,"promptDispatched")
+    let told = queue_value(data,"remoteResultScheduled")
+    let confirmed = queue_flag(data,"remoteOwnerConfirmed") || !told.is_null()
+    let scheduled = prompted && told == .Bool(true)
+    if prompted && child is .Some(row) {
+        let _ = return_change(config) { mut book =>
+            if closed && confirmed { book.reopen(node,id) }
+            if told == .Bool(false) { book.failed(node,id,machine_time()) }
+            if scheduled && returns && !row.returns { book.deliver(node,id) }
+        }
+    }
+    let out = far_plain(node,call.action,data)
+    let assigned = field_text(out,"assignmentId")
+    if lead && !assigned.is_empty() { work_assigned(config,call.session,member,assigned,sent) ?? () }
+    if !scheduled { lead_unbind(config,work,before) }
+    if !returns && told.is_null() { return .Ok(out) }
+    if prompted && !scheduled { return .Ok(return_receipt(out,"not-scheduled","The prompt was dispatched, but its result could not be scheduled.")) }
+    if !scheduled { return .Ok(return_receipt(out,"not-scheduled",RETURN_IDLE)) }
+    .Ok(return_receipt(out,"pending",if wake.is_null() { RETURN_PENDING.clone() } else { return_woken(wake) }))
+}
+
+// Where the agents of every lead on other computers stand, from the streams of those computers.
+priv fn far_team(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { ocorchestrator.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !lead_clock_kept(config) || !pages.with_mutex({ mut p => p.lead_time.has_leads() }) { return }
+    let book = return_book(config) ?? return
+    let open = book.open()
+    let now = machine_time()
+    let (told,spent,busy) = pages.with_mutex { mut p =>
+        let rows: Vec<oclead.Remote> = []
+        for row in open {
+            let known = false
+            let works = false
+            if p.node_events.remotes.get_view(row.node) is .Some(remote) {
+                known = remote.activity.knows(row.session)
+                works = !(remote.activity.status(row.session) is .Idle) && !remote.activity.waiting(row.session)
+            }
+            rows.push(oclead.Remote { node:row.node.clone(),session:row.session.clone(),parent:row.parent.clone(),known,busy:works })
+        }
+        p.lead_time.remotes(rows,now)
+        (lead_told(mut p.lead_time),std.mem.take(mut p.node_events.spent),p.lead_time.unwritten())
+    }
+    if busy || !told.is_empty() { queue.with_mutex { mut q => q.hurry = true } }
+    if !told.is_empty() { pages.with_mutex { mut p => for frame in told { p.routing_events.push(frame.clone()) } } }
+    if spent.is_empty() { return }
+    let db = ocorchestrator.open(config.profile.path) ?? return
+    defer db.close()
+    for row in open {
+        let used = spent.lookup((row.node.clone(),row.session.clone())) ?? continue
+        let owner = pages.with_mutex { mut p => p.lead_time.owner(row.parent) }
+        if owner.is_empty() { continue }
+        let worker = squad_fields([("node",.Str(row.node.clone())),("id",.Str(row.session.clone())),("parent",.Str(row.parent.clone())),
+            ("title",.Str(row.title.clone())),("tokens",team_tokens(queue_value(used,"tokens"))),("cost",queue_value(used,"cost"))])
+        let _ = try db.transaction { tx => try oclead.save_worker(tx,owner,worker) }
+    }
+}
+
+// Who of a team works and since when. `known:` marks an agent on another computer whose state is known.
+priv fn far_jobs(pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: str) -> Map<str,u64> {
+    pages.with_mutex { mut p =>
+        let out = p.lead_time.background(owner)
+        for key in p.lead_time.known().items_view() { out.insert("known:$key",0) }
+        out
+    }
+}

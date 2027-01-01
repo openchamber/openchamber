@@ -112,3 +112,79 @@ test "a local session never passes for the owner of remote work" {
         }
     }
 }
+
+test "an archived child says its last word and its hub keeps it" {
+    provide { ocrepo.Native, std.sys.Host,std.os.Libc } {
+        return_pair() { _hub,node =>
+            let work = RemoteWork { owner:ocdispatch.Remote { hub:RETURN_HUB.clone(),label:"",session:"ses_parent" } }
+            assert(remote_start(node,work))
+            let row = remote_row(node.root,work.owner.metadata().encode()).replace("\"time\":{}","\"time\":{\"archived\":5}")
+            follow_remote(node,remote_core(row,REMOTE_TURN))
+            let rows = remote_entries(node)
+            let entry = rows.at(0) ?? fail std.NotFound {}
+            assert(rows.len() == 1 && remote_pending(node) == 0 && field_text(entry,"text").contains("Built it"))
+            assert(!queue_flag(entry,"final"))
+        }?
+    }
+}
+
+priv fn archived_chat(root: str, id: str, link: str) -> str {
+    "{\"data\":{\"id\":\"$id\",\"title\":\"Build\",\"time\":{\"archived\":5},\"location\":{\"directory\":${std.json.encode(root)}},\"metadata\":{\"openchamber\":$link}}}"
+}
+
+test "a chat archived before its turn ended still gives the answer the old server waited for" {
+    provide { ocrepo.Native, std.sys.Host,std.os.Libc } {
+        return_pair() { _hub,node =>
+            {
+                let owner = result_owner(node) ?? fail std.NotFound {}
+                defer release_results(move owner)
+                owner.file.journal.import_old(std.json.Value.parse(r#"[{"id":"dispatch-1","parentSessionId":"ses_parent","sessionId":"ses_child","dispatchedAt":5,"afterIdleId":null}]"#)?)
+                assert(save_results(mut owner,node))
+            }
+            for (history,sent) in [("[]",0u64),(REMOTE_TURN,1)] {
+                let stub = remote_core(archived_chat(node.root,"ses_child",r#"{"kind":"operator-child","parentID":"ses_parent"}"#),history)
+                stub.routes.push(http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_parent" },200,archived_chat(node.root,"ses_parent","{}")))
+                let posts: Vec<str> = []
+                let _ = provide { ReturnGate,http.Client.Stub(stub) } {
+                    replay_results(node,Map.new(),{ _owner,_old,_next => false }) { post,_target => posts.push(post.json.clone()); .Some(false) }
+                }
+                assert(posts.len() == sent && (sent == 0 || posts[0].contains("Built it")))
+            }
+        }?
+    }
+}
+
+// A chat whose last turn alone has more records than are read.
+priv layer EndlessTurn(turn: std.sync.Shared<std.sync.Mutex<u64>>): http.Client needs { http.Client, http.ClientStubCtrl } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let page = turn.with_mutex { mut n => n += 1; n }
+        let rows: Vec<str> = [if page == 1 { r#"{"id":"idle_new","type":"idle","outcome":"succeeded"},{"id":"msg_a","type":"assistant","content":[{"type":"text","text":"At last"}]}"# } else { r#"{"id":"msg_u","type":"user"}"# }]
+        for i in 0..98 { rows.push("{\"id\":\"msg_${page}_$i\",\"type\":\"assistant\",\"content\":[]}") }
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(http.StubRoute.text(.Get,.Any,200,"{\"data\":[${std.text.join(rows,",")}],\"cursor\":{\"next\":\"c$page\"}}"))
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle,max_bytes)?
+    }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {
+        http.Client.execute_all(reqs,max_in_flight)
+    }
+}
+
+test "the answer of a turn longer than what is read is not lost" {
+    provide { ocrepo.Native, std.sys.Host,std.os.Libc } {
+        return_pair() { _hub,node =>
+            for cursor in ["idle_old","@lead-by-time:5"] {
+                let turn = std.sync.Shared.new_mutex(0u64)
+                defer turn.release_mutex()
+                let rows = provide { ReturnGate,http.Client.Stub(http.ClientStubConfig { routes:[] }) } {
+                    provide { EndlessTurn(turn) } { dispatch_history(node,"ses_child",cursor) }
+                } ?? fail std.NotFound {}
+                let live = ocdispatch.Live { child:"ses_child",parent:"ses_parent",owner:"ses_parent",allowed:true,idle:true,previous:cursor.clone(),turn:"",outcome:"",answer:"",message:"msg_x" }
+                assert(cursor.starts_with("@") || live.read(rows,true) && live.answer == "At last" && live.turn == "idle_new")
+            }
+        }?
+    }
+}

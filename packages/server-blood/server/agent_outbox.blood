@@ -113,7 +113,15 @@ priv fn remote_taken(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
     defer dir.close_quiet()
     if !outbox_put(config,dir,entry,at) { return }
-    pages.with_mutex { mut p => p.socket_events.push("{\"type\":\"openchamber:dispatch.outbox\",\"properties\":{\"hub\":${std.json.encode(remote.hub)}}}") }
+    pages.with_mutex { mut p => outbox_hint(mut p,remote.hub) }
+}
+
+// The computer that waits for a result follows /api/openchamber/events and collects it at once.
+// Without this it looks only once a minute.
+priv fn outbox_hint(mut p: Pages, hub: str) {
+    let frame = "{\"type\":\"openchamber:dispatch.outbox\",\"properties\":{\"hub\":${std.json.encode(hub)}}}"
+    p.socket_events.push(frame.clone())
+    p.control_events.push(frame)
 }
 
 // The session was deleted here or the user took it over.

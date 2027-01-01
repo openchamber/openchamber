@@ -169,7 +169,7 @@ priv fn review_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let here = project_scoped(config,field_text(queue_value(session.row,"location"),"directory"))
     here.watch_owner = owner.clone()
     here.lead_private = true
-    here.lead_jobs = pages.with_mutex { mut p => p.lead_time.background(owner) }
+    here.lead_jobs = far_jobs(pages,owner)
     if refusal(here,here.root,false).is_some() { fail review_trouble("trust") }
     let raw = panel_checkpoint(here) ?? fail review_trouble("failed")
     let journal = result_file(here,raw) ?? fail review_trouble("failed")

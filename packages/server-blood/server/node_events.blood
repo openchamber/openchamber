@@ -14,6 +14,8 @@ priv struct NodeEvents {
     notices: Vec<str> = [],
     // What this host knows about the sessions of each machine it follows.
     remotes: Map<str,NodeRemote> = Map.new(),
+    // What chats there spent, until it is written down.
+    spent: Map<(str,str),std.json.Value> = Map.new(),
     guest_rates: Map<str,NodeGuestRate> = Map.new(),
     // Machines whose own notices arrive, so they need fewer checks.
     controls: Set<str> = Set.new(),
@@ -272,6 +274,17 @@ priv fn node_event_import(mut p: Pages, read: NodeRead, payload: std.json.Value,
     node_event_queue(mut p.node_events.scoped,read.id,room,read.binding,"data: ${payload.encode()}\n\n")
     let keyed = node_event_payload(read.id,payload)
     node_remote_event(mut p,read.id,read.binding,keyed,at)
+    if !session.is_empty() && p.lead_time.has_leads() {
+        let kind = field_text(payload,"type")
+        if kind == "session.usage.updated" {
+            if p.node_events.spent.len() >= 4096 { p.node_events.spent = Map.new() }
+            p.node_events.spent.insert((read.id.clone(),session.clone()),payload.get("data") ?? .Null)
+        }
+        // A message from the user there replaces the assignment.
+        if kind == "session.inbox.enqueued" && p.lead_time.child("${read.id}:$session") {
+            p.lead_time.hear(push_change(payload,"data",push_change(payload.get("data") ?? .Null,"sessionID",.Str("${read.id}:$session"))),at)
+        }
+    }
     node_event_window(mut p,"data: ${keyed.encode()}\n\n")
 }
 

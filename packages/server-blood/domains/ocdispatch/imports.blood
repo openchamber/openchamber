@@ -94,6 +94,21 @@ priv fn imported_wait(row: std.json.Value) -> Option<Measure> {
     if wait.valid() { .Some(wait) } else { .None }
 }
 
+/// What a chat holds between two ends. A compaction alone ends without a turn.
+pub struct Span {
+    priv compacted: bool = false
+    priv spoken: bool = false
+}
+
+pub fn new_span() -> Span { Span {} }
+
+pub fn Span.add(mut span: Span, kind: str) {
+    if kind == "compaction" { span.compacted = true }
+    if kind == "user" || kind == "assistant" || kind == "synthetic" { span.spoken = true }
+}
+
+pub fn Span.turn(span: Span) -> bool { span.spoken || !span.compacted }
+
 /// How many answers before its cursor an imported entry still holds.
 pub fn Pending.rewinds(entry: Pending) -> bool { entry.cursor.starts_with(held_prefix()) }
 
@@ -115,10 +130,14 @@ pub fn Journal.rewind(mut journal: Journal, parent: str, child: str, rows: std.j
         let after = left[split+1..left.len()].clone()
         let found: Option<str> = .None
         let seen = false
+        let span = Span {}
         for i in 0..rows.len() {
             let record = rows.at(i) ?? continue
-            if text(record,"type") != "idle" { continue }
+            if text(record,"type") != "idle" { span.add(text(record,"type")); continue }
+            let turn = span.turn()
+            span = Span {}
             if text(record,"id") == after { seen = true }
+            else if !turn { continue }
             else if seen && back > 1 { back -= 1 }
             else if seen { found = .Some(text(record,"id")); break }
         }
