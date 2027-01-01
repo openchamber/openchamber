@@ -2,8 +2,8 @@ namespace server
 
 // What settings screens ask about this machine. 1720: what it supports.
 // 1721: the configuration OpenCode merged, reduced to the fields web shows.
-// 1722: which OpenCode program runs. 1723: how OpenCode gets OpenChamber's plugin.
-priv fn settings_view_route(id: u32) -> bool { id >= 1720 && id <= 1723 }
+// 1722: which OpenCode program runs.
+priv fn settings_view_route(id: u32) -> bool { id >= 1720 && id <= 1722 }
 
 // Copies these text fields. None when one has another type or a required one is missing.
 priv fn settings_view_text(doc: std.json.Value, required: Vec<str>, optional: Vec<str>) -> Option<std.json.ObjectBuilder> {
@@ -133,19 +133,10 @@ priv fn settings_view_program(config: Access) -> http.Response
     json(200, out.finish().encode())
 }
 
-// This server publishes no bridge, so there is no plugin folder to add to a
-// configuration and no loaded plugin to find. An OpenCode it did not start is
-// always on this machine.
-priv fn settings_view_plugin(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response {
-    let delivery = if config.managed && !pages.with_mutex({ mut p => p.opencode.shared }) { "file" } else { "none" }
-    json(200, "{\"delivery\":\"$delivery\",\"pluginPath\":null,\"globalConfigPath\":null,\"inGlobalConfig\":false,\"bridgeActive\":false,\"loadedInDirectory\":null}")
-}
-
 priv fn settings_view_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Response needs { occapabilities.Idna, ocpairing.Native, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if meta.route_id == 1721 { return settings_view_config(req, meta, config, pages) }
     if meta.route_id == 1722 { return settings_view_program(config) }
-    if meta.route_id == 1723 { return settings_view_plugin(config, pages) }
     let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
     json(200, "{\"machineSettings\":1,\"enterpriseMode\":${env.policy().enterpriseMode}}")
 }

@@ -80,6 +80,14 @@ priv fn external_open(mut config: Access) -> bool needs { ExternalCore, std.sys.
     let port = ExternalCore.connect(std.bytes.of_str(origin),std.bytes.of_str(auth),std.bytes.of_str(password))
     if port <= 0 { return false }
     config.external_core = true
+    config.external_remote = true
+    if config.limit_token.is_empty() {
+        config.limit_token = std.enc.hex_str(std.sys.Random.bytes(32) ?? return false)
+        config.limit_generation = std.enc.hex_str(std.sys.Random.bytes(16) ?? return false)
+    }
+    for host in ["http://localhost", "http://127.0.0.1", "http://[::1]", "https://localhost", "https://127.0.0.1", "https://[::1]"] {
+        if origin == host || origin.starts_with("$host:") || origin.starts_with("$host/") { config.external_remote = false }
+    }
     config.external_password = !password.is_empty()
     config.upstream = port.to_u16()
     config.upstream_auth = auth

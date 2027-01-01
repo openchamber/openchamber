@@ -691,7 +691,9 @@ priv fn team_plugin(config:Access, mut plugin:ocprocess.RetryPlugin) -> bool nee
     for i in 0..plugins.len() {
         let path = (plugins.at(i) ?? .Null).as_str() ?? return false
         paths.push(std.json.encode(path))
-        entries.push("$path/index.js",.Str(if path == "${config.profile.path}/$SHELL_PLUGIN" { SHELL_SOURCE.clone() } else { limit_source() }))
+        let source = if path == "${config.profile.path}/$SHELL_PLUGIN" { SHELL_SOURCE.clone() } else { limit_source() }
+        for (name, text) in own_plugins() { if path == "${config.profile.path}/$name" { source = text.clone() } }
+        entries.push("$path/index.js",.Str(source))
     }
     let folder = "${config.profile.path}/$TEAM_PLUGIN"
     entries.push("$folder/index.js",.Str(TEAM_ENTRY.clone()))

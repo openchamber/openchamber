@@ -27,6 +27,8 @@ priv struct OpencodeLink {
     open: bool = false,
     waiting: Map<u64, OpencodeWait> = Map.new(),
     replies: Vec<http.OffloadResult<http.Outcome>> = [],
+    // The bridge file for the plugin is in place.
+    bridge: bool = false,
     // An installation or upgrade is running, by its route, and how the last one ended.
     updating: Map<u64, bool> = Map.new(),
     updated: Map<u64, (u16, str)> = Map.new(),
@@ -343,6 +345,7 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
             let old = children.with { mut owned => std.mem.replace(mut owned, Vec.new_linear<ocprocess.Child>()) }
             old.drain_with { move child => ocprocess.retire(move child) }
             DuplexIO.close(0)
+            bridge_sync(config, pages)
             return if shared && !link.replaced { opencode_manual() } else { opencode_reloaded() }
         }
     }
@@ -395,6 +398,7 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
         p.opencode.secured = true
         p.diagnostics.record(diagnostic_clock(), "managed restart ready", 0, "")
     }
+    bridge_sync(config, pages)
     opencode_reloaded()
 }
 

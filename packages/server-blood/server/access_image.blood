@@ -113,6 +113,8 @@ priv struct Access {
     pub profile: Profile = Profile {},
     pub managed: bool = false,
     pub external_core: bool = false,
+    // The external OpenCode is on another machine.
+    external_remote: bool = false,
     pub external_password: bool = false,
     managed_fork: bool = false,
     pub dist: str = "",

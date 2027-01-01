@@ -316,6 +316,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/openchamber/settings/config-view", 1721, read)?
         b.add_with_plan(http.Method.Get, "/api/config/opencode-resolution", 1722, read)?
         b.add_with_plan(http.Method.Get, "/api/config/external-opencode-plugin", 1723, read)?
+        b.add(http.Method.Post, "/api/config/external-opencode-plugin/global-config", 1877, command_write)?
+        b.add(http.Method.Delete, "/api/config/external-opencode-plugin/global-config", 1878, command_write)?
         b.add_with_plan(http.Method.Get, "/api/config/plugins", 1630, read)?
         b.add_with_plan(http.Method.Get, "/api/config/plugins/registry", 1631, read)?
         b.add(http.Method.Get, "/api/config/plugins/entry/{id}", 1632, command_read)?

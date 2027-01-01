@@ -288,3 +288,14 @@ pub fn remove(layers: Vec<Layer>, id: str) -> Edit fails { Error } {
     for i in 0..target.list.len() { if i != target.index { next.push(target.list[i].clone()) } }
     saved(target.layer, next, true)
 }
+
+/// The list without the entries named here, or nothing when it has none of them.
+pub fn prune(layer: Layer, specs: Vec<str>) -> Option<Edit> {
+    let next: Vec<std.json.Value> = []
+    let all = writable(layer.doc)
+    for raw in all {
+        let named = if item(raw) is .Some(entry) { specs.contains(entry.spec) } else { false }
+        if !named { next.push(raw.clone()) }
+    }
+    if next.len() == all.len() { .None } else { .Some(saved(layer, next, true)) }
+}

@@ -26,8 +26,9 @@ priv fn environment_routes(mut b: http.RouterBuilder) fails { http.RouteConflict
 priv fn environment_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if req.route_id != 1747 { return session_project_admit(req, fields, config, valid) }
-    if config.shell_token.len() < 32 || config.shell_token == config.token { return .Reply(problem(404, "Not found")) }
-    if fields.get("cookie").is_some() || fields.get("origin").is_some() || !authorized(fields, config.shell_token) {
+    if (config.shell_token.len() < 32 && config.limit_token.len() < 32) || (config.shell_token == config.token && !config.token.is_empty()) { return .Reply(problem(404, "Not found")) }
+    if fields.get("cookie").is_some() || fields.get("origin").is_some() ||
+        (!authorized(fields, config.shell_token) && !(config.limit_token.len() >= 32 && authorized(fields, config.limit_token))) {
         return .Reply(problem(401, "Unauthorized"))
     }
     .Proceed
@@ -562,6 +563,13 @@ priv fn environment_plugin(config: Access, move plugin: ocprocess.RetryPlugin) -
     let next = move plugin
     let assets: Vec<str> = [std.json.encode("${config.profile.path}/$SHELL_PLUGIN")]
     if !next.config.is_empty() { assets.push(std.json.encode("${config.profile.path}/$LIMIT_PLUGIN")) }
+    // The plugin of an OpenCode without our tool channel brings these two itself.
+    if managed_tool_host(config) {
+        for (name, source) in own_plugins() {
+            if !plugin_folder(config, name, source) { return .None }
+            assets.push(std.json.encode("${config.profile.path}/$name"))
+        }
+    }
     next.config = "{\"plugins\":[${std.text.join(assets, ",")}]}"
     next.extra = ["OPENCHAMBER_AGENT_SHELL_TOKEN=${config.shell_token}", "OPENCHAMBER_AGENT_SHELL_GENERATION=${config.shell_generation}",
         "OPENCHAMBER_AGENT_SHELL_BINDING=${config.profile.path}/$SHELL_BINDING"]

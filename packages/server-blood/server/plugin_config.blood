@@ -2,8 +2,9 @@ namespace server
 
 // 1630 list, 1631 registry, 1632-1635 entry read/create/update/delete,
 // 1636 entry switch, 1637-1640 file read/create/update/delete, 1641 file switch,
+// 1723, 1877, 1878 see external_bridge.blood.
 // 1642-1644 the list, entry and file for a paired machine.
-priv fn plugin_config_route(id: u32) -> bool { id >= 1630 && id <= 1644 }
+priv fn plugin_config_route(id: u32) -> bool { (id >= 1630 && id <= 1644) || id == 1723 || id == 1877 || id == 1878 }
 
 priv struct PluginConfig {
     layers: Vec<ocplugins.Layer> = []
@@ -303,7 +304,7 @@ priv fn plugin_config_target(id: ocplugins.Id, config: Access, project: bool) ->
 
 priv fn plugin_config_switch(id: str, body: std.json.Value, file: bool, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, project: bool) -> http.Response
-    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { ocplugins.Error, occonfig.Failure } {
+    needs { occapabilities.Idna, std.os.Libc, std.sys.Fs, std.sys.Clock } fails { ocplugins.Error, occonfig.Failure } {
     let decoded = ocplugins.decode_id(id)?
     let prefix = decoded.prefix
     let files: Vec<str> = ["file", "package", "legacyPackage", "legacy"]
@@ -358,7 +359,7 @@ priv fn plugin_config_failed(route: u32) -> str {
 
 priv fn plugin_config_reply(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, project: bool, paired: bool, id: str, body: std.json.Value) -> http.Response
-    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { ocplugins.Error, occonfig.Failure } {
+    needs { occapabilities.Idna, std.os.Libc, std.sys.Fs, std.sys.Clock } fails { ocplugins.Error, occonfig.Failure } {
     let route = req.route_id
     // A list for a machine leaves out what means something only here.
     let hidden = paired || route >= 1642
@@ -395,10 +396,11 @@ priv fn plugin_config_reply(req: http.Request, meta: http.RequestMeta, config: A
 }
 
 priv fn plugin_config_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { std.tasks.Tasks, FetchNative, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns,
+    -> http.Response needs { std.sys.Process, http.Client, std.tasks.Tasks, FetchNative, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns,
         occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
     let route = req.route_id
+    if route == 1723 || route >= 1877 { return bridge_request(req, config, pages) }
     let paired = call_access(req, config).authority is .Hub(_)
     if route == 1644 || (route == 1637 && paired) { return problem(403, "Open plugin source on the machine that stores it.") }
     let id = ""

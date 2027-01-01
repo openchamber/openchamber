@@ -94,6 +94,8 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     config.port = if embedded { port } else { handle.port() }
     defer relay_stop()
     if !limit_bind(config) { std.sys.Stdio.eprintln("Limit callback unavailable") }
+    bridge_sync(config, pages)
+    defer bridge_close(config)
     if !environment_bind(config) { std.sys.Stdio.eprintln("Agent shell callback unavailable") }
     std.sys.Stdio.eprintln(if embedded { "Embedded HTTP ready" } else { "Listening on http://$host:${handle.port()}" })
     pages.with_mutex { mut p => p.diagnostic_port = config.port }

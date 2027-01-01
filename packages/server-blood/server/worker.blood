@@ -696,7 +696,9 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                     ticket.id == meta.request_id && ticket.browser != 0
                 })
                 let owner = (browser || owner_request(req,config)) && call_live(pages,meta)
-                http.Outcome.Reply(checked_settings(req,meta,config,pages,reader,false,Selection {},owner,{ => false }))
+                let saved = checked_settings(req,meta,config,pages,reader,false,Selection {},owner,{ => false })
+                if saved.status == 200 { settings_applied(config, pages) }
+                http.Outcome.Reply(move saved)
             }
         }
         if meta.route_id == 14 { return .Reply(settings(req, meta, config, pages, reader)) }

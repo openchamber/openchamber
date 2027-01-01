@@ -25,7 +25,7 @@ type Row = { name: string; pid: number; args: string[]; env: Record<string, stri
 type Run = {
   note: (label: string, value: unknown) => void; get: (at: string) => Promise<[number, unknown]>; post: (at: string, body?: unknown) => Promise<[number, unknown]>;
   put: (at: string, body: unknown) => Promise<[number, unknown]>; plan: (plan: Plan) => void; started: () => Row[]; until: (done: () => Promise<boolean> | boolean, seconds?: number) => Promise<boolean>;
-  file: (name: string, text: string, mode?: number) => void; kill: () => void; health: () => Promise<unknown>; seen: (name: string) => string; up: () => Promise<boolean>;
+  file: (name: string, text: string, mode?: number) => void; kill: () => void; health: () => Promise<unknown>; seen: (name: string) => string; managed: () => unknown; up: () => Promise<boolean>;
 };
 const brief = (rows: Row[]) => rows.map(({ name, args, env, secret, path: search }) => ({ name, args, env, secret: secret && args[0] !== 'upgrade', tools: search.split(':').includes('/p/tools') }));
 const resolution = async (run: Run) => { const [status, body] = await run.get('/api/config/opencode-resolution'); return [status, body]; };
@@ -60,6 +60,7 @@ const lives: Life[] = [
     run.kill();
     run.note('killed', await run.until(async () => run.started().length > before && await run.up(), 30));
     run.note('last', await run.health());
+    run.note('managed config', run.managed());
     await care(run);
     run.plan({ upgrade: 3 });
     run.note('upgrade fails', await run.post('/api/opencode/upgrade'));
@@ -207,7 +208,7 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
     };
     const until: Run['until'] = async (done, seconds = 40) => { const end = Date.now() + seconds * 1000; while (Date.now() < end) { if (await done()) return true; await Bun.sleep(150); } return false; };
     await life.steps({ note: (label, value) => { notes[label] = value; }, get: (at) => ask('GET', at), post: (at, body) => ask('POST', at, body), put: (at, body) => ask('PUT', at, body),
-      plan: (plan) => file('program.json', JSON.stringify(plan)), started, until, file, health, seen: (name) => existsSync(path.join(dir, name)) ? readFileSync(path.join(dir, name), 'utf8') : '',
+      plan: (plan) => file('program.json', JSON.stringify(plan)), started, until, file, health, managed: () => { const at = started().at(-1)?.env.OPENCODE_CONFIG; return at ? JSON.parse(readFileSync(path.join(dir, at.slice(3)), 'utf8')) as unknown : null; }, seen: (name) => existsSync(path.join(dir, name)) ? readFileSync(path.join(dir, name), 'utf8') : '',
       up: async () => (await health()).openCodeRunning === true,
       kill: () => { Bun.spawnSync(['pkill', '-9', '-P', String(child.pid), '-f', 'x^']); const inside = Bun.spawnSync(['pgrep', '-f', 'tools/opencode serve']).stdout.toString().trim().split('\n').filter((pid) => { try { return realpathSync(`/proc/${pid}/root/p`) !== '' && readFileSync(`/proc/${pid}/mountinfo`, 'utf8').includes(path.basename(dir)); } catch { return false; } }); for (const pid of inside) process.kill(Number(pid), 'SIGKILL'); } });
   } catch (error) { notes.broke = String(error); }
