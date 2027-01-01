@@ -193,31 +193,115 @@ priv fn project_subfolders(config: Access, root: ocfiles.Root) -> Vec<ProjectSub
     folders
 }
 
-priv fn legacy_project_files(req: http.Request, config: Access) -> http.Response
-    needs { std.sys.Fs, std.os.Libc } {
+
+priv fn legacy_base64_text(value: str) -> bool {
+    let padding: u64 = 0
+    let closed = false
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c == '=' {
+            if closed && padding == 0 { return false }
+            closed = true
+            padding += 1
+            if padding > 2 { return false }
+        } else {
+            if closed { return false }
+            if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/') { return false }
+        }
+    }
+    true
+}
+
+
+priv fn legacy_transit(directory: str) -> bool {
+    let at: u64 = 0
+    while at < directory.len() && (directory.byte(at) == '/' || directory.byte(at) == '\\') { at += 1 }
+    if at == 0 { return false }
+    let rest = std.text.ascii_lower_str(directory[at..directory.len()].clone())
+    for name in ["nodes", "spaces"] {
+        if rest == name || rest.starts_with("$name/") || rest.starts_with("$name\\") { return true }
+    }
+    false
+}
+
+priv fn legacy_clean_path(value: str) -> str {
+    if !value.starts_with("/") { return value.clone() }
+    let path = std.path.normalize(value)
+    while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    path
+}
+
+priv fn legacy_project_files(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { PushDisk, std.sys.Fs, std.os.Libc } {
     let invalid = json(400, r#"{"error":"Name the project folder and the files, each with a relative path and base64 content","code":"invalid_request"}"#)
     let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid
     if !body.is_object() { return invalid }
-    let directory = field_text(body, "directory").trim()
-    let files = body.get("files") ?? .Null
-    if directory.is_empty() || directory.len() > 4096 || !files.is_array() || files.len() == 0 || files.len() > 100 { return invalid }
-    for i in 0..files.len() {
-        let file = files.at(i) ?? return invalid
+    let directory_value = body.get("directory") ?? .Null
+    let directory_raw = directory_value.as_str() ?? return invalid
+    let directory = directory_raw.trim()
+    if directory.is_empty() || directory.len() > 4096 { return invalid }
+    let files_value = body.get("files") ?? .Null
+    if !files_value.is_array() || files_value.len() == 0 || files_value.len() > 100 { return invalid }
+    let prepared: Vec<str> = []
+    for i in 0..files_value.len() {
+        let .Some(file) = files_value.at_view(i) else { return invalid }
         if !file.is_object() { return invalid }
-        let path = field_text(file, "path")
-        let content = (file.get("content") ?? .Null).as_str() ?? return invalid
-        if path.is_empty() || path.len() > 1000 || content.len() > 1398104 { return invalid }
-        let mode = file.get("mode") ?? .Null
-        if !mode.is_null() && !(mode.is_number() && mode.as_u64() is .Some(v) && v <= 4095) { return invalid }
+        let path_value = file.get("path") ?? .Null
+        let raw_path = path_value.as_str() ?? return invalid
+        if raw_path.is_empty() || raw_path.len() > 1000 { return invalid }
+        let content_value = file.get("content") ?? .Null
+        let content = content_value.as_str() ?? return invalid
+        if content.len() > 1398104 || !legacy_base64_text(content) { return invalid }
+        let raw_mode: u32 = 0o644
+        if file.get_view("mode") is .Some(mode_value) {
+            if !mode_value.is_number() { return invalid }
+            let number = mode_value.as_u64() ?? return invalid
+            if number > 4095 { return invalid }
+            raw_mode = number.to_u32()
+        }
+        let item = std.json.object()
+        item.push("path", .Str(raw_path))
+        item.push("content", .Str(content))
+        item.push("mode", std.json.Value.from_u64(raw_mode.to_u64()))
+        prepared.push(item.finish().encode())
     }
-    let lower = std.text.ascii_lower_str(directory).replace("\\","/")
-    while lower.len() > 1 && lower.starts_with("/") { lower = lower[1..lower.len()].clone() }
-    if lower == "nodes" || lower.starts_with("nodes/") || lower == "spaces" || lower.starts_with("spaces/") {
+    if legacy_transit(directory) {
         return json(400, r#"{"error":"A hub writes only into this machine's own projects","code":"no_transit"}"#)
     }
-    let roots = project_roots(config)
-    if !roots.contains(directory) { return json(404, r#"{"error":"That folder is not a project on this machine","code":"project_not_found"}"#) }
-    json(200, r#"{"written":[],"kept":[]}"#)
+    let .Some(settings) = machine_settings(config, reader) else {
+        return problem(500, "The request could not be answered")
+    }
+    let projects = settings.get("projects") ?? .Null
+    let matched = false
+    if projects.is_array() {
+        for i in 0..projects.len() {
+            let row = projects.at(i) ?? .Null
+            if !row.is_object() { continue }
+            let path = field_text(row, "path")
+            if !path.is_empty() && legacy_clean_path(path) == legacy_clean_path(directory) { matched = true }
+        }
+    }
+    if !matched {
+        return json(404, r#"{"error":"That folder is not a project on this machine","code":"project_not_found"}"#)
+    }
+    let fields = std.json.object()
+    fields.push("files", std.json.Value.parse("[${std.text.join(prepared, ",")}]") ?? return invalid)
+    let lock = push_profile_lock(config)
+    if lock < 0 { return problem(503, "The request could not be answered") }
+    defer PushDisk.unlock(lock)
+    let root = ocfiles.Root { path: directory.clone(), dev: 0, inode: 0 }
+    let .Some(answer) = project_locked(lock, root, "project-write", config.server_id, fields.finish()) else {
+        return problem(500, "The request could not be answered")
+    }
+    let reply = std.json.Value.parse(answer) ?? return problem(500, "The request could not be answered")
+    if reply.get_view("status") is .Some(status_value) {
+        let status = (status_value.as_u64() ?? 500).to_u16()
+        let message = field_text(reply, "error")
+        let code = field_text(reply, "code")
+        if code.is_empty() { return json(status, "{\"error\":${std.json.encode(message)}}") }
+        return json(status, "{\"error\":${std.json.encode(message)},\"code\":${std.json.encode(code)}}")
+    }
+    json(200, move answer)
 }
 
 priv fn node_projects_local(config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
@@ -312,7 +396,7 @@ priv fn project_send(req: http.Request, meta: http.RequestMeta, access: Access,
     if source != launch.path && !project_source_current(config, root) { return problem(403, "Project not authorized") }
     if refusal(config, root.path, false) is .Some(answer) { return answer }
     if req.route_id == 1923 { return node_projects_local(config, reader) }
-    if req.route_id == 2671 || req.route_id == 2672 { return legacy_project_files(req, config) }
+    if req.route_id == 2671 || req.route_id == 2672 { return legacy_project_files(req, config, reader) }
     if req.route_id == 1927 { return checkout_receive(req, meta, config, pages, reader) }
     let empty = std.json.object().finish()
     // The sender may have opened a folder inside its repository.

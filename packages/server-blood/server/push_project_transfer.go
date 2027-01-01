@@ -92,6 +92,22 @@ func projectTransfer(dir int, in relayFrame) ([]byte, error) {
 		Folders                   []projectSubfolder
 		Proof                     projectProof
 	}
+	if in.Op == "project-write" {
+		reply, err := projectWrite(in.Path, in.Body)
+		if err == nil {
+			return reply, nil
+		}
+		failure, ok := err.(projectWriteFailure)
+		if !ok {
+			failure = projectWriteFailure{status: 500, message: err.Error()}
+		}
+		type writeAnswer struct {
+			Status int    `json:"status"`
+			Code   string `json:"code,omitempty"`
+			Error  string `json:"error"`
+		}
+		return json.Marshal(writeAnswer{Status: failure.status, Code: failure.code, Error: failure.message})
+	}
 	if !jsontext.Value(in.Body).IsValid() || json.Unmarshal(in.Body, &request) != nil {
 		return nil, badPush
 	}

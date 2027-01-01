@@ -1,0 +1,187 @@
+namespace server
+
+priv layer LegacyFilesApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { DesktopChannel, PushDisk, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native,
+        std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let plan = http.RoutePolicy { max_body: .Some(12582912), body_plan: .Worker { max_bytes: .Some(12582912) } }
+        b.add(http.Method.Post, "/api/openchamber/node/projects/files", 2671, plan.clone())?
+        b.add(http.Method.Post, "/api/openchamber/node/projects/files/copy", 2672, plan)?
+    }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        admission(req, project_access(req, config), BrowserSession {})
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot, CallTicket { id: meta.request_id, browser: meta.request_id, until: 0 }) }
+        let writes = file_writes(config)
+        defer { let _ = writes.into_inner() }
+        let reader = settings_reader(config)
+        defer { let _ = reader.into_inner() }
+        .Reply(project_send(req, meta, config, pages, writes, reader))
+    }
+}
+
+priv fn legacy_git(root: str, args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(["HOME=$root", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=a", "GIT_AUTHOR_EMAIL=a@b", "GIT_COMMITTER_NAME=a", "GIT_COMMITTER_EMAIL=a@b"])
+    cmd.args = args.clone()
+    let _ = std.sys.Process.run(cmd)?
+}
+
+priv fn legacy_told(answer: http.TestRes, status: u16, part: str) needs { std.test.Asserts } {
+    let body = std.text.from_utf8_slice(answer.body) ?? ""
+    if answer.status != status || !body.contains(part) {
+        std.test.fail_msg("expected $status $part, got ${answer.status} $body")
+    }
+}
+
+priv fn legacy_b64(text: str) -> str { std.enc.base64_str(std.bytes.of_str(text), .Standard) }
+
+priv fn legacy_file(path: str, content: str) -> str {
+    "{\"path\":${std.json.encode(path)},\"content\":${std.json.encode(content)}}"
+}
+
+priv fn legacy_file_mode(path: str, content: str, mode: u32) -> str {
+    "{\"path\":${std.json.encode(path)},\"content\":${std.json.encode(content)},\"mode\":$mode}"
+}
+
+priv fn legacy_post_at(route: str, directory: str, files: str, token: str) -> http.TestReq {
+    http.TestReq.post(route).host("localhost:4321").bearer(token)
+        .body_json("{\"directory\":${std.json.encode(directory)},\"files\":$files}")
+}
+
+priv fn legacy_mode(path: str) -> u32 needs { std.os.Libc } {
+    std.sys.stat_mode(std.os.lstat(path) ?? return 0).to_u32() & 0o777
+}
+
+test "legacy project files write ignored files into root and subfolders, keep existing ones, and update the carried list" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native,
+        http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-legacy-files")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(), path)?
+        defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+        let folder = std.r#test.TempDir.with_prefix("legacy-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let holder = std.r#test.TempDir.with_prefix("legacy-worktree-holder")?
+        defer holder.close_quiet()
+        let worktree = "${holder.path()}/wt"
+        let plain = std.r#test.TempDir.with_prefix("legacy-plain")?
+        defer plain.close_quiet()
+        let plainRoot = std.sys.Fs.resolve(plain.path())?
+        let outside = std.r#test.TempDir.with_prefix("legacy-outside")?
+        defer outside.close_quiet()
+        legacy_git(root, ["init", "-q", "-b", "main"])?
+        std.sys.Fs.make_dir_all("$root/apps")?
+        std.sys.Fs.make_dir_all("$root/config")?
+        std.sys.write_text("$root/.gitignore", ".env*\n.dev.vars\nconfig/\n")?
+        std.sys.write_text("$root/tracked", "x")?
+        std.sys.write_text("$root/config/secret.txt", "machine config")?
+        legacy_git(root, ["add", ".gitignore", "tracked"])?
+        legacy_git(root, ["commit", "-qm", "init"])?
+        legacy_git(root, ["worktree", "add", "-q", "-b", "fixture", worktree.clone()])?
+        let gone = "${root}-missing-${std.path.file_name(holder.path())?}"
+        let rows = "{\"id\":${std.json.encode(ocknowledge.project_id(root))},\"path\":${std.json.encode(root)}},"
+        let rows = "${rows}{\"id\":${std.json.encode(ocknowledge.project_id("$root/apps"))},\"path\":${std.json.encode("$root/apps")}},"
+        let rows = "${rows}{\"id\":${std.json.encode(ocknowledge.project_id(worktree))},\"path\":${std.json.encode(worktree)}},"
+        let rows = "${rows}{\"id\":${std.json.encode(ocknowledge.project_id(plainRoot))},\"path\":${std.json.encode(plainRoot)}},"
+        let rows = "${rows}{\"id\":${std.json.encode(ocknowledge.project_id(gone))},\"path\":${std.json.encode(gone)}}"
+        std.sys.write_text("$path/settings.json", "{\"projects\":[$rows]}")?
+        let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 0, managed: true,
+            server_id: "server-legacy-files-identity", profile: profile(path, root),
+            options: octrust.Options { home: path.clone(), global_dirs: [] }, policy: .Some(occapabilities.PolicyEnv.capture()) }
+        assert valid_profile(config)
+        let store = store_for(config)
+        let invite = store.issue(ocpairing.Options {})?
+        let hub = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(),
+            clientKind: "hub", hubServerId: "server-hub-legacy-files" })?.clientToken.clone()
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let base = "/api/openchamber/node/projects/files"
+        provide { LegacyFilesApp(config, pages) } {
+            let app = http.TestServer.new()?
+            // Only a paired hub may write, and policy can turn files off.
+            legacy_told(app.call(legacy_post_at(base, root, "[${legacy_file(".env", legacy_b64("x"))}]", "owner")), 403, "hub_only")
+            let many: Vec<str> = []
+            for _ in 0..101 { many.push(legacy_file(".env", "")) }
+            legacy_told(app.call(legacy_post_at(base, root, "[${std.text.join(many, ",")}]", hub)), 400, "invalid_request")
+            let huge = "[{\"path\":\".env\",\"content\":\"${"A".repeat(1398104)}\"}]"
+            legacy_told(app.call(legacy_post_at(base, root, huge, hub)), 413, "file_too_large")
+            // Shape and policy checks happen in the old order.
+            legacy_told(app.call(legacy_post_at(base, root, "[]", hub)), 400, "invalid_request")
+            legacy_told(app.call(legacy_post_at(base, root, "[{\"path\":\".env\",\"content\":\"%%%\"}]", hub)), 400, "invalid_request")
+            legacy_told(app.call(legacy_post_at(base, root, "[{\"path\":\".env\",\"content\":\"\",\"mode\":4096}]", hub)), 400, "invalid_request")
+            legacy_told(app.call(legacy_post_at(base, root, "[{\"path\":\".env\",\"content\":\"\",\"mode\":1.5}]", hub)), 400, "invalid_request")
+            legacy_told(app.call(legacy_post_at(base, root, "[{\"path\":\".env\",\"content\":\"\",\"mode\":-1}]", hub)), 400, "invalid_request")
+            legacy_told(app.call(legacy_post_at(base, "/nodes/0123456789ab/work/app", "[${legacy_file("../.env", "")}]", hub)), 400, "no_transit")
+            legacy_told(app.call(legacy_post_at(base, "$root/not-a-project", "[${legacy_file("../.env", "")}]", hub)), 404, "project_not_found")
+            legacy_told(app.call(legacy_post_at(base, gone, "[${legacy_file(".env", legacy_b64("x"))}]", hub)), 404, "directory_not_found")
+            legacy_told(app.call(legacy_post_at(base, plainRoot, "[${legacy_file(".env", legacy_b64("x"))}]", hub)), 400, "project_git_missing")
+            for bad in ["../.env", "/etc/passwd", ".git/config", "nested/.git/config", "a\\\\b", "C:/x", "trail.", "space "] {
+                legacy_told(app.call(legacy_post_at(base, root, "[${legacy_file(bad, legacy_b64("x"))}]", hub)), 400, "invalid_path")
+            }
+            legacy_told(app.call(legacy_post_at(base, root, "[${legacy_file("tracked", legacy_b64("x"))}]", hub)), 400, "path_not_ignored")
+            std.sys.write_text("$root/config/keep", "existing")?
+            let files = "[${legacy_file_mode(".env", legacy_b64("SECRET=1"), 0o600)},"
+            let files = "${files}${legacy_file_mode(".env.exec", legacy_b64("#!/bin/sh"), 0o4755)},"
+            let files = "${files}${legacy_file("web/.dev.vars", legacy_b64("A=2"))},"
+            let files = "${files}${legacy_file("config/secret.txt", legacy_b64("from hub"))},"
+            let files = "${files}${legacy_file("config/new.txt", legacy_b64("new"))},"
+            let files = "${files}${legacy_file("dupe.txt/.env", legacy_b64("one"))}]"
+            let answer = app.call(legacy_post_at(base, root, files, hub))
+            legacy_told(answer, 200, "\"written\":[\".env\",\".env.exec\",\"web/.dev.vars\",\"config/new.txt\",\"dupe.txt/.env\"]")
+            legacy_told(answer, 200, "\"kept\":[\"config/secret.txt\"]")
+            assert std.sys.Fs.read_text("$root/.env")? == "SECRET=1"
+            assert legacy_mode("$root/.env") == 0o600
+            assert legacy_mode("$root/.env.exec") == 0o755
+            assert std.sys.Fs.read_text("$root/web/.dev.vars")? == "A=2"
+            assert legacy_mode("$root/web/.dev.vars") == 0o644
+            assert std.sys.Fs.read_text("$root/config/secret.txt")? == "machine config"
+            assert std.sys.Fs.read_text("$root/config/new.txt")? == "new"
+            // Duplicate paths: the first is written, the next is kept.
+            let dup = "[${legacy_file(".env.dup", legacy_b64("one"))},${legacy_file(".env.dup", legacy_b64("two"))}]"
+            legacy_told(app.call(legacy_post_at("$base/copy", root, dup, hub)), 200, "\"written\":[\".env.dup\"],\"kept\":[\".env.dup\"]")
+            assert std.sys.Fs.read_text("$root/.env.dup")? == "one"
+            let carried = std.sys.Fs.read_text("$root/.git/openchamber-carried-files.json")?
+            assert carried == "[\".env\",\".env.dup\",\".env.exec\",\"config/new.txt\",\"config/secret.txt\",\"dupe.txt/.env\",\"web/.dev.vars\"]"
+            assert legacy_mode("$root/.git/openchamber-carried-files.json") == 0o600
+            // A project folder inside the checkout writes below itself and records its repo-relative names.
+            legacy_told(app.call(legacy_post_at(base, "$root/apps", "[${legacy_file(".env", legacy_b64("APP=1"))}]", hub)), 200, "\"written\":[\".env\"]")
+            assert std.sys.Fs.read_text("$root/apps/.env")? == "APP=1"
+            let carried = std.sys.Fs.read_text("$root/.git/openchamber-carried-files.json")?
+            assert carried == "[\".env\",\".env.dup\",\".env.exec\",\"apps/.env\",\"config/new.txt\",\"config/secret.txt\",\"dupe.txt/.env\",\"web/.dev.vars\"]"
+            // A linked worktree has its own carried list.
+            legacy_told(app.call(legacy_post_at(base, worktree, "[${legacy_file("config/private.txt", legacy_b64("WT=1"))}]", hub)), 200, "\"written\":[\"config/private.txt\"]")
+            assert std.sys.Fs.read_text("$worktree/config/private.txt")? == "WT=1"
+            let entries = std.sys.Fs.list("$root/.git/worktrees")?
+            assert entries.len() == 1
+            let admin = "$root/.git/worktrees/${entries[0].name}"
+            assert std.sys.Fs.read_text("$admin/openchamber-carried-files.json")? == "[\"config/private.txt\"]"
+            assert !(std.sys.Fs.read_text("$root/.git/openchamber-carried-files.json")?).contains("\"config/private.txt\"")
+            // Symlinks, directories as files and a directory in place of the carried list are refused.
+            std.os.symlink(outside.path(), "$root/linked")?
+            legacy_told(app.call(legacy_post_at(base, root, "[${legacy_file("linked/.env", legacy_b64("x"))}]", hub)), 400, "path_outside_project")
+            assert std.sys.Fs.list(outside.path())?.len() == 0
+            std.sys.Fs.make_dir_all("$root/.env.d")?
+            legacy_told(app.call(legacy_post_at(base, root, "[${legacy_file(".env.d", legacy_b64("x"))}]", hub)), 400, "path_outside_project")
+            std.sys.Fs.remove("$root/.git/openchamber-carried-files.json")?
+            std.sys.Fs.make_dir_all("$root/.git/openchamber-carried-files.json")?
+            legacy_told(app.call(legacy_post_at(base, root, "[${legacy_file(".env.new", legacy_b64("never"))}]", hub)), 400, "path_outside_project")
+            assert !std.sys.Fs.exists("$root/.env.new")?
+        }
+        // Enterprise mode with remote machines allowed but files off refuses the route before writing.
+        let offEnv = std.sys.EnvMap.empty().set("OPENCHAMBER_ENTERPRISE_MODE", "1")?.set("OPENCHAMBER_ALLOW_REMOTE_MACHINES", "1")?
+        let closed = config.clone()
+        closed.policy = .Some(provide { std.sys.Env.Fixed(move offEnv) } { occapabilities.PolicyEnv.capture() })
+        provide { LegacyFilesApp(closed, pages) } {
+            let app = http.TestServer.new()?
+            legacy_told(app.call(legacy_post_at(base, root, "[${legacy_file(".env", legacy_b64("x"))}]", hub)), 403, "enterprise_mode")
+        }
+    }
+}
