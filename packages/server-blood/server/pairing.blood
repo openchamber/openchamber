@@ -43,6 +43,14 @@ priv fn machine_kept(path: str) -> Option<http.Response> {
     .None
 }
 
+// An owner who keeps the agents of another computer away keeps it from these
+// addresses altogether. What its person does as a user is told apart by `occaller`.
+priv fn agents_kept(req: http.Request, path: str) -> bool {
+    let lower = std.text.ascii_lower_str(path)
+    if lower == "/api/openchamber/control" || lower == "/api/openchamber/control/" { return req.method() != .Post }
+    lower == "/api/openchamber/node/agent-action" || lower.starts_with("/api/openchamber/node/agent-action/") || lower.starts_with("/api/openchamber/control/")
+}
+
 // The old server had one gate for every client key. The rules of `admission`
 // name what only another machine may ask; the rest is open to it as to a
 // paired device.
@@ -52,6 +60,9 @@ priv fn key_admission(req: http.Request, scope: Access, mut current: BrowserSess
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     if req.method() == .Options || !key_read(req.route_id, path) { return move first }
     if machine_kept(path) is .Some(answer) && hub(req, scope).is_some() && !machine_transit(req) { return .Reply(answer) }
+    if agents_kept(req, path) && hub(req, scope) is .Some(peer) && (!peer.agents_known || peer.agents_off) {
+        return .Reply(json(403, r#"{"error":"This machine's owner turned off agent tools and workflows from your computer. Do the work somewhere else, or ask the user.","code":"refused_by_policy"}"#))
+    }
     if machine_refused(first) && !machine_transit(req) && hub(req, scope).is_some() {
         current.machine = true
         first = admission(req, scope, current, false, state)
