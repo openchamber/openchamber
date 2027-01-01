@@ -105,6 +105,7 @@ priv fn tree_script(path: str, command: str, halted: () -> bool) -> bool needs {
     let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0"]
     for item in std.sys.Env.vars_bytes() {
         let name = item.key.to_str() ?? continue
+        if octerminal.private_name(name) { continue }
         if name != "GIT_TERMINAL_PROMPT" { env.push("$name=${item.value.to_str() ?? continue}") }
     }
     cmd.env = .Some(env)
