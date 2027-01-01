@@ -369,6 +369,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             }
             let shells = fork { shell_loop(config, pages, queue, bells) }
             let folders = fork { chat_places_loop(config, pages, queue, bells) }
+            let cleaning = fork { chat_cleanup_loop(config, pages, queue, bells) }
+            let recovery_loops = fork { recovery_loop(config, pages, queue, bells) }
             let trees = fork { provide { std.sys.Env.Fixed(tree_env.clone()) } { tree_setup_lanes(config, pages, queue, bells) } }
             let renames = fork { rename_loop(config, tree_env.clone(), pages, queue, bells) }
             let inside = fork { space_inside_loop(config, pages, queue, handle, bells) }
@@ -463,6 +465,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move switches)
                 std.tasks.Task.join_ok<()>(move shells)
                 std.tasks.Task.join_ok<()>(move folders)
+                std.tasks.Task.join_ok<()>(move cleaning)
+                std.tasks.Task.join_ok<()>(move recovery_loops)
                 std.tasks.Task.join_ok<()>(move trees)
                 std.tasks.Task.join_ok<()>(move inside)
                 std.tasks.Task.join_ok<()>(move renames)
@@ -723,6 +727,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
             }
             if !requested_profile.is_empty() && (!standalone_profile(requested_profile) ||
                 supervised_paths(requested_profile, config.root).is_some()) { return startup_refused("supervised profile") }
+            startup_data_migrate(config)
             let opened = provide { http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { external_open(mut config) }
             if !opened {
                 std.sys.Stdio.eprintln("External OpenCode requires an allowed HTTP(S) origin with an explicit port or skip-start with OPENCODE_PORT")

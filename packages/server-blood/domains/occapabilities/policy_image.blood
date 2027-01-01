@@ -135,3 +135,29 @@ priv fn classifier_policy(path: str, env: PolicyEnv, local: ClassifierPin) -> Cl
 pub fn PolicyEnv.classifier(env: PolicyEnv, local: ClassifierPin) -> ClassifierPolicy needs { std.sys.Fs, Idna } {
     classifier_policy_of(system_file().1, env, local)
 }
+/// Stable text of the policy fields web's background watcher compared.
+pub fn PolicyEnv.watch_signature(env: PolicyEnv) -> str needs { std.sys.Fs, Idna } {
+    let (path, found) = system_file()
+    watch_signature_for(path, found, env)
+}
+
+priv fn watch_signature_for(path: str, found: Found, env: PolicyEnv) -> str needs { Idna } {
+    let account = account_policy_of(path.clone(), found.clone(), env)
+    let extra = std.json.object()
+    let raw = match found {
+        .Absent => "{}",
+        .Broken(message) => return "broken:$message:${std.json.encode(account.policy)}:${account.accountSync}:${account.accountSyncSecrets}",
+        .Text(text) => text.clone(),
+    }
+    let start: u64 = if raw.starts_with("\u{feff}") { 3 } else { 0 }
+    let value = std.json.Value.parse(raw[start..raw.len()].clone()) ?? std.json.Value.Null
+    if value.is_object() {
+        for key in ["jev", "relayUrl", "allowNetworkAccess", "allowWebhooks", "allowedExtensions", "allowLocalExtensions",
+            "hideBuiltinSkillCatalogs", "desktopBackgroundServer", "accountSync", "accountSyncSecrets", "enterpriseMode",
+            "organization", "opencodeBinary", "permissionModes", "permissionDefaultMode", "workflows", "remoteMachines",
+            "remoteMachineFiles"] {
+            if value.get_view(key) is .Some(item) { extra.push(key, item.to_owned()) }
+        }
+    }
+    "${std.json.encode(account.policy)}:${extra.finish().encode()}:${account.accountSync}:${account.accountSyncSecrets}"
+}

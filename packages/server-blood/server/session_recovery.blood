@@ -1,0 +1,113 @@
+namespace server
+
+// Old opencode/session-runtime.ts: hourly cleanup of old live state. Restart
+// continuation checks live in server/restart_resume.blood.
+
+priv const RECOVERY_CLEAN_MS: u64 = 3600000
+
+priv struct SessionRecovery {
+    wake: bool = false,
+    next_cleanup: u64 = 0,
+}
+
+priv fn session_recovery_calls(p: Pages) -> bool { p.session_recovery.wake }
+
+priv fn recovery_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { std.sys.Clock } {
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        let now = machine_time()
+        let due = now + RECOVERY_CLEAN_MS
+        pages.with_mutex { mut p =>
+            if p.session_recovery.next_cleanup == 0 { p.session_recovery.next_cleanup = now + RECOVERY_CLEAN_MS }
+            if now >= p.session_recovery.next_cleanup {
+                p.activity.cleanup(now)
+                p.session_recovery.next_cleanup = now + RECOVERY_CLEAN_MS
+            }
+            due = p.session_recovery.next_cleanup
+        }
+        let left = if due > now { due - now } else { 50 }
+        let wait_ms = std.num.min(left, 1000)
+        bells_rest(bells, .Recovery, true, 0, wait_ms * 1000000)
+    }
+}
+// ---------- mapped drive session relocation (Windows only in the old server) ----------
+
+priv fn relocation_abs(path: str) -> str {
+    std.path.normalize(path)
+}
+
+priv fn relocation_inside(directory: str, root: str) -> bool {
+    if root.is_empty() { return false }
+    let rel = std.path.relative(relocation_abs(root), relocation_abs(directory))
+    rel.is_empty() || (rel != ".." && !rel.starts_with("../") && !rel.starts_with("..\\"))
+}
+
+priv fn relocation_move_body(id: str, directory: str) -> str {
+    "{\"directory\":${std.json.encode(directory)}}"
+}
+
+priv fn relocate_sessions_from_drive_targets(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, platform: str)
+    needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if platform != "win32" { return }
+    let rows = limit_settings(config).get("projects") ?? .Null
+    let projects: Vec<str> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let path = cl_trim(field_text(row, "path"))
+        if !path.is_empty() && !projects.contains(path.clone()) { projects.push(path) }
+    }
+    let drives: Vec<(str, str)> = []
+    for project in projects {
+        let spelling = std.sys.Fs.resolve(project.clone()) catch { _ => continue }
+        let target = std.sys.Fs.resolve(project.clone()) catch { _ => continue }
+        if !spelling.is_empty() && !target.is_empty() && spelling != target { drives.push((spelling, target)) }
+    }
+    drives.sort_by { a, b => b.1.len().cmp(a.1.len()) }
+    if drives.is_empty() { return }
+    let here = opencode_here(config, pages)
+    here.root = ""
+    let stranded: Vec<(str, str)> = []
+    let seen_cursors = Set.new<str>()
+    let cursor = ""
+    let pages_read: u64 = 0
+    loop {
+        pages_read += 1
+        if pages_read > 1000 { return }
+        let path = if cursor.is_empty() { "/api/session?order=asc&limit=200" } else { "/api/session?cursor=${service_part(cursor)}&limit=200" }
+        let doc = service_call(here, path) catch { _ => return }
+        let list = doc.get("data") ?? .Null
+        if !list.is_array() { return }
+        for i in 0..list.len() {
+            let .Some(row) = list.at_view(i) else { continue }
+            let id = field_text(row, "id")
+            let location = row.get("location") ?? .Null
+            let directory = cl_trim(field_text(location, "directory"))
+            if id.is_empty() || directory.is_empty() { continue }
+            let in_project = false
+            for project in projects { if relocation_inside(directory.clone(), project.clone()) { in_project = true; break } }
+            if in_project { continue }
+            for (spelling, target) in drives {
+                if relocation_inside(directory.clone(), target.clone()) {
+                    let rel = std.path.relative(target.clone(), directory.clone())
+                    let moved = if rel.is_empty() { spelling.clone() } else { std.path.join(spelling.clone(), rel) }
+                    stranded.push((id.clone(), moved))
+                    break
+                }
+            }
+        }
+        let next = field_text(doc.get("cursor") ?? .Null, "next")
+        if next.is_empty() || list.len() == 0 { break }
+        if !seen_cursors.insert(next.clone()) { return }
+        cursor = next
+    }
+    if stranded.is_empty() { return }
+    let active_doc = service_call(here, "/api/session/active") catch { _ => return }
+    let active = active_doc.get("data") ?? .Null
+    for (id, directory) in stranded {
+        if active.get_view(id.clone()).is_some() { continue }
+        let path = "/api/session/${service_part(id.clone())}/move"
+        let .Some(req) = signed_request(here, path, .Some(relocation_move_body(id.clone(), directory.clone()))) else { continue }
+        let _ = opencode_execute(req.with_max_response_bytes(1048576)) catch { _ => continue }
+    }
+}

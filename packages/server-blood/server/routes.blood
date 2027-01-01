@@ -1,5 +1,9 @@
 namespace server
 
+priv fn cleanup_tick_due(slot: std.sync.Mutex<u64>, now: u64, every_ms: u64) -> bool {
+    slot.with { mut at => if now >= at { at = now + every_ms; true } else { false } }
+}
+
 @derive(std.Json)
 priv struct Compatibility {
     apiVersion: u64 = 1,
@@ -70,6 +74,9 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
     let upload_heads: std.sync.Mutex<Map<u32, UploadHead>> = std.sync.Mutex.new(Map.new())
     let cards: std.sync.Mutex<Cards> = std.sync.Mutex.new(Cards {})
     let flush_at: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    let login_cleanup_at: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    let policy_cleanup_at: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    let policy_seen: std.sync.Mutex<str> = std.sync.Mutex.new("")
     let pace: std.sync.Mutex<Pace> = std.sync.Mutex.new(Pace {})
     defer close_peers(move peers, reg)
     defer close_feeds(move events)
@@ -687,9 +694,24 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
                 current.revoked.push(0)
             }
             if !ended.is_empty() { expire_devices(mut current, ended, std.sys.Clock.now()) }
+            if cleanup_tick_due(login_cleanup_at, _now, 3600000) {
+                sc_login_cleanup(mut current.login_rate, machine_time())
+            }
             if config.web_session { check_generation(config, mut current) }
             expire_browsers(mut current, std.sys.Clock.now())
             std.mem.replace(mut current.revoked, [])
+        }
+        if cleanup_tick_due(policy_cleanup_at, _now, 15000) {
+            let signature = match config.policy { .Some(env) => env.watch_signature(), .None => "" }
+            let changed = policy_seen.with { mut last =>
+                if last.is_empty() { last = signature; false }
+                else if last != signature { last = signature; true }
+                else { false }
+            }
+            if changed {
+                settings_applied(config, pages)
+                pages.with_mutex { mut p => p.guests_changed = true }
+            }
         }
         for id in expired { reset_streams(id, peers, events, reg, pages) }
         for id in expired { voice_revoke(voice, voice_sockets, id) }

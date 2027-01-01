@@ -176,6 +176,8 @@ priv struct Pages {
     pub compacting: Map<u64, str>,
     pub active: Map<u64, ocsync.Read>,
     pub activity: ocsync.Directory,
+    priv chat_cleanup: ChatCleanup = ChatCleanup {},
+    pub session_recovery: SessionRecovery = SessionRecovery {},
     pub connected: bool = false,
     pub streams: Map<u64, BrowserPipe>,
     pub revoked: Map<u64, http.ConnId>,
