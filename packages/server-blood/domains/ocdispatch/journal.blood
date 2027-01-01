@@ -181,6 +181,19 @@ pub fn Journal.make_room(mut journal: Journal, running: Set<str>) {
     }
 }
 
+/// True when a new message to this chat joins the entry it already has.
+pub fn Journal.follows(journal: Journal, parent: str, child: str) -> bool {
+    for e in journal.entries { if e.follow && e.parent == parent && e.child == child { return true } }
+    false
+}
+
+priv fn with_resume(raw: str, resume: bool) -> str {
+    let .Object { keys, values } = std.json.Value.parse(raw) ?? .Null else { return raw.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() { if keys.get(i) == "resume" { out.push("resume",.Bool(resume)) } else { out.push(keys.get(i),values.get(i)) } }
+    out.finish().encode()
+}
+
 pub fn Journal.full(journal: Journal) -> bool { journal.entries.len() >= 200 }
 
 pub fn Journal.register(mut journal: Journal, plan: Plan, receipt: std.json.Value) -> Reply {
@@ -324,7 +337,7 @@ priv fn post(row: Entry) -> Post {
 // A one-shot send becomes a follower only after a live ownership check.
 // The first registration covers later baselines. An already minted message
 // must keep its identity across retries, even if ownership changed meanwhile.
-priv fn Journal.follow(mut journal: Journal, parent: str, child: str) {
+pub fn Journal.follow(mut journal: Journal, parent: str, child: str) {
     let keep: u64 = 0
     let priority: u64 = 0
     let count: u64 = 0
@@ -363,14 +376,7 @@ pub fn Journal.tick(mut journal: Journal, live: Live) -> Option<Post> {
             if row.silent && live.parent_busy { return .None }
             let saved = std.json.Value.parse(row.outgoing) ?? { return .None }
             let resume = !row.silent && !live.parent_archived
-            if flag(saved,"resume") != resume && saved is .Object { keys, values } {
-                let updated = std.json.object()
-                for i in 0..keys.len() {
-                    if keys.get(i) == "resume" { updated.push("resume", .Bool(resume)) }
-                    else { updated.push(keys.get(i), values.get(i)) }
-                }
-                row.outgoing = updated.finish().encode()
-            }
+            if flag(saved,"resume") != resume { row.outgoing = with_resume(row.outgoing,resume) }
             return .Some(post(row))
         }
         if live.previous != row.cursor || !live.message.starts_with("msg_") { continue }
@@ -478,7 +484,10 @@ pub fn Journal.tick(mut journal: Journal, live: Live) -> Option<Post> {
 pub fn Journal.finish(mut journal: Journal, live: Live, deleted: bool) -> Option<Post> {
     for row in mut journal.entries {
         if row.parent != live.parent || row.child != live.child { continue }
-        if row.message != "" { return .Some(post(row)) }
+        if row.message != "" {
+            if live.parent_archived { row.outgoing = with_resume(row.outgoing,false) }
+            return .Some(post(row))
+        }
         let last = live.clone()
         let (held,waited) = (false,"")
         let passed: Vec<str> = []

@@ -77,7 +77,7 @@ priv fn release_source(raw: str, identity: str) -> Result<ReleaseSource,str> {
 priv fn release_mirror(directory: str, url: str) -> Option<str> needs { std.sys.Fs } {
     let base = std.path.parent(directory) ?? return .None
     let path = "$base/${local_hash(url)}.git"
-    if (std.sys.Fs.resolve(path) ?? "") != path { return .None }
+    if ocdirlock.wire(std.sys.Fs.resolve(path) ?? "") != path { return .None }
     .Some(move path)
 }
 

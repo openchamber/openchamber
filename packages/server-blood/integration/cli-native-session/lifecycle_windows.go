@@ -1335,7 +1335,7 @@ func (o *options) execute() error {
 						return &cliExitError{4, unauthLanError(s.Host)}
 					}
 				}
-				for _, key := range []string{"OPENCHAMBER_HANDOFF", "OPENCHAMBER_UPDATE_OWNER", "OPENCHAMBER_LOCAL_BROWSER_SESSION", "OPENCODE_JWT_SECRET"} {
+				for _, key := range []string{"OPENCHAMBER_HANDOFF", "OPENCHAMBER_UPDATE_OWNER", "OPENCHAMBER_LOCAL_BROWSER_SESSION"} {
 					if _, ok := os.LookupEnv(key); ok {
 						return errors.New("Unexpected local session override.")
 					}
@@ -1468,7 +1468,7 @@ func (o *options) execute() error {
 			return &cliExitError{4, unauthLanError(s.Host)}
 		}
 	}
-	for _, key := range []string{"OPENCHAMBER_HANDOFF", "OPENCHAMBER_UPDATE_OWNER", "OPENCHAMBER_LOCAL_BROWSER_SESSION", "OPENCODE_JWT_SECRET"} {
+	for _, key := range []string{"OPENCHAMBER_HANDOFF", "OPENCHAMBER_UPDATE_OWNER", "OPENCHAMBER_LOCAL_BROWSER_SESSION"} {
 		if _, ok := os.LookupEnv(key); ok {
 			return errors.New("Unexpected local session override.")
 		}

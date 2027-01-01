@@ -46,7 +46,7 @@ priv fn repo_missing(path: str) -> bool needs { std.os.Libc } {
 // A file of the repository itself. Git reads it whatever its mode says, as long as the same user owns it.
 priv fn repo_file(path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
     let st = std.os.lstat(path) ?? return .None
-    if std.sys.stat_meta(st).kind != .File || !ocdirlock.owned_at(path, st, 0) { return .None }
+    if std.sys.stat_meta(st).kind != .File || (!(std.os.target() is .Windows) && !ocdirlock.owned_at(path, st, 0)) { return .None }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 4194304) ?? return .None
     try bytes.to_str()
 }
@@ -83,7 +83,6 @@ priv fn repo_bind(root: str) -> Option<ocrepo.Checkout> needs { std.sys.Fs, std.
         if directory(common).is_empty() { return .None }
     }
     let pinned: Vec<str> = [admin.clone(), common.clone()]
-    // An access list there can let others replace .git itself.
     if std.os.target() is .Windows { pinned.push(root.clone()) }
     let stamp = repo_directories(pinned)
     if stamp.is_empty() { return .None }

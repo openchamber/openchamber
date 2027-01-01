@@ -279,6 +279,21 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
         }
         if voice_read_route(meta.route_id) { return .Reply(voice_read(req, meta, config, pages)) }
         if voice_speech_route(meta.route_id) { return .Reply(voice_speech(req, meta, config, pages, writes)) }
+        if TUNNEL_ROUTES && tunnel_checks(meta.route_id) {
+            // The check waits for the service of the provider, so the tunnel itself stays free for others.
+            let slot = tunnels.with { mut _guard =>
+                let found = pages.with_mutex { mut p => std.mem.take(mut p.tunnel) }
+                let .Some(owner) = found else { return Option<TunnelOwner>.None }
+                tunnel_settle(mut owner,config)
+                pages.with_mutex { mut p => p.tunnel = .Some(owner.clone()) }
+                .Some(owner)
+            }
+            let .Some(held) = slot else { return .Reply(problem(503,"Tunnel busy")) }
+            let response = provide { TimedLookup(5000), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+                tunnel_request(req,meta,config,home,pages,mut held)
+            }
+            return .Reply(move response)
+        }
         if TUNNEL_ROUTES && meta.route_id >= 1340 && meta.route_id <= 1347 {
             return tunnels.with { mut _guard =>
                 let slot = pages.with_mutex { mut p => std.mem.take(mut p.tunnel) }

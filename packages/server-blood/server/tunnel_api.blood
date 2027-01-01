@@ -45,6 +45,13 @@ priv fn tunnel_validate(mut input: TunnelInput, body: std.json.Value, settings: 
     .None
 }
 
+priv fn tunnel_checks(route: u32) -> bool { route == 1343 || route == 1344 }
+
+// Forgets a tunnel whose program is gone.
+priv fn tunnel_settle(mut owner: TunnelOwner, config: Access) needs { TunnelIO, std.sys.Fs, occapabilities.Idna } {
+    if !owner.url.is_empty() && (TunnelIO.state(1) != 1 || tunnel_enterprise(config)) { tunnel_close(mut owner) }
+}
+
 priv fn tunnel_request(req: http.Request, meta: http.RequestMeta, config: Access, home: str,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: TunnelOwner) -> http.Response
     needs { occrypt.Crypto, FetchNative, TunnelIO, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
@@ -53,7 +60,8 @@ priv fn tunnel_request(req: http.Request, meta: http.RequestMeta, config: Access
     let start = route == 1346
     if route == 1340 { return json(200,tunnel_registry()) }
     let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
-    if !owner.url.is_empty() && (TunnelIO.state(1) != 1 || tunnel_enterprise(config)) { tunnel_close(mut owner) }
+    // A check has a copy of the owner, which the worker already settled.
+    if !tunnel_checks(route) { tunnel_settle(mut owner,config) }
     if owner.deadline is .Some(limit) && now >= limit { owner.bootstrap = ""; owner.deadline = .None }
     remote_prune(mut owner.links,now)
     let invalidated = owner.links.visits.len()

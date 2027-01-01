@@ -76,7 +76,8 @@ test "tools of a running Core work again after its server is killed, and no acti
         let setup = "const channel = ${std.json.encode(channel)}\nconst entries = {}, initialSecret = false, usageEnabled = false, terminalEnabled = false, renderEnabled = false, initialWorkflow = false, profilePath = '.', actions = ['projects.list','session.send']\n"
         let verify = r###"
 import assert from 'node:assert/strict'
-import { existsSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 setTimeout(() => process.exit(1), 60000).unref()
 const tools = {}
@@ -114,11 +115,14 @@ writeFileSync('down-4', '')
 // Somebody else took the name and does not know the key.
 while (!existsSync('impostor')) await delay(20)
 await quick('stolen', /was not sent/, 3500)
-writeFileSync('foreign.mjs', 'export {}')
-await import('./foreign.mjs').catch(() => {})
+writeFileSync('refused-thief', '')
+// A plugin of the person loads from anywhere. It turns nothing off.
+const mine = mkdtempSync(tmpdir() + '/mine-')
+writeFileSync(mine + '/mine.mjs', 'export {}')
+await import(mine + '/mine.mjs')
+rmSync(mine, { recursive: true })
 await import('data:text/javascript,export default 1')
-assert.equal(existsSync('openchamber-tools.json'), false)
-await quick('retired', /loaded other plugin code/)
+assert.equal((await again('beside-another-plugin')).ok, true)
 writeFileSync('verified', 'ok')
 process.exit(0)
 "###
@@ -151,10 +155,16 @@ process.exit(0)
         assert duplex_reply(epoch,"{\"hello\":\"${std.enc.hex_str(std.bytes.Bytes.zeroed(32).view_of())}\"}")
         std.sys.write_text("$home/impostor","")?
         assert tool_test_line(epoch).is_empty()
+        assert tool_test_written("$home/refused-thief")
+        DuplexIO.close(epoch)
+        assert duplex_resume(home,pid)
+        epoch = tool_test_attach(pid)
+        assert tool_test_serve(home,pid,epoch,"beside-another-plugin",mut seen)
+        assert duplex_reply(epoch,r#"{"ok":true}"#)
         let _ = node.wait_within(20000000000)?
         assert std.sys.Fs.read_text("$home/verified")? == "ok"
-        assert tool_channel(home,pid).is_none()
-        let expected: Vec<str> = ["first","change-1","after-1","change-2","after-2","change-3","after-3","change-4"]
+        assert tool_channel(home,pid).is_some()
+        let expected: Vec<str> = ["first","change-1","after-1","change-2","after-2","change-3","after-3","change-4","beside-another-plugin"]
         assert seen == expected
     }
 }

@@ -58,6 +58,16 @@ priv fn external_close() needs { ExternalCore } {
     ExternalCore.disconnect()
 }
 
+// What `new URL` refuses in a host.
+priv fn host_broken(host: str) -> bool {
+    if host.starts_with("[") != host.ends_with("]") || (!host.starts_with("[") && host.contains(":")) { return true }
+    for at in 0..host.len() {
+        let byte = host.byte(at)
+        if byte <= 32 || byte == 127 || byte == '<' || byte == '>' || byte == '^' || byte == '|' || byte == '%' || byte == '\\' { return true }
+    }
+    false
+}
+
 // web: env-config.ts. The address of an OpenCode that already runs, or nothing when the value cannot be one.
 priv fn external_origin() -> str needs { std.sys.Env, std.sys.Stdio } {
     let raw = occonfig.js_trim(std.sys.Env.var("OPENCODE_HOST") ?? "")
@@ -68,11 +78,15 @@ priv fn external_origin() -> str needs { std.sys.Env, std.sys.Stdio } {
     if why.is_empty() {
         let rest = raw[from..raw.len()].clone()
         let end = rest.find("/") ?? rest.len()
-        let host = rest[0..end].clone()
+        let named = rest[0..end].clone()
+        // A login in the address is not used, as in the old server. OPENCODE_PASSWORD signs in.
+        let signs = named.split("@")
+        let host = signs[signs.len() - 1].clone()
         let colon = host.rfind(":") ?? 0
         let port = std.num.parse_u64(if colon == 0 { "" } else { host[colon + 1..host.len()].clone() }) ?? 0
         if port == 0 || port > 65535 { why = "must include an explicit port (example: http://hostname:4096)" }
         else if rest.contains("?") || rest.contains("#") || (end < rest.len() && rest[end..rest.len()] != "/") { why = "must not include path, query, or hash" }
+        else if host_broken(host[0..colon]) { why = "not a valid URL" }
         else { return "${lower[0..from]}$host" }
     }
     std.sys.Stdio.eprintln("[config] Ignoring OPENCODE_HOST=${std.json.encode(raw)}: $why")
@@ -103,7 +117,7 @@ priv fn external_why(config: Access) -> str needs { http.Client } {
 }
 
 priv fn external_open(mut config: Access) -> bool needs { ExternalCore, http.Client, std.sys.Env, std.sys.Random, std.sys.Stdio } {
-    if !config.cli_ui || config.durable.home.is_empty() { return true }
+    if !(config.cli_ui || config.desktop_embedded) || config.durable.home.is_empty() { return true }
     let origin = external_origin()
     if origin.is_empty() && config.opencode_port == 0 {
         if config.skip_opencode_start { config.opencode_nowhere = true }

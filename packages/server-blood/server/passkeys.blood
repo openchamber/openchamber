@@ -21,7 +21,7 @@ priv fn passkey_admit(req: http.Request, fields: http.ClientHeaders, config: Acc
         }
     }
     if config.password_configured && config.ui_password.is_empty() || current.blocked ||
-        config.jwt_override || !valid_profile(config) {
+        !valid_profile(config) {
         return .Reply(problem(503, "Passkey storage is unavailable"))
     }
     if !auth && id != 201 && id != 209 {
@@ -95,6 +95,9 @@ priv fn passkey_request(req: http.Request, config: Access, mut current: BrowserS
         207 => .Rename(key.clone(), field_text(body, "label")),
         208 => .Revoke(key.clone()),
         _ => return passkey_answer(problem(503, "Global sign-out unavailable"), limited, decision, false),
+    }
+    if op is .Clear && config.jwt_override {
+        return passkey_answer(problem(400, "Global sign-out is unavailable while OPENCODE_JWT_SECRET is set"), limited, decision, false)
     }
     let host = fields.get("host") ?? return passkey_answer(problem(400, "Invalid host"), limited, decision, false)
     let session: ocpasskey.Session = if id == 204 || id == 205 { .Anonymous }

@@ -739,7 +739,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Proceed
     }
     if (req.route_id == 407 || (req.route_id >= 651 && req.route_id <= 654)) && (device || session.keyed.is_some()) { return .Proceed }
-    if (req.route_id == 407 || (req.route_id >= 651 && req.route_id <= 654)) && fields.get("cookie").is_some() {
+    if (req.route_id == 407 || (req.route_id >= 651 && req.route_id <= 654)) &&
+        (fields.get("cookie").is_some() || (config.open_ui && fields.get("authorization").is_none())) {
         if !config.web_session || fields.get("authorization").is_some() || !valid {
             return .Reply(problem(401,"Authentication required"))
         }
