@@ -404,6 +404,7 @@ export const dict: LocaleDictionary = {
   'chat.chatInput.terminalContext': '{terminal}, regels {start}-{end}',
   'chat.chatInput.context.more': '+{count} meer',
   'chat.chatInput.context.showLess': 'Minder tonen',
+  'chat.chatInput.context.addedAt': 'Toegevoegd op {date}',
   'chat.chatInput.attachment.unavailable': 'Niet bijgevoegd: het bestand ging verloren toen de app opnieuw laadde. Voeg het opnieuw toe of verwijder deze chip.',
   'chat.chatInput.waitingForOpenCode': 'Wachten op OpenCode…',
   'chat.chatInput.waitingForOpenCodeHint': 'Het bericht wordt verzonden zodra OpenCode is gestart',

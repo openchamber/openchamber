@@ -280,6 +280,7 @@ export const dict = {
   'chat.chatInput.terminalContext': '{terminal}, שורות {start}-{end}',
   'chat.chatInput.context.more': '+{count} נוספים',
   'chat.chatInput.context.showLess': 'הצג פחות',
+  'chat.chatInput.context.addedAt': 'נוסף ב-{date}',
   'chat.chatInput.attachment.unavailable': 'לא מצורף: הקובץ אבד כשהאפליקציה נטענה מחדש. צרפו אותו שוב או מחקו את השבב הזה.',
   'chat.chatInput.prCheckContext': 'בדיקות PR שנכשלו',
   'chat.chatInput.mrCheckContext': 'משימות pipeline שנכשלו',

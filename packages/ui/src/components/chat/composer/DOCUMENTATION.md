@@ -1145,7 +1145,13 @@ terminal selections, PR context) lists as rows inside the box, right above
 the input (`ComposerContextRows`), one row per item in the
 order it was added. A quote of a chat message starts with its number in
 place of the icon other rows carry (see *Chat quote highlights*). The rest reads like the sent message will: the quote's first
-line, or where it came from, behind the accent bar, then the comment. A click
+line, or where it came from, behind the accent bar, then the comment. A comment
+added on another local day also shows that date: day and month on the closed
+row, with the year on the open row's title line when it is another year, and the
+full time as its title and screen reader text. No timer: the list reads the day
+again when the window or app comes back into view or focus. Beside a date the
+source label may shrink, so that large text does not push the remove button out
+of the row. A click
 opens the row in place with the whole quote and, on desktop, the comment field;
 Enter or a click elsewhere saves, Escape drops the edit. On mobile the click
 opens the comment shell (see "Mobile comment mode"). Four rows show; the rest

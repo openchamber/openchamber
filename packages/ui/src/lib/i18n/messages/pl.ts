@@ -404,6 +404,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.terminalContext': '{terminal}, wiersze {start}-{end}',
   'chat.chatInput.context.more': '+{count} więcej',
   'chat.chatInput.context.showLess': 'Pokaż mniej',
+  'chat.chatInput.context.addedAt': 'Dodano {date}',
   'chat.chatInput.attachment.unavailable': 'Nie dołączono: plik zginął przy ponownym wczytaniu aplikacji. Dołącz go ponownie albo usuń ten chip.',
   'chat.chatInput.waitingForOpenCode': 'Oczekiwanie na OpenCode…',
   'chat.chatInput.waitingForOpenCodeHint': 'Wiadomość zostanie wysłana, gdy tylko OpenCode się uruchomi',

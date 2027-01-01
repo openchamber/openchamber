@@ -403,6 +403,7 @@ export const dict = {
   'chat.chatInput.terminalContext': '{terminal}, lines {start}-{end}',
   'chat.chatInput.context.more': '+{count} more',
   'chat.chatInput.context.showLess': 'Show less',
+  'chat.chatInput.context.addedAt': 'Added {date}',
   'chat.chatInput.attachment.unavailable': 'Not attached: the file was lost when the app reloaded. Attach it again or delete this chip.',
   'chat.chatInput.waitingForOpenCode': 'Waiting for OpenCode…',
   'chat.chatInput.waitingForOpenCodeHint': 'The message goes out as soon as OpenCode starts',

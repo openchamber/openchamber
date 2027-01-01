@@ -281,6 +281,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.terminalContext': '{terminal}، الأسطر {start}-{end}',
   'chat.chatInput.context.more': '+{count} أخرى',
   'chat.chatInput.context.showLess': 'إظهار أقل',
+  'chat.chatInput.context.addedAt': 'أُضيف في {date}',
   'chat.chatInput.attachment.unavailable': 'غير مرفق: فُقد الملف عند إعادة تحميل التطبيق. أرفقه مرة أخرى أو احذف هذه الشريحة.',
   'chat.chatInput.prCheckContext': 'فحوصات PR الفاشلة',
   'chat.chatInput.mrCheckContext': 'مهام خط المعالجة الفاشلة',

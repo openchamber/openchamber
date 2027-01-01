@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { EditorView } from '@codemirror/view';
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
@@ -18,7 +18,7 @@ import { useInlineCommentDraftStore, type InlineCommentDraftTarget } from '@/sto
 
 import { ComposerContextRows } from './ComposerContextRows';
 
-describe('composer context rows quote numbering', () => {
+describe('composer context rows', () => {
     let dom: Window;
     let restoreGlobals: () => void;
     let root: Root;
@@ -266,5 +266,103 @@ describe('composer context rows quote numbering', () => {
             error.mockRestore();
             useInputStore.setState({ addAttachedFile: attach });
         }
+    });
+
+    describe('the date a comment was added', () => {
+        let zone: string | undefined;
+
+        beforeEach(() => {
+            zone = process.env.TZ;
+            process.env.TZ = 'Europe/Brussels';
+        });
+
+        afterEach(() => {
+            setSystemTime();
+            if (zone === undefined) delete process.env.TZ;
+            else process.env.TZ = zone;
+        });
+
+        const clock = (at: string) => setSystemTime(new Date(at));
+        const write = (at: string, text: string) => {
+            clock(at);
+            useInlineCommentDraftStore.getState().addDraft(target, {
+                source: 'chat-quote', fileLabel: 'source-message', startLine: 0, endLine: 0, code: 'Quoted', language: '', text,
+            });
+        };
+        const closedRows = () => [...host.querySelectorAll<HTMLElement>('[role="button"][aria-expanded="false"]')];
+        const openHead = () => host.querySelector<HTMLElement>('[role="button"][aria-expanded="true"]');
+        const dateOf = (row: Element | null | undefined) => row?.querySelector<HTMLElement>('[title^="Added "]') ?? null;
+        const shown = (row: Element | null | undefined) => dateOf(row)?.querySelector('[aria-hidden="true"]')?.textContent;
+        const spoken = (row: Element | null | undefined) => dateOf(row)?.querySelector('.sr-only')?.textContent ?? '';
+        const added = /^Added Dec 29, 2026, 12:43\sPM$/;
+
+        test('only a comment of another local day has one: day and month when closed, the full time for a screen reader', async () => {
+            write('2026-12-29T11:43:45Z', 'three days old');
+            // 00:30 on 1 January in Brussels, still 31 December in UTC
+            write('2026-12-31T23:30:00Z', 'written today');
+            clock('2027-01-01T09:00:00Z');
+            await renderRows();
+
+            const [old, fresh] = closedRows();
+            expect(shown(old)).toBe('Dec 29');
+            expect(added.test(dateOf(old)?.title ?? '')).toBe(true);
+            expect(spoken(old)).toBe(dateOf(old)?.title ?? 'none');
+            expect(dateOf(old)?.className).toContain('shrink-0');
+            // the source label gives way only beside a date, so that the remove button stays in the row
+            expect(old.querySelector('[dir="auto"]')?.className).not.toContain('shrink-0');
+            expect(fresh.querySelector('[dir="auto"]')?.className).toContain('shrink-0');
+            expect(dateOf(old)?.nextElementSibling?.querySelector('[aria-label="Remove"]')).not.toBeNull();
+            expect(old.getAttribute('aria-label')).toBeNull();
+            expect(dateOf(fresh)).toBeNull();
+            expect(fresh.textContent).not.toContain('Jan');
+        });
+
+        test('the open row adds the year only when it is another year', async () => {
+            write('2026-12-29T11:43:45Z', 'last year');
+            write('2027-01-01T09:00:00Z', 'this year');
+            clock('2027-01-03T09:00:00Z');
+            await renderRows();
+
+            await act(async () => { closedRows()[0].click(); });
+            expect(shown(openHead())).toBe('Dec 29, 2026');
+            expect(added.test(spoken(openHead()))).toBe(true);
+            await act(async () => { closedRows()[0].click(); });
+            expect(shown(openHead())).toBe('Jan 1');
+        });
+
+        test('a time in the future is another day too, and a damaged one shows no date but keeps the comment', async () => {
+            write('2027-01-02T09:00:00Z', 'from tomorrow');
+            write('2027-01-01T08:00:00Z', 'damaged');
+            clock('2027-01-01T09:00:00Z');
+            useInlineCommentDraftStore.setState((state) => ({
+                drafts: Object.fromEntries(Object.entries(state.drafts).map(([key, drafts]) => [
+                    key, drafts.map((draft) => (draft.text === 'damaged' ? { ...draft, createdAt: 9e15 } : draft)),
+                ])),
+            }));
+            await renderRows();
+
+            const rows = closedRows();
+            expect(rows).toHaveLength(2);
+            expect(shown(rows.find((row) => row.textContent?.includes('from tomorrow')))).toBe('Jan 2');
+            const damaged = rows.find((row) => row.textContent?.includes('damaged'));
+            expect(damaged).toBeDefined();
+            expect(dateOf(damaged)).toBeNull();
+        });
+
+        test('a row on screen gets the new day when the window or the app comes back, without new props', async () => {
+            write('2027-01-01T22:58:00Z', 'late');
+            clock('2027-01-01T22:59:00Z');
+            await renderRows();
+            expect(dateOf(closedRows()[0])).toBeNull();
+
+            const back = async (at: string, signal: () => void) => {
+                clock(at);
+                await act(async () => { signal(); });
+                return shown(closedRows()[0]);
+            };
+            expect(await back('2027-01-01T23:01:00Z', () => window.dispatchEvent(new Event('focus')))).toBe('Jan 1');
+            expect(await back('2027-01-01T22:59:00Z', () => document.dispatchEvent(new Event('visibilitychange')))).toBeUndefined();
+            expect(await back('2027-01-01T23:01:00Z', () => window.dispatchEvent(new Event('openchamber:system-resume')))).toBe('Jan 1');
+        });
     });
 });
