@@ -1427,9 +1427,6 @@ func (o *options) execute() error {
 
 	// start / serve
 	for _, entry := range legacy {
-		if o.explicitPort && entry.Port != o.port {
-			continue
-		}
 		if o.explicitPort && entry.Port == o.port {
 			return fmt.Errorf("OpenChamber is already running on port %d (PID: %d)", entry.Port, entry.PID)
 		}
