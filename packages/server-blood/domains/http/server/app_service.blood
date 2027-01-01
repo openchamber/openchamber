@@ -299,14 +299,14 @@ priv fn match_head_target(router: Router, rx: [u8], head: RequestHead, cfg_max_b
 
 /// Writes a bodyless `204 No Content` reply to asterisk-form `OPTIONS *` with `Allow: <allow>`
 /// (RFC 9110 §9.3.7, §15.3.5), omitting `Content-Length` and allocating nothing when `tx` fits.
-priv fn write_options_star(mut tx: std.bytes.Bytes, allow: [u8], date: [u8], close: bool) {
+priv fn write_options_star(mut tx: std.bytes.Bytes, allow: [u8], date: [u8], conn: ConnHeader) {
     tx.reserve(80u64 + date.len() + allow.len())
     tx_put_status_line_valid(mut tx, 204u16)
     append_date(mut tx, date)
     tx.push_str("Allow: ")
     tx.push_bytes(allow)
     tx.push_str("\r\n")
-    if close { tx.push_str("Connection: close\r\n") }
+    append_conn_header(mut tx, conn)
     tx.push_str("\r\n")
 }
 
@@ -353,9 +353,11 @@ priv fn response_service_dispatch(
     mode: BodyMode,
     mut tx: std.bytes.Bytes,
 ) -> bool needs { App } {
+    let minor = req.head.minor
     let answered: Response = dispatch(router, mut req)
     let interim: bool = valid_status(answered.status) < 200
-    write_response(mut tx, move answered, date, close && !interim, mode)
+    let conn: ConnHeader = if interim { .Omit } else { conn_header_for(close, minor) }
+    write_response_conn(mut tx, move answered, date, conn, mode)
     close || interim
 }
 
@@ -381,7 +383,7 @@ pub fn response_service(router: Router, mut req: Request, date: [u8], mut tx: st
     match outcome {
         TargetOutcome.OptionsStar => {
             let allow: [u8] = router.options_allow()
-            write_options_star(mut tx, allow, date, close)
+            write_options_star(mut tx, allow, date, conn_header_for(close, req.head.minor))
             return close
         },
         TargetOutcome.BadTarget(leaf) => {
@@ -478,6 +480,7 @@ priv fn received_dispatch_mode(mut c: Conn, router: Router, id: ConnId, cfg: Con
     if c.state.mode != PHASE_READING { recv_non_reading(mut c, cfg); return DriveResult.None }
     let outcome: DriveResult = DriveResult.None
     let close: bool = loop {
+        skip_leading_crlf(mut c)
         if !c.owed() || c.tx.len() >= PIPE_CAP { compact(mut c); break false }
         let active: u8 = c.req_state.chunk_meta
         let scan: u64 = if active == 0 { c.scan } else { 0 }
@@ -506,7 +509,7 @@ priv fn received_dispatch_mode(mut c: Conn, router: Router, id: ConnId, cfg: Con
                 // close whenever the request declared unread content (RFC 9110 §9.3.7, §9.6).
                 let close_now: bool = has_body || force_close || !head.keep_alive || (cfg.max_requests > 0 && n + 1 >= cfg.max_requests)
                 let allow: [u8] = router.options_allow()
-                write_options_star(mut c.tx, allow, now.date, close_now)
+                write_options_star(mut c.tx, allow, now.date, conn_header_for(close_now, head.minor))
                 let wire: WireRequest = WireRequest {
                     head,
                     body: std.bytes.Span { off: end.to_u32(), len: 0u32 },
@@ -581,7 +584,8 @@ priv fn received_dispatch_mode(mut c: Conn, router: Router, id: ConnId, cfg: Con
                 let r2: WireRequest = if c.at > 0u64 { shift_wire_request(req, c.at.to_u32()) } else { req }
                 if close_now { r2.head.keep_alive = false }
                 let rx_len_before: u64 = c.rx.len()
-                let offloads: bool = !close_now && ServiceDispatchOps.offloads(route_body_plan)
+                let worker_route = ServiceDispatchOps.offloads(route_body_plan)
+                let offloads: bool = !close_now && worker_route
                 let next_at: u64 = c.at + req.wire_len()
                 let pipelined: std.bytes.Bytes = std.bytes.Bytes.new()
                 defer { if pipelined.cap() > 0 { pipelined.zeroize() } }
@@ -604,6 +608,7 @@ priv fn received_dispatch_mode(mut c: Conn, router: Router, id: ConnId, cfg: Con
                 let head_only: bool = head.method is Method.Head
                 if action is StreamAction.StartSse { config: scfg } {
                     let deferred: bool = ServiceDispatchOps.is_deferred_stream(id)
+                    let peer_read: PeerRead = if deferred && worker_route { .AllowEof } else { .Open }
                     if deferred && (offloads || (!close_now && !rx_mutated && head.minor >= 1)) {
                         if offloads {
                             c.rx = std.mem.replace<std.bytes.Bytes>(
@@ -624,6 +629,7 @@ priv fn received_dispatch_mode(mut c: Conn, router: Router, id: ConnId, cfg: Con
                             config: scfg,
                             rejected_head: false,
                             pause_reads: true,
+                            peer_read,
                         }
                         break false
                     }
@@ -640,7 +646,7 @@ priv fn received_dispatch_mode(mut c: Conn, router: Router, id: ConnId, cfg: Con
                         break true
                     }
                     c.enter_upgraded()
-                    outcome = DriveResult.StartSse { config: scfg, rejected_head: false }
+                    outcome = .StartSse { config: scfg, rejected_head: false, peer_read }
                     break false
                 }
                 if action is StreamAction.UpgradeDetach {
@@ -664,7 +670,7 @@ priv fn received_dispatch_mode(mut c: Conn, router: Router, id: ConnId, cfg: Con
                 }
                 if streaming {
                     if head_only { omit_body(mut c.tx, start) }
-                    if !close_now && answer_closes(c.tx, start, head_only) { close_now = true }
+                    if !close_now && answer_closes(c.tx, start, head_only, head.minor) { close_now = true }
                 }
                 if advance_after(mut c, req, close_now || rx_mutated || svc_close) { break true }
             }
@@ -697,10 +703,22 @@ pub fn Reactor.dispatch_service<T: Transport>(mut r: Reactor, mut t: T, router: 
     provide { NoSocketTransport, NoHeadGateOps } { provide { AppDispatchOps } { dispatch_service_core(mut r, mut t, router, now)? } }
 }
 
+priv fn dispatch_service_with_listener(
+    mut r: Reactor,
+    listener: Option<std.os.BorrowedFd>,
+    router: Router,
+    now: Now,
+) needs { App, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let none: NoTransport = NoTransport {}
+    let fds_box: u64 = reactor_ensure_fds_box(mut r)
+    provide { LiveSocketTransport(listener, fds_box), NoHeadGateOps } {
+        provide { AppDispatchOps } { dispatch_service_core(mut r, mut none, router, now)? }
+    }
+}
+
 /// Like [[Reactor.dispatch_service]], using [[SocketTransport]].
 pub fn Reactor.dispatch_service_sockets(mut r: Reactor, t: SocketTransport, router: Router, now: Now) needs { App, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
-    let none: NoTransport = NoTransport {}
-    provide { LiveSocketTransport(t), NoHeadGateOps } { provide { AppDispatchOps } { dispatch_service_core(mut r, mut none, router, now)? } }
+    dispatch_service_with_listener(mut r, .Some(t.listener), router, now)?
 }
 
 /// Like [[Reactor.dispatch_service]], gating each request head through [[HeadGate]].
@@ -711,7 +729,10 @@ pub fn Reactor.dispatch_service_gated<T: Transport>(mut r: Reactor, mut t: T, ro
 /// Like [[Reactor.dispatch_service_gated]], using [[SocketTransport]].
 pub fn Reactor.dispatch_service_gated_sockets(mut r: Reactor, t: SocketTransport, router: Router, now: Now) needs { App, HeadGate, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     let none: NoTransport = NoTransport {}
-    provide { LiveSocketTransport(t), LiveHeadGateOps } { provide { AppDispatchOps } { dispatch_service_core(mut r, mut none, router, now)? } }
+    let fds_box: u64 = reactor_ensure_fds_box(mut r)
+    provide { LiveSocketTransport(.Some(t.listener), fds_box), LiveHeadGateOps } {
+        provide { AppDispatchOps } { dispatch_service_core(mut r, mut none, router, now)? }
+    }
 }
 
 /// Service-based counterpart of [[Reactor.dispatch_stream]], driving [[StreamApp]] against a
@@ -723,7 +744,10 @@ pub fn Reactor.dispatch_stream_service<T: Transport>(mut r: Reactor, mut t: T, r
 /// Like [[Reactor.dispatch_stream_service]], using [[SocketTransport]].
 pub fn Reactor.dispatch_stream_service_sockets(mut r: Reactor, t: SocketTransport, router: Router, now: Now) needs { StreamApp, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     let none: NoTransport = NoTransport {}
-    provide { LiveSocketTransport(t), StreamDispatchOps } { dispatch_service_core(mut r, mut none, router, now)? }
+    let fds_box: u64 = reactor_ensure_fds_box(mut r)
+    provide { LiveSocketTransport(.Some(t.listener), fds_box), StreamDispatchOps } {
+        dispatch_service_core(mut r, mut none, router, now)?
+    }
 }
 
 /// Service-based counterpart of [[Reactor.dispatch_with]], driving [[ConnHandler]].
@@ -734,13 +758,21 @@ pub fn Reactor.dispatch_handler_service<T: Transport>(mut r: Reactor, mut t: T, 
 /// Like [[Reactor.dispatch_handler_service]], using [[SocketTransport]].
 pub fn Reactor.dispatch_handler_service_sockets(mut r: Reactor, t: SocketTransport, now: Now) needs { ConnHandler, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     let none: NoTransport = NoTransport {}
-    provide { LiveSocketTransport(t), LiveConnHandlerOps } { dispatch_handler_core(mut r, mut none, now)? }
+    let fds_box: u64 = reactor_ensure_fds_box(mut r)
+    provide { LiveSocketTransport(.Some(t.listener), fds_box), LiveConnHandlerOps } {
+        dispatch_handler_core(mut r, mut none, now)?
+    }
 }
 
-priv fn close_detached_via_transport<T: Transport>(mut t: T, move items: Vec<DetachedConn>) needs { SocketTransportOps } {
+priv fn close_detached_via_transport<T: Transport>(
+    mut t: T,
+    move items: Vec<DetachedConn>,
+) needs { SocketTransportOps } {
     for value in move items {
-        let (_id, fd, _buf): (ConnId, i32, std.bytes.Bytes) = DetachedConn.into_raw(move value)
-        transport_close(mut t, fd)
+        if SocketTransportOps.close_detached(move value) is .Some(rest) {
+            let (_id, fd, _buf): (ConnId, i32, std.bytes.Bytes) = DetachedConn.into_raw(move rest)
+            transport_close(mut t, fd)
+        }
     }
 }
 
@@ -777,6 +809,7 @@ priv fn dispatch_service_core<T: Transport>(mut r: Reactor, mut t: T, router: Ro
             continue
         }
         let id: ConnId = ConnId { slot: slot.to_u32(), gen }
+        let write_mark: Option<(u64, u64)> = begin_write_hup_mark(r, slot, i, ev)
         if ready_before(mut r, mut t, slot, ev.error, now) is .Some((before, got)) {
             let draining: bool = r.phase is ReactorPhase.Draining
             if got {
@@ -788,7 +821,9 @@ priv fn dispatch_service_core<T: Transport>(mut r: Reactor, mut t: T, router: Ro
                 }
             }
             if draining && r.slot_kind[slot] == KIND_HTTP { r.slots[slot].conn.close_after_write() }
+            let drained_any: bool = false
             while flush_owed(mut r, mut t, slot, ev.hangup, now.ms) {
+                drained_any = true
                 let outcome2: DriveResult = received_dispatch_mode(mut r.slots[slot].conn, router, id, cfg, now, draining)
                 recycle_rx_if_drained(mut r, slot)
                 apply_drive_result(mut r, slot, outcome2, now.ms)
@@ -798,6 +833,9 @@ priv fn dispatch_service_core<T: Transport>(mut r: Reactor, mut t: T, router: Ro
                 if draining && r.slot_kind[slot] == KIND_HTTP { r.slots[slot].conn.close_after_write() }
                 if r.slot_kind[slot] == KIND_HTTP && r.slots[slot].conn.tx.len() == 0 { break }
             }
+            if !got && !drained_any && write_mark is .Some((b_tx, b_tls)) {
+                close_stalled_write_hup(mut r, slot, b_tx, b_tls)
+            }
             settle(mut r, mut t, slot, before)
         }
     }
@@ -806,6 +844,7 @@ priv fn dispatch_service_core<T: Transport>(mut r: Reactor, mut t: T, router: Ro
 
 priv fn serve_router_on(
     lraw: i32,
+    borrowed: Option<std.os.BorrowedFd>,
     has_native: bool,
     mut owned: Option<std.os.Fd>,
     router: Router,
@@ -818,7 +857,7 @@ priv fn serve_router_on(
     let r: Reactor = if std.os.linux() && has_native {
         match probe_poll()? {
             .System => {
-                let ur = serve_router_uring_core(lraw, mut owned, router, options, on_tick)?
+                let ur = serve_router_uring_core(borrowed, mut owned, router, options, on_tick)?
                 if ur == .Stopped { return }
                 Reactor.open(options.config, lraw, max_conns)?
             }
@@ -827,8 +866,7 @@ priv fn serve_router_on(
     } else {
         Reactor.open(options.config, lraw, max_conns)?
     }
-    let t: SocketTransport = SocketTransport { listener: lraw }
-    defer r.close_sockets(t)
+    defer reactor_close_sockets_no_listener(mut r)
     let date_cache: DateCache = DateCache.new()
     let eff_tick: Option<u64> = normalize_tick_ms(options.tick_ms)
     let next_tick_ms: u64 = match eff_tick {
@@ -840,12 +878,15 @@ priv fn serve_router_on(
         let wait_cap: Option<u64> = next_wait_cap(r.is_draining(), eff_tick, before_ms, next_tick_ms)
         r.wait_until(before_ms, wait_cap)?
         let cur: Now = date_cache.now()
-        r.dispatch_service_sockets(t, router, cur)?
+        match owned {
+            .Some(fd) => dispatch_service_with_listener(mut r, .Some(fd.borrow()), router, cur)?,
+            .None => dispatch_service_with_listener(mut r, borrowed, router, cur)?,
+        }
         if !r.is_draining() {
             if tick_due(eff_tick, cur.ms, next_tick_ms) is .Some(ms) {
                 match on_tick(ms) {
                     .Stop => {
-                        r.begin_drain_sockets(t, cur.ms, options.drain_ms)
+                        reactor_begin_drain_sockets_no_listener(mut r, cur.ms, options.drain_ms)
                         close_reactor_listener(mut r, mut owned)
                     },
                     .Continue => next_tick_ms = next_tick_after(eff_tick, cur.ms, next_tick_ms),
@@ -874,7 +915,7 @@ pub fn serve_with(port: u16, options: ServeOptions, on_tick: |u64| -> TickAction
     let owned: Option<std.os.Fd> = .Some(move listener)
     defer drop_owned_listener(move owned)
     if owned is .Some(fd) { std.sys.Net.set_nonblocking(fd, true)? }
-    serve_router_on(lraw, has_native, mut owned, router, options, on_tick)?
+    serve_router_on(lraw, .None, has_native, mut owned, router, options, on_tick)?
 }
 
 /// Serves the provided [[App]] on caller-owned `listener` under `options`, invoking `on_tick` once
@@ -883,7 +924,8 @@ pub fn serve_with(port: u16, options: ServeOptions, on_tick: |u64| -> TickAction
 /// caller (never closed here); `options.addr` is ignored.
 ///
 /// On Linux, when [[std.sys.Net.native_fd]] returns `Some` and [[std.sys.Poll.open]] returns a
-/// kernel-backed queue ([[std.sys.Poller.is_system]]), this uses [[try_serve_router_uring]] and
+/// kernel-backed queue ([[std.sys.Poller.is_system]]), this runs the same `io_uring` loop as
+/// [[try_serve_router_uring]] and
 /// falls back to the `Poll` [[Reactor]] if `io_uring` is unavailable. Virtual `Net` layers and
 /// mock `Poll` layers backed by [[std.sys.test_poller]] stay on `Poll` (wrapper layers that
 /// delegate `Poll.open` to [[std.sys.Poll.Live]] return a system queue and are treated as
@@ -894,7 +936,8 @@ pub fn serve_on(listener: std.os.Fd, options: ServeOptions, on_tick: |u64| -> Ti
     let has_native = std.sys.Net.native_fd(listener) is .Some
     let none: Option<std.os.Fd> = .None
     defer drop_owned_listener(move none)
-    serve_router_on(listener.borrow().raw_fd(), has_native, mut none, router, options, on_tick)?
+    let lfd: std.os.BorrowedFd = listener.borrow()
+    serve_router_on(lfd.raw_fd(), .Some(lfd), has_native, mut none, router, options, on_tick)?
 }
 
 /// Serves like [[serve_on]], draining as soon as `signals` delivers a signal or `on_tick` returns

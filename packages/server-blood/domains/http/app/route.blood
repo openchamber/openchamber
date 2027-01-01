@@ -139,14 +139,6 @@ priv enum http.derive.ErrorShape {
     Enum { variants: Vec<std.meta.Variant> },
 }
 
-/// Whether `fields` represents positional tuple fields (`"0"`, `"1"`, ...) rather than named
-/// identifier fields.
-priv fn http.derive.is_tuple_fields(fields: Vec<std.meta.Field>) -> bool {
-    if fields.len() == 0 { return false }
-    let name: str = fields[0].name
-    name.len() > 0 && name.byte(0) >= '0' && name.byte(0) <= '9'
-}
-
 /// Binds each field of a struct or enum variant pattern to a fresh local and rebuilds the value
 /// (using positional call syntax for tuple variants/structs and named initializers otherwise) so a
 /// multi-error `catch` arm can pass the caught error value to `status_of`.
@@ -157,7 +149,7 @@ priv fn http.derive.rebuild_fields(
     fields: Vec<std.meta.Field>,
 ) -> (Vec<std.meta.PatField>, std.meta.Expr) {
     let pfields: Vec<std.meta.PatField> = []
-    if http.derive.is_tuple_fields(fields) {
+    if std.meta.is_positional(fields.view_of()) {
         let args: Vec<std.meta.CallArg> = []
         for k in 0..fields.len() {
             let f = fields[k]

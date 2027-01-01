@@ -60,21 +60,21 @@ priv fn desktop_send(mut d: DesktopWork,byte: Option<u8>) {
     }
 }
 
-priv fn desktop_close(move r: DesktopRead) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
-    r.handles.drain_with { move body => let _ = r.core.submit_close(move body,true,std.sys.Clock.now()) }
+priv fn desktop_close(move r: DesktopRead) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    r.handles.drain_with { move body => let _ = try r.core.submit_close(move body, .Abort, std.sys.Clock.now()) }
     r.core.shutdown()
 }
 
-priv fn desktop_stop(move reads: Vec<DesktopRead>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn desktop_stop(move reads: Vec<DesktopRead>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     reads.drain_with { move r => desktop_close(move r) }
 }
 
-priv fn desktop_leave(mut d: DesktopWork,id: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn desktop_leave(mut d: DesktopWork,id: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     if d.clients.remove(id).is_some() { d.work.unsubscribe() }
     if d.clients.is_empty() { desktop_stop(std.mem.replace(mut d.reads,Vec.new_linear<DesktopRead>())) }
 }
 
-priv fn desktop_connected(mut d: DesktopWork,online: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn desktop_connected(mut d: DesktopWork,online: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     desktop_stop(std.mem.replace(mut d.reads,Vec.new_linear<DesktopRead>()))
     let byte = d.work.connection(if online { .Local } else { .Disconnected })
     desktop_send(mut d,byte)
@@ -93,17 +93,16 @@ priv fn desktop_change(mut d: DesktopWork,kind: str) {
 }
 
 priv fn desktop_start(mut r: DesktopRead,config: Access,pages: std.sync.Shared<std.sync.Mutex<Pages>>,now: u64) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, tls.Tls } {
     if refusal(config,config.root,false).is_some() { return false }
     let req = opencode_send(config,pages,signed_request(config,r.path,.None) ?? return false) ?? return false
     let prep = r.core.config().prepare_request(req.with_timeout(http.ClientTimeout { total_ms: 10000 })
         .with_max_response_bytes(16777216),.None,["127.0.0.1"]) ?? return false
-    let _ = r.core.submit_open(move prep,now)
-    true
+    (try r.core.submit_open(move prep,now)).is_ok()
 }
 
 priv fn desktop_read(mut r: DesktopRead,now: u64) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let _ = r.core.poll_once(.Some(0)) ?? return false
     let batch = r.core.take_events()
     let ok = true
@@ -113,7 +112,7 @@ priv fn desktop_read(mut r: DesktopRead,now: u64) -> bool
                 let (status,headers,body) = response.into_parts()
                 r.status = status
                 ok = ((status == 200 && (headers.get("content-type") ?? "").starts_with("application/json")) ||
-                    (r.jobs && status == 404)) && r.core.submit_read(body,65536,now).is_ok()
+                    (r.jobs && status == 404)) && (try r.core.submit_read(body,65536,now)).is_ok()
                 r.handles.push_linear(move body)
             }
             .ReadDone { chunk, .. } => {
@@ -121,7 +120,7 @@ priv fn desktop_read(mut r: DesktopRead,now: u64) -> bool
                 else {
                     r.body.push_bytes(chunk.data)
                     r.done = chunk.done
-                    if !r.done { for body in r.handles { ok = r.core.submit_read(body,65536,now).is_ok() } }
+                    if !r.done { for body in r.handles { ok = (try r.core.submit_read(body,65536,now)).is_ok() } }
                 }
             }
             .Closed { .. } => (),
@@ -197,7 +196,7 @@ priv fn desktop_fail(mut d: DesktopWork,jobs: bool,ticket: u64,now: u64) {
 priv enum DesktopStep { More, Complete, Failed }
 
 priv fn desktop_advance(mut d: DesktopWork,mut r: DesktopRead,config: Access,pages: std.sync.Shared<std.sync.Mutex<Pages>>,now: u64) -> DesktopStep
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, tls.Tls } {
     if !desktop_read(mut r,now) { return .Failed }
     if !r.done { return .More }
     let parsed = std.json.Value.parse_bytes(r.body.view_of()) ?? std.json.Value.Null
@@ -220,14 +219,14 @@ priv fn desktop_advance(mut d: DesktopWork,mut r: DesktopRead,config: Access,pag
         return .Complete
     }
     let handles = std.mem.replace(mut r.handles,Vec.new_linear<http.BodyHandle>())
-    handles.drain_with { move body => let _ = r.core.submit_close(move body,true,now) }
+    handles.drain_with { move body => let _ = try r.core.submit_close(move body, .Abort, now) }
     r.body.clear()
     r.done = false
     if desktop_start(mut r,config,pages,now) { .More } else { .Failed }
 }
 
 priv fn desktop_tick(mut d: DesktopWork,config: Access,pages: std.sync.Shared<std.sync.Mutex<Pages>>,now: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, tls.Tls } {
     if d.clients.is_empty() { return }
     let old = std.mem.replace(mut d.reads,Vec.new_linear<DesktopRead>())
     old.drain_with { move r =>

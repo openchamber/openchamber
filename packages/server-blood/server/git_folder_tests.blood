@@ -53,9 +53,11 @@ priv fn git_ask(route: str, folder: str, body: str) -> http.TestReq {
 
 test "the owner and a paired device change Git in open projects and their worktrees, others are refused" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, ocrepo.Native, IndexProcess, ocgitrefs.Locks, FetchNative, occapabilities.Idna, ocpairing.Native,
+    provide { tls.Unaudited, std.sys.Host, std.os.Libc, ocrepo.Native, IndexProcess, ocgitrefs.Locks, FetchNative, occapabilities.Idna, ocpairing.Native,
         http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let config = file_fixture("git-folders")?
+        let fixture = config.clone()
+        defer cleanup_fixture(fixture)
         let path = config.profile.path.clone()
         let base = std.r#test.TempDir.with_prefix("oc-git-folders")?
         defer base.close_quiet()

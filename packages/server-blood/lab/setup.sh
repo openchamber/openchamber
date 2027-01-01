@@ -58,7 +58,7 @@ if [[ ${1:-} == --system ]]; then
 fi
 
 umask 077
-blood=$HOME/.local/opt/blood-0.0.23
+blood=$HOME/.local/opt/blood-0.0.29
 if [[ ! -x $blood/blood ]]; then
   get blood
   mkdir "$work/blood"
@@ -74,7 +74,7 @@ if [[ ! -x $bun/bun ]]; then
 fi
 export PATH="$bun:/usr/local/go/bin:$PATH"
 
-kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-x64-v2}
+kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-x64-v3}
 if [[ ! -s $kit/SHA256SUMS ]]; then
   part=$work/kit voice=$work/voice es=espeak-ng-ed530aa113046142eb5115cf2fc9157854d0ffe1
   mkdir -p "$part/blood" "$part/sysroot" "$voice/phon" "$voice/sherpa/sherpa-onnx/c-api" "$work/transcribe"

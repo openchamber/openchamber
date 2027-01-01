@@ -770,7 +770,7 @@ export function createDispatchResultsRuntime({
     readWork,
     boundWait,
     pending,
-    // A synchronous roster read must never trigger load or its file recovery.
+    // SAFETY: a synchronous roster read must never trigger load or its file recovery.
     pendingForRoster: (profile: string) => profile === dataDir && isLoaded() && !stopped ? pending() : null,
     flush,
   };

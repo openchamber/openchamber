@@ -690,7 +690,7 @@ priv fn gl_http(req: http.Request, meta: http.RequestMeta, original: Access,
         return problem(503,"Profile unavailable")
     }
     let local = so_local(req,config) || config.scm_fixture
-    let result = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
+    let result = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
         if req.route_id == 716 { return gl_upload(req,dir,config,meta,pages) }
         gl_execute(req,dir,config,meta,pages)
     }

@@ -126,7 +126,7 @@ priv fn portable_service(guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mut
     provide { PortableHost(guests,state,db) } { portable_loop() }
 }
 
-priv fn portable_loop() needs { GuestFiles, PortableGuests, std.sys.Fs } {
+priv fn portable_loop() needs { GuestFiles, PortableGuests, std.sys.Fs, std.os.Libc } {
     // The Go owner keeps both ends until the reader returns its descriptor.
     // SystemFs releases the PoolTasks carrier during the blocking read.
     let fd = std.os.from_raw(GuestFiles.sync_reader())

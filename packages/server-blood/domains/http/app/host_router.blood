@@ -22,10 +22,6 @@ priv const HOST_LINEAR_MAX: u64 = 12
 priv const MAX_DNS_HOST_LEN: u64 = 253
 priv const MAX_DNS_LABEL_LEN: u64 = 63
 
-priv const HOST_KIND_DNS: u8 = 0
-priv const HOST_KIND_IPV4: u8 = 1
-priv const HOST_KIND_IPV6: u8 = 2
-
 priv const EMPTY_HOST_SLOT: HostSlot = HostSlot {
     hash: 0,
     off: 0,
@@ -234,24 +230,15 @@ priv struct HostSlot {
 
 @derive(Copy)
 priv struct Ipv6HostEntry {
-    priv hi: u64,
-    priv lo: u64,
+    priv addr: std.sys.Ipv6Addr,
     priv router_idx: u32,
 }
 
-@derive(Copy, Eq, Hash)
-priv struct Ipv6HostKey {
-    priv hi: u64,
-    priv lo: u64,
-}
-
 @derive(Copy)
-priv struct ParsedHost {
-    priv kind: u8,
-    priv start: u64,
-    priv end: u64,
-    priv v6_hi: u64,
-    priv v6_lo: u64,
+priv enum ParsedHost {
+    Dns { end: u64 },
+    Ipv4 { end: u64 },
+    Ipv6(std.sys.Ipv6Addr),
 }
 
 priv struct HostTable {
@@ -273,7 +260,7 @@ pub struct HostRouterBuilder {
     priv exact_buf: Vec<u8>,
     priv wildcard_entries: Vec<HostEntry>,
     priv wildcard_buf: Vec<u8>,
-    priv ipv6_keys: Set<Ipv6HostKey>,
+    priv ipv6_keys: Set<std.sys.Ipv6Addr>,
     priv ipv6_entries: Vec<Ipv6HostEntry>,
     priv default_router: u32,
 }
@@ -412,7 +399,7 @@ priv fn parse_host_header(raw: [u8], allow_port: bool) -> Option<ParsedHost> {
         } catch {
             std.Malformed { .. } => return .None,
         }
-        return .Some(ParsedHost { kind: HOST_KIND_IPV6, start: 1, end: close, v6_hi: ip.hi, v6_lo: ip.lo })
+        return .Some(.Ipv6(ip))
     }
     let colon: u64 = std.bytes.find_byte(raw, 0, n, 58)
     let host_end: u64 = if colon < n {
@@ -438,10 +425,10 @@ priv fn parse_host_header(raw: [u8], allow_port: bool) -> Option<ParsedHost> {
         if trimmed_end != host_end {
             return .None
         }
-        return .Some(ParsedHost { kind: HOST_KIND_IPV4, start: 0, end: trimmed_end, v6_hi: 0, v6_lo: 0 })
+        return .Some(.Ipv4 { end: trimmed_end })
     }
     if is_dns_hostname_bytes(raw, 0, trimmed_end) {
-        return .Some(ParsedHost { kind: HOST_KIND_DNS, start: 0, end: trimmed_end, v6_hi: 0, v6_lo: 0 })
+        return .Some(.Dns { end: trimmed_end })
     }
     .None
 }
@@ -562,19 +549,18 @@ priv fn lookup_host_table(t: HostTable, key: [u8]) -> u32 {
 }
 
 @inline
-priv fn lookup_ipv6(entries: [Ipv6HostEntry], hi: u64, lo: u64) -> u32 {
+priv fn lookup_ipv6(entries: [Ipv6HostEntry], addr: std.sys.Ipv6Addr) -> u32 {
     let lo_i: u64 = 0
     let hi_i: u64 = entries.len()
     while lo_i < hi_i {
         let mid: u64 = lo_i + ((hi_i - lo_i) >> 1)
-        let e: Ipv6HostEntry = entries[mid]
-        if e.hi < hi || (e.hi == hi && e.lo < lo) {
+        if std.Ord.cmp(entries[mid].addr, addr) is .Less {
             lo_i = mid + 1
         } else {
             hi_i = mid
         }
     }
-    if lo_i < entries.len() && entries[lo_i].hi == hi && entries[lo_i].lo == lo {
+    if lo_i < entries.len() && entries[lo_i].addr == addr {
         entries[lo_i].router_idx
     } else {
         NO_HOST
@@ -661,15 +647,18 @@ pub fn HostRouterBuilder.add_host(
     let .Some(parsed) = parse_host_header(pb, false) else {
         fail HostConflict.InvalidHost { host: pattern.clone(), reason: "invalid host pattern" }
     }
-    if parsed.kind == HOST_KIND_IPV6 {
-        if !b.ipv6_keys.insert(Ipv6HostKey { hi: parsed.v6_hi, lo: parsed.v6_lo }) {
-            fail HostConflict.DuplicateHost { host: pattern.clone() }
+    let end: u64 = match parsed {
+        .Ipv6(addr) => {
+            if !b.ipv6_keys.insert(addr) {
+                fail HostConflict.DuplicateHost { host: pattern.clone() }
+            }
+            b.ipv6_entries.push(Ipv6HostEntry { addr, router_idx })
+            b.routers.push(move router)
+            return router_idx
         }
-        b.ipv6_entries.push(Ipv6HostEntry { hi: parsed.v6_hi, lo: parsed.v6_lo, router_idx })
-        b.routers.push(move router)
-        return router_idx
+        .Dns { end } | .Ipv4 { end } => end
     }
-    let key: str = lower_ascii_owned(pb[parsed.start..parsed.end])
+    let key: str = lower_ascii_owned(pb[0..end])
     if b.exact_keys.lookup_str(key) is .Some(_) {
         fail HostConflict.DuplicateHost { host: pattern.clone() }
     }
@@ -707,13 +696,7 @@ pub fn HostRouterBuilder.compile(move b: HostRouterBuilder) -> HostRouter {
         ..
     } = move b
     if ipv6_entries.len() > 1 {
-        ipv6_entries.sort_unstable_by(|a: Ipv6HostEntry, b: Ipv6HostEntry| -> std.Ordering {
-            if a.hi < b.hi { std.Ordering.Less }
-            else if a.hi > b.hi { std.Ordering.Greater }
-            else if a.lo < b.lo { std.Ordering.Less }
-            else if a.lo > b.lo { std.Ordering.Greater }
-            else { std.Ordering.Equal }
-        })
+        ipv6_entries.sort_unstable_by({ a: Ipv6HostEntry, b: Ipv6HostEntry => std.Ord.cmp(a.addr, b.addr) })
     }
     HostRouter {
         routers,
@@ -788,21 +771,25 @@ pub fn HostRouter.select_host(h: HostRouter, sni: Option<[u8]>, host: [u8]) -> H
         if !is_dns_hostname_bytes(sni_bytes, 0, sni_bytes.len()) {
             return HostSelect.InvalidHost
         }
-        if parsed.kind != HOST_KIND_DNS || !bytes_eq_ascii_nocase(sni_bytes, host[parsed.start..parsed.end]) {
+        let .Dns { end } = parsed else { return HostSelect.Mismatch }
+        if !bytes_eq_ascii_nocase(sni_bytes, host[0..end]) {
             return HostSelect.Mismatch
         }
     }
-    if parsed.kind == HOST_KIND_IPV6 {
-        let idx: u32 = lookup_ipv6(h.ipv6, parsed.v6_hi, parsed.v6_lo)
-        if idx != NO_HOST {
-            return HostSelect.Exact { index: idx }
+    match parsed {
+        .Ipv6(addr) => {
+            let idx: u32 = lookup_ipv6(h.ipv6, addr)
+            if idx != NO_HOST {
+                return HostSelect.Exact { index: idx }
+            }
+            if h.default_router != NO_HOST {
+                return HostSelect.Default { index: h.default_router }
+            }
+            HostSelect.NotFound
         }
-        if h.default_router != NO_HOST {
-            return HostSelect.Default { index: h.default_router }
-        }
-        return HostSelect.NotFound
+        .Dns { end } => select_dns_or_v4(h, host[0..end], true)
+        .Ipv4 { end } => select_dns_or_v4(h, host[0..end], false)
     }
-    select_dns_or_v4(h, host[parsed.start..parsed.end], parsed.kind == HOST_KIND_DNS)
 }
 
 /// Selects the virtual host for `(sni, host)` and runs [[Router.match_bytes]] against its compiled

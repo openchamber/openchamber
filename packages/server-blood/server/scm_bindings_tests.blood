@@ -373,7 +373,8 @@ test "mixed Git transport grants survive profile reload and conflicts, reset lea
         let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
         std.sys.Fs.rename(home.path(),path)?
         defer { let _ = try std.sys.Fs.rename(path,home.path()) }
-        let root = "/tmp/opencode/binding-project"
+        let root = run_path("binding-project")?
+        defer cleanup_path(root.clone())
         let config = Access { root: root.clone(), port: 0, token: "", upstream: 0, profile: profile(path,root) }
         let dir = std.os.DirFd.open_dir(path)?
         defer dir.close_quiet()

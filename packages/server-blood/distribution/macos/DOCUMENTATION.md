@@ -1,7 +1,7 @@
 # Portable macOS direct image
 
 `direct.sh` produces one standalone desktop archive per target. Use an Apple
-silicon build host with Xcode selected, Go 1.27.0, Blood 0.0.23, Bun 1.4.5,
+silicon build host with Xcode selected, Go 1.27.0, Blood 0.0.29, Bun 1.4.5,
 Node, GNU tar and GNU coreutils on PATH. Intel is a cross target. Use a clean
 checkout with the locked Bun dependencies and `packages/sdk/dist` built.
 The deployment target is the maximum of macOS 15 and the native libraries'
@@ -69,7 +69,7 @@ check the same profile and ensure no old process remains.
 ## Disposable Account development input
 
 `source.sh` prepares a disposable build input on Linux. It uses the completed
-OFF build's package and UI manifest, the sibling `linux-x64-v2` dependency kit,
+OFF build's package and UI manifest, the sibling `linux-x64-v3` dependency kit,
 `lane/tools/bun-1.4.5`, jq and the Go distribution in `/usr/local/go`. It reads
 only `package.json` and `packages/server-blood` from the checkout. The empty
 built-in registry is the only supported configuration.
@@ -83,7 +83,7 @@ Keep the printed SHA-256 of `FILES` with the source snapshot. The manifest
 covers the scripts, prepared sources, assets and offline receipts. Transfer
 the directory intact, including `.blood`, to a disconnected disposable
 Apple silicon VM with Xcode 27 selected, macOS SDK 27, Go 1.27.0, Bun 1.4.5
-and Blood 0.0.23 on PATH. Use a fresh ordinary account.
+and Blood 0.0.29 on PATH. Use a fresh ordinary account.
 The native kit is a separate trusted input. It contains `core/`, `core.json`,
 `native/` and `native.json`. Supply both manifest digests from the approved
 kit record. There is no fetch step.

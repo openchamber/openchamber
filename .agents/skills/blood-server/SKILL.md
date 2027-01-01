@@ -78,10 +78,31 @@ For a group that has recorded requests in `parity/cases` run `packages/server-bl
 - **Proxies.** An event stream must keep its order, end after a whole event and stop when its reader leaves. A child OpenCode must not inherit `OPENCHAMBER_*` or the UI password. Hop-by-hop headers and `Origin` are rebuilt, not copied.
 - **Two writers of one profile.** The server holds `server.lock`. Never run the old and the new backend on one data directory, copy it.
 - **Your shell holds real keys.** The server passes its environment to OpenCode. Start test servers with a cleared environment and a temporary HOME, as `lab/stand.mjs` does.
-- **A Blood store belongs to one source path.** Moving a checkout gives stale or cold builds. Set `OC_BLOOD_SLOT` for parallel work instead of sharing a store.
+- **A store in use belongs to one checkout, a copy of it can move.** A new slot starts as a copy of a slot that passed a whole check, also from another checkout of the same user. `OC_BLOOD_SLOT` is optional. Leave it empty and `dev.sh` takes the first free of `default`, `auto-2` to `auto-8`, and waits when all are busy. A named busy slot fails at once. The tests store is checked once as a whole, because until then every added or renamed function checks the whole server again, 45 seconds instead of 2.
+- **Parallel tests need separate folders.** Never use a fixed folder name under `/tmp/opencode`. Use `run_path()` or `run_suffix()` from `server/file_write_tests.blood`, or a `TempDir`, so several runs can go at once.
 - **npm, Electron and VS Code have their own copies of contracts.** A changed module in `packages/host-shared` reaches all three.
 
 More causes of build, request and startup failures are in [traps](references/traps.md).
+
+## Upgrading Blood
+
+The current compiler is Blood 0.0.29. Find the pins with `git grep` for the old version and kit name. Update every one, including the compiler paths and kit names, `lab/inputs.lock`, distribution locks and `distribution/windows/std.go`, which pins the hash and file count of the compiler's `std.pack`.
+
+1. Update `domains/http/` from the new compiler package, or merge it three ways with upstream.
+2. Fix the sources and the traps below until `check` passes.
+3. Run `blood rewrite --to VERSION` once `check` passes. It lists silent behaviour changes as notes. The old `domains/ocgitnet/aux.blood` became `files.blood` because `aux` is a reserved Windows name.
+4. Run `codegen` in both modes and the narrowest tests that cover the changed code.
+
+Upgrade traps:
+
+- Raw `http` client calls need `tls.Tls` in `needs` and `tls.Unaudited` at the root.
+- A toolchain package needs `source: .Blood` in `Dep` and `Grant`.
+- A layer with host capabilities cannot be provided inside a closure unless the function taking it is `@inline`.
+- `yaml.Doc.as_f64` returns `None` for untagged integers.
+- `domains/http/` is a fork merged three ways with upstream. Keep the local `from_fetch_headers`.
+- The Windows std extraction `distribution/windows/std.go` pins the hash and file count of the compiler's `std.pack`.
+
+Development and test runs preload `nosync.sh`, which makes fsync and fdatasync do nothing. Release builds do not use it.
 
 ## Finish
 

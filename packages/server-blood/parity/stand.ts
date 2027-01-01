@@ -17,7 +17,7 @@ const here = import.meta.dir;
 const old = realpathSync(checkout);
 // Memory, not disk: both servers sync every settings write.
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-'));
-const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v2/sysroot/usr/lib/x86_64-linux-gnu');
+const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
 const freePort = () => new Promise<number>((done) => {
   const probe = createServer().listen(0, '127.0.0.1', () => {
     const address = probe.address();

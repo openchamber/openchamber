@@ -69,7 +69,7 @@ priv fn quota_accounts(req: http.Request, meta: http.RequestMeta, config: Access
     }
     let until = std.sys.Clock.now() + QUOTA_BUDGET
     let results: Vec<ocquota.AccountState> = []
-    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         while results.len() < rows.len() {
             let i = results.len()
             scope {

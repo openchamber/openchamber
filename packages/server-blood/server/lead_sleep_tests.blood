@@ -55,9 +55,9 @@ priv fn sleep_stub(root: str, w: SleepWorld) -> http.ClientStubConfig {
     ] }
 }
 
-priv fn sleep_ready(base: Access) -> Access needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+priv fn sleep_ready(base: Access) -> Access needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     let hub = base.clone()
-    hub.root = "${temporary_prefix()}lead-sleep-project"
+    hub.root = run_path("lead-sleep-project")?
     std.sys.Fs.make_dir_all(hub.root)?
     std.sys.Fs.make_dir_all("${hub.profile.path}/leads")?
     let dir = std.os.DirFd.open_dir("${hub.profile.path}/leads")?
@@ -90,6 +90,7 @@ test "a sleeping lead is compacted once and its open cards reach the note once, 
     provide { std.sys.Host, std.os.Libc, ocorchestrator.Native, SleepOpen } {
         return_pair() { base, _node =>
             let hub = sleep_ready(base)?
+            defer cleanup_path(hub.root.clone())
             let none: Vec<(str, str)> = []
             let writes = std.sync.Shared.new_mutex(move none)
             defer writes.release_mutex()
@@ -127,6 +128,7 @@ test "work, waiting input, an archive, the setting or a small context keep a lea
     provide { std.sys.Host, std.os.Libc, ocorchestrator.Native, SleepOpen } {
         return_pair() { base, _node =>
             let hub = sleep_ready(base)?
+            defer cleanup_path(hub.root.clone())
             let worlds: Vec<SleepWorld> = [
                 SleepWorld { active: r#"{"ses_lead":{}}"# },
                 SleepWorld { inbox: r#"[{"id":"msg_q","type":"synthetic"}]"# },
@@ -165,6 +167,7 @@ test "a refused compaction leaves no note or quiet mark, an unanswered one keeps
     provide { std.sys.Host, std.os.Libc, ocorchestrator.Native, SleepOpen } {
         return_pair() { base, _node =>
             let hub = sleep_ready(base)?
+            defer cleanup_path(hub.root.clone())
             let cases: Vec<(http.StubReply, bool)> = [
                 (.Ok { status: 500, headers: http.ClientHeaders.new(), body: [] }, false),
                 (.Err { kind: .Connect { detail: "refused" } }, false),
@@ -190,6 +193,7 @@ test "a turn moves the timer, an archive keeps it and an unreadable list is aske
     provide { std.sys.Host, std.os.Libc, ocorchestrator.Native, SleepOpen } {
         return_pair() { base, _node =>
             let hub = sleep_ready(base)?
+            defer cleanup_path(hub.root.clone())
             let none: Vec<(str, str)> = []
             let writes = std.sync.Shared.new_mutex(move none)
             defer writes.release_mutex()

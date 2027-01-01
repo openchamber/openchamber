@@ -57,7 +57,7 @@ priv fn action_group(answer: http.Response, row: ServiceSnapshot) -> Option<str>
 priv fn action_list(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     guests: std.sync.Mutex<GuestOwner>, owner: std.sync.Mutex<ServiceOwner>, rows: Vec<ServiceSnapshot>,
     cmd: ocguestservice.Command, input: ocguestservice.Input) -> http.Response
-    needs { ActionWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, ServiceHost, occapabilities.Idna } {
+    needs { ActionWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, ServiceHost, occapabilities.Idna, tls.Tls } {
     let results: Vec<str> = []
     let op = cmd.permit.op
     for row in rows {

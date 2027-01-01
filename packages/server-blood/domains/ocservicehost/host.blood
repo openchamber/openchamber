@@ -129,7 +129,7 @@ priv fn authorized(mut host: Host, id: str, revision: u64) -> Option<Installatio
     .None
 }
 
-priv fn probe(port: u16, token: str) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random } {
+priv fn probe(port: u16, token: str) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, tls.Tls } {
     let request = http.ClientRequest.new(.Get,"http://127.0.0.1:$port/health")
     if !token.is_empty() { request = request.with_bearer(token) ?? return false }
     request = request.with_timeout(http.ClientTimeout { total_ms: 1500, headers_ms: 1500, idle_ms: 1500 })
@@ -139,7 +139,7 @@ priv fn probe(port: u16, token: str) -> bool needs { std.sys.Net, std.sys.Clock,
     let core = http.ClientReactorCore.open(cfg) ?? { prep.zeroize(); return false }
     defer core.shutdown()
     let started = std.sys.Clock.now()
-    let _ = core.submit_open(move prep,started)
+    let _ = core.submit_open(move prep,started) ?? return false
     let done = false
     let ok = false
     while !done && std.sys.Clock.now() - started < 1500000000 {
@@ -151,7 +151,7 @@ priv fn probe(port: u16, token: str) -> bool needs { std.sys.Net, std.sys.Clock,
                 .Opened { response, .. } => {
                     let (code, _, body) = response.into_parts()
                     ok = if token.is_empty() { code == 401 } else { code == 200 }
-                    let _ = core.submit_close(move body,true,std.sys.Clock.now())
+                    let _ = try core.submit_close(move body, .Abort, std.sys.Clock.now())
                 }
                 .Closed { .. } | .OpenFailed { .. } | .ReadFailed { .. } | .ReadDone { .. } => ok = false,
             }
@@ -161,7 +161,7 @@ priv fn probe(port: u16, token: str) -> bool needs { std.sys.Net, std.sys.Clock,
 }
 
 priv fn health(mut item: Running, revision: u64) -> Option<Lease>
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.os.Libc } {
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.os.Libc, tls.Tls } {
     if !(item.child.running() ?? false) { return .None }
     let port = item.child.port()
     let token = item.child.password()
@@ -170,7 +170,7 @@ priv fn health(mut item: Running, revision: u64) -> Option<Lease>
 }
 
 pub fn Host.lease(mut host: Host, profile: str, id: str, revision: u64, start: bool) -> Option<Lease>
-    needs { std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, tls.Tls } {
     if profile != host.profile { return .None }
     let .Some(inst) = authorized(mut host,id,revision) else {
         if host.authority.is_none() { host.revoke() }

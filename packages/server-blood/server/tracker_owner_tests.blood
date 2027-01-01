@@ -1,7 +1,7 @@
 namespace server
 
 test "Linear follows admitted worktree and global events without leaking hidden, closed or isolated sessions" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { tls.Unaudited, std.sys.Host, std.os.Libc } {
         let config = Access { port: 0, token: "", root: "/a", upstream: 0, managed: true, local_spaces: true }
         let state = pages_new("/a")
         state.places.roots = ["/a","/b"]
@@ -69,8 +69,9 @@ test "Linear resumes cards after a blocked receipt without repeating a post or r
         let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
         std.sys.Fs.rename(home.path(),path)?
         defer { let _ = try std.sys.Fs.rename(path,home.path()) }
-        let root = "/tmp/opencode/linear-project"
-        let config = Access { port: 0, token: "", root, upstream: 0, profile: profile(path,root) }
+        let root = run_path("linear-project")?
+        defer cleanup_path(root.clone())
+        let config = Access { port: 0, token: "", root: root.clone(), upstream: 0, profile: profile(path,root) }
         let dir = std.os.DirFd.open_dir(path)?
         defer dir.close_quiet()
         let auth = r#"{"workspaces":[{"workspaceId":"first","current":true,"accessToken":"fixture","expiresAt":5000000000000}]}"#

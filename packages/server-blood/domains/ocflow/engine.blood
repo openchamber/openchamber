@@ -176,8 +176,9 @@ priv fn launch(dir: str, mut r: Run, s: Scope, i: u64, target: str) -> Reply nee
     let request = ocplacement.Request { run: r.id.clone(), key: item.key.clone(), request_id: scope.request_id.clone(),
         model: item.model.clone(), target: target.clone() }
     let prior: Option<str> = if item.claim == "" { .None } else { .Some(item.claim.clone()) }
-    let decision = match ocplacement.begin(prior,scope,request,[machine.clone()]) {
-        .Ok(d) => move d,
+    let begun = ocplacement.begin(prior,scope,request,[machine.clone()])
+    match begun {
+        .Ok(_) => (),
         .Err(e) if e.code == "invalid_workflow_model" && machine.online &&
             machine.ready && !machine.models.is_empty() => {
             return refuse(dir,mut r,s,i,"The selected workflow model is unavailable")
@@ -188,6 +189,7 @@ priv fn launch(dir: str, mut r: Run, s: Scope, i: u64, target: str) -> Reply nee
             return error(e.status,e.code)
         },
     }
+    let .Ok(decision) = move begun else { return error(503,"Placement unavailable") }
     let .Start(t) = decision.step else { return error(503,"Placement unavailable") }
     if !ocplacement.permits(decision.checkpoint,scope,t,machine) { return error(403,"Placement refused") }
     if item.directory != "" && item.directory != t.directory {

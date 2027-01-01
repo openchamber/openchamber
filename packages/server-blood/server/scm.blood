@@ -522,7 +522,7 @@ priv fn scm_http(req: http.Request, meta: http.RequestMeta, original: Access,
         return problem(503,"Profile unavailable")
     }
     let local = so_local(req,config) || config.scm_fixture
-    let result = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
+    let result = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
         if query is .Some(q) { scm_execute(q,dir,config,meta,pages) }
         else { forge_execute(req,provider,dir,config,meta,pages) }
     }

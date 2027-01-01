@@ -19,7 +19,7 @@ import { createQueuedSkills, parseQueuedSkills, parseSkillInstructions, type Ski
 import { parseScheduledProvenance, scheduledPromptMetadata } from './scheduled-provenance.js';
 import { resolveQueuedSlashCommand } from './slash-command.js';
 import { parseSendConfig, switchesQueuedModel, type QueueSendConfig } from './send-config.js';
-import { createEnqueueCancels, isClientKey, parseClientKey } from './enqueue-cancels.js';
+import { createEnqueueCancels, isClientKey, parseClientKey, parseQueueReceipts } from './enqueue-cancels.js';
 import { createSendFailures, failureMessage } from './send-failures.js';
 import { createScheduledSends } from './scheduled-sends.js';
 import { dispatchQueuedCompact, parseQueuedCompact, publicQueuedCompactFields, restoredQueuedCompactState, UnconfirmedCompactError, type QueuedCompactFields, type QueuedCompactState } from './queued-compact.js';
@@ -81,7 +81,7 @@ export interface SessionQueue {
 }
 
 export interface MessageQueueOptions {
-  inheritedReceipts?: ReadonlyMap<string, string>;
+  inheritedReceipts?: ReadonlyMap<string, string> | undefined;
   globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeEvent' | 'subscribeStatus'> & Partial<Pick<GlobalMessageStreamHub, 'isConnected'>>;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
@@ -372,7 +372,7 @@ export function createMessageQueueRuntime({
       return { sessions: {}, revision: 0 };
     }
     const stored = asRecord(parsed) ?? {};
-    enqueueCancels.restore(stored.receipts);
+    enqueueCancels.restore(parseQueueReceipts(stored.receipts));
     const sessions: Record<string, SessionQueue> = {};
     for (const [sessionId, value] of Object.entries(asRecord(stored.sessions) ?? {})) {
       const entry = asRecord(value);
@@ -545,7 +545,7 @@ export function createMessageQueueRuntime({
 
   const sendItem = async (sessionId: string, directory: string, item: QueuedItem): Promise<{ admittedEarlier: boolean } | undefined> => {
     if (item.promptId !== undefined) {
-      // The previous owner may have died after admission but before its receipt.
+      // SAFETY: the previous owner may have died after admission but before its receipt.
       // A missing history row is not permission to send another prompt.
       if (!MESSAGE_ID_PATTERN.test(item.promptId)) throw new Error('Invalid pending prompt ID');
       const doc = asRecord(await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/message/${item.promptId}`, { directory }));
@@ -650,7 +650,7 @@ export function createMessageQueueRuntime({
       try {
         await skills.sendPrompt(item.text, promptFiles, item.agentMention, item.scheduledTask && scheduledPromptMetadata(item.scheduledTask), item.promptId);
       } catch (error) {
-        // Only a definitive refusal can release the reservation for a retry.
+        // SAFETY: only a definitive refusal can release the reservation for a retry.
         const status = asRecord(error)?.status;
         if (item.promptId && (status === 400 || status === 401 || status === 403 || status === 404 || status === 422 || status === 429)) {
           delete item.promptId;
@@ -981,7 +981,7 @@ export function createMessageQueueRuntime({
     hub.stop();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
-    // Let an admitted send commit its receipt before the host exits.
+    // SAFETY: an admitted send must commit its receipt before the host exits.
     await Promise.allSettled(activeDispatches);
     await writePromise;
   };

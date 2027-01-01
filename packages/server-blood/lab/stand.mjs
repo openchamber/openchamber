@@ -15,7 +15,7 @@ const [kind, target] = process.argv.slice(2);
 if (kind !== 'blood' && kind !== 'web') throw new Error('Usage: stand.mjs blood [server] | web <checkout>');
 const lab = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(lab, '../../..');
-const kit = process.env.OC_BLOOD_KIT ?? path.join(homedir(), '.local/share/openchamber-build/linux-x64-v2');
+const kit = process.env.OC_BLOOD_KIT ?? path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3');
 const core = process.env.OPENCODE_SERVE ?? path.join(repo, 'packages/electron/resources/opencode-server/serve.mjs');
 // A lasting profile is refused below /tmp, and that is the mode people run.
 const parent = path.join(homedir(), '.cache/openchamber-lab');

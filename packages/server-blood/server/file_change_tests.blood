@@ -1,7 +1,7 @@
 namespace server
 
 test "switching to a project can discard only the prepared chat folder" {
-    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let tmp = std.r#test.TempDir.with_prefix("oc-chat-cleanup")?
         defer tmp.close_quiet()
         let root = "${tmp.path()}/Alpha"
@@ -40,8 +40,10 @@ test "switching to a project can discard only the prepared chat folder" {
 }
 
 test "a local clone requires confirmation and never replaces an existing checkout" {
-    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let config = file_fixture("fs-clone")?
+        let fixture = config.clone()
+        defer cleanup_fixture(fixture)
         let root = config.root.clone()
         let tmp = std.r#test.TempDir.with_prefix("oc-clone")?
         defer tmp.close_quiet()
@@ -69,7 +71,7 @@ test "a local clone requires confirmation and never replaces an existing checkou
     }
 }
 
-priv fn check_change(root: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+priv fn check_change(root: str, profile_path: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     needs { http.App, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed }
 {
     let gone = "{\"path\":\"$root/a\"}"
@@ -97,20 +99,21 @@ priv fn check_change(root: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     sent(post("rename", moved), 404, "not-found")
     sent(post("delete", "{\"path\":\"$root/b\"}"), 200, "{\"success\":true,\"path\":\"$root/b\"}")
     sent(post("delete", "{\"path\":\"$root\"}"), 403, "Access denied")
-    sent(post("delete", "{\"path\":\"/tmp/opencode/oc-profile-fs-change\"}"), 400, "outside of active workspace")
+    sent(post("delete", "{\"path\":\"$profile_path\"}"), 400, "outside of active workspace")
     assert std.sys.Fs.read_text("$root/taken")? == "two"
 }
 
 test "rename and delete need the owner, a live request and the pinned root" {
-    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let config = file_fixture("fs-change")?
+        defer cleanup_fixture(config.clone())
         let root = config.root.clone()
         std.sys.write_text("$root/a", "one")?
         std.sys.write_text("$root/taken", "two")?
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
         provide { FileApp(config, pages, 0) } {
-            check_change(root, pages)?
+            check_change(root, config.profile.path.clone(), pages)?
         }
         let body = "{\"path\":\"$root/taken\"}"
         provide { FileApp(Access { satellite: "https://hub.test", ..config.clone() }, pages, 0) } {
@@ -124,8 +127,9 @@ test "rename and delete need the owner, a live request and the pinned root" {
 }
 
 test "one file goes through create, save, rename and delete" {
-    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let config = file_fixture("fs-journey")?
+        defer cleanup_fixture(config.clone())
         let root = config.root.clone()
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()

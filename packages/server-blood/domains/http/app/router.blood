@@ -73,8 +73,8 @@ priv const EMPTY_STATIC_SLOT: StaticSlot = StaticSlot {
 pub enum RouteConflict {
     /// Two routes share the same method and normalized path (e.g. `/users/{a}` and `/users/{b}`).
     Duplicate { method: Method, first: u64, second: u64, path: str },
-    /// Two routes place differently named parameters at the same trie slot (including two inline
-    /// affixes with the same prefix and suffix or two catch-alls on the same parent).
+    /// Two routes on the same normalized path with different methods name a parameter differently
+    /// (including inline affixes with equal prefix and suffix, or catch-alls on the same parent).
     AmbiguousParam { first: u64, second: u64, first_path: str, second_path: str },
     /// Two distinct inline affix segments on the same parent node overlap syntactically (one
     /// prefix is a prefix of the other and one suffix is a suffix of the other). Detection is
@@ -423,7 +423,6 @@ priv struct BuildNode {
     priv affixes: Vec<AffixChild>,
     priv param_child: u32,
     priv wildcard_child: u32,
-    priv param_name: str,
     priv first_route: u32,
     priv leaf_idx: u32,
     priv in_static: bool,
@@ -767,7 +766,6 @@ priv fn new_build_node(
     prefix_off: u32,
     prefix_len: u16,
     kind: u8,
-    move param_name: str,
     first_route: u32,
 ) -> BuildNode {
     BuildNode {
@@ -780,7 +778,6 @@ priv fn new_build_node(
         affixes: Vec.new(),
         param_child: NO_TRIE_NODE,
         wildcard_child: NO_TRIE_NODE,
-        param_name,
         first_route,
         leaf_idx: NO_LEAF,
         in_static: false,
@@ -844,7 +841,7 @@ priv fn insert_literal(
             let child: u32 = nodes.len().to_u32()
             let p_off: u32 = prefixes.len().to_u32()
             prefixes.push_bytes(pat[at..chunk_end])
-            nodes.push(new_build_node(cur, p_off, chunk_len.to_u16(), NODE_LITERAL, "", NO_ROUTE))
+            nodes.push(new_build_node(cur, p_off, chunk_len.to_u16(), NODE_LITERAL, NO_ROUTE))
             insert_build_edge(mut nodes[cur.to_u64()].edges, pos, BuildEdge { first_byte: first, child })
             cur = child
             at = chunk_end
@@ -864,7 +861,7 @@ priv fn insert_literal(
         } else {
             let mid: u32 = nodes.len().to_u32()
             let tail_byte: u8 = prefixes[p_off + common]
-            nodes.push(new_build_node(cur, p_off.to_u32(), common.to_u16(), NODE_LITERAL, "", NO_ROUTE))
+            nodes.push(new_build_node(cur, p_off.to_u32(), common.to_u16(), NODE_LITERAL, NO_ROUTE))
             nodes[child.to_u64()].parent = mid
             nodes[child.to_u64()].prefix_off = (p_off + common).to_u32()
             nodes[child.to_u64()].prefix_len = (p_len - common).to_u16()
@@ -877,58 +874,22 @@ priv fn insert_literal(
     cur
 }
 
-priv fn insert_param(
-    mut nodes: Vec<BuildNode>,
-    cur: u32,
-    name: [u8],
-    name_text: view str,
-    route_idx: u64,
-    entries: [BuilderEntry],
-) -> u32 fails { RouteConflict } {
+priv fn insert_param(mut nodes: Vec<BuildNode>, cur: u32) -> u32 {
     let pc: u32 = nodes[cur.to_u64()].param_child
-    if pc == NO_TRIE_NODE {
-        let child: u32 = nodes.len().to_u32()
-        nodes.push(new_build_node(cur, 0, 0, NODE_PARAM, name_text.to_owned(), route_idx.to_u32()))
-        nodes[cur.to_u64()].param_child = child
-        return child
-    }
-    if !std.bytes.eq(nodes[pc.to_u64()].param_name, name) {
-        let first: u64 = nodes[pc.to_u64()].first_route.to_u64()
-        fail RouteConflict.AmbiguousParam {
-            first,
-            second: route_idx,
-            first_path: entries[first].path.clone(),
-            second_path: entries[route_idx].path.clone(),
-        }
-    }
-    pc
+    if pc != NO_TRIE_NODE { return pc }
+    let child: u32 = nodes.len().to_u32()
+    nodes.push(new_build_node(cur, 0, 0, NODE_PARAM, NO_ROUTE))
+    nodes[cur.to_u64()].param_child = child
+    child
 }
 
-priv fn insert_wildcard(
-    mut nodes: Vec<BuildNode>,
-    cur: u32,
-    name: [u8],
-    name_text: view str,
-    route_idx: u64,
-    entries: [BuilderEntry],
-) -> u32 fails { RouteConflict } {
+priv fn insert_wildcard(mut nodes: Vec<BuildNode>, cur: u32) -> u32 {
     let wc: u32 = nodes[cur.to_u64()].wildcard_child
-    if wc == NO_TRIE_NODE {
-        let child: u32 = nodes.len().to_u32()
-        nodes.push(new_build_node(cur, 0, 0, NODE_WILDCARD, name_text.to_owned(), route_idx.to_u32()))
-        nodes[cur.to_u64()].wildcard_child = child
-        return child
-    }
-    if !std.bytes.eq(nodes[wc.to_u64()].param_name, name) {
-        let first: u64 = nodes[wc.to_u64()].first_route.to_u64()
-        fail RouteConflict.AmbiguousParam {
-            first,
-            second: route_idx,
-            first_path: entries[first].path.clone(),
-            second_path: entries[route_idx].path.clone(),
-        }
-    }
-    wc
+    if wc != NO_TRIE_NODE { return wc }
+    let child: u32 = nodes.len().to_u32()
+    nodes.push(new_build_node(cur, 0, 0, NODE_WILDCARD, NO_ROUTE))
+    nodes[cur.to_u64()].wildcard_child = child
+    child
 }
 
 priv fn cmp_affix_pair(ap: [u8], asfx: [u8], bp: [u8], bsfx: [u8]) -> Ordering {
@@ -954,8 +915,6 @@ priv fn insert_affix(
     cur: u32,
     new_pfx: [u8],
     new_sfx: [u8],
-    name: [u8],
-    name_text: view str,
     route_idx: u64,
     entries: [BuilderEntry],
 ) -> u32 fails { RouteConflict } {
@@ -972,17 +931,7 @@ priv fn insert_affix(
         let es: [u8] = prefixes.view_range(es_off, es_off + es_len)
         let ord: Ordering = cmp_affix_pair(ep, es, new_pfx, new_sfx)
         if ord is Ordering.Equal {
-            let child: u32 = existing.child
-            if !std.bytes.eq(nodes[child.to_u64()].param_name, name) {
-                let first: u64 = nodes[child.to_u64()].first_route.to_u64()
-                fail RouteConflict.AmbiguousParam {
-                    first,
-                    second: route_idx,
-                    first_path: entries[first].path.clone(),
-                    second_path: entries[route_idx].path.clone(),
-                }
-            }
-            return child
+            return existing.child
         }
         if affixes_overlap(ep, es, new_pfx, new_sfx) {
             let first: u64 = nodes[existing.child.to_u64()].first_route.to_u64()
@@ -1021,7 +970,7 @@ priv fn insert_affix(
         prefixes.push_bytes(new_sfx)
     }
     let child: u32 = nodes.len().to_u32()
-    nodes.push(new_build_node(cur, 0, 0, NODE_AFFIX, name_text.to_owned(), route_idx.to_u32()))
+    nodes.push(new_build_node(cur, 0, 0, NODE_AFFIX, route_idx.to_u32()))
     let entry: AffixChild = AffixChild {
         prefix_off: p_off,
         prefix_len: new_pfx.len().to_u32(),
@@ -1396,7 +1345,7 @@ priv fn compile_entries(entries: [BuilderEntry], shared: Set<u32>) -> Router fai
         fail RouteConflict.InvalidPattern { index: n - 1, path: "", reason: "too many routes" }
     }
     let build_nodes: Vec<BuildNode> = Vec.new()
-    build_nodes.push(new_build_node(NO_TRIE_NODE, 0, 0, NODE_LITERAL, "", NO_ROUTE))
+    build_nodes.push(new_build_node(NO_TRIE_NODE, 0, 0, NODE_LITERAL, NO_ROUTE))
     let leaves: Vec<Leaf> = Vec.new()
     let leaf_slots: Vec<[u32; 10]> = Vec.new()
     let prefixes: Vec<u8> = Vec.new()
@@ -1463,30 +1412,20 @@ priv fn compile_entries(entries: [BuilderEntry], shared: Set<u32>) -> Router fai
             if seg_start > lit_start {
                 cur = insert_literal(mut build_nodes, mut prefixes, cur, pat, lit_start, seg_start)
             }
-            let n0: u64 = cap.name_start.to_u64()
-            let n1: u64 = cap.name_end.to_u64()
             if cap.kind == CAP_PARAM {
                 has_param_cap = true
-                cur = insert_param(mut build_nodes, cur, pat[n0..n1], entries[i].path[n0..n1], i, entries)?
+                cur = insert_param(mut build_nodes, cur)
                 if wants_encoded_policy {
                     build_nodes[cur.to_u64()].flags = build_nodes[cur.to_u64()].flags | NODE_FLAG_ENCODED_PARAM
                 }
             } else if cap.kind == CAP_AFFIX {
+                let n0: u64 = cap.name_start.to_u64()
+                let n1: u64 = cap.name_end.to_u64()
                 let pfx: [u8] = pat[seg_start..n0 - 1]
                 let sfx: [u8] = pat[n1 + 1..cap.seg_end.to_u64()]
-                cur = insert_affix(
-                    mut build_nodes,
-                    mut prefixes,
-                    cur,
-                    pfx,
-                    sfx,
-                    pat[n0..n1],
-                    entries[i].path[n0..n1],
-                    i,
-                    entries,
-                )?
+                cur = insert_affix(mut build_nodes, mut prefixes, cur, pfx, sfx, i, entries)?
             } else {
-                cur = insert_wildcard(mut build_nodes, cur, pat[n0..n1], entries[i].path[n0..n1], i, entries)?
+                cur = insert_wildcard(mut build_nodes, cur)
             }
             lit_start = cap.seg_end.to_u64()
         }
@@ -1523,11 +1462,35 @@ priv fn compile_entries(entries: [BuilderEntry], shared: Set<u32>) -> Router fai
             })
             leaf_slots.push([NO_ROUTE; 10])
             build_nodes[ci].leaf_idx = li_u32
-        } else if has_param_cap && leaves[li_u32.to_u64()].allow_encoded_slash != wants_encoded {
-            fail RouteConflict.InvalidPattern {
-                index: i,
-                path: entries[i].path.clone(),
-                reason: "all methods on the same path must share the same ParamEncoding",
+        } else {
+            let existing_li: u64 = li_u32.to_u64()
+            let existing_leaf: Leaf = leaves[existing_li]
+            if cap_count > 0 {
+                let p0: u64 = existing_leaf.pattern_off.to_u64()
+                let p1: u64 = p0 + existing_leaf.pattern_len.to_u64()
+                let pb: [u8] = pattern_buf
+                // parse_pattern keeps all literal bytes verbatim, so equal normalized paths differ
+                // iff a parameter name differs; keep one canonical template per shared leaf.
+                if !std.bytes.eq(pb[p0..p1], pat) {
+                    let first_slot: u32 = NO_ROUTE
+                    for s in leaf_slots[existing_li] {
+                        if s < first_slot { first_slot = s }
+                    }
+                    let first: u64 = first_slot.to_u64()
+                    fail RouteConflict.AmbiguousParam {
+                        first,
+                        second: i,
+                        first_path: entries[first].path.clone(),
+                        second_path: entries[i].path.clone(),
+                    }
+                }
+            }
+            if has_param_cap && existing_leaf.allow_encoded_slash != wants_encoded {
+                fail RouteConflict.InvalidPattern {
+                    index: i,
+                    path: entries[i].path.clone(),
+                    reason: "all methods on the same path must share the same ParamEncoding",
+                }
             }
         }
         let li: u64 = li_u32.to_u64()
@@ -1731,10 +1694,10 @@ priv fn compile_entries(entries: [BuilderEntry], shared: Set<u32>) -> Router fai
 /// endpoint's `max_body` in its [[RoutePolicy]].
 ///
 /// Rejects malformed or multi-parameter-per-segment patterns ([[RouteConflict.InvalidPattern]]),
-/// duplicate `(method, normalized_path)` registrations ([[RouteConflict.Duplicate]]), conflicting
-/// parameter names at the same slot ([[RouteConflict.AmbiguousParam]]), overlapping inline affixes
-/// ([[RouteConflict.AmbiguousAffix]]), and tries whose static worst-case visit bound exceeds 1,024
-/// ([[RouteConflict.BacktrackLimitExceeded]]).
+/// duplicate `(method, normalized_path)` registrations ([[RouteConflict.Duplicate]]), differing
+/// parameter names on the same normalized path across methods ([[RouteConflict.AmbiguousParam]]),
+/// overlapping inline affixes ([[RouteConflict.AmbiguousAffix]]), and tries whose static
+/// worst-case visit bound exceeds 1,024 ([[RouteConflict.BacktrackLimitExceeded]]).
 pub fn Router.compile(routes: [Endpoint]) -> Router fails { RouteConflict } {
     let n: u64 = routes.len()
     if n == 0 {

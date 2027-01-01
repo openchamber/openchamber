@@ -5,7 +5,12 @@ import type path from 'node:path';
 export type OpenCodeResolutionDependencies = Pick<ReturnType<typeof createOpenCodeEnvRuntime>,
   'resolveOpencodeCliPath' | 'applyOpencodeBinaryFromSettings' | 'ensureOpencodeCliEnv' | 'resolveManagedOpenCodeLaunchSpec'> & {
   path: Pick<typeof path, 'dirname'>;
-  getResolvedState: () => OpenCodeEnvState;
+  getResolvedState: () => OpenCodeEnvState & {
+    useWslForOpencode: boolean;
+    resolvedWslBinary: string | null;
+    resolvedWslOpencodePath: string | null;
+    resolvedWslDistro: string | null;
+  };
   setResolvedOpencodeBinarySource: (source: OpenCodeEnvState['resolvedOpencodeBinarySource']) => void;
 };
 

@@ -148,6 +148,7 @@ pub linear struct DetachedConn {
     priv id: ConnId,
     priv fd: i32,
     priv buffered: std.bytes.Bytes,
+    priv owned: Option<std.os.Fd>,
 }
 
 /// Returns the connection identifier of `d`.
@@ -159,16 +160,26 @@ pub fn DetachedConn.fd(d: DetachedConn) -> i32 { d.fd }
 /// Borrows any unread trailing bytes received after the upgrade request.
 pub fn DetachedConn.buffered_view(d: DetachedConn) -> [u8] from { d } { d.buffered.view_of() }
 
-/// Converts a detached descriptor number (from [[SocketTransport]]) back into an owned linear
-/// `std.os.Fd` alongside its preserved `buffered` trailing bytes.
-pub fn DetachedConn.into_fd(move d: DetachedConn) -> (std.os.Fd, std.bytes.Bytes) {
-    let DetachedConn { id: _, fd, buffered } = move d
-    (std.os.from_raw(fd), move buffered)
+/// Extracts the owned linear `std.os.Fd` and preserved `buffered` trailing bytes when `d`
+/// originated from a socket transport, or returns `Err(d)` unchanged for custom [[Transport]]
+/// handles.
+pub fn DetachedConn.into_fd(
+    move d: DetachedConn,
+) -> Result<(std.os.Fd, std.bytes.Bytes), DetachedConn> {
+    let DetachedConn { id, fd, buffered, owned } = move d
+    match move owned {
+        .Some(handle) => .Ok((move handle, move buffered)),
+        .None => .Err(DetachedConn { id, fd, buffered: move buffered, owned: .None }),
+    }
 }
 
 /// Unpacks `d` into its raw `(id, fd, buffered)` fields for custom [[Transport]] integrations.
 pub fn DetachedConn.into_raw(move d: DetachedConn) -> (ConnId, i32, std.bytes.Bytes) {
-    let DetachedConn { id, fd, buffered } = move d
+    let DetachedConn { id, fd, buffered, owned } = move d
+    match move owned {
+        .Some(handle) => { let _ = std.os.into_raw(move handle) },
+        .None => (),
+    }
     (id, fd, move buffered)
 }
 
@@ -179,8 +190,11 @@ pub fn DetachedConn.into_raw(move d: DetachedConn) -> (ConnId, i32, std.bytes.By
 /// implementations must unpack via [[DetachedConn.into_raw]] and close through their transport;
 /// callers inspecting `IoError` should unpack via [[DetachedConn.into_fd]].
 pub fn DetachedConn.close(move d: DetachedConn) needs { std.sys.Net } {
-    let (fd, _buffered): (std.os.Fd, std.bytes.Bytes) = DetachedConn.into_fd(move d)
-    std.sys.Net.close_quiet(move fd)
+    let DetachedConn { id: _, fd: _, buffered: _, owned } = move d
+    match move owned {
+        .Some(handle) => std.sys.Net.close_quiet(move handle),
+        .None => (),
+    }
 }
 
 /// Opt-in request handler for [[Reactor.dispatch_stream]] supporting live SSE streams and `101`
@@ -199,7 +213,41 @@ pub trait StreamHandler {
 
 /// What happens to a stream slot once all queued outbound bytes finish flushing.
 @derive(Copy, std.Eq)
-priv enum StreamFinish { Open, Close, Keep }
+priv enum StreamFinish { Open, Close(StreamCloseReason), Keep }
+
+/// Finish mode accepted by [[push_stream_raw_core]]; non-`Closed` [[StreamFinish.Close]] reasons
+/// are armed via [[finish_stream_core]] or when rejecting a half-closed transition to live SSE.
+@derive(Copy, std.Eq)
+priv enum PushFinish { Open, Close, Keep }
+
+/// Close reason recorded once a non-open [[StreamFinish]] slot finishes draining.
+priv fn finish_close_reason(finish: StreamFinish) -> StreamCloseReason {
+    match finish {
+        .Close(reason) => reason,
+        .Open | .Keep => .Closed,
+    }
+}
+
+/// Whether releasing `s` with `reason` completes a clean drained finish and should send
+/// `shutdown_write` (including TLS `close_notify`). Aborted finishes (such as `IoError` or
+/// `Overflow`) drain queued bytes without signaling a clean EOF.
+priv fn stream_closes_cleanly(s: SseSlot, reason: StreamCloseReason) -> bool {
+    match s.finish {
+        .Close(.Closed) | .Close(.PeerClosed) | .Keep => reason == finish_close_reason(s.finish),
+        .Open | .Close(_) => false,
+    }
+}
+
+/// How a stream slot responds when the peer closes its sending side without a socket error.
+@derive(Copy, std.Eq)
+priv enum PeerRead {
+    /// Close immediately with [[StreamCloseReason.PeerClosed]] on peer EOF or hangup.
+    Open,
+    /// Keep the slot open across peer EOF so an in-flight worker response can finish sending.
+    AllowEof,
+    /// Peer EOF was already observed under `AllowEof`; stop reading and close after the reply.
+    Ended,
+}
 
 /// Per-stream bookkeeping kept in `Reactor.sse` (only allocated when an SSE stream is open).
 @derive(Copy)
@@ -214,6 +262,10 @@ priv struct SseSlot {
     /// A worker or pipe still runs this slot's request: bytes read meanwhile stay in `rx` for
     /// the next request, and the socket is left unread while `rx` holds any.
     priv pause_reads: bool = false,
+    priv peer_read: PeerRead = .Open,
+    /// Harvested `Outcome.Pull` slot: arm a `write_timeout_ms` idle deadline in `next_heartbeat`
+    /// once `peer_read` is `.Ended` so an indefinitely waiting producer cannot leak the slot.
+    priv idle_on_eof: bool = false,
 }
 
 @derive(Copy)
@@ -229,6 +281,31 @@ priv fn next_beat_at(now_ms: u64, heartbeat_ms: u64) -> Option<u64> {
     Option.Some { value: sat_add_ms(now_ms, heartbeat_ms) }
 }
 
+/// Next idle deadline once `s` has no queued outbound bytes: the SSE heartbeat for live SSE, or
+/// `write_timeout_ms` for a harvested pull stream whose peer already closed its sending side
+/// (`write_timeout_ms == 0` is due immediately, closing before the first deferred `pull`).
+priv fn stream_idle_deadline(s: SseSlot, now_ms: u64) -> Option<u64> {
+    if s.is_pull {
+        if s.idle_on_eof && s.peer_read is .Ended && s.finish is .Open {
+            .Some(sat_add_ms(now_ms, s.write_timeout_ms))
+        } else {
+            .None
+        }
+    } else {
+        next_beat_at(now_ms, s.heartbeat_ms)
+    }
+}
+
+/// Latches a clean peer write-side EOF on an `AllowEof` slot and arms its idle deadline if it is
+/// a harvested pull stream without one.
+priv fn latch_peer_eof(s: SseSlot, now_ms: u64) -> SseSlot {
+    let next = SseSlot { peer_read: .Ended, ..s }
+    if next.idle_on_eof && next.next_heartbeat is .None {
+        next.next_heartbeat = stream_idle_deadline(next, now_ms)
+    }
+    next
+}
+
 priv fn get_sse_slot(r: Reactor, slot: u64) -> Option<SseSlot> {
     match r.sse.get_view(slot) {
         .Some(value) => {
@@ -241,6 +318,8 @@ priv fn get_sse_slot(r: Reactor, slot: u64) -> Option<SseSlot> {
                 finish: value.finish,
                 is_pull: value.is_pull,
                 pause_reads: value.pause_reads,
+                peer_read: value.peer_read,
+                idle_on_eof: value.idle_on_eof,
             }
             Option.Some(s)
         }
@@ -263,23 +342,32 @@ priv fn resolve_sse_slot(r: Reactor, id: ConnId) -> Option<(u64, i32, SseSlot)> 
     }
 }
 
-/// Whether `s` keeps what its client pipelines. Once it closes after its last flush, it discards
-/// those bytes like any other stream.
-priv fn sse_keeps_reads(s: SseSlot) -> bool { s.pause_reads && !(s.finish is .Close) }
+/// Whether `s` keeps what its client pipelines. Once it closes after its last flush or the peer
+/// closes its sending side, it no longer keeps the connection for another request.
+priv fn sse_keeps_reads(s: SseSlot) -> bool {
+    s.pause_reads && !(s.finish is .Close) && !(s.peer_read is .Ended)
+}
 
-/// Marks `s` to close once queued outbound bytes finish flushing, wiping and dropping any
-/// retained pipelined receive bytes if reads were paused for a deferred reply.
-priv fn arm_sse_close(mut conn: Conn, s: SseSlot) -> SseSlot {
-    let next = SseSlot { finish: .Close, ..s }
+/// Whether `s` still wants read readiness for `conn`: never after peer EOF is latched, and not
+/// while paused pipelined bytes wait in `rx` behind a deferred request.
+priv fn stream_wants_read(s: SseSlot, conn: Conn) -> bool {
+    !(s.peer_read is .Ended) && !(sse_keeps_reads(s) && conn.owed())
+}
+
+/// Marks `s` to close with `finish` once queued outbound bytes finish flushing, wiping any
+/// retained pipelined bytes when reads were paused and recycling a drained `rx` into `pool`.
+priv fn arm_sse_close(mut pool: Vec<std.bytes.Bytes>, mut conn: Conn, s: SseSlot, finish: StreamFinish) -> SseSlot {
+    let next = SseSlot { finish, ..s }
     if next.pause_reads { mark_wipe_rx(mut conn) }
     if wants_wipe_rx(conn) {
         drop_rx(mut conn)
     }
+    rx_pool_offer_drained(mut pool, mut conn)
     next
 }
 
 priv fn sse_arm_close_after_flush(mut r: Reactor, slot: u64, mut s: SseSlot) {
-    s = arm_sse_close(mut r.slots[slot].conn, s)
+    s = arm_sse_close(mut r.rx_pool, mut r.slots[slot].conn, s, .Close(.Closed))
     r.sse.insert(slot, s)
 }
 
@@ -290,13 +378,13 @@ priv fn sse_arm_keep_after_flush(mut r: Reactor, slot: u64, mut s: SseSlot) {
     r.sse.insert(slot, s)
 }
 
-/// What `slot` waits to read: nothing while it holds bytes for the request after a worker's.
+/// What `slot` waits to read: nothing after peer EOF or while holding pipelined bytes.
 priv fn sse_read_interest(r: Reactor, slot: u64, s: SseSlot) -> std.sys.Interest {
-    if sse_keeps_reads(s) && r.slots[slot].conn.owed() { std.sys.Interest.empty() } else { std.sys.Interest.of(.Readable) }
+    if stream_wants_read(s, r.slots[slot].conn) { std.sys.Interest.of(.Readable) } else { std.sys.Interest.empty() }
 }
 
 @derive(Copy, std.Eq)
-priv enum StreamRole { Sse, Pull }
+priv enum StreamRole { Sse, Pull, Pipe }
 
 @derive(Copy, std.Eq)
 priv enum StreamQueue { Empty, Pending }
@@ -310,14 +398,15 @@ priv fn stream_drain_close_reason(
     queue: StreamQueue,
     deadline: DrainDeadline,
 ) -> Option<StreamCloseReason> {
-    let (is_pull, close_after) = match slot {
-        .Some(ss) => (ss.is_pull, !(ss.finish is .Open)),
-        .None => (false, false),
+    let (is_pull, finish): (bool, StreamFinish) = match slot {
+        .Some(ss) => (ss.is_pull, ss.finish),
+        .None => (false, .Open),
     }
+    let close_after = !(finish is .Open)
     let expired = deadline is .Expired
     let keep_for_pull = !expired && is_pull && !close_after
     if expired || (queue is .Empty && !keep_for_pull) {
-        .Some(if !expired && close_after { .Closed } else { .Shutdown })
+        .Some(if !expired && close_after { finish_close_reason(finish) } else { .Shutdown })
     } else {
         .None
     }
@@ -397,7 +486,7 @@ priv fn prepare_drive_transition(
 ) -> DriveTransition {
     match outcome {
         .None => .Stay
-        .StartSse { config: scfg, rejected_head, pause_reads } => {
+        .StartSse { config: scfg, rejected_head, pause_reads, peer_read } => {
             if pause_reads { mark_wipe_rx(mut conn) }
             if rejected_head {
                 closed_streams.push(ClosedStream { id, reason: .Closed })
@@ -405,6 +494,7 @@ priv fn prepare_drive_transition(
             }
             let entry = sse_slot_from_config(cfg, scfg, now_ms)
             entry.pause_reads = pause_reads
+            entry.peer_read = peer_read
             .Stream(entry)
         }
         .UpgradeDetach => .Detach { until_ms: sat_add_ms(now_ms, cfg.write_ms) }
@@ -437,10 +527,16 @@ priv fn reconfigure_sse_slot(
     now_ms: u64,
 ) -> SseSlot {
     let s = sse_slot_from_config(cfg, scfg, now_ms)
-    if role is .Pull {
-        s.is_pull = true
-        s.heartbeat_ms = 0u64
-        s.next_heartbeat = .None
+    match role {
+        .Sse => (),
+        .Pull | .Pipe => {
+            s.is_pull = true
+            s.heartbeat_ms = 0
+            s.peer_read = prev.peer_read
+            // Pipe streams are already bounded by PipeConfig.max_in_flight and ClientTimeout.
+            s.idle_on_eof = role is .Pull
+            s.next_heartbeat = stream_idle_deadline(s, now_ms)
+        },
     }
     if queue is .Pending {
         s.write_deadline = min_opt_u64(prev.write_deadline, .Some(sat_add_ms(now_ms, s.write_timeout_ms)))
@@ -458,14 +554,40 @@ priv fn mark_stream_pull(mut r: Reactor, slot: u64) {
 /// does, and marks it as a pull stream or a live SSE stream. An SSE heartbeat restarts at `now_ms`,
 /// and a pull stream has none. A write deadline is armed only while bytes are still queued, and never
 /// later than the one those bytes already had. A stream answers no further request, so one whose reads
-/// were paused wipes what its client pipelined and reads again. Returns `false` when `id` is stale,
-/// already closing after its last flush, or released because the queue will not watch it again.
-priv fn reactor_update_stream_config<T: Transport>(mut r: Reactor, mut t: T, id: ConnId, scfg: SseConfig, is_pull: bool, now_ms: u64) -> bool needs { std.sys.Poll, SocketTransportOps } {
+/// were paused wipes what its client pipelined and reads again unless peer EOF is already latched on
+/// a pull or pipe stream. Switching an already half-closed slot to a live SSE stream rejects the
+/// transition and closes with [[StreamCloseReason.PeerClosed]] (after draining any already-queued
+/// outbound bytes under their write deadline) because SSE relies on peer EOF to detect departed
+/// subscribers. Returns `false` when `id` is stale, already closing after its last flush, or rejected.
+priv fn reactor_update_stream_config<T: Transport>(
+    mut r: Reactor,
+    mut t: T,
+    id: ConnId,
+    scfg: SseConfig,
+    role: StreamRole,
+    now_ms: u64,
+) -> bool needs { std.sys.Poll, SocketTransportOps } {
     let .Some((slot, fd, prev)) = resolve_sse_slot(r, id) else { return false }
     if !(prev.finish is .Open) { return false }
     let has_pending: bool = r.slots[slot].conn.tx.len() > r.slots[slot].conn.sent
         || SocketTransportOps.interest(fd, std.sys.Interest.empty()).contains(.Writable)
-    let role: StreamRole = if is_pull { .Pull } else { .Sse }
+    if role is .Sse && prev.peer_read is .Ended {
+        if has_pending {
+            let closing = arm_sse_close(mut r.rx_pool, mut r.slots[slot].conn, prev, .Close(.PeerClosed))
+            if closing.write_deadline is .None {
+                closing.write_deadline = .Some(sat_add_ms(now_ms, closing.write_timeout_ms))
+            }
+            r.sse.insert(slot, closing)
+            r.timers.set(slot, closing.write_deadline)
+            if !sync_watch_with_reason(mut r, mut t, slot, fd, std.sys.Interest.of(.Writable), .IoError) {
+                drain_closed(mut r)
+            }
+        } else {
+            release_with_reason(mut r, mut t, slot, .PeerClosed)
+            drain_closed(mut r)
+        }
+        return false
+    }
     let queue: StreamQueue = if has_pending { .Pending } else { .Empty }
     let s: SseSlot = reconfigure_sse_slot(r.cfg, prev, scfg, role, queue, now_ms)
     r.sse.insert(slot, s)
@@ -473,13 +595,14 @@ priv fn reactor_update_stream_config<T: Transport>(mut r: Reactor, mut t: T, id:
     if prev.pause_reads {
         mark_wipe_rx(mut r.slots[slot].conn)
         drop_rx(mut r.slots[slot].conn)
-        let read_bits: std.sys.Interest = std.sys.Interest.of(.Readable)
-        let bits: std.sys.Interest = if has_pending { read_bits.with(.Writable) } else { read_bits }
-        if !sync_watch_with_reason(mut r, mut t, slot, fd, bits, StreamCloseReason.IoError) {
+        recycle_rx_if_drained(mut r, slot)
+        let read_bits = sse_read_interest(r, slot, s)
+        let bits = if has_pending { read_bits.with(.Writable) } else { read_bits }
+        if !sync_watch_with_reason(mut r, mut t, slot, fd, bits, .IoError) {
             drain_closed(mut r)
             return false
         }
-        if SocketTransportOps.has_buffered_read(fd) {
+        if !read_bits.is_empty() && SocketTransportOps.has_buffered_read(fd) {
             requeue_slot_read(mut r, slot)
         }
     }
@@ -508,7 +631,7 @@ priv fn sse_flush_and_sync<T: Transport>(mut r: Reactor, mut t: T, slot: u64, s0
                             s.write_deadline = Option.Some { value: sat_add_ms(now_ms, s.write_timeout_ms) }
                         }
                         if reset_beat {
-                            s.next_heartbeat = next_beat_at(now_ms, s.heartbeat_ms)
+                            s.next_heartbeat = stream_idle_deadline(s, now_ms)
                         }
                         r.sse.insert(slot, s)
                         if !sync_watch_with_reason(mut r, mut t, slot, fd, read_bits.with(.Writable), StreamCloseReason.IoError) {
@@ -521,13 +644,20 @@ priv fn sse_flush_and_sync<T: Transport>(mut r: Reactor, mut t: T, slot: u64, s0
                         return SsePush.Queued
                     },
                     Flow.Ended => {
-                        let reason: StreamCloseReason = if !(s.finish is .Open) {
-                            .Closed
+                        if s.finish is .Open && !(s.peer_read is .Open) {
+                            if !(sse_keeps_reads(s) && r.slots[slot].conn.owed()) {
+                                s = latch_peer_eof(s, now_ms)
+                                read_bits = std.sys.Interest.empty()
+                            }
                         } else {
-                            .PeerClosed
+                            let reason: StreamCloseReason = if !(s.finish is .Open) {
+                                finish_close_reason(s.finish)
+                            } else {
+                                .PeerClosed
+                            }
+                            release_with_reason(mut r, mut t, slot, reason)
+                            return .Closed
                         }
-                        release_with_reason(mut r, mut t, slot, reason)
-                        return SsePush.Closed
                     },
                     Flow.Failed => {
                         r.failed = r.failed + 1
@@ -537,8 +667,8 @@ priv fn sse_flush_and_sync<T: Transport>(mut r: Reactor, mut t: T, slot: u64, s0
                 }
             }
             match s.finish {
-                .Close => {
-                    release_with_reason(mut r, mut t, slot, .Closed)
+                .Close(reason) => {
+                    release_with_reason(mut r, mut t, slot, reason)
                     return .Closed
                 },
                 .Keep => return sse_finish_keep_drained(mut r, mut t, slot, s, now_ms),
@@ -549,7 +679,7 @@ priv fn sse_flush_and_sync<T: Transport>(mut r: Reactor, mut t: T, slot: u64, s0
                 return SsePush.Closed
             }
             s.write_deadline = Option.None
-            s.next_heartbeat = next_beat_at(now_ms, s.heartbeat_ms)
+            s.next_heartbeat = stream_idle_deadline(s, now_ms)
             r.sse.insert(slot, s)
             if !sync_watch_with_reason(mut r, mut t, slot, fd, read_bits, StreamCloseReason.IoError) {
                 return SsePush.Closed
@@ -570,7 +700,7 @@ priv fn sse_flush_and_sync<T: Transport>(mut r: Reactor, mut t: T, slot: u64, s0
                 s.write_deadline = Option.Some { value: sat_add_ms(now_ms, s.write_timeout_ms) }
             }
             if progressed || reset_beat {
-                s.next_heartbeat = next_beat_at(now_ms, s.heartbeat_ms)
+                s.next_heartbeat = stream_idle_deadline(s, now_ms)
             }
             r.sse.insert(slot, s)
             if !sync_watch_with_reason(mut r, mut t, slot, fd, read_bits.with(.Writable), StreamCloseReason.IoError) {
@@ -604,13 +734,18 @@ priv fn sse_on_event<T: Transport>(mut r: Reactor, mut t: T, slot: u64, ev: std.
         release_with_reason(mut r, mut t, slot, StreamCloseReason.IoError)
         return
     }
-    if ev.hangup {
-        release_with_reason(mut r, mut t, slot, StreamCloseReason.PeerClosed)
+    let slot_info = get_sse_slot(r, slot)
+    let peer_read: PeerRead = match slot_info {
+        .Some(s) => s.peer_read,
+        .None => .Open,
+    }
+    if ev.hangup && peer_read is .Open {
+        release_with_reason(mut r, mut t, slot, .PeerClosed)
         return
     }
     let pending: u64 = r.slots[slot].conn.tx.len() - r.slots[slot].conn.sent
     let has_pending: bool = pending > 0 || SocketTransportOps.interest(fd, std.sys.Interest.empty()).contains(.Writable)
-    if has_pending && get_sse_slot(r, slot) is .Some(s) {
+    if has_pending && slot_info is .Some(s) {
         if s.write_deadline is .Some(due) && now_ms >= due {
             release_with_reason(mut r, mut t, slot, StreamCloseReason.WriteTimeout)
             return
@@ -620,46 +755,60 @@ priv fn sse_on_event<T: Transport>(mut r: Reactor, mut t: T, slot: u64, ev: std.
         release_with_reason(mut r, mut t, slot, StreamCloseReason.Shutdown)
         return
     }
-    let (keeps, wipe_discarded): (bool, bool) = match get_sse_slot(r, slot) {
-        .Some(s) => (sse_keeps_reads(s), s.pause_reads || wants_wipe_rx(r.slots[slot].conn)),
-        .None => (false, wants_wipe_rx(r.slots[slot].conn)),
+    let (keeps, wants_read, wipe_discarded) = match slot_info {
+        .Some(s) => (sse_keeps_reads(s), stream_wants_read(s, r.slots[slot].conn), s.pause_reads || wants_wipe_rx(r.slots[slot].conn)),
+        .None => (false, true, wants_wipe_rx(r.slots[slot].conn)),
     }
-    // Bytes already kept mean a stale event: the rest stays on the socket as backpressure.
-    if ev.readable && !(keeps && r.slots[slot].conn.owed()) {
+    // Bytes already kept or latched peer EOF mean a stale event: leave the socket unread.
+    // On `AllowEof` with `ev.hangup`, still read first so a reset (e.g. kqueue `EV_EOF` with
+    // `ECONNRESET`), TLS truncation, or pipelined bytes ahead of FIN are observed.
+    if (ev.readable || ev.hangup) && wants_read {
         let cap: u64 = if keeps { std.num.min<u64>(SERVE_READ, std.num.max<u64>(1, r.slots[slot].conn.limits().max_head)) } else { SERVE_READ }
+        if cap > IDLE_CAP && (!wipe_discarded || SocketTransportOps.is_live()) {
+            rx_pool_pop(mut r.rx_pool, mut r.slots[slot].conn.rx)
+        }
         match transport_read_wipe_aware(mut t, fd, mut r.slots[slot].conn, cap, wipe_discarded, !keeps) {
             Flow.Moved { n: _ } => {
                 if !keeps {
-                    if wipe_discarded { conn_zeroize_rx(mut r.slots[slot].conn) }
-                    if r.slots[slot].conn.rx.cap() > IDLE_CAP {
-                        r.slots[slot].conn.rx = std.bytes.Bytes.new()
-                    } else {
-                        r.slots[slot].conn.rx.clear()
-                    }
+                    // Leave capacity intact; rx_pool_recycle_drained wipes the full buffer once below.
+                    r.slots[slot].conn.rx.clear()
                     r.slots[slot].conn.at = 0
                 }
             }
             Flow.Ended => {
-                let clean: bool = r.slots[slot].conn.tx.len() <= r.slots[slot].conn.sent
-                    && !SocketTransportOps.interest(fd, std.sys.Interest.empty()).contains(.Writable)
-                    && match get_sse_slot(r, slot) {
-                        .Some(s) => !(s.finish is .Open),
-                        .None => false,
+                if slot_info is .Some(s) && s.peer_read is .AllowEof {
+                    r.sse.insert(slot, latch_peer_eof(s, now_ms))
+                } else {
+                    let drained = r.slots[slot].conn.tx.len() <= r.slots[slot].conn.sent
+                        && !SocketTransportOps.interest(fd, std.sys.Interest.empty()).contains(.Writable)
+                    let reason: StreamCloseReason = match slot_info {
+                        .Some(s) => if drained && !(s.finish is .Open) { finish_close_reason(s.finish) } else { .PeerClosed },
+                        .None => .PeerClosed,
                     }
-                let reason: StreamCloseReason = if clean { StreamCloseReason.Closed } else { StreamCloseReason.PeerClosed }
-                release_with_reason(mut r, mut t, slot, reason)
-                return
+                    release_with_reason(mut r, mut t, slot, reason)
+                    return
+                }
             }
             Flow.Failed => {
                 r.failed = r.failed + 1
                 release_with_reason(mut r, mut t, slot, StreamCloseReason.IoError)
                 return
             }
-            Flow.Blocked => (),
+            .Blocked => {
+                // TLS returns Blocked after absorbing close_notify while outbound ciphertext is
+                // still queued; latch EOF now so a worker finishing before drain sees Ended.
+                if slot_info is .Some(s) && s.peer_read is .AllowEof && SocketTransportOps.peer_closed(fd) {
+                    r.sse.insert(slot, latch_peer_eof(s, now_ms))
+                }
+            },
         }
+        let wipe_mode: WipeMode = if wipe_discarded { .AlwaysKeep } else { .IfMarkedKeep }
+        rx_pool_recycle_drained(mut r.rx_pool, mut r.slots[slot].conn, wipe_mode)
     }
     let flushed: bool = false
-    if ev.writable && (r.slots[slot].conn.tx.len() > r.slots[slot].conn.sent || SocketTransportOps.interest(fd, std.sys.Interest.empty()).contains(.Writable)) {
+    let has_pending_now = r.slots[slot].conn.tx.len() > r.slots[slot].conn.sent
+        || SocketTransportOps.interest(fd, std.sys.Interest.empty()).contains(.Writable)
+    if (ev.writable || ev.hangup) && has_pending_now {
         flushed = true
         let _ = sse_flush_slot(mut r, mut t, slot, now_ms, false)
     }
@@ -669,8 +818,8 @@ priv fn sse_on_event<T: Transport>(mut r: Reactor, mut t: T, slot: u64, ev: std.
         if !tx_pending && !tls_writable {
             if get_sse_slot(r, slot) is .Some(s) {
                 match s.finish {
-                    .Close => {
-                        release_with_reason(mut r, mut t, slot, .Closed)
+                    .Close(reason) => {
+                        release_with_reason(mut r, mut t, slot, reason)
                         return
                     },
                     .Keep => {
@@ -685,8 +834,8 @@ priv fn sse_on_event<T: Transport>(mut r: Reactor, mut t: T, slot: u64, ev: std.
                 }
                 if s.write_deadline is .Some(_) {
                     r.sse.insert(slot, SseSlot { write_deadline: .None, ..s })
-                    r.timers.set(slot, s.next_heartbeat)
                 }
+                r.timers.set(slot, s.next_heartbeat)
             }
         }
         let read_bits: std.sys.Interest = if get_sse_slot(r, slot) is .Some(s) { sse_read_interest(r, slot, s) } else { std.sys.Interest.of(.Readable) }
@@ -724,8 +873,8 @@ priv fn sse_on_timer<T: Transport>(mut r: Reactor, mut t: T, slot: u64, now_ms: 
         return
     }
     match s.finish {
-        .Close => {
-            release_with_reason(mut r, mut t, slot, .Closed)
+        .Close(reason) => {
+            release_with_reason(mut r, mut t, slot, reason)
             return
         },
         .Keep => {
@@ -741,6 +890,14 @@ priv fn sse_on_timer<T: Transport>(mut r: Reactor, mut t: T, slot: u64, now_ms: 
     if s.write_deadline is .Some(_) {
         s.write_deadline = Option.None
         r.sse.insert(slot, s)
+    }
+    if s.is_pull {
+        if s.next_heartbeat is .Some(due) && now_ms >= due {
+            release_with_reason(mut r, mut t, slot, .PeerClosed)
+        } else {
+            r.timers.set(slot, s.next_heartbeat)
+        }
+        return
     }
     if s.heartbeat_ms == 0 {
         r.timers.set(slot, Option.None)
@@ -810,7 +967,7 @@ priv fn detach_slot<T: Transport>(mut r: Reactor, mut t: T, slot: u64) needs { s
     let id: ConnId = ConnId { slot: slot.to_u32(), gen: r.gens[slot] }
     let buffered: std.bytes.Bytes = r.slots[slot].conn.take_upgraded_buffered()
     r.timers.set(slot, Option.None)
-    recycle_rx_on_close(mut r, slot)
+    rx_pool_recycle_on_close(mut r.rx_pool, mut r.slots[slot].conn)
     r.slots[slot] = ConnSlot { state: SlotState.Free, conn: Conn.open(cfg, 0) }
     r.slot_kind[slot] = KIND_HTTP
     r.watched[slot] = std.sys.Interest.empty()
@@ -846,7 +1003,10 @@ pub fn Reactor.dispatch_stream<T: Transport, H: StreamHandler + ?Discard>(mut r:
 /// Like [[Reactor.dispatch_stream]], using [[SocketTransport]].
 pub fn Reactor.dispatch_stream_sockets<H: StreamHandler + ?Discard>(mut r: Reactor, t: SocketTransport, mut h: H, now: Now) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     let none: NoTransport = NoTransport {}
-    provide { LiveSocketTransport(t), NoConnHandlerOps } { dispatch_stream_core(mut r, mut none, mut h, now)? }
+    let fds_box: u64 = reactor_ensure_fds_box(mut r)
+    provide { LiveSocketTransport(.Some(t.listener), fds_box), NoConnHandlerOps } {
+        dispatch_stream_core(mut r, mut none, mut h, now)?
+    }
 }
 
 priv fn dispatch_stream_core<T: Transport, H: StreamHandler + ?Discard>(mut r: Reactor, mut t: T, mut h: H, now: Now) needs { std.sys.Poll, SocketTransportOps, ConnHandlerOps } fails { std.sys.IoError } {
@@ -880,7 +1040,10 @@ pub fn Reactor.push_sse<T: Transport>(mut r: Reactor, mut t: T, id: ConnId, even
 /// Like [[Reactor.push_sse]], using [[SocketTransport]].
 pub fn Reactor.push_sse_sockets(mut r: Reactor, t: SocketTransport, id: ConnId, event: str, event_id: str, data: str, now_ms: u64) -> SsePush needs { std.sys.Net, std.sys.Poll } {
     let none: NoTransport = NoTransport {}
-    provide { LiveSocketTransport(t) } { push_sse_core(mut r, mut none, id, event, event_id, data, now_ms) }
+    let fds_box: u64 = r.owned_fds_box
+    provide { LiveSocketTransport(.Some(t.listener), fds_box) } {
+        push_sse_core(mut r, mut none, id, event, event_id, data, now_ms)
+    }
 }
 
 priv fn push_sse_core<T: Transport>(mut r: Reactor, mut t: T, id: ConnId, event: str, event_id: str, data: str, now_ms: u64) -> SsePush needs { std.sys.Poll, SocketTransportOps } {
@@ -908,7 +1071,10 @@ pub fn Reactor.push_sse_raw<T: Transport>(mut r: Reactor, mut t: T, id: ConnId, 
 /// Like [[Reactor.push_sse_raw]], using [[SocketTransport]].
 pub fn Reactor.push_sse_raw_sockets(mut r: Reactor, t: SocketTransport, id: ConnId, bytes: [u8], now_ms: u64) -> SsePush needs { std.sys.Net, std.sys.Poll } {
     let none: NoTransport = NoTransport {}
-    provide { LiveSocketTransport(t) } { push_sse_raw_core(mut r, mut none, id, bytes, now_ms) }
+    let fds_box: u64 = r.owned_fds_box
+    provide { LiveSocketTransport(.Some(t.listener), fds_box) } {
+        push_sse_raw_core(mut r, mut none, id, bytes, now_ms)
+    }
 }
 
 priv fn push_sse_raw_core<T: Transport>(mut r: Reactor, mut t: T, id: ConnId, bytes: [u8], now_ms: u64) -> SsePush needs { std.sys.Poll, SocketTransportOps } {
@@ -957,16 +1123,16 @@ priv fn push_stream_raw_core<T: Transport>(
     bytes: [u8],
     now_ms: u64,
     allow_pull: bool,
-    finish: StreamFinish,
+    finish: PushFinish,
 ) -> SsePush needs { std.sys.Poll, SocketTransportOps } {
     let .Some((slot, fd, s)) = resolve_sse_slot(r, id) else { return .Stale }
     if !(s.finish is .Open) || (!allow_pull && s.is_pull) { return .Closed }
-    let eff_finish: StreamFinish = if finish is .Keep && !s.pause_reads { .Close } else { finish }
+    let eff_finish: PushFinish = if finish is .Keep && !sse_keeps_reads(s) { .Close } else { finish }
     let pending = r.slots[slot].conn.tx.len() - r.slots[slot].conn.sent
     if bytes.len() == 0 {
         match eff_finish {
             .Close => {
-                return if finish_stream_core(mut r, mut t, id, now_ms) { .Closed } else { .Stale }
+                return if finish_stream_core(mut r, mut t, id, .Closed, now_ms) { .Closed } else { .Stale }
             },
             .Keep | .Open => {
                 let tls_pending = pending == 0
@@ -1015,7 +1181,7 @@ priv fn push_stream_head_core<T: Transport>(mut r: Reactor, mut t: T, id: ConnId
     let .Some((slot, _fd, s)) = resolve_sse_slot(r, id) else { return SsePush.Stale }
     if !(s.finish is .Open) { return .Closed }
     if head.len() == 0 && finish {
-        return if finish_stream_core(mut r, mut t, id, now_ms) { SsePush.Closed } else { SsePush.Stale }
+        return if finish_stream_core(mut r, mut t, id, .Closed, now_ms) { SsePush.Closed } else { SsePush.Stale }
     }
     let pending: u64 = r.slots[slot].conn.tx.len() - r.slots[slot].conn.sent
     if pending > 0 {
@@ -1045,7 +1211,10 @@ pub fn Reactor.close_stream<T: Transport>(mut r: Reactor, mut t: T, id: ConnId) 
 /// Like [[Reactor.close_stream]], using [[SocketTransport]].
 pub fn Reactor.close_stream_sockets(mut r: Reactor, t: SocketTransport, id: ConnId) -> bool needs { std.sys.Net, std.sys.Poll } {
     let none: NoTransport = NoTransport {}
-    provide { LiveSocketTransport(t) } { close_stream_core(mut r, mut none, id) }
+    let fds_box: u64 = r.owned_fds_box
+    provide { LiveSocketTransport(.Some(t.listener), fds_box) } {
+        close_stream_core(mut r, mut none, id)
+    }
 }
 
 priv fn close_stream_reason_core<T: Transport>(mut r: Reactor, mut t: T, id: ConnId, reason: StreamCloseReason) -> bool needs { std.sys.Poll, SocketTransportOps } {
@@ -1060,15 +1229,16 @@ priv fn close_stream_core<T: Transport>(mut r: Reactor, mut t: T, id: ConnId) ->
 }
 
 /// Closes a live stream once all queued plaintext and layered transport ciphertext finish flushing,
-/// recording [[StreamCloseReason.Closed]]. Returns `false` for a stale or non-stream handle.
-priv fn finish_stream_core<T: Transport>(mut r: Reactor, mut t: T, id: ConnId, now_ms: u64) -> bool needs { std.sys.Poll, SocketTransportOps } {
+/// recording `reason`. Returns `false` for a stale or non-stream handle.
+priv fn finish_stream_core<T: Transport>(mut r: Reactor, mut t: T, id: ConnId, reason: StreamCloseReason, now_ms: u64) -> bool needs { std.sys.Poll, SocketTransportOps } {
     let .Some((slot, fd, s)) = resolve_sse_slot(r, id) else { return false }
     if s.finish is .Close { return true }
     let pending: u64 = r.slots[slot].conn.tx.len() - r.slots[slot].conn.sent
     let tls_pending: bool = SocketTransportOps.interest(fd, std.sys.Interest.empty()).contains(.Writable)
-    sse_arm_close_after_flush(mut r, slot, mut s)
+    s = arm_sse_close(mut r.rx_pool, mut r.slots[slot].conn, s, .Close(reason))
+    r.sse.insert(slot, s)
     if pending == 0 && !tls_pending {
-        release_with_reason(mut r, mut t, slot, StreamCloseReason.Closed)
+        release_with_reason(mut r, mut t, slot, reason)
         drain_closed(mut r)
         return true
     }
@@ -1123,7 +1293,8 @@ priv fn sse_resume_http_slot<T: Transport>(
 }
 
 /// Finalizes a `StreamFinish.Keep` slot once all outbound bytes have drained: closes cleanly if
-/// the reactor started draining, otherwise records `.Closed` and returns to HTTP keep-alive.
+/// the reactor started draining or peer EOF was latched, otherwise records `.Closed` and returns
+/// to HTTP keep-alive.
 priv fn sse_finish_keep_drained<T: Transport>(
     mut r: Reactor,
     mut t: T,
@@ -1131,7 +1302,7 @@ priv fn sse_finish_keep_drained<T: Transport>(
     s: SseSlot,
     now_ms: u64,
 ) -> SsePush needs { std.sys.Poll, SocketTransportOps } {
-    if r.phase is .Draining {
+    if r.phase is .Draining || s.peer_read is .Ended {
         release_with_reason(mut r, mut t, slot, .Closed)
         return .Closed
     }
@@ -1190,14 +1361,18 @@ pub fn Reactor.take_closed_streams(mut r: Reactor) -> Vec<ClosedStream> {
 pub fn Reactor.take_detached(mut r: Reactor) -> Vec<DetachedConn> {
     let slots: Vec<DetachedSlot> = move r.detached
     r.detached = Vec.new()
-    into_detached_conns(move slots)
+    into_detached_conns(move slots, r.owned_fds_box)
 }
 
-priv fn into_detached_conns(move slots: Vec<DetachedSlot>) -> Vec<DetachedConn> {
+priv fn into_detached_conns(
+    move slots: Vec<DetachedSlot>,
+    fds_box: u64,
+) -> Vec<DetachedConn> {
     let out: Vec<DetachedConn> = Vec.with_capacity<DetachedConn>(slots.len())
     for slot in move slots {
         let DetachedSlot { id, fd, buffered } = move slot
-        out.push(DetachedConn { id, fd, buffered })
+        let owned: Option<std.os.Fd> = reactor_fds_take(fds_box, fd)
+        out.push(DetachedConn { id, fd, buffered, owned: move owned })
     }
     out
 }

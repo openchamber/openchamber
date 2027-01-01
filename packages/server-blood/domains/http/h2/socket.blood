@@ -35,7 +35,7 @@ priv fn h2_socket(move io: SocketIO, role: H2Role, cfg: H2Config) -> H2Socket {
 /// Dial exactly this origin. The same address policy, trust store and deadline
 /// as HTTP/1.1 apply. HTTPS requires positive ALPN selection of "h2".
 pub fn H2Socket.connect(url: Url, policy: H2Policy, roots: tls.TrustStore, config: H2Config, deadline: u64) -> H2Socket
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, HostLookup }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, HostLookup, tls.Tls }
     fails { FetchError } {
     if url.scheme is .Http && !policy.allow_http { fail FetchError.Insecure { url: url_text(url) } }
     let name = fetch_valid_host(url.host) ?? fail FetchError.BadUrl { url: url_text(url) }
@@ -268,7 +268,7 @@ priv fn h2_socket_send_clear(
 }
 
 priv fn h2_socket_send(mut io: SocketIO, data: std.bytes.Bytes, deadline: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { FetchError } {
     let transport = move io.transport
     let result = match transport {
         .Clear(fd) => {
@@ -294,7 +294,7 @@ priv fn h2_socket_abort(mut socket: H2Socket) {
 
 /// Best-effort write of a terminal protocol error's queued GOAWAY before teardown.
 priv fn h2_socket_fail_flush(mut socket: H2Socket, deadline: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     match (try h2_socket_send(mut socket.io, socket.output, deadline)) {
         .Ok(_) | .Err(_) => h2_socket_abort(mut socket),
     }
@@ -302,7 +302,7 @@ priv fn h2_socket_fail_flush(mut socket: H2Socket, deadline: u64)
 
 /// Flush pending frames, handling partial writes. A failed send is terminal.
 pub fn H2Socket.flush(mut socket: H2Socket, deadline: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { FetchError } {
     if socket.conn.pending_flush && !(socket.conn.phase is .Failed) && !(socket.conn.phase is .Finished) {
         h2_flush(mut socket.conn, mut socket.output)
     }
@@ -317,7 +317,7 @@ pub fn H2Socket.flush(mut socket: H2Socket, deadline: u64)
 priv enum H2SocketRead { Data, Timeout, Eof }
 
 priv fn h2_socket_read_wait(mut s: H2Socket, deadline: u64) -> H2SocketRead
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { FetchError } {
     try {
         if socket_read(mut s.io, mut s.input, deadline)? { H2SocketRead.Data } else { H2SocketRead.Eof }
     } catch {
@@ -329,7 +329,7 @@ priv fn h2_socket_read_wait(mut s: H2Socket, deadline: u64) -> H2SocketRead
 }
 
 priv fn h2_socket_ready(mut s: H2Socket, deadline: u64) -> H2SocketRead
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError, H2Error } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { FetchError, H2Error } {
     if s.conn.phase is .Finished { return .Eof }
     if s.conn.phase is .Failed {
         if s.output.len() > 0 { h2_socket_fail_flush(mut s, deadline) }
@@ -352,7 +352,7 @@ priv fn h2_socket_ready(mut s: H2Socket, deadline: u64) -> H2SocketRead
 }
 
 priv fn h2_socket_advance(mut s: H2Socket, deadline: u64) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError, H2Error } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { FetchError, H2Error } {
     match h2_socket_ready(mut s, deadline)? {
         .Data => true,
         .Timeout => fail FetchError.Timeout {},
@@ -363,7 +363,7 @@ priv fn h2_socket_advance(mut s: H2Socket, deadline: u64) -> bool
 /// Flush output queued by a receive error. Connection errors and reset-budget exhaustion
 /// use the terminal best-effort flush; stream errors preserve the live connection.
 priv fn h2_socket_receive_error(mut s: H2Socket, err: H2Error, deadline: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { FetchError } {
     if err.stream == 0 || s.conn.phase is .Failed {
         h2_socket_fail_flush(mut s, deadline)
     } else {
@@ -374,7 +374,7 @@ priv fn h2_socket_receive_error(mut s: H2Socket, err: H2Error, deadline: u64)
 /// Flush writes and read until the next buffered event or clean EOF. A stream error
 /// leaves the connection usable. Close after any connection or transport error.
 pub fn H2Socket.next(mut s: H2Socket, deadline: u64) -> Option<H2Event>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError, H2Error } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { FetchError, H2Error } {
     if s.conn.cfg.mode is .Streaming { fail h2_error(0, .Protocol) }
     loop {
         if !h2_socket_advance(mut s, deadline)? { break .None }
@@ -392,7 +392,7 @@ pub fn H2Socket.next(mut s: H2Socket, deadline: u64) -> Option<H2Event>
 /// bytes and TLS state; a failed write remains terminal. Server requests with
 /// `expect: 100-continue` defer the interim response until the application approves it.
 pub fn H2Socket.poll_stream(mut s: H2Socket, deadline: u64) -> H2Poll
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError, H2Error } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { FetchError, H2Error } {
     if s.conn.cfg.mode is .Buffered { fail h2_error(0, .Protocol) }
     match h2_socket_ready(mut s, deadline)? {
         .Timeout => return .Timeout,
@@ -412,7 +412,7 @@ pub fn H2Socket.poll_stream(mut s: H2Socket, deadline: u64) -> H2Poll
 /// `H2Config.mode == .Streaming`; the socket keeps no whole-message buffer. Server requests with
 /// `expect: 100-continue` defer the interim response until the application approves it.
 pub fn H2Socket.next_stream(mut s: H2Socket, deadline: u64) -> Option<H2StreamEvent>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError, H2Error } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { FetchError, H2Error } {
     loop {
         match s.poll_stream(deadline)? {
             .Event(event) => break .Some(move event),
@@ -424,7 +424,7 @@ pub fn H2Socket.next_stream(mut s: H2Socket, deadline: u64) -> Option<H2StreamEv
 }
 
 pub fn H2Socket.close(move socket: H2Socket)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     let H2Socket { io, conn, input, output, .. } = move socket
     let failed = conn.phase is .Failed
     h2_zeroize(mut conn)

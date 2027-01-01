@@ -136,7 +136,7 @@ priv fn quota_reset_use(req: http.Request, meta: http.RequestMeta, config: Acces
     let changed = reset_refused("The $name sign-in changed since usage was read. Refresh usage and try again.")
     if spend && claude && !std.crypto.ct_eq(account, reset_marker(id, login, key)) { return changed }
     if quota_guard(config, pages, meta, reader, true) is .Some(answer) { return answer }
-    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let ask = reset_ask(login, claude)
         let usage = quota_send(ask, 10000)
         if !claude && quota_status(usage.read) == 401 &&

@@ -1,5 +1,5 @@
 # name sha256 url : every downloaded build input for Linux x64. The npm packages come from bun.lock, Blood packages from package.lock.
-blood 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz
+blood 9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083 https://github.com/anomalyco/blood/releases/download/v0.0.29/blood-0.0.29-linux-x86_64.tar.gz
 go 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 https://dl.google.com/go/go1.27.5.linux-amd64.tar.gz
 node e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz
 bun 94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64.zip

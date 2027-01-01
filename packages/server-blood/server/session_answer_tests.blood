@@ -52,7 +52,7 @@ priv fn answer_unsent() needs { http.ClientStubCtrl, std.test.Asserts } {
 
 test "a permission reply, a cancelled form, a shell command and a generated text reach OpenCode once" {
     if !(std.os.target() is .Linux) { return }
-    provide { PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { tls.Unaudited, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-answer")? }

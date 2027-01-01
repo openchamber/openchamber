@@ -75,7 +75,7 @@ priv fn grant_of(answer: http.TestRes, what: str) -> str needs { std.test.Assert
     field_text(body, "grant")
 }
 
-priv fn opener_pages(name: str) -> Access needs { std.sys.Env, occapabilities.Idna, std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+priv fn opener_pages(name: str) -> Access needs { std.sys.Env, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     let config = file_fixture(name)?
     config.managed = true
     config.server_id = "server-opener-identity"
@@ -88,6 +88,7 @@ test "a page and its neighbours open by the grant, sandboxed, and nothing outsid
     if !(std.os.target() is .Linux) { return }
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
         let config = opener_pages("fs-preview")?
+        defer cleanup_fixture(config.clone())
         let root = config.root.clone()
         let site = "$root/my site"
         std.sys.Fs.make_dir_all("$site/dir")?
@@ -165,8 +166,10 @@ test "a page beside OpenChamber's secrets or outside the project reads its own f
     if !(std.os.target() is .Linux) { return }
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
         let config = opener_pages("fs-preview-own")?
+        defer cleanup_fixture(config.clone())
         let canvas = "${config.profile.path}/projects/p1/canvases/c1"
-        let away = "/tmp/opencode/fs-preview-away"
+        let away = run_path("fs-preview-away")?
+        defer cleanup_path(away.clone())
         std.sys.Fs.make_dir_all(canvas)?
         std.sys.Fs.make_dir_all("$away/mockup")?
         for file in ["$canvas/index.html", "$canvas/data.json", "${config.profile.path}/guest-auth.json", "$away/mockup/index.html", "$away/notes.txt", "${config.root}/data.json"] {
@@ -192,6 +195,7 @@ test "only a signed-in person opens a page or a file manager, and a paired devic
     if !(std.os.target() is .Linux) { return }
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
         let config = opener_pages("fs-opener-auth")?
+        defer cleanup_fixture(config.clone())
         let page = "${config.root}/index.html"
         std.sys.write_text(page, "text")?
         let env = reveal_stand(config.root)?

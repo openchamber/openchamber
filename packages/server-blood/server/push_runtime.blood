@@ -348,7 +348,7 @@ priv fn push_deliver(config: Access, dir: i32, doc: std.json.Value, job: PushJob
     let batch = push_fanout_guarded(dir,owner.finish(),payload.finish(),current)
     if batch.result.sent {
         // The tag of a ready or error notice already names its session.
-        push_record(mut ledger,tag,batch.result.native_sent,if notice.cause.is_empty() && job.kind != "share-answer" { "" } else { notice.session },notice.cause)
+        push_record(mut ledger,tag,batch.result.native_sent,if notice.cause.is_empty() && job.kind != "share-answer" { "" } else { notice.session.clone() },notice.cause)
         reserved = push_save_ledger(reserved,ledger) ?? return
         if batch.result.native_sent {
             queue.with_mutex { mut q =>

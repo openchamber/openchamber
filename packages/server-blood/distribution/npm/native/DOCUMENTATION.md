@@ -26,7 +26,7 @@ V8 traces this reference and collects cycles. Store mutable state in the
 captured object. The imported Node-API service is the same one used by the
 Core integration. No runtime registry of external handles is needed.
 
-From `distribution/npm` with Blood 0.0.23 and Node 24, build the production
+From `distribution/npm` with Blood 0.0.29 and Node 24, build the production
 component with `node build-native.mjs /absolute/output/openchamber.node`.
 To exercise the additional test-only bindings in a clean environment:
 

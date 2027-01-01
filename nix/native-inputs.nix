@@ -57,7 +57,7 @@ in {
   packages = runCommand "openchamber-blood-packages" {
     nativeBuildInputs = [ blood git cacert ];
     outputHashMode = "recursive";
-    outputHash = "sha256-VNU9KK7OJMgLv8RBsty0zDsdlKxexvmPS8B+d0HrpB0=";
+    outputHash = "sha256-axSZXkGZGUNdbZywVWgdVfO8fSI/AiAzeTaK8wxt4vE=";
   } ''
     export HOME="$TMPDIR" XDG_CACHE_HOME="$TMPDIR/cache"
     cd ${src}/packages/server-blood

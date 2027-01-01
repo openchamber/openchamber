@@ -482,7 +482,7 @@ priv fn speech_ask(ask: SpeechAsk, meta: http.RequestMeta, pages: std.sync.Share
         req = req.with_header("Accept-Encoding", "identity") ?? return failed
         let timed = req.with_max_response_bytes(SPEECH_BYTES).with_timeout(http.ClientTimeout {
             connect_ms: std.num.min(ms, 10000), headers_ms: ms, total_ms: ms, idle_ms: ms })
-        let sent = provide { ClassifierLookup(now + 10000000000), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let sent = provide { tls.Unaudited, ClassifierLookup(now + 10000000000), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
             speech_send(timed, meta, pages)
         }
         if !speech_live(meta, pages) { return .Gone }
@@ -662,7 +662,7 @@ priv fn speech_list(input: std.json.Value, address: str, meta: http.RequestMeta,
         req.with_header("Accept", "application/json")?.with_header("Accept-Encoding", "identity")?
     }
     if signed is .Some(req) {
-        let sent = provide { ClassifierLookup(deadline), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let sent = provide { tls.Unaudited, ClassifierLookup(deadline), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
             speech_send(req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout { connect_ms: 5000, headers_ms: 5000, total_ms: 5000, idle_ms: 5000 }), meta, pages)
         }
         let status: u16 = 0
@@ -810,12 +810,13 @@ priv fn speech_opencode(input: std.json.Value, meta: http.RequestMeta, config: A
         let sent = speech_send(req.with_max_response_bytes(SPEECH_BYTES).with_timeout(http.ClientTimeout {
             connect_ms: std.num.min(ms, 3000), headers_ms: ms, total_ms: ms, idle_ms: ms }), meta, pages)
         if !speech_live(meta, pages) { return gone }
-        let reply = match move sent {
-            .Ok(value) => value,
+        match sent {
+            .Ok(_) => (),
             .Err(.Request { kind: .Timeout { phase }, .. }) => return if phase == .Connect { problem(502, "$model: OpenCode did not answer") } else { late },
             .Err(.Request { .. }) => return problem(502, "$model: the connection to OpenCode broke"),
             .Err(.Response { .. }) => return problem(502, "$model: the audio was too large or broken"),
         }
+        let .Ok(reply) = move sent else { return gone }
         if reply.is_ok() {
             if reply.body.is_empty() { return problem(502, "$model returned no audio") }
             let media = speech_sniff(reply.body)

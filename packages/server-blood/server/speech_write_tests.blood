@@ -3,6 +3,7 @@ namespace server
 test "OpenCode is told to keep agent tools out of speech-models" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
         let config = file_fixture("speech-write")?
+        defer cleanup_fixture(config.clone())
         let home = config.profile.path.clone()
         let file = switch_install(config) ?? ""
         assert file == "$home/opencode.managed.json"

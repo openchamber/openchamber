@@ -1,4 +1,4 @@
-// Extract only declarations from the authenticated Blood 0.0.23 store.
+// Extract only declarations from the authenticated Blood 0.0.29 store.
 package main
 
 import (
@@ -38,13 +38,21 @@ func main() {
 		}
 		return nil
 	}))
-	if fmt.Sprintf("%x", sha256.Sum256(data)) != "7c7828304323be8ee5988a315ed59d6cbbf018c3c3dda33d317817b2fbd862b2" {
-		log.Fatal("expected Blood 0.0.23 Linux x64 std store")
+	if fmt.Sprintf("%x", sha256.Sum256(data)) != "a16ccb1c42cf61945af556a91858c80981b72eef064ea8cacabbace72b68c324" {
+		log.Fatal("expected Blood 0.0.29 Linux x64 std store")
 	}
-	namespace := regexp.MustCompile(`namespace [\w.#]+;\n`)
-	for i := range 383 {
+	namespace := regexp.MustCompile(`namespace [\w.#]+;?\n`)
+	for i := range 393 {
 		end := 8 + binary.LittleEndian.Uint64(data)
-		block := data[47:end]
+		// The frame key is four varint-encoded words, so its length varies.
+		block := data[8:end]
+		for range 4 {
+			_, n := binary.Uvarint(block)
+			if n <= 0 {
+				log.Fatal("invalid std frame key")
+			}
+			block = block[n:]
+		}
 		data = data[end+32:]
 		number := func() int {
 			v, n := binary.Uvarint(block)
@@ -54,15 +62,23 @@ func main() {
 			block = block[n:]
 			return int(v)
 		}
-		if number() != i || number() != 383 {
+		if number() != i || number() != 393 {
 			log.Fatal("unexpected std file table")
 		}
 		length := number()
+		if length > len(block) {
+			log.Fatal("invalid std name length")
+		}
 		name := string(block[:length])
 		block = block[length:]
 		count := number()
 		var source bytes.Buffer
+		covered := 0
 		for _, match := range namespace.FindAllIndex(block, -1) {
+			// A namespace word inside an accepted declaration is only comment text.
+			if match[0] < covered || match[0] == 0 {
+				continue
+			}
 			start := match[0] - 1
 			for start > 0 && block[start-1] >= 128 {
 				start--
@@ -75,10 +91,11 @@ func main() {
 			if !utf8.Valid(text) || bytes.IndexByte(text, 0) >= 0 {
 				continue
 			}
+			covered = match[0] + int(n)
 			count--
 			if !bytes.HasPrefix(block[match[1]:], []byte("@derive impl")) {
 				source.Write(text)
-				source.WriteByte('\n')
+				source.WriteByte(10)
 			}
 		}
 		if count != 0 || !strings.HasPrefix(name, "std/") || !fs.ValidPath(name) {

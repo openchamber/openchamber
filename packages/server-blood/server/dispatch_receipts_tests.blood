@@ -9,7 +9,8 @@ test "two failed dispatch writes recover one accepted follower after restart wit
         let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
         std.sys.Fs.rename(home.path(),path)?
         defer { let _ = try std.sys.Fs.rename(path,home.path()) }
-        let root = "${temporary_prefix()}receipt-project"
+        let root = run_path("receipt-project")?
+        defer cleanup_path(root.clone())
         let config = Access { port:0,token:"",root:root.clone(),upstream:1,profile:profile(path,root),managed:true,server_id:"test" }
         assert(valid_profile(config))
         let scope = ocdispatch.Scope { caller:.Plugin,session:"ses_parent",directory:root.clone(),project:"repo",allowed:true,now:10 }

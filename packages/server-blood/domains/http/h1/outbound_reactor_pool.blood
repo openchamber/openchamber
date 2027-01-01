@@ -218,52 +218,32 @@ priv fn idle_list_peek_oldest(mut v: Vec<u32>, c: ClientReactorState) -> Option<
     Option.None
 }
 
-priv fn pool_host_compact_at(mut c: ClientReactorState, origin: str, mi: u64) {
-    let tmp: Vec<u32> = []
-    c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
-        std.mem.swap<Vec<u32>>(mut bucket, mut tmp)
-    })
-    let live: u64 = idle_list_compact(mut tmp, c)
-    if live == 0u64 {
-        let _ = c.host_idle.remove(origin)
-    } else {
-        c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
-            std.mem.swap<Vec<u32>>(mut bucket, mut tmp)
-        })
-    }
-}
-
 priv fn pool_host_maybe_compact(mut c: ClientReactorState, origin: str) {
-    let .Some(mi) = c.host_idle.index_of_str_opt(origin) else { return }
-    let need: bool = false
-    c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
-        need = idle_list_needs_compact(bucket)
-    })
-    if need {
-        pool_host_compact_at(mut c, origin, mi)
+    let need: bool = if c.host_idle.get_view(origin) is .Some(bucket) {
+        idle_list_needs_compact(bucket)
+    } else {
+        false
+    }
+    if !need { return }
+    let .Some(bucket) = c.host_idle.remove(origin) else { return }
+    if idle_list_compact(mut bucket, c) > 0u64 {
+        c.host_idle.insert(origin.clone(), move bucket)
     }
 }
 
 priv fn pool_host_peek_oldest_if_at_cap(mut c: ClientReactorState, origin: str) -> Option<u32> {
-    let .Some(mi) = c.host_idle.index_of_str_opt(origin) else { return Option.None }
     let cap: u64 = c.cfg.max_idle_per_host
-    let tmp: Vec<u32> = []
-    let at_cap: bool = false
-    c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
+    let at_cap: bool = if c.host_idle.get_view(origin) is .Some(bucket) {
         let live: u64 = idle_list_live(bucket)
-        if live >= cap && live > 0u64 {
-            at_cap = true
-            std.mem.swap<Vec<u32>>(mut bucket, mut tmp)
-        }
-    })
-    if !at_cap { return Option.None }
-    let found: Option<u32> = idle_list_peek_oldest(mut tmp, c)
-    if found is .Some(_) {
-        c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
-            std.mem.swap<Vec<u32>>(mut bucket, mut tmp)
-        })
+        live >= cap && live > 0u64
     } else {
-        let _ = c.host_idle.remove(origin)
+        false
+    }
+    if !at_cap { return Option.None }
+    let .Some(bucket) = c.host_idle.remove(origin) else { return Option.None }
+    let found: Option<u32> = idle_list_peek_oldest(mut bucket, c)
+    if found is .Some(_) {
+        c.host_idle.insert(origin.clone(), move bucket)
     }
     found
 }
@@ -285,11 +265,9 @@ priv fn pool_compact_all(mut c: ClientReactorState) {
         pool_global_compact(mut c)
     }
     if c.host_idle.len() == 0u64 { return }
-    let prev: Map<str, Vec<u32>> = std.mem.replace<Map<str, Vec<u32>>>(mut c.host_idle, Map.new<str, Vec<u32>>())
-    let entries: Vec<(str, Vec<u32>)> = std.Map.into_entries<str, Vec<u32>>(move prev)
-    let next: Map<str, Vec<u32>> = Map.with_capacity<str, Vec<u32>>(entries.len())
-    for pair in move entries {
-        let (origin, bucket): (str, Vec<u32>) = move pair
+    let prev: std.BTreeMap<str, Vec<u32>> = std.mem.replace<std.BTreeMap<str, Vec<u32>>>(mut c.host_idle, std.BTreeMap.new<str, Vec<u32>>())
+    let next: std.BTreeMap<str, Vec<u32>> = std.BTreeMap.new<str, Vec<u32>>()
+    while prev.pop_first() is .Some((origin, bucket)) {
         if idle_list_compact(mut bucket, c) > 0u64 {
             next.insert(move origin, move bucket)
         }
@@ -300,20 +278,13 @@ priv fn pool_compact_all(mut c: ClientReactorState) {
 }
 
 priv fn pool_host_trim_tail(mut c: ClientReactorState, origin: str, new_entries: u64) {
-    let .Some(mi) = c.host_idle.index_of_str_opt(origin) else { return }
-    let now_empty: bool = false
-    c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
-        if bucket.len() < IDLE_LIST_HDR || new_entries <= bucket[0u64].to_u64() {
-            bucket.clear()
-            now_empty = true
-        } else {
-            let want_len: u64 = IDLE_LIST_HDR + new_entries * 2u64
-            if want_len < bucket.len() { bucket.truncate(want_len) }
-        }
-    })
-    if now_empty {
-        let _ = c.host_idle.remove(origin)
+    let .Some(bucket) = c.host_idle.remove(origin) else { return }
+    if bucket.len() < IDLE_LIST_HDR || new_entries <= bucket[0u64].to_u64() {
+        return
     }
+    let want_len: u64 = IDLE_LIST_HDR + new_entries * 2u64
+    if want_len < bucket.len() { bucket.truncate(want_len) }
+    c.host_idle.insert(origin.clone(), move bucket)
 }
 
 priv fn pool_global_peek_oldest(mut c: ClientReactorState) -> Option<u32> {
@@ -329,34 +300,18 @@ priv fn pool_global_peek_oldest(mut c: ClientReactorState) -> Option<u32> {
 }
 
 priv fn pool_untrack_host(mut c: ClientReactorState, origin: str, raw_slot: u32, raw_gen: u32) {
-    let .Some(mi) = c.host_idle.index_of_str_opt(origin) else { return }
-    let now_empty: bool = false
-    let need_compact: bool = false
-    c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
-        let (empty, compact): (bool, bool) = idle_list_mark_removed(mut bucket, raw_slot, raw_gen)
-        now_empty = empty
-        need_compact = compact
-    })
-    if now_empty {
-        let _ = c.host_idle.remove(origin)
-    } else if need_compact {
-        pool_host_compact_at(mut c, origin, mi)
-    }
+    let .Some(bucket) = c.host_idle.remove(origin) else { return }
+    let (now_empty, need_compact): (bool, bool) = idle_list_mark_removed(mut bucket, raw_slot, raw_gen)
+    if now_empty { return }
+    if need_compact && idle_list_compact(mut bucket, c) == 0u64 { return }
+    c.host_idle.insert(origin.clone(), move bucket)
 }
 
 priv fn pool_untrack_host_at(mut c: ClientReactorState, origin: str, idx: u64) -> bool {
-    let .Some(mi) = c.host_idle.index_of_str_opt(origin) else { return false }
-    let now_empty: bool = false
-    let need_compact: bool = false
-    c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
-        let (empty, compact): (bool, bool) = idle_list_remove_at(mut bucket, idx)
-        now_empty = empty
-        need_compact = compact
-    })
-    if now_empty {
-        let _ = c.host_idle.remove(origin)
-        return false
-    }
+    let .Some(bucket) = c.host_idle.remove(origin) else { return false }
+    let (now_empty, need_compact): (bool, bool) = idle_list_remove_at(mut bucket, idx)
+    if now_empty { return false }
+    c.host_idle.insert(origin.clone(), move bucket)
     need_compact
 }
 
@@ -384,7 +339,7 @@ priv fn pool_close_idle_slot(
     move t: LiveTransport,
     abort: bool,
     now_ns: u64,
-) needs { std.sys.Net, std.sys.Poll } {
+) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     clear_slot_deadline(mut c, slot)
     if abort {
         unwatch_and_abort_transport(mut c, mut poll, slot, move t)
@@ -405,7 +360,7 @@ priv fn pool_close_idle_slot(
     }
 }
 
-priv fn pool_evict_slot(mut c: ClientReactorState, mut poll: std.sys.Poller, slot: u64, now_ns: u64) needs { std.sys.Net, std.sys.Poll } {
+priv fn pool_evict_slot(mut c: ClientReactorState, mut poll: std.sys.Poller, slot: u64, now_ns: u64) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     if slot >= c.slots.len_linear() { return }
     let raw_gen: u32 = c.gens[slot]
     let phase: ClientSlotPhase = take_slot_phase(mut c, slot)
@@ -414,22 +369,55 @@ priv fn pool_evict_slot(mut c: ClientReactorState, mut poll: std.sys.Poller, slo
             pool_untrack_slot(mut c, key.origin, slot.to_u32(), raw_gen)
             pool_close_idle_slot(mut c, mut poll, slot, move transport, false, now_ns)
         },
-        other => put_slot_phase(mut c, slot, move other),
+        other => put_slot_phase_tls(mut c, slot, move other),
     }
+}
+
+/// Returns `true` when `t` is a live TLS transport with no peer close or pending write, so
+/// `pool_ask_open` may drain buffered or queued zero-plaintext post-handshake records.
+priv fn pool_tls_can_drain(t: LiveTransport) -> bool {
+    match t {
+        LiveTransport.Clear { .. } => false,
+        LiveTransport.Tls { stream } =>
+            stream.is_alive() && !stream.peer_closed() && !stream.wants_write(),
+    }
+}
+
+/// Returns `true` when `c.ready` holds an unconsumed event for `(slot, gen)` that is not a plain
+/// readable notification (for example `error`, `hangup`, or non-readable).
+priv fn pool_slot_ready_blocks_tls(c: ClientReactorState, slot: u64, gen: u32) -> bool {
+    let target: u64 = slot_token(slot, gen).raw
+    for i in 0u64..c.ready.len() {
+        let ev: std.sys.PollEvent = c.ready[i]
+        if ev.token.raw == std.sys.WAKE_TOKEN.raw || std.sys.Token.timer_slot(ev.token) is .Some(_) {
+            continue
+        }
+        if ev.token.raw == target && (!ev.readable || ev.error || ev.hangup) {
+            return true
+        }
+    }
+    false
 }
 
 /// Inserts an idle, unwatched, cleanly completed transport into its own `IdlePooled` slot.
 /// Returns `None` on insertion, or `Some(transport)` back to the caller if the pool is disabled,
-/// the socket is not quiet, or a slot/poll registration cannot be obtained.
+/// the socket is not quiet (after draining any zero-plaintext TLS post-handshake records), or a
+/// slot/poll registration cannot be obtained.
 priv fn pool_insert(
     mut c: ClientReactorState, mut poll: std.sys.Poller,
     move key: PoolKey,
     move t: LiveTransport,
     now_ns: u64,
-) -> Option<LiveTransport> needs { std.sys.Net, std.sys.Poll } {
+) -> Option<LiveTransport> needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     if !pool_enabled(c.cfg) { return Option.Some(move t) }
     prune_idle_inner(mut c, mut poll, now_ns)
-    if !pool_transport_quiet(t) { return Option.Some(move t) }
+    let cur: LiveTransport = move t
+    if !pool_transport_quiet(cur) {
+        if !pool_tls_can_drain(cur) { return Option.Some(move cur) }
+        let (asked, is_open) = pool_ask_open(move cur, mut c.tls_rx_scratch)
+        if !is_open { return Option.Some(move asked) }
+        cur = move asked
+    }
 
     // Evict oldest per-origin entries until below `max_idle_per_host`.
     loop {
@@ -443,10 +431,10 @@ priv fn pool_insert(
         pool_evict_slot(mut c, mut poll, ev.to_u64(), now_ns)
     }
 
-    let .Some(idle_slot) = alloc_slot(mut c) else { return Option.Some(move t) }
-    if !watch_transport(mut c, mut poll, idle_slot, t, std.sys.Interest.of(.Readable)) {
+    let .Some(idle_slot) = alloc_slot(mut c) else { return Option.Some(move cur) }
+    if !watch_transport(mut c, mut poll, idle_slot, cur, std.sys.Interest.of(.Readable)) {
         release_slot(mut c, idle_slot)
-        return Option.Some(move t)
+        return Option.Some(move cur)
     }
     let expires_ns: u64 = http.read_deadline(now_ns, c.cfg.idle_pool_timeout_ms)
     let raw_slot: u32 = idle_slot.to_u32()
@@ -455,12 +443,12 @@ priv fn pool_insert(
     c.slots[idle_slot].counts_host_active = false
     c.slots[idle_slot].deadline = Option.None
     set_slot_timer_at(mut c, idle_slot, Option.Some(expires_ns))
-    put_slot_phase(mut c, idle_slot, ClientSlotPhase.IdlePooled { key, transport: t, expires_ns })
+    put_slot_phase_tls(mut c, idle_slot, ClientSlotPhase.IdlePooled { key, transport: cur, expires_ns })
 
-    let mi: u64 = c.host_idle.ensure_str(c.slots[idle_slot].origin, [])
-    c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
-        idle_list_push(mut bucket, raw_slot, raw_gen)
-    })
+    let idle_origin: str = c.slots[idle_slot].origin.clone()
+    let bucket: Vec<u32> = c.host_idle.remove(idle_origin) ?? []
+    idle_list_push(mut bucket, raw_slot, raw_gen)
+    c.host_idle.insert(move idle_origin, move bucket)
     idle_list_push(mut c.global_idle, raw_slot, raw_gen)
     if expires_ns < c.earliest_idle_expiry_ns { c.earliest_idle_expiry_ns = expires_ns }
     c.idle_count += 1u64
@@ -473,7 +461,10 @@ priv fn pool_insert(
 /// `WouldBlock`/`EAGAIN` (not `EINTR`, EOF, or data). TLS is open only when `Stream.read` returns
 /// `Blocked` and `pool_transport_quiet` still holds, so a partial record or a backpressured
 /// reciprocal `KeyUpdate` is not reused.
-priv fn pool_ask_open(move t: LiveTransport) -> (LiveTransport, bool) needs { std.sys.Net } {
+priv fn pool_ask_open(
+    move t: LiveTransport,
+    mut tls_scratch: std.bytes.Bytes,
+) -> (LiveTransport, bool) needs { std.sys.Net, tls.Tls } {
     let scratch = std.bytes.Bytes.new()
     match move t {
         .Clear(fd) => {
@@ -484,7 +475,8 @@ priv fn pool_ask_open(move t: LiveTransport) -> (LiveTransport, bool) needs { st
             (.Clear(fd), is_open)
         },
         .Tls(stream) => {
-            let (next, flow) = stream.read(mut scratch)
+            let (next, flow) = stream.read(mut scratch, mut tls_scratch)
+            scratch.zeroize()
             let transport = LiveTransport.Tls(next)
             let is_open = (flow is .Blocked) && pool_transport_quiet(transport)
             (transport, is_open)
@@ -496,14 +488,14 @@ priv fn pool_ask_open(move t: LiveTransport) -> (LiveTransport, bool) needs { st
 /// Unwatches and releases the `IdlePooled` slot before returning so the caller can register the
 /// descriptor on its own request slot with no token collision.
 priv fn pool_checkout(mut c: ClientReactorState, mut poll: std.sys.Poller, key: PoolKey, now_ns: u64) -> Option<LiveTransport>
-    needs { std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     if !pool_enabled(c.cfg) { return Option.None }
     prune_idle_inner(mut c, mut poll, now_ns)
     let scan_hi: u64 = std.u64.MAX
     let need_host_compact: bool = false
     loop {
         let trim_to: u64 = std.u64.MAX
-        let candidate: Option<(u64, u32)> = if c.host_idle.get_view_str(key.origin) is .Some(bucket) {
+        let candidate: Option<(u64, u32)> = if c.host_idle.get_view(key.origin) is .Some(bucket) {
             let found: Option<(u64, u32)> = Option.None
             let head: u64 = if bucket.len() < IDLE_LIST_HDR { 0u64 } else { bucket[0u64].to_u64() }
             let entries: u64 = if bucket.len() <= IDLE_LIST_HDR { 0u64 } else { (bucket.len() - IDLE_LIST_HDR) / 2u64 }
@@ -556,8 +548,13 @@ priv fn pool_checkout(mut c: ClientReactorState, mut poll: std.sys.Poller, key: 
             ClientSlotPhase.IdlePooled { key: _, transport, expires_ns } => {
                 unwatch_transport(mut c, mut poll, s, transport)
                 release_slot(mut c, s)
-                if !has_ready && expires_ns > now_ns && pool_transport_quiet(transport) {
-                    let (asked, is_open) = pool_ask_open(move transport)
+                let can_probe: bool = expires_ns > now_ns && if pool_tls_can_drain(transport) {
+                    !has_ready || !pool_slot_ready_blocks_tls(c, s, raw_g)
+                } else {
+                    !has_ready && pool_transport_quiet(transport)
+                }
+                if can_probe {
+                    let (asked, is_open) = pool_ask_open(move transport, mut c.tls_rx_scratch)
                     if is_open {
                         if need_host_compact { pool_host_maybe_compact(mut c, key.origin) }
                         return Option.Some(move asked)
@@ -568,27 +565,46 @@ priv fn pool_checkout(mut c: ClientReactorState, mut poll: std.sys.Poller, key: 
                 }
             },
             other => {
-                reactor_abort_phase_no_poll(move other)
+                reactor_abort_phase_no_poll_tls(move other)
                 release_slot(mut c, s)
             },
         }
     }
 }
 
-priv fn pool_on_idle_event(mut c: ClientReactorState, mut poll: std.sys.Poller, slot: u64, key: PoolKey, move t: LiveTransport)
-    needs { std.sys.Net, std.sys.Poll } {
+priv fn pool_on_idle_event(
+    mut c: ClientReactorState, mut poll: std.sys.Poller,
+    slot: u64,
+    move key: PoolKey,
+    move t: LiveTransport,
+    expires_ns: u64,
+    ev: std.sys.PollEvent,
+    now_ns: u64,
+) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
+    let cur: LiveTransport = move t
+    if ev.readable && !ev.error && !ev.hangup && expires_ns > now_ns && pool_tls_can_drain(cur) {
+        // `ReactorTlsStream.read` never closes the underlying fd, so the persistent
+        // level-triggered `.Readable` watch and idle timer stay intact while draining
+        // zero-plaintext TLS post-handshake records.
+        let (asked, is_open) = pool_ask_open(move cur, mut c.tls_rx_scratch)
+        if is_open {
+            put_slot_phase_tls(mut c, slot, ClientSlotPhase.IdlePooled { key, transport: asked, expires_ns })
+            return
+        }
+        cur = move asked
+    }
     pool_untrack_slot(mut c, key.origin, slot.to_u32(), c.gens[slot])
-    // Peer FIN/RST or unsolicited bytes: retire immediately with no `close_notify`.
-    pool_close_idle_slot(mut c, mut poll, slot, move t, true, 0u64)
+    // Peer FIN/RST, unsolicited bytes, partial record, or error: retire immediately with no `close_notify`.
+    pool_close_idle_slot(mut c, mut poll, slot, move cur, true, 0u64)
 }
 
 priv fn pool_on_idle_timer(mut c: ClientReactorState, mut poll: std.sys.Poller, slot: u64, key: PoolKey, move t: LiveTransport, now_ns: u64)
-    needs { std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     pool_untrack_slot(mut c, key.origin, slot.to_u32(), c.gens[slot])
     pool_close_idle_slot(mut c, mut poll, slot, move t, false, now_ns)
 }
 
-priv fn prune_idle_inner(mut c: ClientReactorState, mut poll: std.sys.Poller, now_ns: u64) needs { std.sys.Net, std.sys.Poll } {
+priv fn prune_idle_inner(mut c: ClientReactorState, mut poll: std.sys.Poller, now_ns: u64) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     if c.idle_count == 0u64 || now_ns < c.earliest_idle_expiry_ns { return }
     let entries: u64 = idle_list_entries(c.global_idle)
     let min_exp: u64 = std.u64.MAX
@@ -608,7 +624,7 @@ priv fn prune_idle_inner(mut c: ClientReactorState, mut poll: std.sys.Poller, no
                         pool_untrack_host(mut c, key.origin, raw_s, raw_g)
                         pool_close_idle_slot(mut c, mut poll, s, move transport, false, now_ns)
                     },
-                    other => put_slot_phase(mut c, s, move other),
+                    other => put_slot_phase_tls(mut c, s, move other),
                 }
             } else {
                 if exp_ns < min_exp { min_exp = exp_ns }
@@ -634,21 +650,29 @@ priv fn prune_idle_inner(mut c: ClientReactorState, mut poll: std.sys.Poller, no
 }
 
 /// Evicts and cleanly closes all expired idle pooled connections at `now_ns`.
-pub fn ClientReactorCore.prune_idle(mut c: ClientReactorCore, now_ns: u64) needs { std.sys.Net, std.sys.Poll } {
+pub fn ClientReactorCore.prune_idle(mut c: ClientReactorCore, now_ns: u64) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     client_state_prune_idle_with_poll(mut c.inner, mut c.poll, now_ns)
 }
 
-priv fn client_state_prune_idle_with_poll(mut c: ClientReactorState, mut poll: std.sys.Poller, now_ns: u64) needs { std.sys.Net, std.sys.Poll } {
+priv fn client_state_prune_idle_with_poll(mut c: ClientReactorState, mut poll: std.sys.Poller, now_ns: u64) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
+    client_state_prune_idle_with_poll_tls(mut c, mut poll, now_ns)
+}
+
+priv fn client_state_prune_idle_with_poll_tls(mut c: ClientReactorState, mut poll: std.sys.Poller, now_ns: u64) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     defer reactor_drain_closed(mut c)
     prune_idle_inner(mut c, mut poll, now_ns)
 }
 
 /// Cleanly closes every currently idle pooled connection (TLS connections use the 50 ms budget).
-pub fn ClientReactorCore.close_idle(mut c: ClientReactorCore, now_ns: u64) needs { std.sys.Net, std.sys.Poll } {
+pub fn ClientReactorCore.close_idle(mut c: ClientReactorCore, now_ns: u64) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     client_state_close_idle_with_poll(mut c.inner, mut c.poll, now_ns)
 }
 
-priv fn client_state_close_idle_with_poll(mut c: ClientReactorState, mut poll: std.sys.Poller, now_ns: u64) needs { std.sys.Net, std.sys.Poll } {
+priv fn client_state_close_idle_with_poll(mut c: ClientReactorState, mut poll: std.sys.Poller, now_ns: u64) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
+    client_state_close_idle_with_poll_tls(mut c, mut poll, now_ns)
+}
+
+priv fn client_state_close_idle_with_poll_tls(mut c: ClientReactorState, mut poll: std.sys.Poller, now_ns: u64) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     defer reactor_drain_closed(mut c)
     let to_close: Vec<u32> = std.mem.replace<Vec<u32>>(mut c.global_idle, [])
     c.host_idle.clear()
@@ -667,7 +691,7 @@ priv fn client_state_close_idle_with_poll(mut c: ClientReactorState, mut poll: s
                     c.idle_count -= 1u64
                     pool_close_idle_slot(mut c, mut poll, s, move transport, false, now_ns)
                 },
-                other => put_slot_phase(mut c, s, move other),
+                other => put_slot_phase_tls(mut c, s, move other),
             }
         }
         i += 1u64
@@ -679,7 +703,7 @@ priv fn client_state_close_idle_with_poll(mut c: ClientReactorState, mut poll: s
 // ---------------------------------------------------------------------------
 
 priv fn pool_host_active(c: ClientReactorState, origin: str) -> u64 {
-    c.host_active.get_cloned_str(origin) ?? 0u64
+    c.host_active.get_cloned(origin) ?? 0u64
 }
 
 priv fn pool_can_start(c: ClientReactorState, origin: str) -> bool {
@@ -688,26 +712,19 @@ priv fn pool_can_start(c: ClientReactorState, origin: str) -> bool {
 
 priv fn pool_acquire_host(mut c: ClientReactorState, slot: u64) {
     if c.slots[slot].counts_host_active { return }
-    let before: u64 = c.host_active.len()
-    let at: u64 = c.host_active.ensure_str(c.slots[slot].origin, 1u64)
-    if c.host_active.len() == before {
-        c.host_active.with_value_mut(at, |mut v: u64| { v += 1u64 })
-    }
+    let origin: str = c.slots[slot].origin.clone()
+    let next: u64 = (c.host_active.get_cloned(origin) ?? 0u64) + 1u64
+    c.host_active.insert(move origin, next)
     c.slots[slot].counts_host_active = true
 }
 
 priv fn pool_release_host(mut c: ClientReactorState, slot: u64) -> bool {
     if !c.slots[slot].counts_host_active { return false }
     c.slots[slot].counts_host_active = false
-    match c.host_active.index_of_str_opt(c.slots[slot].origin) {
-        .None => (),
-        .Some(at) => {
-            let drop_key: bool = false
-            c.host_active.with_value_mut(at, |mut v: u64| {
-                if v <= 1u64 { drop_key = true } else { v -= 1u64 }
-            })
-            if drop_key { let _ = c.host_active.remove(c.slots[slot].origin) }
-        },
+    if c.host_active.remove(c.slots[slot].origin) is .Some(v) {
+        if v > 1u64 {
+            c.host_active.insert(c.slots[slot].origin.clone(), v - 1u64)
+        }
     }
     true
 }
@@ -744,57 +761,48 @@ priv fn waiter_queue_compact(mut q: WaiterQueue) -> bool {
 priv fn pool_enqueue_waiter(mut c: ClientReactorState, origin: str, slot: u64) {
     let target: u32 = slot.to_u32()
     if target == WAITER_TOMBSTONE { return }
-    let mi: u64 = c.host_waiters.ensure_str(origin, WaiterQueue { items: [], head: 0u64, pos: Map.new<u32, u64>() })
-    let added: bool = false
-    c.host_waiters.with_value_mut(mi, |mut q: WaiterQueue| {
-        if !q.pos.contains(target) {
-            let _ = q.pos.put(target, q.items.len())
-            q.items.push(target)
-            added = true
-        }
-    })
-    if added { c.queued_count += 1u64 }
+    let q: WaiterQueue = c.host_waiters.remove(origin)
+        ?? WaiterQueue { items: [], head: 0u64, pos: Map.new<u32, u64>() }
+    if !q.pos.contains(target) {
+        let _ = q.pos.put(target, q.items.len())
+        q.items.push(target)
+        c.queued_count += 1u64
+    }
+    c.host_waiters.insert(origin.clone(), move q)
 }
 
 priv fn pool_remove_waiter(mut c: ClientReactorState, origin: str, slot: u64) {
-    if c.host_waiters.index_of_str_opt(origin) is .Some(mi) {
-        let removed: bool = false
-        let now_empty: bool = false
-        let target: u32 = slot.to_u32()
-        c.host_waiters.with_value_mut(mi, |mut q: WaiterQueue| {
-            if q.pos.remove(target) is .Some(i) {
-                if i == q.head {
-                    q.head += 1u64
-                } else {
-                    q.items[i] = WAITER_TOMBSTONE
-                }
-                removed = true
-            }
-            now_empty = waiter_queue_compact(mut q)
-        })
-        if removed { c.queued_count -= 1u64 }
-        if now_empty { let _ = c.host_waiters.remove(origin) }
+    let .Some(q) = c.host_waiters.remove(origin) else { return }
+    let target: u32 = slot.to_u32()
+    if q.pos.remove(target) is .Some(i) {
+        if i == q.head {
+            q.head += 1u64
+        } else {
+            q.items[i] = WAITER_TOMBSTONE
+        }
+        c.queued_count -= 1u64
+    }
+    if !waiter_queue_compact(mut q) {
+        c.host_waiters.insert(origin.clone(), move q)
     }
 }
 
 priv fn pool_pop_waiter(mut c: ClientReactorState, origin: str) -> Option<u64> {
-    let .Some(mi) = c.host_waiters.index_of_str_opt(origin) else { return Option.None }
+    let .Some(q) = c.host_waiters.remove(origin) else { return Option.None }
     let popped: Option<u32> = Option.None
-    let now_empty: bool = false
-    c.host_waiters.with_value_mut(mi, |mut q: WaiterQueue| {
-        let n: u64 = q.items.len()
-        while q.head < n {
-            let s: u32 = q.items[q.head]
-            q.head += 1u64
-            if s != WAITER_TOMBSTONE {
-                let _ = q.pos.remove(s)
-                popped = Option.Some(s)
-                break
-            }
+    let n: u64 = q.items.len()
+    while q.head < n {
+        let s: u32 = q.items[q.head]
+        q.head += 1u64
+        if s != WAITER_TOMBSTONE {
+            let _ = q.pos.remove(s)
+            popped = Option.Some(s)
+            break
         }
-        now_empty = waiter_queue_compact(mut q)
-    })
-    if now_empty { let _ = c.host_waiters.remove(origin) }
+    }
+    if !waiter_queue_compact(mut q) {
+        c.host_waiters.insert(origin.clone(), move q)
+    }
     if popped is .Some(s) {
         c.queued_count -= 1u64
         Option.Some(s.to_u64())
@@ -805,7 +813,7 @@ priv fn pool_pop_waiter(mut c: ClientReactorState, origin: str) -> Option<u64> {
 
 priv fn pool_schedule_origin(mut c: ClientReactorState, origin: str) {
     if c.cfg.max_conns_per_host == 0u64 { return }
-    if c.host_waiters.contains_str(origin) {
+    if c.host_waiters.contains(origin) {
         c.pending_origins.push(origin.clone())
     }
 }

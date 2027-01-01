@@ -1,0 +1,285 @@
+/// Hub-owned table of small, already-buffered response bodies detached from
+/// `ClientReactorCore` so `read_body` and `close_body` finish without waking the leader.
+namespace http
+
+/// High bit tagging a `BodyHandle` slot stored in `ReadyBodies` rather than
+/// `ClientReactorCore`.
+priv const READY_BODY_SLOT_BIT: u32 = 0x8000_0000u32
+
+/// Decoded `BodyHandle` slot index: either a `ClientReactorCore` slot or a `ReadyBodies` slot.
+@derive(Copy, Eq)
+priv enum BodySlot {
+    Core(u32),
+    Ready(u32),
+}
+
+/// Decodes a raw `BodyHandle` slot once at the hub boundary.
+priv fn body_slot_decode(raw: u32) -> BodySlot {
+    if (raw & READY_BODY_SLOT_BIT) != 0 {
+        .Ready(raw & ~READY_BODY_SLOT_BIT)
+    } else {
+        .Core(raw)
+    }
+}
+
+/// Lifecycle of one `ReadyBodies` entry.
+@derive(Copy, Eq)
+priv enum ReadyState {
+    Free,
+    Buffered,
+    PendingCancel,
+    PendingTimeout,
+    Failed,
+    Done,
+}
+
+/// Whether the caller's scope was already cancelled when entering `ReadyBodies.read`.
+@derive(Copy, Eq)
+priv enum ReadCancel {
+    Active,
+    PreCancelled,
+}
+
+/// Outcome of routing a body close through `ReadyBodies`.
+@derive(Copy)
+priv enum CloseRoute {
+    Closed,
+    Stale,
+    Core { ticket: ReactorTicket, abort: bool },
+}
+
+/// Outcome of reading a detached body slot.
+priv enum ReadyRead {
+    Done(Result<ClientBodyChunk, ClientError>),
+    ForwardCancel(ReactorTicket),
+    ForwardTimeout { ticket: ReactorTicket, err: ClientError },
+}
+
+priv struct ReadyBodySlot {
+    priv state: ReadyState,
+    priv gen: u32,
+    priv off: u64,
+    priv data: Vec<u8>,
+    priv total_ns: Option<u64>,
+    priv method: Method,
+    priv url: str,
+    priv core_close: Option<ReactorTicket>,
+}
+
+/// Zeroizes and drops any remaining buffered payload bytes in this slot.
+priv fn ReadyBodySlot.wipe_data(mut s: ReadyBodySlot) {
+    std.crypto.Wipe.wipe_in_place(mut s.data)
+    s.data = []
+    s.off = 0
+}
+
+/// Transitions a `Buffered` slot whose `total_ns` deadline has elapsed to `PendingTimeout`, wiping
+/// its payload. Returns `true` when the slot expired.
+priv fn ReadyBodySlot.expire_if_due(mut s: ReadyBodySlot, now_ns: u64) -> bool {
+    if s.state is .Buffered && s.total_ns is .Some(dl) && now_ns >= dl {
+        s.wipe_data()
+        s.state = .PendingTimeout
+        return true
+    }
+    false
+}
+
+/// Wipes payload and URL, resets the slot to `Free`, bumps its generation, and returns any
+/// retained core ticket still draining a TLS `close_notify`.
+priv fn ReadyBodySlot.release(mut s: ReadyBodySlot) -> Option<ReactorTicket> {
+    let core_close = s.core_close
+    s.wipe_data()
+    s.state = .Free
+    s.total_ns = .None
+    std.text.zeroize(mut s.url)
+    s.url = ""
+    s.core_close = .None
+    s.gen = next_gen(s.gen)
+    core_close
+}
+
+/// Generational table of detached complete response bodies. `count` excludes entries with
+/// `core_close: .Some`, because `ClientReactorCore` still counts those slots until closed.
+priv struct ReadyBodies {
+    priv slots: Vec<ReadyBodySlot>,
+    priv free: Vec<u32>,
+    priv count: u64,
+}
+
+/// Creates an empty detached-body table.
+priv fn ready_bodies_new() -> ReadyBodies {
+    ReadyBodies { slots: [], free: [], count: 0 }
+}
+
+/// Number of live detached bodies not already counted by `ClientReactorCore`.
+priv fn ready_bodies_len(rb: ReadyBodies) -> u64 {
+    rb.count
+}
+
+/// True while another slot index fits below `READY_BODY_SLOT_BIT`.
+priv fn ready_bodies_can_alloc(rb: ReadyBodies) -> bool {
+    !rb.free.is_empty() || rb.slots.len() < READY_BODY_SLOT_BIT.to_u64()
+}
+
+/// Inserts `body` and returns its tagged `(raw_slot, gen)` pair. Callers must check `can_alloc`.
+priv fn ready_bodies_alloc(mut rb: ReadyBodies, move body: DetachedBody) -> (u32, u32) {
+    let idx: u32 = match rb.free.try_pop() {
+        .Some(reused) => reused,
+        .None => {
+            let cur_len = rb.slots.len()
+            assert cur_len < READY_BODY_SLOT_BIT.to_u64()
+            rb.slots.push(ReadyBodySlot {
+                state: .Free,
+                gen: 1,
+                off: 0,
+                data: [],
+                total_ns: .None,
+                method: .Get,
+                url: "",
+                core_close: .None,
+            })
+            cur_len.to_u32()
+        },
+    }
+    let DetachedBody { data, done, total_ns, method, url, core_close } = move body
+    let counted = core_close is .None
+    let i = idx.to_u64()
+    let gen = rb.slots[i].gen
+    rb.slots[i].state = if done { .Done } else { .Buffered }
+    rb.slots[i].off = 0
+    rb.slots[i].data = move data
+    rb.slots[i].total_ns = total_ns
+    rb.slots[i].method = method
+    rb.slots[i].url = move url
+    rb.slots[i].core_close = core_close
+    if counted { rb.count += 1 }
+    (idx | READY_BODY_SLOT_BIT, gen)
+}
+
+/// Idempotently marks every unread buffered body cancelled and wipes its remaining bytes. Slots
+/// whose `total_ns` has already elapsed record `PendingTimeout` so cancellation cannot overwrite
+/// an expired deadline.
+priv fn ready_bodies_cancel_all(mut rb: ReadyBodies, now_ns: u64) {
+    for slot in mut rb.slots {
+        if slot.state is .Buffered && !slot.expire_if_due(now_ns) {
+            slot.wipe_data()
+            slot.state = .PendingCancel
+        }
+    }
+}
+
+/// Serves one read (or pre-cancelled read) from `idx` without touching the reactor core.
+/// A pre-cancelled read on a `Buffered` slot preserves an elapsed `total_ns` as `PendingTimeout`
+/// and otherwise transitions to `PendingCancel`, matching `ClientReactorCore.submit_cancel`.
+priv fn ready_bodies_read(
+    mut rb: ReadyBodies,
+    idx: u32,
+    gen: u32,
+    max_bytes: u64,
+    cancel: ReadCancel,
+    now_ns: Option<u64>,
+) -> ReadyRead needs { std.sys.Clock } {
+    let i = idx.to_u64()
+    if i >= rb.slots.len() || rb.slots[i].state is .Free || rb.slots[i].gen != gen {
+        if cancel is .PreCancelled {
+            return .Done(.Err(reactor_cancelled_err(.Get, "")))
+        }
+        return .Done(.Err(invalid_body_handle_error(.Get, "", "stale or closed body handle")))
+    }
+    if rb.slots[i].state is .Buffered && rb.slots[i].total_ns is .Some {
+        let now = match now_ns { .Some(t) => t, .None => std.sys.Clock.now() }
+        let _ = rb.slots[i].expire_if_due(now)
+    }
+    if cancel is .PreCancelled {
+        if rb.slots[i].state is .Buffered {
+            rb.slots[i].wipe_data()
+            rb.slots[i].state = .PendingCancel
+        }
+        if rb.slots[i].core_close is .Some(ct) {
+            return .ForwardCancel(ct)
+        }
+        return .Done(.Err(reactor_cancelled_err(.Get, "")))
+    }
+    match rb.slots[i].state {
+        .Free => .Done(.Err(invalid_body_handle_error(.Get, "", "stale or closed body handle"))),
+        .PendingCancel => {
+            rb.slots[i].state = .Failed
+            .Done(.Err(reactor_cancelled_err(rb.slots[i].method, rb.slots[i].url)))
+        },
+        .PendingTimeout => {
+            rb.slots[i].state = .Failed
+            let err = reactor_timeout_err(rb.slots[i].method, rb.slots[i].url, .Total)
+            match rb.slots[i].core_close {
+                .Some(ticket) => .ForwardTimeout { ticket, err },
+                .None => .Done(.Err(err)),
+            }
+        },
+        .Done | .Failed => .Done(.Ok(ClientBodyChunk { data: [], done: true })),
+        .Buffered => {
+            if max_bytes == 0 {
+                return .Done(.Ok(ClientBodyChunk { data: [], done: false }))
+            }
+            let off = rb.slots[i].off
+            let total = rb.slots[i].data.len()
+            let rem = total - off
+            let want = std.num.min<u64>(max_bytes, CLIENT_REACTOR_MAX_READ_CHUNK)
+            let take = std.num.min<u64>(rem, want)
+            if off == 0 && take == rem {
+                let data = std.mem.replace<Vec<u8>>(mut rb.slots[i].data, [])
+                rb.slots[i].state = .Done
+                return .Done(.Ok(ClientBodyChunk { data: move data, done: true }))
+            }
+            let out = Vec.with_capacity_u8(take)
+            out.push_bytes(rb.slots[i].data.view_of()[off..off + take])
+            let next_off = off + take
+            let is_done = next_off >= total
+            if is_done {
+                rb.slots[i].wipe_data()
+                rb.slots[i].state = .Done
+            } else {
+                rb.slots[i].off = next_off
+            }
+            .Done(.Ok(ClientBodyChunk { data: move out, done: is_done }))
+        },
+    }
+}
+
+/// Closes a detached slot, returning `.Core { ticket, abort }` if a TLS `close_notify` still
+/// drains there. Non-EOF closes (unread, partial, cancelled, or timed out) set `abort: true`.
+priv fn ready_bodies_close(mut rb: ReadyBodies, idx: u32, gen: u32) -> CloseRoute {
+    let i = idx.to_u64()
+    if i >= rb.slots.len() || rb.slots[i].state is .Free || rb.slots[i].gen != gen {
+        return .Stale
+    }
+    let abort = !(rb.slots[i].state is .Done)
+    let core_close = rb.slots[i].release()
+    rb.free.push(idx)
+    match core_close {
+        .Some(ticket) => .Core { ticket, abort },
+        .None => {
+            rb.count -= 1
+            .Closed
+        },
+    }
+}
+
+/// Routes a raw `(raw_slot, gen)` close: closes detached slots in place and returns `.Core` for
+/// core-owned slots or detached slots whose TLS `close_notify` still drains on the core.
+priv fn ready_bodies_route_close(mut rb: ReadyBodies, raw_slot: u32, gen: u32) -> CloseRoute {
+    match body_slot_decode(raw_slot) {
+        .Core(slot) => .Core { ticket: ReactorTicket { slot, gen }, abort: false },
+        .Ready(idx) => ready_bodies_close(mut rb, idx, gen),
+    }
+}
+
+/// Wipes and releases every live detached slot (used on hub shutdown and drop).
+priv fn ready_bodies_clear(mut rb: ReadyBodies) {
+    let n = rb.slots.len()
+    for i in 0..n {
+        if !(rb.slots[i].state is .Free) {
+            let _ = rb.slots[i].release()
+            rb.free.push(i.to_u32())
+        }
+    }
+    rb.count = 0
+}

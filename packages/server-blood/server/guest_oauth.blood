@@ -97,7 +97,7 @@ priv fn account_tokens(row: ServiceSnapshot, entry: std.json.Value, payload: std
 }
 
 priv fn account_refresh(row: ServiceSnapshot, entry: std.json.Value, live: () -> bool)
-    -> Option<std.json.Value> needs { std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    -> Option<std.json.Value> needs { std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let refresh = field_text(entry,"refreshToken")
     let client = field_text(entry,"clientId")
     if refresh.is_empty() || client.is_empty() || !account_matches(entry.get("clientTarget") ?? .Null,row) { return .None }
@@ -122,7 +122,7 @@ priv fn account_refresh(row: ServiceSnapshot, entry: std.json.Value, live: () ->
 }
 
 priv fn account_label(row: ServiceSnapshot, access: str, live: () -> bool) -> str
-    needs { std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let account = row.endpoint.get("account") ?? return ""
     let path = field_text(account,"path")
     let request = http.ClientRequest.new(.Get,"${row.bearer_origin}$path").with_bearer(access) ?? return ""
@@ -144,7 +144,7 @@ priv fn account_live(config: Access, guests: std.sync.Mutex<GuestOwner>, owner: 
 priv fn account_flow(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     guests: std.sync.Mutex<GuestOwner>, owner: std.sync.Mutex<ServiceOwner>, generation: (u64,u64),
     row: ServiceSnapshot, cmd: ocguestservice.Command, callback: AccountCallback, uri: str) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ServiceHost, occapabilities.Idna } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ServiceHost, occapabilities.Idna, tls.Tls } {
     let p = cmd.permit
     let id = p.id
     if p.op is .Start {

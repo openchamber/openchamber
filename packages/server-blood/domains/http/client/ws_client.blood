@@ -851,6 +851,36 @@ priv fn WsClient.poison(mut c: WsClient) {
     c.tx_at = 0u32
 }
 
+priv fn ws_check_upgrade_head(
+    head_buf: [u8],
+    span: http.ReplyHeadSpan,
+    expected_accept: [u8],
+    offered_protocol: Option<str>,
+) -> Option<str> fails { WsError } {
+    if span.minor != 1u8 {
+        fail WsError.BadUpgrade { status: span.status, why: "expected HTTP/1.1" }
+    }
+    if span.status != 101u16 {
+        fail WsError.BadUpgrade { status: span.status, why: "expected HTTP 101 Switching Protocols" }
+    }
+    ws_validate_upgrade_headers(head_buf, span.head_start, span.head_end, expected_accept, offered_protocol)?
+}
+
+@cold
+priv fn ws_parse_upgrade_folded(
+    head_slice: [u8],
+    first_at: u64,
+    expected_accept: [u8],
+    offered_protocol: Option<str>,
+) -> Option<str> fails { WsError } {
+    let tmp = std.bytes.Bytes.new()
+    defer tmp.zeroize()
+    let (span, _) = unfold_reply_head_span(head_slice, true, first_at, mut tmp) catch {
+        http.BadReply { .. } => fail WsError.BadUpgrade { status: 0u16, why: "malformed HTTP upgrade response" },
+    }
+    ws_check_upgrade_head(tmp.view_of(), span, expected_accept, offered_protocol)?
+}
+
 priv fn WsClient.step_handshake_slice(
     mut c: WsClient,
     avail: [u8],
@@ -877,35 +907,15 @@ priv fn WsClient.step_handshake_slice(
         return (WsStep.NeedMore, 0u64)
     }
     let head_slice: [u8] = avail[0u64..head_bytes]
-    let span_res: Result<http.ReplyHeadSpan, WsError> = try {
-        Result<http.ReplyHeadSpan, WsError>.Ok(http.parse_reply_head_span(head_slice, true)?)
-    } catch {
-        http.BadReply { .. } => Result<http.ReplyHeadSpan, WsError>.Err(
-            WsError.BadUpgrade { status: 0u16, why: "malformed HTTP upgrade response" },
-        ),
-    }
-    let span: http.ReplyHeadSpan = match span_res {
-        .Ok(v) => v,
-        .Err(err) => {
-            c.abort_closed()
-            fail err
-        },
-    }
-    if span.minor != 1u8 {
-        c.abort_closed()
-        fail WsError.BadUpgrade { status: span.status, why: "expected HTTP/1.1" }
-    }
-    if span.status != 101u16 {
-        c.abort_closed()
-        fail WsError.BadUpgrade { status: span.status, why: "expected HTTP 101 Switching Protocols" }
-    }
     let expected_accept: [u8; 28] = c.cold[0].expected_accept
     let negotiated_res: Result<Option<str>, WsError> = try {
-        Result<Option<str>, WsError>.Ok(
-            ws_validate_upgrade_headers(head_slice, span.head_start, span.head_end, expected_accept, c.cold[0].offered_protocol)?,
-        )
+        let proto = match (try http.parse_reply_head_span(head_slice, true)) {
+            .Ok(span) => ws_check_upgrade_head(head_slice, span, expected_accept, c.cold[0].offered_protocol)?,
+            .Err(http.BadReply { at }) => ws_parse_upgrade_folded(head_slice, at, expected_accept, c.cold[0].offered_protocol)?,
+        }
+        .Ok(proto)
     } catch {
-        err => Result<Option<str>, WsError>.Err(err),
+        err => .Err(err),
     }
     let negotiated: Option<str> = match negotiated_res {
         .Ok(v) => v,
@@ -920,7 +930,8 @@ priv fn WsClient.step_handshake_slice(
     c.phase = WS_PHASE_OPEN
     c.maybe_drop_cold()
     events.push(WsEvent.Opened { protocol: negotiated })
-    (WsStep.Continue, span.body_start)
+    // Advance by the original wire length so obs-fold shortening never re-reads header bytes as a frame.
+    (WsStep.Continue, head_bytes)
 }
 
 priv fn WsClient.step_frame_slice(
@@ -1297,39 +1308,9 @@ impl std.Show for http.WsConnError {
 /// `Scheme.Https`, default ports `80` / `443`), rejecting userinfo, `#` fragments, port `0`,
 /// and invalid hosts or targets.
 pub fn http.ws_parse_url(url: str) -> http.Url fails { WsError } {
-    let u: std.url.View = try { std.url.parse_view(url)? } catch {
-        std.Malformed { .. } => fail WsError.BadUrl { url: url.clone() },
+    try { parse_url_with(url, .Ws)? } catch {
+        http.BadUrl { url: bad } => fail WsError.BadUrl { url: bad },
     }
-    let scheme: Scheme = if std.text.eq_ignore_ascii_case(u.scheme, "wss") {
-        Scheme.Https
-    } else if std.text.eq_ignore_ascii_case(u.scheme, "ws") {
-        Scheme.Http
-    } else {
-        fail WsError.BadUrl { url: url.clone() }
-    }
-    if u.host.len() == 0u64
-        || u.host == "[]"
-        || u.userinfo.len() > 0u64
-        || authority_has_at(url)
-        || (u.fragment is .Some { .. }) {
-        fail WsError.BadUrl { url: url.clone() }
-    }
-    let port: u16 = match u.port {
-        .Some(p) => {
-            if p == 0u16 { fail WsError.BadUrl { url: url.clone() } }
-            p
-        },
-        .None => http.default_port(scheme),
-    }
-    let host: str = std.text.lower(u.host)
-    let target: str = match u.query {
-        .Some(q) => "${u.path}?$q",
-        .None => "${u.path}",
-    }
-    if !host_ok(host) || !request_target_ok(Method.Get, target) {
-        fail WsError.BadUrl { url: url.clone() }
-    }
-    http.Url { scheme, host, port, target }
 }
 
 priv fn ws_format_host_header(u: Url) -> str {
@@ -1387,7 +1368,7 @@ priv fn ws_map_io(move err: std.sys.IoError) -> WsConnError {
 }
 
 priv fn ws_sock_read(mut sock: Socket, mut buf: std.bytes.Bytes, deadline: u64) -> u64
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { WsConnError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { WsConnError } {
     try {
         sock.read(mut buf, WS_READ_CHUNK_BYTES, deadline)?
     } catch {
@@ -1397,11 +1378,12 @@ priv fn ws_sock_read(mut sock: Socket, mut buf: std.bytes.Bytes, deadline: u64) 
         tls.Error.Protocol { rule, at } => fail WsConnError.Transport(FetchError.Tls { err: tls.Error.Protocol { rule, at } }),
         tls.Error.Truncated { at } => fail WsConnError.Transport(FetchError.Tls { err: tls.Error.Truncated { at } }),
         tls.Error.Io { fault } => fail WsConnError.Transport(FetchError.Tls { err: tls.Error.Io { fault } }),
+        tls.Error.Disabled => fail WsConnError.Transport(FetchError.Tls { err: tls.Error.Disabled }),
     }
 }
 
 priv fn ws_flush_tx(mut sock: Socket, mut client: WsClient, deadline: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { WsConnError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { WsConnError } {
     while client.has_tx() {
         let n: u64 = client.tx_view().len()
         let write_err: Option<WsConnError> = try {
@@ -1414,6 +1396,7 @@ priv fn ws_flush_tx(mut sock: Socket, mut client: WsClient, deadline: u64)
             tls.Error.Protocol { rule, at } => Option.Some(WsConnError.Transport(FetchError.Tls { err: tls.Error.Protocol { rule, at } })),
             tls.Error.Truncated { at } => Option.Some(WsConnError.Transport(FetchError.Tls { err: tls.Error.Truncated { at } })),
             tls.Error.Io { fault } => Option.Some(WsConnError.Transport(FetchError.Tls { err: tls.Error.Io { fault } })),
+            tls.Error.Disabled => Option.Some(WsConnError.Transport(FetchError.Tls { err: tls.Error.Disabled })),
         }
         match move write_err {
             .Some(err) => {
@@ -1427,7 +1410,7 @@ priv fn ws_flush_tx(mut sock: Socket, mut client: WsClient, deadline: u64)
 }
 
 priv fn ws_encode_and_flush_replies(mut sock: Socket, mut client: WsClient, deadline: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { WsConnError } {
     while client.has_pending_reply() {
         let mask: [u8; 4] = try { ws_random_mask()? } catch {
             err => {
@@ -1464,7 +1447,7 @@ priv fn ws_receive_step(
     data: [u8],
     mut batch: Vec<WsEvent>,
     deadline: u64,
-) -> WsStepOutcome needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+) -> WsStepOutcome needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     // Consume incoming bytes before drawing Random masks so a Random failure never drops read data.
     let recv_err: Option<WsError> = try {
         client.receive(data, mut batch)?
@@ -1523,7 +1506,7 @@ priv fn WsConn.poison(mut c: WsConn) {
 }
 
 priv fn WsConn.flush_tx(mut c: WsConn, deadline: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { WsConnError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { WsConnError } {
     if c.state is WsConnState.Poisoned {
         fail WsConnError.Protocol(WsError.InvalidState)
     }
@@ -1540,7 +1523,7 @@ priv fn WsConn.flush_tx(mut c: WsConn, deadline: u64)
 /// Completes a WebSocket client handshake over an already-connected `Socket`, taking ownership
 /// of `sock` on all paths (closing it immediately on failure).
 pub fn WsConn.from_socket(move sock: Socket, move client: WsClient, deadline: u64) -> WsConn
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { WsConnError } {
     if !(client.phase() is WsPhase.Handshaking) {
         sock.close_before(0u64)
         fail WsConnError.Protocol(WsError.InvalidState)
@@ -1630,7 +1613,7 @@ pub fn WsConn.connect_with_roots(
     config: WsDialConfig,
     roots: tls.TrustStore,
 ) -> WsConn
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, HostLookup }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, HostLookup, tls.Tls }
     fails { WsConnError } {
     let parsed: Url = try { ws_parse_url(url)? } catch {
         err => fail WsConnError.Protocol(err),
@@ -1674,7 +1657,7 @@ pub fn WsConn.connect(
     protocol: Option<str>,
     config: WsDialConfig,
 ) -> WsConn
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, HostLookup }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, HostLookup, tls.Tls }
     fails { WsConnError } {
     let parsed: Url = try { ws_parse_url(url)? } catch {
         err => fail WsConnError.Protocol(err),
@@ -1717,7 +1700,7 @@ pub fn WsConn.is_tls(c: WsConn) -> bool {
 /// (and not poisoned) and all queued events and errors have been drained; fails
 /// `WsError.InvalidState` on further calls after a poisoned connection is drained.
 pub fn WsConn.next_event(mut c: WsConn, deadline: u64) -> Option<WsEvent>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { WsConnError } {
     let buf: std.bytes.Bytes = std.bytes.Bytes.new()
     loop {
         if c.pending.len() > 0u64 {
@@ -1755,7 +1738,7 @@ pub fn WsConn.next_event(mut c: WsConn, deadline: u64) -> Option<WsEvent>
 }
 
 priv fn ws_conn_send_opcode(mut c: WsConn, opcode: u8, data: [u8], deadline: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { WsConnError } {
     if c.state is WsConnState.Poisoned {
         fail WsConnError.Protocol(WsError.InvalidState)
     }
@@ -1784,7 +1767,7 @@ priv fn ws_conn_send_opcode(mut c: WsConn, opcode: u8, data: [u8], deadline: u64
 
 /// Sends a masked Text message and flushes it before `deadline`. Poisons `c` on flush failure.
 pub fn WsConn.send_text(mut c: WsConn, text: str, deadline: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { WsConnError } {
     if c.state is WsConnState.Poisoned || !(c.client.phase() is WsPhase.Open) {
         fail WsConnError.Protocol(WsError.InvalidState)
     }
@@ -1802,21 +1785,21 @@ pub fn WsConn.send_text(mut c: WsConn, text: str, deadline: u64)
 
 /// Sends a masked Binary message and flushes it before `deadline`. Poisons `c` on flush failure.
 pub fn WsConn.send_binary(mut c: WsConn, data: [u8], deadline: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { WsConnError } {
     ws_conn_send_opcode(mut c, WS_OPCODE_BINARY, data, deadline)?
 }
 
 /// Sends a masked Ping frame (`data.len() <= 125`) and flushes it before `deadline`. Poisons `c`
 /// on flush failure.
 pub fn WsConn.send_ping(mut c: WsConn, data: [u8], deadline: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { WsConnError } {
     ws_conn_send_opcode(mut c, WS_OPCODE_PING, data, deadline)?
 }
 
 /// Sends a masked Pong frame (`data.len() <= 125`) and flushes it before `deadline`. Allowed
 /// while `Open` or `Closing` (RFC 6455 §5.5.2). Poisons `c` on flush failure.
 pub fn WsConn.send_pong(mut c: WsConn, data: [u8], deadline: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { WsConnError } {
     ws_conn_send_opcode(mut c, WS_OPCODE_PONG, data, deadline)?
 }
 
@@ -1828,7 +1811,7 @@ priv fn ws_is_valid_close(close: WsClose) -> bool {
 }
 
 priv fn ws_try_send_close(mut sock: Socket, mut client: WsClient, close: WsClose, deadline: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { WsConnError } {
     if client.has_pending_reply() {
         ws_encode_and_flush_replies(mut sock, mut client, deadline)?
     }
@@ -1872,7 +1855,7 @@ priv fn ws_try_send_close(mut sock: Socket, mut client: WsClient, close: WsClose
 /// expires. Closes the socket cleanly (including TLS `close_notify`) only when the handshake
 /// finishes without flush failure, error, or timeout; aborts immediately otherwise.
 pub fn WsConn.close(move c: WsConn, close: WsClose, timeout_ms: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let WsConn { sock, client, protocol: _, pending: _, state, pending_error } = move c
     if state is WsConnState.Poisoned {
         sock.close_before(0u64)
@@ -1930,7 +1913,7 @@ pub fn WsConn.close(move c: WsConn, close: WsClose, timeout_ms: u64)
 
 /// Consumes `c` and closes the underlying socket immediately without sending a Close frame,
 /// flushing pending writes, or waiting for TLS `close_notify`.
-pub fn WsConn.abort(move c: WsConn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+pub fn WsConn.abort(move c: WsConn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     let WsConn { sock, client: _, protocol: _, pending: _, state: _, pending_error: _ } = move c
     sock.close_before(0u64)
 }

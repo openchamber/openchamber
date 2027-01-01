@@ -31,6 +31,16 @@ pub struct Config {
     /// Max wire bytes permitted for a chunked request body (`0` = `max_body * 2 + 65536`),
     /// bounding chunk-extension framing amplification (`413` past the cap).
     pub max_chunked_wire: u64 = 0,
+    /// The longest request head accepted in bytes, request line through the blank line (`414` for
+    /// an oversized target, otherwise `431`). Enforced literally, including `0` (not default or
+    /// unlimited); values above `std.u32.MAX` clamp to `std.u32.MAX` so offsets fit in a `Span`.
+    /// Captured once at [[Conn.open]]; change an open connection with [[Conn.with_limits]].
+    pub max_head: u64 = MAX_HEAD,
+    /// The most header lines accepted in one request; more is refused with `431`. Enforced
+    /// literally, including `0` (not default or unlimited); values above `std.u16.MAX` clamp to
+    /// `std.u16.MAX`. Captured once at [[Conn.open]]; change an open connection with
+    /// [[Conn.with_limits]].
+    pub max_headers: u64 = MAX_HEADERS,
     /// How long a whole request may take to arrive, from the connection opening or its last
     /// answer going out. Bytes of a request do not extend it.
     pub idle_ms: u64 = 60000,
@@ -132,17 +142,19 @@ priv const STATE_POOL_RX: u8 = 2;
 priv const STATE_RESUMED: u8 = 4;
 /// Set by [[mark_wipe_rx]] so `rx` is zeroized before growth, drop, replacement, or pool reuse.
 priv const STATE_WIPE_RX: u8 = 8;
+/// Set by [[conn_zeroize_rx]] once a heap-backed `rx` is zeroized; cleared by [[set_state]].
+priv const STATE_RX_WIPED: u8 = 16
 
 /// Private phase and connection limits packed into the 24 bytes `ConnPhase` used to take, so
-/// `Conn` stays at 128 bytes. `aux` is `cap_extra_ms` while reading, `read_extra_ms` while
+/// `Conn` stays at 112 bytes. `aux` is `cap_extra_ms` while reading, `read_extra_ms` while
 /// writing, or the linger drain count while closing. `max_body == 0` means `Config.max_body`.
 @derive(Copy)
 priv struct ConnState {
     priv until_ms: u64,
     priv aux: u32,
-    priv max_head: u32 = 8192,
+    priv max_head: u32,
     priv max_body: u32 = 0,
-    priv max_headers: u16 = 32,
+    priv max_headers: u16,
     priv mode: u8 = PHASE_READING,
     priv flags: u8 = 0,
 }
@@ -172,6 +184,7 @@ priv const REQ_BODY_CHUNKED: u8 = 2;
 priv const REQ_BODY_COMPLETE: u8 = 4;
 priv const REQ_METHOD_HEAD: u8 = 8;
 priv const REQ_BODY_LEN: u8 = 16;
+priv const REQ_SKIPPED_CRLF: u8 = 32
 
 /// Small bounded slack added when sizing `rx` to a validated framed `Content-Length` body so a
 /// short trailing pipelined request does not trigger an extra full-buffer doubling.
@@ -184,7 +197,7 @@ priv const RX_BODY_SNAP_MAX: u64 = SERVE_READ * 4;
 priv const RX_BODY_READ_MAX: u64 = 262_144;
 
 /// Per-request bookkeeping: answered count, head gate, active incremental
-/// `ChunkedDecoder` snapshot and body-stream flags. Keeps `Conn` at 128 bytes.
+/// `ChunkedDecoder` snapshot and body-stream flags. Keeps `Conn` at 112 bytes.
 @derive(Copy)
 priv struct ReqState {
     priv count: u32 = 0,
@@ -233,6 +246,8 @@ priv fn read_step_deadline(cfg: Config, now_ms: u64, total_until: u64) -> u64 {
 
 priv fn sat_u32(v: u64) -> u32 { if v > 0xffff_ffff { 0xffff_ffff } else { v.to_u32() } }
 
+priv fn sat_u16(v: u64) -> u16 { if v > 0xffff { 0xffff } else { v.to_u16() } }
+
 priv fn set_state(mut c: Conn, mode: u8, until_ms: u64, aux: u32, flags: u8) {
     c.state.mode = mode
     c.state.until_ms = until_ms
@@ -246,7 +261,7 @@ priv fn set_state(mut c: Conn, mode: u8, until_ms: u64, aux: u32, flags: u8) {
 priv fn fresh_state(cfg: Config, now_ms: u64) -> ConnState {
     ConnState {
         until_ms: sat_add_u64(now_ms, cfg.idle_ms), aux: 0,
-        max_head: 8192, max_body: 0, max_headers: 32,
+        max_head: sat_u32(cfg.max_head), max_body: 0, max_headers: sat_u16(cfg.max_headers),
         mode: PHASE_READING, flags: 0,
     }
 }
@@ -269,9 +284,11 @@ pub fn Conn.open(config: Config, now_ms: u64) -> Conn {
     }
 }
 
-/// Raises (or narrows) this connection's head/body ceilings. `max_body == 0` keeps using
-/// `Config.max_body`; a nonzero `max_body` overrides it. Values above a 32-bit span clamp to
-/// the parser's 32-bit offset ceiling.
+/// Raises (or narrows) this connection's head/body ceilings, replacing `max_head` and
+/// `max_headers` seeded from `Config` (so `ConnLimits { max_body: ... }` resets them to
+/// `MAX_HEAD` and `MAX_HEADERS`; bind `let base = c.limits()` first and spread `..base` to keep
+/// them). `max_body == 0` keeps using `Config.max_body`; a nonzero `max_body` overrides it.
+/// `max_head` and `max_body` clamp to `std.u32.MAX`, and `max_headers` clamps to `std.u16.MAX`.
 pub fn Conn.with_limits(move c: Conn, limits: http.ConnLimits) -> Conn {
     let out: Conn = Conn {
         rx: c.rx, at: c.at, scan: c.scan, tx: c.tx, sent: c.sent,
@@ -279,7 +296,7 @@ pub fn Conn.with_limits(move c: Conn, limits: http.ConnLimits) -> Conn {
     }
     out.state.max_head = sat_u32(limits.max_head)
     out.state.max_body = sat_u32(limits.max_body)
-    out.state.max_headers = if limits.max_headers > 0xffff { 0xffff } else { limits.max_headers.to_u16() }
+    out.state.max_headers = sat_u16(limits.max_headers)
     if out.req_state.chunk_meta == 0 && (out.req_state.flags & REQ_BODY_LEN) != 0 {
         out.req_state.flags &= 255u8 - REQ_BODY_LEN
         out.req_state.chunk_val = 0
@@ -414,8 +431,9 @@ priv enum DriveResult {
     /// `rejected_head` is true when a `HEAD` request asked for SSE: headers only go out, the
     /// connection closes, and the caller still gets a `Closed` notification for the stream id.
     /// `pause_reads` is true when `rx[at..]` holds what the client pipelined behind a request a
-    /// worker still runs, so those bytes must be kept until its reply.
-    StartSse { config: SseConfig, rejected_head: bool, pause_reads: bool = false },
+    /// worker still runs, so those bytes must be kept until its reply. `peer_read` lets a deferred
+    /// worker slot stay open across a clean peer write-side EOF until its response finishes.
+    StartSse { config: SseConfig, rejected_head: bool, pause_reads: bool = false, peer_read: PeerRead = .Open },
     UpgradeDetach,
 }
 
@@ -442,12 +460,35 @@ priv fn handler_ops_handle(req: WireRequest, rx: std.bytes.Bytes, at: u64, date:
     ConnHandlerOps.handle(req, rx.view_range(at, rx.len()), date, close, mut tx)
 }
 
+/// Ignores at most one leading empty CRLF line before a request line (RFC 9112 section 2.2)
+/// when no head scan or body is in progress. If skipping empties `rx[at..]` while reading,
+/// restores the full idle-deadline cap from `aux` so a split or buffered CRLF does not leave
+/// an idle keep-alive stuck on the short `read_progress_ms` step deadline.
+priv fn skip_leading_crlf(mut c: Conn) {
+    if c.req_state.chunk_meta != 0 || c.scan != 0
+        || (c.req_state.flags & (REQ_HEAD_CHECKED | REQ_SKIPPED_CRLF)) != 0
+    {
+        return
+    }
+    if c.owed() && c.rx.len() - c.at >= 2
+        && c.rx.byte(c.at) == '\r' && c.rx.byte(c.at + 1) == '\n'
+    {
+        c.at += 2
+        c.req_state.flags |= REQ_SKIPPED_CRLF
+        if !c.owed() && c.state.mode == PHASE_READING {
+            c.state.until_ms = sat_add_u64(c.state.until_ms, c.state.aux.to_u64())
+            c.state.aux = 0
+        }
+    }
+}
+
 priv fn drive_with_action(mut c: Conn, trust: AnswerTrust,
                           act: |Ask, std.bytes.Bytes, u64, [u8], mut std.bytes.Bytes| -> DriveReply,
                           cfg: Config, now: Now, force_close: bool) -> DriveResult needs { ConnHandlerOps } {
     if c.state.mode != PHASE_READING { recv_non_reading(mut c, cfg); return DriveResult.None }
     let outcome: DriveResult = DriveResult.None
     let close: bool = loop {
+        skip_leading_crlf(mut c)
         if !c.owed() || c.tx.len() >= PIPE_CAP { compact(mut c); break false }
         let active = c.req_state.chunk_meta
         if active == 0 && c.head_checked() && has_body_len_hint(c) {
@@ -573,7 +614,7 @@ priv fn drive_with_action(mut c: Conn, trust: AnswerTrust,
                     // A handler can choose the frame (or no frame): only answer another
                     // pipelined request when this head proved the connection can find
                     // where this response ends.
-                    if !close_now && answer_closes(c.tx, start, head_only) { close_now = true }
+                    if !close_now && answer_closes(c.tx, start, head_only, head.minor) { close_now = true }
                 }
                 if advance_after(mut c, req, close_now) { break true }
             }
@@ -794,6 +835,7 @@ priv fn wire_chunked_end(src: [u8], empty: bool) -> bool {
     }
     if empty && decoded != 0 { return false }
     // Trailer lines, then the blank line that must end exactly at the body's last byte.
+    let trailer_start: u64 = at
     loop {
         if at + 1 < src.len() && src[at] == '\r' && src[at + 1] == '\n' {
             at += 2
@@ -801,8 +843,10 @@ priv fn wire_chunked_end(src: [u8], empty: bool) -> bool {
         }
         let line_end: u64 = line_end_of(src, at, src.len())
         if line_end == src.len() { return false }
+        if line_end - trailer_start > CHUNK_TRAILER_MAX - 2 { return false }
         let colon: u64 = token_end(src, at, line_end)
         if colon == at || colon >= line_end || src[colon] != ':' { return false }
+        if is_forbidden_trailer(src[at..colon]) { return false }
         if field_value_end(src, colon + 1, line_end) != line_end { return false }
         at = line_end + 2
     }
@@ -844,9 +888,10 @@ priv fn wire_body_framed(tx: std.bytes.Bytes, start: u64, head: WireHead, head_o
 /// valid final head, its framing cannot be found on the wire, or its bytes disagree with what it
 /// declared. A raw `Handler` may write anything, so any mismatch closes rather than risking the
 /// next pipelined answer being read as this body.
-priv fn answer_closes(tx: std.bytes.Bytes, start: u64, head_only: bool) -> bool {
+priv fn answer_closes(tx: std.bytes.Bytes, start: u64, head_only: bool, req_minor: u8) -> bool {
     let .Some(head) = final_wire_head(tx.view_range(start, tx.len()), 0) else { return true }
-    if head.conn.close || head.conn.upgrade || (head.http10 && !head.conn.keep_alive) { return true }
+    let http10 = head.http10 || req_minor == 0
+    if head.conn.close || head.conn.upgrade || (http10 && (!head.conn.keep_alive || head.encoding)) { return true }
     !wire_body_framed(tx, start, head, head_only, false)
 }
 
@@ -1021,7 +1066,10 @@ priv fn wants_wipe_rx(c: Conn) -> bool { (c.state.flags & STATE_WIPE_RX) != 0 }
 
 /// Zeroizes `c.rx` in place when it owns heap capacity, leaving zero-capacity buffers untouched.
 priv fn conn_zeroize_rx(mut c: Conn) {
-    if c.rx.cap() > 0 { c.rx.zeroize() }
+    if c.rx.cap() > 0 {
+        c.rx.zeroize()
+        c.state.flags |= STATE_RX_WIPED
+    }
 }
 
 /// Ensures `c.rx` holds at least `spare` free bytes beyond `c.rx.len()` when it already owns

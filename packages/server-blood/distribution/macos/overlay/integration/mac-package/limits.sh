@@ -4,5 +4,5 @@ export GOMAXPROCS=1 GOFLAGS="${GOFLAGS:+$GOFLAGS }-p=1"
 export MAKEFLAGS=-j1 CMAKE_BUILD_PARALLEL_LEVEL=1
 
 oc_blood() {
-  [[ $("${1:-blood}" --version 2>/dev/null) == 'blood 0.0.23 '* ]]
+  [[ $("${1:-blood}" --version 2>/dev/null) == 'blood 0.0.29 '* ]]
 }

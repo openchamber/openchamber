@@ -39,6 +39,7 @@ test "the file manager gets one exact path as its argument and leaves no process
     if !(std.os.target() is .Linux) { return }
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
         let config = opener_pages("fs-reveal")?
+        defer cleanup_fixture(config.clone())
         let odd = "${config.root}/-a 'b' \"c\" $$(touch pwned); `id`"
         std.sys.Fs.make_dir_all(odd)?
         std.sys.write_text("$odd/file.txt", "text")?

@@ -61,7 +61,7 @@ Set `OPENCHAMBER_DESKTOP_SDK` to a JSON object keyed by `darwin-x64`,
 tar.gz), `sha256` (archive) and `core_sha256` (the manifest in `core/`).
 Use lowercase SHA-256 digests. Update these inputs when the SDK, native
 dependencies or pinned Core change. Extract directly at the archive root.
-Include the host `bin/` tools (Blood 0.0.23, Bun 1.4.5, Node, npm, GNU tar
+Include the host `bin/` tools (Blood 0.0.29, Bun 1.4.5, Node, npm, GNU tar
 and coreutils), `go/` (1.27.0), offline `gomod/` and `blood/pkgs/` receipts.
 
 - Both [Mac targets](../../server-blood/distribution/macos/DOCUMENTATION.md)

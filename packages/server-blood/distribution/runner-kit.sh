@@ -12,7 +12,7 @@ case "$arch:$(uname -sm)" in
     ;;
   *) echo "Expected a native Linux $arch runner" >&2; exit 1 ;;
 esac
-kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-$arch-v2}
+kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-$arch-v3}
 [[ $kit == /* && -s $kit/SHA256SUMS && -d $kit/blood/pkgs && -d $kit/sysroot/usr/lib/$(uname -m)-linux-gnu ]] || {
   echo "Provision $kit or configure the $arch kit URL and digest" >&2
   exit 1
@@ -27,7 +27,7 @@ fi
 for file in "$kit"/sdk/lib/{liboc_espeak,liboc_piper,libonnxruntime,libsherpa-onnx-c-api}.so; do
   LC_ALL=C readelf -h "$file" | grep -E "Machine: +$machine$"
 done
-[[ $(blood --version) == 'blood 0.0.23 '* ]]
+[[ $(blood --version) == 'blood 0.0.29 '* ]]
 [[ $(go env GOVERSION) == go1.27* && $(go env GOARCH) == "$(dpkg --print-architecture)" ]]
 [[ $(bun --version) == 1.4.5 && $(bun -e 'console.log(process.arch)') == "$arch" ]]
 [[ $(/usr/bin/node -p 'process.versions.node.split(".")[0]+":"+process.arch') == "24:$arch" ]]

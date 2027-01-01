@@ -185,7 +185,7 @@ priv fn upload_drop(move job: UploadJob, pages: std.sync.Shared<std.sync.Mutex<P
 
 priv fn upload_attach(meta: http.RequestMeta, move detached: http.DetachedConn, waiting: std.sync.Mutex<Map<u32, UploadHead>>,
     uploads: std.sync.Channel<UploadJob>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Net } {
-    let (fd, early): (std.os.Fd, std.bytes.Bytes) = detached.into_fd()
+    let .Some((fd, early)) = detached_socket(move detached) else { return }
     let .Some(head) = waiting.with({ mut heads => heads.remove(meta.conn_id.slot) }) else {
         std.sys.Net.close_quiet(move fd)
         return

@@ -23,6 +23,7 @@ test "the owner sees what runs on a paired machine, and a paired hub only this p
     if !(std.os.target() is .Linux) { return }
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
         let config = file_fixture("node-status")?
+        defer cleanup_fixture(config.clone())
         config.managed = true
         config.server_id = "server-status-identity"
         config.policy = .Some(occapabilities.PolicyEnv.capture())

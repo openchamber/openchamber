@@ -32,7 +32,7 @@ priv fn local_sample(config:Access, quota:std.sync.Mutex<ocquota.Registry>, a:oc
             }
         },
         .Fetch(job) => {
-            let response = provide { http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {}) } {
+            let response = provide { tls.Unaudited, http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {}) } {
                 quota_fetch(a,config,src,ocquota.At { ms:now,offset:0 },quota) { ask =>
                     let clock = std.sys.Clock.now()
                     if clock >= until || !dispatch_allowed(config) || !local_usage_enabled(config) || quota_stale(quota,job.ticket) {

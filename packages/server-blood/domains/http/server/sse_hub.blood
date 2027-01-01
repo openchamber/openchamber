@@ -554,7 +554,8 @@ priv fn flush_sse_hub_core<T: Transport>(mut r: Reactor, mut t: T, now_ms: u64) 
 /// Like [[flush_sse_hub]], writing frames through [[SocketTransport]].
 pub fn flush_sse_hub_sockets(mut r: Reactor, t: SocketTransport, now_ms: u64) needs { SseHub, std.sys.Net, std.sys.Poll } {
     let none: NoTransport = NoTransport {}
-    provide { LiveSocketTransport(t) } {
+    let fds_box: u64 = r.owned_fds_box
+    provide { LiveSocketTransport(.Some(t.listener), fds_box) } {
         flush_sse_hub_core(mut r, mut none, now_ms)
     }
 }

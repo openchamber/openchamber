@@ -14,27 +14,27 @@ let
   targets = {
     x86_64-linux = {
       name = "linux-x86_64";
-      sha256 = "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a";
+      sha256 = "9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083";
     };
     aarch64-linux = {
       name = "linux-arm64";
-      sha256 = "d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e";
+      sha256 = "7d89c373b932ae318c022644e7101fa9a2cd792ff293e76012c19abcc5b51025";
     };
     aarch64-darwin = {
       name = "macos-arm64";
-      sha256 = "f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355";
+      sha256 = "f9d08c66232ecf20ac9b57653e9556fd1f21e956e72cae2ba7cf829e303e7e86";
     };
   };
   target = targets.${stdenvNoCC.hostPlatform.system};
   source = fetchurl {
-    url = "https://codeload.github.com/anomalyco/blood/tar.gz/f3fc22cb0beab5bef698feaf274a7d472deb61af";
-    sha256 = "c60354962c04f70e8a442c07977edf244d5383e2d626469df023f9e4fc55b4f9";
+    url = "https://codeload.github.com/anomalyco/blood/tar.gz/e81cbcb1b714fe58b5f7105029795fb684385674";
+    sha256 = "90adacb565a097a8334c38196e44e5acce0dad83fdae1f8d8205342981e063e9";
   };
   llvm = "${lib.getLib llvmPackages_21.llvm}/lib/libLLVM.so";
 in
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "blood";
-  version = "0.0.23";
+  version = "0.0.29";
   src = fetchurl {
     url = "https://github.com/anomalyco/blood/releases/download/v${finalAttrs.version}/blood-${finalAttrs.version}-${target.name}.tar.gz";
     inherit (target) sha256;

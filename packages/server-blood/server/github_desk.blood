@@ -223,7 +223,7 @@ priv fn hub_host(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
     scope {
         let cut = std.tasks.scope_token()
         let crew = fork {
-            provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {
+            provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {
                 allow_http: config.scm_fixture, allow_private_ips: config.scm_fixture
             }) } { hub_crew(config,pages,desk,ready,server) }
         }

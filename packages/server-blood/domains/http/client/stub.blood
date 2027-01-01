@@ -172,38 +172,46 @@ pub fn ClientStubCtrl.on_bytes(
     ClientStubCtrl.add_route(route)
 }
 
-/// Registers an exact-path `GET` text route.
+/// Registers an exact-path `GET` text route (`path` excludes scheme/host and `?query`; use
+/// `ClientStubCtrl.on` with `StubMatch.Target` or `StubMatch.Url` to match those).
 pub fn ClientStubCtrl.on_get(path: str, status: u16, body: str) needs { ClientStubCtrl } {
     ClientStubCtrl.on(Method.Get, StubMatch.Exact { path: path.clone() }, status, body)
 }
 
-/// Registers an exact-path `POST` text route.
+/// Registers an exact-path `POST` text route (`path` excludes scheme/host and `?query`; use
+/// `ClientStubCtrl.on` with `StubMatch.Target` or `StubMatch.Url` to match those).
 pub fn ClientStubCtrl.on_post(path: str, status: u16, body: str) needs { ClientStubCtrl } {
     ClientStubCtrl.on(Method.Post, StubMatch.Exact { path: path.clone() }, status, body)
 }
 
-/// Registers an exact-path `PUT` text route.
+/// Registers an exact-path `PUT` text route (`path` excludes scheme/host and `?query`; use
+/// `ClientStubCtrl.on` with `StubMatch.Target` or `StubMatch.Url` to match those).
 pub fn ClientStubCtrl.on_put(path: str, status: u16, body: str) needs { ClientStubCtrl } {
     ClientStubCtrl.on(Method.Put, StubMatch.Exact { path: path.clone() }, status, body)
 }
 
-/// Registers an exact-path `PATCH` text route.
+/// Registers an exact-path `PATCH` text route (`path` excludes scheme/host and `?query`; use
+/// `ClientStubCtrl.on` with `StubMatch.Target` or `StubMatch.Url` to match those).
 pub fn ClientStubCtrl.on_patch(path: str, status: u16, body: str) needs { ClientStubCtrl } {
     ClientStubCtrl.on(Method.Patch, StubMatch.Exact { path: path.clone() }, status, body)
 }
 
-/// Registers an exact-path `DELETE` text route.
+/// Registers an exact-path `DELETE` text route (`path` excludes scheme/host and `?query`; use
+/// `ClientStubCtrl.on` with `StubMatch.Target` or `StubMatch.Url` to match those).
 pub fn ClientStubCtrl.on_delete(path: str, status: u16, body: str) needs { ClientStubCtrl } {
     ClientStubCtrl.on(Method.Delete, StubMatch.Exact { path: path.clone() }, status, body)
 }
 
-/// Registers an exact-path `HEAD` route with an empty body.
+/// Registers an exact-path `HEAD` route with an empty body (`path` excludes scheme/host and
+/// `?query`; use `ClientStubCtrl.on` with `StubMatch.Target` or `StubMatch.Url` to match those).
 pub fn ClientStubCtrl.on_head(path: str, status: u16) needs { ClientStubCtrl } {
     ClientStubCtrl.on(Method.Head, StubMatch.Exact { path: path.clone() }, status, "")
 }
 
 /// Registers an exact-path route for `method` with `value` JSON-encoded as the response body and
-/// `Content-Type: application/json`.
+/// `Content-Type: application/json`. `path` excludes scheme/host and `?query`; use
+/// `ClientStubCtrl.on` (or `ClientStubCtrl.add_route` with `StubRoute.ok` for custom headers)
+/// with `StubMatch.Target` or `StubMatch.Url` to match those.
 pub fn ClientStubCtrl.on_json<T: std.Json>(method: Method, path: str, status: u16, value: T) needs { ClientStubCtrl } {
     let headers: ClientHeaders = ClientHeaders.new()
     headers.set("Content-Type", "application/json") ?? ()
@@ -312,6 +320,35 @@ priv fn stub_route_matches(route: StubRoute, method: Method, url: str, target: s
     }
 }
 
+priv fn stub_miss_detail(routes: [StubRoute], method: Method, path: view str) -> str {
+    let detail: str = "no stub route matched for "
+    detail.push(http.method_name(method))
+    detail.push(" ")
+    detail.push(path)
+    let has_scheme: bool = false
+    let has_query: bool = false
+    for i in 0..routes.len() {
+        if routes[i].matcher is .Exact { path: want } {
+            if stub_path_without_query(want).contains("://") {
+                has_scheme = true
+            } else if want.contains("?") {
+                has_query = true
+            }
+        }
+    }
+    if has_scheme || has_query {
+        detail.push("; StubMatch.Exact matches only the path before '?' (use ClientStubCtrl.on with ")
+        if has_scheme && has_query {
+            detail.push("StubMatch.Url for full URLs or StubMatch.Target for path and query)")
+        } else if has_scheme {
+            detail.push("StubMatch.Url for full URLs)")
+        } else {
+            detail.push("StubMatch.Target for path and query)")
+        }
+    }
+    detail
+}
+
 priv fn stub_alloc_slot(
     mut st: ClientStubState,
     method: Method,
@@ -406,7 +443,7 @@ priv fn stub_open_locked(mut st: ClientStubState, req: ClientRequest) -> Result<
                 error: ClientError.Request {
                     method: req.method,
                     url: req.url.clone(),
-                    kind: RequestError.Transport { detail: "no stub route matched" },
+                    kind: RequestError.Transport { detail: stub_miss_detail(st.routes, req.method, path) },
                 },
             },
         },

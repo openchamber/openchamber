@@ -168,3 +168,12 @@ test "agent toggles, JSONC migration, file templates and unsafe names" {
         config_case(Paths { config: "${tmp.path()}/config", directory: "${tmp.path()}/project" }) catch { std.sys.IoError { .. } => { assert false } }
     }
 }
+
+test "a frontmatter integer beyond 64 bits stays a number" {
+    let doc = parse_yaml("small: 7\nwide: 12345678901234567890\nminus: -98765432109876543210\nquoted: \"12345678901234567890\"\nword: 12a") ?? .Null
+    assert field(doc, "small").as_u64() == .Some(7)
+    assert field(doc, "wide").as_f64() == .Some(12345678901234567890.0)
+    assert field(doc, "minus").as_f64() == .Some(-98765432109876543210.0)
+    assert text(doc, "quoted") == "12345678901234567890"
+    assert text(doc, "word") == "12a"
+}

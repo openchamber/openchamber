@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
-kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-x64-v2}
+kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-x64-v3}
 lib=${OC_NATIVE_PREFIX:-$kit/sysroot/usr}/lib/x86_64-linux-gnu
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/openchamber/blood/go-test
 mkdir -p "$cache"

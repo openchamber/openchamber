@@ -43,9 +43,9 @@ To list the routes of another version, start it with `OLD_ROUTES=/tmp/old-routes
 
 ```sh
 bun run build:web
-kit=$HOME/.local/share/openchamber-build/linux-x64-v2
+kit=$HOME/.local/share/openchamber-build/linux-x64-v3
 OC_BLOOD_PACKAGES=$kit/blood/pkgs OC_VOICE_SDK=$kit/sdk OC_NATIVE_PREFIX=$kit/sysroot/usr \
-  PATH="$HOME/.local/opt/bun-1.4.5:$HOME/.local/opt/blood-0.0.23:/usr/local/go/bin:$PATH" \
+  PATH="$HOME/.local/opt/bun-1.4.5:$HOME/.local/opt/blood-0.0.29:/usr/local/go/bin:$PATH" \
   bun run pack:blood /tmp/opencode/direct.tar.gz
 ```
 

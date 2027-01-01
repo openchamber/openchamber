@@ -7,7 +7,7 @@ priv const VOICE_ENGINE: str = "print('trusted')\n"
 priv struct VoiceCase { config: Access, models: str, out: str }
 
 // Two folders with a link between them, as a careless or hostile project has.
-priv fn voice_case(name: str) -> VoiceCase needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } fails { std.sys.IoError, std.os.Errno } {
+priv fn voice_case(name: str) -> VoiceCase needs { std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     let config = file_fixture(name)?
     let models = "${config.profile.path}/speech-models"
     std.sys.Fs.make_dir_all("$models/engine")?
@@ -40,8 +40,9 @@ priv fn voice_refused(req: http.TestReq) needs { http.App, std.test.Asserts } {
 priv fn voice_folders(folder: str, models: str, out: str) -> Vec<str> { [models.clone(), "$folder/$out", "$folder/voices"] }
 
 test "file routes refuse the voice engine folder by absolute path, dots and links" {
-    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let v = voice_case("fs-voice")?
+        defer cleanup_fixture(v.config.clone())
         let root = v.config.root.clone()
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
@@ -75,6 +76,7 @@ test "file routes refuse the voice engine folder by absolute path, dots and link
 test "an upload cannot land in the voice engine folder" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
         let v = voice_case("fs-voice-upload")?
+        defer cleanup_fixture(v.config.clone())
         let root = v.config.root.clone()
         let pinned = ocfiles.Root.pin(root) ?? { assert false; return }
         let pages = std.sync.Shared.new_mutex(pages_new())
@@ -104,6 +106,7 @@ test "an upload cannot land in the voice engine folder" {
 test "the voice engine folder and the profile around it never become a project" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
         let v = voice_case("fs-voice-root")?
+        defer cleanup_fixture(v.config.clone())
         let home = v.config.profile.path.clone()
         assert valid_profile(v.config)
         for root in [v.models.clone(), home.clone(), "/tmp/opencode"] {
@@ -113,7 +116,8 @@ test "the voice engine folder and the profile around it never become a project" 
         }
         // A confirmed list that names them, edited by hand or left from an older build.
         let own = folder_pin(home) ?? { assert false; return }
-        let elsewhere = "/tmp/opencode/fs-voice-second"
+        let elsewhere = run_path("fs-voice-second")?
+        defer cleanup_path(elsewhere.clone())
         std.sys.Fs.make_dir_all(elsewhere)?
         let pins: Vec<FolderPin> = []
         for path in [v.models.clone(), "${v.models}/engine", home.clone(), elsewhere.clone()] { pins.push(folder_pin(path) ?? { assert false; return }) }
@@ -130,8 +134,9 @@ test "the voice engine folder and the profile around it never become a project" 
 }
 
 test "a chat folder inside the profile does not open the voice engine folder" {
-    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let v = voice_case("fs-voice-chat")?
+        defer cleanup_fixture(v.config.clone())
         v.config.managed = true
         let chats = chats_root(v.config)
         let day = "$chats/2026-12-30"
@@ -164,8 +169,9 @@ test "a chat folder inside the profile does not open the voice engine folder" {
 
 test "a worktree inside the profile and a paired machine cannot save voice engine files" {
     if !(std.os.target() is .Linux) { return }
-    provide { FileClone, std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let v = voice_case("fs-voice-tree")?
+        defer cleanup_fixture(v.config.clone())
         let config = v.config.clone()
         let root = config.root.clone()
         let path = config.profile.path.clone()
@@ -221,6 +227,7 @@ test "a worktree inside the profile and a paired machine cannot save voice engin
 test "an extension file call stays in the project even with access to outside files granted" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
         let v = voice_case("fs-voice-guest")?
+        defer cleanup_fixture(v.config.clone())
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
         live(pages)
@@ -244,6 +251,7 @@ test "an extension file call stays in the project even with access to outside fi
 test "panel storage cannot be pointed at the voice engine folder" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
         let v = voice_case("fs-voice-storage")?
+        defer cleanup_fixture(v.config.clone())
         // Panel storage is a file in the profile next to the engines.
         let guest = ocguest.Guest { id: "board", frame: true, bundled: false, git: false, requested: [], granted: [], blocked: [], schemes: [] }
         let set = r#"{"op":"set","key":"k","value":2}"#

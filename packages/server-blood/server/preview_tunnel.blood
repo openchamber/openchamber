@@ -82,7 +82,7 @@ priv fn preview_upgrade(req: http.Request, id: u64, browser: u64, pages: std.syn
 
 priv fn preview_attach(tunnels: std.sync.Mutex<PreviewTunnels>, id: u64, move detached: http.DetachedConn,
     session: std.sync.Mutex<BrowserSession>) needs { std.sys.Net, std.sys.Clock, PreviewIO } {
-    let (fd,rx): (std.os.Fd,std.bytes.Bytes) = detached.into_fd()
+    let .Some((fd,rx)) = detached_socket(move detached) else { return }
     let now = std.sys.Clock.now()
     let (ticket,hub) = tunnels.with { mut t => (t.waiting.remove(id),t.hubs.remove(id) ?? "") }
     let .Some(grant) = ticket else { std.sys.Net.close_quiet(move fd); return }

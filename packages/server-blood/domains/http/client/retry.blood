@@ -119,25 +119,19 @@ pub fn is_retryable_status(status: u16) -> bool {
 /// methods; in-flight failures `Transport`, `BodyRead`, and `Header`/`Idle`/`Total` timeouts
 /// require `method.is_idempotent()`; `ResponseError.Status` delegates to
 /// `is_retryable_status`; permanent variants `InvalidUrl`, `InvalidHeader`, `Insecure`,
-/// `Downgrade`, `BadRedirect`, `TooManyRedirects`, `Tls`, `Cancelled`, `BodyTooLarge`,
+/// `PrivateAddress`, `Downgrade`, `BadRedirect`, `TooManyRedirects`, `Tls`, `Cancelled`, `BodyTooLarge`,
 /// `Decode`, and `Malformed` return `false`).
 pub fn is_retryable_error(err: ClientError) -> bool {
     err.is_retryable()
 }
 
-/// Parses a `Retry-After` header value as a strict trimmed ASCII non-negative integer number of
-/// seconds. Returns `None` for empty strings, signs, non-digit characters, HTTP-dates, or values
-/// that overflow `u64`.
+/// Parses a `Retry-After` header value as a strict OWS-trimmed (`SP`/`HTAB`) ASCII non-negative
+/// integer number of seconds (RFC 9110 §5.6.3, §10.2.3). Returns `None` for empty strings, signs,
+/// non-digit characters, HTTP-dates, or values that overflow `u64`.
 pub fn parse_retry_after_secs(raw: str) -> Option<u64> {
-    let n: u64 = raw.len()
-    let start: u64 = 0u64
-    while start < n && std.text.is_ascii_space(raw.byte(start)) {
-        start += 1u64
-    }
-    let end: u64 = n
-    while end > start && std.text.is_ascii_space(raw.byte(end - 1u64)) {
-        end -= 1u64
-    }
+    let start: u64 = 0
+    let end: u64 = 0
+    trim_ows(raw, 0, raw.len(), mut start, mut end)
     if start == end {
         return .None
     }
@@ -160,11 +154,12 @@ pub fn parse_retry_after_secs(raw: str) -> Option<u64> {
 
 /// Parses a `Retry-After` header value as RFC 9110 section 10.2.3 `delay-seconds` or `HTTP-date`
 /// (via [[http.parse_date_at]], covering `std.time.Timestamp`'s `1677..=2262` year range),
-/// returning the unclamped nanosecond delay or `None` when unparseable. Reads `Clock.wall` only
-/// when `raw` is not a valid `u64` integer and its OWS-trimmed form is at least 24 bytes starting
-/// with an ASCII letter; past dates yield `0`, and future differences use unsigned wrapping
-/// subtraction so wide signed spans never overflow `i64`.
-priv fn client_retry_after_delay_ns(raw: str) -> Option<u64> needs { std.sys.Clock } {
+/// returning the unclamped nanosecond delay (saturating at `std.u64.MAX` for large
+/// `delay-seconds`) or `None` when unparseable. Reads `Clock.wall` only when `raw` is not a valid
+/// `u64` integer and its OWS-trimmed form is at least 24 bytes starting with an ASCII letter; past
+/// dates yield `0`, and future differences use unsigned wrapping subtraction so wide signed spans
+/// never overflow `i64`.
+pub fn parse_retry_after_ns(raw: str) -> Option<u64> needs { std.sys.Clock } {
     if parse_retry_after_secs(raw) is .Some(secs_val) {
         return .Some(schedule.secs(secs_val))
     }
@@ -192,7 +187,7 @@ priv fn client_retry_after_hint_headers_ns(
 ) -> Option<u64> needs { std.sys.Clock } {
     if !respect || (status != 429 && status != 503) { return .None }
     let .Some(raw) = headers.get("Retry-After") else { return .None }
-    let .Some(ns) = client_retry_after_delay_ns(raw) else { return .None }
+    let .Some(ns) = parse_retry_after_ns(raw) else { return .None }
     .Some(std.num.min<u64>(ns, max_ns))
 }
 
@@ -233,19 +228,32 @@ priv fn client_retry_next_delay_ns(
     }
 }
 
+@derive(Copy)
+priv enum RetryWait {
+    Continue,
+    Stop,
+    Cancelled,
+}
+
 priv fn client_retry_wait(
     mut driver: schedule.Driver,
     mut rng: std.rand.Rng,
     delay_hint_ns: Option<u64>,
     abs_deadline_ns: Option<u64>,
-) -> bool needs { std.sys.Clock } {
+) -> RetryWait needs { std.sys.Clock } {
     match client_retry_next_delay_ns(mut driver, mut rng, delay_hint_ns, abs_deadline_ns) {
-        .None => false,
+        .None => .Stop,
         .Some(delay_ns) => {
-            if delay_ns > 0u64 {
-                std.sys.Clock.sleep(std.time.nanos(delay_ns))
+            if std.tasks.scope_cancelled() {
+                return .Stop
             }
-            true
+            if delay_ns > 0 {
+                std.sys.Clock.sleep(std.time.nanos(delay_ns))
+                if std.tasks.scope_cancelled() {
+                    return .Cancelled
+                }
+            }
+            .Continue
         },
     }
 }
@@ -301,6 +309,10 @@ priv fn client_execute_capped(
                 Client.execute(req)?
             } else {
                 let cloned: ClientRequest = client_mw_clone_request(req)
+                if std.tasks.scope_cancelled() {
+                    client_request_zeroize(mut cloned)
+                    fail client_fetch_cancelled(req.method, req.url)
+                }
                 // Recheck after cloning so a large body/header copy cannot exhaust the outer
                 // deadline and still dispatch with a stale transport timeout.
                 let post_clone_ns: u64 = try { client_remaining_deadline_ns(req, deadline)? } catch {
@@ -361,26 +373,38 @@ priv fn client_execute_with_retry_until(
     let rng: std.rand.Rng = std.rand.seeded(seed)
     let can_retry: bool = client_retry_permitted(req, retry_non_idempotent)
     loop {
+        client_fetch_check_cancel(req.method, req.url)?
         let outcome = try client_execute_capped(req, abs_deadline_ns)
         match move outcome {
             .Ok(resp) => {
-                if !can_retry || !is_retryable_status(resp.status) {
+                if !can_retry || !is_retryable_status(resp.status) || std.tasks.scope_cancelled() {
                     break resp
                 }
                 let hint: Option<u64> = client_retry_after_hint_ns(resp, respect_retry_after, max_retry_after_ns)
-                if !client_retry_wait(mut driver, mut rng, hint, abs_deadline_ns) {
-                    break resp
+                match client_retry_wait(mut driver, mut rng, hint, abs_deadline_ns) {
+                    .Continue => client_response_zeroize(mut resp),
+                    .Stop => break resp,
+                    .Cancelled => {
+                        client_response_zeroize(mut resp)
+                        fail client_fetch_cancelled(req.method, req.url)
+                    },
                 }
-                client_response_zeroize(mut resp)
             },
             .Err(err) => {
-                if !can_retry || !client_error_is_retryable(err, retry_non_idempotent) {
+                if !can_retry
+                    || !client_error_is_retryable(err, retry_non_idempotent)
+                    || std.tasks.scope_cancelled()
+                {
                     fail err
                 }
-                if !client_retry_wait(mut driver, mut rng, Option.None, abs_deadline_ns) {
-                    fail err
+                match client_retry_wait(mut driver, mut rng, .None, abs_deadline_ns) {
+                    .Continue => client_error_zeroize(move err),
+                    .Stop => fail err,
+                    .Cancelled => {
+                        client_error_zeroize(move err)
+                        fail client_fetch_cancelled(req.method, req.url)
+                    },
                 }
-                client_error_zeroize(move err)
             },
         }
     }
@@ -411,6 +435,13 @@ priv fn client_execute_with_retry_until(
 /// per-attempt copy without mutating `req`. Before every retry sleep, if `remaining == 0` or
 /// `delay_ns >= remaining`, stops retrying immediately without sleeping and returns the last
 /// response (or fails with the last error). Skips `Clock.sleep` when `delay_ns == 0`.
+///
+/// Checks `std.tasks.scope_cancelled()` before each attempt, before sleeping, and after
+/// `Clock.sleep` returns. If the scope is already cancelled before entering `Clock.sleep`, an
+/// already-received response or error is kept without sleeping; an unsent attempt or a retry
+/// cancelled during `Clock.sleep` fails with `RequestError.Cancelled`. Backoff still uses a single
+/// `std.sys.Clock.sleep` call, so a `Clock` that ignores cancellation (such as `Clock.Live`) is
+/// not woken early.
 pub fn execute_with_retry(
     req: ClientRequest,
     move config: RetryConfig,

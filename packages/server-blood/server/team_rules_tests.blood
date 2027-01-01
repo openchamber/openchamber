@@ -95,6 +95,7 @@ priv fn team_row_json(root: str, id: str, link: str, extra: str = "") -> str {
 priv fn team_lead_json(root: str) -> str { team_row_json(root,"ses_lead",r#"{"lead":{"at":5}}"#) }
 
 // Runs with a private profile on disk and the stand-in Core.
+@inline
 priv fn team_home(work: (Access,std.sync.Shared<std.sync.Mutex<TeamLog>>) -> () fails E) needs { std.sys.Host, std.os.Libc, occapabilities.Idna }
     fails { E, std.sys.IoError, std.os.Errno, std.NotFound } {
     std.sys.Fs.make_dir_all(temporary_prefix())?

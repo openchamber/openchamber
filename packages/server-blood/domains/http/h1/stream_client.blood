@@ -75,7 +75,7 @@ priv struct StreamDeadline {
 }
 
 /// Owned underlying transport for one `HttpStream`. `Closed` allows `next_chunk` / `next_sse` /
-/// `for_each_*` to release the socket or `TlsStream` immediately upon EOF, cancellation, or error
+/// `for_each_*` to release the socket or `TlsStream` immediately upon EOF, cancellation, or terminal error
 /// while the linear `HttpStream` handle remains inspectable until the caller calls `close`.
 priv enum StreamTransport {
     Closed,
@@ -94,8 +94,11 @@ priv enum StreamTransport {
 ///
 /// Inspect status and headers immediately after opening (non-2xx and 3xx responses are returned
 /// rather than turned into errors). Consume the stream via `HttpStream.close(move s)` on every
-/// path; underlying transports are also closed eagerly on clean EOF, cancellation, timeout, or
-/// protocol error.
+/// path; underlying transports are also closed eagerly on clean EOF, cancellation, `total_ms`
+/// timeout, or protocol/transport error. On `next_chunk` and `next_sse`, `TimeoutPhase.Idle`
+/// leaves the stream open and buffered state intact so callers can poll again or close it;
+/// `for_each_sse` and `read_all_*` still close on `TimeoutPhase.Idle` because they drop local
+/// parser or output state.
 pub linear struct HttpStream {
     priv transport: StreamTransport,
     priv head: ReplyHead,
@@ -223,15 +226,50 @@ priv fn stream_check_cancel(
     }
 }
 
+/// Local wait-slice result distinguishing a resumable `TimeoutPhase.Idle` expiry from a wait.
+@derive(Copy)
+priv enum StreamSlice {
+    Wait(Option<u64>),
+    IdleTimeout,
+}
+
+/// Transport read outcome: `Bytes(0)` is EOF; `IdleTimeout` is strictly a local wait-slice expiry
+/// (never an error returned by `http.Tls.read_within`, `Net`, or `Poll`).
+@derive(Copy)
+priv enum StreamRead {
+    Bytes(u64),
+    IdleTimeout,
+}
+
+@derive(Copy)
+priv enum StreamFill {
+    Ready,
+    Eof,
+    IdleTimeout,
+}
+
+/// Returns `true` on a resumable local `TimeoutPhase.Idle` expiry; fails on any other expired phase.
+priv fn stream_read_deadline_idle(
+    deadline: Option<StreamDeadline>,
+    method: Method,
+    url: str,
+) -> bool needs { std.sys.Clock } fails { ClientError } {
+    if deadline is .Some(d) {
+        if std.sys.Clock.now() >= d.at_ns {
+            if d.phase is .Idle { return true }
+            fail stream_req_err(method, url, RequestError.Timeout { phase: d.phase })
+        }
+    }
+    false
+}
+
 priv fn stream_check_deadline(
     deadline: Option<StreamDeadline>,
     method: Method,
     url: str,
 ) needs { std.sys.Clock } fails { ClientError } {
-    if deadline is .Some(d) {
-        if std.sys.Clock.now() >= d.at_ns {
-            fail stream_req_err(method, url, RequestError.Timeout { phase: d.phase })
-        }
+    if stream_read_deadline_idle(deadline, method, url)? {
+        fail stream_req_err(method, url, RequestError.Timeout { phase: TimeoutPhase.Idle })
     }
 }
 
@@ -247,26 +285,35 @@ priv fn stream_check_total_deadline(
     }
 }
 
-priv fn stream_wait_slice(
+priv fn stream_read_slice(
     deadline: Option<StreamDeadline>,
     slice_for_cancel: bool,
     method: Method,
     url: str,
-) -> Option<u64> needs { std.sys.Clock } fails { ClientError } {
+) -> StreamSlice needs { std.sys.Clock } fails { ClientError } {
     let deadline_ns: Option<u64> = match deadline {
         .Some(d) => Option.Some(d.at_ns),
         .None => Option.None,
     }
     let max_slice: Option<u64> = if slice_for_cancel { Option.Some(STREAM_CANCEL_SLICE_NS) } else { Option.None }
     match http.poll.timeout_until(deadline_ns, max_slice) {
-        .Some(t) => t,
-        .None => {
-            let phase: TimeoutPhase = match deadline {
-                .Some(d) => d.phase,
-                .None => TimeoutPhase.Idle,
-            }
-            fail stream_req_err(method, url, RequestError.Timeout { phase })
+        .Some(t) => .Wait(t),
+        .None => match deadline {
+            .Some(d) => if d.phase is .Idle { .IdleTimeout } else { fail stream_req_err(method, url, RequestError.Timeout { phase: d.phase }) },
+            .None => .IdleTimeout,
         },
+    }
+}
+
+priv fn stream_wait_slice(
+    deadline: Option<StreamDeadline>,
+    slice_for_cancel: bool,
+    method: Method,
+    url: str,
+) -> Option<u64> needs { std.sys.Clock } fails { ClientError } {
+    match stream_read_slice(deadline, slice_for_cancel, method, url)? {
+        .Wait(t) => t,
+        .IdleTimeout => fail stream_req_err(method, url, RequestError.Timeout { phase: TimeoutPhase.Idle }),
     }
 }
 
@@ -343,26 +390,14 @@ priv fn stream_enrich_tls_connect_err(
     stream_enrich_tls_err(method, url, move err, deadline)
 }
 
-priv fn stream_io_err(
-    method: Method,
-    url: str,
-    err: std.sys.IoError,
-    deadline: Option<StreamDeadline>,
-) -> ClientError {
-    match err.kind {
-        std.sys.IoKind.TimedOut => {
-            let phase: TimeoutPhase = match deadline {
-                .Some(d) => d.phase,
-                .None => TimeoutPhase.Idle,
-            }
-            stream_req_err(method, url, RequestError.Timeout { phase })
-        },
-        _ => if client_fetch_is_connect_io(err) {
-            stream_req_err(method, url, RequestError.Connect { detail: std.text.show(err) })
-        } else {
-            stream_req_err(method, url, RequestError.Transport { detail: std.text.show(err) })
-        },
-    }
+/// Maps a post-connect non-blocking socket or poller syscall error onto `RequestError.Transport`.
+/// Wait expiry is reported via `EAGAIN` / `Poll.wait` returning `0` and `stream_read_slice`, so
+/// `IoKind.TimedOut` (`ETIMEDOUT`) here is a fatal transport failure, not a resumable
+/// `TimeoutPhase.Idle`. Connect-like errnos (`ECONNREFUSED`, `EHOSTUNREACH`, `ENETUNREACH`,
+/// `EADDRNOTAVAIL`) also stay `Transport` rather than pre-wire `RequestError.Connect` because
+/// request bytes may already be on the wire (and `Connect` is retryable for every method).
+priv fn stream_io_err(method: Method, url: str, err: std.sys.IoError) -> ClientError {
+    stream_req_err(method, url, RequestError.Transport { detail: std.text.show(err) })
 }
 
 priv fn stream_transport_drop(move transport: StreamTransport) needs { http.Tls, std.sys.Net, std.sys.Poll } {
@@ -424,7 +459,7 @@ priv fn stream_wait_fd(
     cancel: Option<std.tasks.CancelToken>,
     method: Method,
     url: str,
-) needs { std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError } {
+) -> bool needs { std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError } {
     stream_check_cancel(cancel, method, url)?
     if interest != want {
         try {
@@ -432,7 +467,7 @@ priv fn stream_wait_fd(
         } catch {
             err => {
                 stream_check_cancel(cancel, method, url)?
-                fail stream_io_err(method, url, err, deadline)
+                fail stream_io_err(method, url, err)
             },
         }
         interest = want
@@ -443,18 +478,20 @@ priv fn stream_wait_fd(
     }
     loop {
         stream_check_cancel(cancel, method, url)?
-        let timeout: Option<u64> = stream_wait_slice(deadline, slice_for_cancel, method, url)?
+        let .Wait(timeout) = stream_read_slice(deadline, slice_for_cancel, method, url)? else {
+            return false
+        }
         let ready: u64 = try {
             http.poll.wait_once(mut poller, mut events, timeout)?
         } catch {
             err => {
                 stream_check_cancel(cancel, method, url)?
-                fail stream_io_err(method, url, err, deadline)
+                fail stream_io_err(method, url, err)
             },
         }
         stream_check_cancel(cancel, method, url)?
         if ready > 0u64 {
-            break ()
+            break true
         }
     }
 }
@@ -472,6 +509,8 @@ priv fn stream_write_fd(
 ) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError } {
     let total: u64 = data.len()
     let sent: u64 = 0u64
+    let want = std.sys.Interest.of(.Writable)
+    let poll_errno: Option<i32> = .None
     while sent < total {
         stream_check_cancel(cancel, method, url)?
         stream_check_deadline(deadline, method, url)?
@@ -482,11 +521,19 @@ priv fn stream_write_fd(
                 if fetch_is_errno(err, std.os.EINTR) {
                     Option.None
                 } else if fetch_is_errno(err, std.os.EAGAIN) {
-                    stream_wait_fd(fd, mut poller, mut events, mut interest, std.sys.Interest.of(.Writable), deadline, cancel, method, url)?
+                    if poll_errno is .Some(code) {
+                        stream_check_cancel(cancel, method, url)?
+                        stream_check_deadline(deadline, method, url)?
+                        fail stream_io_err(method, url, std.sys.io_of(code, "poll"))
+                    }
+                    if !stream_wait_fd(fd, mut poller, mut events, mut interest, want, deadline, cancel, method, url)? {
+                        fail stream_req_err(method, url, RequestError.Timeout { phase: TimeoutPhase.Idle })
+                    }
+                    poll_errno = write_poll_errno(want, events.view_of())
                     Option.None
                 } else {
                     stream_check_cancel(cancel, method, url)?
-                    fail stream_io_err(method, url, err, deadline)
+                    fail stream_io_err(method, url, err)
                 }
             },
         }
@@ -496,6 +543,7 @@ priv fn stream_write_fd(
                     stream_check_cancel(cancel, method, url)?
                     fail stream_req_err(method, url, RequestError.Transport { detail: "HTTP request write made no progress" })
                 }
+                poll_errno = .None
                 if n > total - sent { sent = total } else { sent += n }
             },
             .None => (),
@@ -514,11 +562,11 @@ priv fn stream_read_fd(
     cancel: Option<std.tasks.CancelToken>,
     method: Method,
     url: str,
-) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError } {
+) -> StreamRead needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError } {
     if max_bytes == 0u64 {
         stream_check_cancel(cancel, method, url)?
-        stream_check_deadline(deadline, method, url)?
-        return 0u64
+        if stream_read_deadline_idle(deadline, method, url)? { return .IdleTimeout }
+        return .Bytes(0u64)
     }
     // `std.sys.Net.recv_upto` reserves a *minimum* spare and reads up to the buffer's remaining
     // capacity. Reuse `into` only when it is empty with exact capacity `max_bytes`; otherwise read
@@ -532,7 +580,7 @@ priv fn stream_read_fd(
     }
     let n: u64 = loop {
         stream_check_cancel(cancel, method, url)?
-        stream_check_deadline(deadline, method, url)?
+        if stream_read_deadline_idle(deadline, method, url)? { return .IdleTimeout }
         let step: Option<u64> = try {
             if reuse_into {
                 into.clear()
@@ -546,11 +594,13 @@ priv fn stream_read_fd(
                 if fetch_is_errno(err, std.os.EINTR) {
                     Option.None
                 } else if fetch_is_errno(err, std.os.EAGAIN) {
-                    stream_wait_fd(fd, mut poller, mut events, mut interest, std.sys.Interest.of(.Readable), deadline, cancel, method, url)?
+                    if !stream_wait_fd(fd, mut poller, mut events, mut interest, std.sys.Interest.of(.Readable), deadline, cancel, method, url)? {
+                        return .IdleTimeout
+                    }
                     Option.None
                 } else {
                     stream_check_cancel(cancel, method, url)?
-                    fail stream_io_err(method, url, err, deadline)
+                    fail stream_io_err(method, url, err)
                 }
             },
         }
@@ -563,7 +613,7 @@ priv fn stream_read_fd(
             into.push_bytes(scratch.view_of())
         }
     }
-    n
+    .Bytes(n)
 }
 
 priv fn stream_write_tls(
@@ -628,7 +678,7 @@ priv fn stream_read_tls(
     cancel: Option<std.tasks.CancelToken>,
     method: Method,
     url: str,
-) -> u64 needs { http.Tls, std.sys.Clock, std.tasks.Tasks } fails { ClientError } {
+) -> StreamRead needs { http.Tls, std.sys.Clock, std.tasks.Tasks } fails { ClientError } {
     // Explicit `CancelToken`s keep 50 ms slicing on `http.Tls.*_within`; ambient scope
     // cancellation without an explicit token relies on `http.Tls` returning
     // `RequestError.Cancelled` on `std.tasks.scope_cancelled()` (implemented by
@@ -636,12 +686,20 @@ priv fn stream_read_tls(
     let has_cancel: bool = cancel is .Some(_)
     loop {
         stream_check_cancel(cancel, method, url)?
-        let slice: Option<u64> = stream_wait_slice(deadline, has_cancel, method, url)?
+        let .Wait(slice) = stream_read_slice(deadline, has_cancel, method, url)? else {
+            return .IdleTimeout
+        }
         let got: Option<Vec<u8>> = try {
             http.Tls.read_within(stream, max_bytes, slice)?
         } catch {
             err => {
                 stream_check_cancel(cancel, method, url)?
+                // `read_within` reports resumable slice expiry as `Ok(None)`; a returned
+                // `RequestError.Timeout` is a fatal provider failure (matching `stream_io_err`),
+                // never a resumable `TimeoutPhase.Idle`.
+                if err is .Request { kind: .Timeout { .. }, .. } {
+                    fail stream_req_err(method, url, RequestError.Transport { detail: "TLS read timed out" })
+                }
                 fail stream_enrich_tls_err(method, url, move err, deadline)
             },
         }
@@ -650,7 +708,7 @@ priv fn stream_read_tls(
                 let n: u64 = chunk.len()
                 if n > 0u64 { stream_append_capped(mut into, chunk.view_of(), std.u64.MAX, true) }
                 std.crypto.Wipe.wipe_in_place(mut chunk)
-                break n
+                break .Bytes(n)
             },
             .None => (),
         }
@@ -702,20 +760,15 @@ priv fn stream_transport_read(
     cancel: Option<std.tasks.CancelToken>,
     method: Method,
     url: str,
-) -> u64 needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError } {
+) -> StreamRead needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError } {
     let cur: StreamTransport = move transport
     match cur {
         StreamTransport.Closed => {
             transport = StreamTransport.Closed
-            0u64
+            .Bytes(0u64)
         },
         StreamTransport.Clear { fd, poller, events, interest } => {
-            let res: Result<u64, ClientError> = try {
-                let n: u64 = stream_read_fd(fd, mut poller, mut events, mut interest, max_bytes, mut into, deadline, cancel, method, url)?
-                Result<u64, ClientError>.Ok { value: n }
-            } catch {
-                err => Result<u64, ClientError>.Err { error: err },
-            }
+            let res: Result<StreamRead, ClientError> = try stream_read_fd(fd, mut poller, mut events, mut interest, max_bytes, mut into, deadline, cancel, method, url)
             transport = StreamTransport.Clear { fd, poller, events, interest }
             match res {
                 .Ok(value) => value,
@@ -723,12 +776,7 @@ priv fn stream_transport_read(
             }
         },
         StreamTransport.Tls { stream } => {
-            let res: Result<u64, ClientError> = try {
-                let n: u64 = stream_read_tls(stream, max_bytes, mut into, deadline, cancel, method, url)?
-                Result<u64, ClientError>.Ok { value: n }
-            } catch {
-                err => Result<u64, ClientError>.Err { error: err },
-            }
+            let res: Result<StreamRead, ClientError> = try stream_read_tls(stream, max_bytes, mut into, deadline, cancel, method, url)
             transport = StreamTransport.Tls { stream }
             match res {
                 .Ok(value) => value,
@@ -858,7 +906,10 @@ priv fn stream_read_head(
                 let ask: u64 = if want == 0u64 { 1u64 } else { want }
                 let step_buf: std.bytes.Bytes = std.bytes.Bytes.new()
                 let got: u64 = try {
-                    stream_transport_read(mut transport, ask, mut step_buf, deadline, cancel, method, url)?
+                    match stream_transport_read(mut transport, ask, mut step_buf, deadline, cancel, method, url)? {
+                        .Bytes(n) => n,
+                        .IdleTimeout => fail stream_req_err(method, url, RequestError.Timeout { phase: TimeoutPhase.Idle }),
+                    }
                 } catch {
                     err => {
                         if is_tls { step_buf.zeroize() }
@@ -992,8 +1043,8 @@ priv fn stream_dial_addrs(
             .None => read_deadline(std.sys.Clock.now(), CLIENT_FETCH_NO_TIMEOUT_MS),
         }
         let dialed: Result<std.os.Fd, FetchError> = try {
-            let is_v4: bool = http.parse_ip(addrs[i]) is Option.Some { value: http.Ip.V4 { .. } }
-            let attempt_dl: u64 = if is_v4 && deadline is .Some(_) {
+            let is_dialable: bool = http.parse_ip(addrs[i]) is .Some { .. }
+            let attempt_dl: u64 = if is_dialable && deadline is .Some(_) {
                 fetch_attempt_deadline(eff_deadline, fetch_remaining_dialable(addrs, i))?
             } else {
                 eff_deadline
@@ -1032,7 +1083,7 @@ priv fn stream_dial_addrs(
             .Err(error) => {
                 stream_check_cancel(cancel, method, url)?
                 let _ = stream_remaining_ms(deadline, method, url)?
-                continue(i + 1u64, Option.Some { value: map_fetch_error_for(method, url, error) })
+                continue(i + 1u64, Option.Some { value: map_fetch_error_with_phase(method, url, error, fetch_deadline_phase(deadline, TimeoutPhase.Connect), .PreWire) })
             },
         }
     }
@@ -1068,7 +1119,7 @@ priv fn stream_open_inner(
         err => {
             stream_check_cancel(cancel, req.method, req.url)?
             let _ = stream_remaining_ms(connect_deadline, req.method, req.url)?
-            fail map_fetch_error_for(req.method, req.url, err)
+            fail map_fetch_error_with_phase(req.method, req.url, err, fetch_deadline_phase(connect_deadline, TimeoutPhase.Connect), .PreWire)
         },
     }
     stream_check_cancel(cancel, req.method, req.url)?
@@ -1088,26 +1139,22 @@ priv fn stream_open_inner(
                 fail error
             },
         }
-        let raw_fd: i32 = std.os.into_raw(move fd)
-        if raw_fd < 0i32 {
-            std.sys.Net.close(std.os.from_raw(raw_fd)) ?? ()
-            fail stream_req_err(req.method, req.url, RequestError.Connect { detail: "invalid socket descriptor" })
-        }
-        let stream: TlsStream = try {
-            http.Tls.connect_start(
-                raw_fd.to_u64(),
-                TlsConnectConfig {
-                    server_name: move parsed.host,
-                    alpn_h2: false,
-                    timeout_ms: tls_timeout_ms,
-                },
-            )?
-        } catch {
-            err => {
-                // `http.Tls.connect_start` leaves descriptor ownership with the caller on failure.
-                std.sys.Net.close(std.os.from_raw(raw_fd)) ?? ()
+        let stream: TlsStream = match http.Tls.connect_start(
+            move fd,
+            TlsConnectConfig {
+                server_name: move parsed.host,
+                alpn_h2: false,
+                timeout_ms: tls_timeout_ms,
+            },
+        ) {
+            .Ok(opened) => opened,
+            .Err(TlsConnectError { fd: back, error }) => {
+                // `http.Tls.connect_start` returns descriptor ownership to the caller on failure.
+                std.sys.Net.close_quiet(move back)
                 stream_check_cancel(cancel, req.method, req.url)?
-                fail stream_enrich_tls_connect_err(req.method, req.url, move err, connect_deadline)
+                fail stream_enrich_tls_connect_err(
+                    req.method, req.url, move error, connect_deadline,
+                )
             },
         }
         // Explicit `CancelToken`s keep 50 ms slicing on `http.Tls.*_within`; ambient scope
@@ -1287,9 +1334,9 @@ pub fn HttpStream.open(req: ClientRequest, config: StreamConfig) -> HttpStream f
 /// `std.tasks.scope_watches(cancel)` is `true`, waking via `std.sys.Poll.Live.wait`'s
 /// `CancelHub`; unwatched tokens (such as a sibling scope or VM fibers) and the TLS handshake,
 /// write, and read (`http.Tls.connect_start` / `*_within` over one preserved in-progress
-/// connection) poll in bounded `50 ms` slices (`STREAM_CANCEL_SLICE_NS`). Because `http.HostLookup.resolve` is synchronous (libc
-/// `getaddrinfo` under `std.sys.Dns.Live`) and `std.sys.Net` currently exposes only single-call
-/// `connect(addr, port, timeout)` without a separate non-blocking start/poll pair, an individual
+/// connection) poll in bounded `50 ms` slices (`STREAM_CANCEL_SLICE_NS`). Because
+/// `http.HostLookup.resolve` is synchronous (libc `getaddrinfo` under `std.sys.Dns.Live`) and
+/// dialing uses single-call `std.sys.Net.connect` rather than `connect_start`/`connect_finish`, a
 /// DNS lookup or in-flight TCP `connect` is not interrupted mid-syscall; instead, `cancel` and the
 /// `connect_ms`/`total_ms` deadline are checked before and immediately after each lookup and
 /// address dial attempt (closing any just-connected descriptor and preferring
@@ -1438,7 +1485,7 @@ priv fn stream_fill_body_inner(
         TimeoutPhase.Idle,
         s.total_deadline,
     )
-    let step_res: Result<bool, ClientError> = try {
+    let step_res: Result<StreamFill, ClientError> = try {
         loop (empty_reads: u64 = 0u64) {
             stream_check_cancel(cancel, s.req_method, s.req_url)?
             if empty_reads > 0u64 {
@@ -1473,10 +1520,10 @@ priv fn stream_fill_body_inner(
                         cap,
                     ),
                 }
-                if s.body.len() > 0u64 { break Result<bool, ClientError>.Ok { value: true } }
+                if s.body.len() > 0u64 { break .Ok(.Ready) }
             }
             if response_decode_done(s.head, s.chunked, s.rem) {
-                break Result<bool, ClientError>.Ok { value: false }
+                break .Ok(.Eof)
             }
             if empty_reads >= CHUNK_EMPTY_READS_MAX {
                 fail stream_malformed_err(
@@ -1487,7 +1534,7 @@ priv fn stream_fill_body_inner(
                     "chunked response exceeded empty-read limit",
                 )
             }
-            let got: u64 = stream_transport_read(
+            let got: u64 = match stream_transport_read(
                 mut s.transport,
                 s.read_chunk_bytes,
                 mut s.rx,
@@ -1495,7 +1542,10 @@ priv fn stream_fill_body_inner(
                 cancel,
                 s.req_method,
                 s.req_url,
-            )?
+            )? {
+                .Bytes(n) => n,
+                .IdleTimeout => break .Ok(.IdleTimeout),
+            }
             if got == 0u64 {
                 stream_check_cancel(cancel, s.req_method, s.req_url)?
                 try {
@@ -1510,23 +1560,25 @@ priv fn stream_fill_body_inner(
                         fail stream_req_err(s.req_method, s.req_url, RequestError.BodyRead { detail: msg })
                     },
                 }
-                break Result<bool, ClientError>.Ok { value: false }
+                break .Ok(.Eof)
             }
             continue(empty_reads + 1u64)
         }
     } catch {
-        err => Result<bool, ClientError>.Err { error: err },
+        err => .Err(err),
     }
-    match step_res {
-        .Ok(got) => {
-            if !got {
+    match move step_res {
+        .Ok(fill) => match fill {
+            .Ready => true,
+            .Eof => {
                 stream_finish_discard(mut s)
-            }
-            got
+                false
+            },
+            .IdleTimeout => fail stream_req_err(s.req_method, s.req_url, RequestError.Timeout { phase: TimeoutPhase.Idle }),
         },
         .Err(error) => {
             stream_finish_discard(mut s)
-            fail error
+            fail move error
         },
     }
 }
@@ -1598,8 +1650,10 @@ priv fn stream_next_sse_inner(
 
 /// Pulls the next decoded response body chunk (at most `read_chunk_bytes`), or `None` at clean EOF
 /// or after `abort`/cancel/error. Enforces `total_ms` and the enclosing native task cancellation
-/// scope (`std.tasks.scope_cancelled`) before delivering buffered bytes, and immediately closes the
-/// underlying transport and discards pending buffers upon EOF, timeout, cancel, or error.
+/// scope (`std.tasks.scope_cancelled`) before delivering buffered bytes. Immediately closes the
+/// underlying transport and discards pending buffers upon EOF, `TimeoutPhase.Total`, cancel, or
+/// other terminal error; `RequestError.Timeout { phase: TimeoutPhase.Idle }` leaves `s` open with
+/// buffered and framing-decoder state intact so callers can poll again (or call `abort`/`close`).
 pub fn HttpStream.next_chunk(mut s: HttpStream) -> Option<Vec<u8>> from {}
     needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock }
     fails { ClientError } {
@@ -1621,7 +1675,9 @@ pub fn HttpStream.next_chunk_with_cancel(
 /// Pulls the next parsed WHATWG §9.2.6 SSE event using `parser`, or `None` at clean EOF.
 /// Enforces `total_ms` and the enclosing native task cancellation scope before delivering buffered events. If `parser.cancelled` is already `true`
 /// (for example after `SseParser.feed` returned `false`), closes and finishes `s` and returns
-/// `None` immediately without reading the transport.
+/// `None` immediately without reading the transport. Like `next_chunk`, `TimeoutPhase.Idle` leaves
+/// `s` open and preserves `parser`'s partial-event state so callers can poll again with the same
+/// `parser` (or call `abort`/`close`).
 pub fn HttpStream.next_sse(mut s: HttpStream, mut parser: SseParser) -> Option<SseEvent> from {}
     needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock }
     fails { ClientError } {
@@ -1662,13 +1718,18 @@ pub fn HttpStream.close(move s: HttpStream) needs { http.Tls, std.sys.Net, std.s
 }
 
 /// Streams parsed SSE events from `s` to `on_event` until EOF or `on_event` returns `false`.
+/// Closes `s`'s underlying transport on any error (including `TimeoutPhase.Idle`) because the
+/// internal `SseParser` is discarded; use `HttpStream.next_sse` to poll across idle timeouts.
 @inline
 pub fn HttpStream.for_each_sse(mut s: HttpStream, on_event: |SseEvent| -> bool)
     needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock }
     fails { ClientError } {
     let parser: SseParser = SseParser.new()
     loop {
-        let .Some(ev) = s.next_sse(mut parser)? else { break () }
+        let next: Option<SseEvent> = try { s.next_sse(mut parser)? } catch {
+            err => { s.abort(); fail move err },
+        }
+        let .Some(ev) = next else { break () }
         if !on_event(ev) {
             s.abort()
             break ()
@@ -1685,7 +1746,10 @@ pub fn HttpStream.for_each_sse_with_cancel(
 ) needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { ClientError } {
     let parser: SseParser = SseParser.new()
     loop {
-        let .Some(ev) = s.next_sse_with_cancel(mut parser, cancel)? else { break () }
+        let next: Option<SseEvent> = try { s.next_sse_with_cancel(mut parser, cancel)? } catch {
+            err => { s.abort(); fail move err },
+        }
+        let .Some(ev) = next else { break () }
         if !on_event(ev) {
             s.abort()
             break ()
@@ -1837,6 +1901,7 @@ priv fn stream_read_all_bytes_inner(
             stream_fill_body_inner(mut s, cancel, .Some(StreamReadBudget { max_add: rem, cap }))?
         } catch {
             err => {
+                if !s.finished { stream_finish_discard(mut s) }
                 stream_check_cancel(cancel, s.req_method, s.req_url)?
                 fail move err
             },

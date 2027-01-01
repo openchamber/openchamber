@@ -216,7 +216,7 @@ priv fn renew_shared(config: Access, id: str, renewals: std.sync.Mutex<Renewals>
 // OpenCode answers on this machine, the issuer on the internet, so its request gets its own client.
 priv fn renewal_send(ask: http.ClientRequest) -> Option<http.ClientResponse>
     needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
-    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { .Some(http.Client.execute(ask) ?? return .None) }
+    provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { .Some(http.Client.execute(ask) ?? return .None) }
 }
 
 priv fn provider_account_request(req: http.Request, meta: http.RequestMeta, config: Access,

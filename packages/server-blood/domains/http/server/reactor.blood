@@ -30,7 +30,7 @@ pub trait Transport {
 /// remains strictly pure.
 @derive(Copy)
 pub struct SocketTransport {
-    pub listener: i32,
+    pub listener: std.os.BorrowedFd,
 }
 
 /// The `errno` behind an `std.sys.Net` failure: `io_of` keeps every code it has no kind for.
@@ -43,30 +43,23 @@ pub fn errno_of(err: std.sys.IoError) -> i32 {
     }
 }
 
-/// Registers descriptor number `raw` as the reactor's listener (`LISTENER`, `Interest.of(.Readable)`) while
-/// keeping `tmp.borrow()` strictly inside `tmp`'s lexical scope (never returning an unanchored
-/// `BorrowedFd`). The caller owns `raw` and closes it.
-priv fn register_listener(mut poll: std.sys.Poller, raw: i32) needs { std.sys.Poll } fails { std.sys.IoError } {
-    let tmp: std.os.Fd = std.os.from_raw(raw)
-    defer { let _ = std.os.into_raw(move tmp); }
-    std.sys.Poll.register_fd(mut poll, tmp.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
+/// Registers descriptor number `raw` as the reactor's listener (`LISTENER`,
+/// `Interest.of(.Readable)`). The caller owns `raw` and closes it.
+priv fn register_listener(
+    mut poll: std.sys.Poller,
+    raw: i32,
+) needs { std.sys.Poll } fails { std.sys.IoError } {
+    std.sys.Poll.register(
+        mut poll, raw, std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable),
+    )?
 }
 
-/// Deregisters descriptor number `raw` from `poll`, keeping `tmp.borrow()` strictly lexical.
-priv fn deregister_listener(mut poll: std.sys.Poller, raw: i32) needs { std.sys.Poll } fails { std.sys.IoError } {
-    let tmp: std.os.Fd = std.os.from_raw(raw)
-    defer { let _ = std.os.into_raw(move tmp); }
-    std.sys.Poll.deregister_fd(mut poll, tmp.borrow())?
-}
-
-/// The next connection on `listener`, switched to non-blocking; `EAGAIN` when none waits. The
-/// accepted socket changes hands as a descriptor number (the [[Transport]] contract), so ownership
-/// passes through [[std.os.into_raw]] exactly once, here.
-priv fn accept_nonblocking(listener: i32) -> i32 needs { std.sys.Net } fails { std.os.Errno } {
-    let l: std.os.Fd = std.os.from_raw(listener)
-    defer { let _ = std.os.into_raw(move l); }
-    let fd: std.os.Fd = try { std.sys.Net.accept_nonblocking(l)? } catch { err => fail std.os.Errno { code: errno_of(err) } }
-    std.os.into_raw(move fd)
+/// Deregisters descriptor number `raw` from `poll`.
+priv fn deregister_listener(
+    mut poll: std.sys.Poller,
+    raw: i32,
+) needs { std.sys.Poll } fails { std.sys.IoError } {
+    std.sys.Poll.deregister(mut poll, raw)?
 }
 
 /// What one socket call moved: bytes, nothing yet, the peer's clean end (a read of 0), or a failure.
@@ -107,16 +100,31 @@ priv fn accept_answer(code: i32) -> Accepted {
 /// [[ACCEPT_BACKOFF_MS]] instead of busy-spinning on a level-triggered queue.
 priv const ACCEPT_RETRIES: u64 = 64
 
-/// Advances one accept retry iteration, mapping `errno` through [[accept_answer]] and
-/// returning `.Some(Accepted.Starved)` when `got` is retryable and `left == 0`, or `.None` to keep looping.
-priv fn accept_retry_step(got: Result<i32, std.os.Errno>, left: u64) -> Option<Accepted> {
-    let res: Accepted = match got {
-        .Ok(fd) => Accepted.Conn { fd },
-        .Err(std.os.Errno { code }) => accept_answer(code),
+/// Owned counterpart of [[Accepted]] preserving the linear `std.os.Fd` on `Conn`.
+priv enum OwnedAccepted {
+    Conn { fd: std.os.Fd },
+    Empty,
+    Retry,
+    Starved,
+    Failed { code: i32 },
+}
+
+/// Advances one accept retry iteration, mapping `errno` through [[accept_answer]] and returning
+/// `.Some(OwnedAccepted.Starved)` when `got` is retryable and `left == 0`, or `.None` to retry.
+priv fn owned_accept_retry_step(
+    move got: Result<std.os.Fd, std.sys.IoError>,
+    left: u64,
+) -> Option<OwnedAccepted> {
+    match move got {
+        .Ok(fd) => .Some(OwnedAccepted.Conn { fd: move fd }),
+        .Err(err) => match accept_answer(errno_of(err)) {
+            Accepted.Empty => .Some(OwnedAccepted.Empty),
+            Accepted.Starved => .Some(OwnedAccepted.Starved),
+            Accepted.Failed { code } => .Some(OwnedAccepted.Failed { code }),
+            Accepted.Retry => if left == 0u64 { .Some(OwnedAccepted.Starved) } else { .None },
+            Accepted.Conn { fd: _ } => .Some(OwnedAccepted.Empty),
+        },
     }
-    if !(res is Accepted.Retry) { Option.Some(res) }
-    else if left == 0u64 { Option.Some(Accepted.Starved) }
-    else { Option.None }
 }
 
 /// How many connections one turn takes from the listener. A connect flood, or a storm of refused
@@ -125,47 +133,302 @@ priv fn accept_retry_step(got: Result<i32, std.os.Errno>, left: u64) -> Option<A
 /// level-triggered, so a backlog left over reports ready again.
 priv const ACCEPT_BUDGET: u64 = 1024
 
-priv fn SocketTransport.accept(t: SocketTransport) -> Accepted needs { std.sys.Net } {
+priv fn accept_socket_owned(
+    listener: std.os.BorrowedFd,
+) -> OwnedAccepted needs { std.sys.Net } {
     loop (left: u64 = ACCEPT_RETRIES) {
-        let got = accept_retry_step(try accept_nonblocking(t.listener), left)
-        if got is .Some(res) { break res }
+        let step = try std.sys.Net.accept_nonblocking_borrowed(listener)
+        if owned_accept_retry_step(move step, left) is .Some(res) { break res }
         continue(left - 1u64)
     }
 }
 
-/// One non-blocking read onto the end of `rx`. Descriptors arrive as numbers and stay the
-/// reactor's, so each call lends the number back to `std.sys.Net` for one operation without closing it.
-pub fn SocketTransport.read(t: SocketTransport, fd: i32, mut rx: std.bytes.Bytes) -> Flow needs { std.sys.Net } {
-    SocketTransport.read_spare(t, fd, mut rx, SERVE_READ)
+priv fn accept_socket_owned_fd(listener: std.os.Fd) -> OwnedAccepted needs { std.sys.Net } {
+    loop (left: u64 = ACCEPT_RETRIES) {
+        let step = try std.sys.Net.accept_nonblocking(listener)
+        if owned_accept_retry_step(move step, left) is .Some(res) { break res }
+        continue(left - 1u64)
+    }
 }
 
-priv fn SocketTransport.read_spare(t: SocketTransport, fd: i32, mut rx: std.bytes.Bytes, spare: u64) -> Flow needs { std.sys.Net } {
-    let _ = t
-    let f: std.os.Fd = std.os.from_raw(fd)
-    defer { let _ = std.os.into_raw(move f) }
-    try { moved(std.sys.Net.recv_upto(f, mut rx, spare)?) } catch { err => socket_flow(errno_of(err)) }
+priv fn socket_read_spare(
+    fd: std.os.Fd,
+    mut rx: std.bytes.Bytes,
+    spare: u64,
+) -> Flow needs { std.sys.Net } {
+    try {
+        moved(std.sys.Net.recv_upto(fd, mut rx, spare)?)
+    } catch {
+        err => socket_flow(errno_of(err)),
+    }
 }
 
-/// One non-blocking write of `tx[from..]`.
-pub fn SocketTransport.write(t: SocketTransport, fd: i32, tx: std.bytes.Bytes, from: u64) -> Flow needs { std.sys.Net } {
+priv fn socket_write(
+    fd: std.os.Fd,
+    tx: std.bytes.Bytes,
+    from: u64,
+) -> Flow needs { std.sys.Net } {
+    try {
+        moved(std.sys.Net.send_from(fd, tx, from)?)
+    } catch {
+        err => socket_flow(errno_of(err)),
+    }
+}
+
+/// One non-blocking read from `fd` onto the end of `rx` without closing `fd`.
+pub fn SocketTransport.read(
+    t: SocketTransport,
+    fd: std.os.Fd,
+    mut rx: std.bytes.Bytes,
+) -> Flow needs { std.sys.Net } {
     let _ = t
-    let f: std.os.Fd = std.os.from_raw(fd)
-    defer { let _ = std.os.into_raw(move f) }
-    try { moved(std.sys.Net.send_from(f, tx, from)?) } catch { err => socket_flow(errno_of(err)) }
+    socket_read_spare(fd, mut rx, SERVE_READ)
+}
+
+/// One non-blocking write of `tx[from..]` onto `fd`.
+pub fn SocketTransport.write(
+    t: SocketTransport,
+    fd: std.os.Fd,
+    tx: std.bytes.Bytes,
+    from: u64,
+) -> Flow needs { std.sys.Net } {
+    let _ = t
+    socket_write(fd, tx, from)
 }
 
 /// Shuts our side of the socket, so a peer reads the last response and then a clean EOF.
-pub fn SocketTransport.shutdown_write(t: SocketTransport, fd: i32) needs { std.sys.Net } {
+pub fn SocketTransport.shutdown_write(
+    t: SocketTransport,
+    fd: std.os.Fd,
+) needs { std.sys.Net } {
     let _ = t
-    let f: std.os.Fd = std.os.from_raw(fd)
-    defer { let _ = std.os.into_raw(move f) }
-    std.sys.Net.shutdown_write(f) ?? ()
+    std.sys.Net.shutdown_write(fd) ?? ()
 }
 
-/// Closes an accepted socket descriptor owned by the reactor.
-pub fn SocketTransport.close(t: SocketTransport, fd: i32) needs { std.sys.Net } {
+/// Closes and consumes an owned socket descriptor.
+pub fn SocketTransport.close(
+    t: SocketTransport,
+    move fd: std.os.Fd,
+) needs { std.sys.Net } {
     let _ = t
-    std.sys.Net.close(move std.os.from_raw(fd)) ?? ()
+    std.sys.Net.close_quiet(move fd)
+}
+
+/// Dense O(1) table of owned `std.os.Fd` handles keyed by raw descriptor number, stored inside a
+/// dedicated `std.hot` box so `Reactor` and `UringState` stay non-linear (`ConnSlot` stays 136 B).
+priv struct ReactorFds {
+    priv index: Map<i32, u64>,
+    priv keys: Vec<i32>,
+    priv fds: Vec<std.os.Fd>,
+}
+
+priv const REACTOR_FDS_KEY: std.hot.BoxKey<ReactorFds> = std.hot.box_key<ReactorFds>()
+
+priv fn reactor_fds_new() -> ReactorFds {
+    ReactorFds {
+        index: Map.new<i32, u64>(),
+        keys: Vec.new<i32>(),
+        fds: Vec.new_linear<std.os.Fd>(),
+    }
+}
+
+priv fn ensure_fds_box(mut box_id: u64) -> u64 needs { std.sys.Net } {
+    if box_id != 0u64 { return box_id }
+    match std.hot.try_box_new_shared_with_key<ReactorFds>(reactor_fds_new(), REACTOR_FDS_KEY) {
+        .Ok(id) => {
+            box_id = id
+            id
+        },
+        .Err(back) => {
+            let ReactorFds { index: _, keys: _, fds } = move back
+            for fd in move fds {
+                std.sys.Net.close_quiet(move fd)
+            }
+            0u64
+        },
+    }
+}
+
+priv fn reactor_ensure_fds_box(mut r: Reactor) -> u64 needs { std.sys.Net } {
+    ensure_fds_box(mut r.owned_fds_box)
+}
+
+priv fn reactor_fds_remove_inner(mut tbl: ReactorFds, raw: i32) -> Option<std.os.Fd> {
+    let .Some(pos) = tbl.index.remove(raw) else { return .None }
+    let count: u64 = tbl.fds.len_linear()
+    if pos >= count { return .None }
+    let last: u64 = count - 1u64
+    let .Ok(fd) = (try tbl.fds.swap_remove(pos)) else { return .None }
+    let _ = tbl.keys.swap_remove(pos) ?? 0
+    if pos < last {
+        let moved_key: i32 = tbl.keys[pos]
+        tbl.index.insert(moved_key, pos)
+    }
+    .Some(move fd)
+}
+
+priv fn reactor_fds_insert(
+    box_id: u64,
+    move fd: std.os.Fd,
+) -> Result<i32, std.os.Fd> needs { std.sys.Net } {
+    if box_id == 0u64 { return .Err(move fd) }
+    match std.hot.try_box_ticket<ReactorFds>(box_id, REACTOR_FDS_KEY) {
+        .Claimed(ticket) => {
+            let (lease, tbl): (std.hot.BoxLease<ReactorFds>, ReactorFds) =
+                std.hot.box_open<ReactorFds>(move ticket)
+            let raw: i32 = fd.borrow().raw_fd()
+            let prev: Option<std.os.Fd> = reactor_fds_remove_inner(mut tbl, raw)
+            let pos: u64 = tbl.fds.len_linear()
+            tbl.keys.push(raw)
+            tbl.fds.push_linear(move fd)
+            tbl.index.insert(raw, pos)
+            std.hot.box_restore<ReactorFds>(move lease, move tbl)
+            drop_owned_listener(move prev)
+            .Ok(raw)
+        },
+        .Busy | .Invalid => .Err(move fd),
+    }
+}
+
+priv fn reactor_fds_take(box_id: u64, raw: i32) -> Option<std.os.Fd> {
+    if box_id == 0u64 { return .None }
+    match std.hot.try_box_ticket<ReactorFds>(box_id, REACTOR_FDS_KEY) {
+        .Claimed(ticket) => {
+            let (lease, tbl): (std.hot.BoxLease<ReactorFds>, ReactorFds) =
+                std.hot.box_open<ReactorFds>(move ticket)
+            let out: Option<std.os.Fd> = reactor_fds_remove_inner(mut tbl, raw)
+            std.hot.box_restore<ReactorFds>(move lease, move tbl)
+            move out
+        },
+        .Busy | .Invalid => .None,
+    }
+}
+
+priv fn reactor_fds_read(
+    box_id: u64,
+    raw: i32,
+    mut rx: std.bytes.Bytes,
+    spare: u64,
+) -> Flow needs { std.sys.Net } {
+    if box_id == 0u64 { return Flow.Failed }
+    match std.hot.try_box_ticket<ReactorFds>(box_id, REACTOR_FDS_KEY) {
+        .Claimed(ticket) => {
+            let (lease, tbl): (std.hot.BoxLease<ReactorFds>, ReactorFds) =
+                std.hot.box_open<ReactorFds>(move ticket)
+            let flow: Flow = match (try tbl.index.get(raw)) {
+                .Ok(pos) => {
+                    let view_fds: [std.os.Fd] = tbl.fds.view_linear()
+                    if pos < view_fds.len() {
+                        socket_read_spare(view_fds[pos], mut rx, spare)
+                    } else {
+                        Flow.Failed
+                    }
+                },
+                .Err(_) => Flow.Failed,
+            }
+            std.hot.box_restore<ReactorFds>(move lease, move tbl)
+            flow
+        },
+        .Busy | .Invalid => Flow.Failed,
+    }
+}
+
+priv fn reactor_fds_write(
+    box_id: u64,
+    raw: i32,
+    tx: std.bytes.Bytes,
+    from: u64,
+) -> Flow needs { std.sys.Net } {
+    if box_id == 0u64 { return Flow.Failed }
+    match std.hot.try_box_ticket<ReactorFds>(box_id, REACTOR_FDS_KEY) {
+        .Claimed(ticket) => {
+            let (lease, tbl): (std.hot.BoxLease<ReactorFds>, ReactorFds) =
+                std.hot.box_open<ReactorFds>(move ticket)
+            let flow: Flow = match (try tbl.index.get(raw)) {
+                .Ok(pos) => {
+                    let view_fds: [std.os.Fd] = tbl.fds.view_linear()
+                    if pos < view_fds.len() {
+                        socket_write(view_fds[pos], tx, from)
+                    } else {
+                        Flow.Failed
+                    }
+                },
+                .Err(_) => Flow.Failed,
+            }
+            std.hot.box_restore<ReactorFds>(move lease, move tbl)
+            flow
+        },
+        .Busy | .Invalid => Flow.Failed,
+    }
+}
+
+priv fn reactor_fds_shutdown_write(box_id: u64, raw: i32) needs { std.sys.Net } {
+    if box_id == 0u64 { return }
+    match std.hot.try_box_ticket<ReactorFds>(box_id, REACTOR_FDS_KEY) {
+        .Claimed(ticket) => {
+            let (lease, tbl): (std.hot.BoxLease<ReactorFds>, ReactorFds) =
+                std.hot.box_open<ReactorFds>(move ticket)
+            if (try tbl.index.get(raw)) is .Ok(pos) {
+                let view_fds: [std.os.Fd] = tbl.fds.view_linear()
+                if pos < view_fds.len() {
+                    std.sys.Net.shutdown_write(view_fds[pos]) ?? ()
+                }
+            }
+            std.hot.box_restore<ReactorFds>(move lease, move tbl)
+        },
+        .Busy | .Invalid => (),
+    }
+}
+
+priv fn reactor_fds_close(box_id: u64, raw: i32) needs { std.sys.Net } {
+    drop_owned_listener(reactor_fds_take(box_id, raw))
+}
+
+priv fn reactor_fds_destroy_box(mut box_id: u64) needs { std.sys.Net } {
+    let id: u64 = box_id
+    box_id = 0u64
+    if id == 0u64 { return }
+    if std.hot.try_box_into_inner<ReactorFds>(id) is .Some(tbl) {
+        let ReactorFds { index: _, keys: _, fds } = move tbl
+        for fd in move fds {
+            std.sys.Net.close_quiet(move fd)
+        }
+    }
+}
+
+priv fn reactor_fds_destroy(mut r: Reactor) needs { std.sys.Net } {
+    reactor_fds_destroy_box(mut r.owned_fds_box)
+}
+
+priv fn accept_into_fds_box(
+    fds_box: u64,
+    move got: OwnedAccepted,
+) -> Accepted needs { std.sys.Net } {
+    match move got {
+        OwnedAccepted.Conn { fd } => match reactor_fds_insert(fds_box, move fd) {
+            .Ok(raw) => Accepted.Conn { fd: raw },
+            .Err(back) => {
+                std.sys.Net.close_quiet(move back)
+                Accepted.Starved
+            },
+        },
+        OwnedAccepted.Empty => Accepted.Empty,
+        OwnedAccepted.Retry => Accepted.Retry,
+        OwnedAccepted.Starved => Accepted.Starved,
+        OwnedAccepted.Failed { code } => Accepted.Failed { code },
+    }
+}
+
+priv fn close_owned_detached(
+    move d: DetachedConn,
+) -> Option<DetachedConn> needs { std.sys.Net } {
+    match DetachedConn.into_fd(move d) {
+        .Ok((fd, _buf)) => {
+            std.sys.Net.close_quiet(move fd)
+            .None
+        },
+        .Err(back) => .Some(move back),
+    }
 }
 
 /// Zero-sized pure `Transport` placeholder used when `LiveSocketTransport` serves `SocketTransportOps`.
@@ -189,20 +452,46 @@ priv service SocketTransportOps {
     fn write(fd: i32, tx: std.bytes.Bytes, from: u64) -> Option<Flow>
     fn shutdown_write(fd: i32) -> bool
     fn close(fd: i32) -> bool
+    fn close_detached(move d: DetachedConn) -> Option<DetachedConn> { .Some(move d) }
     fn is_live() -> bool
     fn interest(_fd: i32, base: std.sys.Interest) -> std.sys.Interest { base }
     fn flush_pending(_fd: i32) -> Flow { Flow.Moved { n: 0u64 } }
     fn has_buffered_read(_fd: i32) -> bool { false }
+    /// Whether the layered transport has already consumed the peer's clean write-side close
+    /// (such as TLS `close_notify`) with no buffered plaintext left to read.
+    fn peer_closed(_fd: i32) -> bool { false }
     fn deadline(_fd: i32) -> Option<u64> { Option.None }
+    fn pending_write(_fd: i32) -> u64 { 0u64 }
     fn set_now(_ms: u64) {}
 }
 
-priv layer LiveSocketTransport(t: SocketTransport): SocketTransportOps needs { std.sys.Net } {
-    fn accept() -> Option<Accepted> { .Some(t.accept()) }
-    fn read(fd: i32, mut rx: std.bytes.Bytes, spare: u64) -> Option<Flow> { .Some(SocketTransport.read_spare(t, fd, mut rx, spare)) }
-    fn write(fd: i32, tx: std.bytes.Bytes, from: u64) -> Option<Flow> { .Some(t.write(fd, tx, from)) }
-    fn shutdown_write(fd: i32) -> bool { t.shutdown_write(fd); true }
-    fn close(fd: i32) -> bool { t.close(fd); true }
+priv layer LiveSocketTransport(
+    listener: Option<std.os.BorrowedFd>,
+    fds_box: u64,
+): SocketTransportOps needs { std.sys.Net } {
+    fn accept() -> Option<Accepted> {
+        match listener {
+            .Some(lfd) => .Some(accept_into_fds_box(fds_box, accept_socket_owned(lfd))),
+            .None => .Some(Accepted.Empty),
+        }
+    }
+    fn read(fd: i32, mut rx: std.bytes.Bytes, spare: u64) -> Option<Flow> {
+        .Some(reactor_fds_read(fds_box, fd, mut rx, spare))
+    }
+    fn write(fd: i32, tx: std.bytes.Bytes, from: u64) -> Option<Flow> {
+        .Some(reactor_fds_write(fds_box, fd, tx, from))
+    }
+    fn shutdown_write(fd: i32) -> bool {
+        reactor_fds_shutdown_write(fds_box, fd)
+        true
+    }
+    fn close(fd: i32) -> bool {
+        reactor_fds_close(fds_box, fd)
+        true
+    }
+    fn close_detached(move d: DetachedConn) -> Option<DetachedConn> {
+        close_owned_detached(move d)
+    }
     fn is_live() -> bool { true }
 }
 
@@ -368,6 +657,8 @@ pub struct Reactor {
     priv rearm_retry_at: Option<u64> = Option.None,
     /// Non-zero process-unique reactor identifier (used by [[SseHub]] single-reactor ownership checks).
     priv id: u64 = 0u64,
+    /// Lazily allocated `std.hot` handle for `ReactorFds` (`0` when unused by pure `Transport`).
+    priv owned_fds_box: u64 = 0u64,
 }
 
 /// Max `<= SERVE_READ` buffers retained per `Reactor` (`64 * 4 KiB = 256 KiB` ceiling per shard).
@@ -380,43 +671,86 @@ priv fn take_buffer(mut rx: std.bytes.Bytes) -> std.bytes.Bytes {
     out
 }
 
-/// Wipes a `STATE_WIPE_RX` slot's drained receive buffer before it can be pooled or dropped,
-/// without touching live unread (`owed()`) bytes. Clears `STATE_WIPE_RX` once wiped on a
-/// `KIND_HTTP` slot; `KIND_SSE` retains it for subsequent discarded reads until close.
+/// Controls when a drained receive buffer is zeroized and whether `STATE_WIPE_RX` stays set.
+/// HTTP slots clear the flag after wiping; stream slots keep it for later discarded reads.
+@derive(Copy)
+priv enum WipeMode {
+    IfMarkedClear,
+    IfMarkedKeep,
+    AlwaysKeep,
+}
+
+priv fn rx_pool_pop(mut pool: Vec<std.bytes.Bytes>, mut dst: std.bytes.Bytes) {
+    if dst.cap() == 0 && pool.len() > 0 {
+        if (try pool.pop()).ok() is .Some(pooled) {
+            dst = move pooled
+        }
+    }
+}
+
+/// Takes `rx` and returns it to `pool` when `IDLE_CAP < cap <= SERVE_READ` and room remains.
+/// Callers must zeroize buffers marked for wiping before offering them.
+priv fn rx_pool_offer(mut pool: Vec<std.bytes.Bytes>, mut rx: std.bytes.Bytes) {
+    let cap: u64 = rx.cap()
+    let buf: std.bytes.Bytes = take_buffer(mut rx)
+    if cap > IDLE_CAP && cap <= SERVE_READ && pool.len() < RX_POOL_CAP {
+        pool.push(move buf)
+    }
+}
+
+/// Returns a drained (and already-wiped, if required) `rx` above `IDLE_CAP` to `pool` when
+/// `<= SERVE_READ` and room remains, or drops it.
+priv fn rx_pool_offer_drained(mut pool: Vec<std.bytes.Bytes>, mut conn: Conn) {
+    if conn.at == 0 && conn.rx.len() == 0 && conn.rx.cap() > IDLE_CAP {
+        rx_pool_offer(mut pool, mut conn.rx)
+    }
+}
+
+/// Wipes a drained receive buffer per `mode` without touching live unread (`owed()`) bytes.
+priv fn zeroize_drained_rx(mut conn: Conn, mode: WipeMode) {
+    if ((mode is .AlwaysKeep) || wants_wipe_rx(conn)) && !conn.owed() {
+        conn_zeroize_rx(mut conn)
+        conn.at = 0
+        if mode is .IfMarkedClear {
+            clear_wipe_rx(mut conn)
+        }
+    }
+}
+
+/// Wipes a drained `rx` per `mode`, then pools or drops it when above `IDLE_CAP`.
+priv fn rx_pool_recycle_drained(mut pool: Vec<std.bytes.Bytes>, mut conn: Conn, mode: WipeMode) {
+    zeroize_drained_rx(mut conn, mode)
+    rx_pool_offer_drained(mut pool, mut conn)
+}
+
+priv fn rx_pool_recycle_on_close(mut pool: Vec<std.bytes.Bytes>, mut conn: Conn) {
+    if wants_wipe_rx(conn) { conn_zeroize_rx(mut conn) }
+    rx_pool_offer(mut pool, mut conn.rx)
+}
+
+/// Next receive-buffer spare request for `conn`, keeping follow-up reads without a body-length
+/// hint (partial headers and 0-body-byte requests) inside a pooled `SERVE_READ` buffer.
+priv fn rx_read_spare(mut conn: Conn, cfg: Config) -> u64 {
+    if has_body_len_hint(conn) {
+        prepare_rx_for_body(mut conn, cfg)
+    } else {
+        let rx_len: u64 = conn.rx.len()
+        if rx_len < SERVE_READ { SERVE_READ - rx_len } else { SERVE_READ }
+    }
+}
+
+priv fn reactor_wipe_mode(r: Reactor, slot: u64) -> WipeMode {
+    if r.slot_kind[slot] == KIND_HTTP { .IfMarkedClear } else { .IfMarkedKeep }
+}
+
 priv fn reactor_zeroize_drained_rx(mut r: Reactor, slot: u64) {
-    if wants_wipe_rx(r.slots[slot].conn) && !r.slots[slot].conn.owed() {
-        conn_zeroize_rx(mut r.slots[slot].conn)
-        r.slots[slot].conn.at = 0
-        if r.slot_kind[slot] == KIND_HTTP {
-            clear_wipe_rx(mut r.slots[slot].conn)
-        }
-    }
+    let mode = reactor_wipe_mode(r, slot)
+    zeroize_drained_rx(mut r.slots[slot].conn, mode)
 }
 
-/// Returns a drained `rx` above `IDLE_CAP` to `r.rx_pool` when `<= SERVE_READ` and room remains,
-/// or drops it (avoiding retaining oversized or excess pooled slabs).
 priv fn recycle_rx_if_drained(mut r: Reactor, slot: u64) {
-    reactor_zeroize_drained_rx(mut r, slot)
-    if r.slots[slot].conn.at == 0 && r.slots[slot].conn.rx.len() == 0 {
-        let cap: u64 = r.slots[slot].conn.rx.cap()
-        if cap > IDLE_CAP {
-            if cap <= SERVE_READ && r.rx_pool.len() < RX_POOL_CAP {
-                let buf: std.bytes.Bytes = take_buffer(mut r.slots[slot].conn.rx)
-                r.rx_pool.push(move buf)
-            } else {
-                r.slots[slot].conn.rx = std.bytes.Bytes.new()
-            }
-        }
-    }
-}
-
-priv fn recycle_rx_on_close(mut r: Reactor, slot: u64) {
-    if wants_wipe_rx(r.slots[slot].conn) { conn_zeroize_rx(mut r.slots[slot].conn) }
-    let cap: u64 = r.slots[slot].conn.rx.cap()
-    if cap > IDLE_CAP && cap <= SERVE_READ && r.rx_pool.len() < RX_POOL_CAP {
-        let buf: std.bytes.Bytes = take_buffer(mut r.slots[slot].conn.rx)
-        r.rx_pool.push(move buf)
-    }
+    let mode = reactor_wipe_mode(r, slot)
+    rx_pool_recycle_drained(mut r.rx_pool, mut r.slots[slot].conn, mode)
 }
 
 /// Number of `<= SERVE_READ` receive buffers currently cached in `r`'s pool.
@@ -494,8 +828,15 @@ pub fn Reactor.close<T: Transport>(mut r: Reactor, mut t: T) needs { std.sys.Pol
 
 /// Like [[Reactor.close]], closing accepted descriptors through [[SocketTransport]].
 pub fn Reactor.close_sockets(mut r: Reactor, t: SocketTransport) needs { std.sys.Net, std.sys.Poll } {
+    let _ = t
+    reactor_close_sockets_no_listener(mut r)
+}
+
+priv fn reactor_close_sockets_no_listener(mut r: Reactor) needs { std.sys.Net, std.sys.Poll } {
     let none: NoTransport = NoTransport {}
-    provide { LiveSocketTransport(t) } { close_core(mut r, mut none) }
+    let fds_box: u64 = r.owned_fds_box
+    provide { LiveSocketTransport(.None, fds_box) } { close_core(mut r, mut none) }
+    reactor_fds_destroy(mut r)
 }
 
 priv fn close_core<T: Transport>(mut r: Reactor, mut t: T) needs { std.sys.Poll, SocketTransportOps } {
@@ -754,8 +1095,20 @@ pub fn Reactor.begin_drain<T: Transport>(mut r: Reactor, mut t: T, now_ms: u64, 
 
 /// Like [[Reactor.begin_drain]], releasing idle connections through [[SocketTransport]].
 pub fn Reactor.begin_drain_sockets(mut r: Reactor, t: SocketTransport, now_ms: u64, drain_ms: u64) needs { std.sys.Net, std.sys.Poll } {
+    let _ = t
+    reactor_begin_drain_sockets_no_listener(mut r, now_ms, drain_ms)
+}
+
+priv fn reactor_begin_drain_sockets_no_listener(
+    mut r: Reactor,
+    now_ms: u64,
+    drain_ms: u64,
+) needs { std.sys.Net, std.sys.Poll } {
     let none: NoTransport = NoTransport {}
-    provide { LiveSocketTransport(t) } { begin_drain_core(mut r, mut none, now_ms, drain_ms) }
+    let fds_box: u64 = r.owned_fds_box
+    provide { LiveSocketTransport(.None, fds_box) } {
+        begin_drain_core(mut r, mut none, now_ms, drain_ms)
+    }
 }
 
 priv fn begin_drain_core<T: Transport>(mut r: Reactor, mut t: T, now_ms: u64, drain_ms: u64) needs { std.sys.Poll, SocketTransportOps } {
@@ -862,6 +1215,7 @@ priv fn dispatch_core<T: Transport>(mut r: Reactor, mut t: T, now: Now, on_bytes
         }
         let id: ConnId = ConnId { slot: slot.to_u32(), gen }
         let closed_hup: bool = ev.hangup && !ev.readable && r.slots[slot].conn.phase() is Phase.Closing { .. }
+        let write_mark: Option<(u64, u64)> = begin_write_hup_mark(r, slot, i, ev)
         if ready_before(mut r, mut t, slot, ev.error || closed_hup, now) is .Some((before, got)) {
             let draining: bool = r.phase is ReactorPhase.Draining
             if got {
@@ -875,7 +1229,9 @@ priv fn dispatch_core<T: Transport>(mut r: Reactor, mut t: T, now: Now, on_bytes
                 apply_drive_result(mut r, slot, outcome, now.ms)
             }
             if draining && r.slot_kind[slot] == KIND_HTTP { r.slots[slot].conn.close_after_write() }
+            let drained_any: bool = false
             while flush_owed(mut r, mut t, slot, ev.hangup, now.ms) {
+                drained_any = true
                 let outcome2: DriveResult = if ConnHandlerOps.is_active() {
                     received_handler_service_core(mut r.slots[slot].conn, cfg, now, draining)
                     DriveResult.None
@@ -886,6 +1242,9 @@ priv fn dispatch_core<T: Transport>(mut r: Reactor, mut t: T, now: Now, on_bytes
                 apply_drive_result(mut r, slot, outcome2, now.ms)
                 if draining && r.slot_kind[slot] == KIND_HTTP { r.slots[slot].conn.close_after_write() }
                 if r.slots[slot].conn.tx.len() == 0 { break }
+            }
+            if !got && !drained_any && write_mark is .Some((b_tx, b_tls)) {
+                close_stalled_write_hup(mut r, slot, b_tx, b_tls)
             }
             settle(mut r, mut t, slot, before)
         }
@@ -921,7 +1280,10 @@ pub fn Reactor.dispatch_with<T: Transport, H: Handler + ?Discard>(mut r: Reactor
 /// Like [[Reactor.dispatch_with]], using [[SocketTransport]].
 pub fn Reactor.dispatch_with_sockets<H: Handler + ?Discard>(mut r: Reactor, t: SocketTransport, mut h: H, now: Now) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     let none: NoTransport = NoTransport {}
-    provide { LiveSocketTransport(t), NoConnHandlerOps } { dispatch_with_core(mut r, mut none, mut h, now)? }
+    let fds_box: u64 = reactor_ensure_fds_box(mut r)
+    provide { LiveSocketTransport(.Some(t.listener), fds_box), NoConnHandlerOps } {
+        dispatch_with_core(mut r, mut none, mut h, now)?
+    }
 }
 
 priv fn finish_turn<T: Transport>(mut r: Reactor, mut t: T, now: Now) needs { std.sys.Poll, SocketTransportOps } {
@@ -1082,11 +1444,7 @@ priv fn ready_before<T: Transport>(mut r: Reactor, mut t: T, slot: u64, failed: 
         // Bytes kept behind a worker's reply run first. The socket is read once they are answered.
         got = true
     } else if !skip_read && interest(r.slots[slot].conn) == Interest.Read {
-        if r.slots[slot].conn.rx.cap() == 0 && r.rx_pool.len() > 0 {
-            if (try r.rx_pool.pop()).ok() is .Some(pooled) {
-                r.slots[slot].conn.rx = move pooled
-            }
-        }
+        rx_pool_pop(mut r.rx_pool, mut r.slots[slot].conn.rx)
         if has_body_len_hint(r.slots[slot].conn) && SocketTransportOps.is_live() {
             // Only batch bounded live-socket reads so `RX_BODY_READ_MAX` is strictly enforced per
             // turn; level-triggered polling ensures a budget break re-fires on the next wait.
@@ -1109,11 +1467,7 @@ priv fn ready_before<T: Transport>(mut r: Reactor, mut t: T, slot: u64, failed: 
                 }
             }
         } else {
-            let spare: u64 = if has_body_len_hint(r.slots[slot].conn) {
-                prepare_rx_for_body(mut r.slots[slot].conn, r.cfg)
-            } else {
-                SERVE_READ
-            }
+            let spare: u64 = rx_read_spare(mut r.slots[slot].conn, r.cfg)
             let wipe: bool = wants_wipe_rx(r.slots[slot].conn)
             match transport_read_wipe_aware(mut t, fd, mut r.slots[slot].conn, spare, wipe, false) {
                 Flow.Moved { n: _ } => got = true,
@@ -1171,6 +1525,55 @@ priv fn flush_owed<T: Transport>(mut r: Reactor, mut t: T, slot: u64, hangup: bo
     if flush(mut r.slots[slot].conn, mut t, fd, cfg, now_ms, mut r.tx_spare) { r.failed = r.failed + 1 }
     recycle_rx_if_drained(mut r, slot)
     r.slots[slot].conn.phase() is Phase.Reading { until_ms: _ } && r.slots[slot].conn.owed()
+}
+
+priv fn http_write_mark(r: Reactor, slot: u64) -> (u64, u64) needs { SocketTransportOps } {
+    let SlotState.Open { fd } = r.slots[slot].state else { return (0, 0) }
+    if r.slot_kind[slot] != KIND_HTTP { return (0, 0) }
+    let tx_rem: u64 = if interest(r.slots[slot].conn) == Interest.Write {
+        std.u64.saturating_sub(r.slots[slot].conn.tx.len(), r.slots[slot].conn.sent)
+    } else {
+        0
+    }
+    (tx_rem, SocketTransportOps.pending_write(fd))
+}
+
+/// On the cold non-writable hangup path, captures `(conn_tx_rem, transport_pending_write)` before
+/// `ready_before` when `slot` watched strictly `.Writable` entering this `r.ready` batch. Skips
+/// when an earlier same-token entry in `r.ready` may have narrowed `r.watched[slot]` (such as
+/// macOS kqueue split read/write filters) and folds later same-token entries before calling
+/// [[write_poll_errno]].
+priv fn begin_write_hup_mark(r: Reactor, slot: u64, ready_idx: u64, ev: std.sys.PollEvent) -> Option<(u64, u64)> needs { SocketTransportOps } {
+    if !ev.hangup || ev.writable || ev.error { return .None }
+    let want: std.sys.Interest = r.watched[slot]
+    if !(write_poll_errno(want, [ev]) is .Some) { return .None }
+    let folded: std.sys.PollEvent = ev
+    for j in 0..r.ready.len() {
+        if j == ready_idx || r.ready[j].token.raw != ev.token.raw { continue }
+        if j < ready_idx { return .None }
+        let other: std.sys.PollEvent = r.ready[j]
+        folded = std.sys.PollEvent {
+            token: ev.token,
+            readable: folded.readable || other.readable,
+            writable: folded.writable || other.writable,
+            hangup: folded.hangup || other.hangup,
+            error: folded.error || other.error,
+        }
+    }
+    if !(write_poll_errno(want, [folded]) is .Some) { return .None }
+    let (b_tx, b_tls) = http_write_mark(r, slot)
+    if b_tx == 0 && b_tls == 0 { .None } else { .Some((b_tx, b_tls)) }
+}
+
+/// Marks a `KIND_HTTP` slot hung up when a strictly write-only poll woke on a non-writable hangup
+/// and neither `conn.tx` nor layered-transport queued bytes shrank during this turn.
+priv fn close_stalled_write_hup(mut r: Reactor, slot: u64, before_tx: u64, before_tls: u64) needs { SocketTransportOps } {
+    if r.slot_kind[slot] != KIND_HTTP || !(r.slots[slot].state is SlotState.Open { .. }) { return }
+    if r.slots[slot].conn.phase() is Phase.Closed | Phase.Upgraded { return }
+    let (after_tx, after_tls) = http_write_mark(r, slot)
+    if after_tx >= before_tx && after_tls >= before_tls {
+        r.slots[slot].conn.hung_up()
+    }
 }
 
 /// Largest `tx` allocation kept in `Reactor.tx_spare` across flushes and slot releases.
@@ -1295,7 +1698,7 @@ priv fn release_with_reason<T: Transport>(mut r: Reactor, mut t: T, slot: u64, r
         r.closed_streams.push(ClosedStream { id, reason })
         if get_sse_slot(r, slot) is .Some(ss) {
             if ss.pause_reads { mark_wipe_rx(mut r.slots[slot].conn) }
-            if reason is .Closed && !(ss.finish is .Open) {
+            if stream_closes_cleanly(ss, reason) && r.slots[slot].conn.tx.len() <= r.slots[slot].conn.sent {
                 clean_sse = true
             }
         }
@@ -1307,7 +1710,7 @@ priv fn release_with_reason<T: Transport>(mut r: Reactor, mut t: T, slot: u64, r
     std.sys.Poll.deregister(mut r.poll, fd) ?? ()
     transport_close(mut t, fd)
     r.timers.set(slot, Option.None)
-    recycle_rx_on_close(mut r, slot)
+    rx_pool_recycle_on_close(mut r.rx_pool, mut r.slots[slot].conn)
     offer_tx_spare(mut r.slots[slot].conn.tx, mut r.tx_spare)
     r.slots[slot] = ConnSlot { state: SlotState.Free, conn: Conn.open(cfg, 0) }
     r.slot_kind[slot] = KIND_HTTP

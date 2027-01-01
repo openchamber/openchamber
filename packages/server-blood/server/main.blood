@@ -116,7 +116,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     let upload_max = upload_limit(std.sys.Env.var("OPENCHAMBER_FS_UPLOAD_MAX_BYTES") ?? "")
     let rules = web_rules(config)
     let upload_rules = web_rules(config)
-    provide { Managed(children), Routes(version, config, blocked, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), EnvironmentWorker(config, pages, reg), WebWork(rules), http.WorkerLane.FromPool(pool), http.LiteralLookup, http.PipeLane.Live(http.PipeConfig { client }), MovePipe(config), Projected(pages, config) } {
+    provide { tls.Unaudited, Managed(children), Routes(version, config, blocked, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), EnvironmentWorker(config, pages, reg), WebWork(rules), http.WorkerLane.FromPool(pool), http.LiteralLookup, http.PipeLane.Live(http.PipeConfig { client }), MovePipe(config), Projected(pages, config) } {
         scope {
             let previews = fork { preview_loop(pages,queue,bells) }
             let lanes = fork { upload_lanes(uploads, config, upload_rules, upload_max, upload_root, pages) }
@@ -603,7 +603,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                     // A standalone proxy setting never attests an instance.
                     config.upstream = 0
                     config.upstream_auth = ""
-                    provide { ocrepo.Native, FetchNative, ocorchestrator.Native, ocsquad.Files, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocruntimebinding.Wire, ocsessionmembership.Wire, ocunlockedsource.Wire, ocprincipal.Native, CoreChannel, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+                    provide { tls.Unaudited, ocrepo.Native, FetchNative, ocorchestrator.Native, ocsquad.Files, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocruntimebinding.Wire, ocsessionmembership.Wire, ocunlockedsource.Wire, ocprincipal.Native, CoreChannel, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
                         if ochandoff.has_managed_host() && (LaunchImage.check(1) != 1 || LaunchImage.delivery_attach() != 1) { return startup_refused("managed host") }
                         if !attach_account_prompt() || !owned_binding_attach() { return startup_refused("runtime binding") }
                         if ochandoff.has_unlock() && (!ochandoff.has_binding() ||
@@ -697,7 +697,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                 }
                 shortage = watch_launch(mut plugin)
                 let mark = opencode_mark(config, binary, plugin, switches)
-                let group = provide { ocprocess.Native, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+                let group = provide { tls.Unaudited, ocprocess.Native, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
                     match move opencode_recover(mut config, mark) {
                         .Ok(left) => move left,
                         .Err(reason) => { std.sys.Stdio.eprintln(reason); return 78 },
@@ -774,7 +774,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                 provide { ocorchestrator.Native } { orchestrator_stop(move db, timer) }
                 let _ = timer.into_inner()
             }
-            provide { GuestFiles, AutomationVM, ocorchestrator.Native, ocsquad.Files, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, ocpasskey.Native, ocuisecret.Native, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            provide { tls.Unaudited, GuestFiles, AutomationVM, ocorchestrator.Native, ocsquad.Files, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, ocpasskey.Native, ocuisecret.Native, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
                 if config.managed && (!ready(config) || !alive(children)) {
                     std.sys.Stdio.eprintln("OpenCode readiness failed")
                     return 1
@@ -856,7 +856,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
     defer checks.release()
     let refreshes = std.sync.Channel.new<u8>(1)
     defer refreshes.release()
-    provide { WatchDatabase(db, timer), ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), so_cli_env()) } {
+    provide { tls.Unaudited, WatchDatabase(db, timer), ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), so_cli_env()) } {
         scope {
             let chooser = fork { draft_loop(config,pages,drafts,checks) }
             let preferred = fork { draft_checks(config,pages,checks) }
@@ -984,8 +984,8 @@ priv fn serve_guests(wake: std.sync.Mutex<http.OffloadWake>, state: std.sync.Mut
         std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random,
         std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable, MoveWriters, WatchProbe, ocorchestrator.Native, ocsquad.Files, DesktopChannel, DuplexIO, ExternalCore, ModelCollation, LaunchImage }
     fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
-    provide { NativeGuestHost(state,service_db), NativeServiceHost(guests,service_db,state) } {
-        provide { GuestWorker(access,pages,guests,service_db), InstalledWait(config,guests,state,service_db) } {
+    provide { tls.Unaudited, NativeGuestHost(state,service_db), NativeServiceHost(guests,service_db,state) } {
+        provide { tls.Unaudited, GuestWorker(access,pages,guests,service_db), InstalledWait(config,guests,state,service_db) } {
             provide { SessionWorker(pages,config) } {
                 if ACCOUNT_IMAGE {
                     let active = open_account_guests(state,config)

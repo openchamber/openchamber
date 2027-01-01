@@ -5,15 +5,17 @@
 namespace http;
 
 
-/// The longest request head accepted, request line through the blank line; `414` for an oversized target, otherwise `431`.
+/// Default longest request head accepted, request line through the blank line; `414` for an
+/// oversized target, otherwise `431`. Override via [[Config.max_head]] or [[Conn.with_limits]].
 pub const http.MAX_HEAD: u64 = 8192;
 
-/// The most header lines accepted in one request; more is `431`.
+/// Default most header lines accepted in one request; more is `431`. Override via
+/// [[Config.max_headers]] or [[Conn.with_limits]].
 pub const http.MAX_HEADERS: u64 = 32;
 
 /// Per-connection parser and body limits. The defaults match [[MAX_HEAD]],
-/// [[MAX_HEADERS]] and [[Config.max_body]]; raise them with
-/// [[Conn.with_limits]] for an edge that accepts large headers or uploads.
+/// [[MAX_HEADERS]] and [[Config.max_body]]. Configure servers through [[Config.max_head]] and
+/// [[Config.max_headers]], or override one connection with [[Conn.with_limits]].
 /// A `max_body` of `0` leaves the connection's `Config.max_body` in charge (standalone
 /// [[next_request_with_limits]] has no `Config` and enforces `max_body` literally, including `0`).
 @derive(std.Eq, std.Show, Copy)
@@ -1604,11 +1606,20 @@ pub fn http.header(rx: [u8], head: http.RequestHead, name: str) -> std.bytes.Spa
     http.header_in(rx, head.headers, name)?
 }
 
+/// Returns `lines`'s exclusive end offset when it fits in both `rx_len` and `u32`, so every
+/// sub-span offset and length returned by [[http.header_in]] fits in `std.bytes.Span`.
+@inline
+priv fn header_lines_end(rx_len: u64, lines: std.bytes.Span) -> Option<u64> {
+    let end: u64 = lines.off.to_u64() + lines.len.to_u64()
+    if end > rx_len || end > std.u32.MAX.to_u64() { .None } else { .Some(end) }
+}
+
 /// Verifies a candidate line start `pos` where `rx[pos + nb.len()] == ':'` and the coarse first/last
 /// folded-byte checks already succeeded, returning its OWS-trimmed value span on an exact ASCII
 /// case-insensitive match. Kept out of line so the SIMD candidate scan stays free of register spills.
 @overflow(wrap)
-priv fn header_value_at(rx: [u8], pos: u64, end: u64, nb: [u8]) -> Option<std.bytes.Span> requires end <= rx.len {
+priv fn header_value_at(rx: [u8], pos: u64, end: u64, nb: [u8]) -> Option<std.bytes.Span>
+    requires end <= rx.len && end <= std.u32.MAX.to_u64() {
     let nlen: u64 = nb.len()
     let colon: u64 = pos + nlen
     if colon >= end || scan_byte_inner(nb, 0, nlen, 58) < nlen || !eq_ci_at(rx, pos, nb) {
@@ -1677,14 +1688,16 @@ priv fn scan_header_pair(lf_s: [u8], col_s: [u8], n: u64, from: u64) -> u64 {
 }
 
 /// The value of the first header named `name` among the header lines `lines` of `rx` (each
-/// ending in CRLF), as `http.header` gives it: the one header lookup, for a request's head and
-/// a reply's alike.
+/// ending in CRLF), as `http.header` gives it: one lookup for a request head and a reply alike.
+/// Fails with `std.NotFound` when `lines` extends past `rx` or `std.u32.MAX`.
 @overflow(wrap)
 pub fn http.header_in(rx: [u8], lines: std.bytes.Span, name: str) -> std.bytes.Span fails { std.NotFound } {
     let start: u64 = lines.off.to_u64()
-    let end: u64 = start + lines.len.to_u64()
+    let .Some(end) = header_lines_end(rx.len, lines) else {
+        fail std.NotFound {}
+    }
     let nlen: u64 = name.len
-    if end > rx.len || nlen == 0 || end - start <= nlen {
+    if nlen == 0 || end - start <= nlen {
         fail std.NotFound {}
     }
     let nb: [u8] = name
