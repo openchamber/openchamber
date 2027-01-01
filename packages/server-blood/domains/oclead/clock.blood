@@ -499,20 +499,24 @@ pub fn review_in(db: ocorchestrator.Db, owner: str, unsaved: u64) -> Option<u64>
     .Some(if until > spent { until - spent } else { 0 })
 }
 
+priv fn words(row: std.json.Value, key: str) -> ocorchestrator.Value {
+    let value = text(row,key)
+    if value == "" { .Null } else { .Text(value) }
+}
+
 /// Keeps what an agent on another computer is called and spent.
 pub fn save_worker(db: ocorchestrator.Db, owner: str, row: std.json.Value) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
     let node = text(row,"node")
     let id = text(row,"id")
     if owner == "" || node == "" || id == "" { return }
-    let words = { key: str => if text(row,key) == "" { ocorchestrator.Value.Null } else { ocorchestrator.Value.Text(text(row,key)) } }
     let tokens: ocorchestrator.Value = if field(row,"tokens").as_u64() is .Some(n) { .Integer(n.to_i64()) } else { .Null }
     let cost: ocorchestrator.Value = if field(row,"cost").as_f64() is .Some(n) { .Real(n) } else { .Null }
     let machine: ocorchestrator.Value = if text(row,"name") == "" { .Text(node.clone()) } else { .Text(text(row,"name")) }
     db.run(r#"INSERT INTO lead_workers(owner,member,parent,session,machine,title,pool,settled,tokens,cost,born) VALUES(?,?,?,?,?,?,NULL,?,?,?,NULL)
         ON CONFLICT(owner,member) DO UPDATE SET parent=excluded.parent,machine=COALESCE(?,lead_workers.machine),title=COALESCE(excluded.title,lead_workers.title),
         settled=excluded.settled,tokens=COALESCE(excluded.tokens,lead_workers.tokens),cost=COALESCE(excluded.cost,lead_workers.cost)"#,
-        [.Text(owner.clone()),.Text("$node:$id"),.Text(text(row,"parent")),.Text(id),machine,words("title"),.Integer(if flag(row,"settled") { 1 } else { 0 }),
-            tokens,cost,words("name")])?
+        [.Text(owner.clone()),.Text("$node:$id"),.Text(text(row,"parent")),.Text(id),machine,words(row,"title"),.Integer(if flag(row,"settled") { 1 } else { 0 }),
+            tokens,cost,words(row,"name")])?
 }
 
 priv const LEAD_TABLES: str = "board_marks lead_assignments lead_publications lead_chat_replies lead_seen_input lead_objectives lead_directions lead_workers lead_intervals lead_decisions lead_pending_answers lead_facts lead_quota_cursors lead_clocks lead_summaries lead_pool_rows lead_strategy lead_reviews"
