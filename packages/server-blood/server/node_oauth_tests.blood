@@ -13,7 +13,7 @@ test "paired project background reads reject a different selector and retain rep
     assert node_boot_query(81,folder,[("path","../one.md")]).is_none()
     assert node_boot_query(81,folder,[("path","one"),("path","two")]).is_none()
     assert node_boot_query(110,"/nodes/40a2722866ed",[("directory",folder.clone())]).is_none()
-    assert !node_background(184) && node_background(186)
+    assert !node_background(184) && !node_background(154) && node_boot_read(154)
     assert !node_background(695) && !node_background(194) && !node_background(1297)
 }
 

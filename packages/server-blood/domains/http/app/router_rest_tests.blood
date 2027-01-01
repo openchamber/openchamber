@@ -131,3 +131,26 @@ test "a route that takes any tail gets every well-formed last segment and no oth
         assert r.match_bytes(Method.Get, bytes, mut spans) is MatchResult.NotFound
     }
 }
+
+test "a name before the last segment is as free as the last one, and a final slash changes nothing" {
+    let b: RouterBuilder = RouterBuilder.new()
+    try {
+        b.add(Method.Get, "/agents", 1)?
+        b.add(Method.Get, "/agents/{name}", 2, RoutePolicy { encoding: .Encoded })?
+        b.add(Method.Get, "/agents/{name}/config", 3, RoutePolicy { encoding: .Encoded })?
+        b.add(Method.Get, "/agents/{name}/strict", 4, RoutePolicy { encoding: .Encoded })?
+        b.add(Method.Get, "/*path", 9)?
+    } catch {
+        _ => assert false,
+    }
+    b.take_the_rest(9)
+    b.take_any_tail(2)
+    b.take_any_tail(3)
+    let r = rest_compile(move b)
+    for (path, want) in [("/agents/", 1u32), ("/agents/a%2F..%2Fb", 2), ("/agents/a%0Ab/config", 3), ("/agents/..%2Fb/config/", 3),
+        ("/agents/a/strict/", 4), ("/agents/..%2Fb/strict", 9), ("/other/", 9)] {
+        let spans = rest_spans()
+        let bytes: [u8] = path
+        if r.match_bytes(Method.Get, bytes, mut spans) is MatchResult.Found { index, .. } { assert index.to_u32() == want } else { assert false }
+    }
+}

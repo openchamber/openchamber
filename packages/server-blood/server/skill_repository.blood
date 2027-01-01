@@ -14,7 +14,7 @@ priv const INSTALL_FILES: u64 = 8
 
 // system: no identity was chosen. Such a read may follow a renamed repository
 // and uses the proxy, as web does. proxy is empty for the launch environment.
-priv struct SkillAccount { user: str = "", token: str = "", proxy: str = "", system: bool = true }
+priv struct SkillAccount { user: str = "", token: str = "", proxy: str = "", system: bool = true, ssh: bool = false }
 
 // The request must end: no time is left, or its files are too large together.
 priv struct SkillStop { reason: str }
@@ -90,7 +90,7 @@ priv fn skill_instance(provider: str, instance: str) -> str {
 
 // A chosen identity is used or refused. It never turns into an anonymous read.
 priv fn skill_identity(config: Access, identity: std.json.Value, source: str) -> SkillAccount
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } fails { http.Response } {
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } fails { http.Response } {
     let parsed_repo: Option<ocskills.Repository> = try ocskills.repository(source)
     let target = source.clone()
     if parsed_repo is .Some(repo) { target = repo.address() }
@@ -115,7 +115,11 @@ priv fn skill_identity(config: Access, identity: std.json.Value, source: str) ->
     let parsed: Option<ocskills.Repository> = try ocskills.repository(source)
     let .Some(repo) = parsed else { return SkillAccount { proxy: proxy.clone() } }
     if transport == "ssh" && !field_text(profile, "sshCredentialId").is_empty() {
-        fail skill_failure(501, "networkError", "This server cannot use SSH Git identities yet")
+        let reference = "ocgit:v1:ssh:${sb_encoded(field_text(profile, "sshCredentialId"))}"
+        let .Some(row) = sb_key(config.profile.path, reference, .Some(config.clone())) else { fail skill_denied(config, "Authentication required to access this repository") }
+        let credential = field_text(row, "passphraseCredentialId")
+        let phrase = if credential.is_empty() { "" } else { sb_phrase_read(config, credential) ?? fail skill_denied(config, "Authentication required to access this repository") }
+        return SkillAccount { user: field_text(row, "privateKeyPath"), token: phrase, system: false, ssh: true }
     }
     let account = profile.get("account") ?? .Null
     let provider = field_text(account, "provider")
@@ -175,17 +179,17 @@ priv fn skill_wait(job: u64) -> i64 needs { FetchNative, std.sys.Clock } {
     FetchNative.skill_result(job)
 }
 
-priv fn skill_open(repo: ocskills.Repository, account: SkillAccount, path: str, seconds: u64, files: u64, commit: str) -> i64
+priv fn skill_clone(repo: ocskills.Repository, account: SkillAccount, path: str, seconds: u64, files: u64, commit: str) -> i64
     needs { FetchNative, std.sys.Clock } {
     provide { std.mem.Arena } {
         let dir = std.ffi.CStr.from_str(path) ?? return -1
-        let url = std.ffi.CStr.from_str(repo.address()) ?? return -1
+        let url = std.ffi.CStr.from_str(if account.ssh { "git@${repo.host}:${repo.name}.git" } else { repo.address() }) ?? return -1
         let user = std.ffi.CStr.from_str(account.user) ?? return -1
         let token = std.ffi.CStr.from_str(account.token) ?? return -1
         let proxy = std.ffi.CStr.from_str(account.proxy) ?? return -1
         let branch = std.ffi.CStr.from_str(repo.branch) ?? return -1
         let wanted = std.ffi.CStr.from_str(commit) ?? return -1
-        skill_wait(FetchNative.skill_open(dir, url, user, token, proxy, branch, wanted, if account.system { 1 } else { 0 }, seconds, files))
+        skill_wait(FetchNative.skill_open(dir, url, user, token, proxy, branch, wanted, if account.ssh { 2 } else if account.system { 1 } else { 0 }, seconds, files))
     }
 }
 
@@ -194,8 +198,6 @@ priv fn skill_open(repo: ocskills.Repository, account: SkillAccount, path: str, 
 priv fn skill_download(config: Access, repo: ocskills.Repository, account: SkillAccount, purpose: str, seconds: u64, files: u64, commit: str = "") -> SkillDownload
     needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { http.Response } {
     let failed = skill_failure(500, "networkError", "Failed to clone repository")
-    // Credentials in the address would bypass the saved accounts.
-    if repo.host.contains("@") { fail skill_denied(config, "Authentication required to access this repository") }
     let seed = std.enc.hex_str(std.sys.Random.bytes(12) ?? fail failed)
     let folder = "$SKILL_TEMP$purpose-$seed"
     let root = if std.os.target() is .Windows { ocdirlock.temporary() } else { "/tmp" }
@@ -206,7 +208,7 @@ priv fn skill_download(config: Access, repo: ocskills.Repository, account: Skill
         skill_sweep(dir, machine_time())
         ocdirlock.make_private(dir, folder) ?? fail failed
     }
-    let handle = skill_open(repo, account, "$root/$folder", seconds, files, commit)
+    let handle = skill_clone(repo, account, "$root/$folder", seconds, files, commit)
     if handle < 0 {
         skill_drop(folder, root)
         if handle == -2 { fail skill_denied(config, "Authentication required to access this repository") }
@@ -301,7 +303,7 @@ priv fn skill_read_scan(config: Access, repo: ocskills.Repository, account: Skil
 }
 
 priv fn skill_scan_request(config: Access, body: std.json.Value) -> http.Response
-    needs { FetchNative, ModelCollation, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { http.Client, std.sys.Process, FetchNative, ModelCollation, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let source = field_text(body, "source")
     let account = skill_identity(config, body.get("gitIdentityId") ?? .Null, source) catch { answer => return answer }
     let repo = ocskills.repository(source) catch { reason => return skill_failure(400, "invalidSource", reason.message(source)) }
@@ -372,21 +374,9 @@ priv fn skill_installed(config: Access, dir: str, records: Vec<std.json.Value>, 
     result.finish()
 }
 
-priv fn skill_names(config: Access, dir: str) -> Set<str> needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { http.Response } {
-    let paths = skill_paths(config, dir, false)?
-    let reader = ocskills.Reader.new()
-    let request = reader.begin(paths)
-    let listed = reader.list(request, skill_upstream(config, false), std.sys.Clock.now() / 1000000)
-    if listed.status != 200 { fail skill_failure(500, "unknown", "Failed to list skills") }
-    let names: Set<str> = Set.new()
-    let rows = (std.json.Value.parse(listed.json) ?? .Null).get("skills") ?? .Null
-    for i in 0..rows.len() { let _ = names.insert(field_text(rows.at(i) ?? .Null, "name")) }
-    names
-}
-
-priv fn skill_source_request(config: Access, dir: str, entry: ocskills.CatalogSource, id: str, refresh: bool) -> http.Response
-    needs { http.Client, FetchNative, ModelCollation, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
-    let names = skill_names(config, dir) catch { answer => return answer }
+priv fn skill_source_request(config: Access, dir: str, entry: ocskills.CatalogSource, id: str, refresh: bool, machine: bool) -> http.Response
+    needs { std.sys.Process, http.Client, FetchNative, ModelCollation, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let names = skill_names(skill_call(config, !dir.is_empty(), machine))
     let repo = ocskills.repository(entry.source) catch { reason => return skill_failure(400, "invalidSource", reason.message(entry.source)) }
     let subpath = if entry.subpath.is_empty() { repo.subpath.clone() } else { entry.subpath.clone() }
     let account = skill_identity(config, .Str(entry.identity.clone()), entry.source) catch { answer => return answer }
@@ -581,8 +571,8 @@ priv fn skill_files(d: SkillDownload, plans: Vec<ocskills.Plan>, refusals: ocski
 }
 
 priv fn skill_install_request(config: Access, dir: str, body: std.json.Value, meta: http.RequestMeta,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>, skills: std.sync.Shared<std.sync.Mutex<Skills>>) -> http.Response
-    needs { FetchNative, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>) -> http.Response
+    needs { http.Client, std.sys.Process, FetchNative, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let source = field_text(body, "source")
     let scope = field_text(body, "scope")
     if scope == "project" && dir.is_empty() { return skill_failure(400, "invalidSource", "Project installs require a directory parameter") }
@@ -650,17 +640,16 @@ priv fn skill_install_request(config: Access, dir: str, body: std.json.Value, me
     }
     let tail = if installed.is_empty() { "\"requiresReload\":false,\"message\":\"No skills were installed\"" }
         else { "\"success\":true,\"message\":\"Skills installed successfully.\"" }
-    if !installed.is_empty() { skills.with_mutex { mut s => s.reader.invalidate() } }
     json(200, "{\"ok\":true,\"installed\":${std.json.encode(installed)},\"skipped\":[${std.text.join(skipped, ",")}],$tail}")
 }
 
 priv fn skill_repository_request(req: http.Request, meta: http.RequestMeta, config: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>, reader: std.sync.Mutex<ocsettings.Reader>,
-    skills: std.sync.Shared<std.sync.Mutex<Skills>>) -> http.Response
-    needs { http.Client, FetchNative, ModelCollation, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
-    let call = catalog_open(req, meta, config, pages) catch { answer => return answer }
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { std.sys.Process, http.Client, FetchNative, ModelCollation, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let call = catalog_open(req, config) catch { answer => return answer }
+    let config = call.config
     if meta.route_id == 1673 { return skill_scan_request(config, call.body) }
-    if meta.route_id == 1674 { return skill_install_request(config, call.dir, call.body, meta, pages, writes, skills) }
+    if meta.route_id == 1674 { return skill_install_request(config, call.dir, call.body, meta, pages, writes) }
     let id = ""
     let refresh = false
     for (key, value) in parameters(req) ?? [] {
@@ -673,5 +662,5 @@ priv fn skill_repository_request(req: http.Request, meta: http.RequestMeta, conf
     let .Some(entry) = ocskills.catalog_source(rows, !call.env.hides_skill_catalogs(), id) else {
         return skill_failure(404, "invalidSource", "Unknown source")
     }
-    skill_source_request(config, call.dir, entry, id, refresh)
+    skill_source_request(config, call.dir, entry, id, refresh, machine_only(req))
 }

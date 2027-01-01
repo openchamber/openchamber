@@ -1,0 +1,179 @@
+namespace occonfig
+
+// Single settings in the user's own OpenCode config. Each `with_` function
+// takes the parsed file and returns the whole new one.
+priv fn section_of(doc: std.json.Value, key: str) -> std.json.Value {
+    let value = field(doc, key)
+    if value.is_object() { value } else { std.json.object().finish() }
+}
+
+priv fn kept(doc: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    if value.len() == 0 { without(doc, key) } else { assign(doc, key, value) }
+}
+
+priv fn set_or_drop(doc: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    if value.is_null() { without(doc, key) } else { assign(doc, key, value) }
+}
+
+priv fn user_layer(p: Paths) -> Layer needs { std.sys.Fs } fails { Failure } {
+    let layers = read_layers(p)?
+    let layer = if layers.custom.path.is_empty() { layers.user } else { layers.custom }
+    sound(layer)?
+    layer
+}
+
+pub fn user_config(p: Paths) -> std.json.Value needs { std.sys.Fs } fails { Failure } { user_layer(p)?.config }
+
+// The file that was written, or "" when it already said so.
+pub fn save_user(p: Paths, next: std.json.Value) -> str needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let layer = user_layer(p)?
+    if plain(layer.config).encode() == plain(next).encode() { return "" }
+    write_config(layer.path, next)?
+    layer.path
+}
+
+// Why the change could not be saved, or nothing.
+pub fn change_user(p: Paths, change: std.json.Value -> std.json.Value) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
+    let doc = user_config(p) catch { Failure { message, .. } => return .Some(.Str(message)) }
+    let _ = save_user(p, change(doc)) catch { Failure { message, .. } => return .Some(.Str(message)) }
+    .None
+}
+
+pub fn with_warming(doc: std.json.Value, enabled: bool) -> std.json.Value {
+    if !enabled { return without(doc, "warming") }
+    let old = field(doc, "warming")
+    if old.is_object() || old.is_array() { doc.clone() } else { assign(doc, "warming", .Bool(true)) }
+}
+
+pub fn with_flag(doc: std.json.Value, flag: str, enabled: bool) -> std.json.Value {
+    assign(doc, "experimental", assign(section_of(doc, "experimental"), flag, .Bool(enabled)))
+}
+
+pub fn with_websearch(doc: std.json.Value, selection: std.json.Value) -> std.json.Value {
+    if selection.is_null() { return without(doc, "websearch") }
+    if selection.as_str() is .Some(provider) { return assign(doc, "websearch", one("provider", .Str(provider))) }
+    assign(doc, "websearch", .Bool(false))
+}
+
+// The file of the project that decides over the user's own choice of web search.
+pub fn websearch_override(p: Paths) -> std.json.Value needs { std.sys.Fs } {
+    let files = folder_files(p)
+    files.reverse()
+    for path in files {
+        let config = read_config(path) ?? continue
+        if has(config, "websearch") { return if path == p.custom { .Null } else { .Str(path.clone()) } }
+    }
+    .Null
+}
+
+priv fn token_count(value: std.json.Value) -> Option<std.json.Value> {
+    let n = value.as_f64() ?? return .None
+    if !(n >= 0.0 && n <= 10000000.0) { return .None }
+    let whole = n.to_u64()
+    if whole.to_f64() != n { return .None }
+    .Some(std.json.Value.parse("$whole") ?? return .None)
+}
+
+// A share from 1% to under 100%, such as "20%" or "12.5%".
+priv fn token_share(text: str) -> bool {
+    let end = text.len()
+    if end < 2 || text.byte(end - 1) != '%' || text.byte(0) < '1' || text.byte(0) > '9' { return false }
+    let i: u64 = 1
+    if text.byte(i) != '.' && i < end - 1 {
+        if !digit(text.byte(i)) { return false }
+        i += 1
+    }
+    if i == end - 1 { return true }
+    if text.byte(i) != '.' || i + 1 == end - 1 { return false }
+    for at in i + 1..end - 1 { if !digit(text.byte(at)) { return false } }
+    true
+}
+
+/// The accepted compaction change with plain numbers, or `.None`.
+pub fn compaction_update(body: std.json.Value) -> Option<std.json.Value> {
+    if !body.is_object() { return .None }
+    let out = std.json.object()
+    for key in names(body) {
+        let value = field(body, key)
+        match key {
+            "auto" | "background" => {
+                if value.as_bool().is_none() { return .None }
+                out.push(key, value)
+            },
+            "buffer" | "keepTokens" => {
+                if !value.is_null() && !(key == "buffer" && token_share(value.as_str() ?? "")) {
+                    if value.is_str() { return .None }
+                    let .Some(count) = token_count(value) else { return .None }
+                    value = count.clone()
+                }
+                out.push(key, value)
+            },
+            _ => return .None,
+        }
+    }
+    .Some(out.finish())
+}
+
+pub fn with_compaction(doc: std.json.Value, update: std.json.Value) -> std.json.Value {
+    if update.len() == 0 { return doc.clone() }
+    let next = section_of(doc, "compaction")
+    for key in ["auto", "background", "buffer"] { if has(update, key) { next = set_or_drop(next, key, field(update, key)) } }
+    if has(update, "keepTokens") { next = kept(next, "keep", set_or_drop(section_of(next, "keep"), "tokens", field(update, "keepTokens"))) }
+    let out = kept(doc, "compaction", next)
+    // OpenCode releases before the setting moved read this one.
+    if has(update, "background") { out = assign(out, "experimental", assign(section_of(out, "experimental"), "background_compaction", field(update, "background"))) }
+    out
+}
+
+priv fn video_section(doc: std.json.Value) -> std.json.Value fails { Failure } {
+    let video = field(field(doc, "experimental"), "video_generate")
+    let whole = !has(doc, "experimental") || field(doc, "experimental").is_object()
+    if !whole || (has(field(doc, "experimental"), "video_generate") && !video.is_object() && !video.is_bool()) { fail Failure { message: "Invalid video settings" } }
+    video
+}
+
+pub fn video_model(doc: std.json.Value) -> str fails { Failure } {
+    let video = video_section(doc)?
+    let out = std.json.object()
+    out.push("disabled", .Bool(video == .Bool(false)))
+    out.push("model", known(model_name(field(video, "model"), "")))
+    out.finish().encode()
+}
+
+priv fn model_part(text: str) -> bool {
+    if text.is_empty() || js_trim(text) != text { return false }
+    for c in text.chars() {
+        if c == '#' || c == '{' || c == '}' || c < 32 || (c >= 127 && c < 160) { return false }
+    }
+    true
+}
+
+/// `.None` for anything but exactly one `model`, a provider/model name or null.
+pub fn video_update(body: std.json.Value) -> Option<std.json.Value> {
+    if !body.is_object() || body.len() != 1 { return .None }
+    let value = body.get("model") ?? return .None
+    if value.is_null() { return .Some(value) }
+    let name = value.as_str() ?? return .None
+    let length: u64 = 0
+    for _ in name.chars() { length += 1 }
+    let slash = name.find("/") ?? return .None
+    let provider = name[0..slash].clone()
+    let model = name[slash + 1..name.len()].clone()
+    if length > 512 || !model_part(provider) || !model_part(model) { return .None }
+    if provider == "." || provider == ".." || model == "." || model == ".." { return .None }
+    for c in provider.chars() {
+        let one = ""
+        std.text.push_char(mut one, std.text.Char(c))
+        if js_trim(one).is_empty() { return .None }
+    }
+    .Some(value)
+}
+
+pub fn with_video_model(doc: std.json.Value, model: std.json.Value) -> std.json.Value fails { Failure } {
+    let video = video_section(doc)?
+    if video == .Bool(false) && !model.is_null() { fail Failure { message: "Video generation is disabled" } }
+    let options = if video.is_object() { video } else { std.json.object().finish() }
+    if model.is_null() && !has(options, "model") { return doc.clone() }
+    if !model.is_null() && model_name(field(options, "model"), "") == (model.as_str() ?? "") { return doc.clone() }
+    kept(doc, "experimental", kept(section_of(doc, "experimental"), "video_generate", set_or_drop(options, "model", model)))
+}

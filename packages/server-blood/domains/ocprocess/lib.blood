@@ -21,6 +21,27 @@ pub fn Child.running(mut c: Child) -> bool needs { std.os.Libc } fails { std.sys
     c.process[0].try_wait()?.is_none()
 }
 
+pub fn signal_name(number: i32) -> str {
+    match number { 1 => "SIGHUP", 2 => "SIGINT", 4 => "SIGILL", 6 => "SIGABRT", 9 => "SIGKILL", 11 => "SIGSEGV", 15 => "SIGTERM", _ => "$number" }
+}
+
+/// How the process ended, as `code 1` or `signal SIGKILL`. Empty while it runs.
+pub fn Child.ending(mut c: Child) -> str needs { std.os.Libc } {
+    if c.process.is_empty() { return "" }
+    let ended: Option<std.sys.Exit> = c.process[0].wait_within(1000000000) ?? .None
+    match ended {
+        .Some(.Code(code)) => "code $code",
+        .Some(.Signal(number)) => "signal ${signal_name(number.to_i32())}",
+        _ => "",
+    }
+}
+
+/// What the process printed before it announced a port.
+pub fn Child.printed(c: Child) -> str { std.text.from_utf8_lossy(c.output.view_of()).trim().clone() }
+
+/// The file with what a launched process wrote to its error output, in its profile.
+pub const ERRORS: str = "stderr.log"
+
 priv fn announced(line: str, hostname: str = "127.0.0.1") -> u16 {
     let url = ""
     if line.starts_with("{") {
@@ -70,7 +91,7 @@ pub fn Child.listening(mut c: Child, budget: u64) -> bool
                     let exit = c.process[0].try_wait() ?? fail .Output
                     if exit.is_some() { fail .Exited }
                     validate(c.lock, c.home)?
-                    if !c.launch.is_empty() { owner_save(c.lock, c.home, c.secret, c.launch, port)? }
+                    if !c.launch.is_empty() { owner_save(c.lock, c.home, c.secret, c.launch, port, c.process[0].pid().to_u64())? }
                     c.bound = port
                     return true
                 }
@@ -97,6 +118,13 @@ pub struct RetryPlugin {
     pub extra: Vec<str> = []
     /// The user's variables. A name this launch sets itself stays as set.
     pub variables: Vec<(str, str)> = []
+    /// The Node that runs a bundled server, and the flags it needs there.
+    pub node: str = ""
+    /// Where the program works. Empty means the private folder of the launch.
+    pub folder: str = ""
+    /// The port it listens on, or 0 for a free one.
+    pub port: u16 = 0
+    pub node_args: Vec<str> = []
 }
 
 // The environment of a launch. The second value is where the launcher's own variables begin.
@@ -113,7 +141,8 @@ priv fn variables(profile: str, plugin: RetryPlugin, config_file: str, user: Vec
         // The user's saved variables below win over these, HOME stays.
         if name == "PATH" { env[0] = "PATH=$value" } else if name == "HOME" { env.push("HOME=$value") }
     }
-    env.push("OPENCODE_DISABLE_AUTOUPDATE=1")
+    // In the home of the user the program updates itself as it does anywhere else.
+    if user.is_empty() { env.push("OPENCODE_DISABLE_AUTOUPDATE=1") }
     env.push("OPENCODE_PASSWORD=$secret")
     env.push("OPENCODE_SERVER_PASSWORD=$secret")
     if !config_file.is_empty() { env.push("OPENCODE_CONFIG=$config_file") }
@@ -126,9 +155,10 @@ priv fn variables(profile: str, plugin: RetryPlugin, config_file: str, user: Vec
         env.push("OPENCHAMBER_LIMIT_GENERATION=${plugin.generation}")
     }
     for item in plugin.extra { env.push(item.clone()) }
+    if !plugin.folder.is_empty() { env.push("OPENCHAMBER_OPENCODE_PROFILE=$profile") }
     let own = env.len()
     for (name, value) in plugin.variables {
-        if name == "PATH" && !value.is_empty() { env[0] = "PATH=$value:/usr/bin:/bin" }
+        if name == "PATH" && !value.is_empty() { env[0] = if user.is_empty() { "PATH=$value:/usr/bin:/bin" } else { "PATH=$value" } }
         let taken = reserved(name)
         for i in 0..own { if env[i].starts_with("$name=") { taken = true } }
         if !taken { env.push("$name=$value") }

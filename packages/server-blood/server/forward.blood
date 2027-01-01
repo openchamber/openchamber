@@ -121,7 +121,7 @@ priv fn forward_admission(
         if (req.method() == http.Method.Get || req.method() == http.Method.Head) {
             // The list holds every stored key, and no client of a paired machine reads it.
             if forward_hub_config_read(path) || forward_address(path) == "/api/credential" {
-                return .Reply(http.Response.text(403, "Forbidden"))
+                return .Reply(web_send_status(403))
             }
         }
         return .Proceed
@@ -896,20 +896,6 @@ priv fn forward_config_filter(body: [u8], secrets: Map<str, Set<str>>) -> Option
     .Some(std.bytes.of_str(encoded))
 }
 
-priv fn forward_hub_catalog(method: http.Method, path: str) -> Option<occatalog.View> {
-    if method != http.Method.Get && method != http.Method.Head { return .None }
-    let key = forward_address(path)
-    if key == "/api/provider" { return .Some(occatalog.View.Providers) }
-    if key == "/api/model" { return .Some(occatalog.View.Models) }
-    if key == "/api/model/default" { return .Some(occatalog.View.Default) }
-    let prefix = "/api/provider/"
-    if key.starts_with(prefix) && key.len() > prefix.len() && !key[prefix.len()..key.len()].contains("/") &&
-        key != "/api/provider/disabled" {
-        return .Some(occatalog.View.Provider)
-    }
-    .None
-}
-
 priv fn forward_collapse_path(path: str) -> str {
     // Dot segments resolve here as a URL parser would, so that every check sees the address that is sent.
     let kept: Vec<str> = []
@@ -1166,24 +1152,6 @@ priv fn forward(req: http.Request, meta: http.RequestMeta, config: Access, pages
             return .Reply(http.Response { status: reply.status, content_type: kind, headers: "",
                 body: .Bytes(move body) })
         }
-    }
-    let catalog = forward_hub_catalog(method, path.clone())
-    if catalog is .Some(view) && hub(req, config).is_some() {
-        let reply = http.Client.execute(upstream.with_max_response_bytes(33554432))
-            ?? return .Reply(problem(503, "OpenCode service unavailable"))
-        let kind = reply.headers.get("content-type") ?? "application/json; charset=utf-8"
-        if reply.status < 200 || reply.status > 299 {
-            return .Reply(http.Response { status: reply.status, content_type: kind,
-                headers: "", body: .Bytes([]) })
-        }
-        if method == http.Method.Head {
-            return .Reply(http.Response { status: reply.status, content_type: kind, headers: "", body: .Bytes([]) })
-        }
-        let .Some(body) = occatalog.project(view, reply.body) else {
-            return .Reply(problem(503, "OpenCode service unavailable"))
-        }
-        return .Reply(http.Response { status: reply.status, content_type: kind, headers: "",
-            body: .Bytes(std.bytes.Bytes.into_vec(move body)) })
     }
     .Pipe { upstream, flight: http.FlightId.new(1) }
 }

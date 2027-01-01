@@ -587,8 +587,8 @@ pub fn RouterBuilder.trim_encoded_spaces(mut b: RouterBuilder, route: u32) {
     let _ = b.trimmed_tail.insert(route)
 }
 
-/// Gives the last `{param}` of `route` any segment with valid escapes, slashes, dots and spaces
-/// included, as Express does. Only for values that never become a path.
+/// Gives the last `{param}` of `route`, and the `.Encoded` ones before it, any segment with valid escapes, slashes, dots and spaces
+/// included, as Express does. A handler that makes a path of one checks it first.
 pub fn RouterBuilder.take_any_tail(mut b: RouterBuilder, route: u32) {
     let _ = b.any_tail.insert(route)
 }
@@ -2059,6 +2059,21 @@ priv fn dispatch_leaf_fallback(r: Router, li: u64, method: Method, param_count: 
     MatchResult.WrongMethod { allow: r.allow_buf[a_off..a_off + a_len] }
 }
 
+// Express takes `/a/` for the route `/a`. Here the leftover route would get it.
+priv fn match_path_end(method: Method, r: Router, path: [u8], has_pct: bool, path_has_enc_slash: bool, mut rejected: u32, mut spans: [ParamSpan; 16]) -> (u32, u8) {
+    let (leaf, count) = match_path_leaf(method, r, path, has_pct, path_has_enc_slash, mut rejected, mut spans)
+    if r.rest.is_empty() || path.len < 2 || path[path.len - 1] != '/' || (leaf != NO_LEAF && !r.rest.contains(leaf_route(r, leaf, method))) { return (leaf, count) }
+    let short = path[0..path.len - 1]
+    let fixed = if r.has_literal_pct { NO_LEAF } else { static_lookup(r, short) }
+    if fixed != NO_LEAF && leaf_takes(r, fixed, method) { return (fixed, 0u8) }
+    let inner: [ParamSpan; 16] = [EMPTY_PARAM_SPAN; 16]
+    let ignored = NO_LEAF
+    let (other, found) = match_path_leaf(method, r, short, has_pct, path_has_enc_slash, mut ignored, mut inner)
+    if other == NO_LEAF || !leaf_takes(r, other, method) || r.rest.contains(leaf_route(r, other, method)) { return (leaf, count) }
+    spans = inner
+    (other, found)
+}
+
 /// Callers with `!r.has_literal_pct` must have already checked `static_lookup(r, path)` and returned on any hit.
 priv fn match_path_leaf(
     method: Method,
@@ -2089,6 +2104,8 @@ priv fn match_path_leaf(
     let pos: u64 = 0
     let param_count: u64 = 0
     let encoded_slots: u16 = 0
+    // The captures only a route of take_any_tail may have.
+    let loose: u16 = 0
     let stage: u8 = STAGE_STATIC
     while true {
         let node: TrieNode = r.nodes[cur.to_u64()]
@@ -2116,7 +2133,8 @@ priv fn match_path_leaf(
                     }
                 }
             }
-            if pos == plen && node.leaf_idx != NO_LEAF
+            let held = (1u16 << param_count.to_u16()) - 1u16
+            if pos == plen && node.leaf_idx != NO_LEAF && ((loose & held) == 0u16 || r.any_tail.contains(leaf_route(r, node.leaf_idx, method)))
                 && (encoded_slots == 0u16 || r.leaves[node.leaf_idx.to_u64()].allow_encoded_slash)
             {
                 if leaf_takes(r, node.leaf_idx, method) { return (node.leaf_idx, param_count.to_u8()) }
@@ -2190,11 +2208,16 @@ priv fn match_path_leaf(
                     if end < seg_end { seg_ok = end == pos || takes_segment_bytes(path, pos, end) }
                 }
             }
-            if !seg_ok && seg_end == plen && !r.any_tail.is_empty() {
-                let leaf = r.nodes[node.param_child.to_u64()].leaf_idx
-                if leaf != NO_LEAF && r.any_tail.contains(leaf_route(r, leaf, method)) {
+            let was_loose = false
+            if !seg_ok && seg_end > pos && !r.any_tail.is_empty() {
+                let child = r.nodes[node.param_child.to_u64()]
+                let tail = child.leaf_idx != NO_LEAF && r.any_tail.contains(leaf_route(r, child.leaf_idx, method))
+                // Before the last segment only the route found in the end tells.
+                if if seg_end == plen { tail } else { (child.flags & NODE_FLAG_ENCODED_PARAM) != 0 } {
                     seg_ok = true
                     seg_has_enc = false
+                    loose = loose | (1u16 << param_count.to_u16())
+                    was_loose = true
                 }
             }
             if !seg_ok && seg_has_enc && seg_end == plen && encoded_slots == 0u16 {
@@ -2205,6 +2228,7 @@ priv fn match_path_leaf(
             }
             if seg_ok {
                 let bit: u16 = 1u16 << param_count.to_u16()
+                if !was_loose { loose = loose & (0xFFFFu16 ^ bit) }
                 if seg_has_enc {
                     encoded_slots = encoded_slots | bit
                 } else {
@@ -2221,11 +2245,13 @@ priv fn match_path_leaf(
         if stage <= STAGE_WILDCARD && node.wildcard_child != NO_TRIE_NODE && param_count < MAX_ROUTER_PARAMS {
             let wc_leaf: u32 = r.nodes[node.wildcard_child.to_u64()].leaf_idx
             let raw: bool = wc_leaf != NO_LEAF && r.rest.contains(leaf_route(r, wc_leaf, method))
-            let wc_ok: bool = raw || (!(path_has_enc_slash && scan_percent(path, pos, plen) != PCT_OK)
-                && takes_catchall_bytes(path, pos, plen))
-            if wc_ok && wc_leaf != NO_LEAF {
+            let any: bool = wc_leaf != NO_LEAF && r.any_tail.contains(leaf_route(r, wc_leaf, method))
+            let wc_ok: bool = raw || if any { pos < plen } else { (!(path_has_enc_slash && scan_percent(path, pos, plen) != PCT_OK)
+                && takes_catchall_bytes(path, pos, plen)) }
+            let clean = raw || any || (loose & ((1u16 << param_count.to_u16()) - 1u16)) == 0u16
+            if wc_ok && clean && wc_leaf != NO_LEAF {
                 if leaf_takes(r, wc_leaf, method)
-                    && (raw || encoded_slots == 0u16 || r.leaves[wc_leaf.to_u64()].allow_encoded_slash)
+                    && (raw || any || encoded_slots == 0u16 || r.leaves[wc_leaf.to_u64()].allow_encoded_slash)
                 {
                     spans[param_count] = ParamSpan { off: pos.to_u32(), len: (plen - pos).to_u32() }
                     return (wc_leaf, (param_count + 1).to_u8())
@@ -2296,7 +2322,7 @@ priv fn match_bytes_pct_slow(
         return MatchResult.NotFound
     }
     let ignored = NO_LEAF
-    let (leaf_idx, param_count): (u32, u8) = match_path_leaf(
+    let (leaf_idx, param_count): (u32, u8) = match_path_end(
         method,
         r,
         path,
@@ -2544,7 +2570,7 @@ priv fn match_checked(r: Router, method: Method, target: [u8], mut spans: [Param
         return TargetMatch.NotFound
     }
     let path_has_enc_slash: bool = pct_state == PCT_ENCODED_SLASH
-    let (leaf_idx, param_count): (u32, u8) = match_path_leaf(method, r, path, first_pct < path_len, path_has_enc_slash, mut rejected, mut spans)
+    let (leaf_idx, param_count): (u32, u8) = match_path_end(method, r, path, first_pct < path_len, path_has_enc_slash, mut rejected, mut spans)
     if leaf_idx == NO_LEAF {
         return if path_has_enc_slash { TargetMatch.BadTarget } else { TargetMatch.NotFound }
     }

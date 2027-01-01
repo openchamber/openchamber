@@ -1,0 +1,104 @@
+namespace server
+
+priv const OLD_CHATS_NS: u64 = 60000000000
+
+priv fn old_chats_name(config: Access, wanted: str) -> str {
+    for (name, value) in config.opencode_env { if name == wanted { return value.clone() } }
+    ""
+}
+
+// The database OpenCode is going to use.
+priv fn old_chats_path(config: Access) -> str {
+    let data = old_chats_name(config, "XDG_DATA_HOME")
+    let base = "${if data.trim().is_empty() { "${config.options.home}/.local/share" } else { data.trim() }}/opencode"
+    let named = (old_chats_name(config, "OPENCODE_DB")).trim().clone()
+    if named.is_empty() || named == ":memory:" { "$base/opencode.db" } else if named.starts_with("/") { named } else { "$base/$named" }
+}
+
+// Chats OpenCode 1 wrote after the move to OpenCode 2. Nothing here stops the start.
+priv fn old_chats_bring(config: Access, plugin: ocprocess.RetryPlugin, halted: () -> bool)
+    needs { http.Client, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, ocorchestrator.Native } {
+    if config.opencode_env.is_empty() { return }
+    // The database itself may be a link, SQLite is given the file it leads to.
+    let live = resolved_path(old_chats_path(config))
+    if live.is_empty() { return }
+    let ids = try ocorchestrator.old_chats(live)
+    let .Ok(missing) = ids else {
+        std.sys.Stdio.eprintln("[OpenCode] Could not check the v1 session migration")
+        return
+    }
+    if missing.is_empty() { return }
+    let place = "${config.profile.path}/v1-import-${std.enc.hex_str(std.sys.Random.bytes(8) ?? return)}"
+    std.sys.Fs.make_dir_all("$place/opencode") ?? return
+    defer { std.sys.Fs.remove_tree(place) ?? () }
+    let copy = "$place/opencode/opencode.db"
+    let now = std.sys.Clock.wall().ns / 1000000
+    let done = try {
+        ocorchestrator.old_chats_out(live, copy, missing, now)?
+        old_chats_run(config, plugin, place, copy, halted)
+        ocorchestrator.old_chats_in(live, copy, missing)?
+    }
+    let .Ok((count, stopped)) = done else {
+        std.sys.Stdio.eprintln("[OpenCode] Could not import the missing v1 sessions")
+        return
+    }
+    std.sys.Stdio.eprintln("[OpenCode] Imported $count of ${missing.len()} OpenCode 1.x session(s) missing from the v2 database.")
+    if !stopped.is_empty() { std.sys.Stdio.eprintln("[OpenCode] The 1.x session import stopped at session $stopped; the rest are retried on the next start.") }
+}
+
+// Runs OpenCode on the copy until it says that the move is over.
+priv fn old_chats_run(config: Access, plugin: ocprocess.RetryPlugin, place: str, copy: str, halted: () -> bool)
+    needs { http.Client, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let secret = std.enc.hex_str(std.sys.Random.bytes(24) ?? return)
+    let cmd = std.sys.command(if plugin.node.is_empty() { config.opencode_binary.clone() } else { plugin.node.clone() })
+    let args = plugin.node_args.clone()
+    if plugin.node.is_empty() { args = [] } else { args.push(config.opencode_binary.clone()) }
+    for arg in ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"] { args.push(arg.clone()) }
+    cmd.args = args
+    cmd.cwd = place.clone()
+    let env: Vec<str> = []
+    for line in program_env(config, config.opencode_binary) {
+        if line.starts_with("XDG_DATA_HOME=") || line.starts_with("OPENCODE_DB=") || line.starts_with("OPENCODE_PASSWORD=") || line.starts_with("OPENCODE_SERVER_PASSWORD=") { continue }
+        env.push(line.clone())
+    }
+    for line in ["XDG_DATA_HOME=$place", "OPENCODE_DB=$copy", "OPENCODE_PASSWORD=$secret", "OPENCODE_SERVER_PASSWORD=$secret"] { env.push(line.clone()) }
+    cmd.env = .Some(env)
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let child = std.sys.spawn_io(cmd, options) ?? return
+    defer std.sys.IoChild.abort(move child)
+    let until = std.sys.Clock.now() + OLD_CHATS_NS
+    let said = std.bytes.Bytes.new()
+    let scoped = config.clone()
+    scoped.upstream = 0
+    scoped.upstream_auth = "Basic ${std.enc.base64_str(std.bytes.of_str("opencode:$secret"), .Standard)}"
+    loop {
+        if halted() || std.sys.Clock.now() >= until || (child.wait_within(1000000) ?? .None).is_some() { break }
+        if scoped.upstream == 0 {
+            if said.len() > 1048576 { break }
+            let _ = child.read_stdout_within(mut said, 250000000) ?? 0
+            scoped.upstream = old_chats_port(std.text.from_utf8_lossy(said.view_of()))
+            if scoped.upstream == 0 { continue }
+        }
+        if execute(scoped, "/api/experimental/migration/v1", .None) is .Some(reply) {
+            if reply.status == 404 { break }
+            let status = if reply.status >= 200 && reply.status < 300 { field_text(std.json.Value.parse_bytes(reply.body) ?? .Null, "status") } else { "" }
+            if status == "completed" || status == "error" { break }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 250000000 })
+    }
+    child.close_stdin()
+    let _ = child.wait_within(5000000000) ?? .None
+}
+
+// From the line `{"url":"http://127.0.0.1:1234",...}`.
+priv fn old_chats_port(said: str) -> u16 {
+    let at = said.find("\"url\":\"http") ?? return 0
+    let rest = said[at + 7..said.len()].clone()
+    let url = rest.split("\"")[0].clone()
+    if rest.len() == url.len() { return 0 }
+    let from = url.rfind(":") ?? return 0
+    let digits = url[from + 1..url.len()].clone().split("/")[0].clone()
+    let port = std.num.parse_u64(digits) ?? 0
+    if port > 65535 { 0 } else { port.to_u16() }
+}

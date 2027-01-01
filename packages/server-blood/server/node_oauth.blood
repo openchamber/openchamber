@@ -5,8 +5,9 @@ namespace server
 priv fn node_page_marks(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<str>
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let fields = request_headers(req)?
-    if !authorized(fields, config.token) && (fields.get("cookie").is_none() || fields.get("authorization").is_some()) { return .None }
-    let book = machine_book(config)?
+    if carried_hub(req, fields, config).is_some() { return .None }
+    // Nobody linked a machine yet.
+    let book = machine_book(config) ?? return .Some("[]")
     let live = cold_nodes()
     let now = std.sys.Clock.now()
     let chats = Map.new<str,Vec<str>>()
@@ -54,31 +55,6 @@ priv fn node_lookup(route: u32, path: str) -> bool {
 
 priv fn node_session_lookup(req: http.Request) -> bool {
     req.method() == .Get && node_lookup(req.route_id,std.text.from_utf8_slice(req.path()) ?? "")
-}
-
-// Use the very record that supplied the location. The session may move
-// between two Core requests, or the peer may have been revoked in between.
-priv fn node_session_here(req: http.Request, config: Access) -> http.Outcome
-    needs { http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
-    let path = std.text.from_utf8_slice(req.path()) ?? return .Reply(transit())
-    let id = request_chat(req)
-    if !work_id(id) || path != "/api/session/$id" || !valid_profile(config) { return .Reply(chat_foreign()) }
-    let reply = execute(config,path,.None) ?? return .Reply(problem(502,"OpenCode unavailable"))
-    if reply.status != 200 { return .Reply(problem(reply.status,"Session unavailable")) }
-    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Reply(chat_foreign())
-    let row = doc.get_view("data") ?? return .Reply(chat_foreign())
-    let folder = ocdirlock.wire(field_text(row.get("location") ?? .Null,"directory"))
-    let flat = field_text(row,"directory")
-    if field_text(row,"id") != id || folder.is_empty() || (!flat.is_empty() && ocdirlock.wire(flat) != folder) ||
-        queue_flag(queue_value(row,"metadata"),"hidden") { return .Reply(chat_foreign()) }
-    let peer = hub(req,config) ?? return .Reply(problem(401,"Authentication required"))
-    peer.guard(path,[folder.clone()]) ?? return .Reply(transit())
-    let scope = project_request_scope(req,config,folder)
-    if scope.root != folder || !valid_profile(scope) || directory(folder).is_empty() { return .Reply(chat_foreign()) }
-    let state = ocproxy.State.new()
-    let body = ocproxy.project(mut state,ocproxy.Projection { path, data_dir: config.profile.path.clone() },doc.encode())
-        ?? return .Reply(chat_foreign())
-    .Reply(json(200,body))
 }
 
 priv fn node_batch(id: u32) -> bool { id == 26 || id == 147 || id == 1707 }
@@ -164,7 +140,7 @@ priv fn node_watch(id: u32) -> bool { id == 2261 || id == 2262 }
 // The worker still uses the receiving server's own readers and grants.
 priv fn node_background(id: u32) -> bool {
     node_watch(id) || match id {
-        13 | 81 | 110 | 154 | 155 | 186 | 230 | 683 | 1780 => true,
+        13 | 81 | 110 | 683 | 1780 => true,
         _ => false,
     }
 }
@@ -194,7 +170,6 @@ priv fn node_background_allowed(req: http.Request, config: Access) -> bool
             selected = true
             continue
         }
-        if route == 154 && key == "name" { continue }
         if route == 81 && (key == "staged" || key == "context") { continue }
         if key == "path" && !file && ((route == 1780 && value == config.root) || (route == 81 && node_relative(value))) {
             file = true
@@ -515,10 +490,11 @@ priv fn node_oauth(req: http.Request, config: Access, pages: std.sync.Shared<std
         path.push(node_query(folder,pairs,file_route(req.route_id)) ?? return .Reply(transit()))
     }
     let denied = problem(403, "Machine not authorized")
-    let book = machine_book(config) ?? return .Reply(denied)
+    let book = machine_book(config) ?? return .Reply(node_failure(404, "node_not_found", "There is no such machine."))
+    if machine_named(book.rows, id).is_none() { return .Reply(node_failure(404, "node_not_found", "There is no such machine.")) }
     let peer = verified_machine(config, id) ?? return .Reply(denied)
     if peer.port == 0 {
-        if node_background(req.route_id) || node_quota(req.route_id) || req.route_id == 184 { return node_relay_background(req,config,book,peer,root,path) }
+        if node_background(req.route_id) || node_quota(req.route_id) || (match req.route_id { 154 | 155 | 184 | 230 => true, _ => false }) { return node_relay_background(req,config,book,peer,root,path) }
         if !creating { return .Reply(problem(503, "Direct connection required")) }
         let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Reply(problem(400,"Invalid JSON"))
         let wire = node_create_body(folder,root,body) ?? return .Reply(problem(403,"Directory not authorized"))

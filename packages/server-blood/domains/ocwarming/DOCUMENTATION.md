@@ -8,7 +8,7 @@ The scoped reader checks every saved directory against the exact root, including
 
 `file` names the state file, `session-warming.json` by default. A profile with many projects gives each root its own `file` and passes the common one as `shared`. While `file` does not exist, the rows of `shared` whose folder is exactly the root are used, with its mode and minutes. A row named twice or with an unclear folder is left out. The first change writes `file`, and from then on `shared` is not read. `shared` is never written.
 
-The scoped methods `snapshot`, `put`, `dispatch`, `drain`, `flush` and `stop` need `std.sys.Fs` and fail with `ScopeError`. Hold the shared config writer lock around `put` and use `occomposer.save_warming(paths) { doc => change.apply(doc) }` inside its callback. Supply `ocmcp.warming_layers` for the model reply. The host owns both dependencies.
+The scoped methods `snapshot`, `put`, `dispatch`, `drain`, `flush` and `stop` need `std.sys.Fs` and fail with `ScopeError`. Hold the shared config writer lock around `put` and use `occomposer.save_warming(paths) { doc => change.apply(doc) }` inside its callback. Supply `occonfig.warming_layers` for the model reply. The host owns both dependencies.
 
 ## Runtime
 

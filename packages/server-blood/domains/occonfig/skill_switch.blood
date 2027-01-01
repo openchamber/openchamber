@@ -1,0 +1,96 @@
+namespace occonfig
+
+// Whether a rule of the policies turns this skill off or on.
+priv fn skill_effect(rule: std.json.Value, id: str) -> str {
+    let action = text(rule, "action")
+    let resource = text(rule, "resource")
+    if (action == "skill.use" && resource == id) || (action == "integration.use" && resource == "skill:$id") { text(rule, "effect") } else { "" }
+}
+
+priv fn without_denies(doc: std.json.Value, id: str) -> Option<std.json.Value> {
+    let list = field(doc, "policies")
+    if !list.is_array() { return .None }
+    let kept: Vec<std.json.Value> = []
+    for i in 0..list.len() {
+        let rule = list.at(i) ?? .Null
+        if skill_effect(rule, id) != "deny" { kept.push(rule) }
+    }
+    if kept.len() == list.len() { return .None }
+    .Some(if kept.is_empty() { without(doc, "policies") } else { assign(doc, "policies", .List { items: kept.items }) })
+}
+
+priv fn skill_allowed(doc: std.json.Value, id: str) -> Option<std.json.Value> {
+    let next = without_denies(doc, id)
+    let inner = field(doc, "experimental")
+    let changed = next.is_some()
+    let result = next ?? doc.clone()
+    if inner.is_object() && without_denies(inner, id) is .Some(rest) {
+        inner = rest
+        changed = true
+        result = assign(result, "experimental", inner)
+    }
+    if !changed { return .None }
+    if inner.is_object() && inner.len() == 0 { result = without(result, "experimental") }
+    .Some(result)
+}
+
+priv fn skill_refused(doc: std.json.Value, id: str) -> Option<std.json.Value> {
+    let own = field(doc, "policies")
+    let rules: Vec<str> = []
+    for list in [field(field(doc, "experimental"), "policies"), own.clone()] {
+        if !list.is_array() { continue }
+        for i in 0..list.len() {
+            let effect = skill_effect(list.at(i) ?? .Null, id)
+            if effect == "deny" || effect == "allow" { rules.push(effect) }
+        }
+    }
+    if !rules.is_empty() && rules[rules.len() - 1] == "deny" { return .None }
+    let items: Vec<std.json.Value> = []
+    if own.is_array() { for i in 0..own.len() { items.push(own.at(i) ?? .Null) } }
+    let rule = std.json.object()
+    rule.push("action", .Str("skill.use"))
+    rule.push("resource", .Str(id.clone()))
+    rule.push("effect", .Str("deny"))
+    items.push(rule.finish())
+    .Some(assign(doc, "policies", .List { items: items.items }))
+}
+
+// The switch a request asks for: (id, enabled, in the project).
+pub fn skill_switch_request(body: std.json.Value) -> Option<(str, bool, bool)> {
+    let id = text(body, "id")
+    let size: u64 = 0
+    for c in id.chars() {
+        if c == '*' || c == '?' || c == '/' || c == '\\' || c == 10 || c == 13 { return .None }
+        size += if c > 0xffff { 2 } else { 1 }
+    }
+    if size == 0 || size > 200 || js_trim(id) != id { return .None }
+    let .Some(enabled) = field(body, "enabled").as_bool() else { return .None }
+    let scope = text(body, "scope")
+    if scope != "user" && scope != "project" { return .None }
+    .Some((id, enabled, scope == "project"))
+}
+
+pub fn switch_skill(p: Paths, id: str, enabled: bool, in_project: bool) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let layers = read_layers(p)?
+    let changed: Vec<str> = []
+    if !enabled {
+        let layer = if !layers.custom.path.is_empty() { layers.custom } else if in_project && !layers.project.path.is_empty() { layers.project } else { layers.user }
+        sound(layer)?
+        if skill_refused(layer.config, id) is .Some(next) {
+            write_config(layer.path, next)?
+            changed.push(layer.path.clone())
+        }
+    } else {
+        let files: Vec<str> = [layers.custom.path.clone(), layers.user.path.clone(), layers.other.path.clone()]
+        for path in folder_files(p) { files.push(path.clone()) }
+        let seen: Set<str> = Set.new()
+        for path in files {
+            if path.is_empty() || !seen.insert(path.clone()) { continue }
+            let doc = read_config(path) ?? continue
+            let .Some(next) = skill_allowed(doc, id) else { continue }
+            write_config(path, next)?
+            changed.push(path.clone())
+        }
+    }
+    Reply { json: "{\"changed\":${std.json.encode(changed)}}" }
+}

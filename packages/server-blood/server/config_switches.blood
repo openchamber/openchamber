@@ -1,59 +1,105 @@
 namespace server
 
-// Compaction, session warming and the video model in the user's own OpenCode
-// config. 1735 and 1736 write, 1737 reads and 1738 writes.
-priv fn config_switch_route(id: u32) -> bool { id >= 1735 && id <= 1738 }
+// Single settings in the user's own OpenCode config: web search 670 and 671,
+// apps and skills of MCP servers 1654, 1655, 1731 and 1732, compaction 1735,
+// session warming 1736, the video model 1737 and 1738.
+priv fn config_switch_route(id: u32) -> bool { id == 670 || id == 671 || mcp_apps_route(id) || (id >= 1735 && id <= 1738) }
 
-priv fn config_switch_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn config_switch_saved(changed: bool) -> http.Response { json(200, "{\"success\":true,\"changed\":$changed}") }
+
+// `job` is set when OpenCode has to open its folders again.
+priv fn config_switch_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut job: Option<McpApps>)
+    -> http.Response needs { http.Client, std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    if behavior_scope(req, config) is .Some(answer) { return answer }
     let route = req.route_id
-    let body = std.json.object().finish()
-    if req.method() == http.Method.Put && !req.body_bytes().is_empty() {
-        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    config_switch_applied(req, config, body, pages, mut job) catch {
+        occonfig.Failure { message, .. } => match route {
+            1654 | 1731 => web_send_status(500),
+            1737 => problem(500, "Failed to load the video model"),
+            1738 => problem(500, "Failed to save the video model"),
+            _ => problem(500, message),
+        },
     }
-    let enabled = (body.get("enabled") ?? .Null).as_bool()
-    let update: Option<std.json.Value> = match route {
-        1735 => occomposer.compaction_update(body),
-        1738 => occomposer.video_update(body),
-        _ => .None,
-    }
-    if route == 1735 && update.is_none() {
-        return problem(400, "buffer must be a token count, a share such as \"20%\" or null, keepTokens a token count or null, auto and background booleans")
-    }
-    if route == 1736 && enabled.is_none() { return problem(400, "enabled must be a boolean") }
-    if route == 1738 && update.is_none() { return problem(400, "Expected a providerID/modelID or null") }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
-    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+}
 
-    let failed = match route {
-        1737 => "Failed to load the video model",
-        1738 => "Failed to save the video model",
-        _ => "",
+priv fn config_switch_applied(req: http.Request, config: Access, body: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    mut job: Option<McpApps>) -> http.Response needs { http.Client, std.sys.Fs, std.os.Libc } fails { occonfig.Failure } {
+    let paths = config_paths(config, false)
+    let enabled = occonfig.field(body, "enabled").as_bool()
+    let flag = if req.route_id >= 1731 { "mcp_skills" } else { "mcp_apps" }
+    match req.route_id {
+        670 => websearch_read(req, config)?,
+        671 => websearch_save(req, config, body)?,
+        1654 | 1731 => {
+            let section = occonfig.field(occonfig.merged_config(paths)?, "experimental")
+            json(200, "{\"enabled\":${occonfig.field(section, flag) == .Bool(true)}}")
+        },
+        1655 | 1732 => {
+            let on = enabled ?? return problem(400, "enabled must be a boolean")
+            let path = occonfig.save_user(paths, occonfig.with_flag(occonfig.user_config(paths)?, flag, on))?
+            if !path.is_empty() { job = .Some(mcp_apps_job(pages, path, flag, on)) }
+            config_switch_saved(!path.is_empty())
+        },
+        1735 => {
+            let .Some(update) = occonfig.compaction_update(if body.is_null() { std.json.object().finish() } else { body }) else {
+                return problem(400, "buffer must be a token count, a share such as \"20%\" or null, keepTokens a token count or null, auto and background booleans")
+            }
+            config_switch_saved(!occonfig.save_user(paths, occonfig.with_compaction(occonfig.user_config(paths)?, update))?.is_empty())
+        },
+        1736 => {
+            let on = enabled ?? return problem(400, "enabled must be a boolean")
+            config_switch_saved(!occonfig.save_user(paths, occonfig.with_warming(occonfig.user_config(paths)?, on))?.is_empty())
+        },
+        1737 => json(200, occonfig.video_model(occonfig.user_config(paths)?)?),
+        _ => {
+            let .Some(model) = occonfig.video_update(body) else { return problem(400, "Expected a providerID/modelID or null") }
+            config_switch_saved(!occonfig.save_user(paths, occonfig.with_video_model(occonfig.user_config(paths)?, model)?)?.is_empty())
+        },
     }
-    let .Some(files) = mcp_apps_files(config) else {
-        return problem(500, if failed.is_empty() { "Failed to read OpenCode configuration" } else { failed })
+}
+
+priv fn websearch_choice(value: std.json.Value) -> str {
+    if value == .Bool(false) { return "false" }
+    let provider = occonfig.field(value, "provider")
+    if provider.is_str() { provider.encode() } else { "null" }
+}
+
+priv fn websearch_read(req: http.Request, config: Access) -> http.Response needs { http.Client, std.sys.Fs, std.os.Libc } fails { occonfig.Failure } {
+    if query_values(req, "scope") == ["machine"] {
+        let value = occonfig.field(occonfig.merged_config(config_paths(config, false))?, "websearch")
+        return json(200, "{\"projectPath\":null,\"selection\":${websearch_choice(value)}}")
     }
-    let file = files[if config.options.config_path.is_empty() { 0 } else { files.len() - 1 }]
-    let layer = provider_layer(file)
-    if layer.invalid {
-        return problem(500, if failed.is_empty() { "OpenCode configuration at ${file.path} contains invalid JSONC and cannot be loaded safely" } else { failed })
+    let found = settings_checkout(req, config) catch { FolderWrong { .. } => SettingsFolder { config: config.clone() } }
+    if !found.named && folder_in_query(req) { return problem(404, "The selected checkout is unavailable.") }
+    let source = occonfig.websearch_override(config_paths(found.config, found.named)).encode()
+    if query_values(req, "view") != ["selection"] { return json(200, "{\"projectPath\":$source}") }
+    let call = ProviderCall { config: found.config.clone(), named: found.named, paths: config_paths(found.config, found.named), machine: false }
+    let entries = provider_ask(call, ProviderAsk { path: "/api/config" }) catch { FolderWrong { why } => fail occonfig.Failure { message: why } }
+    if !entries.is_array() { fail occonfig.Failure { message: "(intermediate value).flatMap is not a function" } }
+    let value = std.json.Value.Null
+    for i in 0..entries.len() {
+        let entry = entries.at(i) ?? .Null
+        let info = occonfig.field(entry, "info")
+        if occonfig.text(entry, "type") == "document" && occonfig.has(info, "websearch") { value = occonfig.field(info, "websearch") }
     }
-    if route == 1737 { return json(200, occomposer.video_model(layer.doc) ?? return problem(500, failed)) }
-    let edit = match route {
-        1735 => occomposer.set_compaction(layer.doc, update ?? .Null),
-        1736 => occomposer.set_warming(layer.doc, enabled == .Some(true)),
-        _ => occomposer.set_video_model(layer.doc, update ?? .Null),
+    json(200, "{\"projectPath\":$source,\"selection\":${websearch_choice(value)}}")
+}
+
+priv fn folder_in_query(req: http.Request) -> bool {
+    let named = query_values(req, "directory")
+    named.len() > 1 || (named.len() == 1 && !named[0].is_empty())
+}
+
+priv fn websearch_save(req: http.Request, config: Access, body: std.json.Value) -> http.Response needs { std.sys.Fs, std.os.Libc } fails { occonfig.Failure } {
+    let selection = occonfig.field(body, "selection")
+    if selection.as_str() is .Some(provider) { selection = .Str(occonfig.js_trim(provider)) }
+    let usable = selection == .Bool(false) || (selection.is_null() && occonfig.has(body, "selection")) || !(selection.as_str() ?? "").is_empty()
+    if !usable { return problem(400, "selection must be false, null, \"random\" or a provider id") }
+    if folder_in_query(req) && query_values(req, "scope") != ["machine"] {
+        let found = settings_checkout(req, config) catch { FolderWrong { .. } => return problem(404, "The selected checkout is unavailable.") }
+        if !occonfig.websearch_override(config_paths(found.config, true)).is_null() { return problem(409, "The selected project overrides web search.") }
     }
-    let doc = match edit {
-        .Unchanged => return json(200, r#"{"success":true,"changed":false}"#),
-        .Refused => return problem(500, failed),
-        .Changed(next) => next.clone(),
-    }
-    if layer.read_only { return problem(500, if failed.is_empty() { "OpenCode configuration at ${file.path} is read-only" } else { failed }) }
-    let broken = problem(500, if failed.is_empty() { "Failed to write OpenCode configuration" } else { failed })
-    let .Some(raw) = occomposer.edit_config(file.raw ?? "", doc) else { return broken }
-    if !agent_publish(config, meta, pages, AgentEdit { before: file.clone(), after: .Some(raw) }, plugin_config_backup(file)) { return broken }
-    json(200, r#"{"success":true,"changed":true}"#)
+    let paths = config_paths(config, false)
+    config_switch_saved(!occonfig.save_user(paths, occonfig.with_websearch(occonfig.user_config(paths)?, selection))?.is_empty())
 }

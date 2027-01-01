@@ -55,7 +55,7 @@ priv fn guest_ssh_command(config: Access, identity: str) -> Option<str> needs { 
 }
 
 priv fn remote_package(config: Access, source: ReleaseSource) -> Result<PackageBytes,str>
-    needs { FetchNative, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { http.Client, FetchNative, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let failed: Result<PackageBytes,str> = .Err("clone-failed")
     if !guest_policy(config) { return failed }
     if release_https(source.url) { return .Ok(download_package(config,source) ?? return failed) }

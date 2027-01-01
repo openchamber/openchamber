@@ -57,7 +57,7 @@ priv fn local_render(config:Access, call:occaller.Call, pages:std.sync.Shared<st
     let denied = occaller.finish(call,.Error(occaller.Failure { status:403,message:"This session cannot show a page." }))
     if !(call.caller is .Agent) || call.tool != "openchamber_render" || !local_answer_listener(config) ||
         call.directory != config.root || !call.squad.is_empty() ||
-        !pages.with_mutex({ mut p => !p.admission.closed && p.render_port == config.upstream }) { return denied }
+        !pages.with_mutex({ mut p => !p.admission.closed && p.render_port != 0 && p.render_port == p.opencode.port }) { return denied }
     let session = dispatch_session(config,call.session) ?? return denied
     if !local_team_allowed(session,call.action) || render_access(config,session.row,"") != .Some(true) ||
         !dispatch_allowed(config) { return denied }

@@ -96,6 +96,8 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     config.port = if embedded { port } else { handle.port() }
     defer relay_stop()
     if !limit_bind(config) { std.sys.Stdio.eprintln("Limit callback unavailable") }
+    bridge_sync(config, pages)
+    defer bridge_close(config)
     if !environment_bind(config) { std.sys.Stdio.eprintln("Agent shell callback unavailable") }
     std.sys.Stdio.eprintln(if embedded { "Embedded HTTP ready" } else { "Listening on http://$host:${handle.port()}" })
     pages.with_mutex { mut p => p.diagnostic_port = config.port }
@@ -201,7 +203,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                     }
                     let clock = std.sys.Clock.now()
                     let left = if next_theme_scan > clock { next_theme_scan - clock } else { 0 }
-                    bells_rest(bells,.Skills,skills.with_mutex({ mut s => s.pending.is_none() }),10000000,left)
+                    bells_rest(bells,.Skills,skills.with_mutex({ mut s => !skills_asked(s) }),10000000,left)
                 }
             }
             let event_stop = std.sync.Channel.new<u8>(1)
@@ -477,7 +479,12 @@ priv fn schedule_claim(mut config: Access, mut writers: Vec<ProfileWriter>) -> b
 
 pub fn main() -> u8 {
     provide { Heap } { let _ = Heap.fixed() }
-    provide { SocketFront, Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } { launch() }
+    provide { SocketFront, Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
+        if !login_wanted() { return launch() }
+        let found = login_environment()
+        // The arguments of the process stay visible under this layer.
+        provide { std.sys.Env.Overlay(found.clone()) } { launch() }
+    }
 }
 
 // Everything after the choice of system services, so that a test can start the
@@ -543,7 +550,6 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                 provide { ocprocess.Native } {
                     if durable_web_left(durable.profile.path) is .Some(reason) { std.sys.Stdio.eprintln(reason); return 78 }
                 }
-                for name in durable_ignored() { std.sys.Stdio.eprintln("Not passed to OpenCode: $name") }
             }
             let config = access(port, durable)
             config.relay_proof = relay_proof_new()
@@ -646,8 +652,8 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
             }
             if !requested_profile.is_empty() && (!standalone_profile(requested_profile) ||
                 supervised_paths(requested_profile, config.root).is_some()) { return startup_refused("supervised profile") }
-            let binary = path_env("OPENCHAMBER_LOCAL_OPENCODE_BINARY") ?? ""
-            if !external_open(mut config) {
+            let opened = provide { http.LiteralLookup, tls.Unaudited, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { external_open(mut config) }
+            if !opened {
                 std.sys.Stdio.eprintln("External OpenCode requires an allowed HTTP(S) origin with an explicit port or skip-start with OPENCODE_PORT")
                 return 78
             }
@@ -693,57 +699,59 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
             let home = path_env("HOME") ?? ""
             let diagnostics = ocdiagnostics.Journal.new()
             let shortage: std.json.Value = .Null
-            let owned = if !binary.is_empty() {
-                if !managed_address(mut config) || !managed_allowed(config) {
-                    std.sys.Stdio.eprintln("Managed OpenCode requires a resolvable hostname, UI authentication and permission from network policy")
-                    return 78
-                }
+            // web: lifecycle.ts. An OpenCode that does not start leaves the server running without it.
+            let start_fault: Option<OpencodeFault> = .None
+            let start_name = std.enc.hex_str(std.sys.Random.bytes(32) ?? return 78)
+            let owned = if !config.external_core && (!config.opencode_hint.is_empty() || config.opencode_discover) {
                 if !valid_profile(config) || config.token.is_empty() || config.upstream != 0 ||
                     !config.upstream_auth.is_empty() || std.sys.Env.var("OPENCHAMBER_LOCAL_OPENCODE_PORT").is_some() {
                     std.sys.Stdio.eprintln("Invalid managed OpenCode configuration")
                     return 2
                 }
-                // Run the descriptor sweep before listener, workers and PTYs exist.
-                if refusal(config, config.root, false).is_some() {
-                    std.sys.Stdio.eprintln("OpenCode project trust required")
-                    return 1
+                if !managed_address(mut config) || !managed_allowed(config) {
+                    std.sys.Stdio.eprintln("Managed OpenCode requires a resolvable hostname, UI authentication and permission from network policy")
+                    return 78
                 }
+                // Run the descriptor sweep before listener, workers and PTYs exist.
                 diagnostics.record(diagnostic_clock(),"managed launch",0,"")
                 let .Some(limits) = limit_install(mut config) else { return 78 }
+                let program = opencode_program(config)
+                config.opencode_binary = program.path.clone()
+                config.windows_tool_host = (std.os.target() is .Windows) && DuplexIO.bundled(std.bytes.of_str(config.opencode_binary)) == 1
                 let .Some(plugin) = environment_launch(mut config, move limits) else { return 78 }
                 plugin.hostname = config.opencode_hostname.clone()
+                launch_place(config, mut plugin)
                 if !team_plugin(config,mut plugin) { return 78 }
                 let .Some(switches) = switch_install(config) else {
                     std.sys.Stdio.eprintln("Plugin switches could not be prepared")
                     return 78
                 }
                 shortage = watch_launch(mut plugin)
-                let mark = opencode_mark(config, binary, plugin, switches)
+                let share = shared_wanted(config) && !config.opencode_nowhere && config.opencode_port == 0
+                let mark = if share || config.opencode_binary.is_empty() || !program.error.is_empty() { "" } else { opencode_mark(config, config.opencode_binary, plugin, switches) }
                 let group = provide { tls.Unaudited, ocprocess.Native, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
                     match move opencode_recover(mut config, mark) {
                         .Ok(left) => move left,
                         .Err(reason) => { std.sys.Stdio.eprintln(reason); return 78 },
                     }
                 }
+                if config.opencode_nowhere { start_fault = .Some(OpencodeFault { why: OPENCODE_NOWHERE.clone(), again: false, launched: false }) }
+                else if !program.error.is_empty() { start_fault = .Some(OpencodeFault { why: program.error.clone(), again: false, launched: false }) }
+                // web: startup-pipeline-runtime.ts. The page opens first, opencode_loop then starts OpenCode.
+                else if group.is_empty() { start_fault = .Some(OpencodeFault { why: "", launched: false }) }
                 if group.is_empty() {
-                    let launched: Option<ocprocess.Child> = if mark.is_empty() || !duplex_prepare(mut plugin) { .None } else {
-                        try ocprocess.start(binary, "${config.profile.path}/opencode", 15000, plugin, switches, config.opencode_env, mark)
+                    if start_fault is .Some(fault) && !fault.why.is_empty() {
+                        std.sys.Stdio.eprintln("Failed to start OpenCode: ${fault.why}")
+                        std.sys.Stdio.eprintln("Continuing without OpenCode integration...")
                     }
-                    let .Some(child) = move launched else {
-                        std.sys.Stdio.eprintln("OpenCode launch failed")
-                        group.drain_with { move old => ocprocess.retire(move old) }
-                        return 1
-                    }
-                    if !managed_connect(config, mut child) {
-                        ocprocess.discard(move child)
-                        group.drain_with { move old => ocprocess.retire(move old) }
-                        return 1
-                    }
-                    group.push_linear(move child)
+                    // Only names the OpenCode to come. Nothing is sent there.
+                    config.upstream = 1
+                    config.upstream_auth = "Basic $start_name"
+                } else {
+                    config.upstream = group[0].port()
+                    config.move_pid = group[0].pid()
+                    config.upstream_auth = opencode_auth(group[0])
                 }
-                config.upstream = group[0].port()
-                config.move_pid = group[0].pid()
-                config.upstream_auth = opencode_auth(group[0])
                 config.managed = true
                 managed_fork_launch(mut config)
                 move group
@@ -764,7 +772,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
             defer writers.drain_with { move writer => writer_close(move writer) }
             if !schedule_claim(mut config,mut writers) { return 78 }
             config.schedule_origin = provide { ocrepo.Native } { schedule_origin(config) }
-            let skills = std.sync.Shared.new_mutex(Skills { reader: ocskills.Reader.new() })
+            let skills = std.sync.Shared.new_mutex(new_skills())
             defer skills.release_mutex()
             let search = std.sync.Shared.new_mutex(search_init(config))
             defer search.release_mutex()
@@ -776,7 +784,9 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
             defer output.release_mutex()
             let state = pages_new(config.root)
             state.diagnostics = move diagnostics
-            state.opencode = OpencodeLink { port: config.upstream, pid: config.move_pid, auth: config.upstream_auth.clone(), shortage: move shortage }
+            state.opencode = if start_fault is .Some(fault) {
+                OpencodeLink { error: fault.why.clone(), again: fault.again, secured: fault.launched, shortage: move shortage }
+            } else { OpencodeLink { port: config.upstream, pid: config.move_pid, auth: config.upstream_auth.clone(), again: true, secured: true, shortage: move shortage } }
             provide { GitSsh } { sb_ssh_start(config) }
             defer { provide { GitSsh } { GitSsh.stop() } }
             if valid_profile(config) {
@@ -797,10 +807,6 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                 let _ = timer.into_inner()
             }
             provide { tls.Unaudited, GuestFiles, AutomationVM, ocorchestrator.Native, ocsquad.Files, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, ocpasskey.Native, ocuisecret.Native, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
-                if config.managed && (!ready(config) || !alive(children)) {
-                    std.sys.Stdio.eprintln("OpenCode readiness failed")
-                    return 1
-                }
                 if pending_web is .Some(pending) && !durable_reconcile(config,pending) {
                     std.sys.Stdio.eprintln("Profile unavailable: check and finish the message queue in web before switching servers")
                     return 78
@@ -817,10 +823,14 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                 let queue = std.sync.Shared.new_mutex(queue_init(config))
                 defer queue.release_mutex()
                 if config.managed {
-                    pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(),"managed ready",0,"") }
-                    agent_moves_ready(config,queue,children)
-                    automation_ready(config,children)
-                    automation_clock_restore(config,pages,children,report_zone(reports))
+                    if start_fault is .Some(fault) {
+                        if !fault.why.is_empty() { pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(),"bootstrap failed",0,"") } }
+                    } else {
+                        pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(),"managed ready",0,"") }
+                        agent_moves_ready(config,queue,children)
+                        automation_ready(config,children)
+                        automation_clock_restore(config,pages,children,report_zone(reports))
+                    }
                 }
                 provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages), MoveClient(config) } {
                     let walks = walk_owner(config)
@@ -833,7 +843,28 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                     defer { let _ = answers.into_inner() }
                     let account_turn: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
                     defer { let _ = account_turn.into_inner() }
-                    if !serve_with_store(walks, pending, wake, db, timer, account_turn, port, config, home, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)? { return startup_refused("local answers or guests") }
+                    let later = config.managed && start_fault.is_some()
+                    scope {
+                        // What a start of OpenCode has to finish from an earlier run.
+                        let recovery = fork {
+                            while later {
+                                let (stopped, up) = pages.with_mutex { mut p => (p.opencode.stopped, p.opencode.port != 0 && !p.opencode.shared) }
+                                if stopped { break }
+                                if up {
+                                    agent_moves_ready(config,queue,children)
+                                    automation_ready(config,children)
+                                    automation_clock_restore(config,pages,children,report_zone(reports))
+                                    break
+                                }
+                                std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
+                            }
+                        }
+                        defer {
+                            pages.with_mutex { mut p => p.opencode.stopped = true }
+                            std.tasks.Task.join_ok<()>(move recovery)
+                        }
+                        if !serve_with_store(walks, pending, wake, db, timer, account_turn, port, config, home, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)? { return startup_refused("local answers or guests") }
+                    }
                 }
             }
             // The host reads this code as a space that stopped itself for idleness.

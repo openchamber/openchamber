@@ -14,9 +14,7 @@ priv fn project_skill_read(req:http.Request, meta:http.RequestMeta, config:Acces
     let paths = ocskills.Paths { home:config.options.home.clone(), config:base.path.clone(),
         directory:config.root.clone(), worktree:config.root.clone(), config_only:true }
     let result = if req.route_id == 168 {
-        let reader = ocskills.Reader.new()
-        let query = reader.begin(paths)
-        reader.list(query,.Failed,std.sys.Clock.now() / 1000000)
+        ocskills.list(paths)
     } else {
         let name = ""
         std.enc.push_percent_decode(mut name,req.param(0) ?? "") ?? return problem(400,"Invalid skill name")
@@ -26,7 +24,7 @@ priv fn project_skill_read(req:http.Request, meta:http.RequestMeta, config:Acces
             std.enc.push_percent_decode(mut path,req.param(1) ?? "") ?? return problem(400,"Invalid file")
             file = .Some(move path)
         }
-        ocskills.read(paths,.Failed,name,file,.None)
+        ocskills.read(paths,name,file)
     }
     if !agent_live(config,meta,pages) || private_directory(base.path) != base { return denied }
     json(result.status.to_u16(),move result.json)
@@ -41,11 +39,11 @@ priv fn project_skill_live(config:Access, meta:http.RequestMeta, pages:std.sync.
 // winner of the same disk projection used by GET. An upstream can override it.
 priv fn project_skill_selected(config:Access, name:str) -> str needs { std.sys.Fs, std.os.Libc } {
     if config.upstream != 0 || config.managed || config.options.global_dirs.is_empty() { return "" }
-    let .Some(extra) = ocmcp.skill_paths(mcp_paths(config,true)) else { return "" }
+    let .Some(extra) = occonfig.skill_paths(config_paths(config,true)) else { return "" }
     if !extra.is_empty() { return "" }
     let paths = ocskills.Paths { home:config.options.home.clone(), config:config.options.global_dirs[0].clone(),
         directory:config.root.clone(), worktree:config.root.clone(), config_only:config.supervised.is_some() }
-    let result = ocskills.read(paths,.Failed,name,.None,.None)
+    let result = ocskills.read(paths,name,.None)
     if result.status != 200 { return "" }
     let doc = std.json.Value.parse(result.json) ?? return ""
     if (doc.get("exists") ?? .Null).as_bool() == .Some(false) { return "missing" }
