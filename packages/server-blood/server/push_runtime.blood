@@ -1,11 +1,30 @@
 namespace server
 
-priv fn push_subject() -> str needs { std.sys.Env } {
+priv const PUSH_MAILTO: str = "mailto:openchamber@localhost"
+
+priv fn loopback_http_origin(value: str) -> bool {
+    value.starts_with("http://localhost") || value.starts_with("http://127.0.0.1") || value.starts_with("http://[::1]")
+}
+
+priv fn vapid_subject_env() -> str needs { std.sys.Env } {
     let subject = (std.sys.Env.var("OPENCHAMBER_VAPID_SUBJECT") ?? "").trim()
     if !subject.is_empty() { return subject }
     let origin = (std.sys.Env.var("OPENCHAMBER_PUBLIC_ORIGIN") ?? "").trim()
-    if origin.starts_with("https://") { return origin }
-    "mailto:openchamber@localhost"
+    if !origin.is_empty() {
+        if loopback_http_origin(origin) { return PUSH_MAILTO }
+        return origin
+    }
+    ""
+}
+
+priv fn push_subject(config: Access) -> str needs { std.sys.Fs } {
+    if !config.vapid_subject.is_empty() { return config.vapid_subject.clone() }
+    let stored = stored_public_origin(config)
+    if !stored.is_empty() {
+        if loopback_http_origin(stored) { return PUSH_MAILTO }
+        return stored
+    }
+    PUSH_MAILTO
 }
 
 priv fn push_route(id: u32) -> bool {
@@ -98,8 +117,8 @@ priv fn push_current_guarded(doc: std.json.Value, phone: bool, current: (str,boo
     active.finish()
 }
 
-priv fn push_keys(config: Access, doc: std.json.Value) -> std.json.Value {
-    push_change(push_get(doc,"vapidKeys"),"subject",.Str(config.vapid_subject.clone()))
+priv fn push_keys(config: Access, doc: std.json.Value) -> std.json.Value needs { std.sys.Fs } {
+    push_change(push_get(doc,"vapidKeys"),"subject",.Str(push_subject(config)))
 }
 
 priv fn push_register(config: Access, dir: i32, route: u32, body: std.json.Value, identity: str,
@@ -114,7 +133,7 @@ priv fn push_register(config: Access, dir: i32, route: u32, body: std.json.Value
 
 priv fn push_register_guarded(config: Access, dir: i32, route: u32, body: std.json.Value, identity: str,
     proof: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, machine: Option<str>,
-    current: () -> bool) -> http.Response needs { PushDisk, std.sys.Clock } {
+    current: () -> bool) -> http.Response needs { PushDisk, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let .Some(doc) = push_load(dir,true) else { return problem(503,"Push storage unavailable") }
     if route == 1540 {
         let reply = std.json.object()
@@ -182,6 +201,7 @@ priv fn push_register_guarded(config: Access, dir: i32, route: u32, body: std.js
         }
         if available < 0 { return problem(503,"Push service unavailable") }
         if available != 1 { return problem(400,"Invalid subscription") }
+        if route == 1541 { let _ = push_remember_origin(config, (body.get("origin") ?? .Null).as_str() ?? "") }
         next.push(target)
     }
     for i in 0..rows.len() {

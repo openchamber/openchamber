@@ -1,0 +1,65 @@
+namespace server
+
+// The saved publicOrigin as web's new URL(value.trim()).origin reads it.
+// Only HTTP(S) origins are meaningful here; credentials, path, query and
+// fragment are dropped and default ports are omitted.
+priv fn public_origin_url(raw: str) -> str {
+    let value = raw.trim()
+    let colon = value.find(":") ?? return ""
+    let scheme = std.text.ascii_lower_str(value[0..colon].clone())
+    if scheme != "http" && scheme != "https" { return "" }
+    let after = value[colon + 1..value.len()]
+    if !after.starts_with("//") { return "" }
+    let authority = after[2..after.len()]
+    let end = authority.len()
+    for i in 0..authority.len() {
+        let byte = authority.byte(i)
+        if byte == 47 || byte == 63 || byte == 35 { end = i; break }
+    }
+    let hostport = authority[0..end]
+    let at: u64 = 0
+    let has_at = false
+    for i in 0..hostport.len() {
+        if hostport.byte(i) == 64 { at = i; has_at = true }
+    }
+    if has_at { hostport = hostport[at + 1..hostport.len()] }
+    if hostport.is_empty() { return "" }
+    let url = http.parse_url("$scheme://$hostport") ?? return ""
+    let port = if (scheme == "http" && url.port == 80) || (scheme == "https" && url.port == 443) { "" } else { ":${url.port}" }
+    "$scheme://${url.host}$port"
+}
+
+// What old readSettingsFromDiskMigrated returns for publicOrigin. String
+// contents stay untrimmed on disk; readers trim before using them.
+priv fn stored_public_origin(config: Access) -> str needs { std.sys.Fs } {
+    if config.profile.path.is_empty() { return "" }
+    let path = "${config.profile.path}/settings.json"
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 16777216) catch { std.sys.IoError { .. } => return "" }
+    let raw = bytes.to_str() ?? return ""
+    let start: u64 = if raw.starts_with("\u{feff}") { 3 } else { 0 }
+    let doc = std.json.Value.parse(raw[start..raw.len()]) ?? return ""
+    if !doc.is_object() { return "" }
+    let value = (doc.get("publicOrigin") ?? .Null).as_str() ?? return ""
+    let trimmed = value.trim()
+    if trimmed.is_empty() { "" } else { trimmed.clone() }
+}
+
+priv fn public_origin_setting(config: Access) -> str needs { std.sys.Fs } {
+    public_origin_url(stored_public_origin(config))
+}
+
+// The browser proxy origin: the launcher environment first, then the saved
+// setting. The loopback-launch guard in Access.proxy_allowed still applies.
+priv fn live_proxy_origin(config: Access) -> str needs { std.sys.Fs } {
+    if !config.proxy_origin.is_empty() { return config.proxy_origin.clone() }
+    if !config.proxy_allowed { return "" }
+    public_origin_setting(config)
+}
+
+// POST /api/push/subscribe remembers the first valid browser origin.
+priv fn push_remember_origin(config: Access, raw: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let origin = raw.trim()
+    if !origin.starts_with("http://") && !origin.starts_with("https://") { return false }
+    let reader = ocsettings.Reader.new(config.profile.path)
+    reader.remember_public_origin(config.profile.dev, config.profile.inode, origin)
+}

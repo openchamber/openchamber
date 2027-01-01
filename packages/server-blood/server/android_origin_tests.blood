@@ -1,25 +1,27 @@
 namespace server
 
 test "Android can reach pairing and device APIs without inheriting browser or owner credentials" {
-    let access = Access { root: "/work", port: 4321, upstream: 0, token: "owner" }
-    let fields = http.ClientHeaders.new()
-    fields.set("host","127.0.0.1:4321")?
-    fields.set("sec-fetch-site","cross-site")?
-    for origin in ["https://localhost:4321","https://localhost.invalid","null","https://localhost"] {
-        fields.set("origin",origin)?
-        assert local(fields,access,43,"/api/client-auth/pairing/redeem")
+    provide { std.sys.Host } {
+        let access = Access { root: "/work", port: 4321, upstream: 0, token: "owner" }
+        let fields = http.ClientHeaders.new()
+        fields.set("host","127.0.0.1:4321")?
+        fields.set("sec-fetch-site","cross-site")?
+        for origin in ["https://localhost:4321","https://localhost.invalid","null","https://localhost"] {
+            fields.set("origin",origin)?
+            assert local(fields,access,43,"/api/client-auth/pairing/redeem")
+        }
+        // A WebSocket keeps the strict origin and credential rule.
+        fields.set("upgrade","websocket")?
+        for origin in ["https://localhost:4321","https://localhost.invalid","null","https://localhost"] {
+            fields.set("origin",origin)?
+            assert local(fields,access,43,"/api/client-auth/pairing/redeem") == (origin == "https://localhost")
+        }
+        assert local(fields,access,41,"/api/global/event/ws")
+        fields.set("authorization","Bearer owner")?
+        assert !local(fields,access,3,"/auth/session")
+        fields.set("authorization","Bearer oc_client_mobile_fixture")?
+        assert local(fields,access,3,"/auth/session")
+        fields.set("cookie","session=other")?
+        assert !local(fields,access,3,"/auth/session")
     }
-    // A WebSocket keeps the strict origin and credential rule.
-    fields.set("upgrade","websocket")?
-    for origin in ["https://localhost:4321","https://localhost.invalid","null","https://localhost"] {
-        fields.set("origin",origin)?
-        assert local(fields,access,43,"/api/client-auth/pairing/redeem") == (origin == "https://localhost")
-    }
-    assert local(fields,access,41,"/api/global/event/ws")
-    fields.set("authorization","Bearer owner")?
-    assert !local(fields,access,3,"/auth/session")
-    fields.set("authorization","Bearer oc_client_mobile_fixture")?
-    assert local(fields,access,3,"/auth/session")
-    fields.set("cookie","session=other")?
-    assert !local(fields,access,3,"/auth/session")
 }

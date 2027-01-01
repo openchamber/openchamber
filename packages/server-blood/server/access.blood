@@ -33,10 +33,13 @@ priv fn host_environment() -> Vec<occapabilities.Variable> needs { std.sys.Env }
 }
 
 // A loopback proxy must overwrite both forwarded headers and preserve Origin.
-priv fn browser_proxy() -> str needs { std.sys.Env } {
-    if (std.sys.Env.var("OPENCHAMBER_FOREGROUND_BIND") ?? "127.0.0.1") != "127.0.0.1" ||
-        std.sys.Env.var("OPENCHAMBER_DOCKER_BIND") == .Some("1") ||
-        std.sys.Env.var("OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE") == .Some("true") { return "" }
+priv fn browser_proxy_allowed() -> bool needs { std.sys.Env } {
+    (std.sys.Env.var("OPENCHAMBER_FOREGROUND_BIND") ?? "127.0.0.1") == "127.0.0.1" &&
+        std.sys.Env.var("OPENCHAMBER_DOCKER_BIND") != .Some("1") &&
+        std.sys.Env.var("OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE") != .Some("true")
+}
+
+priv fn browser_proxy_env() -> str needs { std.sys.Env } {
     let raw = (std.sys.Env.var("OPENCHAMBER_PUBLIC_ORIGIN") ?? "").trim()
     if !raw.starts_with("https://") { return "" }
     let parsed = http.parse_url(raw) ?? return ""
@@ -90,6 +93,7 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
     let desktop = std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && token.starts_with("oc_client_desktop_") && !dist.is_empty()
     let direct = kept && std.sys.Env.var("OPENCHAMBER_LOCAL_CLI_UI") == .Some("1") &&
         !dist.is_empty() && token.len() >= 32 && !token.starts_with("oc_client_desktop_")
+    let proxy_allowed = browser_proxy_allowed()
     Access {
         desktop_dev: std.sys.Env.var("OPENCHAMBER_ELECTRON_DEV") == .Some("1") && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none(),
         allow_dev_origins: std.sys.Env.var("OPENCHAMBER_ELECTRON_DEV") == .Some("1") || std.sys.Env.var("OPENCHAMBER_ALLOW_DEV_ORIGINS") == .Some("1"),
@@ -124,11 +128,12 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         window_env: reveal_capture(),
         classifier_pin: occapabilities.ClassifierPin.capture(),
         relay_pin: occapabilities.relay_pin(),
-        vapid_subject: push_subject(),
+        vapid_subject: vapid_subject_env(),
         version: std.sys.Env.var("OPENCHAMBER_VERSION") ?? "0.0.0-dev",
         runtime: std.sys.Env.var("OPENCHAMBER_RUNTIME") ?? (if desktop { "desktop" } else { "web" }),
         password_configured: !password.is_empty(),
-        proxy_origin: browser_proxy(),
+        proxy_origin: if proxy_allowed { browser_proxy_env() } else { "" },
+        proxy_allowed,
         cli_ui: direct,
         open_ui: direct && password.is_empty(),
         web_session: (direct || !password.is_empty()) && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() &&

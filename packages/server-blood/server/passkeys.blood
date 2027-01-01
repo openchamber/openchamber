@@ -2,6 +2,12 @@ namespace server
 
 priv fn passkey_route(id: u32) -> bool { id >= 202 && id <= 208 }
 
+priv fn passkey_context(config: Access, host: str, scope: ocpasskey.Scope, session: ocpasskey.Session) -> ocpasskey.Context
+    needs { std.sys.Clock, std.sys.Fs } {
+    ocpasskey.Context { scope, session, origin: "http://$host", public_origin: public_origin_setting(config),
+        now_ms: machine_time() }
+}
+
 priv fn passkey_admit(req: http.Request, fields: http.ClientHeaders, config: Access, current: BrowserSession)
     -> http.ExchangeHeadVerdict needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let id = req.route_id
@@ -62,9 +68,9 @@ priv fn passkey_request(req: http.Request, config: Access, mut current: BrowserS
         _ => return problem(503, "Global sign-out unavailable"),
     }
     let host = fields.get("host") ?? return problem(400, "Invalid host")
-    let ctx = ocpasskey.Context { scope: .Direct, session: if id == 204 || id == 205 { .Anonymous }
-            else if id == 203 && browser_claim(fields, current).is_some() { .Account } else { .Local },
-        origin: "http://$host", now_ms: machine_time() }
+    let session: ocpasskey.Session = if id == 204 || id == 205 { .Anonymous }
+            else if id == 203 && browser_claim(fields, current).is_some() { .Account } else { .Local }
+    let ctx = passkey_context(config, host, .Direct, session)
     let runtime = std.mem.replace(mut current.keys, .None) ?? ocpasskey.Runtime.new(config.profile.path, "")
     let expected = if config.web_session && id == 205 {
         ocuisecret.readBinding(config.profile.path, config.ui_password) ?? return problem(503, "Session unavailable")

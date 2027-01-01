@@ -132,10 +132,12 @@ priv fn network_sent(auth: str) -> http.ClientHeaders {
 }
 
 test "only an issued key comes in over the network" {
-    let config = Access { root:"/root",port:4321,upstream:0,token:"owner",foreground_host:"0.0.0.0" }
-    let app = Access { token:"oc_client_desktop_0123456789012345678901234567890123456789012", ..config.clone() }
-    assert local(network_sent("Bearer $CREATE_TOKEN"),config,191,"/api/openchamber/node/status")
-    assert !local(network_sent("Bearer owner"),config,191,"/api/openchamber/node/status")
-    assert !local(network_sent("Basic b3duZXI="),config,191,"/api/openchamber/node/status")
-    assert !local(network_sent("Bearer ${app.token}"),app,191,"/api/openchamber/node/status")
+    provide { std.sys.Host } {
+        let config = Access { root:"/root",port:4321,upstream:0,token:"owner",foreground_host:"0.0.0.0" }
+        let app = Access { token:"oc_client_desktop_0123456789012345678901234567890123456789012", ..config.clone() }
+        assert local(network_sent("Bearer $CREATE_TOKEN"),config,191,"/api/openchamber/node/status")
+        assert !local(network_sent("Bearer owner"),config,191,"/api/openchamber/node/status")
+        assert !local(network_sent("Basic b3duZXI="),config,191,"/api/openchamber/node/status")
+        assert !local(network_sent("Bearer ${app.token}"),app,191,"/api/openchamber/node/status")
+    }
 }

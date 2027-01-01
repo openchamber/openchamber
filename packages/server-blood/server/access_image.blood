@@ -125,6 +125,7 @@ priv struct Access {
     cli_ui: bool = false,
     chats_root: str = "",
     proxy_origin: str = "",
+    proxy_allowed: bool = false,
     relay_ms: u64 = RELAY_TIMEOUT_MS,
     session_ms: u64 = 43200000,
     trusted_ms: u64 = 604800000,
@@ -202,11 +203,13 @@ priv fn lan_key(fields: http.ClientHeaders, config: Access) -> bool {
     auth.starts_with("Bearer oc_client_") && !auth.starts_with("Bearer oc_client_desktop_") && !authorized(fields, config.token)
 }
 
-priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str) -> bool {
-    let proxy = config.web_session && !config.ui_password.is_empty() && !config.proxy_origin.is_empty() &&
+priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str) -> bool needs { std.sys.Fs } {
+    // The reverse-proxy branch is the only reader of proxy_origin here.
+    let proxy_origin = if config.web_session && !config.ui_password.is_empty() &&
         fields.get("authorization").is_none() && fields.get("x-forwarded-proto") == .Some("https") &&
-        config.proxy_origin == "https://${fields.get("x-forwarded-host") ?? ""}"
-    if proxy && route == 33 && fields.get("origin") != .Some(config.proxy_origin.clone()) { return false }
+        fields.get("x-forwarded-host").is_some() { live_proxy_origin(config) } else { "" }
+    let proxy = !proxy_origin.is_empty() && proxy_origin == "https://${fields.get("x-forwarded-host") ?? ""}"
+    if proxy && route == 33 && fields.get("origin") != .Some(proxy_origin.clone()) { return false }
     for key in ["host", "authorization", "origin", "sec-fetch-site", "last-event-id", "sec-websocket-key", "sec-websocket-version", "x-opencode-directory", "x-opencode-directory-encoding", "x-openchamber-part-shells", "content-type"] {
         if fields.get_all(key).len() > 1 { return false }
     }
@@ -267,7 +270,7 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
         }
         if proxy {
             if fields.get("origin") is .Some(origin) {
-                if origin != config.proxy_origin { return false }
+                if origin != proxy_origin { return false }
             }
         } else if (fields.get("origin") ?? "") == "openchamber-ui://app" {
             if (!desktop_request(route) && !desktop_preflight(route) && !desktop_chat(route, path) && !desktop_chat_options(route)) ||
