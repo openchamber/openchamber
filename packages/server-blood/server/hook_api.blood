@@ -35,6 +35,9 @@ priv fn hook_admit(req: http.Request, fields: http.ClientHeaders, config: Access
     -> http.ExchangeHeadVerdict needs { occrypt.Crypto } {
     if req.route_id == 331 {
         if !direct { return .Reply(problem(404, "Not found")) }
+        for key in ["authorization", "cookie", "proxy-authorization", "x-opencode-directory"] {
+            if fields.get(key).is_some() { return .Reply(problem(403, "Unexpected credentials or scope")) }
+        }
     } else {
         if !authorized(fields, config.token) { return .Reply(problem(401, "Authentication required")) }
         if fields.get("cookie").is_some() { return .Reply(problem(403, "Owner required")) }
