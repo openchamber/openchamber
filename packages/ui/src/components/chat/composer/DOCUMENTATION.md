@@ -192,10 +192,9 @@ place of Next on the last step; `when`-gated fields join or leave the steps
 as answers change, an `external` field is an information step, Enter in a
 text box moves to the next step and Cmd/Ctrl+Enter submits. Submit is
 enabled only once every question is answered; a submit with a required
-question still open jumps to it. In session activity, choosing a preset
-answer on a live single-field, single-choice question sends it immediately.
-Custom answers, recovered forms, multiple choice and multiple fields keep
-explicit submission. On surfaces with explicit submission a second press on a single question's
+question still open jumps to it. Choosing a preset answer never sends it, on
+any device: Submit does. Only the web search consent in this place keeps its
+own buttons (`WebSearchConsentDock`). A second press on a single question's
 chosen option clears it, a default option too, so the user can change their
 mind or answer through "Other" alone; options are toggle buttons
 (`aria-pressed`), not radios, because a radio does not uncheck. It shows the

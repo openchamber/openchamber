@@ -3,7 +3,7 @@ import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
 import { installDom } from '@/components/chat/engine/native/testing/dom';
-import type { Session } from '@/lib/opencode/model';
+import type { FormRequest, Session } from '@/lib/opencode/model';
 import type { PrWatch } from '@/sync/pr-watch';
 
 const dom = installDom(() => new Promise<Response>(() => {}));
@@ -502,7 +502,7 @@ test('the status and the return button count a relative retry down to one deadli
   }
 });
 
-test('permission and question coexist, direct choice sends once and a multi-select still waits for submit', async () => {
+test('permission and question coexist, and a single choice and a multi-select both wait for submit', async () => {
   await open('a');
   await column('a', { activity: true });
   const store = getSyncChildStores().getChild('/repo')!;
@@ -519,6 +519,8 @@ test('permission and question coexist, direct choice sends once and a multi-sele
     await act(async () => part('question').click());
     expect(part('permission').getAttribute('aria-expanded')).toBe('true');
     await act(async () => button('Fake timer')!.click());
+    expect(reply).not.toHaveBeenCalled();
+    await act(async () => button('Submit')!.click());
     expect(reply.mock.calls).toEqual([['a', 'form_a', { timer: 'fake' }]]);
     await act(async () => store.setState({
       permission: {},
@@ -533,6 +535,70 @@ test('permission and question coexist, direct choice sends once and a multi-sele
     await act(async () => button('Submit')!.click());
     expect(reply.mock.calls[1]).toEqual(['a', 'form_b', { timer: ['real'] }]);
   } finally {
+    reply.mockRestore();
+  }
+});
+
+for (const isMobile of [false, true]) test(`a single choice waits for Submit and stays changeable, phone: ${isMobile}`, async () => {
+  await open('a');
+  await column('a', { activity: true });
+  const store = getSyncChildStores().getChild('/repo')!;
+  const reply = spyOn(sessionActions, 'replyToForm').mockResolvedValue(undefined);
+  const options = [{ label: 'Fake timer', value: 'fake' }, { label: 'Real timer', value: 'real' }];
+  const pick = (label: string) => act(async () => button(label)!.click());
+  const pressed = () => options.map(({ label }) => button(label)!.getAttribute('aria-pressed'));
+  useUIStore.setState({ isMobile });
+  try {
+    await act(async () => store.setState({ form: { a: [{ id: `form_one_${isMobile}`, sessionID: 'a', title: 'Timer?', fields: [{ key: 'timer', type: 'string', options }] }] } }));
+    await pick('Fake timer');
+    expect(reply).not.toHaveBeenCalled();
+    expect(pressed()).toEqual(['true', 'false']);
+    await pick('Real timer');
+    expect(pressed()).toEqual(['false', 'true']);
+    await pick('Real timer');
+    expect(pressed()).toEqual(['false', 'false']);
+    expect(button('Submit')!.disabled).toBe(true);
+    await pick('Fake timer');
+    await pick('Real timer');
+    expect(reply).not.toHaveBeenCalled();
+    await pick('Submit');
+    expect(reply.mock.calls).toEqual([['a', `form_one_${isMobile}`, { timer: 'real' }]]);
+  } finally {
+    useUIStore.setState({ isMobile: false });
+    reply.mockRestore();
+  }
+});
+
+for (const isMobile of [false, true]) test(`several questions and a typed answer wait for Submit, phone: ${isMobile}`, async () => {
+  await open('a');
+  await column('a', { activity: true });
+  const store = getSyncChildStores().getChild('/repo')!;
+  const reply = spyOn(sessionActions, 'replyToForm').mockResolvedValue(undefined);
+  const options = [{ label: 'Fake timer', value: 'fake' }];
+  const ask = (id: string, fields: FormRequest['fields']) => act(async () => store.setState({ form: { a: [{ id, sessionID: 'a', title: 'Timer?', fields }] } }));
+  useUIStore.setState({ isMobile });
+  try {
+    await ask(`form_two_${isMobile}`, [{ key: 'one', type: 'string', options }, { key: 'two', type: 'string', options }]);
+    await act(async () => button('Fake timer')!.click());
+    await act(async () => button('Next')!.click());
+    await act(async () => button('Fake timer')!.click());
+    expect(reply).not.toHaveBeenCalled();
+    await act(async () => button('Submit')!.click());
+    expect(reply.mock.calls).toEqual([['a', `form_two_${isMobile}`, { one: 'fake', two: 'fake' }]]);
+
+    await ask(`form_typed_${isMobile}`, [{ key: 'timer', type: 'string', options, custom: true }]);
+    await act(async () => button('Other')!.click());
+    await act(async () => {
+      const box = host.querySelector('textarea')!;
+      box.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true }));
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'mine');
+      box.dispatchEvent(new window.KeyboardEvent('keyup', { bubbles: true }));
+    });
+    expect(reply).toHaveBeenCalledTimes(1);
+    await act(async () => button('Submit')!.click());
+    expect(reply.mock.calls[1]).toEqual(['a', `form_typed_${isMobile}`, { timer: 'mine' }]);
+  } finally {
+    useUIStore.setState({ isMobile: false });
     reply.mockRestore();
   }
 });
