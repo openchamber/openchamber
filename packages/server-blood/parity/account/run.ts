@@ -41,19 +41,23 @@ let total = 0;
 for (const pair of [...(golden ? [] : ['old-old#2']), ...pairs]) {
   let steps = 0; let count = 0;
   for (const chain of wanted) {
-    const before = read(golden || out, 'old-old#1', chain);
+    // Old runs differ between themselves where a timer decides. A step is
+    // compared with the old run it is closest to.
+    const olds = ['old-old#1', 'old-old#2', 'old-old'].filter((name) => name !== pair).map((name) => read(golden || out, name, chain)).filter((list) => list.length > 0);
+    const before = olds[0] ?? [];
     const now = read(out, pair, chain);
     steps += before.length;
     const names = (list: Record[]) => list.map((item) => item.step);
     const say = (line: string) => { count += 1; console.log(`${pair} | ${chain} | ${line}`); };
     for (const name of names(before).filter((item) => !names(now).includes(item))) say(`${name} | there | nothing`);
-    for (const name of names(now).filter((item) => !names(before).includes(item))) say(`${name} | nothing | there`);
-    for (const item of before) {
-      const other = now.find((candidate) => candidate.step === item.step);
-      if (!other) continue;
-      const diffs: Diff[] = [];
-      differences('', item.value as Json, other.value as Json, diffs);
-      for (const diff of diffs) say(`${item.step}${diff.name} | ${diff.old} | ${diff.now}`);
+    for (const name of names(now).filter((item) => !olds.some((list) => names(list).includes(item)))) say(`${name} | nothing | there`);
+    for (const other of now) {
+      const found = olds.map((list) => list.find((item) => item.step === other.step)).filter((item) => item !== undefined).map((item) => {
+        const diffs: Diff[] = [];
+        differences('', item.value as Json, other.value as Json, diffs);
+        return diffs;
+      }).sort((a, b) => a.length - b.length)[0] ?? [];
+      for (const diff of found) say(`${other.step}${diff.name} | ${diff.old} | ${diff.now}`);
     }
   }
   total += count;

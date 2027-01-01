@@ -142,6 +142,8 @@ func (r *acctRuntime) inner(c acctCall) any {
 	}
 	json.Unmarshal([]byte(c.Body), &q)
 	switch c.Path {
+	case "answer":
+		r.answered([]byte(c.Body))
 	case "waiting":
 		type waiting struct {
 			Account string   `json:"account"`

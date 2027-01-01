@@ -467,7 +467,13 @@ func (r *acctRuntime) signOut(account string) bool {
 }
 
 func (r *acctRuntime) refreshAccounts() any {
-	checked, beaten := r.validate(true), r.beat()
+	checked := r.validate(true)
+	// main sends a waiting sign-out just before the heartbeat, so the answer
+	// no longer lists that device.
+	if len(r.read().Pending) > 0 {
+		r.wait(checked)
+	}
+	beaten := r.beat()
 	r.wait(checked)
 	r.wait(beaten)
 	return r.status()

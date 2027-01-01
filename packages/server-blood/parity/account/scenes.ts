@@ -184,12 +184,14 @@ const signin: Chain = {
     store(play, 'signed out', play.a);
   },
   'removed on the website': async (play) => {
+    // A picture and the first heartbeat race each other.
+    Object.assign(play.service.accounts.acc_first, { avatarUrl: null });
     const first = await play.signIn(play.a, 'acc_first');
     await play.signIn(play.a, 'acc_second');
     await settle();
     await play.told('before', play.a);
     play.service.remove(first);
-    await play.until('noticed', play.a, '/status', (body) => body.accounts?.length === 1, 20);
+    await play.until('noticed', play.a, '/status', (body) => body.accounts?.length === 1 && body.machine?.instanceId, 20);
     await settle();
     await play.ask('keys', play.a, 'GET', '/keys');
     await play.told('after', play.a);
@@ -201,7 +203,7 @@ const signin: Chain = {
     await play.ask('status', play.a, 'GET', '/status');
     await play.until('keys', play.a, '/keys', (body) => body.accounts?.[0]?.keys !== 'checking', 15);
     store(play, 'after', play.a);
-    await play.wait(() => play.service.log.slice(-40).some((item) => item.path === '/v1/instances/heartbeat'), 15);
+    await play.wait(() => play.service.log.slice(play.seen).some((item) => item.path === '/v1/instances/heartbeat'), 15);
     play.passed('after', (item) => item.path !== '/v1/account');
   },
   'damaged files': async (play) => {

@@ -284,7 +284,9 @@ priv fn web_uncached(route: u32) -> bool {
 }
 
 priv fn web_private(path: str) -> bool {
-    for prefix in ["/api/openchamber-account", "/api/openchamber/nodes", "/api/openchamber/node/", "/api/client-auth/", "/api/quota/",
+    // Answered in any letter case, see account_anycase.
+    if std.text.ascii_lower_str(path).starts_with("/api/openchamber-account") { return true }
+    for prefix in ["/api/openchamber/nodes", "/api/openchamber/node/", "/api/client-auth/", "/api/quota/",
         "/api/fs/directory-stat", "/api/fs/search", "/api/fs/find-in-files", "/api/fs/raw", "/api/fs/preview/", "/api/git/", "/api/source-control/", "/api/guests", "/api/guest-files/", "/api/browser-control/", "/api/desktop/",
         "/api/config/themes/", "/api/integration/", "/api/mcp/", "/api/session-drafts/", "/api/preview/",
         "/api/secrets"] {

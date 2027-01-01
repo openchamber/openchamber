@@ -30,6 +30,9 @@ type acctPlace struct {
 
 const acctJSONType = "application/json"
 
+// How long most kinds wait for more changes before an upload.
+const acctUsual = 5 * time.Second
+
 func acctKey(parts ...string) string {
 	out := []string{}
 	for i, part := range parts {

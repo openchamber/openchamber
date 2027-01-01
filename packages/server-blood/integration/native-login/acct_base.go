@@ -68,6 +68,8 @@ type acctRuntime struct {
 	channels map[string]*acctChannel
 
 	sync  *acctSync
+	asked int
+	asks  map[int]chan any
 	shown *acctProjected
 
 	events []string

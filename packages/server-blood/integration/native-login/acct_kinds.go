@@ -13,7 +13,10 @@ import (
 
 // Every kind this machine syncs, in the order main runs them.
 func (r *acctRuntime) syncAdapters(at acctPlace) []*acctAdapter {
-	return []*acctAdapter{r.snippetsKind(), r.markdownKind("agents", "agent", "modes", "mode"), r.markdownKind("commands", "command")}
+	config := r.configStore(at)
+	return []*acctAdapter{r.profileKind(), r.themesKind(), r.promptsKind(), r.snippetsKind(),
+		r.markdownKind("agents", "agent", "modes", "mode"), r.markdownKind("commands", "command"),
+		r.skillsKind(), r.pluginsKind(), r.catalogsKind(), config.documentKind(), config.serversKind()}
 }
 
 func (r *acctRuntime) markdownKind(ns string, legacy ...string) *acctAdapter {
