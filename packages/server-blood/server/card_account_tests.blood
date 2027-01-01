@@ -1,5 +1,32 @@
 namespace server
 
+priv fn race_url(number:u64) -> str { "https://enterprise.test/org/app/pull/$number" }
+
+priv fn race_repository(path:str,root:str) -> Option<std.json.Value> needs { std.sys.Fs,std.os.Libc,std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin","HOME=$path","GIT_CONFIG_NOSYSTEM=1"])
+    cmd.args = ["-ec",r#"umask 077
+git init -q -b main .
+git remote add origin https://enterprise.test/org/app.git
+mkdir "$HOME/repository-identities"
+: > "$HOME/source-control-bindings.json"
+: > "$HOME/source-control-auth.json"
+stat -c %.9W .git | awk -F. '{ printf "%.17g", $1 * 1000 + $2 / 1000000 }' > "$HOME/birth""#]
+    let _ = std.sys.Process.run(cmd) ?? return .None
+    let info = std.os.lstat("$root/.git") ?? return .None
+    let id = "repo_${fetch_digest("$root/.git\0${std.sys.stat_dev(info)}\0${std.sys.stat_ino(info)}")}"
+    let birth = std.sys.Fs.read_text("$path/birth") ?? return .None
+    std.sys.write_text("$path/repository-identities/${fetch_digest("$root/.git")}.json",
+        "{\"version\":1,\"repositoryId\":\"$id\",\"ino\":\"${std.sys.stat_ino(info)}\",\"birthtimeMs\":$birth}") ?? return .None
+    let repo = sb_context(id,repo_text("$root/.git/config")?)?
+    let body = std.json.Value.parse("{\"directory\":\"$root\",\"expectedRepositoryId\":\"$id\",\"expectedRevision\":0,\"operation\":\"add\",\"provider\":{\"provider\":\"github\",\"instance\":\"enterprise.test\",\"primaryRemote\":\"origin\",\"accountId\":\"account_a\"}}") ?? return .None
+    let row = match sb_edit(695,body,repo,.Null,.Null,"") { .Ok(value) => value, .Err(_) => return .None }
+    std.sys.write_text("$path/source-control-bindings.json","{\"version\":2,\"repositories\":{\"$id\":${row.encode()}}}") ?? return .None
+    std.sys.write_text("$path/source-control-auth.json",r#"{"version":3,"providers":{"github":{"instances":{"enterprise.test":{"activeCredentialId":"account_a","cliActive":false,"cliDisabled":false,"credentials":[{"credentialId":"account_a","providerUserId":"enterprise.test#7","revision":2,"scope":"repo","user":{"id":7,"login":"alice"},"source":"pat","status":"valid","accessToken":"oc-test-fixture","tokenType":"bearer","createdAt":1}]}}}}}"#) ?? return .None
+    .Some(row)
+}
+
 priv fn pull_account_target(host: str, repo: str) -> CardTarget {
     CardTarget { provider: "github", instance: host.clone(), account: "", owner: "org", repo: repo.clone(), wait: true }
 }
@@ -137,86 +164,6 @@ test "a bound project reads only with its account, and a broken binding never fa
 }
 
 // Lets the 30 minutes pass for every saved wait.
-priv fn pull_account_overdue(config: Access) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound } {
-    let path = "${config.profile.path}/$LOCAL_WAIT_JOURNAL"
-    let raw = std.sys.Fs.read_text(path)?
-    let at = raw.find("\"due\":")? + 6
-    let end = at
-    while raw.byte(end) >= 48 && raw.byte(end) <= 57 { end += 1 }
-    std.sys.write_text(path,"${raw[0..at]}1${raw[end..]}")?
-}
-
-test "a binding made after the start takes the wait over, and changing it later ends the wait unread" {
-    if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host,std.os.Libc,std.tasks.PoolTasks,ocrepo.Native,FetchNative,occapabilities.Idna,ocorchestrator.Native,HandlerTicket,NoGuestWait } {
-        let home = identity_profile("late-binding")?
-        defer { let _ = try std.sys.Fs.remove_tree(home) }
-        let config = pull_account_config(home)?
-        let root = config.root.clone()
-        defer { let _ = try std.sys.Fs.remove_tree(root) }
-        let store = "$home/source-control-bindings.json"
-        let bound = std.sys.Fs.read_text(store)?
-        config = Access { root:root.clone(),port:4321,token:"owner",upstream:1,upstream_auth:"Basic fixture",managed:true,
-            profile:profile(home,root),automation_root:fork_root(root),session_work_root:fork_root(root),watch_owner:"ses_a",
-            options:octrust.Options { home:home.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
-        let writers = Vec.new_linear<ProfileWriter>()
-        defer writers.drain_with { move writer => writer_close(move writer) }
-        writers.push_linear(writer_open(mut config,"schedule.lock")?)
-        let dir = std.os.DirFd.open_dir(home)?
-        defer dir.close_quiet()
-        let set = RaceSet { config,pages:std.sync.Shared.new_mutex(pages_new(root)),queue:std.sync.Shared.new_mutex(queue_load(config)) }
-        defer {
-            let RaceSet { pages,queue,.. } = move set
-            pages.release_mutex()
-            queue.release_mutex()
-        }
-        let core = http.ClientStubConfig { routes:[http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_a" },200,
-            "{\"data\":{\"id\":\"ses_a\",\"time\":{},\"location\":{\"directory\":\"$root\"},\"directory\":\"$root\"}}")] }
-        provide { http.Client.Stub(move core) } {
-            let project = ocknowledge.project_id(root)
-            for start in ["",bound.clone()] {
-                // Without a binding the wait has no owner. A binding gives it one.
-                if start.is_empty() { std.sys.Fs.remove(store)? } else { pull_account_save(store,start)? }
-                provide { AccountForge("open") } {
-                    assert race_start(set,7).status == 200
-                    assert local_pull_pinned((local_wait_journal(dir,project) ?? fail std.NotFound {}).pending()[0]) == !start.is_empty()
-                    pull_account_save(store,bound)?
-                    race_poll(set)
-                    assert local_pull_pinned((local_wait_journal(dir,project) ?? fail std.NotFound {}).pending()[0])
-                }
-                pull_account_save(store,bound.replace("account_a","account_b"))?
-                provide { AccountForge("merged") } { race_poll(set) }
-                assert race_saved(set) == "7"
-                pull_account_overdue(set.config)?
-                provide { AccountForge("merged") } { race_poll(set) }
-                let item = (local_wait_journal(dir,project) ?? fail std.NotFound {}).pending()[0]
-                assert item.waking && item.unreadable && local_pull_permit(set.config,item).is_some()
-                provide { AccountForge("merged") } { assert race_wait(set,"wait.stop",r#"{"action":"wait.stop","all":true}"#).status == 200 }
-            }
-            // An account that signs out later ends the wait the same way.
-            std.sys.Fs.remove(store)?
-            provide { AccountForge("open") } { assert race_start(set,7).status == 200 }
-            std.sys.Fs.remove("$home/source-control-auth.json")?
-            pull_account_overdue(set.config)?
-            provide { AccountForge("merged") } {
-                race_poll(set)
-                if race_saved(set) != "7!" { std.test.fail_msg("saved ${race_saved(set)}") }
-                let refused = race_start(set,8)
-                if refused.status != 400 { std.test.fail_msg("start ${refused.status} ${refused.json}") }
-                assert refused.json.contains("GitHub account connected for enterprise.test")
-            }
-        }
-    }
-}
-
-priv layer AccountForge(state:str): PullForge needs { ocrepo.Native,FetchNative,std.sys.Fs,std.os.Libc } {
-    fn observe(config:Access,url:str,now:u64) -> Option<(CardStamp,ocwait.Observation)> {
-        let grant = card_grant(config,pull_account_target("enterprise.test","app"))?
-        let data = std.json.Value.parse("{\"number\":${std.path.file_name(url) ?? "0"},\"state\":\"$state\",\"title\":\"Fix\"}") ?? return .None
-        .Some((card_stamp(grant),ocwait.Observation { requested:now,status:200,data }))
-    }
-}
-
 test "a CLI account is read only while it is the current one, and web's fallback stays on the same host" {
     if !(std.os.target() is .Linux) { return }
     provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative } {

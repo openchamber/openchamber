@@ -37,6 +37,9 @@ pub struct Prompt {
 pub const REVIEW_MS: u64 = 10800000
 priv const PICTURE_MS: u64 = 1860000
 
+@derive(Copy)
+pub enum JobNews { Started, Stopped, Own }
+
 pub struct Team {
     priv kin: Map<str,Kin> = Map.new(),
     priv busy: Set<str> = Set.new(),
@@ -51,6 +54,8 @@ pub struct Team {
     priv due: Map<str,u64> = Map.new(),
     priv told: Vec<str> = [],
     pub spans: Vec<Span> = [],
+    /// Background commands of a team that began or ended.
+    pub work: Vec<(str,JobNews)> = [],
     pub spent: Vec<(str,u64)> = [],
     pub prompts: Vec<Prompt> = [],
     /// Answers to cards that reached their lead: chat, message and what it carried.
@@ -132,9 +137,11 @@ priv fn Team.join(mut t: Team, key: str, owner: str, now: u64) {
             let _ = t.active.remove(before)
         } else { t.active.insert(before.clone(),group) }
         if now > since { t.spans.push(Span { owner:before.clone(),member:key.clone(),since,until:now }) }
+        if key.starts_with("job:") { t.work.push((before.clone(),if key == "job:$before" { .Own } else { .Stopped })) }
         t.say(before)
     }
     if owner == "" { return }
+    if key.starts_with("job:") { t.work.push((owner.clone(),.Started)) }
     t.joined.insert(key.clone(),owner.clone())
     let group = t.active.lookup(owner) ?? Map.new()
     group.insert(key.clone(),now)
@@ -375,7 +382,17 @@ pub fn Team.unsaved(t: Team, owner: str, now: u64) -> u64 {
 /// Chats of a lead with work in the background, and since when.
 pub fn Team.background(t: Team, owner: str) -> Map<str,u64> {
     let out: Map<str,u64> = Map.new()
-    for (key,at) in (t.active.lookup(owner) ?? Map.new()).entries() { if key.starts_with("job:") { out.insert(key[4..key.len()].clone(),at) } }
+    for (key,at) in (t.active.lookup(owner) ?? Map.new()).entries() { out.insert(key.clone(),at) }
+    out
+}
+
+/// Whether somebody of its team works. A background command goes on by itself.
+pub fn Team.at_work(t: Team, owner: str) -> ocwatch.WorkState {
+    let out: ocwatch.WorkState = .Idle
+    for (key,_) in (t.active.lookup(owner) ?? Map.new()).entries() {
+        if key.starts_with("job:") { return .Independent }
+        if key != owner { out = .Busy }
+    }
     out
 }
 

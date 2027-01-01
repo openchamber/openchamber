@@ -15,24 +15,3 @@ priv fn local_wait_owner(config:Access,dir:std.os.DirFd) -> bool needs { std.os.
         writer_current(config) && writer_dir(config,dir) && result_raw(dir,NATIVE_WAITS) == .Some("")
 }
 
-priv fn local_wait_sessions(config:Access,journal:ocwait.Journal,target:str,pull_target:bool = false) -> bool
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,ocrepo.Native } {
-    let seen:Map<str,str> = Map.new()
-    if !target.is_empty() && !pull_target { seen.insert(target.clone(),config.root.clone()) }
-    for row in journal.pending() {
-        if row.directory != config.root && row.source != "pr" { return false }
-        if seen.lookup(row.session) is .Some(path) && path != row.directory { return false }
-        seen.insert(row.session.clone(),row.directory.clone())
-        if seen.len() > 32 { return false }
-    }
-    if !target.is_empty() && !seen.contains(target) {
-        if seen.len() >= 32 { return false }
-        seen.insert(target.clone(),config.root.clone())
-    }
-    for id in seen.keys_view() {
-        let child = local_pull_access(config,seen.lookup(id) ?? return false) ?? return false
-        let (status,_) = timer_lookup(child,id,config.root,"wait.start")
-        if status != 200 { return false }
-    }
-    true
-}

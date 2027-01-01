@@ -177,6 +177,23 @@ pub fn validate_group(db: ocorchestrator.Db, owner: str, choice: std.json.Value)
     group_issue(attention(db,owner)?,choice)
 }
 
+/// Work began that nobody was asked to report, such as a background command.
+pub fn work_started(db: ocorchestrator.Db, owner: str, nonce: str) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let _ = started(db,owner,"",[],nonce)?
+}
+
+/// The lead ran the command itself, so its end is no news to it.
+pub fn own_result(db: ocorchestrator.Db, owner: str, nonce: str) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if !attention_table(db)? { return }
+    db.run("DELETE FROM watch_deliveries WHERE owner=? AND json_extract(payload,'$.stoppedAt') IS NOT NULL",[.Text(owner.clone())])?
+    let a = attention(db,owner)?
+    if !a.armed { return }
+    a.covered = true
+    a.last = ""
+    a.revision = nonce.clone()
+    save_attention(a,db,owner)?
+}
+
 // Registration shares the assignment transaction. A child can report while
 // the caller is still waiting for its dispatch receipt.
 pub fn started(db: ocorchestrator.Db, owner: str, squad: str, entries: Vec<Assignment>, nonce: str, after: Option<u64> = .None) -> str

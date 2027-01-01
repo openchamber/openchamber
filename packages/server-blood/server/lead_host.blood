@@ -193,7 +193,7 @@ priv fn lead_io(config: Access, mut lock: ResultOwner, mut records: Map<str, std
         let .Some(active) = dispatch_active(config) else { return failed }
         return lead_ok(.Bool(active.get_view(id).is_some()))
     }
-    if req.op == "dispatch" { return lead_ok(std.json.Value.parse(lock.file.journal.encode()) ?? return failed) }
+    if req.op == "dispatch" { make_room(config,mut lock); return lead_ok(std.json.Value.parse(lock.file.journal.encode()) ?? return failed) }
     if req.op == "saveDispatch" {
         let journal = ocdispatch.Journal.decode((req.data.get("journal") ?? .Null).encode()) ?? return failed
         lock.file.journal = move journal

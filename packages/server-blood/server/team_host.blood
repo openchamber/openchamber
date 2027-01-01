@@ -135,7 +135,7 @@ priv fn team_roster(host: SquadHost, raw: std.json.Value, squads: Vec<std.json.V
     out.push("owner", .Str(host.owner.clone()))
     out.push("workers", std.json.Value.parse(std.json.encode(rows)) ?? return .None)
     out.push("squads", std.json.Value.parse(std.json.encode(squads)) ?? return .None)
-    for key in ["complete", "snapshot", "waits"] { out.push(key, raw.get(key) ?? .Null) }
+    for key in ["complete", "snapshot", "waits", "lead"] { out.push(key, raw.get(key) ?? .Null) }
     .Some(out.finish())
 }
 

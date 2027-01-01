@@ -122,15 +122,6 @@ stays under `/inputs`. The wrapper sets PATH and the distribution paths
 for `blood/pkgs`, `sdk` and `sysroot/usr`. Supply any extra build inputs
 in the clean export. The host Bun cache is outside this sandbox.
 
-On Linux x64, run `bash distribution/prepare-transcribe.sh SOURCE OUTPUT`
-with transcribe.cpp `e5570b1e4584eacfb075d245366dc22a940e0f6e`. Include the
-output in the voice SDK or set `OC_TRANSCRIBE_SDK` to it before `with-stage.sh`.
-`voice.sh` verifies `include/transcribe/transcribe.h`, `lib/libtranscribe.so`
-and `lib/glibc-hwcaps/x86-64-v3/libtranscribe.so` before compiling the adapter.
-The archive lists the adapter and both decoders in `SHA256SUMS`. glibc selects
-v3 on compatible hosts. Older loaders and CPUs use the baseline decoder,
-which can exceed the 90-second limit for Whisper.
-
 ```bash
 bash distribution/with-stage.sh --toolchain \
   "$HOME/.local/opt/blood-0.0.30" "$(command -v bun)" \

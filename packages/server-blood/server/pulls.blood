@@ -1,0 +1,600 @@
+namespace server
+
+// Pull requests that chats wait on, as pr-watch/runtime.ts followed them. The
+// states come from the cards, the rules are in ocwait, and the list lives
+// inside QueueOwner and is written to `pr-watch.json` at each change.
+
+priv const PULLS_FILE: str = "pr-watch.json"
+priv const PULLS_MAX: u64 = 200
+priv const PULLS_QUIET: u64 = 500
+priv const PULLS_TRIES: u64 = 8
+priv const PULLS_LOOK: u64 = 60000
+priv const PULLS_GRACE: u64 = 180000
+priv const PULLS_URL: str = "url must be the address of a GitHub pull request or a GitLab merge request"
+
+priv struct PullBoard {
+    priv loaded: bool = false
+    priv loading: bool = false
+    // The file could not be read. The next call or a new link to OpenCode tries again.
+    priv stuck: bool = false
+    priv rows: Vec<ocwait.Watched> = []
+    priv revision: u64 = 0
+    priv serial: u64 = 0
+    // The cards have to follow another list.
+    priv moved: bool = false
+    priv joined: bool = false
+    // Chats that hear a wake, and when, on the clock that never jumps.
+    priv arms: Map<str, u64> = Map.new()
+    priv delivering: Set<str> = Set.new()
+    priv deferred: Set<str> = Set.new()
+    priv failures: Map<u64, u64> = Map.new()
+    priv deleted: Vec<str> = []
+    // When the silent ones were looked for, and when the computer last woke up.
+    priv looked: u64 = 0
+    priv resumed: u64 = 0
+}
+
+priv enum PullTurn { Nothing, Load, Gone(str), Seen(octracked.Heard), Look, Wake(ocwait.Watched) }
+
+// Reads go to the services of the person, so tests can put another in place.
+priv service PullReader {
+    // Also what the service said when it refused.
+    fn read(config: Access, batch: octracked.Batch) -> (octracked.Response, Option<ServiceStop>);
+}
+
+priv layer LivePullReader: PullReader
+    needs { std.sys.Process, ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, occrypt.Crypto, occapabilities.Idna } {
+    fn read(config: Access, batch: octracked.Batch) -> (octracked.Response, Option<ServiceStop>) {
+        let env = std.sys.EnvMap.empty()
+        for item in config.shell_env { env = env.clone().set(item.name, item.value) ?? env.clone() }
+        let pauses = CardPauses {}
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}), std.sys.Env.Fixed(env) } {
+            let read = card_live(config, batch, mut pauses)
+            (read, pauses.refused.clone())
+        }
+    }
+}
+
+priv fn pulls_refused(status: u16, message: str) -> ServiceStop { ServiceStop { status, message: message.clone() } }
+
+priv fn pulls_item(url: str) -> Option<octracked.Item> {
+    let u = ocforge.parse_url(url) ?? return .None
+    if u.protocol != "https:" && u.protocol != "http:" { return .None }
+    let parts = u.path.split("/")
+    let host = std.text.ascii_lower_str(u.hostname)
+    if host.starts_with("www.") { host = host[4..].clone() }
+    if parts.len() > 4 && parts[3] == "pull" && pulls_digits(parts[4]) {
+        return pulls_named("github", if host == "github.com" { "" } else { host }, parts[1], parts[2], parts[4])
+    }
+    let i = parts.len()
+    while i > 5 {
+        i -= 1
+        if parts[i - 1] != "merge_requests" || parts[i - 2] != "-" || parts[i - 3].is_empty() || !pulls_digits(parts[i]) { continue }
+        return pulls_named("gitlab", u.origin(), std.text.join(parts.slice(1, i - 3), "/"), parts[i - 3], parts[i])
+    }
+    .None
+}
+
+priv fn pulls_digits(s: str) -> bool {
+    for c in s.chars() { if c < 48 || c > 57 { return false } }
+    !s.is_empty()
+}
+
+priv fn pulls_named(provider: str, instance: str, owner: str, repo: str, number: str) -> Option<octracked.Item> {
+    let n = std.num.parse_u64(number) ?? return .None
+    let rows: Vec<(str, std.json.Value)> = [("provider", .Str(provider.clone())), ("kind", .Str("pull")), ("owner", .Str(owner.clone())),
+        ("repo", .Str(repo.clone())), ("number", .from_u64(n))]
+    if !instance.is_empty() { rows.push(("instance", .Str(instance.clone()))) }
+    octracked.pull_item(octasks.fields(rows))
+}
+
+priv fn pulls_batch(item: octracked.Item, removal: bool, details: bool) -> octracked.Batch {
+    let v = item.value
+    octracked.Batch { provider: field_text(v, "provider"), instance: item.instance.clone(), account: "", details,
+        pulls: [octracked.Thread { owner: field_text(v, "owner"), repo: field_text(v, "repo"), number: queue_value(v, "number").as_u64() ?? 0, queue_removal: removal }] }
+}
+
+// The list.
+
+priv fn PullBoard.current(b: PullBoard, serial: u64) -> Option<ocwait.Watched> {
+    for w in b.rows { if w.serial == serial { return .Some(w.clone()) } }
+    .None
+}
+
+priv fn PullBoard.waking(b: PullBoard, session: str) -> bool { b.rows.any { w => w.session == session && w.wake.is_some() } }
+
+priv fn PullBoard.arm(mut b: PullBoard, session: str, least: u64, wall: u64, clock: u64) {
+    if !b.joined { return }
+    let due = std.u64.MAX
+    for w in b.rows { if w.session == session && w.wake is .Some(k) { due = std.num.min(due, k.not_before) } }
+    if due == std.u64.MAX { return }
+    b.arms.insert(session.clone(), clock + std.num.max(least, if due > wall { due - wall } else { 0 }))
+}
+
+priv fn PullBoard.arm_all(mut b: PullBoard, least: u64, wall: u64, clock: u64) {
+    for w in b.rows.clone() { if w.wake.is_some() { b.arm(w.session, least, wall, clock) } }
+}
+
+priv fn pulls_shown(rows: Vec<ocwait.Watched>, session: str) -> std.json.Value {
+    octasks.list([w.shown() for w in rows if session.is_empty() || w.session == session])
+}
+
+priv fn pulls_waiting(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: str) -> Vec<std.json.Value> {
+    queue.with_mutex { mut q => [w.waiting() for w in q.pulls.rows if w.session == session] }
+}
+
+// Writes the list down. Memory is right either way and the next write brings the file up to date.
+priv fn pulls_keep(config: Access, b: PullBoard) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } {
+    let done = occonfig.write_atomic("${config.profile.path}/$PULLS_FILE", ocwait.watched_text(b.rows, b.revision), true)
+    if !done { std.sys.Stdio.eprintln("[pr-watch] failed to persist watches") }
+    done
+}
+
+priv fn pulls_commit(config: Access, mut q: QueueOwner, session: str) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } {
+    q.pulls.revision += 1
+    let watches = pulls_shown(q.pulls.rows, session)
+    let last = if watches.len() == 0 { std.json.Value.Null } else { watches.at(watches.len() - 1) ?? .Null }
+    let body = octasks.fields([("revision", .from_u64(q.pulls.revision)), ("sessionID", .Str(session.clone())), ("watches", watches), ("watch", last)])
+    q.events.push("{\"type\":\"openchamber:pr-watch.updated\",\"properties\":${body.encode()}}")
+    pulls_keep(config, q.pulls)
+}
+
+priv fn pulls_load(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
+    if queue.with_mutex({ mut q => q.pulls.loaded }) { return }
+    let file = "${config.profile.path}/$PULLS_FILE"
+    let now = machine_time()
+    let clock = task_clock()
+    let found: (Vec<ocwait.Watched>, u64) = ([], 0)
+    let here = std.sys.Fs.exists(file) ?? true
+    let raw = if here { std.sys.Fs.read_text(file) catch {
+        _ => {
+            std.sys.Stdio.eprintln("[pr-watch] $PULLS_FILE could not be read")
+            queue.with_mutex { mut q => q.pulls.loading = false; q.pulls.stuck = true }
+            fail pulls_refused(500, "Failed to load pull request watches")
+        },
+    } } else { "" }
+    if here {
+        if ocwait.watched_read(raw) is .Some(read) { found = read.clone() } else {
+            let backup = "$file.corrupt-$now"
+            std.sys.Fs.rename(file, backup) ?? ()
+            std.sys.Stdio.eprintln("[pr-watch] file was unreadable and moved to $backup")
+        }
+    }
+    queue.with_mutex { mut q =>
+        q.pulls.loading = false
+        if q.pulls.loaded { return }
+        let (rows, revision) = found
+        for w in rows {
+            let .Some(item) = octracked.pull_item(w.item) else { continue }
+            if q.pulls.rows.any({ x => x.session == w.session && x.key == item.key }) { continue }
+            q.pulls.serial += 1
+            let next = w.clone()
+            next.item = item.value.clone()
+            next.key = item.key.clone()
+            next.serial = q.pulls.serial
+            next.read_at = now
+            q.pulls.rows.push(next)
+        }
+        q.pulls.revision = std.num.max(revision, now)
+        q.pulls.loaded = true
+        q.pulls.moved = true
+        q.pulls.looked = now
+        q.pulls.arm_all(PULLS_QUIET, now, clock)
+    }
+}
+
+priv fn pulls_drop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: str, chosen: (ocwait.Watched) -> bool) -> u64
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio } {
+    let (wall, clock) = (machine_time(), task_clock())
+    queue.with_mutex { mut q =>
+        let left: Vec<ocwait.Watched> = []
+        let gone: u64 = 0
+        for w in q.pulls.rows.clone() {
+            if w.session == session && chosen(w) { gone += 1; let _ = q.pulls.failures.remove(w.serial) } else { left.push(w.clone()) }
+        }
+        if gone == 0 { return 0 }
+        q.pulls.rows = left
+        if !q.pulls.waking(session) { let _ = q.pulls.arms.remove(session) }
+        else if !q.pulls.arms.contains(session) { q.pulls.arm(session, PULLS_QUIET, wall, clock) }
+        q.pulls.moved = true
+        let _ = pulls_commit(config, mut q, session)
+        gone
+    }
+}
+
+// What people and agents ask for.
+
+priv fn pulls_start(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: str, folder: str, url: std.json.Value) -> std.json.Value
+    needs { PullReader, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
+    if !ocwait.session_fits(session) { fail pulls_refused(400, "pr.watch must be called from a session") }
+    if folder.is_empty() { fail pulls_refused(400, "The session's directory is unknown") }
+    let address = octasks.trim(url.as_str() ?? "")
+    let item = pulls_item(address) ?? fail pulls_refused(400, PULLS_URL)
+    pulls_load(config, queue)?
+    let baseline = machine_time()
+    let state: std.json.Value = .Null
+    let hub = field_text(item.value, "provider") == "github"
+    let (read, refused) = PullReader.read(config, pulls_batch(item, true, false))
+    if refused is .Some(why) { fail why.clone() }
+    match read {
+        .Disconnected => fail pulls_refused(400, "OpenChamber has no ${if hub { "GitHub" } else { "GitLab" }} account connected for ${item.instance}, so it cannot follow this pull request"),
+        .Unavailable(_) => (),
+        .Ok(found) => {
+            if found.pulls.is_empty() { fail pulls_refused(404, "The pull request could not be read: it does not exist, or the connected account cannot see it") }
+            state = found.pulls[0].clone()
+        },
+    }
+    let last = ocwait.pull_snapshot(state)
+    let phase = field_text(last, "state")
+    if phase == "merged" || phase == "closed" { fail pulls_refused(409, "The pull request is already $phase: there is nothing to wait for") }
+    let w = ocwait.Watched { session: session.clone(), directory: folder.clone(), url: address, item: item.value.clone(), key: item.key.clone(), started: machine_time(), baseline, last: last.clone() }
+    w.read_at = w.started
+    let (shown, written) = queue.with_mutex { mut q =>
+        let before: std.json.Value = .Null
+        let rows: Vec<ocwait.Watched> = []
+        for x in q.pulls.rows.clone() {
+            if x.session == w.session && x.key == w.key { before = x.removal.clone(); let _ = q.pulls.failures.remove(x.serial) } else { rows.push(x.clone()) }
+        }
+        q.pulls.serial += 1
+        let next = w.clone()
+        next.serial = q.pulls.serial
+        if hub { next.removal = ocwait.removal_armed(before, if last.is_null() { .Null } else { state.clone() }, baseline) }
+        rows.push(next.clone())
+        if rows.len() > PULLS_MAX {
+            let oldest: u64 = 0
+            for i in 1..rows.len() { if rows[i].started < rows[oldest].started { oldest = i } }
+            if rows[oldest].serial != next.serial { let _ = try rows.remove(oldest) }
+        }
+        q.pulls.rows = rows
+        if !q.pulls.waking(w.session) { let _ = q.pulls.arms.remove(w.session) }
+        q.pulls.moved = true
+        (next.shown(), pulls_commit(config, mut q, w.session))
+    }
+    if !written { fail pulls_refused(500, "the file could not be written") }
+    octasks.fields([("watching", shown), ("next", .Str("A message arrives in this session when a check fails, every check passes, someone comments or reviews, the branch conflicts or falls behind, GitHub removes it from the merge queue, or the pull request is merged or closed. One also arrives, ending the wait, when OpenChamber could not read the pull request for 30 minutes."))])
+}
+
+// No address ends every watch of the chat.
+priv fn pulls_stop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: str, url: Option<str>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
+    if !ocwait.session_fits(session) { fail pulls_refused(400, "sessionID is invalid") }
+    let key = ""
+    if url is .Some(address) { key = (pulls_item(address) ?? fail pulls_refused(400, PULLS_URL)).key.clone() }
+    pulls_load(config, queue)?
+    pulls_drop(config, queue, session, { w => key.is_empty() || w.key == key }) > 0
+}
+
+priv fn pulls_request(req: http.Request, config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+    let body = try { pulls_answer(req, config, queue)? } catch { ServiceStop { status, message, .. } => return problem(status, message) }
+    json(200, body.encode())
+}
+
+priv fn pulls_answer(req: http.Request, config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
+    needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { ServiceStop } {
+    if req.route_id == 313 {
+        let session = task_param(req, 0) ?? ""
+        let urls = query_values(req, "url")
+        let stopped = pulls_stop(config, queue, session, if urls.is_empty() { .None } else { .Some(if urls.len() == 1 { urls[0].clone() } else { "" }) })?
+        return octasks.fields([("watching", queue.with_mutex({ mut q => pulls_shown(q.pulls.rows, session) })), ("stopped", .Bool(stopped))])
+    }
+    pulls_load(config, queue)?
+    queue.with_mutex { mut q => octasks.fields([("revision", .from_u64(q.pulls.revision)), ("watches", pulls_shown(q.pulls.rows, ""))]) }
+}
+
+priv fn pull_watch_route(id: u32) -> bool { id == 312 || id == 313 }
+
+// Everybody who waits on a pull request now.
+priv fn pulls_owners(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
+    pulls_load(config, queue)?
+    queue.with_mutex { mut q => let out: Vec<str> = []; for w in q.pulls.rows { if !out.contains(w.session) { out.push(w.session.clone()) } }; out }
+}
+
+// What comes from OpenCode and the cards.
+
+priv fn pulls_event(mut b: PullBoard, payload: std.json.Value) needs { std.sys.Clock } {
+    if b.rows.is_empty() { return }
+    let kind = field_text(payload, "type")
+    let data = queue_value(payload, "data")
+    let id = field_text(data, "sessionID")
+    if id.is_empty() { id = field_text(data, "id") }
+    if id.is_empty() { return }
+    if kind == "session.deleted" { b.deleted.push(id); return }
+    if kind == "session.idle" || kind == "session.execution.succeeded" || kind == "session.execution.failed" || kind == "session.execution.interrupted" ||
+        kind == "session.status" && field_text(queue_value(data, "status"), "type") == "idle" { b.arm(id, PULLS_QUIET, machine_time(), task_clock()) }
+}
+
+priv fn pulls_seen(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, heard: octracked.Heard)
+    needs { PullReader, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio, ocrepo.Native, FetchNative } {
+    let next = ocwait.pull_snapshot(heard.state)
+    let .Some(item) = octracked.pull_item(heard.item) else { return }
+    if next.is_null() { return }
+    let serials = queue.with_mutex { mut q => [w.serial for w in q.pulls.rows if w.key == item.key] }
+    for serial in serials { pulls_apply(config, queue, serial, item, heard, next) }
+}
+
+priv fn pulls_apply(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, serial: u64, item: octracked.Item, heard: octracked.Heard, next: std.json.Value)
+    needs { PullReader, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio, ocrepo.Native, FetchNative } {
+    let now = machine_time()
+    let github = field_text(item.value, "provider") == "github"
+    let found: Option<(ocwait.Watched, Vec<str>, str, u64)> = queue.with_mutex { mut q =>
+        for i in 0..q.pulls.rows.len() {
+            if q.pulls.rows[i].serial != serial { continue }
+            let w = q.pulls.rows[i].clone()
+            w.read_at = now
+            q.pulls.rows[i] = w.clone()
+            if w.wake.is_some() || heard.asked < (if w.applied > 0 { w.applied } else { w.baseline }) { return .None }
+            w.applied = heard.asked
+            let events = ocwait.pull_changes(w.last, next)
+            let step: Option<ocwait.RemovalStep> = if github && field_text(next, "state") == "open" { ocwait.removal_step(w.removal, heard.state, if w.baseline > 0 { w.baseline } else { w.started }) } else { .None }
+            let reason = ""
+            if step is .Some(s) {
+                if s.removed { events.push("queue-removed"); reason = s.reason.clone() }
+                if s.degraded { std.sys.Stdio.eprintln("[pr-watch] pull request #${w.number()}: a merge queue removal stamped within a second of the watch start, with no timeline read before it, is taken as history and does not wake the session") }
+                w.removal = s.state.clone()
+            }
+            let same = events.is_empty() && step.is_none() && next == w.last
+            let fresh = (queue_value(next, "activity").as_u64() ?? 0).saturating_sub(queue_value(w.last, "activity").as_u64() ?? 0)
+            w.last = next.clone()
+            q.pulls.rows[i] = w.clone()
+            if same { return .None }
+            if events.is_empty() { let _ = pulls_commit(config, mut q, w.session); return .None }
+            return .Some((w, events, reason, fresh))
+        }
+        .None
+    }
+    let .Some((w, events, reason, fresh)) = found else { return }
+    let wake = ocwait.PullWake { events: events.clone(), reason: reason.clone() }
+    if events.contains("merged") && pulls_cleanup(config, w, item, heard.state) { wake.not_before = machine_time() + PULLS_GRACE }
+    let details = events.contains("checks-failed") || events.contains("activity")
+    if !pulls_ring(config, queue, serial, wake, details) { return }
+    if details {
+        let (read, _) = PullReader.read(config, pulls_batch(item, false, true))
+        let more = if read is .Ok(all) && !all.pulls.is_empty() { all.pulls[0].clone() } else { std.json.Value.Null }
+        if !more.is_null() {
+            if events.contains("checks-failed") { for x in octasks.rows(queue_value(more, "failedChecks")) { wake.failed.push(x.as_str() ?? continue) } }
+            if events.contains("activity") {
+                for x in octasks.rows(queue_value(more, "recentActivity")) { if wake.authors.len() < std.num.max(fresh, 1) { wake.authors.push(field_text(x, "author")) } }
+            }
+        }
+        queue.with_mutex { mut q =>
+            for i in 0..q.pulls.rows.len() {
+                if q.pulls.rows[i].serial != serial { continue }
+                let held = q.pulls.rows[i].clone()
+                held.enriching = false
+                if !more.is_null() && (held.wake ?? wake).message.is_empty() { held.wake = .Some(wake.clone()) }
+                q.pulls.rows[i] = held
+                let _ = pulls_keep(config, q.pulls)
+                break
+            }
+        }
+    }
+    let (wall, clock) = (machine_time(), task_clock())
+    queue.with_mutex { mut q => q.pulls.arm(w.session, 0, wall, clock) }
+}
+
+// The watch ends with this wake. False when it ended meanwhile.
+priv fn pulls_ring(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, serial: u64, wake: ocwait.PullWake, enriching: bool) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } {
+    queue.with_mutex { mut q =>
+        for i in 0..q.pulls.rows.len() {
+            if q.pulls.rows[i].serial != serial { continue }
+            let w = q.pulls.rows[i].clone()
+            if w.wake.is_some() { return false }
+            w.wake = .Some(wake.clone())
+            w.enriching = enriching
+            q.pulls.rows[i] = w.clone()
+            q.pulls.moved = true
+            let _ = pulls_commit(config, mut q, w.session)
+            return true
+        }
+        false
+    }
+}
+
+// Whether the worktree of a merged pull request is about to be put away, which
+// the person may still stop. The chat hears of the merge only after that.
+priv fn pulls_cleanup(config: Access, w: ocwait.Watched, item: octracked.Item, state: std.json.Value) -> bool needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } {
+    let settings = assist_settings(config) ?? return false
+    if queue_value(settings, "mergedWorktreeCleanupEnabled") != .Bool(true) { return false }
+    let co = repo_bind(w.directory) ?? return false
+    if co.git_dir == co.common_dir { return false }
+    let primary = std.path.parent(co.common_dir) ?? return false
+    let tree = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { tree_registration(co) } ?? return false
+    let scoped = config.clone()
+    scoped.root = tree.path.clone()
+    let repository = local_pull_remote(scoped, field_text(item.value, "provider"), item.instance)
+    local_cleanup_delay(settings, repository, state, tree.path, tree.branch, primary) > 0
+}
+
+// Wakes.
+
+priv fn pulls_retry(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, w: ocwait.Watched, why: str) needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+    let (wall, clock) = (machine_time(), task_clock())
+    let count = queue.with_mutex { mut q =>
+        if q.stopped || !q.online || q.pulls.current(w.serial).is_none() { return 0 }
+        let count = (q.pulls.failures.lookup(w.serial) ?? 0) + 1
+        q.pulls.failures.insert(w.serial, count)
+        if count < PULLS_TRIES { q.pulls.arm(w.session, std.num.min(2000u64 << (count - 1), 60000), wall, clock) }
+        count
+    }
+    if count < PULLS_TRIES { return }
+    std.sys.Stdio.eprintln("[pr-watch] giving up waking ${w.session}: $why")
+    let _ = pulls_drop(config, queue, w.session, { x => x.serial == w.serial })
+}
+
+// Chooses the ID of the message and writes it down before the message goes out.
+priv fn pulls_name(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, serial: u64, before: str, rotated: bool) -> str
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { ServiceStop } {
+    let next = sleep_message_id(machine_time()) catch { std.os.Errno { .. } => fail pulls_refused(500, "no random numbers") }
+    let (named, written) = queue.with_mutex { mut q =>
+        for i in 0..q.pulls.rows.len() {
+            if q.pulls.rows[i].serial != serial { continue }
+            let was = q.pulls.rows[i].clone()
+            let .Some(k) = was.wake else { return (false, true) }
+            if k.message != before { return (false, true) }
+            let w = was.clone()
+            let wake = k.clone()
+            wake.message = next.clone()
+            w.wake = .Some(wake)
+            w.rotated = rotated
+            q.pulls.rows[i] = w
+            let written = pulls_keep(config, q.pulls)
+            if !written { q.pulls.rows[i] = was }
+            return (true, written)
+        }
+        (false, true)
+    }
+    if !written { fail pulls_refused(500, "the file could not be written") }
+    if named { next } else { "" }
+}
+
+priv fn pulls_still(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, serial: u64) -> bool {
+    queue.with_mutex { mut q => !q.stopped && q.pulls.current(serial).is_some() }
+}
+
+priv fn pulls_wake(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, w: ocwait.Watched)
+    needs { std.os.Libc, std.sys.Stdio, http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let session = w.session
+    let chat = waits_chat(config, session)
+    if !pulls_still(queue, w.serial) { return }
+    match chat {
+        .Unknown => { pulls_retry(config, queue, w, "could not read whether the session is archived"); return },
+        .Archived => { let _ = pulls_drop(config, queue, session, { _ => true }); return },
+        .Active => {},
+    }
+    let said = w.message("")
+    match wake_route(config, queue, session, field_text(said, "description"), queue_value(said, "metadata"), "$session ${w.key}@${w.started}") {
+        .Done => { let _ = pulls_drop(config, queue, session, { x => x.serial == w.serial }); return },
+        .Later(why) => { pulls_retry(config, queue, w, why); return },
+        .Chat => {},
+    }
+    let id = if w.wake is .Some(k) { k.message.clone() } else { "" }
+    if id.is_empty() {
+        id = pulls_name(config, queue, w.serial, "", w.rotated) catch { ServiceStop { message, .. } => { pulls_retry(config, queue, w, message); return } }
+        if id.is_empty() { return }
+    }
+    // A taken ID is asked once more, as the message may be there already, and then replaced.
+    for attempt in 0..3 {
+        let (status, _, why) = waits_ask(config, "POST", "/api/session/${service_part(session)}/synthetic", .Some(w.message(id).encode()))
+        if status >= 200 && status < 300 || status == 404 { break }
+        if status != 409 || attempt == 2 { pulls_retry(config, queue, w, why); return }
+        if !pulls_still(queue, w.serial) { return }
+        if attempt == 0 { continue }
+        if w.rotated { pulls_retry(config, queue, w, why); return }
+        let next = pulls_name(config, queue, w.serial, id, true) catch { ServiceStop { message, .. } => { pulls_retry(config, queue, w, message); return } }
+        if next.is_empty() { return }
+        id = next
+    }
+    let _ = pulls_drop(config, queue, session, { x => x.serial == w.serial })
+}
+
+// The clock.
+
+pub fn PullBoard.calls(b: PullBoard, clock: u64) -> bool {
+    if b.moved || !b.deleted.is_empty() { return true }
+    if b.joined { for (_, at) in b.arms.entries() { if at <= clock { return true } } }
+    false
+}
+
+/// What may start now, and in how many milliseconds something else is due.
+priv fn PullBoard.due(mut b: PullBoard, online: bool, wall: u64, clock: u64) -> (bool, u64) {
+    if !b.loaded {
+        if online && !b.joined { b.stuck = false }
+        b.joined = online
+        return (!b.loading && !b.stuck, 1000)
+    }
+    if online && !b.joined {
+        b.joined = true
+        b.failures = Map.new()
+        b.arm_all(0, wall, clock)
+    }
+    b.joined = online
+    let next: u64 = 1000
+    let now = !b.deleted.is_empty() || wall >= b.looked + PULLS_LOOK
+    if online { for (_, at) in b.arms.entries() { if at <= clock { now = true } else { next = std.num.min(next, at - clock) } } }
+    (now, next)
+}
+
+priv fn PullBoard.take(mut b: PullBoard, online: bool, wall: u64, clock: u64) -> PullTurn {
+    if !b.loaded {
+        if b.loading || b.stuck { return .Nothing }
+        b.loading = true
+        return .Load
+    }
+    if (try b.deleted.remove(0)) is .Ok(id) { return .Gone(id) }
+    if wall >= b.looked + PULLS_LOOK {
+        // A computer that slept read nothing meanwhile, which is not the service being silent.
+        let slept = wall - b.looked > 2 * PULLS_LOOK
+        b.looked = wall
+        if slept { b.resumed = wall } else { return .Look }
+    }
+    if !online { return .Nothing }
+    let ready: Vec<str> = []
+    for (id, at) in b.arms.entries() { if at <= clock { ready.push(id.clone()) } }
+    for id in ready {
+        let _ = b.arms.remove(id)
+        if b.delivering.contains(id) { let _ = b.deferred.insert(id.clone()); continue }
+        let waiting = false
+        for w in b.rows {
+            let .Some(k) = w.wake else { continue }
+            if w.session != id || w.enriching { continue }
+            if k.not_before <= wall { let _ = b.delivering.insert(id.clone()); return .Wake(w.clone()) }
+            waiting = true
+        }
+        if waiting { b.arm(id, PULLS_QUIET, wall, clock) }
+    }
+    .Nothing
+}
+
+/// Passes what the cards read on, tells them what to follow and rings the lanes.
+priv fn pulls_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>) -> u64 needs { std.sys.Clock } {
+    if !task_runs_here(config) { return 1000 }
+    let (wall, clock) = (machine_time(), task_clock())
+    let (now, next, follow) = queue.with_mutex { mut q =>
+        let (now, next) = q.pulls.due(q.online, wall, clock)
+        if !std.mem.replace(mut q.pulls.moved, false) { return (now, next, Option<Vec<std.json.Value>>.None) }
+        let keys: Set<str> = Set.new()
+        let items: Vec<std.json.Value> = []
+        for w in q.pulls.rows { if w.wake.is_none() && keys.insert(w.key.clone()) { items.push(w.item.clone()) } }
+        (now, next, .Some(items))
+    }
+    let more = pages.with_mutex { mut p =>
+        if follow is .Some(items) { p.forge.watching = .Some(items.clone()) }
+        !p.forge.seen.is_empty()
+    }
+    if now || more { let _ = ready.try_send(1) }
+    next
+}
+
+/// One piece of work. False when there was none.
+priv fn pulls_step(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>) -> bool
+    needs { PullReader, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native, FetchNative } {
+    let (wall, clock) = (machine_time(), task_clock())
+    let turn: PullTurn = queue.with_mutex { mut q => if q.stopped { .Nothing } else { q.pulls.take(q.online, wall, clock) } }
+    if turn is .Nothing && queue.with_mutex({ mut q => q.pulls.loaded && !q.stopped }) {
+        if pages.with_mutex({ mut p => try p.forge.seen.remove(0) }) is .Ok(one) { turn = .Seen(one.clone()) }
+    }
+    if !(turn is .Nothing) { let _ = ready.try_send(1) }
+    match turn {
+        .Nothing => return false,
+        .Load => { let _ = try pulls_load(config, queue) },
+        .Gone(session) => { let _ = pulls_drop(config, queue, session, { _ => true }) },
+        .Seen(heard) => pulls_seen(config, queue, heard),
+        .Look => {
+            for w in queue.with_mutex({ mut q => [x.clone() for x in q.pulls.rows if x.wake.is_none() && wall >= std.num.max(x.read_at, q.pulls.resumed) + ocwait.PULL_UNREADABLE_MS] }) {
+                std.sys.Stdio.eprintln("[pr-watch] pull request #${w.number()} could not be read for 30 minutes; telling the session and ending its wait")
+                if pulls_ring(config, queue, w.serial, ocwait.PullWake { events: ["unreadable"] }, false) { queue.with_mutex { mut q => q.pulls.arm(w.session, 0, wall, clock) } }
+            }
+        },
+        .Wake(w) => {
+            pulls_wake(config, queue, w)
+            let (later, at) = (machine_time(), task_clock())
+            queue.with_mutex { mut q =>
+                let _ = q.pulls.delivering.remove(w.session)
+                if q.pulls.deferred.remove(w.session) { q.pulls.arm(w.session, PULLS_QUIET, later, at) }
+            }
+        },
+    }
+    true
+}

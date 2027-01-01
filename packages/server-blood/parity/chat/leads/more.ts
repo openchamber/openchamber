@@ -28,11 +28,16 @@ export const scenes = [
   scene('other-project', [tool(L, 'lead.board'), create(), report(N, 'done'), end(N, 'Written'), sent(`/api/session/${L}/`), tool(L, 'lead.board'), tool(L, 'lead.digest', { suggestions: ['Write docs'] }), overview,
     user('lead.answer', { sessionId: L, messageId: 'msg_scene0010', reply: { suggestions: ['Write docs'], text: 'Yes' } }), pause(1000), overview, user('lead.answer', { sessionId: L, confirm: true, messageId: 'msg_scene0010' })],
   { chats: [lead({}, { directory: '/p/other' })], files }),
-  scene('job-at-work', [start(A), { pass: 20 }, { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene1', kind: 'shell', sessionID: A, command: 'make' }] } }, job('sh_scene1', A, 'running'), end(A, 'Started the build'), pause(1500), overview, { pass: 30 }, overview, tool(L, 'lead.board'), { opencode: { do: 'jobs', jobs: [] } }, job('sh_scene1', A, 'completed'), pause(1500), { pass: 30 }, overview],
+  scene('job-at-work', [start(A), { pass: 20 }, { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene1', kind: 'shell', sessionID: A, command: 'make' }] } }, job('sh_scene1', A, 'running'), end(A, 'Started the build'), pause(1500), overview, { pass: 30 }, overview, tool(L, 'lead.board'), { opencode: { do: 'jobs', jobs: [] } }, job('sh_scene1', A, 'completed'), pause(8000), { pass: 30 }, overview],
     { chats: [lead(), worker()], files, clock: true }),
   scene('held-by-work', [create(), { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene1', kind: 'shell', sessionID: N, command: 'make' }] } }, end(N, 'Building'), pause(4000), tool(L, 'lead.board', { item: N }),
     { opencode: { do: 'jobs', jobs: [] } }, start(N), report(N, 'done'), end(N, 'Built'), sent(`/api/session/${L}/`), tool(L, 'lead.board')], { files }),
   scene('held-by-wait', [create(), tool(N, 'wait.start', { source: 'timer', args: { minutes: 30, note: 'Look' } }), end(N, 'Waiting for the timer'), pause(4000), tool(L, 'lead.board', { item: N }), tool(N, 'wait.list')], { files }),
+  // An answer held because the worker gave no status still goes out when its chat is closed, deleted or the server restarts.
+  scene('held-archived', [create(), end(N, 'First'), pause(3000), tool(L, 'session.archive', { sessionId: N }), pause(4000), tool(L, 'lead.board')], { files }),
+  scene('held-deleted', [create(), end(N, 'First'), pause(3000), { method: 'DELETE', path: `/api/session/${N}` }, pause(4000), tool(L, 'lead.board')], { files }),
+  scene('held-restart', [create(), { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene1', kind: 'shell', sessionID: N, command: 'make' }] } }, end(N, 'Building'), pause(3000), { restart: 'stop' }, pause(3000), { opencode: { do: 'jobs', jobs: [] } },
+    start(N), report(N, 'done'), end(N, 'Built'), pause(18000), tool(L, 'lead.board')], { files }),
   scene('deleted-worker', [create(), { method: 'DELETE', path: `/api/session/${N}` }, pause(4000), tool(L, 'lead.board')], { files }),
   scene('elsewhere', [user('lead.overview', { sessionId: L, target: 'node_missing' }), tool(L, 'lead.overview', { sessionId: L, target: 'node_missing' }), { path: '/api/openchamber/node/agent-action' }, { path: '/api/openchamber/node/agent-action', as: 'hub' },
     { method: 'PUT', path: '/api/openchamber/node/agent-action', as: 'hub', body: {} }, { method: 'POST', path: '/api/openchamber/node/agent-action', as: 'hub', body: {} }, { method: 'POST', path: '/api/openchamber/node/agent-action', as: 'device', body: {} },
@@ -43,7 +48,7 @@ export const scenes = [
   { chats: [lead({}, { directory: '/p/other' })], files, settings: { approvedModels: ['stub/alpha'] } }),
   // An agent waits on what it started: refused without anything running, bound to a job, and told when the job is gone.
   scene('waits-on-job', [create(), report(N, 'waiting', { waitingFor: 'the build' }), { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene1', kind: 'shell', sessionID: N, command: 'make' }, { id: 'sh_scene2', kind: 'shell', sessionID: N, command: 'make docs' }] } },
-    report(N, 'waiting', { waitingFor: 'the build', waitingOn: ['sh_other'] }), report(N, 'waiting', { waitingFor: 'the build', waitingOn: ['sh_scene1'] }), end(N, 'Waiting'), pause(3000), tool(L, 'lead.board'), tool(L, 'lead.board', { item: N }),
+    report(N, 'waiting', { waitingFor: 'the build', waitingOn: ['sh_other'] }), report(N, 'waiting', { waitingFor: 'the build', waitingOn: ['sh_scene1'] }), end(N, 'Waiting'), pause(7000), tool(L, 'lead.board'), tool(L, 'lead.board', { item: N }),
     { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene2', kind: 'shell', sessionID: N, command: 'make docs' }] } }, pause(4000), tool(L, 'lead.board'), tool(L, 'lead.board', { item: N })], { files }),
   // Work handed over by a chat that leads nobody: results come to it one by one.
   scene('no-lead', [tool(L, 'session.create', { title: 'Parser', prompt: 'Write the parser', outcome: 'A parser with tests', authority: 'You choose the library', ownWork: true, returnResult: true }), tool(L, 'session.create', { title: 'Docs', prompt: 'Write docs', returnResult: true }),
@@ -57,5 +62,5 @@ export const scenes = [
     { path: '/api/openchamber/control', as: 'hub' }, { method: 'POST', path: '/api/openchamber/control/', as: 'hub', body: { action: 'lead.overview', input: { sessionId: L } } }, { method: 'POST', path: '/api/openchamber/control', as: 'hub', body: { action: 'lead.overview', input: { sessionId: L } } },
     { method: 'POST', path: '/api/openchamber/control', as: 'hub', body: { action: 'lead.handover', input: { sessionId: A, leadId: L } } }, { method: 'POST', path: '/api/openchamber/control', as: 'hub', body: { action: 'session.list', input: {} } }], { files }),
   // The user hands the lead over while an agent is silent.
-  scene('handover-silent', [create(), tool(L, 'session.create', { title: 'Next lead', prompt: 'Lead on' }), end(N, 'Thinking'), pause(1000), user('lead.handover', { sessionId: 'ses_stub00000002', leadId: L }), pause(4500), tool('ses_stub00000002', 'lead.board'), tool(L, 'lead.board')], { files }),
+  scene('handover-silent', [create(), tool(L, 'session.create', { title: 'Next lead', prompt: 'Lead on' }), pause(1500), end(N, 'Thinking'), pause(1000), user('lead.handover', { sessionId: 'ses_stub00000002', leadId: L }), pause(4500), tool('ses_stub00000002', 'lead.board'), tool(L, 'lead.board')], { files }),
 ];

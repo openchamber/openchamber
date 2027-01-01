@@ -26,8 +26,7 @@ The architecture check reads the two bun-pty files in the staged Core
   The staged `include/sherpa.cpp` requires Sherpa 2.0.4.
 * `server/catalog.blood` checks the Ukrainian Parakeet and Kokoro directories
   on demand. Kokoro opens `data/espeak-ng-data/phondata` relative to the parent
-  of `lib`. Keep these data sets outside the kit. The staged server does not
-  link the older `libtranscribe` or use its GGUF file.
+  of `lib`. Keep these data sets outside the kit.
 
 ## Offline acceptance
 

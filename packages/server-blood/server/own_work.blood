@@ -38,9 +38,9 @@ priv fn own_listed(config: Access, id: str, active: std.json.Value) -> Vec<str> 
 }
 
 priv fn own_work(config: Access, id: str, active: std.json.Value, children: Vec<str>, now: u64) -> Option<OwnWork>
-    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
     let out = OwnWork {}
-    let jobs = queue_value(dispatch_get(config,"/api/experimental/job?sessionID=$id&descendants=true&status=running")?,"data")
+    let jobs = queue_value(dispatch_get(config,"/api/experimental/job?sessionID=$id&descendants=true")?,"data")
     if !jobs.is_array() { return .None }
     let related: Set<str> = Set.new()
     let _ = related.insert(id.clone())
@@ -53,10 +53,11 @@ priv fn own_work(config: Access, id: str, active: std.json.Value, children: Vec<
         let kind = field_text(job,"kind")
         let owner = field_text(job,"sessionID")
         let nested = field_text(job,"childSessionID")
+        // A subagent can work again after its job is over.
+        if kind == "subagent" && !nested.is_empty() { parents.insert(nested.clone(),job.clone()) }
         if field_text(job,"status") != "running" { continue }
         if kind == "image" && now > (queue_value(queue_value(job,"time"),"started").as_u64() ?? 0)+1860000 { continue }
         if kind == "subagent" {
-            if !nested.is_empty() { parents.insert(nested.clone(),job.clone()) }
             if owner != id && active.get_view(nested).is_none() { continue }
         }
         if kind == "shell" && owner != id {
@@ -97,6 +98,20 @@ priv fn own_work(config: Access, id: str, active: std.json.Value, children: Vec<
         }
         out.add(if kind == "shell" { kind } else { "job" },key,label,more)
     }
+    if active is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let chat = keys.get(i).clone()
+            if chat == id || children.contains(chat) { continue }
+            if parents.get_view(chat).is_none() {
+                let found = dispatch_get(config,"/api/session/$chat") ?? { if workflow_missing(config,chat) { continue }; return .None }
+                let row = if found.get_view("data").is_some() { queue_value(found,"data") } else { found }
+                let above = field_text(row,"parentID")
+                if above.is_empty() { continue }
+                parents.insert(chat.clone(),squad_fields([("sessionID",.Str(above)),("title",queue_value(row,"title"))]))
+            }
+            let _ = busy.insert(chat)
+        }
+    }
     // A subagent of this session also works while something below it does.
     let shown: Set<str> = Set.new()
     for chat in busy.items_view() {
@@ -107,6 +122,9 @@ priv fn own_work(config: Access, id: str, active: std.json.Value, children: Vec<
             let above = field_text(job,"sessionID")
             if above == id && shown.insert(at.clone()) {
                 out.add("subagent",at,field_text(job,"title"),[("alias",queue_value(job,"id"))])
+                let _ = related.insert(at.clone())
+                let _ = related.insert(chat.clone())
+                if field_text(job,"status") != "running" { out.lines.push("subagent: ${field_text(job,"title")}") }
             }
             at = above
         }
@@ -122,18 +140,13 @@ priv fn own_work(config: Access, id: str, active: std.json.Value, children: Vec<
             out.lines.push("wait: ${w.source()}")
         }
     }
-    let project = ocknowledge.project_id(config.root)
-    let journal = local_wait_journal(dir,project)?
-    let tokens: Vec<str> = []
-    for item in journal.pending() { if item.source == "pr" && item.session == id { tokens.push(item.token.clone()) } }
-    if !tokens.is_empty() {
-        let scope = ocdispatch.Scope { caller:.Human,allowed:true,owner:config.profile.path.clone(),project,directory:config.root.clone(),now }
-        let watched = journal.only_pulls(tokens)
-        let pulls = queue_value(std.json.Value.parse(watched.apply(scope,.GetPulls,.Null,ocwait.Context {}).json) ?? .Null,"watches")
-        for i in 0..pulls.len() {
-            let pull = pulls.at(i) ?? continue
-            out.add("wait",field_text(pull,"waitId"),field_text(pull,"title"))
-            out.lines.push("wait: ${field_text(pull,"title")}")
+    let pulls = result_raw(dir,PULLS_FILE)?
+    if !pulls.trim().is_empty() {
+        let (rows,_) = ocwait.watched_read(pulls) ?? return .None
+        for w in rows {
+            if w.session != id { continue }
+            out.add("wait",w.url,w.label())
+            out.lines.push("wait: ${w.label()}")
         }
     }
     let runs = ocflow.board_runs(config.profile.path,config.root,id,"") ?? .Null
