@@ -2,13 +2,14 @@
 // files and requests to OpenCode. Every scene gets a new server with a new
 // profile, so scenes do not see each other and can stop it in the middle.
 import { spawn, type Subprocess } from 'bun';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 import type { Json } from '../model.ts';
 import { startOpenCode, type Control } from './opencode.ts';
+import { Timeline, clockLibrary } from './timeline.ts';
 
 export type Role = 'owner' | 'none' | 'wrong cookie' | 'foreign origin' | 'no origin' | 'device' | 'hub' | 'revoked';
 export type Ask = { method?: string; path: string; body?: Json; raw?: string; type?: string; as?: Role; headers?: Record<string, string>;
@@ -18,6 +19,8 @@ export type Ask = { method?: string; path: string; body?: Json; raw?: string; ty
   reads?: string[];
   // Do not wait for the answer. A later `{ answer: name }` step collects it.
   later?: string;
+  // Headers of a service that signs what it sends, made of the kept values, the body and the time of the server.
+  sign?: (given: { secret: (name: string) => string; body: string; now: number; hmac: (key: string | Buffer, text: string, as?: 'hex' | 'base64') => string }) => Record<string, string>;
   // Only prepares the scene. Another group compares this address.
   aside?: boolean };
 export type Step = Ask
@@ -30,8 +33,12 @@ export type Step = Ask
   // A socket of its own. Frames since the last look are compared.
   | { socket: string; path: string; as?: Role; say?: Json[]; close?: boolean }
   | { stream: string; path: string; as?: Role; close?: boolean }
-  | { restart: 'stop' | 'kill'; before?: { file: string; text: string | null }[] }
+  | { restart: 'stop' | 'kill'; before?: { file: string; text: string | null }[]; clock?: string }
   | { file: string; text?: string; json?: Json }
+  // The wall clock of the server is set, as after sleep. Timers notice it on their own.
+  | { clock: string }
+  // A file of the project or the home, `null` removes it.
+  | { put: string; text: string | null }
   | { look: string };
 export type Scene = { id: string; steps: Step[];
   // Files of the profile (`data/`), home or project before the start.
@@ -42,6 +49,11 @@ export type Scene = { id: string; steps: Step[];
   racing?: boolean;
   // /p/project is a Git repository; these commands follow its first commit.
   repo?: string[][];
+  // The wall clock of the server when the scene begins. Whole minutes are then compared exactly, files of
+  // projects are compared too, and no name of the internet resolves.
+  clock?: string;
+  // Files of the profile this scene is not about.
+  skip?: string[];
   // Events this scene is not about.
   quiet?: string[] };
 export type Took = { at: string; status?: number; headers?: Record<string, string>; body?: Json; files?: Record<string, Json>; missed?: string };
@@ -81,6 +93,7 @@ const quietFiles = [/\.sqlite(-shm|-wal)?$/, /^logs\//, /^run\//, /^bin\//, /^pl
   /^projects\//, /^message-queue\.blood/, /^control-uncertain\.json$/, /^pinned-context-v1\.json$/, /^dispatch-results\./, /^hub-folders\.blood\.json$/, /^openchamber-(agent-shell|limit)-port\.json$/, /^apns-tokens\.json$/, /^project-identities\.json$/, /^git-credential/, /^git-network-operations\.json$/, /^source-control-audit\.json$/, /^git-worktree-bootstrap\.json$/, /^repository-identities\//, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
 
 export class Names {
+  constructor(private timeline?: Timeline) {}
   private seen = new Map<string, string>();
   private counts = new Map<string, number>();
   private name(kind: string, value: string) {
@@ -101,15 +114,21 @@ export class Names {
       .replace(/\b(msg|ses|frm|per|evt|prt)_(?!stub|scene)[A-Za-z0-9]{12,}\b/g, (all, kind: string) => this.name(kind, all))
       .replace(/\bevt_stub\d+/g, (all) => this.name('event', all))
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (all) => this.name('uuid', all))
-      .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
-      .replace(/(?<!\d)1[789]\d{11}(?!\d)/g, (all) => (Math.abs(Number(all) - Date.now()) < 86_400_000 ? '<now>' : all));
+      .replace(/(?<=\/api\/hooks\/)[\w-]{22}/g, (all) => this.name('hook', all))
+      .replace(/\b(wf)_[A-Za-z0-9]{16}\b/g, (all, kind: string) => this.name(kind, all))
+      .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => this.timeline ? this.timeline.iso(all) : (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
+      .replace(/(?<!\d)1[789]\d{11}(?!\d)/g, (all) => this.timeline ? this.timeline.number(Number(all)) : (Math.abs(Number(all) - Date.now()) < 86_400_000 ? '<now>' : all));
   }
   value(value: Json | undefined): Json {
     if (value === undefined) return null;
+    if (typeof value === 'number' && this.timeline) { const shown = this.timeline.number(value); return shown === String(value) ? value : shown; }
     if (typeof value === 'number') return Math.abs(value - Date.now()) < 86_400_000 ? '<now>' : value;
     if (typeof value === 'string') return this.text(value);
     if (Array.isArray(value)) return value.map((item) => this.value(item));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries('blockedStreak' in value ? { ...value, id: '<goal>' } : value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([key, item]) => [this.text(key), key === 'durationMs' && typeof item === 'number' ? '<ms>'
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries('blockedStreak' in value ? { ...value, id: '<goal>' } : value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([key, item]) => [this.text(key), (key === 'durationMs' || key === 'lastDurationMs') && typeof item === 'number' ? '<ms>'
+      // Random names a workflow webhook is known by.
+      : this.timeline && typeof item === 'string' && /^(secret|ref|deliveryKey|hookId)$/.test(key) && /^[\w-]{16,64}$/.test(item) ? this.name(key === 'hookId' ? 'hook' : key, item)
+      : this.timeline && key === 'id' && typeof item === 'string' && this.seen.has(item) ? this.name('id', item)
       // How much SQLite keeps in its log depends on when it last folded it in.
       : key === 'sizeBytes' && typeof item === 'number' && item > 0 ? '<size>' : this.value(item)]));
     return value;
@@ -135,7 +154,9 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
   for (const place of ['project', 'other']) put(`${place}/opencode.json`, '{}');
   put('data/settings.json', { projects: ['/p/project', '/p/other'].map((place) => ({ id: idOf(place), path: place, label: place.slice(3), addedAt: 1700000000000 })), activeProjectId: idOf('/p/project'), lastDirectory: '/p/project', ...scene.settings });
   for (const [name, content] of Object.entries(scene.files ?? {})) put(name, content);
-  const stub = startOpenCode(['/p/project', '/p/other']);
+  const timeline = scene.clock ? new Timeline(scene.clock, path.join(root, 'clock')) : undefined;
+  const now = () => Date.now() + (timeline?.shift ?? 0);
+  const stub = startOpenCode(['/p/project', '/p/other'], now);
   for (const act of scene.chats ?? []) stub.control(act);
   // Both servers start OpenCode themselves. What they start is a door to the stand-in, which outlives it as saved chats do.
   const door = scene.bundled !== false ? 'bin/opencode-server/serve.mjs' : 'bin/opencode';
@@ -143,7 +164,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
   if (scene.repo) for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'First'], ...scene.repo])
     Bun.spawnSync(['/usr/bin/git', ...args], { cwd: path.join(root, 'project'), env: REPO_ENV });
   chmodSync(path.join(root, door), 0o700);
-  const names = new Names();
+  const names = new Names(timeline);
   const password = randomBytes(24).toString('hex');
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
@@ -153,6 +174,12 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_BINARY: `/p/${door}`,
     OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', ...scene.env,
   };
+  const offline: string[] = [];
+  if (timeline) {
+    cpSync(clockLibrary(), path.join(root, 'clock.so'));
+    Object.assign(env, { LD_PRELOAD: '/p/clock.so', PARITY_CLOCK: '/p/clock' });
+    for (const [name, text] of [['resolv.conf', ''], ['nsswitch.conf', 'passwd: files\ngroup: files\nhosts: files\n']] as const) { writeFileSync(path.join(root, name), text, { mode: 0o644 }); offline.push('--ro-bind', path.join(root, name), `/etc/${name}`); }
+  }
   let command: string[];
   const mounts: string[] = [];
   if (binary) {
@@ -200,7 +227,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     open.set(name, { close: () => { open.delete(name); ws.close(); } });
   };
   const start = async () => {
-    child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
+    child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...offline, ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
       '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old, ...mounts, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []), '--bind', root, '/p', '--chdir', '/p/project', '--clearenv',
       ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command], { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(root, 'log.txt')), stderr: Bun.file(path.join(root, 'err.txt')) });
     for (let i = 0; i < 400; i += 1) {
@@ -251,7 +278,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     const walk = (at: string) => {
       for (const entry of readdirSync(path.join(root, 'data', at), { withFileTypes: true })) {
         const name = at ? `${at}/${entry.name}` : entry.name;
-        if (quietFiles.some((item) => item.test(name))) continue;
+        if (!(timeline && name.startsWith('projects')) && quietFiles.some((item) => item.test(name)) || (scene.skip ?? []).some((item) => new RegExp(item).test(name))) continue;
         if (entry.isDirectory()) { walk(name); continue; }
         try {
           const text = readFileSync(path.join(root, 'data', name), 'utf8');
@@ -286,6 +313,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     const body = step.raw !== undefined ? fill(step.raw) : step.body !== undefined ? fill(JSON.stringify(step.body)) : undefined;
     const headers: Record<string, string> = { ...head(role), ...(body === undefined && step.type === undefined ? {} : { 'content-type': step.type ?? 'application/json' }) };
     for (const [name, value] of Object.entries(step.headers ?? {})) headers[name] = fill(value);
+    if (step.sign) Object.assign(headers, step.sign({ secret: (name) => fill(`{{${name}}}`), body: body ?? '', now: now(), hmac: (key, text, as = 'hex') => createHmac('sha256', key).update(text).digest(as) }));
     const from = stub.log.length;
     try {
       const reply = await fetch(url + fill(step.path), { method, headers, ...(body === undefined ? {} : { body }), redirect: 'manual', signal: AbortSignal.timeout(20_000) });
@@ -360,11 +388,14 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
         await settle();
       } else if ('restart' in step) {
         await halt(step.restart === 'kill' ? 'SIGKILL' : 'SIGTERM');
+        if (step.clock) timeline?.set(step.clock);
         for (const item of step.before ?? []) { const file = path.join(root, 'data', item.file); if (item.text === null) rmSync(file, { force: true }); else writeFileSync(file, item.text, { mode: 0o600 }); }
         await start();
         await settle();
         took.push({ at: `restart (${step.restart})`, files: filesNow() });
-      } else if ('file' in step) put(`data/${step.file}`, step.json ?? step.text ?? '');
+      } else if ('clock' in step && !('restart' in step)) { timeline?.set(step.clock); took.push({ at: `it is ${step.clock}` }); }
+      else if ('put' in step) { if (step.text === null) rmSync(path.join(root, step.put), { force: true }); else put(step.put, step.text); }
+      else if ('file' in step) put(`data/${step.file}`, step.json ?? step.text ?? '');
       else if ('look' in step) { const file = path.join(root, step.look); took.push({ at: `file ${step.look}`, body: names.value(existsSync(file) ? parse(readFileSync(file, 'utf8')) : '<missing>') }); }
     }
     // Two seconds after a turn its chat is told to be idle.

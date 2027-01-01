@@ -3,6 +3,7 @@
 //   bun chat/run.ts record <old checkout> <cases.jsonl>      writes what the old server did
 //   bun chat/run.ts check  <old checkout> <cases.jsonl> <server binary>
 // --report <file.md> writes a row per address of the group.
+// --group workflows plays the scenes of scenes/workflows/ instead.
 // Options: --only <regexp>, --jobs <n>, --out <file with every difference>, --accepted <file>
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -16,12 +17,17 @@ const jobs = Number(option('jobs') ?? 6);
 const out = option('out');
 const acceptedPath = option('accepted');
 const reportPath = option('report');
+// A folder of scenes and the number of its group in lab/routes/old-server.tsv.
+const group = option('group') ?? 'sessions';
+const number = { sessions: '06 ', workflows: '09 ' }[group];
+if (!number) throw new Error(`No group ${group}`);
+const place = path.join(import.meta.dir, 'scenes', group === 'sessions' ? '' : group);
 const [mode = '', old = '', casesPath = '', binary = ''] = args;
 if (!['twice', 'record', 'check'].includes(mode) || !old || (mode !== 'twice' && !casesPath) || (mode === 'check' && !binary)) throw new Error('Usage: see the head of chat/run.ts');
 
 const scenes: Scene[] = [];
-for (const file of readdirSync(path.join(import.meta.dir, 'scenes')).filter((name) => name.endsWith('.ts')).sort()) {
-  const { scenes: some } = await import(path.join(import.meta.dir, 'scenes', file)) as { scenes: Scene[] };
+for (const file of readdirSync(place).filter((name) => name.endsWith('.ts') && name !== 'kit.ts').sort()) {
+  const { scenes: some } = await import(path.join(place, file)) as { scenes: Scene[] };
   scenes.push(...some);
 }
 const twins = scenes.map((scene) => scene.id).filter((id, i, all) => all.indexOf(id) !== i);
@@ -91,7 +97,7 @@ const wrong: string[] = [];
 // Addresses of the group, as the list of the old server names them.
 type Row = { asked: number; scenes: Set<string>; roles: Set<string>; wrong: number; accepted: number };
 const requests = new Map<string, Row>();
-const routes = readFileSync(path.join(import.meta.dir, '../../lab/routes/old-server.tsv'), 'utf8').split('\n').map((line) => line.split('\t')).filter((cells) => cells[0]?.startsWith('06 '))
+const routes = readFileSync(path.join(import.meta.dir, '../../lab/routes/old-server.tsv'), 'utf8').split('\n').map((line) => line.split('\t')).filter((cells) => cells[0]?.startsWith(number))
   .map(([, method = '', where = '']) => ({ name: `${method} ${where}`, method: method === 'WS' ? 'GET' : method, fixed: !where.includes('{'), test: new RegExp(`^${where.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{[^}]*\}/g, '[^/]+')}/?$`) }))
   .sort((a, b) => Number(b.fixed) - Number(a.fixed));
 const asks = (step: Scene['steps'][number] | undefined): Ask[] => (!step ? [] : 'together' in step ? step.together : 'path' in step ? [step as Ask] : []);
