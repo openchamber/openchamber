@@ -286,7 +286,7 @@ static int prepare_temp(const wchar_t *local) {
     return ok;
 }
 
-int64_t ocdl_temporary(uint8_t *out, uint64_t capacity) {
+static int64_t find_temporary(uint8_t *out, uint64_t capacity) {
     PWSTR folder = NULL;
     int64_t size = 0;
     // Resolve profile variables for the account even when the process
@@ -316,4 +316,20 @@ int64_t ocdl_temporary(uint8_t *out, uint64_t capacity) {
     }
     CoTaskMemFree(folder);
     return size > 0 ? size : 0;
+}
+
+// Every profile check of a temporary launch asks for this name, several times
+// in one request, and the known folder lookup is slow. The account's folder
+// does not move while the process runs. Only the text is kept: callers still
+// open and check what is there. A failure is asked again.
+int64_t ocdl_temporary(uint8_t *out, uint64_t capacity) {
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static uint8_t known[PATH_BYTES];
+    static int64_t length;
+    AcquireSRWLockExclusive(&lock);
+    if (!length) length = find_temporary(known, sizeof(known));
+    int64_t size = length > 0 && (uint64_t)length <= capacity ? length : 0;
+    if (size) memcpy(out, known, (size_t)size);
+    ReleaseSRWLockExclusive(&lock);
+    return size;
 }

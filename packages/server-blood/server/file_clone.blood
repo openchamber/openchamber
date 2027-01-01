@@ -107,13 +107,16 @@ priv fn clone_now(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
         return failed
     }
     let done = match net_started(pages, op.id) { .Ok(now) => now, .Err(_) => return failed }
-    if done.state == "succeeded" { return file_said(200, "{\"success\":true,\"path\":${std.json.encode(destination)},\"output\":\"\"}") }
+    if done.state == "succeeded" { return file_said(200, "{\"success\":true,\"path\":${std.json.encode(clone_shown(destination))},\"output\":\"\"}") }
     if done.state == "partial" && done.steps.contains("checked-out") {
-        return file_said(200, "{\"success\":false,\"state\":\"partial\",\"setupRequired\":true,\"path\":${std.json.encode(destination)},\"operationId\":${std.json.encode(done.id)},\"error\":\"Checkout retained. Open Git setup to finish; do not clone again.\"}")
+        return file_said(200, "{\"success\":false,\"state\":\"partial\",\"setupRequired\":true,\"path\":${std.json.encode(clone_shown(destination))},\"operationId\":${std.json.encode(done.id)},\"error\":\"Checkout retained. Open Git setup to finish; do not clone again.\"}")
     }
     if done.code == "CONFLICT" { return taken }
     problem(500, if done.text.is_empty() { "Failed to clone repository" } else { net_redacted(net_redacted(done.text, remote), destination) })
 }
+
+// Node spells a path its own way on Windows, and this answer carries it.
+priv fn clone_shown(path: str) -> str { if std.os.target() is .Windows { path.replace("/", "\\") } else { path.clone() } }
 
 priv fn file_clone(req: http.Request, home: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { occrypt.Crypto, ocrepo.Native, FileClone, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client, occapabilities.Idna } {
@@ -163,12 +166,12 @@ priv fn file_clone(req: http.Request, home: str, config: Access, pages: std.sync
     if status == 200 || status == 201 {
         let results: Vec<ocgitnet.Hydrated> = if status == 201 && root.current() { [] } else { clone_setup(config,root,plan,key) }
         if !ocgitnet.hydration_error(results).is_empty() {
-            return file_said(200,"{\"success\":false,\"state\":\"partial\",\"setupRequired\":true,\"path\":${std.json.encode(destination)},\"operationId\":${std.json.encode(key)},\"error\":\"Checkout retained. Open Git setup to finish; do not clone again.\"}")
+            return file_said(200,"{\"success\":false,\"state\":\"partial\",\"setupRequired\":true,\"path\":${std.json.encode(clone_shown(destination))},\"operationId\":${std.json.encode(key)},\"error\":\"Checkout retained. Open Git setup to finish; do not clone again.\"}")
         }
     }
     if status == 501 && std.os.target() is .MacOs { return problem(501, "This volume does not support directory access by file ID for local clone") }
     match status {
-        200 | 201 => file_said(200, "{\"success\":true,\"path\":${std.json.encode(destination)},\"output\":\"\"}"),
+        200 | 201 => file_said(200, "{\"success\":true,\"path\":${std.json.encode(clone_shown(destination))},\"output\":\"\"}"),
         400 => problem(400, "Repository URL is invalid"),
         422 => problem(400, "Selected Git identity is unavailable"),
         409 => problem(409, "Destination path already exists"),

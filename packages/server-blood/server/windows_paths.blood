@@ -43,13 +43,18 @@ priv fn plugin_config_readable(path: str) -> bool needs { std.os.Libc, std.sys.F
     root.access_bytes(std.bytes.of_str(path), 4)
 }
 
-// Volume and file ID of a directory that only its owner can change, or "".
+// Volume and file ID of a directory its owner works in, or "". Folders under C:\ let
+// every account of the computer write, so there only Git judges the owner.
 // Windows answers from one open handle, which also refuses links, other
 // spellings of the name and an ID the stamp cannot hold.
 priv fn repo_directory(path: str) -> str needs { std.os.Libc } {
     if std.os.target() is .Windows {
-        let pin = windows_directory(path, 0o022)
-        return if pin.path.is_empty() { "" } else { "${pin.dev}:${pin.inode}" }
+        let dir = ocdirlock.pin(path) ?? return ""
+        defer dir.close_quiet()
+        let info = dir.borrow().fstat() ?? return ""
+        let inode = std.sys.stat_ino(info)
+        if inode == 0 || !ocdirlock.named(dir.borrow(), path) { return "" }
+        return "${std.sys.stat_dev(info)}:$inode"
     }
     let st = std.os.lstat(path) ?? return ""
     if std.sys.stat_meta(st).kind != .Dir || !ocdirlock.owned_at(path, st, 0) { return "" }

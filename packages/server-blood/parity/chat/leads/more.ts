@@ -14,6 +14,12 @@ const pause = (ms: number): Step => ({ sleep: ms });
 const overview = user('lead.overview', { sessionId: L, compact: true });
 const create = (more: Record<string, Json> = {}) => tool(L, 'session.create', { title: 'Parser', prompt: 'Write the parser', outcome: 'A parser with tests', authority: 'You choose the library', ...more });
 
+const longChat = Array.from({ length: 1200 }, (_, n) => {
+  const id = (k: number) => `msg_old${String(n * 3 + k).padStart(6, '0')}`;
+  const time = { created: AT + n * 1000, completed: AT + n * 1000 };
+  return [{ id: id(0), type: 'user', text: `Step ${n}`, time }, { id: id(1), type: 'assistant', agent: 'build', model: { providerID: 'stub', id: 'alpha' }, content: [{ type: 'text', text: `Done ${n}` }], finish: 'stop', time }, { id: id(2), type: 'idle', outcome: 'succeeded', time }];
+}).flat();
+
 export const scenes = [
   scene('grows-large', [start(L), step(L, 100_000), pause(2000), step(L, 170_000), sent(`/api/session/${L}/compact`), step(L, 180_000), pause(2000), { opencode: { do: 'compact', id: L } }, pause(1500),
     start(L), step(L, 170_000), pause(2500), start(A), step(A, 170_000), start(B), step(B, 170_000), pause(2500)], { chats: [lead(), worker(), chat(B)], files }),
@@ -55,6 +61,9 @@ export const scenes = [
     tool(L, 'session.list', { mine: true }), report(N, 'done'), end(N, 'Parsed'), sent(`/api/session/${L}/`), end('ses_stub00000002', 'Docs are in'), pause(4000), tool(L, 'session.list', { mine: true }), tool(L, 'lead.board')],
   { chats: [chat(L, { title: 'Plain' })] }),
   // The same chat asks again before the first answer came, and takes the second one.
+  // A chat of 3600 records, as agents that work for days have.
+  scene('long-chat', [tool(L, 'session.send', { sessionId: A, prompt: 'One more thing', returnResult: true }), pause(500), end(A, 'Added it'), sent(`/api/session/${L}/`), pause(1500), tool(L, 'lead.board', { item: A })],
+    { files, chats: [lead(), { ...worker(), messages: longChat } as never] }),
   scene('asked-twice', [create(), tool(L, 'session.send', { sessionId: N, prompt: 'Use the new grammar', returnResult: true }), pause(500), end(N, 'First answer'), pause(3000), start(N), report(N, 'done'), end(N, 'Second answer'), sent(`/api/session/${L}/`), pause(1500), tool(L, 'lead.board')], { files }),
   // The user keeps the agents of a paired computer away: only the user of that computer may still look.
   scene('agents-off', [{ path: '/api/openchamber/node/agent-action', as: 'hub' }, { path: '/api/client-auth/clients', keep: { hub: 'clients.0.id' } }, { method: 'PATCH', path: '/api/client-auth/clients/{{hub}}', body: { agentsOff: true } },
