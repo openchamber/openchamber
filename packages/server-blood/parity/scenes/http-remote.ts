@@ -2,7 +2,8 @@
 // Serves bare repositories through `git http-backend` on 127.0.0.1.
 // URL /s/<fixture>/<repo>.git maps to <root>/<fixture>/<repo>.git.
 // A URL path starting /p/ is used as an absolute sandbox path.
-// URL /auth/... requires Basic parity:secret.
+// URL /auth/... requires Basic parity:secret, or the token of the GitLab stand-in.
+// /api/v4/user answers like a GitLab that knows one token. URL /closed/... refuses every login.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -19,10 +20,12 @@ const portFile = arg('--port-file');
 const pidFile = arg('--pid-file');
 const watch = arg('--watch');
 
-const expectedAuth = `Basic ${Buffer.from('parity:secret').toString('base64')}`;
+const basic = (login: string) => `Basic ${Buffer.from(login).toString('base64')}`;
+const LAB_TOKEN = 'parity-token-0001';
+const expectedAuth = [basic('parity:secret'), basic(`oauth2:${LAB_TOKEN}`)];
 
 const parseTarget = (urlPath: string) => {
-  const decoded = decodeURIComponent(urlPath);
+  const decoded = decodeURIComponent(urlPath).replace(/^\/auth(?=\/)/, '');
   const fsPath = decoded.startsWith('/p/') ? decoded : path.join(root, decoded.replace(/^\/s\//, ''));
   const match = /^(.*\.git)(\/.*)?$/.exec(fsPath);
   if (!match || !match[1]) return null;
@@ -45,7 +48,15 @@ const readBody = (req: http.IncomingMessage) => new Promise<Buffer>((resolve, re
 const backend = async (req: http.IncomingMessage, res: http.ServerResponse) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const pathname = url.pathname;
-  if (pathname.startsWith('/auth/') && req.headers.authorization !== expectedAuth) {
+  if (pathname.startsWith('/api/v4/')) {
+    const known = req.headers.authorization === `Bearer ${LAB_TOKEN}`;
+    const user = { id: 41, username: 'parity', name: 'Parity', email: 'parity@example.invalid', avatar_url: null };
+    const found = pathname === '/api/v4/user' ? user : pathname === '/api/v4/version' ? { version: '17.0.0' } : null;
+    res.writeHead(!known ? 401 : found ? 200 : 404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(known && found ? found : { message: 'refused' }));
+    return;
+  }
+  if (pathname.startsWith('/closed/') || (pathname.startsWith('/auth/') && !expectedAuth.includes(req.headers.authorization ?? ''))) {
     res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="parity"', 'Content-Type': 'text/plain' });
     res.end('Authentication required\n');
     return;

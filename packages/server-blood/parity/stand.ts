@@ -1,4 +1,5 @@
-// Starts every server of a comparison once and keeps them until Ctrl+C.
+// Starts every server of a comparison once and keeps them until Ctrl+C, or until nobody used them
+// for 15 minutes: three servers hold over 1 GB of memory.
 //   bun stand.ts <state.json> <old checkout> [name=server binary ...]
 // `a` and `b` are the old server twice, what differs between them is noise.
 // Each server sees the same paths, because bwrap mounts its own folders at /p.
@@ -94,7 +95,9 @@ async function start(name: string, binary: string): Promise<Server> {
 
 // What each server asked OpenCode, for the comparison process.
 const names: string[] = [];
+let used = Date.now();
 const control = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+  used = Date.now();
   const stub = stubs[names.indexOf(new URL(request.url).pathname.slice(1))];
   return stub ? Response.json(stub.log.splice(0)) : new Response(null, { status: 404 });
 } });
@@ -107,6 +110,7 @@ const stop = async () => {
   rmSync(statePath, { force: true });
 };
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => stop().then(() => process.exit(0)));
+setInterval(() => { if (Date.now() - used > 15 * 60_000) { console.log('nobody used the servers for 15 minutes, stopped'); void stop().then(() => process.exit(0)); } }, 30_000);
 try {
   const began = performance.now();
   const servers: Server[] = [];

@@ -170,7 +170,7 @@ export const scenes: Scene[] = [
   {
     id: 'sessions-fork',
     chats: [chat(S, { title: 'Original', model: { providerID: 'stub', id: 'beta', variant: 'low' },
-      metadata: { openchamber: { btwSessionID: 'ses_scene0009' }, note: 'keep' }, permissions: { mode: 'auto' } })],
+      metadata: { openchamber: { btwSessionID: 'ses_scene0009' }, note: 'keep' }, permissions: [{ action: 'bash', resource: '*', effect: 'ask' }] })],
     steps: [
       post(`/api/openchamber/sessions/${S}/fork`, { projectId: P, prompt: 'Forked', messageId: 'msg_seed0001' }),
       post(`/api/openchamber/sessions/${S}/fork`, { projectId: P, prompt: 'Forked', messageId: 'msg_seed0001' }),

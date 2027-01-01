@@ -1113,3 +1113,67 @@ scenes.push(
 );
 
 export { scenes };
+
+// A saved credential: the local remote plays a GitLab that knows one token.
+const LAB_ACCOUNT = 'occred:v1:gitlab:a237ff4c-c197-4a22-a2f3-63923711e6da:r1';
+const saveLogin = `origin=http://127.0.0.1:$(cat /p/http-remote.port); umask 077; cat > /p/data/source-control-auth.json <<LOGIN
+{"version":2,"providers":{"gitlab":{"instances":{"$origin":{"activeCredentialId":"${LAB_ACCOUNT}","credentials":[{"credentialId":"${LAB_ACCOUNT}","revision":1,"providerUserId":"$origin#41","token":"parity-token-0001","user":{"id":41,"login":"parity","name":"Parity","email":"parity@example.invalid"},"source":"pat","scope":"","status":"valid"}],"cliDisabled":false,"cliActive":false}}}}}
+LOGIN`;
+// Connecting a login and binding it belong to another group of addresses, so the files are written as the old server leaves them.
+const saveBinding = `/usr/bin/node - <<'BIND'
+const fs = require('fs');
+const file = '/p/data/source-control-bindings.json';
+const text = (value) => Buffer.from(value).toString('base64url');
+const origin = new URL('{{url}}').origin;
+const store = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { version: 2, repositories: {} };
+const end = { displayUrl: '{{url}}', fingerprint: '{{fp}}' };
+const credentialId = ['ocgit:v2:https:gitlab', text(origin), text('${LAB_ACCOUNT}'), 1, text(origin + '#41')].join(':');
+store.repositories['{{rid}}'] = { revision: 1, binding: { providers: [], auxiliary: [], state: 'bound', configRevision: '{{cfg}}',
+  remotes: [{ name: 'REMOTE', fetch: end, push: end, mode: 'managed', readiness: 'ready', credentialId }], repositoryId: '{{rid}}', revision: 1 } };
+fs.writeFileSync(file, JSON.stringify(store, null, 2) + '\\n', { mode: 0o600 });
+BIND`;
+const lab = (remote = 'origin'): Step[] => [
+  ...coords(),
+  sh(saveLogin),
+  sh(saveBinding.replace('REMOTE', remote)),
+];
+const labPlan = (operation: string, extra: Record<string, Json>): Step => post('/api/git/network-operations', {
+  operation, directory: '{{repo}}', repositoryId: '{{rid}}', bindingRevision: 1, configRevision: '{{cfg}}', remote: origin, transportMode: 'managed', ...extra,
+}, {}, { keep: { id: 'operationId' } });
+const labFetch = labPlan('fetch', { sourceRef: 'refs/heads/main', destinationRef: 'refs/remotes/origin/main' });
+const labPull = labPlan('pull', { sourceRef: 'refs/heads/main', destinationRef: 'refs/heads/main' });
+const labPush = (extra: Record<string, Json> = {}): Step => labPlan('push', { sourceRef: 'refs/heads/main', destinationRef: 'refs/heads/main', ...extra });
+const labSync = post('/api/git/network-operations', {
+  operation: 'sync', directory: '{{repo}}', repositoryId: '{{rid}}', bindingRevision: 1, configRevision: '{{cfg}}',
+  fetch: { remote: origin, sourceRef: 'refs/heads/main', destinationRef: 'refs/remotes/origin/main', transportMode: 'managed' },
+  pull: { destinationRef: 'refs/heads/main' },
+  push: { remote: origin, sourceRef: 'refs/heads/main', destinationRef: 'refs/heads/main', transportMode: 'managed' },
+}, {}, { keep: { id: 'operationId' } });
+const ahead = sh('echo mine > mine.txt; git add mine.txt; git commit -qm mine');
+const behind = sh('git clone -q "{{root}}/remote.git" "{{root}}/other" && cd "{{root}}/other" && echo theirs > theirs.txt && git add theirs.txt && git commit -qm theirs && git push -q origin HEAD:main; cd "{{root}}" && rm -rf other');
+const pointer = sh('printf "version https://git-lfs.github.com/spec/v1\\noid sha256:%064d\\nsize 12\\n" 7 > big.bin; git add big.bin; git commit -qm pointer');
+const labScene = (id: string, ...steps: Step[]): Scene => ({ id: `net_lab_${id}`, repo: 'net_http_auth', steps: [...lab(), ...steps, look] });
+scenes.push(
+  labScene('fetch', behind, labFetch, execute(), readOp()),
+  labScene('fetch_whole', behind, labPlan('fetch', { fetchScope: 'remote' }), execute()),
+  labScene('pull', ahead, behind, labPull, execute(), readOp()),
+  labScene('pull_conflict', sh('echo a > same.txt; git add same.txt; git commit -qm a'), sh('git clone -q "{{root}}/remote.git" "{{root}}/other" && cd "{{root}}/other" && echo b > same.txt && git add same.txt && git commit -qm b && git push -q origin HEAD:main; cd "{{root}}" && rm -rf other'), labPull, execute()),
+  labScene('push', ahead, labPush(), execute(), readOp()),
+  labScene('push_upstream', sh('git checkout -qb topic'), ahead, labPlan('push', { sourceRef: 'refs/heads/topic', destinationRef: 'refs/heads/topic', configureUpstream: true }), execute(), sh('git config --list --local | sort')),
+  labScene('push_behind', ahead, behind, labPush(), execute()),
+  labScene('push_lease', ahead, behind, labPush({ forceWithLease: { expectedRemoteSha: wrongSha } }), execute()),
+  labScene('push_pointer', pointer, labPush(), execute(), readOp()),
+  labScene('delete', sh('git push -q "{{root}}/remote.git" HEAD:refs/heads/extra'), labPlan('delete-remote-branch', { destinationRef: 'refs/heads/extra' }), execute(), labPlan('delete-remote-branch', { destinationRef: 'refs/heads/main' }), execute()),
+  labScene('sync', ahead, behind, labSync, execute(), readOp()),
+  labScene('sync_pointer', pointer, labSync, execute(), readOp()),
+  labScene('rewrites', sh('git config url.http://127.0.0.1:1/.insteadOf http://nowhere/'), labFetch, execute()),
+  labScene('hooks', ahead, sh('printf "#!/bin/sh\\necho ran >> hook.log; exit 1\\n" > .git/hooks/pre-push; chmod +x .git/hooks/pre-push'), labPush(), execute(), sh('cat hook.log 2>&1')),
+  labScene('forgotten', labFetch, sh('rm /p/data/source-control-auth.json'), execute(), labFetch),
+  labScene('mode', fetchPlan({ bindingRevision: 1 }), labPlan('fetch', { transportMode: 'anonymous', sourceRef: 'refs/heads/main', destinationRef: 'refs/remotes/origin/main' })),
+  labScene('worktree', behind, sh('git worktree add -q wt -b side'),
+    post('/api/git/network-operations', { operation: 'fetch', directory: wt, repositoryId: '{{rid}}', bindingRevision: 1, configRevision: '{{cfg}}', remote: origin, transportMode: 'managed', sourceRef: 'refs/heads/main', destinationRef: 'refs/remotes/origin/main' }, {}, { keep: { id: 'operationId' } }), execute()),
+  labScene('refresh', behind, post('/api/git/remote-refresh', { directory: '{{repo}}' }), post('/api/git/fetch', {}, { directory: '{{repo}}' }), post('/api/git/push', {}, { directory: '{{repo}}' })),
+  labScene('clone', cloneWith({ remoteUrl: '{{url}}', destinationPath: '{{root}}/cloned', transportMode: 'managed', credentialAccount: { provider: 'gitlab', instance: '{{url_origin}}', accountId: LAB_ACCOUNT } }), sh('true')),
+  labScene('clone_run', { ...cloneWith({ remoteUrl: '{{url}}', destinationPath: '{{root}}/cloned', transportMode: 'managed', credentialAccount: { provider: 'gitlab', instance: '{{url_origin}}', accountId: LAB_ACCOUNT }, providerAccount: { provider: 'gitlab', instance: '{{url_origin}}', accountId: LAB_ACCOUNT } }), keep: { id: 'operationId' } }, execute(), readOp(), lookCloned),
+  labScene('unused_login', labFetch, sh('sleep 0.1'), cancel(), execute()),
+);

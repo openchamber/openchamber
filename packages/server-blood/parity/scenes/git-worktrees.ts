@@ -429,6 +429,73 @@ const scenes: Scene[] = [
     ],
   },
   {
+    // The files arrive later through the repair button, and the setup counts as done.
+    id: 'wt_modules_repaired',
+    repo: 'net_http_modules_whole',
+    steps: [
+      sh('mv "{{root}}/outer.git" "{{root}}/away.git"'),
+      ...createWt({ worktreeName: 'wt-repaired', branchName: 'repaired', startPoint: 'origin/main' }),
+      waitFailed('{{wt}}'),
+      sh('mv "{{root}}/away.git" "{{root}}/outer.git"'),
+      get('/api/git/worktrees/bootstrap-status', { directory: '{{wt}}' }),
+      get('/api/source-control/repository-context', { directory: '{{wt}}' }, { keep: { rid: 'repositoryId', cfg: 'configRevision', url: 'remotes.0.fetch.displayUrl', fp: 'remotes.0.fetch.fingerprint' } }),
+      post('/api/git/network-operations', {
+        operation: 'checkout-hydration', directory: '{{wt}}', repositoryId: '{{rid}}', bindingRevision: 0, configRevision: '{{cfg}}',
+        remote: { name: 'origin', endpoint: { displayUrl: '{{url}}', fingerprint: '{{fp}}' } },
+      }, {}, { keep: { id: 'operationId' } }),
+      post('/api/git/network-operations/{{id}}/execute', {}),
+      get('/api/git/worktrees/bootstrap-status', { directory: '{{wt}}' }),
+      get('/api/git/worktrees'),
+    ],
+  },
+  {
+    // A file was missing from the repository; the person brings it back in a terminal.
+    id: 'wt_damaged_repaired',
+    repo: 'wt_plain',
+    steps: [
+      sh('echo only > only.txt; git add only.txt; git commit -qm only; id=$(git rev-parse HEAD:only.txt); mv .git/objects/$(echo $id | cut -c1-2)/$(echo $id | cut -c3-) "{{root}}/kept"; echo $id > "{{root}}/kept-id"'),
+      ...createWt({ worktreeName: 'wt-damaged', branchName: 'damaged' }),
+      waitFailed('{{wt}}'),
+      get('/api/git/worktrees'),
+      sh('sleep 5.2; id=$(cat "{{root}}/kept-id"); mkdir -p .git/objects/$(echo $id | cut -c1-2); mv "{{root}}/kept" .git/objects/$(echo $id | cut -c1-2)/$(echo $id | cut -c3-); git -C "{{wt}}" reset -q --hard; git -C "{{wt}}" status --porcelain; sed s/[0-9]\\\\{13\\\\}/TIME/ .git/worktrees/wt-damaged/openchamber-checkout-failure.json'),
+      get('/api/git/worktrees/bootstrap-status', { directory: '{{wt}}' }),
+      get('/api/git/worktrees'),
+    ],
+  },
+  {
+    id: 'wt_damaged_left',
+    repo: 'wt_plain',
+    steps: [
+      sh('echo only > only.txt; git add only.txt; git commit -qm only; id=$(git rev-parse HEAD:only.txt); rm -f .git/objects/$(echo $id | cut -c1-2)/$(echo $id | cut -c3-)'),
+      ...createWt({ worktreeName: 'wt-left', branchName: 'left', startCommand: 'true' }),
+      waitFailed('{{wt}}'),
+      get('/api/git/worktrees/bootstrap-status', { directory: '{{wt}}' }),
+      get('/api/git/worktrees'),
+    ],
+  },
+  {
+    // A clone that left its file contents on the server gets those of the new folder.
+    id: 'wt_partial',
+    repo: 'net_http_plain',
+    steps: [
+      sh('git -C "{{root}}/remote.git" config uploadpack.allowFilter true; git -C "{{root}}/remote.git" config uploadpack.allowAnySHA1InWant true; git -C "{{root}}" clone -q "{{root}}/remote.git" other; cd "{{root}}/other"; git checkout -qb later; echo late > late.txt; git add late.txt; git commit -qm late; git push -q origin later; cd "{{repo}}"; git config remote.origin.promisor true; git config remote.origin.partialclonefilter blob:none; git fetch -q --filter=blob:none origin later:refs/remotes/origin/later; rm -rf "{{root}}/other"'),
+      ...createWt({ worktreeName: 'wt-partial', branchName: 'partial', startPoint: 'origin/later' }),
+      waitReady('{{wt}}'),
+      sh('cd "{{wt}}"; git status --porcelain -b; cat late.txt'),
+      get('/api/git/worktrees'),
+    ],
+  },
+  {
+    id: 'wt_partial_gone',
+    repo: 'net_http_plain',
+    steps: [
+      sh('git -C "{{root}}/remote.git" config uploadpack.allowFilter true; git -C "{{root}}" clone -q "{{root}}/remote.git" other; cd "{{root}}/other"; git checkout -qb later; echo late > late.txt; git add late.txt; git commit -qm late; git push -q origin later; cd "{{repo}}"; git config remote.origin.promisor true; git config remote.origin.partialclonefilter blob:none; git fetch -q --filter=blob:none origin later:refs/remotes/origin/later; rm -rf "{{root}}/other"; mv "{{root}}/remote.git" "{{root}}/away.git"'),
+      ...createWt({ worktreeName: 'wt-partial-gone', branchName: 'partial-gone', startPoint: 'origin/later' }),
+      waitFailed('{{wt}}'),
+      get('/api/git/worktrees'),
+    ],
+  },
+  {
     id: 'wt_submodule_local_source',
     repo: 'wt_sub_noremote',
     steps: [

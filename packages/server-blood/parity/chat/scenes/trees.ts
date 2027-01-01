@@ -90,7 +90,7 @@ scenes.push(
   scene('hub-owned-chat', [
     hub('session.create', { directory: '/p/project', title: 'Part', prompt: 'Do a part', remoteOwner: { ...far, authority: 'You decide: all', teamRules: 'Be kind' }, requireSlot: true }, mine),
     hub('session.status', { sessionId: '{{id}}', remoteOwner: far }), hub('session.status', { sessionId: '{{id}}' }), { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Done' } },
-    hub('session.send', { sessionId: '{{id}}', prompt: 'More', remoteOwner: far }), { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Done again' } }, { sleep: 900 }, { path: '/api/openchamber/node/outbox', as: 'hub' },
+    hub('session.send', { sessionId: '{{id}}', prompt: 'More', remoteOwner: far }), { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Done again' } }, { sleep: 5000 }, { path: '/api/openchamber/node/outbox', as: 'hub' },
     hub('session.send', { sessionId: '{{id}}', prompt: 'Quietly', remoteOwner: { ...far, returnResult: false } }), hub('session.send', { sessionId: '{{id}}', prompt: 'Not mine', remoteOwner: { sessionId: 'ses_other001' } }),
     hub('session.send', { sessionId: '{{id}}', remoteOwner: { ...far, teamRules: 'New', rulesOnly: true } }), hub('session.send', { sessionId: '{{id}}', prompt: 'Loose', remoteOwner: { sessionId: 'ses_other001', returnResult: false } }),
     hub('session.stop', { sessionId: '{{id}}' }), hub('session.stop', { sessionId: '{{id}}', remoteOwner: far }), hub('session.archive', { sessionId: '{{id}}' }), { path: `/api/openchamber/sessions/{{id}}/metadata` },

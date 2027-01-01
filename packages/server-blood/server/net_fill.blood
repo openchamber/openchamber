@@ -422,7 +422,7 @@ priv fn net_fill_of(op: NetOp) -> NetFill {
 }
 
 priv fn net_run_fill(turn: NetTurn, op: NetOp) -> NetDone
-    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } {
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } {
     if op.broken is .Some(part) {
         net_fill_keep(turn, [part.clone()])
         return NetDone { state: if part.status == "cancelled" { "cancelled" } else { "failed" }, code: part.code.clone(), text: part.text.clone() }
@@ -433,6 +433,7 @@ priv fn net_run_fill(turn: NetTurn, op: NetOp) -> NetDone
     let done = net_filled(parts, true)
     net_fill_keep(turn, parts)
     if done.state == "succeeded" { net_step(turn, "checked-out") catch { err => return NetDone { state: "outcome-unknown", code: "OUTCOME_UNKNOWN", text: err.text } } }
+    if done.state == "succeeded" && !op.bare { tree_filled(op.config, op.root) }
     done
 }
 

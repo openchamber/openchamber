@@ -361,7 +361,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     if (process.env.PARITY_TIME) console.error(`${scene.id}: start ${(clock[1] as number) - (clock[0] as number)} ms, scene ${Date.now() - (clock[1] as number)} ms`);
     const tidy = (line: string) => JSON.stringify(names.value(parse(line)));
     // Background writers announce themselves when they are done, so their order against the turn is chance.
-    const aside = /"type":"(openchamber:session-metadata|openchamber:session-assist|session\.metadata\.updated|openchamber:session-todos|openchamber:render-later\.updated)"|"phase":"idle"/;
+    const aside = /"type":"(openchamber:session-metadata|openchamber:session-assist|session\.metadata\.updated|openchamber:session-todos|openchamber:session-folders-changed|openchamber:render-later\.updated)"|"phase":"idle"/;
     // So is the order of a queue against the events of OpenCode, but not the order of its own changes.
     const queued = /"type":"openchamber:message-queue/;
     const all = sent().map((line) => { const [method, where, ...rest] = line.split(' '); return names.text(clean(`${method} ${where} ${JSON.stringify(names.value(parse(rest.join(' '))))}`)); });

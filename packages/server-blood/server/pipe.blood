@@ -38,6 +38,8 @@ priv struct Pages {
     priv trees_waiting: Map<str,str> = Map.new(),
     // Chats whose model is Auto, whoever chose it: the person, the queue.
     priv autos: Set<str> = Set.new(),
+    // Failed checkouts looked at lately: the failure, and when to look again.
+    priv tree_checked: Map<str,(u64, u64)> = Map.new(),
     // Network operations that run with the person's own Git, see net_run.blood.
     priv net_ops: Map<str,NetOp> = Map.new(),
     priv net_fresh: Map<str,NetFresh> = Map.new(),

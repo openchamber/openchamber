@@ -147,7 +147,11 @@ priv fn net_clone_steps(turn: NetTurn, op: NetOp, mut made: str, mut placed: boo
     let auth = clone_credentials(op.config, op.body, op.part.endpoint) ?? fail net_stop("TRANSPORT_FAILED", "Git transport credential is unavailable")
     if op.mode == "managed" && auth.reference != op.credential { fail net_stop("TRANSPORT_FAILED", "Git transport credential is unavailable") }
     let (args, env) = net_way(op.config, op.mode, op.credential, op.part.endpoint)?
-    if op.mode == "managed" { net_step(turn, "authenticated")? }
+    if op.mode == "managed" {
+        let actor = net_actor(op.config, op.credential)
+        if !net_update(turn, { mut now => now.actor = actor.clone() }) { fail net_unsaved() }
+        net_step(turn, "authenticated")?
+    }
     let run = NetTurn { pages: turn.pages.share(), id: turn.id.clone(), root: parent, end: turn.end }
     defer net_over(move run)
     for arg in ["clone", "--no-checkout", "--", op.part.endpoint.clone(), op.stage.clone()] { args.push(arg.clone()) }

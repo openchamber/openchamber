@@ -615,6 +615,8 @@ const normalizeStringExtra = (text: string, ids?: SceneIds, field?: string): str
   let value = text;
   if (ids?.secret) value = value.split(ids.secret).join('<secret>');
   value = value.replace(rangeRevisionPattern, '$1:$2:<time>:$3:<inode>');
+  // A saved login names its server, and with it the port of this stand.
+  value = value.replace(/ocgit:v2:https:[A-Za-z0-9:_-]+|identity-\d{13}-[a-z0-9]+/g, (token) => (ids ? opaqueLabel(ids, token) : '<login>'));
   value = value.replace(repoTokenPattern, (token) => (ids ? opaqueLabel(ids, token) : '<repo>'));
   value = value.replace(uuidPattern, (token) => (ids ? opaqueLabel(ids, token) : '<uuid>'));
   value = value.replace(integrateTempPattern, 'oc-integrate-<tmp>');
@@ -775,6 +777,11 @@ const sameJson = (a: Json | undefined, b: Json | undefined): boolean => JSON.str
 const fieldMatches = (value: Json, until: { field: string; in: Json[] }): boolean => {
   const field = fieldValue(value, until.field);
   return until.in.some((item) => sameJson(field, item));
+};
+// A kept address also gives its origin, as {{name_origin}}.
+const keepOrigin = (vars: Record<string, string>, name: string) => {
+  const origin = /^https?:\/\/[^/]+/.exec(vars[name] ?? '')?.[0];
+  if (origin) vars[`${name}_origin`] = origin;
 };
 const keepValue = (value: Json | undefined): string => value === undefined ? '' : typeof value === 'string' ? value : JSON.stringify(value);
 
@@ -1099,8 +1106,10 @@ async function collectStep(stand: Stand, scene: Scene, step: Step, sideOldVars: 
     if (builtOld.method === 'SH') continue;
     keepOld[name] = keepValue(fieldValue(oldReply.raw, field));
     sideOldVars[name] = keepOld[name] as string;
+    keepOrigin(sideOldVars, name);
     keepNow[name] = keepValue(fieldValue(nowReply.raw, field));
     sideNowVars[name] = keepNow[name] as string;
+    keepOrigin(sideNowVars, name);
   }
   if (traceStep) traceStep.t1 = performance.now();
   let snapOld = ''; let snapNow = '';
