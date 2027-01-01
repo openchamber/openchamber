@@ -30,6 +30,9 @@ priv struct Pages {
     priv label_key: Vec<u8> = [],
     priv notice_window: NoticeWindow = NoticeWindow {},
     priv tree_releasing: bool = false,
+    // New worktrees still waiting for their files, and the folders being set up.
+    priv tree_jobs: Vec<TreeJob> = [],
+    priv tree_busy: Vec<str> = [],
     priv device_flows: Map<str,ScmDeviceFlow> = Map.new(),
     priv device_polls: Set<str> = Set.new(),
     priv space_jobs: Vec<SpaceJob> = [],

@@ -210,6 +210,7 @@ priv fn standalone_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
     b.add_with_plan(http.Method.Post, "/api/git/fetch", 396, net)?
     b.add_with_plan(http.Method.Post, "/api/git/managed-ssh-credentials", 397, net)?
     b.add_with_plan(http.Method.Post, "/api/git/network-operations", 398, net)?
+    b.add_with_plan(http.Method.Post, "/api/git/network-operations/", 2701, net)?
     b.add_with_plan(http.Method.Post, "/api/git/network-operations/{id}/cancel", 399, net)?
     b.add_with_plan(http.Method.Post, "/api/git/network-operations/{id}/execute", 400, net)?
     b.add_with_plan(http.Method.Post, "/api/git/pull", 401, net)?

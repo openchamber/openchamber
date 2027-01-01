@@ -83,14 +83,18 @@ priv fn transport_urls(raw: str) -> Option<Map<str,str>> {
                 remote = line[9..line.len()-2].clone()
                 if !ocgitnet.valid_id(remote) || remote.starts_with("-") || !names.insert(remote.clone()) ||
                     names.len() > 64 { return .None }
+                section = line.clone()
             } else if line.starts_with("[lfs \"https://") && line.ends_with("\"]") {
                 let url = line[6..line.len()-2].clone()
                 if url.ends_with("/") { url = url[0..url.len()-1].clone() }
                 if !url.ends_with("/info/lfs") || !fetch_endpoint(url) { return .None }
-            } else if line != "[core]" && line != "[lfs]" && !(line.starts_with("[branch \"") && line.ends_with("\"]")) { return .None }
-            section = line.clone()
+                section = line.clone()
+            } else if line == "[core]" || line == "[lfs]" || (line.starts_with("[branch \"") && line.ends_with("\"]")) {
+                section = line.clone()
+            } else { section = "" }
             continue
         }
+        if section.is_empty() { continue }
         if section == "[core]" {
             let allowed: Vec<str> = ["repositoryformatversion = 0", "filemode = true", "filemode = false", "bare = false", "logallrefupdates = true"]
             if !allowed.contains(line) { return .None }
@@ -223,7 +227,9 @@ priv fn fetch_binding(config: Access, checkout: ocrepo.Checkout, profile: str, r
     let policy = fetch_policy(config,checkout,profile,remote) ?? return .None
     if policy.metadata_only || policy.contributor.provenance != .Some(0) { return .None }
     if git_ssh_endpoint(policy.endpoint) && !policy.credential_id.starts_with("ocgit:v1:ssh:") { return .None }
-    let authority = ocgitnet.Authority { checkout: checkout.clone(), target: policy.target.clone(), endpoint: policy.endpoint.clone(),
+    let runtime_target = policy.target.clone()
+    runtime_target.runtime = tree_runtime_id(config)
+    let authority = ocgitnet.Authority { checkout: checkout.clone(), target: runtime_target, endpoint: policy.endpoint.clone(),
         transport_revision: policy.pin.clone(), credential_id: policy.credential_id.clone(), source_oid: "", expected_oid: "",
         review_remote: policy.review_remote }
     // Keep recovery and observation scoped to the same repository on restart.

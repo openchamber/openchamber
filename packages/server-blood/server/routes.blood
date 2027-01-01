@@ -1042,9 +1042,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             head.headers.set("access-control-allow-origin", "null") ?? ()
         }
         if machine_action(_meta.route_id) || node_satellite_route(_meta.route_id) || _meta.route_id == 654 || _meta.route_id == 13 || extension_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
-            _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || _meta.route_id == 220 || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50 {
+            _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50 {
             head.headers.set("cache-control", if _meta.route_id == 100 && status == 200 { "no-cache" } else { "no-store" }) ?? ()
         }
+        if _meta.route_id == 220 && status == 200 { head.headers.set("cache-control", "no-store") ?? () }
         if _meta.route_id == 25 { head.headers.set("cache-control", "no-store, no-transform") ?? () }
         if plugin_config_route(_meta.route_id) { head.headers.set("cache-control", "no-store") ?? () }
         if (head.headers.get("content-type") ?? "").starts_with("text/event-stream") {

@@ -142,6 +142,7 @@ priv fn tree_apply(scope: TreeScope, body: std.json.Value, config: Access, home:
         release_allowed: release, contributor: if op is .Remove || op is .Checked || op is .Archive || op is .Teardown {
             scope.target_pin.revision > 0
         } else { scope.source_pin.revision > 0 },
+        later: op is .Create && !creating && meta.route_id == 272 && (body.get("changeRequestSource") ?? .Null).is_null(),
         now_ms: (std.sys.Clock.wall().ns / 1000000).to_u64() }
     if ctx.contributor && (op is .Trust || op is .Decide) {
         let .Some((inspection,_)) = contributor_inspection(scope,config) else {

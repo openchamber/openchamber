@@ -211,6 +211,14 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
     let query_dirs: u32 = 0
     let query_dir: str = ""
     for (key, value) in query { if key == "directory" { query_dirs += 1; if query_dirs == 1 { query_dir = value.clone() } } }
+    if meta.route_id == 276 || meta.route_id == 277 {
+        if !config.git_writes { return problem(403, "Git writes not authorized") }
+        let sent = std.json.Value.Null
+        if meta.route_id == 277 && !req.body_bytes().is_empty() {
+            sent = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+        }
+        return tree_trust(meta.route_id, query_dir, sent, config)
+    }
     let target_dir = config.root.clone()
     if legacy_write {
         if query_dirs != 1 || query_dir.is_empty() { return problem(400, "directory parameter is required") }
@@ -283,7 +291,7 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         target_dir = write_dir_target(query_dir)
         if repo_bind(target_dir) is .None { return problem(500, write_dir_error(target_dir)) }
     }
-    if worktree_git_route(meta.route_id) { return worktree_git(meta.route_id, selected, data, config) }
+    if worktree_git_route(meta.route_id) { return worktree_git(meta.route_id, selected, data, config, pages) }
     let op: ocgitindex.Operation = match req.route_id {
         235 => .Stage, 236 => .Unstage, 237 => .ApplyHunk, 238 => .Revert, _ => .Commit,
     }
@@ -349,17 +357,17 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         if req.route_id == 274 { return problem(409, "The worktree is not on a branch, so it has no task title") }
         if req.route_id == 275 { return problem(409, "The worktree is not on a branch, so it cannot be pinned") }
     }
+    if meta.route_id == 273 { return tree_saved_status(config, write_dir_target(selected), pages) }
     let .Some(bound) = bound_result else { return problem(409, "Checkout unavailable") }
     if config.git_origin != .Some(bound.clone()) { return problem(409, "Checkout changed") }
     let tree: Option<TreeScope> = .None
     if lifecycle || git_move_route(meta.route_id) {
         if meta.route_id == 270 || meta.route_id == 272 {
-            let remote = !field_text(data,"ensureRemoteName").trim().is_empty() || (data.get("setUpstream") ?? .Null) == .Bool(true)
             let pull = !(data.get("changeRequestSource") ?? .Null).is_null()
-            if remote || pull {
+            if pull {
                 if !answer_unique(data) || selected != config.root { return problem(403, "Worktree not authorized") }
                 // Only contributor_create derives the remote from a verified PR.
-                let browser = pull && !remote && config.git_store && scm_browser_reader(req,meta,config,pages)
+                let browser = config.git_store && scm_browser_reader(req,meta,config,pages)
                 if !browser { return problem(403, "Worktree not authorized") }
             }
         }

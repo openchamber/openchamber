@@ -30,6 +30,8 @@ pub struct Context {
     pub release_allowed: bool = false
     pub external_core: bool = false
     pub contributor: bool
+    // The checkout is answered first and filled by the host afterwards.
+    pub later: bool = false
     pub inspection: Option<Inspection> = .None
 }
 

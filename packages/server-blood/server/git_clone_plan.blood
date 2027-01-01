@@ -58,7 +58,7 @@ priv fn clone_journal(config: Access, root: ocfiles.Root) -> Option<str> needs {
     .Some(journal)
 }
 
-priv fn clone_operation(root: ocfiles.Root, plan: CloneRequest, id: str) -> Option<ocgitnet.Operation> needs { std.sys.Clock } {
+priv fn clone_operation(config: Access, root: ocfiles.Root, plan: CloneRequest, id: str) -> Option<ocgitnet.Operation> needs { std.sys.Clock } {
     let point = clone_point(plan.source)?
     let parts = plan.destination.split("/")
     let name = parts[parts.len()-1].clone()
@@ -66,13 +66,13 @@ priv fn clone_operation(root: ocfiles.Root, plan: CloneRequest, id: str) -> Opti
     let target = ocgitnet.Target { operation: "clone", repository: clone_scope(root), binding: 0,
         config: fetch_digest(plan.identity), remote: "origin", display: field_text(point,"displayUrl"),
         fingerprint: field_text(point,"fingerprint"), source: fetch_digest(plan.destination), destination: name,
-        runtime: "local", platform: "web", mode: plan.mode.clone() }
+        runtime: tree_runtime_id(config), platform: "web", mode: plan.mode.clone() }
     ocgitnet.clone_plan(id,target,machine_time())
 }
 
 priv fn clone_retained(config: Access, root: ocfiles.Root, plan: CloneRequest, key: str, items: Vec<ocgitnet.Hydrated>)
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let op = clone_operation(root,plan,key) ?? return
+    let op = clone_operation(config,root,plan,key) ?? return
     let journal = clone_journal(config,root) ?? return
     op.save(journal) ?? return
     if !op.begin_clone(machine_time()) || !op.mark("transferred") || !op.mark("checked-out") { return }
@@ -110,10 +110,11 @@ priv fn clone_network(mut owner: GitNetOwner, config: Access, route: u32, id: st
         let plan = CloneRequest { source, destination, identity, root: .Some(root.clone()), mode,
             selection: body.clone(), reference: auth.reference.clone() }
         let key = clone_id()?
-        let op = clone_operation(root,plan,key) ?? return .Some(plain_json(400,invalid))
+        let op = clone_operation(config,root,plan,key) ?? return .Some(plain_json(400,invalid))
         let journal = clone_journal(config,root)?
         if (std.sys.Fs.list(journal) ?? return .None).len() >= 128 { return .Some(problem(503,"Clone journal full")) }
         op.save(journal) ?? return .None
+        git_net_record(config, op, plan.reference.clone())
         let snapshot = op.snapshot()
         owner.clones.insert(key.clone(),move plan)
         owner.plans.insert(key,move op)
@@ -153,5 +154,6 @@ priv fn clone_network(mut owner: GitNetOwner, config: Access, route: u32, id: st
         } else { op.settle(.Rejected) }
     }
     op.save(journal) ?? return .None
+    git_net_record(config, op, plan.reference.clone())
     .Some(net_reply(op.snapshot()))
 }

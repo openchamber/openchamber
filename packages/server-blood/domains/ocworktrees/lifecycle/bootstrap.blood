@@ -61,6 +61,21 @@ priv fn save(ctx: Context, book: Book, path: str, next: Option<Setup>) needs { s
     let _ = checkpoint(ctx,book,path,next)?
 }
 
+// How far a checkout that was answered early has come.
+pub fn mark(ctx: Context, path: str, status: str, phase: str, code: str, hydration: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    try {
+        let book = load_book(ctx)?
+        let state = find_setup(book,path) ?? return false
+        state.status = status.clone()
+        state.phase = phase.clone()
+        state.code = code.clone()
+        state.hydration = hydration.clone()
+        state.updated = ctx.now_ms
+        save(ctx,book,path,.Some(state))?
+        true
+    } catch { Failure { .. } => false }
+}
+
 priv fn find_setup(book: Book, path: str) -> Option<Setup> {
     for row in book.data.entries {
         if row.path == path { return .Some(row.clone()) }
@@ -184,6 +199,7 @@ priv fn clean_branch(raw: str) -> str {
     let s = ocknowledge.clean(raw)
     if s.starts_with("refs/heads/") { return s[11..s.len()].clone() }
     if s.starts_with("heads/") { return s[6..s.len()].clone() }
+    if s.starts_with("refs/") { return s[5..s.len()].clone() }
     s
 }
 
@@ -285,6 +301,65 @@ priv fn remote_start_ref(root: str, raw: str, run: (Command) -> Option<Output>) 
     parse_remote_ref(s)
 }
 
+// Bring one remote branch up to date. Empty when Git did so, else its message.
+priv fn source_fetch(root: str, remote: str, branch: str, run: (Command) -> Option<Output>) -> str {
+    let Option.Some(got) = run(Command { root: root.clone(), kind: "source-fetch", args: [remote.clone(), branch.clone()] }) else {
+        return "Failed to fetch $remote/$branch"
+    }
+    if got.code == 0 { return "" }
+    if got.out.trim().is_empty() { return "Failed to fetch $remote/$branch" }
+    got.out
+}
+
+priv fn tracked_ref(root: str, remote: str, branch: str, run: (Command) -> Option<Output>) -> bool needs { std.sys.Fs } fails { Failure } {
+    if !verify(root, "refs/remotes/$remote/$branch", run)?.is_empty() { return true }
+    let _ = source_fetch(root, remote, branch, run)
+    !verify(root, "refs/remotes/$remote/$branch", run)?.is_empty()
+}
+
+priv fn ancestor(root: str, older: str, newer: str, run: (Command) -> Option<Output>) -> bool needs { std.sys.Fs } fails { Failure } {
+    send(Command { root: root.clone(), args: ["merge-base","--is-ancestor",older.clone(),newer.clone()] },run)?.code == 0
+}
+
+priv struct StartSource { start: str, lost: str = "" }
+
+// Start from the newest published commit. A branch whose remote does not
+// answer starts from what this machine already has.
+priv fn start_source(root: str, start: str, run: (Command) -> Option<Output>) -> StartSource needs { std.sys.Fs } fails { Failure } {
+    let kept = StartSource { start: start.clone() }
+    if remote_start_ref(root, start, run)? is .Some(item) {
+        let (remote, branch, full) = item
+        let message = source_fetch(root, remote, branch, run)
+        if message.is_empty() { return kept }
+        let current = send(Command { root: root.clone(), args: ["symbolic-ref","--short","-q","HEAD"] },run)?.out.trim()
+        if !current.is_empty() {
+            let upstream = send(Command { root: root.clone(), args: ["for-each-ref","--format=%(upstream)","refs/heads/$current"] },run)?.out.trim()
+            if upstream == full && ancestor(root, "refs/heads/$current", full, run)? {
+                return StartSource { start: current, lost: message }
+            }
+        }
+        if verify(root, full, run)?.is_empty() { fail problem(message) }
+        return kept
+    }
+    let branch = if start.starts_with("refs/heads/") { start[11..start.len()].clone() } else { start.clone() }
+    if branch.is_empty() || branch == "HEAD" { return kept }
+    let listed = send(Command { root: root.clone(), args: ["for-each-ref",
+        "--format=%(refname)|%(upstream)|%(upstream:remotename)|%(upstream:remoteref)","refs/heads/$branch"] },run)?
+    for line in listed.out.lines() {
+        let parts = line.split("|")
+        if parts.len() != 4 || parts[0] != "refs/heads/$branch" { continue }
+        let remote = parts[2]
+        let far = if parts[3].starts_with("refs/heads/") { parts[3][11..parts[3].len()].clone() } else { parts[3].clone() }
+        if remote.is_empty() || far.is_empty() || parts[1] != "refs/remotes/$remote/$far" ||
+            !ancestor(root, parts[0], parts[1], run)? { return kept }
+        let message = source_fetch(root, remote, far, run)
+        if !message.is_empty() { return StartSource { start: start.clone(), lost: message } }
+        if !ancestor(root, parts[0], parts[1], run)? { return kept }
+        return StartSource { start: "remotes/$remote/$far" }
+    }
+    kept
+}
+
 priv fn resolve_existing(root: str, requested: str, preferred: str, run: (Command) -> Option<Output>) -> ExistingChoice
     needs { std.sys.Fs } fails { Failure } {
     if requested.is_empty() { return ExistingChoice { branch: "", error: "existingBranch is required in existing mode" } }
@@ -295,7 +370,7 @@ priv fn resolve_existing(root: str, requested: str, preferred: str, run: (Comman
     let .Some((remote, branch, full)) = parse_remote_ref(requested) else {
         return ExistingChoice { branch: "", error: "Branch not found: $requested" }
     }
-    if verify(root, "refs/remotes/$remote/$branch", run)?.is_empty() {
+    if !tracked_ref(root, remote, branch, run)? {
         return ExistingChoice { branch: "", error: "Remote branch not found: $requested" }
     }
     let local = if !preferred.is_empty() { preferred.clone() } else { branch.clone() }
@@ -323,8 +398,13 @@ priv fn validate(ctx: Context, b: std.json.Value, existing: bool, preferred: str
                 let (remote, branch, _) = remote_item
                 mut_start_remote = true
                 mut_start_branch = branch.clone()
-                if verify(root, "refs/remotes/$remote/$branch", run)?.is_empty() {
-                    errors.push(issue("start_ref_not_found", "Remote branch not found: $start"))
+                let own = !value(b,"ensureRemoteUrl").trim().is_empty() && value(b,"ensureRemoteName").trim() == remote
+                if own {
+                    if verify(root, "refs/remotes/$remote/$branch", run)?.is_empty() {
+                        errors.push(issue("start_ref_not_found", "Remote branch is not available locally: $remote/$branch"))
+                    }
+                } else if !tracked_ref(root, remote, branch, run)? {
+                    errors.push(issue("start_ref_not_found", "Remote branch not found: $remote/$branch"))
                 }
             } else if verify(root, "$start^{commit}", run)?.is_empty() {
                 errors.push(issue("start_ref_not_found", "Start ref not found: $start"))
@@ -434,7 +514,13 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
     let create_command = value(b,"createCommand").trim()
     let ensure_name = value(b,"ensureRemoteName").trim()
     let ensure_url = value(b,"ensureRemoteUrl").trim()
-    if !existing { ensure_remote(ctx.directory.clone(), ensure_name.clone(), ensure_url.clone(), run)? }
+    ensure_remote(ctx.directory.clone(), ensure_name.clone(), ensure_url.clone(), run)?
+    let lost = ""
+    if !existing {
+        let source = start_source(ctx.directory.clone(), start.clone(), run)?
+        start = source.start.clone()
+        lost = source.lost.clone()
+    }
     let branch = if existing { choice.branch.clone() } else { preferred.clone() }
     let explicit_branch = if existing || branch.is_empty() { "" } else { branch.clone() }
     let dest = candidate(ctx,b,explicit_branch.clone(),run)?
@@ -481,7 +567,7 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
             fail Failure { status: 500, code: "WORKTREE_CREATE_COMMAND_FAILED", message: "Worktree create command failed: ${ran.out}" }
         }
     } else {
-        let args: Vec<str> = ["worktree","add","--quiet"]
+        let args: Vec<str> = ["worktree","add",if ctx.later { "--no-checkout" } else { "--quiet" }]
         if existing {
             if choice.create_local {
                 args.push("--no-track")
@@ -531,13 +617,18 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
         if upstream_remote.is_empty() { upstream_remote = remote_item.0.clone() }
         if upstream_branch.is_empty() { upstream_branch = remote_item.1.clone() }
     }
-    if yes(b,"setUpstream") && !upstream_remote.is_empty() && !upstream_branch.is_empty() {
+    if !yes(b,"setUpstream") { upstream_remote = ""; upstream_branch = "" }
+    if !ctx.later && !upstream_remote.is_empty() && !upstream_branch.is_empty() {
         let tracked = !verify(ctx.directory.clone(), "refs/remotes/$upstream_remote/$upstream_branch", run)?.is_empty()
         if tracked {
             let _ = send(Command { root: dest.path.clone(),
                 args: ["branch", "--set-upstream-to=$upstream_remote/$upstream_branch", local_branch.clone()] },run)?
         }
     }
+    if !ctx.later && create_command.is_empty() && !config(ctx.directory.clone(), "core.longpaths", run)?.eq_ignore_ascii_case("true") {
+        set_config(ctx.directory.clone(), "core.longpaths", "true", run)?
+    }
+    if !ctx.later {
     let result = run(Command { root: dest.path.clone(), kind: "setup", args: [head.clone(),value(b,"startCommand"),checkout_start.clone()] })
     if !ocrepo.current(created) { fail changed() }
     if result is .Some(out) {
@@ -559,6 +650,7 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
         state.code = "OUTCOME_UNKNOWN"
     }
     save(ctx,populated,dest.path,.Some(state.clone()))?
+    }
     let task = label(value(b,"taskTitle"))
     if !task.is_empty() {
         let seed = std.json.Value.parse("{\"title\":${q(task)},\"by\":\"agent\"}") ?? fail problem("Invalid task title")
@@ -581,17 +673,22 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
         if !parent.is_empty() && parent != local_branch {
             set_config(ctx.directory.clone(), "branch.${local_branch}.gh-merge-base", parent, run)?
         }
-        if create_command.is_empty() {
-            let current_paths = config(ctx.directory.clone(), "core.longpaths", run)?
-            if !current_paths.eq_ignore_ascii_case("true") {
-                set_config(ctx.directory.clone(), "core.longpaths", "true", run)?
-            }
-        }
+    }
+    if ctx.later {
+        let _ = send(Command { root: dest.path.clone(), kind: "setup-later", args: [head.clone(),value(b,"startCommand"),
+            checkout_start.clone(),upstream_remote.clone(),upstream_branch.clone(),local_branch.clone()] },run)?
     }
     let fast = yes(b,"returnAfterDirectoryCreated")
     let shown = if fast { "" } else { head.clone() }
     let branch_created = create_local
     let extra = if fast { "" } else { ",\"branchCreated\":$branch_created" }
+    if !lost.is_empty() {
+        extra.push(",\"sourceFetchFailed\":true")
+        let text = std.text.ascii_lower_str(lost)
+        if text.contains("authentication failed") || text.contains("could not read username") || text.contains("permission denied") {
+            extra.push(",\"sourceFetchReason\":\"access\"")
+        }
+    }
     ok("{\"head\":${q(shown)},\"name\":${q(dest.name)},\"branch\":${q(local_branch)},\"path\":${q(dest.path)},\"directoryCreated\":true,\"bootstrapStatus\":$pending$extra}")
 }
 

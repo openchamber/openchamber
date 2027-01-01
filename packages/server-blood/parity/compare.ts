@@ -33,7 +33,7 @@ export const parse = (text: string): { value: Json; text: boolean } => {
   try { return { value: JSON.parse(text), text: false }; } catch { return { value: text, text: true }; }
 };
 export const kind = (value: Json | undefined) => (value === undefined ? 'nothing' : value === null ? 'null' : Array.isArray(value) ? 'list' : typeof value);
-export const brief = (value: Json | undefined) => { const text = value === undefined ? 'nothing' : JSON.stringify(value); return text.length > 160 ? `${text.slice(0, 160)}…` : text; };
+export const brief = (value: Json | undefined) => { const text = value === undefined ? 'nothing' : JSON.stringify(value); return text.length > 160 && !process.env.PARITY_FULL ? `${text.slice(0, 160)}…` : text; };
 
 export const form = (reply: Reply) => (!reply.text ? 'JSON' : /^<!doctype/i.test(String(reply.body)) ? 'a page' : 'plain text');
 

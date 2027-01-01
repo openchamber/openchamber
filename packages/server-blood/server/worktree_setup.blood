@@ -1,0 +1,217 @@
+namespace server
+
+// A new worktree answers at once. Its files, submodules and setup commands
+// follow here, as on the old server, however long they take.
+
+priv struct TreeJob {
+    config: Access
+    scope: TreeScope
+    path: str
+    branch: str
+    remote: str = ""
+    url: str = ""
+    command: str = ""
+    track_remote: str = ""
+    track_branch: str = ""
+}
+
+priv const TREE_LANES: u64 = 4
+
+// Git without the network and without anything the repository would run.
+priv const TREE_PLAIN_ENV: [str; 5] = ["GIT_ALLOW_PROTOCOL=", "GIT_LFS_SKIP_SMUDGE=1", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "SSH_ASKPASS_REQUIRE=never"]
+
+priv fn tree_plain_args() -> Vec<str> {
+    let out: Vec<str> = []
+    for item in ["core.longpaths=true", "core.hooksPath=/dev/null", "core.fsmonitor=false", "submodule.recurse=false",
+        "fetch.recurseSubmodules=false", "filter.lfs.process=", "filter.lfs.smudge=", "filter.lfs.clean=", "filter.lfs.required=false"] {
+        out.push("-c")
+        out.push(item.clone())
+    }
+    out
+}
+
+priv fn tree_plain(dir: str, args: Vec<str>, more: Vec<str> = []) -> GitRan needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let all = tree_plain_args()
+    for item in more { all.push(item.clone()) }
+    for item in args { all.push(item.clone()) }
+    let env: Vec<str> = []
+    for item in TREE_PLAIN_ENV { env.push(item.clone()) }
+    tree_call(dir, all, env)
+}
+
+// Writes the files of a checkout made without them.
+priv fn tree_populate(path: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if !tree_probe(path, ["config", "--get", "core.longpaths"]).eq_ignore_ascii_case("true") {
+        let _ = tree_call(path, ["config", "core.longpaths", "true"])
+    }
+    let found = tree_plain(path, ["config", "--includes", "--null", "--name-only", "--get-regexp", "^filter\\..*\\.(process|smudge|clean|required)$"])
+    if found.code != 0 && found.code != 1 { return "Failed to inspect Git filters before populating worktree" }
+    let filters: Vec<str> = []
+    for raw in found.out.split("\0") {
+        if raw.is_empty() { continue }
+        if raw.contains("=") || raw.contains("\n") || raw.contains("\r") { return "Git filter configuration is invalid" }
+        filters.push("-c")
+        filters.push(if std.text.ascii_lower_str(raw).ends_with(".required") { "$raw=false" } else { "$raw=" })
+    }
+    let first = tree_plain(path, ["reset", "--hard"], filters)
+    if first.code == 0 { return "" }
+    // Another reader of a fresh index may hold it for a moment.
+    for _ in 0..20 {
+        if !first.err.contains("index.lock") { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 250000000 })
+        first = tree_plain(path, ["reset", "--hard"], filters)
+        if first.code == 0 { return "" }
+    }
+    first.message
+}
+
+priv fn tree_locked(config: Access, scope: TreeScope, work: () -> bool) -> bool needs { std.sys.Clock, std.os.Libc, std.sys.Fs } {
+    let dir = std.os.DirFd.open_dir(scope.query.common_dir) ?? return false
+    defer dir.close_quiet()
+    let fd = ocdirlock.lock_target(dir) ?? return false
+    defer ocdirlock.release(move fd)
+    let deadline = std.sys.Clock.now() + 600000000000
+    while (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() {
+        if std.sys.Clock.now() >= deadline { return false }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+    }
+    work()
+}
+
+priv fn tree_mark(job: TreeJob, status: str, phase: str, code: str = "", hydration: str = "") -> bool
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let scope = job.scope
+    tree_locked(job.config, scope) {
+        octree.mark(octree.Context { owner: scope.owner.clone(), live_owner: scope.owner.clone(), checkout: scope.query.clone(),
+            directory: scope.query.root.clone(), worktree_root: scope.root.clone(), journal: scope.journal.clone(),
+            profile: job.config.profile.path.clone(), contributor: false, now_ms: tree_network_now() },
+            job.path, status, phase, code, hydration)
+    }
+}
+
+// Runs a command of the person in the new checkout until it ends or the server stops.
+priv fn tree_script(path: str, command: str, halted: () -> bool) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let cmd = std.sys.command("/bin/bash")
+    cmd.cwd = path.clone()
+    cmd.args = ["-lc", command.clone()]
+    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0"]
+    for item in std.sys.Env.vars_bytes() {
+        let name = item.key.to_str() ?? continue
+        if name != "GIT_TERMINAL_PROMPT" { env.push("$name=${item.value.to_str() ?? continue}") }
+    }
+    cmd.env = .Some(env)
+    let options = std.sys.SpawnOptions.piped()
+    options.own_group = true
+    let child = std.sys.spawn_io(cmd, options) ?? return false
+    defer std.sys.IoChild.abort(move child)
+    child.close_stdin()
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    let (reading, noisy) = (true, true)
+    while reading || noisy {
+        if halted() || out.len() + err.len() > 20971520 { return false }
+        if reading {
+            let wait: u64 = if noisy { 20000000 } else { 200000000 }
+            reading = (child.read_stdout_within(mut out, wait) catch {
+                std.sys.IoError { kind: .TimedOut, .. } => 1,
+                std.sys.IoError { .. } => return false,
+            }) != 0
+        }
+        if noisy {
+            let wait: u64 = if reading { 20000000 } else { 200000000 }
+            noisy = (child.read_stderr_within(mut err, wait) catch {
+                std.sys.IoError { kind: .TimedOut, .. } => 1,
+                std.sys.IoError { .. } => return false,
+            }) != 0
+        }
+    }
+    (child.wait_within(5000000000) ?? return false) == .Some(.Code(0))
+}
+
+priv fn tree_carry_all(from: str, to: str) needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } {
+    if from == to { return }
+    let top = tree_probe(from, ["rev-parse", "--show-toplevel"])
+    let admin = tree_probe(from, ["rev-parse", "--absolute-git-dir"])
+    if top.is_empty() || admin.is_empty() { return }
+    for name in tree_carried(admin) {
+        if tree_call(to, ["check-ignore", "-q", "--", name.clone()]).code == 0 { let _ = tree_carry_file(top, to, name) }
+    }
+}
+
+priv fn tree_setup_run(job: TreeJob, halted: () -> bool)
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, ocrepo.Native } {
+    let fault = ""
+    // The request that made the checkout still writes its branch settings.
+    let filled = tree_locked(job.config, job.scope) { true }
+    if filled { fault = tree_populate(job.path) }
+    if !filled || !fault.is_empty() {
+        let long = std.text.ascii_lower_str(fault).replace("file name", "filename").contains("filename too long")
+        let _ = tree_mark(job, "failed", "directory-created", if long { "PATH_LENGTH_LIMIT" } else { "UNKNOWN" })
+        return
+    }
+    let parts = checkout_hydrate(job.config, job.path, job.remote, job.url)
+    tree_record_hydration(job.scope.query.common_dir, job.config, parts, tree_network_now())
+    let code = tree_hydration_code(parts)
+    if !code.is_empty() {
+        let shown = code.clone()
+        if job.url.is_empty() && code == "AUTHENTICATION_REQUIRED" {
+            shown = "LFS_SOURCE_LOCAL"
+            for item in parts { if item.kind == "submodule" && !item.code.is_empty() { shown = "SUBMODULE_SOURCE_LOCAL" } }
+        }
+        let _ = tree_mark(job, "failed", "directory-created", shown, tree_hydration_json(parts, false))
+        return
+    }
+    if !job.track_remote.is_empty() && !job.track_branch.is_empty() &&
+        tree_call(job.path, ["show-ref", "--verify", "--quiet", "refs/remotes/${job.track_remote}/${job.track_branch}"]).code == 0 {
+        let _ = tree_call(job.path, ["branch", "--set-upstream-to=${job.track_remote}/${job.track_branch}", job.branch.clone()])
+    }
+    if !tree_mark(job, "pending", "git-ready") { return }
+    let root = job.scope.query.root
+    tree_carry_all(root, job.path)
+    let first = tree_project_start(job.config, root)
+    let going = first.is_empty() || tree_script(job.path, first, halted)
+    if going && !job.command.trim().is_empty() { let _ = tree_script(job.path, job.command.trim(), halted) }
+    if halted() { return }
+    let _ = tree_mark(job, "ready", "setup-ready")
+}
+
+// What a command typed in a terminal here would see.
+priv fn tree_host_env() -> std.sys.EnvMap needs { std.sys.Env } {
+    let env = std.sys.EnvMap.empty()
+    for (name, value) in octerminal.host_env() { env = env.set(name, value) ?? return so_cli_env() }
+    env
+}
+
+priv fn tree_setup_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    bells: std.sync.Shared<Bells>)
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, ocrepo.Native, std.tasks.Tasks } {
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
+        for _ in 0..TREE_LANES { tasks.push_linear(fork { tree_setup_loop(config, pages, queue, bells) }) }
+        tasks.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
+    }
+}
+
+priv fn tree_setup_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    bells: std.sync.Shared<Bells>)
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, ocrepo.Native } {
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        let next = pages.with_mutex { mut p =>
+            let first = p.tree_jobs.get_cloned(0)
+            if first.is_some() { p.tree_jobs = p.tree_jobs.slice(1, p.tree_jobs.len()) }
+            first
+        }
+        if next is .Some(job) {
+            tree_setup_run(job) { queue.with_mutex { mut q => q.stopped } }
+            pages.with_mutex { mut p => p.tree_busy = p.tree_busy.filter { path => path != job.path } }
+            continue
+        }
+        bells_rest(bells, .Trees, true, 25000000)
+    }
+}
+
+// Waits for the setup of a checkout, as everything that would take it away must.
+priv fn tree_wait(pages: std.sync.Shared<std.sync.Mutex<Pages>>, path: str) needs { std.sys.Clock, std.sys.Fs } {
+    let real = tree_real(path)
+    while pages.with_mutex({ mut p => p.tree_busy.contains(real) }) { std.sys.Clock.sleep(std.time.Duration { ns: 20000000 }) }
+}

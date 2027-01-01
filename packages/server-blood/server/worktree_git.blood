@@ -26,7 +26,7 @@ priv fn tree_fault(message: str, code: str = "") -> TreeFault { TreeFault { mess
 
 priv fn tree_home() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "" }
 
-priv fn tree_call(dir: str, args: Vec<str>, extra: Vec<str> = [], input: str = "") -> GitRan
+priv fn tree_call(dir: str, args: Vec<str>, extra: Vec<str> = [], input: str = "", seconds: u64 = 600) -> GitRan
     needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
     let words = "git -C $dir ${std.text.join(args, " ")}"
     let failed = GitRan { code: -1, out: "", err: "", message: "Command failed: $words" }
@@ -51,7 +51,7 @@ priv fn tree_call(dir: str, args: Vec<str>, extra: Vec<str> = [], input: str = "
     let err = std.bytes.Bytes.new()
     let (reading, noisy) = (true, true)
     while reading || noisy {
-        if std.sys.Clock.now() - started >= 600000000000 || out.len() + err.len() > 20971520 { return failed }
+        if std.sys.Clock.now() - started >= seconds * 1000000000 || out.len() + err.len() > 20971520 { return failed }
         if reading {
             let wait: u64 = if noisy { 20000000 } else { 1000000000 }
             reading = (child.read_stdout_within(mut out, wait) catch {
@@ -207,6 +207,8 @@ priv fn tree_let_go(config: Access, path: str) needs { http.Client, std.sys.Cloc
     let deadline = std.sys.Clock.now() + 5000000000
     let paths: Vec<str> = [path.clone()]
     if tree_inventory(config, "debug/location", deadline) is .Some(rows) {
+        if rows.is_object() { rows = rows.get("data") ?? .Null }
+        if !rows.is_array() { return }
         for i in 0..rows.len() {
             let item = field_text(rows.at(i) ?? .Null, "directory")
             if item.starts_with("$path/") && !paths.contains(item) { paths.push(item) }
@@ -830,6 +832,34 @@ priv fn tree_only_teardown(config: Access, directory: str, raw: str, command: st
     if tree_find(place.primary, real)? is .Some(row) { tree_teardown(config, place, row.path, command)? }
 }
 
+// Whether an interrupted checkout got all its files.
+priv fn tree_phase(directory: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if !tree_there("$directory/.git") || tree_plain(directory, ["rev-parse", "--show-toplevel"]).out.trim() != tree_real(directory) ||
+        tree_plain(directory, ["rev-parse", "--verify", "HEAD"]).code != 0 ||
+        tree_plain(directory, ["diff", "--cached", "--quiet", "--no-ext-diff", "HEAD", "--"]).code != 0 { return "directory-created" }
+    let gone = tree_plain(directory, ["ls-files", "--deleted", "-z"])
+    if gone.code == 0 && gone.out.is_empty() { "git-ready" } else { "directory-created" }
+}
+
+// The setup state of a folder: what was saved for it, or ready.
+priv fn tree_saved_status(config: Access, directory: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let real = tree_real(directory)
+    let key = std.enc.base64_str(std.crypto.sha256(real), .UrlNoPad)
+    let busy = pages.with_mutex { mut p => p.tree_busy.contains(real) }
+    let doc = std.json.Value.parse(repo_text("${config.profile.path}/git-worktree-bootstrap.json") ?? "") ?? .Null
+    let saved = (doc.get("records") ?? .Null).get(key) ?? .Null
+    let status = field_text(saved, "status")
+    if status == "pending" && !busy {
+        // The server stopped in the middle of this setup.
+        let lost = "{\"status\":\"failed\",\"phase\":\"${tree_phase(directory)}\",\"error\":\"Worktree bootstrap completion is unknown. Inspect the checkout and repair setup before use.\",\"errorCode\":\"OUTCOME_UNKNOWN\",\"updatedAt\":${tree_network_now()}}"
+        let _ = tree_store_merge("${config.profile.path}/git-worktree-bootstrap.json", key, std.json.Value.parse(lost) ?? .Null)
+        return json(200, lost)
+    }
+    if saved.is_object() && !(status == "failed" && !busy && !tree_there(directory)) { return json(200, saved.encode()) }
+    json(200, "{\"status\":\"ready\",\"phase\":\"setup-ready\",\"updatedAt\":${tree_network_now()},\"error\":null}")
+}
+
 // A checkout still being set up holds this lock until its files are there.
 priv fn tree_settled(directory: str) -> Option<std.os.Fd> needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } {
     let common = tree_probe(directory, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
@@ -845,12 +875,13 @@ priv fn tree_settled(directory: str) -> Option<std.os.Fd> needs { std.sys.Proces
     .Some(move fd)
 }
 
-priv fn worktree_git(id: u32, raw: str, body: std.json.Value, config: Access) -> http.Response
+priv fn worktree_git(id: u32, raw: str, body: std.json.Value, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, http.Client } {
     if raw.trim().is_empty() { return problem(400, "directory parameter is required") }
     let named = field_text(body, "directory")
     if (id == 280 || id >= 284) && named.is_empty() { return problem(400, "worktree directory is required") }
     let directory = tree_target(raw)
+    if !named.is_empty() { tree_wait(pages, tree_target(named)) } else if id == 282 { tree_wait(pages, directory) }
     let lock: Option<std.os.Fd> = if id == 278 || id == 281 { .None } else { tree_settled(directory) }
     defer { if move lock is .Some(fd) { ocdirlock.release(move fd) } }
     let result: Result<str, TreeFault> = try {

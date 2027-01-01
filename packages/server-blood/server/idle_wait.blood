@@ -8,9 +8,9 @@ namespace server
 priv const BELL_NS: u64 = 1000000000
 
 @derive(Copy)
-priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space }
+priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Trees }
 
-priv const BELL_COUNT: u64 = 21
+priv const BELL_COUNT: u64 = 22
 
 priv fn bell_index(at: Bell) -> u64 {
     match at {
@@ -35,6 +35,7 @@ priv fn bell_index(at: Bell) -> u64 {
         .Drain => 18,
         .Goals => 19,
         .Space => 20,
+        .Trees => 21,
     }
 }
 
@@ -235,6 +236,7 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
         if !p.goal_signals.is_empty() { bells_ring(bells,.Goals); rung = true }
         if !p.space_chats.is_empty() { bells_ring(bells,.Space); rung = true }
         if cards_calls(p) { bells_ring(bells,.Cards); rung = true }
+        if !p.tree_jobs.is_empty() { bells_ring(bells,.Trees); rung = true }
         if places_calls(config,p) { bells_ring(bells,.Places); rung = true }
         if warming_calls(p,now) { bells_ring(bells,.Warming); rung = true }
         if search_calls(p) { bells_ring(bells,.Search) }

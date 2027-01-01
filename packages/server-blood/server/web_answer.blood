@@ -276,7 +276,8 @@ priv fn web_head(rules: WebRules, ask: WebAsk, mut head: http.ResponseHead) {
     head.headers.remove("x-oc-signed-out")
     head.headers.remove("x-oc-no-etag")
     let git_public = ask.path.starts_with("/api/git/") && !(ask.path == "/api/git/identities" && ask.read) &&
-        ask.path != "/api/git/managed-ssh-credentials" && ask.path != "/api/git/status/batch"
+        ask.path != "/api/git/managed-ssh-credentials" && ask.path != "/api/git/status/batch" &&
+        ask.path != "/api/git/repository-credential"
     if head.headers.get("cache-control") == .Some("no-store") && (!web_private(ask.path) || git_public) { head.headers.remove("cache-control") }
     if web_squeezes(rules, ask, head.headers.get("content-type") ?? "", head.headers.get("cache-control") ?? "",
         head.headers.get("content-range").is_some()) { web_vary(mut head.headers, "Accept-Encoding") }
@@ -289,7 +290,7 @@ priv fn web_json(route: u32) -> bool {
         route == 221 || route == 222 || route == 223 || route == 227 || (route >= 235 && route <= 248) ||
         (route >= 251 && route <= 260) || (route >= 262 && route <= 268) ||
         route == 25 || route == 26 || route == 82 || route == 88 || route == 147 || route == 228 || route == 229 || route == 250 || route == 394 ||
-        route == 392 || (route >= 395 && route <= 404) || route == 390 || route == 391 ||
+        route == 392 || (route >= 395 && route <= 404) || route == 390 || route == 391 || route == 2701 ||
         route == 270 || route == 271 || route == 272 || route == 274 || route == 275 || route == 277 ||
         route == 279 || route == 280 || route == 282 || route == 283 || route == 284 || route == 285 || route == 286
 }

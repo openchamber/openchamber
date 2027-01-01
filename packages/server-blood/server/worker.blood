@@ -386,7 +386,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                     let current = config.clone()
                     if !owner.config_pin.is_empty() { current.git_live.pin = owner.config_pin.clone() }
                     if !config.durable.home.is_empty() && config.git_live.url.is_empty() &&
-                        (meta.route_id == 393 || meta.route_id == 398 || meta.route_id == 399 || meta.route_id == 400 || meta.route_id == 403) {
+                        (git_net_route_id(meta.route_id) == 393 || git_net_route_id(meta.route_id) == 398 || meta.route_id == 399 || meta.route_id == 400 || meta.route_id == 403) {
                         current = git_binding_scope(config)
                     }
                     provide { RepositoryNet(current, meta, pages, scm_env.clone()) } {
