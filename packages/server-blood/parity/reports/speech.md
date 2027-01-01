@@ -61,7 +61,8 @@ A listener who leaves while others wait for the same engine gives up the place (
 ## Not compared
 
 - Removal of the previous Parakeet Ultra folder once the new one is there: it needs the whole archive of the real release.
-- macOS and Windows: `say` with a real voice, the MLX engines of Apple computers, unpacking with Windows' own `tar` (the old server brought 7-Zip).
+- macOS and Windows: `say` with a real voice, the MLX engines of Apple computers.
+- Windows on a real computer: unpacking with its own `tar`, which falls back to `speech_bunzip` where that `tar` has no bzip2 (the old server brought 7-Zip), and speech of the Python voices. Under Wine the Windows server downloaded, checked and installed Piper Tetiana and Supertonic and spoke with Piper, and `speech_bunzip` gave the same bytes as `bzip2` for the whole Parakeet v2 archive.
 - Qwen TTS with its real engine. Its download, refusals and program are compared. The program is the old one byte for byte.
 - Qwen3 ASR, Whisper turbo and large, Parakeet v3, Ultra and Ukrainian with real models. They share the code of the two that were run.
 - Real providers and keys.

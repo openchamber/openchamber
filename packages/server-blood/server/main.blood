@@ -66,6 +66,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     defer task_sweep.release()
     let waits_ready = std.sync.Channel.new<u8>(8)
     defer waits_ready.release()
+    let runs_due_now = std.sync.Channel.new<u8>(8)
+    defer runs_due_now.release()
     let machines_ready = std.sync.Channel.new<u8>(1)
     defer machines_ready.release()
     // Taken before any request can start a run. A later time would make the
@@ -88,7 +90,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             fail std.sys.IoError { kind: .Denied, path: "" }
         }
         if !settings.web_session || settings.dist.is_empty() || settings.durable.home.is_empty() ||
-            settings.jwt_override || settings.token.is_empty() || !valid_profile(settings) {
+            settings.token.is_empty() || !valid_profile(settings) {
             std.sys.Stdio.eprintln("Network access requires a persistent profile")
             fail std.sys.IoError { kind: .Denied, path: "" }
         }
@@ -130,7 +132,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     if config.upstream == config.port { config.upstream = 0 }
     pages.with_mutex { mut p => p.preview.port = config.port; p.node_previews.network = network && !embedded }
     let reg = octerminal.init(environment_pairs(environment_sealed(config.shell_env)))
-    let blocked = !config.ui_password.is_empty() && !config.jwt_override && valid_profile(config) &&
+    let blocked = !config.ui_password.is_empty() && valid_profile(config) &&
         !ocpasskey.recover(config.profile.path, config.ui_password)
     let line = wait_line()
     defer line.release_mutex()
@@ -152,7 +154,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
         let share_stop = std.sync.Channel.new<u8>(1)
         defer share_stop.release()
         scope {
-            let leading = fork { leader_loop(config, pages, queue, children, report_zone(reports), lead_stop) }
+            let leading = fork { leader_loop(config, queue, lead_stop) }
             // First, or it would wait in the same line as the loops it watches.
             let threads = fork { threads_watch(queue) }
             let previews = fork { preview_loop(pages,queue,bells) }
@@ -293,7 +295,6 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     let _ = cron_ready.recv() ?? break
                     if queue.with_mutex({ mut q => q.stopped }) { break }
                     if !leads(config) { continue }
-                    automation_clock_pass(config,pages,children)
                     workflow_pass(config,pages)
                 }
             }
@@ -324,6 +325,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             }
             let scheduled = fork { task_lanes(config, tree_env, pages, queue, task_ready, task_sweep) }
             let waits = fork { provide { LivePullReader } { waits_lanes(config, pages, queue, waits_ready) } }
+            let flows_done = fork { provide { std.sys.Env.Fixed(tree_env.clone()), LivePullReader } { runs_lanes(config, tree_env, linear, pages, queue, runs_due_now) } }
             let dispatch = fork {
                 let next = boot
                 let called = leader_called(config)
@@ -360,6 +362,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     let clock = machine_time()
                     let left = if config.writer_pin.path != "schedule.lock" { BELL_NS } else if next > clock { (next - clock) * 1000000 } else { 1000000 }
                     left = std.num.min(left, std.num.max(std.num.min(waits_tick(config, queue, waits_ready), pulls_tick(config, pages, queue, waits_ready)), 1) * 1000000)
+                    left = std.num.min(left, std.num.max(runs_tick(config, queue, runs_due_now), 1) * 1000000)
                     bells_rest(bells,.Queue,quiet,50000000,left)
                 }
             }
@@ -389,11 +392,13 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 voice.with_mutex { mut h => voice_stop(mut h) }
                 search.with_mutex { mut owner => search_stop(mut owner) }
                 links.with_mutex { mut owner => children_stop(mut owner) }
+                runs_shut(config, queue)
                 queue.with_mutex { mut q => queue_stop(mut q) }
                 cron_ready.close()
                 task_ready.close()
                 task_sweep.close()
                 waits_ready.close()
+                runs_due_now.close()
                 pull_ready.close()
                 guest_ready.close()
                 squad_ready.close()
@@ -484,6 +489,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move threads)
                 std.tasks.Task.join_ok<()>(move scheduled)
                 std.tasks.Task.join_ok<()>(move waits)
+                std.tasks.Task.join_ok<()>(move flows_done)
                 std.tasks.Task.join_ok<()>(move workers)
                 std.tasks.Task.join_ok<()>(move downloads)
                 std.tasks.Task.join_ok<()>(move running)
@@ -927,8 +933,6 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                     } else {
                         pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(),"managed ready",0,"") }
                         agent_moves_ready(config,queue,children)
-                        automation_ready(config,children)
-                        automation_clock_restore(config,pages,children,report_zone(reports))
                     }
                 }
                 provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages, http.next_client_issuer()), MoveBook(config), MoveClient(config) } {
@@ -953,8 +957,6 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                                 if stopped { break }
                                 if up {
                                     agent_moves_ready(config,queue,children)
-                                    automation_ready(config,children)
-                                    automation_clock_restore(config,pages,children,report_zone(reports))
                                     break
                                 }
                                 std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })

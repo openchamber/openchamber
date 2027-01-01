@@ -456,7 +456,7 @@ priv fn pulls_still(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, serial: 
 }
 
 priv fn pulls_wake(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, w: ocwait.Watched)
-    needs { std.os.Libc, std.sys.Stdio, http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    needs { AutomationVM, std.sys.Process, occapabilities.Idna, std.os.Libc, std.sys.Stdio, http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let session = w.session
     let chat = waits_chat(config, session)
     if !pulls_still(queue, w.serial) { return }
@@ -571,7 +571,7 @@ priv fn pulls_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 
 /// One piece of work. False when there was none.
 priv fn pulls_step(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>) -> bool
-    needs { PullReader, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native, FetchNative } {
+    needs { AutomationVM, std.sys.Process, occapabilities.Idna, PullReader, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native, FetchNative } {
     let (wall, clock) = (machine_time(), task_clock())
     let turn: PullTurn = queue.with_mutex { mut q => if q.stopped { .Nothing } else { q.pulls.take(q.online, wall, clock) } }
     if turn is .Nothing && queue.with_mutex({ mut q => q.pulls.loaded && !q.stopped }) {

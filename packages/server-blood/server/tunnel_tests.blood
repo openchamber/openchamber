@@ -78,7 +78,7 @@ test "tunnel doctor asks the provider API and keeps fetch failed for a failed co
     timed.routes.push(http.StubRoute.err(.Get, .Url { url: "https://api.ngrok.com/" }, .Timeout { phase: .Total }))
     provide { std.sys.Host, std.os.Libc, TunnelIO, FetchNative, occapabilities.Idna, http.Client.Stub(move timed) } {
         let result = tunnel_network(config, "ngrok")
-        assert !result.reachable && result.error == "The operation was aborted."
+        assert !result.reachable && result.error == "The operation was aborted due to timeout"
     }
     let ngrok = http.ClientStubConfig.empty()
     ngrok.routes.push(http.StubRoute.text(.Get, .Url { url: "https://api.ngrok.com/" }, 200, ""))

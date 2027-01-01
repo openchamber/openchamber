@@ -219,7 +219,7 @@ priv fn work_follow(config: Access, action: str, parent: str, input: std.json.Va
     defer release_results(move owner)
     let plan = ocdispatch.Plan.Dispatch { action:action.clone(),target:service_text(input,"sessionId"),directory:field_text(receipt,"directory"),parent:parent.clone(),
         payload:"",own:follow,lead:false,delivery:true,implicit:false,wait:false,at:sent }
-    make_room(config,mut owner)
+    make_room(config,mut owner,parent,child)
     let reply = owner.file.journal.register(plan,receipt)
     let told = queue_value(std.json.Value.parse(reply.json) ?? .Null,"resultDelivery")
     if reply.status != 200 || told.is_null() { return broken }

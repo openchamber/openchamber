@@ -97,6 +97,13 @@ priv fn imported_wait(row: std.json.Value) -> Option<Measure> {
 /// How many answers before its cursor an imported entry still holds.
 pub fn Pending.rewinds(entry: Pending) -> bool { entry.cursor.starts_with(held_prefix()) }
 
+/// The turn end an entry with held answers stood at, and how many answers before it were held.
+pub fn Pending.held_at(entry: Pending) -> (str,u64) {
+    let left = entry.cursor[held_prefix().len()..entry.cursor.len()].clone()
+    let split = left.find(":") ?? return ("",0)
+    (left[split+1..left.len()].clone(),left[0..split].parse_u64() ?? 1)
+}
+
 /// Puts the cursor before the held answers, so they are read from the chat again. When the page
 /// does not show them, the copies of the old file go out with the next message.
 pub fn Journal.rewind(mut journal: Journal, parent: str, child: str, rows: std.json.Value, whole: bool) {

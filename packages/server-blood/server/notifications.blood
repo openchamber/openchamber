@@ -46,7 +46,7 @@ priv fn notice_open(meta: http.RequestMeta, req: http.Request, config: Access, p
     // that key never leaves the server.
     let port = pages.with_mutex { mut p => p.diagnostic_port }
     let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Abort)
-    if !authorized(request_headers(req) ?? return .Abort,config.token) && ui_token(config,req,port) is .Some((token,_)) { id = token }
+    if !authorized(request_headers(req) ?? return .Abort,config.token) && ui_token(config,req,port) is .Some((token,_)) && token != VISITOR { id = token }
     let ready = "{\"type\":\"openchamber:notification-stream-ready\",\"properties\":{\"uiToken\":${std.json.encode(id)}}}"
     let now = std.sys.Clock.now()
     let full = pages.with_mutex { mut p =>

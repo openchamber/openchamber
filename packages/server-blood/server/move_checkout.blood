@@ -60,14 +60,14 @@ priv fn move_inside(root: str, name: str) -> str fails { ProjectRefusal } {
 priv fn move_nearest(path: str) -> str needs { std.sys.Fs } {
     let at = path.clone()
     while at != "/" {
-        if (try std.sys.Fs.resolve(at)) is .Ok(real) { return real }
+        if (try std.sys.Fs.resolve(at)) is .Ok(real) { return ocdirlock.wire(real) }
         at = std.path.parent(at) ?? "/"
     }
     at
 }
 
 priv fn move_real_inside(root: str, target: str, name: str) needs { std.sys.Fs } fails { ProjectRefusal } {
-    let real = std.sys.Fs.resolve(root) ?? fail move_unsaved()
+    let real = ocdirlock.wire(std.sys.Fs.resolve(root) ?? fail move_unsaved())
     let parent = move_nearest(std.path.parent(target) ?? "/")
     if parent != real && !parent.starts_with("$real/") { fail project_refusal("invalid_path", "$name leads out of the project through a link there") }
 }
@@ -245,7 +245,7 @@ priv fn move_remember(seat: MoveSeat, mut ledger: std.json.Value, next: std.json
 
 priv fn move_checkout(seat: MoveSeat, carry: MoveCarry) -> str
     needs { occrypt.Crypto, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, PushDisk, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env,
-        std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
+        std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, occapabilities.Idna } fails { ProjectRefusal } {
     let total = (carry.patch ?? "").len()
     for file in carry.files {
         if file.bytes.len() > 1048576 { fail project_refusal("file_too_large", "${file.path} is larger than 1 MB", 413) }
@@ -284,7 +284,7 @@ priv fn move_checkout(seat: MoveSeat, carry: MoveCarry) -> str
 
 priv fn move_worktree(seat: MoveSeat, project: str, body: std.json.Value) -> (str, str)
     needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
-        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, occapabilities.Idna } fails { ProjectRefusal } {
     let scope = git_group_scope(seat.config, project)
     let bound = repo_bind(project) ?? fail project_stopped("The repository is unavailable")
     scope.git_origin = .Some(bound.clone())
@@ -319,7 +319,7 @@ priv fn move_settled(seat: MoveSeat, path: str) -> str needs { ocrepo.Native, Fe
 
 priv fn move_place(seat: MoveSeat, carry: MoveCarry, project: str, mut ledger: std.json.Value) -> str
     needs { occrypt.Crypto, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, PushDisk, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
-        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, occapabilities.Idna } fails { ProjectRefusal } {
     let commit = carry.commit.clone()
     let branch = carry.branch.clone()
     let directory = ""

@@ -160,7 +160,8 @@ priv fn page_number(value: std.json.Value) -> Option<f64> {
     .Some(n.to_f64())
 }
 
-priv fn page(db: ocorchestrator.Db, owner: str, input: std.json.Value, id: str, desc: bool) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+/// Why a page cannot be read, or from where and how many events.
+pub fn page_asked(input: std.json.Value, desc: bool) -> Result<(u64, u64), Reply> {
     let cursor: u64 = if desc { 9007199254740991 } else { 0 }
     let issues: Vec<std.json.Value> = []
     if input.get_view("watchId").is_some() { string_errors(input,"watchId",100,mut issues) }
@@ -179,8 +180,12 @@ priv fn page(db: ocorchestrator.Db, owner: str, input: std.json.Value, id: str, 
     let count: Option<f64> = page_number(input.get("limit") ?? num(10))
     if count is .Some(n) { whole_errors("limit",n,100,mut issues) }
     else { issues.push(type_error(at_path("limit"),"number","NaN")) }
-    if !issues.is_empty() { return refused(issues) }
-    let limit = (count ?? 10.0).to_u64()
+    if !issues.is_empty() { return .Err(refused(issues)) }
+    .Ok((cursor, (count ?? 10.0).to_u64()))
+}
+
+priv fn page(db: ocorchestrator.Db, owner: str, input: std.json.Value, id: str, desc: bool) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let (cursor, limit) = match page_asked(input, desc) { .Ok(own) => own, .Err(no) => return no }
     let direction = if desc { "seq < ? ORDER BY seq DESC" } else { "seq > ? ORDER BY seq ASC" }
     let rows = db.all("SELECT seq,payload,batch FROM watch_events WHERE owner=? AND (?='' OR watch=?) AND $direction LIMIT ?",
         [.Text(owner.clone()),.Text(id.clone()),.Text(id.clone()),.Integer(cursor.to_i64()),.Integer(limit.to_i64()+1)])?

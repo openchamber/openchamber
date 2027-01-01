@@ -26,7 +26,7 @@ priv const TOOL_CHANNEL: str = "openchamber-tools.json"
 @derive(std.Json)
 priv struct ToolChannel { pid: u64, name: str, key: str }
 
-// Written by the preload of exactly this Core. Absent once it ran foreign code.
+// Written by the preload of exactly this Core.
 priv fn tool_channel(home: str, pid: u64) -> Option<ToolChannel> needs { std.sys.Fs, std.os.Libc } {
     let st = std.os.lstat("$home/$TOOL_CHANNEL") ?? return .None
     // Windows modes, owners and link counts are synthetic. The profile is private there.
@@ -318,7 +318,6 @@ priv fn duplex_serve(config:Access,children:std.sync.Mutex<Vec<ocprocess.Child>>
         if end == 0 || raw[end-1] != '\n' { continue }
         let text = std.text.from_utf8_slice(raw[0..end-1]) ?? ""
         line.clear()
-        // Foreign code in Core cannot open with a greeting, because retiring removed the key.
         if !greeted {
             greeted = duplex_reply(epoch,duplex_hello(own_path(config,"opencode"),pid.to_u64(),text))
             if !greeted { DuplexIO.close(epoch) }

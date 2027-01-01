@@ -98,7 +98,6 @@ priv fn clock_commit(config: Access, dir: std.os.DirFd, pages: std.sync.Shared<s
             state.cron_timers.push(move armed)
         }
     }
-    if !leads(config) { leader_poke(config) }
     true
 }
 
@@ -122,17 +121,9 @@ priv fn clock_restore(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     defer profile.close_quiet()
     if !writer_dir(config,profile) { return }
     let rows = automation_store(result_raw(profile,"workflow-triggers.json") ?? return,"workflows") ?? return
-    // A rule another server turned off or approved anew since.
-    let live: Set<str> = Set.new()
-    for i in 0..rows.len() {
-        let row = rows.at(i) ?? continue
-        if field_text(row,"directory") == config.root { let _ = live.insert("${field_text(row,"name")}\n${field_text(row,"localClock")}") }
-    }
-    pages.with_mutex { mut state => state.cron_timers.retain { one => one.activation == "" || live.contains("${one.name}\n${one.activation}") } }
     for i in 0..rows.len() {
         let entry = automation_checked(rows.at(i) ?? continue,"workflows") ?? continue
         if field_text(entry,"directory") != config.root || field_text(entry,"localClock") == "" { continue }
-        if pages.with_mutex({ mut p => p.cron_timers.any { one => one.name == field_text(entry,"name") && one.activation == field_text(entry,"localClock") } }) { continue }
         let file = AutomationFile { directory: config.root.clone(), name: field_text(entry,"name"),
             fingerprint: field_text(entry,"approved"), catalog: .Null }
         let receipt = clock_read_consent(config,profile,file,entry) ?? continue

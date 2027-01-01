@@ -93,7 +93,7 @@ priv fn sa_bound(b: ScmBinding, repo: std.json.Value, store: std.json.Value) -> 
 }
 
 priv fn sa_account(dir: std.os.DirFd, config: Access, raw: str, provider: str, instance: str, account: str)
-    -> Option<std.json.Value> needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
+    -> Option<std.json.Value> needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client, FetchNative, occapabilities.Idna } {
     if account.contains("#cli:") {
         if provider != "github" { return .None }
         return gh_cli_row(dir,config,instance,account)
@@ -107,7 +107,7 @@ priv fn sa_account(dir: std.os.DirFd, config: Access, raw: str, provider: str, i
 }
 
 priv fn scm_access(dir: std.os.DirFd, config: Access, b: ScmBinding) -> Option<ScmAccess>
-    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client, occapabilities.Idna } {
     if config.scm_fixture || !config.scm_identity.is_empty() || !writer_dir(config,dir) || b.directory != config.root ||
         !repo_missing("${config.profile.path}/scm-local-account.json") { return .None }
     let origin = sa_origin(b.provider,b.instance,config.port.to_u64(),config.upstream.to_u64())?

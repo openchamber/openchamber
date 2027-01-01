@@ -42,14 +42,53 @@ test "what a server beside this one left is taken over once, and a live one keep
             assert queue_load(queue_project(project_scoped(first, root))).public_items.len() == 1
 
             writer_close(move live.swap_remove(0)?)
+            // The first server died between its queue file and the shared one. Joining must not make that unreadable.
+            let half = own_path(first, "message-queue.blood.0000000000000000.json.pending")
+            let shared = shared_queue(own_path(first, SHARED_QUEUE)) ?? .Null
+            let staged = QueueFile { root: "/another", snapshot: ocqueue.Queue.new("test", 0).checkpoint(), before: queue_digest(shared), after: "later" }
+            assert occonfig.write_atomic(half, std.json.encode(staged), true)
             for _ in 0..2 {
                 places_adopt(first)
                 let queue = queue_load(queue_project(project_scoped(first, root)))
+                assert !(std.sys.Fs.exists(half)?)
                 assert queue.ready && queue.public_items.contains("item-ses_a") && queue.public_items.contains("item-ses_b")
                 let (rows, _) = ocwait.saved_read(std.sys.Fs.read_text(own_path(first, WAITS_FILE))?, 10) ?? ([], 0)
                 assert rows.len() == 2
                 for name in folder_names(path) { assert !name.starts_with("server-2.") || name == "server-2.lock" }
             }
         }
+    }
+}
+
+test "a server of a build before places is refused, one that signed its place is joined" {
+    provide { std.sys.Host, std.os.Libc, ocprocess.Native } {
+        let home = std.r#test.TempDir.with_prefix("places-old")?
+        defer home.close_quiet()
+        let dir = std.os.DirFd.open_dir(home.path())?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(), 0o700)?
+        let first = Durable { home: home.path().clone(), profile: durable_pin(home.path()) }
+        let held = durable_lock(mut first)?
+        defer writer_close(move held)
+        let second = first.clone()
+        let refused: Result<ProfileWriter, std.os.Errno> = try place_take(mut second)
+        match move refused {
+            .Ok(writer) => { writer_close(move writer); assert false },
+            .Err(reason) => { assert reason.code == std.os.EBUSY },
+        }
+        place_sign(first)
+        let joined = place_take(mut second)?
+        assert second.place == "server-2."
+        writer_close(move joined)
+    }
+}
+
+test "a move of a living server is left alone, one of a dead server is taken" {
+    provide { std.sys.Host, std.os.Libc } {
+        let job = std.json.Value.parse(r#"{"phase":"staging","sessionId":"ses_a"}"#)?
+        assert !move_foreign(job) && !move_foreign(move_signed(job))
+        let other = { pid: u64, instance: str => fork_replace(job, "server", squad_fields([("pid", std.json.Value.from_u64(pid)), ("instance", .Str(instance.clone()))])) }
+        assert !move_foreign(other(4194000, "linux:gone:1"))
+        if std.os.target() is .Linux { assert move_foreign(other(1, "")) && !move_foreign(other(1, "linux:gone:1")) }
     }
 }

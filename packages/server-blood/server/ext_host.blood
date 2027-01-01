@@ -180,7 +180,7 @@ priv fn ext_git_env(extra: Vec<str>) -> Vec<str> needs { std.sys.Env } {
 
 // Arguments and environment with the account or key of an identity, .None when it cannot be prepared.
 priv fn ext_git_way(config: Access, source: str, identity: str) -> Option<(Vec<str>, Vec<str>)>
-    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Random, http.Client } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Random, http.Client, occapabilities.Idna } {
     let ssh = (std.sys.Env.var("GIT_SSH_COMMAND") ?? "").trim()
     let account: std.json.Value = .Null
     if !identity.is_empty() && identity != "global" {
@@ -247,7 +247,7 @@ priv fn ext_git_retry(args: Vec<str>, env: Vec<str>, timeout_ms: u64) -> ocext.R
 // ---- What domains/ocext asks of the server
 
 priv layer ExtHost(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap): ocext.Host
-    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, occapabilities.Idna } {
     fn lock(path: str, wait_ms: u64) -> str {
         let dir = std.os.DirFd.open_dir(ocext.folder_of(path)) ?? return ""
         defer dir.close_quiet()

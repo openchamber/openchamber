@@ -252,7 +252,7 @@ priv fn adopt_reviews(config: Access, there: Access) -> bool needs { std.sys.Fs,
 
 // ---- Work of the whole profile that must happen once
 
-// Squads, workflow runs and triggers, results of other machines and the Relay host. One server leads: the first that
+// Squads, results of other machines and the Relay host. One server leads: the first that
 // gets the lock. Another one asks every second and goes on when the leader stops or dies.
 priv const LEADER_LOCK: str = "leader.lock"
 priv const LEADER_NAME: str = "leader.id"
@@ -292,24 +292,17 @@ priv fn leader_take(config: Access) -> Option<std.os.Fd> needs { std.sys.Fs, std
 }
 
 /// Holds the lead until `stop` closes, which is after all work of this server ended.
-priv fn leader_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
-    children: std.sync.Mutex<Vec<ocprocess.Child>>, zone: str, stop: std.sync.Channel<u8>)
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio } {
+priv fn leader_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, stop: std.sync.Channel<u8>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio } {
     if config.durable.home.is_empty() { return }
     let held = Vec.new_linear<std.os.Fd>()
     let waited = false
-    let called = leader_called(config)
     loop {
-        // Another server may have turned a workflow trigger on or off.
-        let call = leader_called(config)
-        if call != called && held.len_linear() > 0 { automation_clock_restore(config, pages, children, zone) }
-        called = call
         if held.len_linear() == 0 {
             if leader_take(config) is .Some(fd) {
                 held.push_linear(move fd)
                 if waited {
-                    std.sys.Stdio.eprintln("The other server stopped. This one goes on with its squads, workflows and Relay")
-                    automation_clock_restore(config, pages, children, zone)
+                    std.sys.Stdio.eprintln("The other server stopped. This one goes on with its squads and Relay")
                     queue.with_mutex { mut q => q.squad_due = 0; q.team_due = 0; q.hurry = true }
                 }
             }

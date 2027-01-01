@@ -35,6 +35,8 @@ export type Step = Ask
   | { opencode: Control; aside?: boolean }
   // Waits for a write to OpenCode or an event. The text is a regular expression over `METHOD path body` or the event.
   | { until: { sent?: string; event?: string; times?: number }; within?: number }
+  // Waits until every workflow run is over or waits for an agent, a person or its turn to report.
+  | { runs: 'quiet'; within?: number }
   | { sleep: number }
   // Minutes that pass for the server and OpenCode at once. Timers keep their real pace.
   | { pass: number }
@@ -83,7 +85,15 @@ export type Scene = { id: string; steps: Step[];
   // Public names lead to a stand-in with these answers, and what the server asks there is compared.
   world?: World;
   // Events this scene is not about.
-  quiet?: string[] };
+  quiet?: string[];
+  // A scene of workflows, which go on by themselves between the steps.
+  flows?: true;
+  // What is asked of public services counts from the start of the server.
+  early?: true;
+  // After a restart the old server takes the chat of an agent for a person's and writes down how long its turn took.
+  unturned?: true;
+  // Chats that are made at once get their numbers by these titles, and their lines are compared in any order.
+  order?: string[] };
 export type Took = { at: string; status?: number; headers?: Record<string, string>; body?: Json; files?: Record<string, Json>; missed?: string };
 export type Transcript = { scene: string; took: Took[]; events: string[]; queue: string[]; aside: string[]; sent: string[]; marks: string[]; sockets: Record<string, string[]>; reads: string[]; asked?: string[] };
 
@@ -136,7 +146,7 @@ export class Names {
     this.seen.set(value, `<${kind} ${count}>`);
     return `<${kind} ${count}>`;
   }
-  constructor(private given: ReadonlyMap<string, string> = new Map(), private posted: ReadonlyMap<string, string> = new Map(), private timeline?: Timeline) {}
+  constructor(private given: ReadonlyMap<string, string> = new Map(), private posted: ReadonlyMap<string, string> = new Map(), private timeline?: Timeline, private flows = false) {}
   // Events name a message as the stand-in counts it.
   event(value: string): string {
     for (const [id, name] of this.posted) value = value.replaceAll(`"inboxID":"${id}"`, `"inboxID":"${name}"`);
@@ -149,6 +159,13 @@ export class Names {
       .replace(/(?<=%2Fworktree%2F[0-9a-f]{40}%2F)[a-z]+-[a-z]+(-\d+)?\b/g, '<tree>')
       .replace(/\bproject-[a-z]+-[a-z]+\b/g, 'project-<tree>')
       .replace(/^(linux:[0-9a-f-]{36}):\d+$/, '$1:<started>');
+    if (this.flows) {
+      value = value.replace(/\bBun\/\d[\d.]*/g, 'Bun/<version>');
+      value = value.replace(/(?<="x-openchamber-sig":")[\w-]+/g, '<signature>').replace(/(?<=workflow-trigger-claims\/[0-9a-f]{24}-)[0-9a-f]{24}/g, '<claim>');
+      // How long an agent or a reply of a workflow took.
+      value = value.replace(/^((?:agent|reply)\(\) #\d+[^]*: )\d+ ms$/, '$1<ms>').replace(/(?<![\w.-])17\d{8}(?![\w.-])/g, '<seconds>').replace(/(?<=\/h\/)[\w-]{43}(?=\/|$)/g, (all) => this.name('relay', all)).replace(/(?<=\/h\/<relay \d+>\/)[\w-]{22}/g, (all) => this.name('hook', all));
+      for (const [id, name] of this.seen) if (/^<(secret|hook) /.test(name)) value = value.replaceAll(id, name);
+    }
     for (const [id, name] of this.given) value = value.replaceAll(id, name);
     return value
       .replace(/\b(local|repository):[a-z0-9]{1,40}\.(\d+)\b/g, '$1:<run>.$2')
@@ -165,6 +182,7 @@ export class Names {
       .replace(/\blinux:[0-9a-f-]{36}:\d+/g, '<process>')
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (all) => this.name('uuid', all))
       .replace(/(?<=\/api\/hooks\/)[\w-]{22}/g, (all) => this.name('hook', all))
+      .replace(/(?<=workflow-webhook-events\/)[\w-]{16}(?=\.json)/g, (all) => this.name('letter', all))
       .replace(/\b(wf)_[A-Za-z0-9]{16}\b/g, (all, kind: string) => this.name(kind, all))
       .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => this.timeline ? this.timeline.iso(all) : (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
       .replace(/(?<!\d)1[789]\d{11}(?!\d)/g, (all) => this.timeline ? this.timeline.number(Number(all)) : (Math.abs(Number(all) - Date.now()) < 86_400_000 ? '<now>' : all));
@@ -175,9 +193,13 @@ export class Names {
     if (typeof value === 'number') return Math.abs(value - Date.now()) < 86_400_000 ? '<now>' : value;
     if (typeof value === 'string') return this.text(value);
     if (Array.isArray(value)) return value.map((item) => this.value(item));
+    // Steps of a workflow script are timed by the process of the script, which has the real clock.
+    if (this.flows && value && typeof value === 'object' && 'key' in value && 'name' in value && 'startedAt' in value && 'endedAt' in value) value = { ...value, startedAt: '<step>', endedAt: '<step>' };
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries('blockedStreak' in value ? { ...value, id: '<goal>' } : value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([key, item]) => [this.text(key), (key === 'durationMs' || key === 'lastDurationMs') && typeof item === 'number' ? '<ms>'
       // Random names a workflow webhook is known by.
-      : this.timeline && typeof item === 'string' && /^(secret|ref|deliveryKey|hookId)$/.test(key) && /^[\w-]{16,64}$/.test(item) ? this.name(key === 'hookId' ? 'hook' : key, item)
+      : this.flows && typeof item === 'string' && /^(secret|ref|deliveryKey|hookId)$/.test(key) && /^[\w-]{16,64}$/.test(item) ? this.name(key === 'hookId' ? 'hook' : key, item)
+      : this.flows && key === 'id' && typeof item === 'string' && /^[\w-]{22}$/.test(item) && ('secret' in value || 'accepting' in value) ? this.name('hook', item)
+      : this.flows && key === 'id' && typeof item === 'string' && /^[\w-]{16}$/.test(item) && 'payload' in value ? this.name('letter', item)
       : this.timeline && key === 'id' && typeof item === 'string' && this.seen.has(item) ? this.name('id', item)
       : this.timeline && (key === 'directoryIdentity' || ((key === 'pid' || key === 'ownerPID') && typeof item === 'number')) ? `<${key}>`
       // How much SQLite keeps in its log depends on when it last folded it in.
@@ -210,7 +232,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   put('data/settings.json', { projects: ['/p/project', '/p/other'].map((place) => ({ id: idOf(place), path: place, label: place.slice(3), addedAt: 1700000000000 })), activeProjectId: idOf('/p/project'), lastDirectory: '/p/project', ...scene.settings });
   const timeline = typeof scene.clock === 'string' ? new Timeline(scene.clock, path.join(root, 'clock')) : undefined;
   const now = () => Date.now() + (timeline?.shift ?? 0);
-  const stub = startOpenCode(['/p/project', '/p/other'], now);
+  const stub = startOpenCode(['/p/project', '/p/other'], now, scene.order);
   for (const [name, content] of Object.entries(scene.files ?? {})) put(name, typeof content === 'string' ? content : JSON.stringify(content, null, 2).replace(':STUB/', `:${stub.port}/`));
   for (const act of scene.chats ?? []) stub.control(act);
   // Both servers start OpenCode themselves. What they start is a door to the stand-in, which outlives it as saved chats do.
@@ -219,7 +241,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   if (scene.repo) for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'First'], ...scene.repo])
     Bun.spawnSync(['/usr/bin/git', ...args], { cwd: path.join(root, 'project'), env: REPO_ENV });
   chmodSync(path.join(root, door), 0o700);
-  const names = new Names(stub.given, stub.posted, timeline);
+  const names = new Names(stub.given, stub.posted, timeline, scene.flows);
   const password = randomBytes(24).toString('hex');
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
@@ -369,7 +391,9 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
       return found;
     } catch { return {}; } finally { db?.close(); }
   };
-  const filesNow = () => {
+  // What a workflow has written the moment after a request is chance. It counts once its runs are quiet.
+  const going = /^workflow-(runs|trigger-claims|webhook-events)\/|^workflow-triggers\.json$/;
+  const filesNow = (settled = true) => {
     // A file that is being written has its lock beside it. Look when the writer is done.
     const tasks = path.join(root, 'data/projects');
     for (let i = 0; timeline && i < 50 && existsSync(tasks) && readdirSync(tasks).some((name) => name.endsWith('.lock')); i += 1) Bun.sleepSync(20);
@@ -388,9 +412,10 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
           const shown = base === 'data' ? name : `${base}/${name}`;
           now.add(shown);
           const mark = `${statSync(path.join(root, base, name)).mode & 0o777} ${text}`;
-          if (marks.get(shown) === mark) continue;
+          if (marks.get(shown) === mark || (!settled && scene.flows && going.test(shown))) continue;
           marks.set(shown, mark);
-          out[names.text(shown)] = names.value(parse(clean(text)));
+          // Where a workflow script stands is an image of its process.
+          out[names.text(shown)] = /^workflow-runs\/[^/]+\.state$/.test(shown) ? '<state>' : scene.flows && shown.startsWith('workflow-trigger-claims/') ? '<when>' : names.value(parse(clean(text)));
         } catch { /* gone meanwhile */ }
       }
     };
@@ -403,7 +428,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
       marks.set(name, mark);
       out[name] = rows;
     }
-    for (const name of [...marks.keys()]) if (!now.has(name)) { marks.delete(name); out[names.text(name)] = '<removed>'; }
+    for (const name of [...marks.keys()]) if (!now.has(name) && (settled || !scene.flows || !going.test(name))) { marks.delete(name); out[names.text(name)] = '<removed>'; }
     return hushed ? {} : out;
   };
   // The proof of the plugin belongs to the start of OpenCode.
@@ -451,7 +476,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     gather.raw.length = 0;
     stub.log.length = 0;
     await gatherWorld();
-    asked.length = 0;
+    if (!scene.early) asked.length = 0;
     // What a wait has already seen does not count for the next one.
     let seenSent = 0; let seenEvents = 0;
     for (const step of scene.steps) {
@@ -460,11 +485,35 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         if (step.later) { waiting.set(step.later, ask(step)); await Bun.sleep(60); continue; }
         const one = await ask(step);
         await settle();
-        if (!step.aside) took.push({ ...one, files: filesNow() });
+        if (!step.aside) took.push({ ...one, files: filesNow(false) });
       } else if ('opencode' in step) {
         // The old server needs a moment to put the chat in work, and a real turn is never this short.
         if (step.opencode.do === 'end') await Bun.sleep(200);
-        stub.control(JSON.parse(fill(JSON.stringify(step.opencode))) as Control); if (!step.aside) { await settle(); took.push({ at: `OpenCode: ${step.opencode.do}`, files: filesNow() }); } }
+        stub.control(JSON.parse(fill(JSON.stringify(step.opencode))) as Control); if (!step.aside) { await settle(); took.push({ at: `OpenCode: ${step.opencode.do}`, files: filesNow(false) }); } }
+      else if ('runs' in step) {
+        const folder = path.join(root, 'data/workflow-runs');
+        const look = () => {
+          let busy = false, all = '';
+          for (const name of existsSync(folder) ? readdirSync(folder).sort() : []) {
+            if (!name.endsWith('.json')) { busy ||= name.endsWith('.tmp'); continue; }
+            let text = '';
+            try { text = readFileSync(path.join(folder, name), 'utf8'); } catch { /* being replaced */ }
+            const run = parse(text) as { state?: string; agents?: { state?: string; sessionId?: string }[]; questions?: { answer?: Json }[]; report?: { delivered?: boolean } };
+            const waits = (run.agents ?? []).some((agent) => agent.state === 'running' && agent.sessionId) || (run.questions ?? []).some((question) => !question.answer);
+            busy ||= !text || (run.state === 'running' && !waits) || run.report?.delivered === false;
+            all += text;
+          }
+          return { busy, all };
+        };
+        let seen = look(), since = Date.now();
+        for (const until = Date.now() + (step.within ?? 8000); Date.now() < until && (seen.busy || Date.now() - since < 500);) {
+          await Bun.sleep(50);
+          const now = look();
+          if (now.all !== seen.all) since = Date.now();
+          seen = now;
+        }
+        took.push({ at: 'the runs are quiet', files: filesNow() });
+      }
       else if ('until' in step) {
         const { until } = step;
         const sentLike = until.sent && new RegExp(fill(until.sent)); const eventLike = until.event && new RegExp(fill(until.event));
@@ -477,7 +526,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         for (let n = 0; n < (until.times ?? 1); n += 1) for (const end = Date.now() + (step.within ?? 6000); !ready();) { if (Date.now() > end) { missed = `${until.sent ?? ''}${until.event ?? ''} never came`; break; } await Bun.sleep(10); }
         await settle();
         // A run writes its file while the request goes out. The next step compares it.
-        took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: timeline && until.sent ? {} : filesNow() });
+        took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: timeline && until.sent ? {} : filesNow(false) });
       } else if ('pass' in step) { setClock(step.pass); continue; }
       else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
@@ -525,7 +574,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         for (const item of step.before ?? []) { const file = path.join(root, 'data', item.file); if (item.text === null) rmSync(file, { force: true }); else writeFileSync(file, item.text, { mode: 0o600 }); }
         await start();
         await settle();
-        hushed ||= !!scene.deaf; took.push({ at: `restart (${step.restart})`, files: filesNow() });
+        hushed ||= !!scene.deaf; took.push({ at: `restart (${step.restart})`, files: filesNow(false) });
       } else if ('clock' in step && !('restart' in step)) { timeline?.set(step.clock); took.push({ at: `it is ${step.clock}` }); }
       else if ('put' in step) { if (step.text === null) rmSync(path.join(root, step.put), { force: true }); else put(step.put, step.text); }
       else if ('file' in step) put(`data/${step.file}`, step.json ?? step.text ?? '');
@@ -540,12 +589,26 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     const tidy = (line: string) => JSON.stringify(names.value(parse(names.event(line))));
     // Background writers announce themselves when they are done, so their order against the turn is chance.
     const aside = /"type":"(openchamber:session-metadata|openchamber:auto-review\.updated|openchamber:session-assist|session\.metadata\.updated|openchamber:session-todos|openchamber:session-folders-changed|openchamber:session-archived|session.archived|session.unarchived|openchamber:render-later\.updated)"|"phase":"idle"/;
+    // News of a workflow run is paced by a timer, so what one piece of it shows is chance: of a run that goes on only the fact counts.
+    const ran = /"type":"openchamber:workflow-run"/;
+    const runs = (): string[] => {
+      const last = new Map<string, string>();
+      for (const line of gather.raw.filter((line) => ran.test(line))) {
+        const run = fieldOf(parse(line), 'payload.properties.run') as Record<string, Json>;
+        const key = JSON.stringify([run.id, run.attempt, run.state]);
+        last.delete(key);
+        last.set(key, run.state === 'running' ? `{"type":"openchamber:workflow-run","goes on":${key}}` : line);
+      }
+      return [...last.values()].map(tidy);
+    };
     // So is the order of a queue against the events of OpenCode, but not the order of its own changes.
     const queued = /"type":"openchamber:(message-queue|extension-waits)/;
     const all = sent().map((line) => { const [method, where, ...rest] = line.split(' '); return names.text(clean(`${method} ${where} ${JSON.stringify(names.value(parse(rest.join(' '))))}`)); });
     const note = /^PATCH \/api\/session\/[^/ ]+ \{"metadata"/;
-    return { scene: scene.id, took, events: (scene.deaf ? [] : gather.raw).filter((line) => !aside.test(line) && !queued.test(line)).map(tidy), queue: (scene.deaf ? [] : gather.raw).filter((line) => queued.test(line)).map(tidy).slice(scene.racing ? -1 : 0), aside: (scene.deaf ? [] : gather.raw).filter((line) => aside.test(line)).map(tidy).sort(), sent: all.filter((line) => !note.test(line)), marks: all.filter((line) => note.test(line)).sort(),
-      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.filter((line) => !(timeline && /"openchamber:session-assist"/.test(line))).map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads, ...(world ? { asked: asked.sort() } : {}) };
+    const turned = (line: string) => scene.unturned && /"turn":\{|session-assist/.test(line);
+    const loose = (lines: string[]) => (scene.order ? lines.map((line) => line.replace(/"msg_stub\d+"/g, '"<inbox>"').replace(/"<event \d+>"/g, '"<event>"')).sort() : lines);
+    return { scene: scene.id, took, events: loose((scene.deaf ? [] : gather.raw).filter((line) => !aside.test(line) && !queued.test(line) && !ran.test(line)).map(tidy)), queue: (scene.deaf ? [] : gather.raw).filter((line) => queued.test(line)).map(tidy).slice(scene.racing ? -1 : 0), aside: (scene.deaf ? [] : gather.raw).filter((line) => aside.test(line) && !turned(line)).map(tidy).concat(scene.deaf ? [] : runs()).sort(), sent: loose(all.filter((line) => !note.test(line))), marks: all.filter((line) => note.test(line) && !turned(line)).sort(),
+      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.filter((line) => !(timeline && /"openchamber:(session-assist|workflow-run)"/.test(line))).map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads, ...(world ? { asked: asked.sort().filter((line, i, all) => !/\/h\/sync |\/graphql /.test(line) || line !== all[i - 1]) } : {}) };
   } finally {
     await halt('SIGKILL').catch(() => {});
     stub.stop();
@@ -559,8 +622,11 @@ const packages = new Map<string, string>();
 function packageOf(binary: string) {
   const known = packages.get(binary);
   if (known) return known;
+  // Everything beside the program is copied into memory, so a program left in a home would bring the home along.
+  const beside = path.dirname(realpathSync(binary));
+  if (path.basename(beside) !== 'libexec') throw new Error(`put ${binary} into a folder named libexec of its own`);
   const place = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-chat-package-'));
-  cpSync(path.dirname(realpathSync(binary)), path.join(place, 'libexec'), { recursive: true });
+  cpSync(beside, path.join(place, 'libexec'), { recursive: true });
   cpSync(realpathSync(binary), path.join(place, 'libexec/server'));
   mkdirSync(path.join(place, 'dist'));
   writeFileSync(path.join(place, 'dist/index.html'), '<!doctype html><title>parity</title>', { mode: 0o600 });
