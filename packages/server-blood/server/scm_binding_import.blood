@@ -99,7 +99,7 @@ priv fn sb_import(config: Access, body: std.json.Value, mut candidates: Map<str,
     if keys.len() >= 256 { return .Some(r#"{"status":"rejected","reason":"inventory-full"}"#) }
     let folder = "git-ssh-private-keys"
     let store = "$profile/$folder"
-    if repo_missing(store) { dir.mkdir_at_bytes(std.bytes.of_str(folder),0o700) ?? return .None }
+    if repo_missing(store) { ocdirlock.make_private(dir,folder) ?? return .None }
     if private_directory(store).path.is_empty() { return .None }
     let owned = std.os.DirFd.open_dir(store) ?? return .None
     defer owned.close_quiet()

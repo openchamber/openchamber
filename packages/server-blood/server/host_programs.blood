@@ -95,6 +95,6 @@ priv fn private_stage(profile: str, prefix: str) -> Option<str> needs { std.os.L
     let name = "$prefix${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}"
     let dir = std.os.DirFd.open_dir_nofollow(profile) ?? return .None
     defer dir.close_quiet()
-    dir.mkdir_at_bytes(std.bytes.of_str(name),0o700) ?? return .None
+    ocdirlock.make_private(dir,name) ?? return .None
     .Some("$profile/$name")
 }
