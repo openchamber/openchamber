@@ -2,6 +2,7 @@ namespace server
 
 priv shareable extern service AutomationVM {
     fn run(input: [u8], mut out: [u8]) -> u64 = "ocautomation_run"
+    fn rest() = "ocautomation_rest"
 }
 
 priv fn automation_vm(request: str) -> Option<str> needs { AutomationVM } {

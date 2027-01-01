@@ -112,6 +112,11 @@ priv fn forge_heard(row: std.json.Value) -> ocforge.Heard {
     ocforge.Heard { status: ((row.get("status") ?? .Null).as_u64() ?? 0).to_u16(), headers, body, error: field_text(row, "error"), why: field_text(row, "why"), url: field_text(row, "url") }
 }
 
+// Git services know the proxy of the launch environment only, never the one of the settings.
+priv fn forge_proxy(config: Access, url: str) -> str needs { occapabilities.Idna } {
+    match outbound_proxy_decide(config.proxy_env, "", url, false) { .Direct => "", .Proxy(raw) => raw }
+}
+
 priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64) -> Vec<ocforge.Heard>
     needs { FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
     let rows: Vec<std.json.Value> = []
@@ -122,7 +127,7 @@ priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64) -> Vec<ocfo
             let left = if end > now { end - now } else { 1 }
             if ms == 0 || left < ms { ms = left }
         }
-        rows.push(forge_ask(ask, ms, outbound_proxy_raw(config, ask.url)))
+        rows.push(forge_ask(ask, ms, forge_proxy(config, ask.url)))
     }
     let failed: Vec<ocforge.Heard> = [ocforge.Heard { error: "network" } for _ask in asks]
     let id = FetchNative.forge(std.bytes.of_str(ocforge.list(rows).encode()))
@@ -139,6 +144,26 @@ priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64) -> Vec<ocfo
     let out: Vec<ocforge.Heard> = []
     for i in 0..reply.len() { out.push(forge_heard(reply.at(i) ?? .Null)) }
     if out.len() == asks.len() { out } else { failed }
+}
+
+// The first program of this name on a PATH. Windows starts only .exe and .com without a shell.
+priv fn path_program(path: str, name: str) -> str needs { std.sys.Fs } {
+    let windows = std.os.target() is .Windows
+    let names: Vec<str> = if windows { ["$name.com", "$name.exe"] } else { [name.clone()] }
+    for entry in path.split(if windows { ";" } else { ":" }) {
+        let folder = if windows { entry.replace("\"", "") } else { entry.clone() }
+        if !full_path(folder) { continue }
+        for file in names { if std.sys.Fs.exists("$folder/$file") ?? false { return "$folder/$file" } }
+    }
+    ""
+}
+
+// Without these a Windows program reaches neither the network nor its own settings.
+priv fn windows_env(mut env: Vec<str>) needs { std.sys.Env } {
+    if !(std.os.target() is .Windows) { return }
+    for key in ["SystemRoot","USERPROFILE","APPDATA","LOCALAPPDATA","PROGRAMDATA","TEMP","TMP"] {
+        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
 }
 
 // Runs a program of this machine without a shell. The code is -1 when it did not end by itself.

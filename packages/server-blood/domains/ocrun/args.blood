@@ -1,0 +1,62 @@
+namespace ocrun
+
+// Arguments a workflow declares in meta.args, from workflows/args.ts.
+
+priv fn scalar(kind: str, v: std.json.Value) -> bool {
+    match kind {
+        "integer" => if v.as_f64() is .Some(n) { n == n.floor() } else { false },
+        "number" => v.as_f64().is_some(),
+        "boolean" => v.as_bool().is_some(),
+        _ => v.as_str().is_some(),
+    }
+}
+
+priv fn argument_wrong(name: str, spec: std.json.Value, v: std.json.Value) -> Option<str> {
+    let kind = octasks.text(spec, "type")
+    let items = if octasks.text(spec, "items").is_empty() { "string" } else { octasks.text(spec, "items") }
+    let fits = if kind == "array" { v.is_array() && !octasks.rows(v).any({ one => !scalar(items, one) }) } else { scalar(kind, v) }
+    if !fits {
+        return .Some("args.$name must be ${match kind { "array" => "a list of $items values", "integer" => "an integer", "boolean" => "true or false", "text" => "a string", _ => "a $kind" }}")
+    }
+    let allowed = octasks.get(spec, "enum")
+    if !allowed.is_array() { return .None }
+    let shown: Vec<str> = []
+    for choice in octasks.rows(allowed) { shown.push(choice.encode()) }
+    let given: Vec<std.json.Value> = if kind == "array" { octasks.rows(v) } else { Vec.new() }
+    if kind != "array" { given.push(v.clone()) }
+    for one in given { if !shown.contains(one.encode()) { return .Some("args.$name must be one of ${std.text.join(shown, ", ")}") } }
+    .None
+}
+
+/// The arguments a run gets. Without `strict` only the defaults are filled in.
+pub fn arguments(spec: std.json.Value, given: Option<std.json.Value>, strict: bool) -> Option<std.json.Value> fails { Refused } {
+    let .Object { keys: names, values: specs } = spec else { return given.clone() }
+    let all: Vec<str> = []
+    for i in 0..names.len() { all.push(names[i].clone()) }
+    let listed = std.text.join(all, ", ")
+    let args: std.json.Value = if given is .Some(own) { own.clone() } else { .Null }
+    if !args.is_null() && !args.is_object() { fail refused(400, "args must be an object with the arguments meta.args declares: $listed") }
+    if args.is_null() { args = octasks.fields([]) }
+    if strict { if args is .Object { keys, .. } { for i in 0..keys.len() { if !all.contains(keys[i]) { fail refused(400, "args.${keys[i]} is not declared in meta.args; it declares $listed") } } } }
+    for i in 0..names.len() {
+        let name = names[i].clone()
+        let value = octasks.get(args, name)
+        if value.is_null() {
+            if field_of(specs[i], "default") is .Some(preset) { octasks.set(mut args, name, preset.clone()); continue }
+            if strict && octasks.yes(specs[i], "required") {
+                let more = octasks.trim(octasks.text(specs[i], "description"))
+                fail refused(400, "args.$name is required${if more.is_empty() { "" } else { ": $more" }}")
+            }
+            args = without(args, name)
+            continue
+        }
+        if strict { if argument_wrong(name, specs[i], value) is .Some(wrong) { fail refused(400, wrong) } }
+    }
+    .Some(args.clone())
+}
+
+priv fn without(v: std.json.Value, name: str) -> std.json.Value {
+    let out: Vec<(str, std.json.Value)> = []
+    if v is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != name { out.push((keys[i].clone(), values[i].clone())) } } }
+    octasks.fields(out)
+}

@@ -95,6 +95,7 @@ elif [ ! -e "$HOME/.ssh/id_ed25519.pub" ]; then
 fi
 unset OPENCHAMBER_UI_PASSWORD OPENCHAMBER_UI_PASSWORD_FILE UI_PASSWORD
 export OPENCHAMBER_LOCAL_CLI_UI=1
+export OPENCHAMBER_LOCAL_DICTATION=native
 export OPENCHAMBER_LOCAL_UI_PASSWORD="$password"
 token=$(node -p "require('node:crypto').randomBytes(32).toString('hex')")
 export OPENCHAMBER_LOCAL_TOKEN="$token"

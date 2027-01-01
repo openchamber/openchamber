@@ -50,13 +50,20 @@ pub fn Runtime.receive(mut r: Runtime, request: Request, token: str, now: u64) -
     .Queued(Pending { slot: r.enqueue(now), body: doc })
 }
 
+priv fn uuid(mut bytes: Vec<u8>) -> str {
+    bytes[6] = (bytes[6] & 15) | 64
+    bytes[8] = (bytes[8] & 63) | 128
+    let hex = std.enc.hex_str(bytes)
+    "${hex[0..8]}-${hex[8..12]}-${hex[12..16]}-${hex[16..20]}-${hex[20..32]}"
+}
+
 // Resume only the head on settlement or lease expiry, with fresh settings.
 pub fn Runtime.resume(mut r: Runtime, pending: Pending, settings: std.json.Value, now: u64) -> Option<Reply> needs { occrypt.Crypto, std.sys.Random } {
     if !r.ready(pending.slot, now) { return .None }
     r.cancel(pending.slot)
     let .Some(input) = report(pending.body, now) else { return .Some(Reply { status: 400, body: parse(r#"{"error":"Invalid limit report"}"#) }) }
     let entropy = std.sys.Random.bytes(16) ?? return .Some(Reply { status: 500, body: .Null })
-    .Some(Reply { body: decide(mut r, input, settings, now, std.enc.hex_str(entropy)) })
+    .Some(Reply { body: decide(mut r, input, settings, now, uuid(mut entropy)) })
 }
 
 // Feed the settled model event and session.get result to the synthetic-message port.

@@ -90,12 +90,17 @@ priv fn dispatch_read(config: Access, id: str, doc: std.json.Value, action: str 
         report: oc.get("report") ?? .Null, row })
 }
 
-priv fn dispatch_history(config: Access, id: str, previous: str) -> Option<std.json.Value>
+// Reads the chat back to the end of the turn `previous`, and `back` turn ends further. A time fence
+// ("@lead-by-time:") stops at the last turn that ended before it, LAST_TURN at the newest turn end.
+priv const LAST_TURN: str = "@last-turn"
+priv fn dispatch_history(config: Access, id: str, previous: str, back: u64 = 0) -> Option<std.json.Value>
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
     let cursor = ""
     let seen: Set<str> = Set.new()
     let records: buf<std.json.Value> = std.buf.new()
     let size: u64 = 0
+    let fence = if previous.starts_with("@lead-by-time:") { previous["@lead-by-time:".len()..previous.len()].parse_u64() ?? return .None } else { 0 }
+    let left: Option<u64> = .None
     for _ in 0..32 {
         let path = "/api/session/$id/message?limit=100"
         if cursor.is_empty() { path.push("&order=desc") }
@@ -112,16 +117,17 @@ priv fn dispatch_history(config: Access, id: str, previous: str) -> Option<std.j
             let .Some(row) = rows.at_view(i) else { return .None }
             if (row.get("sessionID") ?? .Str(id.clone())) != .Str(id.clone()) || field_text(row, "type").is_empty() { return .None }
             records.push(row.to_owned())
-            if field_text(row, "type") == "idle" && field_text(row, "id") == previous && !previous.is_empty() {
-                return .Some(.List { items: records })
-            }
+            if field_text(row, "type") != "idle" || previous.is_empty() { continue }
+            if left is .Some(more) { left = .Some(more - 1) }
+            else if field_text(row, "id") == previous || previous == LAST_TURN || (fence != 0 && ended_before(row.to_owned(),fence)) { left = .Some(back) }
+            if left == .Some(0) { return .Some(.List { items: records }) }
         }
         let paging = doc.get("cursor") ?? .Null
         if !paging.is_null() && !paging.is_object() { return .None }
         let next = paging.get("next") ?? .Null
         if (doc.get("next") ?? next.clone()) != next { return .None }
         if next.is_null() {
-            if !previous.is_empty() { return .None }
+            if !previous.is_empty() && previous != LAST_TURN && fence == 0 && left.is_none() { return .None }
             return .Some(.List { items: records })
         }
         cursor = next.as_str() ?? return .None
@@ -130,9 +136,13 @@ priv fn dispatch_history(config: Access, id: str, previous: str) -> Option<std.j
     .None
 }
 
+priv fn ended_before(row: std.json.Value, at: u64) -> bool {
+    (queue_value(queue_value(row,"time"),"created").as_f64() ?? at.to_f64()) < at.to_f64()
+}
+
 priv fn dispatch_baseline(config: Access, id: str) -> Option<str>
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
-    let .Some(rows) = dispatch_history(config, id, "") else { return .None }
+    let .Some(rows) = dispatch_history(config, id, LAST_TURN) else { return .None }
     for i in 0..rows.len() {
         let .Some(row) = rows.at_view(i) else { return .None }
         if field_text(row, "type") == "idle" {
@@ -253,8 +263,8 @@ priv fn dispatch_ending(entry: ocdispatch.Pending, title: str) -> Option<ocdispa
 }
 
 // 200 chats report back at most. One that answered and rests gives its place to a new one.
-priv fn make_room(config: Access, mut owner: ResultOwner) needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
-    if !owner.file.journal.full() { return }
+priv fn make_room(config: Access, mut owner: ResultOwner, parent: str = "", child: str = "") needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    if !owner.file.journal.full() || owner.file.journal.follows(parent,child) { return }
     if dispatch_active(config) is .Some(.Object { keys, .. }) {
         let running: Set<str> = Set.new()
         for i in 0..keys.len() { let _ = running.insert(keys.get(i).clone()) }
@@ -266,13 +276,15 @@ priv fn make_room(config: Access, mut owner: ResultOwner) needs { DispatchGate, 
 priv fn dispatch_last(config: Access, mut owner: ResultOwner, entry: ocdispatch.Pending, parent: DispatchSession, live: ocdispatch.Live, deleted: bool,
     defer_post: (ocdispatch.Post, DispatchSession) -> Option<bool>) -> bool
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let .Some(outgoing) = owner.file.journal.finish(live,deleted) else {
+    let ending = live.clone()
+    ending.parent_archived = parent.archived
+    let .Some(outgoing) = owner.file.journal.finish(ending,deleted) else {
         owner.file.journal.retire(entry.parent,entry.child)
         return save_results(mut owner,config)
     }
     if !save_results(mut owner,config) { return false }
     let status: u16 = 200
-    if entry.remote is .Some(remote) { if !remote_put(config,remote,outgoing,true,false) { return false } }
+    if entry.remote is .Some(remote) { if !remote_put(config,remote,outgoing,true,true) { return false } }
     else if !(defer_post(outgoing,parent) ?? return false) {
         if !dispatch_allowed(config) { return false }
         let reply = execute(config,"/api/session/${entry.parent}/synthetic",.Some(outgoing.shown())) ?? return true
@@ -324,7 +336,10 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
         if entry.rewinds() {
             let rows = queue_value(dispatch_get(config,"/api/session/${entry.child}/message?limit=100&order=desc") ?? continue,"data")
             if !rows.is_array() { continue }
-            owner.file.journal.rewind(entry.parent,entry.child,rows,rows.len() < 100)
+            let (after,back) = entry.held_at()
+            // The page can be too short for a long turn.
+            let older = dispatch_history(config,entry.child,after,back)
+            owner.file.journal.rewind(entry.parent,entry.child,older ?? rows,older.is_some())
             if !save_results(mut owner,config) { return false }
             let _ = handled.remove("${entry.parent}:${entry.child}")
             continue
@@ -333,7 +348,7 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
         if child.archived && followed && child.parent == entry.parent {
             // Its last turn still counts, so it has to end first.
             if (dispatch_active(config) ?? continue).get_view(entry.child).is_some() { continue }
-            let rows = dispatch_history(config,entry.child,if entry.cursor.starts_with("@lead-by-time:") { "" } else { entry.cursor.clone() }) ?? continue
+            let rows = dispatch_history(config,entry.child,entry.cursor) ?? continue
             let live = dispatch_ending(entry,child.title) ?? return false
             live.report = child.report.clone()
             let found = oclead.read_turn(mut live,rows,true,entry.saved_turn)
@@ -374,6 +389,13 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
             if !save_results(mut owner, config) { return false }
             continue
         }
+        if !followed && child.parent == entry.parent {
+            // The server before this one marked an agent as followed only when it first looked at it.
+            owner.file.journal.follow(entry.parent,entry.child)
+            if !save_results(mut owner,config) { return false }
+            let _ = handled.remove("${entry.parent}:${entry.child}")
+            continue
+        }
         let .Some(active) = dispatch_active(config) else { continue }
         let recovery = entry.follow && entry.saved_turn.is_empty() && entry.provider.is_some() &&
             config.watch_owner == entry.parent && !parent.archived && child.parent == entry.parent
@@ -390,8 +412,8 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
         }
         // A handover without a readable baseline stores a time fence, not
         // an OpenCode record ID. read_turn needs the complete history here.
-        let boundary = if entry.follow && entry.cursor.starts_with("@lead-by-time:") { "" } else { entry.cursor.clone() }
-        let .Some(rows) = dispatch_history(config, entry.child, boundary) else { continue }
+        let boundary = if entry.cursor.starts_with("@lead-by-time:") { "" } else { entry.cursor.clone() }
+        let .Some(rows) = dispatch_history(config, entry.child, entry.cursor) else { continue }
         let random = std.sys.Random.bytes(16) ?? return false
         let live = ocdispatch.Live { child: entry.child.clone(), parent: entry.parent.clone(), owner: child.parent.clone(),
             allowed: true, idle: true, previous: entry.cursor.clone(), turn: "", outcome: "", answer: "",
@@ -452,7 +474,10 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
             for i in 0..rows.len() {
                 let .Some(row) = rows.at_view(i) else { break }
                 if !entry.cursor.is_empty() && field_text(row, "id") == entry.cursor { break }
-                if field_text(row, "type") == "idle" { matched = false }
+                if field_text(row, "type") == "idle" {
+                    if entry.cursor != boundary && ended_before(row.to_owned(),entry.cursor["@lead-by-time:".len()..entry.cursor.len()].parse_u64() ?? 0) { break }
+                    matched = false
+                }
                 if field_text(row, "type") == "user" {
                     let oc = (row.get("metadata") ?? .Null).get("openchamber") ?? .Null
                     matched = field_text(oc.get("promptedBy") ?? .Null, "sessionID") == entry.parent

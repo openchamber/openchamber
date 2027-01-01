@@ -80,7 +80,11 @@ priv fn voice_engine_start(launch: VoiceLaunch) -> Result<VoiceChild, VoiceReply
     let cmd = std.sys.command("${launch.dir}/${launch.python}")
     let program = if launch.id == HOLOS { holos_program() } else { multilingual_program() }
     cmd.args = ["-I", "-S", "-B", "-c", program, launch.backend.clone(), "${voice_threads()}"]
-    cmd.env = .Some(["LC_ALL=C.UTF-8"])
+    let env: Vec<str> = ["LC_ALL=C.UTF-8"]
+    // Without it Windows finds no random numbers and no libraries of its own.
+    let system = ocprocess.windows_directory() ?? ""
+    if !system.is_empty() { env.push("SystemRoot=$system"); env.push("windir=$system") }
+    cmd.env = .Some(env)
     cmd.cwd = launch.dir.clone()
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .Null
@@ -164,6 +168,8 @@ priv fn voice_answer(mut child: std.sys.IoChild, line: str, pages: std.sync.Shar
         if count == 0 { return .Failed(if worker { speech_worker_end(mut child, mut said) } else { VOICE_STOPPED }) }
         if out.view_of()[out.len() - 1] != 10 { continue }
         out.truncate(out.len() - 1)
+        // Python ends a line with both on Windows.
+        if out.len() > 0 && out.view_of()[out.len() - 1] == 13 { out.truncate(out.len() - 1) }
         return .Line(std.bytes.Bytes.into_vec(move out))
     }
     .Failed(if worker { "Dictation worker request timed out" } else { VOICE_STOPPED })

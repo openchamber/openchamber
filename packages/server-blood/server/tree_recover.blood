@@ -99,7 +99,7 @@ priv fn tree_plain_env() -> Vec<str> {
 
 // False when files of the new checkout could not be asked for.
 priv fn tree_fetch_files(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, dir: str) -> bool
-    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native, occapabilities.Idna } {
     let (_, _, partial) = tree_partial(dir) ?? return false
     if !partial { return true }
     let missing = tree_missing(dir) ?? return false
@@ -122,7 +122,7 @@ priv fn tree_fetch_files(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
 }
 
 priv fn net_run_objects(turn: NetTurn, op: NetOp) -> NetDone
-    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, occapabilities.Idna } {
     try {
         net_objects(turn, op)?
         NetDone { state: "succeeded" }
@@ -137,7 +137,7 @@ priv fn net_run_objects(turn: NetTurn, op: NetOp) -> NetDone
 }
 
 priv fn net_objects(turn: NetTurn, op: NetOp)
-    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, occapabilities.Idna } fails { NetStop } {
     net_objects_same(op)?
     net_step(turn, "validated")?
     let way = net_login(turn, op, op.part)?

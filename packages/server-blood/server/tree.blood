@@ -317,7 +317,7 @@ priv fn tree_carry(run: TreeRun, co: ocrepo.Checkout, config: Access, meta: http
 
 priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut extra: Vec<RefTicket>, pending: str = "") -> Option<octree.Output>
-    needs { occrypt.Crypto, FetchNative, IndexProcess, std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock, std.sys.Env, http.Client, std.sys.Process, std.sys.Random } {
+    needs { occrypt.Crypto, FetchNative, IndexProcess, std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock, std.sys.Env, http.Client, std.sys.Process, std.sys.Random, occapabilities.Idna } {
     let scope = run.scope
     if !repo_live(config, meta, pages) || !ocrepo.current(scope.origin) { return .None }
     let .Some(co) = tree_owned(scope, cmd.root) else { return .None }
@@ -468,7 +468,7 @@ priv fn tree_condition(root: str, command: str) -> i32 needs { std.os.Libc } {
 
 priv fn tree_dispatch(run: TreeRun, cmd: octree.Command, config: Access, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, extra: std.sync.Mutex<Vec<RefTicket>>) -> Option<octree.Output>
-    needs { occrypt.Crypto, FetchNative, IndexProcess, std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock, std.sys.Env, http.Client, std.sys.Process, std.sys.Random } {
+    needs { occrypt.Crypto, FetchNative, IndexProcess, std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock, std.sys.Env, http.Client, std.sys.Process, std.sys.Random, occapabilities.Idna } {
     extra.with { mut items => tree_run(run, cmd, config, meta, pages, mut items) }
 }
 
@@ -486,7 +486,7 @@ priv fn tree_finish(mut items: Vec<RefTicket>) -> bool needs { std.sys.Fs, std.s
 priv fn tree_execute(run: TreeRun, ctx: octree.Context, op: octree.Operation, body: std.json.Value,
     config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, extra: std.sync.Mutex<Vec<RefTicket>>, mut pin: str)
     -> http.Response needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, http.Client,
-        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Random, occapabilities.Idna } {
     let denied = problem(403, "Worktree not authorized")
     if ctx.checkout != run.scope.origin && !extra.with({ mut items => refs_begin(mut items, ctx.checkout) }) { return denied }
     if !(op is .Status || op is .Trust || op is .Decide) && !tree_safe(run, ctx.checkout, config, meta, pages) { return denied }

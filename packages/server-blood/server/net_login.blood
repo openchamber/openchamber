@@ -7,7 +7,7 @@ namespace server
 priv struct NetWay { args: Vec<str> = [], env: Vec<str> = [] }
 
 priv fn net_login(turn: NetTurn, op: NetOp, part: NetPart) -> NetWay
-    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random, occapabilities.Idna } fails { NetStop } {
     if part.mode == "system" { return NetWay { env: net_env() } }
     let keys = net_plain_keys(turn)?
     let (args, env) = net_way(op.config, part.mode, part.credential, part.endpoint) catch { _ => fail net_stop("AUTHENTICATION_REQUIRED", "Managed Git credential is unavailable") }
@@ -61,7 +61,7 @@ priv fn net_https_args(url: str, keys: Vec<str>) -> Vec<str> {
 
 // Whose credential it was, for the person to see.
 priv fn net_actor(config: Access, reference: str) -> std.json.Value
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random, FetchNative, occapabilities.Idna } {
     if reference.starts_with("ocgit:v1:ssh:") {
         let row = sb_key(config.profile.path, reference, .Some(config.clone())) ?? return .Null
         return service_replace(net_pair("kind", "ssh-key"), "fingerprint", .Some(.Str(field_text(row, "fingerprint"))))
@@ -126,7 +126,7 @@ priv fn net_upload_text(code: str) -> str {
 // Only a saved credential needs this: the person's own Git runs its LFS hook.
 // True when files were sent.
 priv fn net_upload(turn: NetTurn, op: NetOp, part: NetPart, sha: str) -> bool
-    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } fails { NetStop } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native, occapabilities.Idna } fails { NetStop } {
     if part.mode != "managed" || !part.push || op.action == "delete-remote-branch" { return false }
     let sent = false
     net_upload_files(turn, op, part, sha, mut sent) catch { err => {
@@ -175,7 +175,7 @@ priv fn net_pointers(turn: NetTurn, listed: str) -> Vec<str> needs { std.sys.Pro
 }
 
 priv fn net_published(turn: NetTurn, op: NetOp, part: NetPart, sha: str) -> Vec<str>
-    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random, occapabilities.Idna } fails { NetStop } {
     let limit: u64 = 16777216
     let walk: Vec<str> = ["rev-list", "--objects", "--no-object-names", sha.clone()]
     let first = net_local(turn, turn.root, walk)?
@@ -207,7 +207,7 @@ priv fn net_published(turn: NetTurn, op: NetOp, part: NetPart, sha: str) -> Vec<
 }
 
 priv fn net_upload_files(turn: NetTurn, op: NetOp, part: NetPart, sha: str, mut sent: bool)
-    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } fails { NetStop } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native, occapabilities.Idna } fails { NetStop } {
     let files = net_published(turn, op, part, sha)?
     if files.is_empty() { return }
     let _ = net_plain_keys(turn)?

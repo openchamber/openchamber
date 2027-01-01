@@ -4,7 +4,7 @@ namespace server
 priv fn sc_cli_token(config: Access, provider: str, origin: str) -> Option<str>
     needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let home = gh_home(config)
-    if home.is_empty() || host_home() != home { return .None }
+    if home.is_empty() || (!(std.os.target() is .Windows) && std.sys.Env.var("HOME") != .Some(home.clone())) { return .None }
     let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
     let lab = provider == "gitlab"
     if !lab && provider != "gitea" { return .None }
@@ -15,6 +15,7 @@ priv fn sc_cli_token(config: Access, provider: str, origin: str) -> Option<str>
     for key in ["XDG_CONFIG_HOME","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","GLAB_CONFIG_DIR","GT_CONFIG_DIR"] {
         if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
     }
+    windows_env(mut env)
     let cmd = std.sys.command(program)
     cmd.env = .Some(env)
     cmd.cwd = "/"
@@ -49,12 +50,12 @@ priv fn sc_cli_token(config: Access, provider: str, origin: str) -> Option<str>
 }
 
 priv fn sc_cli_login(config: Access, state: SiState, origin: str) -> Option<std.json.Value>
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, http.Client } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, http.Client, FetchNative, std.sys.Clock, occapabilities.Idna } {
     let token = sc_cli_token(config,state.provider,origin)?
     if token.is_empty() { return .Some(.Null) }
     let lab = state.provider == "gitlab"
     let path = if lab { "/api/v4/user" } else { "/api/v1/user" }
-    let (status,who) = pat_get("$origin$path",sa_authorization(state.provider,"",token)?)?
+    let (status,who) = pat_get(config,"$origin$path",sa_authorization(state.provider,"",token)?)?
     if status == 401 { return .Some(.Null) }
     if status != 200 { return .None }
     let uid = (who.get("id") ?? .Null).as_u64()?
@@ -75,7 +76,7 @@ priv fn sc_cli_login(config: Access, state: SiState, origin: str) -> Option<std.
 }
 
 priv fn sc_cli_row(dir: std.os.DirFd, config: Access, provider: str, instance: str, account: str)
-    -> Option<std.json.Value> needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, http.Client } {
+    -> Option<std.json.Value> needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, http.Client, FetchNative, std.sys.Clock, occapabilities.Idna } {
     let state = si_open(result_raw(dir,"source-control-auth.json")?,provider,instance)?
     if (state.item.get("cliDisabled") ?? .Null) != .Bool(false) || (state.item.get("cliActive") ?? .Null) != .Bool(true) { return .None }
     let origin = sa_origin(provider,instance,config.port.to_u64(),config.upstream.to_u64())?

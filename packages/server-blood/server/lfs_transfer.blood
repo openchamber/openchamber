@@ -44,7 +44,7 @@ priv fn lfs_clean_ready(directory: str, head: str) -> Option<bool>
 }
 
 priv fn checkout_lfs(config: Access, root: str, path: str, remote: str, url: str, head: str, lease: str = "", operation: str = "") -> str
-    needs { std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative } {
+    needs { std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative, occapabilities.Idna } {
     let directory = if path == "." { root.clone() } else { "$root/$path" }
     if checkout_head(directory) != .Some(head.clone()) { return "INVALID_REQUEST" }
     let found = lfs_destination_checked(directory,head,remote,url,false) ?? return "INVALID_REQUEST"
@@ -57,7 +57,7 @@ priv fn checkout_lfs(config: Access, root: str, path: str, remote: str, url: str
 
 // Parent Git authority never implies LFS authority, even on the same origin.
 priv fn lfs_auth(config: Access, transfer: LfsTransfer) -> Option<GitTransportAuth>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative, occapabilities.Idna } {
     let profile = config.profile.path
     if !valid_profile(config) || !transfer.endpoint.starts_with("https://") { return .None }
     let common = sb_command(transfer.root,"/usr/bin/git",["rev-parse","--path-format=absolute","--git-common-dir"])?.trim()
@@ -124,7 +124,7 @@ priv fn lfs_process(stage: str, common: str, transfer: LfsTransfer, args: Vec<st
 }
 
 priv fn lfs_transfer(config: Access, transfer: LfsTransfer, lease: str = "", operation: str = "") -> str
-    needs { std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative } {
+    needs { std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative, occapabilities.Idna } {
     let auth = lfs_auth(config,transfer) ?? return "AUTHENTICATION_REQUIRED"
     let profile = config.profile.path
     let root = std.os.DirFd.open_dir(profile) ?? return "TRANSPORT_FAILED"
@@ -163,7 +163,7 @@ priv fn lfs_transfer(config: Access, transfer: LfsTransfer, lease: str = "", ope
 }
 
 priv fn lfs_current(config: Access, transfer: LfsTransfer, auth: GitTransportAuth) -> bool
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative, occapabilities.Idna } {
     let next = lfs_auth(config,transfer) ?? return false
     next.endpoint == auth.endpoint && next.user == auth.user && next.secret == auth.secret
 }
