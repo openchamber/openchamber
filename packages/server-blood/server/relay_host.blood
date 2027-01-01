@@ -209,10 +209,10 @@ priv fn relay_loop(config: Access, stop: std.sync.Channel<u8>)
     needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
     if !relay_owner_host(config) || !valid_profile(config) { return }
     loop {
-        relay_reconcile(config,config.port)
         // Devices that come through Relay wait for the moment policy allows it again.
         // A file closed and opened again between two looks is another file.
         let seen = relay_seen(config)
+        relay_reconcile(config,config.port)
         for _ in 0..6 {
             if !(stop.recv_timeout(10000000000) is .Err(.Timeout)) { return }
             if relay_seen(config) != seen { break }
