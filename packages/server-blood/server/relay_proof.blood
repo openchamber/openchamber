@@ -88,10 +88,11 @@ priv fn relay_refused(req: http.Request, fields: http.ClientHeaders, config: Acc
     // carry their own credential or auth check (session status, /connect,
     // passkey routes, pairing and account-grant redeem, and the status probe).
     let own_gate = path == "/auth/session" || req.route_id == 201 || req.route_id == 43 || req.route_id == 1348 ||
-        req.route_id == 2652 || (req.route_id >= 202 && req.route_id <= 208) || req.route_id == 50
+        req.route_id == SYSTEM_INFO || req.route_id == 2652 || (req.route_id >= 202 && req.route_id <= 208) || req.route_id == 50
     if own_gate { return .None }
     let locked = if path == "/auth/session" { json(401,r#"{"authenticated":false,"locked":true,"clientAuthRequired":true}"#) }
         else if !config.ui_password.is_empty() && path.starts_with("/api/") { json(401,r#"{"error":"UI authentication required","locked":true}"#) }
+        else if device_route(req.route_id) { json(401,r#"{"error":"UI session authentication required","locked":true}"#) }
         else { json(401,r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#) }
     if fields.get("cookie").is_some() { return .Some(move locked) }
     let .Some(auth) = fields.get("authorization") else {
