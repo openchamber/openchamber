@@ -59,7 +59,9 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
             if fence < 0 { return .Reply(move_writer_denied(fence)) }
             defer move_writer_leave(fence)
             let scoped = match chat_scope_now(req,config,pages) {
-                .Ok(value) => value, .Err(answer) => return .Reply(answer),
+                .Ok(value) => value,
+                // Watches live in this server, so they end while OpenCode is silent too.
+                .Err(answer) => if pull_watch_route(meta.route_id) && answer.status == 503 { config.clone() } else { return .Reply(answer) },
             }
             desktop_refresh(mut scoped,pages)
             http.Outcome.Reply(if pull_watch_route(meta.route_id) { pull_watch_http(req,meta,config,pages) }
@@ -247,15 +249,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             }
             return .Reply(move reply)
         }
-        if meta.route_id >= 1200 && meta.route_id <= 1223 {
-            let slot = pages.with_mutex { mut p => std.mem.take(mut p.tracker) }
-            let .Some(owner) = slot else { return .Reply(problem(503,"Tracker busy")) }
-            let answer = tracker_request(mut owner,req,config,linear_config,pages.with_mutex { mut p => linear_tunnel(p) })
-            pages.with_mutex { mut p => p.tracker = .Some(owner.clone()) }
-            if !call_live(pages,meta) { return .Abort }
-            return .Reply(move answer)
-        }
-
         if meta.route_id == 608 {
             if !call_live(pages,meta) { return .Abort }
             provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
@@ -368,6 +361,12 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             provide { std.sys.Env.Fixed(scm_env.clone()) } {
                 return repo.with { mut _state => http.Outcome.Reply(sa_http(req, meta, config, pages)) }
             }
+        }
+        if tracker_route(meta.route_id) {
+            provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(tracker_entry(req, config, home, linear_config, pages, scm_env)) }
+        }
+        if forge_wide(meta.route_id) {
+            provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(forge_http(req, config, home, pages, scm_env)) }
         }
         if meta.route_id == 453 { return .Reply(project_identity_request(req, meta, config, pages)) }
         if (meta.route_id >= 450 && meta.route_id <= 452) || forge_route(meta.route_id) ||

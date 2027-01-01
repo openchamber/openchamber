@@ -89,7 +89,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover", 826, .Worker { max_bytes: .Some(262144) })?
         b.add(http.Method.Post, "/api/credential/{id}/activate", 828, http.RoutePolicy { max_body: .Some(536870912), body_plan: forward_copy_plan(), encoding: .Encoded })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover/settle", 827, .Buffer { max_bytes: .Some(16384) })?
-        let tracker_plan = http.BodyPlan.Worker { max_bytes: .Some(16384) }
+        let tracker_plan = http.BodyPlan.Worker { max_bytes: .Some(WEB_WIRE) }
         b.add_with_plan(http.Method.Get, "/linear/oauth/callback", 1210, tracker_plan)?
         b.add_with_plan(http.Method.Get, "/api/linear/auth/status", 1211, tracker_plan)?
         b.add_with_plan(http.Method.Get, "/api/linear/issues/list", 1212, tracker_plan)?
@@ -104,6 +104,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Put, "/api/linear/mapping", 1221, tracker_plan)?
         b.add_with_plan(http.Method.Put, "/api/linear/preferences", 1222, tracker_plan)?
         b.add_with_plan(http.Method.Delete, "/api/linear/auth", 1223, tracker_plan)?
+        b.add_with_plan(http.Method.Post, "/api/linear/read-cache/refresh", 1224, tracker_plan)?
         let tracker_route: u32 = 1200
         for method in [http.Method.Get, http.Method.Post, http.Method.Put, http.Method.Delete, http.Method.Patch] {
             b.add_with_plan(method, "/api/tracker", tracker_route, tracker_plan)?
@@ -715,6 +716,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if std.mem.replace(mut p.guests_changed, false) {
                 notices.push(r#"{"type":"openchamber:guests-changed","properties":{}}"#)
             }
+            forge_activity(mut p.forge, machine_time(), mut notices)
             (p.browser_commands.context_pending,std.mem.take(mut p.merge_notices))
         }
         if theme_change.with_mutex({ mut pending => std.mem.replace(mut pending, false) }) {
@@ -723,14 +725,11 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         let watched = pages.with_mutex { mut p => p.desktop_notices.enabled || !p.browser_commands.beats.is_empty() || !p.notice_streams.is_empty() }
         let (queued,scheduled,agent,visible) = queue.with_mutex { mut owner =>
             let focused = !merges.is_empty() && notice_visible(owner,machine_time())
-            for (_,_,job) in merges { if !owner.stopped && owner.push_jobs.len() < 128 { owner.push_jobs.push(job.clone()) } }
             (queue_drain(mut owner, config),std.mem.take(mut owner.schedule_notices),std.mem.take(mut owner.agent.frames),focused)
         }
         // The socket frames also carry what plugins and the agent's tool sent.
         let shown = pages.with_mutex { mut p =>
-            for (frame,require_hidden,_) in merges {
-                if !frame.is_empty() && (!require_hidden || !visible) { notice_broadcast(mut p,frame,std.sys.Clock.now()) }
-            }
+            for merge in merges { follow_deliver(mut p,queue,merge,visible,std.sys.Clock.now()) }
             for frame in agent { notice_broadcast(mut p,frame,std.sys.Clock.now()) }
             std.mem.take(mut p.notice_frames)
         }

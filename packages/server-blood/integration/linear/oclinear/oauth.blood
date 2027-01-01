@@ -23,10 +23,11 @@ priv fn form_request(path: str, body: str) -> Request {
     Request { url: "https://api.linear.app/oauth/$path", body: body.clone(), content_type: "application/x-www-form-urlencoded" }
 }
 priv fn exchange(s: State, fields: str, refresh: bool, send: Request -> Response) -> std.json.Value fails { Failure } {
-    let body = "$fields&client_id=${escape(client(s))}"
+    let body = fields.replace("&client_id=","&client_id=${escape(client(s))}")
     let secret = setting(s,"ClientSecret","CLIENT_SECRET","")
     if secret != "" { body.push("&client_secret=${escape(secret)}") }
     let response = send(form_request("token",body))
+    if response.status == 0 { fail .Remote("fetch failed") }
     let payload = parse(response.body)
     let error = text(payload,"error")
     if refresh && (response.status == 400 || response.status == 401 || std.text.ascii_lower_str(error) == "invalid_grant") {
@@ -65,7 +66,7 @@ priv fn valid_token(mut s: State, id: str, send: Request -> Response) -> str fai
     if (field(row,"expiresAt").as_u64() ?? 0) > s.now_ms + 120000 { return access }
     let refresh = text(row,"refreshToken")
     if refresh == "" { clear(mut s,id); fail .Offline }
-    let tokens = exchange(s,"grant_type=refresh_token&refresh_token=${escape(refresh)}",true,send) catch {
+    let tokens = exchange(s,"grant_type=refresh_token&refresh_token=${escape(refresh)}&client_id=",true,send) catch {
         Failure.Offline => { clear(mut s,id); fail .Offline },
         _ => ?,
     }
@@ -107,6 +108,7 @@ priv fn start(mut s: State, input: std.json.Value, generic: bool, send: Request 
     if redirect == "$broker/callback" {
         let claim = std.enc.base64_str(bytes.slice(64,96),.UrlNoPad)
         let result = send(broker_request(broker,"start",state,claim))
+        if result.status == 0 { fail .Remote("fetch failed") }
         let payload = parse(result.body)
         if result.status < 200 || result.status >= 300 {
             fail .Remote(fallback(text(payload,"error"),"Could not start Linear authorization broker (${result.status})"))
@@ -138,7 +140,7 @@ priv fn authorize(mut s: State, state: str, code: str, send: Request -> Response
     let verifier = text(pending,"verifier")
     if verifier == "" { fail .Invalid("This authorization session has expired or is unknown to the running app. Return to OpenChamber and click Connect again.") }
     let redirect = escape(text(pending,"redirect"))
-    let fields = "grant_type=authorization_code&code=${escape(code)}&redirect_uri=$redirect&code_verifier=$verifier"
+    let fields = "grant_type=authorization_code&code=${escape(code)}&redirect_uri=$redirect&client_id=&code_verifier=$verifier"
     let tokens = exchange(s,fields,false,send)?
     s.pending = change(s.pending,state,.Null,true)
     let info = identity(text(tokens,"accessToken"),send) ?? .Null

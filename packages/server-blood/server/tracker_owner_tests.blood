@@ -90,10 +90,11 @@ test "Linear resumes cards after a blocked receipt without repeating a post or r
                 return oclinear.Response { status: 200, body: r#"{"data":{"issue":{"id":"uuid","title":"Test","identifier":"APP-1","url":"url"}}}"# }
             }
             assert request.body.contains("session completed") && request.body.contains("https://app.test/?session=ses_one")
-            assert (try std.sys.Fs.rename(original,"$original.saved")).is_ok()
+            assert (try std.sys.Fs.rename(original,"$original.saved")).is_ok() && (try std.sys.Fs.create_dir(original)).is_ok()
             oclinear.Response { status: 200, body: r#"{"data":{"commentCreate":{"comment":{"id":"ack"}}}}"# }
         }
         assert !consumed && owner.unsaved.is_some()
+        std.sys.Fs.remove_tree(original)?
         std.sys.Fs.rename("$original.saved",original)?
         assert linear_deliver(mut owner,config,"",input,{ _ => assert false; oclinear.Response { status: 500 } })
         assert owner.unsaved.is_none() && !linear_linked(config,input)
