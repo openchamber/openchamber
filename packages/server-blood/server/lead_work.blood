@@ -142,7 +142,7 @@ priv fn lead_worked(call: occaller.Call, config: Access, meta: http.RequestMeta,
     let target = service_text(given,"sessionId")
     let row = std.json.Value.Null
     if call.action == "session.send" && !target.is_empty() && target != parent {
-        row = service_session(config,target) catch { ServiceStop { .. } => .Null }
+        row = if control_asks_owner(call,given) { service_session(config,target)? } else { service_session(config,target) catch { ServiceStop { .. } => .Null } }
     }
     let link = queue_value(queue_value(row,"metadata"),"openchamber")
     let owned = field_text(link,"kind") == "operator-child" && ocsession.owner(row) == parent

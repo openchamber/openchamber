@@ -155,6 +155,7 @@ try {
   mkdirSync(join(web, 'bin'));
   copyFileSync(join(import.meta.dirname, 'launch.cjs'), join(web, 'bin/openchamber.exe'));
   writeFileSync(join(web, 'bin/package.json'), '{ "type": "commonjs" }\n');
+  copyFileSync(join(import.meta.dirname, 'legacy-bin.cjs'), join(web, 'bin/cli.js'));
   mkdirSync(join(web, 'build/bin'), { recursive: true });
   copyFileSync(join(import.meta.dirname, 'legacy-cli.js'), join(web, 'build/bin/cli.js'));
   pack(web, {

@@ -13,9 +13,11 @@ const fail = (error) => {
 };
 
 function run(command) {
-  const child = spawn(command, args, { stdio: 'inherit' });
   const pass = ['SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGHUP'];
+  let child;
+  // Listen first: a stop right after the start would end only this process and leave the server.
   for (const signal of pass) process.on(signal, () => child.kill(signal));
+  child = spawn(command, args, { stdio: 'inherit' });
   child.on('error', fail);
   child.on('exit', (code, signal) => {
     if (!signal) process.exit(code);
