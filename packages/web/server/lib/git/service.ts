@@ -2414,7 +2414,7 @@ const GIT_UNTRACKED_LISTING_STALL_TIMEOUT_MS = 60_000;
 const GIT_PROBE_TIMEOUT_MS = 30_000;
 
 const killProcessTree = (child: GitProcess) => {
-  if (!child.pid) return;
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32') {
     try {
       spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
@@ -2459,8 +2459,8 @@ const listUntrackedFilesBounded = async (repoRoot: string, dirPath: string, limi
     };
     armStallTimer();
     child.stdout?.on('data', (chunk) => {
+      if (settled) return;
       armStallTimer();
-      if (truncated) return;
       pending += chunk.toString('utf8');
       const records = pending.split('\0');
       pending = records.pop() ?? '';
