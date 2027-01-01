@@ -220,10 +220,11 @@ export const createServiceConnection = ({ userDataDir, buildId, launchKey, spawn
     }
     if (bloodToken) {
       try {
-        await request('trustClientToken', { token: bloodToken });
+        await request('trustClientToken', { token: bloodToken }, { timeoutMs: Math.max(1_000, deadline - Date.now()) });
       } catch (error) {
+        const reason = info?.error || error.message;
         session?.socket.destroy();
-        throw error;
+        throw new Error(`the OpenChamber server did not start: ${reason}`, { cause: error });
       }
     }
     while (session && info.state === 'starting' && Date.now() < deadline) await waitForChange(deadline);
