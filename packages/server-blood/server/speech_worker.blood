@@ -7,9 +7,9 @@ namespace server
 priv const SPEECH_WORKER: str = "speech-worker"
 
 // The server's side. Returns the answer, or the reason there is none.
-priv fn speech_work(config: Access, request: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>, limit: u64) -> Result<std.json.Value, str>
+priv fn speech_work(config: Access, request: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>, limit: u64, live: () -> bool) -> Result<std.json.Value, str>
     needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock } {
-    match voice_ask(SPEECH_WORKER, .None, request.encode(), pages, std.u64.MAX, limit) {
+    match voice_ask(SPEECH_WORKER, .None, request.encode(), pages, std.u64.MAX, limit, live) {
         .Line(bytes) => {
             let answer = std.json.Value.parse_bytes(bytes) ?? return .Err("Dictation worker sent a malformed response")
             let error = field_text(answer, "error")
@@ -75,7 +75,11 @@ priv fn speech_worker_run() -> u8 needs { Transcribe, Sherpa, KokoroPcm, std.sys
         input.clear()
         scanned = 0
         let out = std.json.object()
-        let result = if field_text(request, "op") == "speech" { worker_speech(request, mut engines) } else { worker_text(request, mut engines) }
+        let result: Result<str, str> = match field_text(request, "op") {
+            "speech" => worker_speech(request, mut engines),
+            "english" => .Ok(holos_english(field_text(request, "text"))),
+            _ => worker_text(request, mut engines),
+        }
         match result { .Ok(value) => out.push("result", .Str(value)), .Err(error) => out.push("error", .Str(error)) }
         std.sys.Stdio.write_out(std.bytes.of_str("${out.finish().encode()}\n")) ?? return 1
     }
