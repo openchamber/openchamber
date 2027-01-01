@@ -4,29 +4,29 @@ namespace server
 // folder, migrate saved settings and project files, and create the chats root.
 
 priv fn data_copy_tree(from: str, to: str) -> bool needs { std.sys.Fs, std.os.Libc } {
-    let st = std.sys.Fs.lstat(from) catch { _ => return false }
+    let st = std.sys.Fs.lstat(from) catch { std.sys.IoError { .. } => return false }
     if st.kind is .Dir {
         let mode: u32 = if st.mode == 0 { 0o755 } else { (st.mode & 0o777).to_u32() }
         std.sys.Fs.create_dir_mode(to, mode) catch {
             std.sys.IoError { kind, .. } => if !(kind is .Exists) { return false },
         }
-        let entries = std.sys.Fs.list(from) catch { _ => return false }
+        let entries = std.sys.Fs.list(from) catch { std.sys.IoError { .. } => return false }
         for entry in entries {
             if !data_copy_tree("$from/${entry.name}", "$to/${entry.name}") { return false }
         }
         return true
     }
     if st.kind is .Symlink {
-        let raw = std.sys.Fs.read_link(from) catch { _ => return false }
+        let raw = std.sys.Fs.read_link(from) catch { std.sys.IoError { .. } => return false }
         // Node cp resolves a link target before creating the copy; a relative
         // target would otherwise point from the new folder and break.
         let parent = std.path.parent(from) ?? "/"
         let target = if ocdirlock.rooted(raw.clone()) { raw } else { std.path.normalize(std.path.join(parent, raw.clone())) }
-        std.sys.Fs.symlink(target, to) catch { _ => return false }
+        std.sys.Fs.symlink(target, to) catch { std.sys.IoError { .. } => return false }
         return true
     }
     if st.kind is .File {
-        let _ = std.sys.Fs.copy_file_with(from, to, std.sys.CopyOptions {}) catch { _ => return false }
+        let _ = std.sys.Fs.copy_file_with(from, to, std.sys.CopyOptions {}) catch { std.sys.IoError { .. } => return false }
         return true
     }
     true
@@ -40,13 +40,17 @@ priv fn data_copy_legacy(profile: str, legacy: str) -> Vec<str> needs { std.sys.
     for entry in ["projects", "themes", "speech-models"] {
         let from = "$clean_legacy/$entry"
         let to = "$clean_profile/$entry"
-        let _ = std.sys.Fs.stat(from) catch { _ => continue }
+        let _ = std.sys.Fs.stat(from) catch { std.sys.IoError { .. } => continue }
         if data_present(to) { continue }
-        std.sys.Fs.make_dir_all(clean_profile) catch { _ => continue }
+        std.sys.Fs.make_dir_all(clean_profile) catch { std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("[data-dir] Failed to copy $from to $to")
+            continue
+        } }
         if data_copy_tree(from, to) {
             moved.push(entry.clone())
         } else {
-            std.sys.Fs.remove_tree(to) catch { _ => () }
+            let _cleanup_failed = false
+            std.sys.Fs.remove_tree(to) catch { std.sys.IoError { .. } => { _cleanup_failed = true } }
             std.sys.Stdio.eprintln("[data-dir] Failed to copy $from to $to")
         }
     }
@@ -54,7 +58,7 @@ priv fn data_copy_legacy(profile: str, legacy: str) -> Vec<str> needs { std.sys.
 }
 
 priv fn data_present(path: str) -> bool needs { std.sys.Fs } {
-    let _ = std.sys.Fs.stat(path) catch { _ => return false }
+    let _ = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
     true
 }
 

@@ -100,7 +100,7 @@ token=$(node -p "require('node:crypto').randomBytes(32).toString('hex')")
 export OPENCHAMBER_LOCAL_TOKEN="$token"
 instance=$(node -p "require('node:crypto').randomUUID()")
 printf '%s' "$instance" > /tmp/openchamber-instance
-export OPENCHAMBER_LOCAL_SERVER_ID="$instance"
+export OPENCHAMBER_LOCAL_CONTAINER_INSTANCE_ID="$instance"
 export OPENCHAMBER_LOCAL_PERSISTENT=1
 export OPENCHAMBER_LOCAL_DIRECTORY="$HOME/workspaces"
 export OPENCHAMBER_LOCAL_DIST=/opt/openchamber/dist
@@ -119,6 +119,7 @@ USER 1000:1000
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=45s --retries=3 \
     CMD node -e 'const id = require("node:fs").readFileSync("/tmp/openchamber-instance", "utf8"); \
-      fetch(`http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3000}/health`, {signal: AbortSignal.timeout(5000)}) \
-        .then(async r => {const h = await r.json(); if (!r.ok || !id || h.serverId !== id || h.runtime !== "web" || h.status !== "ok" || !h.isOpenCodeReady) process.exit(1)})'
+      const ask = path => fetch(`http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3000}${path}`, {signal: AbortSignal.timeout(5000)}).then(r => r.json()); \
+      Promise.all([ask("/health"), ask("/api/system/info")]) \
+        .then(([h, info]) => {if (!id || info.containerInstanceId !== id || h.runtime !== "web" || h.status !== "ok" || !h.isOpenCodeReady) process.exit(1)})'
 ENTRYPOINT ["sh", "/usr/local/bin/start-blood"]

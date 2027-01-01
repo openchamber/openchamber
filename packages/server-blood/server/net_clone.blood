@@ -4,13 +4,7 @@ namespace server
 // place when everything is there, as the old server did.
 
 priv fn net_clone_folder(raw: str) -> str needs { std.os.Libc, std.sys.Fs } {
-    let path = if raw.starts_with("/") { raw.clone() } else { "${std.sys.Fs.resolve(".") ?? ""}/$raw" }
-    let out: Vec<str> = []
-    for part in path.split("/") {
-        if part.is_empty() || part == "." { continue }
-        if part == ".." { let _ = out.pop() ?? "" } else { out.push(part.clone()) }
-    }
-    "/${std.text.join(out, "/")}"
+    ocdirlock.asked(raw)
 }
 
 priv fn net_clone_grants(body: std.json.Value) -> std.json.Value fails { NetFault } {
@@ -211,7 +205,7 @@ priv fn net_instance(account: std.json.Value) -> str {
 // Remembers the sign-in the person chose for the new checkout.
 priv fn net_clone_bind(op: NetOp, grants: std.json.Value) -> bool
     needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative } {
-    let repo = net_repository(op.config, op.root) catch { _ => return false }
+    let repo = net_repository(op.config, op.root) catch { NetFault { .. } => return false }
     let origin = sb_remote(repo.view, "origin")
     let point = net_point(op.part.endpoint)
     for remote in repo.remotes { if remote.name == "origin" && (remote.fetch != op.part.endpoint || remote.push != op.part.endpoint) { return false } }

@@ -166,7 +166,14 @@ priv fn cl_canonical_directory(directory: str) -> str needs { std.sys.Fs } {
     let ancestor = std.path.normalize(directory)
     let missing: Vec<str> = []
     loop {
-        let resolved = std.sys.Fs.resolve(ancestor) catch { _ => "" }
+        let resolved = std.sys.Fs.resolve(ancestor) catch { std.sys.IoError { .. } => {
+            let parent = cl_parent(ancestor)
+            if parent == ancestor { return directory.clone() }
+            let at = ancestor.rfind("/") ?? 0
+            missing.push(ancestor[at + 1..ancestor.len()].clone())
+            ancestor = parent
+            continue
+        } }
         if !resolved.is_empty() {
             let out = resolved.clone()
             for i in 0..missing.len() {
@@ -184,10 +191,13 @@ priv fn cl_canonical_directory(directory: str) -> str needs { std.sys.Fs } {
     directory.clone()
 }
 
-priv fn cl_capture(directory: str, roots: Vec<str>) -> Option<ChatCapture> needs { std.sys.Fs, std.os.Libc } {
+priv fn cl_capture(directory: str, roots: Vec<str>) -> Option<ChatCapture> needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } {
     let canonical_dir = cl_canonical_directory(directory)
     for root in roots {
-        let canonical_root = std.sys.Fs.resolve(root) catch { _ => continue }
+        let canonical_root = std.sys.Fs.resolve(root) catch { std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) && !(kind is .NotDir) { std.sys.Stdio.eprintln("[chat-directories] could not inspect a deleted chat folder") }
+            continue
+        } }
         if canonical_root.is_empty() { continue }
         let rel = cl_relative_chat(root, directory)
         if rel.is_empty() { rel = cl_relative_chat(canonical_root, directory) }
@@ -195,8 +205,14 @@ priv fn cl_capture(directory: str, roots: Vec<str>) -> Option<ChatCapture> needs
         if rel.is_empty() { continue }
         let target = cl_join(canonical_root, rel.clone())
         let parent = cl_parent(target)
-        let target_st = std.sys.Fs.lstat(target) catch { _ => continue }
-        let parent_st = std.sys.Fs.lstat(parent) catch { _ => continue }
+        let target_st = std.sys.Fs.lstat(target) catch { std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) && !(kind is .NotDir) { std.sys.Stdio.eprintln("[chat-directories] could not inspect a deleted chat folder") }
+            continue
+        } }
+        let parent_st = std.sys.Fs.lstat(parent) catch { std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) && !(kind is .NotDir) { std.sys.Stdio.eprintln("[chat-directories] could not inspect a deleted chat folder") }
+            continue
+        } }
         if !(target_st.kind is .Dir) || !(parent_st.kind is .Dir) { return .None }
         let aliases: Vec<str> = [target.clone(), cl_join(root.clone(), rel), directory.clone()]
         return .Some(ChatCapture { root: canonical_root, target, parent,
@@ -206,39 +222,44 @@ priv fn cl_capture(directory: str, roots: Vec<str>) -> Option<ChatCapture> needs
 }
 
 priv fn cl_same(directory: str, parent: str, capture: ChatCapture) -> bool needs { std.sys.Fs } {
-    let target = std.sys.Fs.lstat(directory) catch { _ => return false }
-    let up = std.sys.Fs.lstat(parent) catch { _ => return false }
+    let target = std.sys.Fs.lstat(directory) catch { std.sys.IoError { .. } => return false }
+    let up = std.sys.Fs.lstat(parent) catch { std.sys.IoError { .. } => return false }
     target.kind is .Dir && up.kind is .Dir && target.dev == capture.dev && target.inode == capture.inode &&
         up.dev == capture.pdev && up.inode == capture.pino
 }
 
 priv fn cl_release(claim: ChatClaim) needs { std.sys.Fs, std.sys.Stdio } {
     let made = true
-    std.sys.Fs.create_dir_mode(claim.target.clone(), 0o700) catch { _ => made = false }
+    std.sys.Fs.create_dir_mode(claim.target.clone(), 0o700) catch { std.sys.IoError { .. } => made = false }
     if !made {
         std.sys.Stdio.eprintln("[chat-directories] kept a chat folder at ${claim.path} because its path is in use")
         return
     }
     let moved = true
-    std.sys.Fs.rename(claim.path.clone(), claim.target.clone()) catch { _ => moved = false }
+    std.sys.Fs.rename(claim.path.clone(), claim.target.clone()) catch { std.sys.IoError { .. } => moved = false }
     if !moved {
-        std.sys.Fs.remove(claim.target.clone()) catch { _ => () }
+        std.sys.Fs.remove(claim.target.clone()) catch { std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("[chat-directories] kept a chat folder at ${claim.path} because its path is in use")
+            return
+        } }
         let second = true
-        std.sys.Fs.rename(claim.path.clone(), claim.target.clone()) catch { _ => second = false }
+        std.sys.Fs.rename(claim.path.clone(), claim.target.clone()) catch { std.sys.IoError { .. } => second = false }
         if !second {
             std.sys.Stdio.eprintln("[chat-directories] kept a chat folder at ${claim.path} because its path is in use")
             return
         }
     }
-    std.sys.Fs.remove(claim.quarantine.clone()) catch { _ => () }
+    std.sys.Fs.remove(claim.quarantine.clone()) catch { std.sys.IoError { .. } => {
+        std.sys.Stdio.eprintln("[chat-directories] could not remove an empty cleanup folder")
+    } }
 }
 
 priv fn cl_remove(quarantine: str, mut failed: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } {
     let removed = true
-    std.sys.Fs.remove_tree(quarantine) catch { _ => removed = false }
+    std.sys.Fs.remove_tree(quarantine) catch { std.sys.IoError { .. } => removed = false }
     if removed { return }
     let exists = true
-    let _ = std.sys.Fs.lstat(quarantine) catch { _ => { exists = false; std.sys.Stat { kind: .File, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 } } }
+    let _ = std.sys.Fs.lstat(quarantine) catch { std.sys.IoError { .. } => { exists = false; std.sys.Stat { kind: .File, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 } } }
     if !exists { return }
     if !failed.contains(quarantine.clone()) { failed.push(quarantine.clone()) }
     std.sys.Stdio.eprintln("[chat-directories] could not finish removing $quarantine; retrying on the next check")
@@ -253,19 +274,24 @@ priv fn cl_claim(capture: ChatCapture, random: std.sync.Mutex<u64>) -> Option<Ch
     }
     let quarantine = "${capture.root}/.reclaiming-${seeded.0}"
     let made = true
-    std.sys.Fs.create_dir_mode(quarantine.clone(), 0o700) catch { _ => made = false }
+    std.sys.Fs.create_dir_mode(quarantine.clone(), 0o700) catch { std.sys.IoError { .. } => made = false }
     if !made { return .None }
     let at = capture.target.rfind("/") ?? 0
     let leaf = capture.target[at + 1..capture.target.len()].clone()
     let claimed_path = cl_join(quarantine.clone(), leaf)
     let renamed = true
-    std.sys.Fs.rename(capture.target.clone(), claimed_path.clone()) catch { _ => renamed = false }
+    std.sys.Fs.rename(capture.target.clone(), claimed_path.clone()) catch { std.sys.IoError { .. } => renamed = false }
     if !renamed {
-        std.sys.Fs.remove(quarantine.clone()) catch { _ => () }
+        std.sys.Fs.remove(quarantine.clone()) catch { std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("[chat-directories] deleted chat folder cleanup failed")
+        } }
         return .None
     }
     let matched = false
-    let st = std.sys.Fs.lstat(claimed_path.clone()) catch { _ => std.sys.Stat { kind: .File, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 } }
+    let st = std.sys.Fs.lstat(claimed_path.clone()) catch { std.sys.IoError { kind, .. } => {
+        if !(kind is .NotFound) && !(kind is .NotDir) { std.sys.Stdio.eprintln("[chat-directories] deleted chat folder cleanup failed") }
+        std.sys.Stat { kind: .File, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 }
+    } }
     if st.kind is .Dir && st.dev == capture.dev && st.inode == capture.inode { matched = true }
     if matched {
         return .Some(ChatClaim { quarantine, path: claimed_path, target: capture.target.clone(), capture: capture.clone() })
@@ -297,7 +323,7 @@ priv fn cl_inside(root: str, path: str) -> bool {
 priv fn cl_referenced(capture: ChatCapture, refs: Vec<str>) -> bool {
     for reference in refs {
         for alias in capture.aliases {
-            if cl_inside(alias.clone(), reference.clone()) { return true }
+            if cl_inside(alias.clone(), reference) { return true }
         }
     }
     false
@@ -328,7 +354,7 @@ priv fn cl_list_sessions(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
         pages_read += 1
         if pages_read > 1000 { return .None }
         let path = if cursor.is_empty() { "/api/session?order=asc&limit=200" } else { "/api/session?cursor=${service_part(cursor)}&limit=200" }
-        let doc = service_call(here, path) catch { _ => return .None }
+        let doc = service_call(here, path) catch { ServiceStop { .. } => return .None }
         let list = doc.get("data") ?? return .None
         if !list.is_array() { return .None }
         for i in 0..list.len() {
@@ -410,7 +436,7 @@ priv fn cl_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         if !state.captured.contains(directory.clone()) { to_capture.push(directory.clone()) }
     }
     for directory in to_capture {
-        let found = cl_capture(directory.clone(), roots.clone())
+        let found = cl_capture(directory.clone(), roots)
         match found {
             .Some(capture) => state.captured.insert(directory.clone(), capture),
             .None => cl_pending_drop(mut state, directory.clone()),
@@ -434,7 +460,7 @@ priv fn cl_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let pending_snapshot: Vec<str> = state.pending.clone()
     for directory in pending_snapshot {
         let .Some(capture) = state.captured.lookup(directory.clone()) else { continue }
-        if cl_referenced(capture.clone(), refs.clone()) {
+        if cl_referenced(capture.clone(), refs) {
             cl_pending_drop(mut state, directory)
             continue
         }
@@ -475,7 +501,7 @@ priv fn cl_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
             if capture.target == claim.capture.target { stale.push(dir.clone()) }
         }
         for dir in stale { cl_pending_drop(mut state, dir) }
-        if cl_referenced(claim.capture.clone(), fresh.clone()) {
+        if cl_referenced(claim.capture.clone(), fresh) {
             cl_release(claim)
         } else {
             cl_remove(claim.quarantine.clone(), mut state.failed)

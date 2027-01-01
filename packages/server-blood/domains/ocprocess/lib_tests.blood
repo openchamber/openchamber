@@ -25,7 +25,7 @@ test "failed starts never return a child" {
         for binary in ["/missing/ocprocess", "/bin/false", "/bin/true"] {
             let profile = "${tmp.path()}/${binary.replace("/", "_")}"
             let child = start(binary, profile, 2000) catch {
-                Error.Spawn => { assert binary == "/missing/ocprocess"; continue }
+                Error.Refused { kind } => { assert kind == .NotFound && binary == "/missing/ocprocess"; continue }
                 Error.Exited => { assert binary != "/missing/ocprocess"; continue }
                 _ => { assert false; return }
             }
@@ -326,7 +326,7 @@ test "only the proven process is taken over" {
         // Held by a living owner.
         let busy = try { let c = claim(profile, true)?; if move c is .Some(x) { stop(move x) }; false } catch {
             Error.Profile => true,
-            Error.Invalid | Error.Entropy | Error.Spawn | Error.Exited | Error.Timeout | Error.Output => false,
+            Error.Invalid | Error.Entropy | Error.Spawn | Error.Refused { .. } | Error.Exited | Error.Timeout | Error.Output => false,
             Unowned { .. } => false,
         }
         assert busy
@@ -339,7 +339,7 @@ test "only the proven process is taken over" {
             std.sys.write_text("$profile/$OWNER", bad) catch { _ => { assert false } }
             let blamed = try { let c = claim(profile, true)?; if move c is .Some(x) { stop(move x) }; 0 } catch {
                 Unowned { pid: who } => who,
-                Error.Profile | Error.Invalid | Error.Entropy | Error.Spawn | Error.Exited | Error.Timeout | Error.Output => 1,
+                Error.Profile | Error.Invalid | Error.Entropy | Error.Spawn | Error.Refused { .. } | Error.Exited | Error.Timeout | Error.Output => 1,
             }
             assert blamed == pid && !identity(pid).is_empty()
         }
@@ -355,4 +355,18 @@ test "only the proven process is taken over" {
         let none: Option<Child> = claim(profile, true) catch { _ => { assert false; return } }
         if move none is .Some(x) { stop(move x); assert false }
     }
+}
+
+test "the preload joins the Node options of the person and gives them back" {
+    let env: Vec<str> = ["NODE_OPTIONS=--max-old-space-size=4096", "LANG=C"]
+    preload_option(mut env, "ours()")
+    let head = "NODE_OPTIONS=--max-old-space-size=4096 --import=data:text/javascript;base64,"
+    assert env.len() == 2
+    assert env[0].starts_with(head)
+    let code = std.enc.base64_str(std.bytes.of_str("process.env.NODE_OPTIONS=\"--max-old-space-size=4096\"\nours()"), .Standard)
+    assert env[0] == "$head$code"
+    let bare: Vec<str> = []
+    preload_option(mut bare, "ours()")
+    let plain = std.enc.base64_str(std.bytes.of_str("delete process.env.NODE_OPTIONS\nours()"), .Standard)
+    assert bare == ["NODE_OPTIONS=--import=data:text/javascript;base64,$plain"]
 }

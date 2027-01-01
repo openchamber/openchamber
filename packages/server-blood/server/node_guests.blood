@@ -327,7 +327,7 @@ priv fn node_guest_call(req: http.Request, config: Access, id: str, guest: str, 
 
 priv fn node_guest_generate(config: Access, id: str, guest: str, body: std.json.Value) -> http.Response
     needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
-    let denied = problem(403, "UNSUPPORTED")
+    let denied = json(403, r#"{"error":"UNSUPPORTED"}"#)
     let granted = node_guest_allowed(config, id, guest) ?? return denied
     let link = match node_guest_link(config, id) { .Ok(value) => value, .Err(reason) => return node_guest_failed(reason) }
     let rows = match node_guest_catalog(config, link) { .Ok(value) => value, .Err(reason) => return node_guest_failed(reason) }
@@ -335,7 +335,7 @@ priv fn node_guest_generate(config: Access, id: str, guest: str, body: std.json.
     for row in rows { if field_text(row, "id") == guest && field_text(row, "storageId") == granted { installed = true } }
     // The person can take the permission back while the machine lists its extensions.
     if !installed || node_guest_allowed(config, id, guest) != .Some(granted.clone()) { return denied }
-    let bad = problem(400, "HOST_REJECTED")
+    let bad = json(400, r#"{"error":"HOST_REJECTED"}"#)
     let input = std.json.object()
     let prompt = queue_value(body, "prompt").as_str() ?? return bad
     if !node_guest_text(prompt, 64000) { return bad }

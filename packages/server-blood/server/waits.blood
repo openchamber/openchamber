@@ -172,19 +172,29 @@ priv fn waits_tell(mut q: QueueOwner, sessions: Vec<str>) {
     }
 }
 
+priv fn waits_read_text(file: str, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } fails { ServiceStop } {
+    let text = std.sys.Fs.read_text(file) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return .Some("") }
+            std.sys.Stdio.eprintln("[extension-waits] $WAITS_FILE could not be read")
+            queue.with_mutex { mut q => q.waits.loading = false; q.waits.stuck = true }
+            fail ServiceStop { status: 500, message: "Failed to load waits" }
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("[extension-waits] $WAITS_FILE could not be read")
+            queue.with_mutex { mut q => q.waits.loading = false; q.waits.stuck = true }
+            fail ServiceStop { status: 500, message: "Failed to load waits" }
+        },
+    }
+    .Some(text)
+}
+
 priv fn waits_load(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
     if queue.with_mutex({ mut q => q.waits.loaded }) { return }
     let file = "${config.profile.path}/$WAITS_FILE"
     let now = machine_time()
     let found: (Vec<ocwait.Saved>, u64) = ([], 0)
-    let raw: Option<str> = .Some(std.sys.Fs.read_text(file) catch {
-        std.sys.IoError { kind: .NotFound, .. } => "",
-        _ => {
-            std.sys.Stdio.eprintln("[extension-waits] $WAITS_FILE could not be read")
-            queue.with_mutex { mut q => q.waits.loading = false; q.waits.stuck = true }
-            fail ServiceStop { status: 500, message: "Failed to load waits" }
-        },
-    })
+    let raw = waits_read_text(file, queue)?
     if raw is .Some(text) && !(text.is_empty() && !(std.sys.Fs.exists(file) ?? true)) {
         if ocwait.saved_read(text, now) is .Some(read) { found = read.clone() } else {
             let backup = "$file.corrupt-$now"
@@ -254,7 +264,7 @@ priv fn waits_drop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 priv fn waits_ask(config: Access, method: str, path: str, body: Option<str> = .None) -> (u16, std.json.Value, str) needs { http.Client } {
     let .Some(req) = signed_request(config, path, body, method == "DELETE", false) else { return (0, .Null, "fetch failed") }
     let reply = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout { connect_ms: 15000, headers_ms: 15000, idle_ms: 15000, total_ms: 15000 })) catch {
-        _ => return (0, .Null, "fetch failed"),
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => return (0, .Null, "fetch failed"),
     }
     let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
     if reply.status >= 200 && reply.status < 300 { return (reply.status, service_data(doc), "") }
@@ -472,7 +482,7 @@ priv fn waits_tick(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 }
 
 priv fn waits_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
-    needs { std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native } {
+    needs { PullReader, ocrepo.Native, FetchNative, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native } {
     loop {
         let _ = ready.recv() ?? break
         loop {
@@ -482,7 +492,7 @@ priv fn waits_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
             // Others may take what is left meanwhile.
             if !(turn is .Nothing) { let _ = ready.try_send(1) }
             match turn {
-                .Nothing => break,
+                .Nothing => { if !pulls_step(config, pages, queue, ready) { break } },
                 .Load => { let _ = try waits_load(config, queue) },
                 .Check(due) => provide { TimerGate(config, pages) } { waits_check(config, queue, due) },
                 .Wake(session) => {
@@ -505,7 +515,7 @@ priv fn waits_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 }
 
 priv fn waits_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
-    needs { std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, std.tasks.Tasks } {
+    needs { PullReader, ocrepo.Native, FetchNative, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, std.tasks.Tasks } {
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         for _ in 0..WAITS_LANES { tasks.push_linear(fork { waits_lane(config, pages, queue, ready) }) }

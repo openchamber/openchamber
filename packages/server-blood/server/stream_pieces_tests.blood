@@ -121,7 +121,7 @@ test "deleted and moved events go out without a confirmed folder" {
         let gone = "data: {\"type\":\"session.deleted\",\"data\":{\"sessionID\":\"ses_b\"}}\n\n"
         let named = "data: {\"type\":\"session.deleted\",\"data\":{\"sessionID\":\"ses_b\",\"title\":\"t\"}}\n\n"
         let moved = "data: {\"type\":\"session.updated\",\"data\":{\"sessionID\":\"ses_b\",\"location\":{\"directory\":\"/a\"}}}\n\n"
-        for raw in [stream_of([("ses_b", 5)]), moved, gone.clone(), stream_of([("ses_b", 5), ("ses_b", 6)]), named.clone()] {
+        for raw in [stream_of([("ses_b", 5)]), moved, gone, stream_of([("ses_b", 5), ("ses_b", 6)]), named] {
             let places = stream_places()
             stream_events(mut places, config, 7, raw, http.FlightId.new(1), 1, true, 0)
             let filter = stream_taken(mut places)

@@ -38,6 +38,8 @@ priv struct Access {
     // The session the user hands to a lead right now.
     handing: str = "",
     lead_private: bool = false,
+    // Agents of the lead in question with work in the background, and since when.
+    lead_jobs: Map<str, u64> = Map.new(),
     move_session: str = "",
     fork_root: Profile = Profile {},
     session_work_root: Profile = Profile {},
@@ -152,6 +154,8 @@ priv struct Access {
     foreground_host: str = "",
     desktop_lan_blocked: str = "",
     open_ui: bool = false,
+    // Names this start of a container for its health check.
+    container: str = "",
     cli_ui: bool = false,
     chats_root: str = "",
     proxy_origin: str = "",
@@ -776,7 +780,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) }
     }
     // Scheduled tasks ask only for a sign-in. Their handlers answer the rest.
-    if task_route(req.route_id) || (req.route_id == 310 || req.route_id == 311) && task_runs_here(config) { return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) } }
+    if task_route(req.route_id) || (req.route_id == 310 || req.route_id == 311 || pull_watch_route(req.route_id)) && task_runs_here(config) { return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) } }
     if local_timer_route(req.route_id) {
         if !(config.managed || (schedule_core(config) && (schedule_route(req.route_id) || pull_watch_route(req.route_id)))) || config.supervised.is_some() ||
             !config.satellite.is_empty() || !config.move_session.is_empty() {

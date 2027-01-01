@@ -25,7 +25,7 @@ priv fn tree_pin_list_valid(value: str) -> bool {
 
 priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitindex.Operation, body: std.json.Value, tree: Option<TreeScope>,
     config: Access, home: str, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, naming: bool = false,
-    creating: bool = false) -> http.Response
+    creating: bool = false, pull: octree.Pull = octree.Pull {}) -> http.Response
     needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let ticket = q.enqueue()
@@ -47,7 +47,7 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
     pending = false
     let result = problem(500, "Git operation failed")
     if tree is .Some(scope) {
-        result = tree_apply(scope, body, config, home, meta, pages, deadline, mut pin, naming, creating)
+        result = tree_apply(scope, body, config, home, meta, pages, deadline, mut pin, naming, creating, pull)
     } else if meta.route_id >= 240 {
         result = refs_apply(bound, body, config, home, meta, pages, deadline)
     } else {
@@ -72,7 +72,7 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
 priv fn git_write(req: http.Request, meta: http.RequestMeta, config: Access, home: str,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>, control_move: Option<std.json.Value> = .None,
     name_root: str = "", creating: bool = false) -> http.Response
-    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+    needs { occapabilities.Idna, occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let pin = ""
     git_write_pinned(req,meta,config,home,pages,owner,mut pin,control_move,name_root,creating)
@@ -175,15 +175,7 @@ priv fn integrate_git_failed(path: str, args: str, detail: str) -> str {
 }
 
 // The old server knows "~" in most folders, which then needs the home folder here.
-priv fn write_dir_target(raw: str, home: str = "") -> str needs { std.sys.Fs } {
-    let trimmed = raw.trim()
-    if !home.is_empty() && (trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\")) {
-        trimmed = if trimmed.len() > 2 { "$home/${trimmed[2..trimmed.len()]}" } else { home.clone() }
-    }
-    if trimmed.starts_with("/") { return std.path.normalize(trimmed.clone()) }
-    let cwd = std.sys.Fs.resolve("/proc/self/cwd") ?? "/"
-    std.path.normalize(std.path.join(cwd, trimmed.clone()))
-}
+priv fn write_dir_target(raw: str, home: str = "") -> str needs { std.sys.Fs } { ocdirlock.asked(raw, home) }
 
 priv fn write_dir_error(target: str) -> str needs { std.sys.Fs, std.os.Libc } {
     let fault = git_folder_fault(target)
@@ -200,7 +192,7 @@ priv fn legacy_git_error(route: u32, message: str) -> http.Response {
 priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Access, home: str,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>, mut pin: str,
     control_move: Option<std.json.Value> = .None, name_root: str = "", creating: bool = false) -> http.Response
-    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+    needs { occapabilities.Idna, occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let config = original.clone()
     if !pin.is_empty() { config.git_live.pin = pin.clone() }
@@ -370,9 +362,6 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
                 if tree_claims_fork(data, config.git_store) {
                     return json(400, r#"{"error":"Invalid contributor worktree request","code":"INVALID_CONTRIBUTOR_WORKTREE"}"#)
                 }
-                if !answer_unique(data) || selected != config.root { return problem(403, "Worktree not authorized") }
-                // Only contributor_create derives the remote from a verified PR.
-                if !config.git_store { return problem(403, "Worktree not authorized") }
             }
         }
         if config.managed && (meta.route_id == 285 || meta.route_id == 286) &&
@@ -397,6 +386,14 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         // The repository gets its number even when Git then refuses the worktree.
         if meta.route_id == 272 { let _ = contributor_repository(bound.common_dir, config.profile.path) }
     }
+    let pull = octree.Pull {}
+    if (meta.route_id == 270 || meta.route_id == 272) && tree is .Some(scope) && !(data.get("changeRequestSource") ?? .Null).is_null() {
+        let ready = pull_prepare(config, selected, home, data, meta.route_id == 272, pages) { body, asked =>
+            let look = http.RequestMeta { request_id: meta.request_id, conn_id: meta.conn_id, route_id: 270 }
+            owner.with { mut state => tree_queued(mut state, bound, op, body, scope, config, home, look, pages, mut pin, asked) }
+        }
+        match ready { .Ok(plan) => { data = plan.body.clone(); pull = plan.pull.clone() }, .Err(answer) => return answer.clone() }
+    }
     owner.with { mut state =>
         repo_select(mut state, config.root)
         if state.checkout.is_none() {
@@ -408,9 +405,27 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         let q = queue.clone()
         let marked = meta.route_id == 274 || meta.route_id == 275
         let before = if marked { std.sys.Fs.read_text("${bound.common_dir}/config") ?? "" } else { "" }
-        let result = git_apply(mut q, bound, op, data, tree, config, home, meta, pages, mut pin, !name_root.is_empty(), creating)
+        let result = git_apply(mut q, bound, op, data, tree, config, home, meta, pages, mut pin, !name_root.is_empty(), creating, pull)
         if marked && (std.sys.Fs.read_text("${bound.common_dir}/config") ?? "") != before { tree_push(config, pages, config.root, 1) }
         state.queue = .Some(move q)
         move result
     }
+}
+
+// One look at a worktree that could be made, in the line of everything that changes the repository.
+priv fn tree_queued(mut state: RepoOwner, bound: ocrepo.Checkout, op: ocgitindex.Operation, body: std.json.Value, scope: TreeScope, config: Access, home: str,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, pull: octree.Pull) -> http.Response
+    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
+    repo_select(mut state, bound.root)
+    if state.checkout.is_none() {
+        state.checkout = .Some(bound.clone())
+        state.queue = .Some(ocrepo.Writes.new(bound))
+    }
+    if state.checkout != .Some(bound.clone()) { return problem(409, "Checkout changed") }
+    let .Some(queue) = state.queue else { return problem(409, "Checkout unavailable") }
+    let q = queue.clone()
+    let result = git_apply(mut q, bound, op, body, .Some(scope.clone()), config, home, meta, pages, mut pin, false, false, pull)
+    state.queue = .Some(move q)
+    move result
 }
