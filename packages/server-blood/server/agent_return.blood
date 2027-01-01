@@ -335,7 +335,7 @@ priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
                 }
             }
             far_team(config,pages,queue)
-            return_pass(config,queue,mut watch,pages.with_mutex { mut p => std.mem.replace(mut p.node_events.outboxes,Set.new<str>()) })
+            if leads(config) { return_pass(config,queue,mut watch,pages.with_mutex { mut p => std.mem.replace(mut p.node_events.outboxes,Set.new<str>()) }) }
         }
     }
 }

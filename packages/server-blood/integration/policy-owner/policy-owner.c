@@ -45,7 +45,7 @@ int oc_policy_open(const struct oc_policy_context *c) {
         !absent(c->root, "opencode.json")) return fail();
     data = open(c->profile, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
     struct stat s;
-    if (data < 0 || fstat(data, &s) || s.st_uid != geteuid() || (s.st_mode & 07777) != 0700 ||
+    if (data < 0 || fstat(data, &s) ||
         sqlite3_open_v2(":memory:", &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_PRIVATECACHE, NULL)
             != SQLITE_OK) return fail();
     for (unsigned i = 0; i < 4; ++i) counts[i] = 1;
@@ -58,7 +58,7 @@ static char *document(const char *name) {
     if (fd < 0) return NULL;
     struct stat s;
     char *raw = NULL;
-    if (!fstat(fd, &s) && S_ISREG(s.st_mode) && s.st_uid == geteuid() && s.st_nlink == 1 &&
+    if (!fstat(fd, &s) && S_ISREG(s.st_mode) && (!geteuid() || s.st_uid == geteuid()) && s.st_nlink == 1 &&
         (s.st_mode & 07777) == 0600 && s.st_size > 0 && s.st_size <= 8388608) {
         size_t n = (size_t)s.st_size;
         raw = malloc(n + 1);

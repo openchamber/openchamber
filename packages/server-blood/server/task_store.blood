@@ -411,7 +411,7 @@ priv fn task_approve_loop(config: Access, project: str, path: str, fingerprint: 
 // Worktrees of finished runs that still have to be removed.
 
 priv fn task_cleanup_fits(row: std.json.Value) -> bool {
-    for key in ["projectDirectory", "worktreeDirectory"] { if !(octasks.get(row, key).as_str() ?? "").starts_with("/") { return false } }
+    for key in ["projectDirectory", "worktreeDirectory"] { if !ocdirlock.rooted(octasks.get(row, key).as_str() ?? "") { return false } }
     for key in ["projectID", "directoryIdentity", "sessionID"] { if (octasks.get(row, key).as_str() ?? "").is_empty() { return false } }
     let phase = octasks.get(row, "phase").as_str() ?? ""
     task_name_fits(octasks.get(row, "projectID").as_str() ?? "") && (phase == "waiting" || phase == "removing") &&

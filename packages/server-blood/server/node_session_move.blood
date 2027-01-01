@@ -277,6 +277,7 @@ priv fn move_settle(work: MoveWork, operation: str, job: std.json.Value) -> std.
 priv fn move_recover(work: MoveWork)
     needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
         std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Stdio } {
+    if !MoveWriters.save(.Left) { return }
     let .Some(state) = MoveWriters.state() else { return }
     if state.jobs.is_empty() { return }
     let .Some(store) = node_store(work.config) else { return }

@@ -103,6 +103,13 @@ priv fn desktop_refresh(mut config: Access, pages: std.sync.Shared<std.sync.Mute
     if config.desktop_channel { config.token = pages.with_mutex { mut p => p.desktop_token.clone() } }
 }
 
+// The config with the key of the window as it is now. The launch key opens nothing once the window sent its own.
+priv fn desktop_now(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Access {
+    let now = config.clone()
+    desktop_refresh(mut now, pages)
+    now
+}
+
 // Workers retain the launch config, but the window can rotate its token.
 priv fn local_client_token(auth: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { occrypt.Crypto } {
     if config.desktop_channel {

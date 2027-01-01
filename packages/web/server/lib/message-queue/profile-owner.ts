@@ -70,7 +70,8 @@ const checkQueue = (file: string, delivered: Map<string, string>) => {
 // SAFETY: A killed Blood server can leave its managed child working in this directory.
 // Only Blood knows how to reclaim it. Never read credentials or signal it here.
 const checkWorker = (dataDir: string) => {
-  const cwd = path.join(fs.realpathSync(dataDir), 'opencode');
+  const root = fs.realpathSync(dataDir);
+  const cwd = path.join(root, 'opencode');
   for (const pid of fs.readdirSync('/proc')) {
     if (!/^\d+$/.test(pid)) continue;
     let current;
@@ -80,7 +81,7 @@ const checkWorker = (dataDir: string) => {
       if (isRecord(error) && ['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes(String(error.code))) continue;
       throw error;
     }
-    if (current === cwd) throw new Error('Restart Blood and stop it cleanly before switching servers');
+    if (current === cwd || (current.startsWith(`${root}/server-`) && /^server-\d+\.opencode$/.test(path.basename(current)))) throw new Error('Restart Blood and stop it cleanly before switching servers');
   }
 };
 
@@ -90,6 +91,21 @@ const checkQueues = (dataDir: string) => {
     if (/^message-queue\.blood(?:\.[0-9a-f]{16})?\.json$/.test(name)) checkQueue(path.join(dataDir, name), delivered);
   }
   return delivered;
+};
+
+// A Blood server beside the first one holds server-2.lock and so on.
+const checkOthers = (dataDir: string) => {
+  for (const name of fs.readdirSync(dataDir)) {
+    if (!/^server-\d+\.lock$/.test(name)) continue;
+    const fd = fs.openSync(path.join(dataDir, name), fs.constants.O_RDWR | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    try {
+      const result = spawnSync('/usr/bin/flock', ['-nx', '0'], { stdio: [fd, 'ignore', 'ignore'] });
+      if (result.error) throw result.error;
+      if (result.status !== 0) throw new Error('Another server already uses this profile');
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
 };
 
 export const holdProfile = (dataDir: string, instanceId: string) => {
@@ -115,6 +131,7 @@ export const holdProfile = (dataDir: string, instanceId: string) => {
     if (result.status !== 0 || held.dev !== stat.dev || held.ino !== stat.ino) {
       throw new Error('Another server already uses this profile');
     }
+    checkOthers(dataDir);
     checkWorker(dataDir);
     return checkQueues(dataDir);
   } catch (error) {

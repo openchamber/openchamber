@@ -46,7 +46,7 @@ priv fn matches_file(dir: std.os.DirFd, name: str, fd: std.os.Fd, links: u64) ->
 priv fn marker(src: Source, s: ocschedule.Scope, proof: LockProof, profile: std.os.DirFd, dir: std.os.DirFd,
     fd: std.os.Fd) -> Option<str> needs { std.os.Libc } {
     let st = fd.fstat() ?? return .None
-    let fields: Vec<str> = [proof.ticket.clone(),proof.generation.clone(),proof.profile.clone(),private_pin(profile)?,
+    let fields: Vec<str> = [proof.ticket.clone(),proof.generation.clone(),proof.profile.clone(),pin(profile)?,
         private_pin(dir)?,src.id.clone(),src.machine.clone(),s.owner.clone(),s.access.directory.clone(),
         "${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}"]
     .Some("oc-schedule-lock-v1:${std.enc.hex_32(std.crypto.sha256(std.json.encode(fields)))}")
@@ -109,7 +109,7 @@ pub fn recover_lock(src: Source, s: ocschedule.Scope, proof: LockProof) -> ocdis
     defer profile.close_quiet()
     let dir = profile.open_dir_at_nofollow(ocdirlock.settled(profile,proof.profile,"projects") ?? return reply(409)) ?? return reply(409)
     defer dir.close_quiet()
-    if private_pin(profile).is_none() || private_pin(dir).is_none() { return reply(409) }
+    if pin(profile).is_none() || private_pin(dir).is_none() { return reply(409) }
     let anchor = anchor_name(src)
     let name = "${filename(src.id)}.lock"
     if absent(profile,anchor) { return reply(if absent(dir,name) && absent(profile,"$anchor.pending") { 200 } else { 409 }) }
@@ -143,7 +143,7 @@ priv fn commit_checked(src: Source, s: ocschedule.Scope, base: Snapshot, candida
     defer profile.close_quiet()
     let dir = profile.open_dir_at_nofollow(ocdirlock.settled(profile,proof.profile,"projects") ?? return reply(409)) ?? return reply(409)
     defer dir.close_quiet()
-    if private_pin(profile).is_none() || private_pin(dir) != .Some(base.store.clone()) { return reply(409) }
+    if pin(profile).is_none() || private_pin(dir) != .Some(base.store.clone()) { return reply(409) }
     let config = filename(src.id)
     let name = "$config.lock"
     let anchor = anchor_name(src)

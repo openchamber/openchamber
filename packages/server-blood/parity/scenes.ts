@@ -39,8 +39,15 @@ export type Scene = { name: string; core?: Core; world?: Record<string, Answer |
   listen?: boolean;
   // A read that fails halfway: how many of the requests sent beside the failed one still go out is a race.
   loose?: boolean;
+  // Keeps what was asked before a step that gives the service other answers. Without it only what came after counts.
+  whole?: boolean;
   // The sessions of this scene. What a server still does about the sessions of the last one is not compared.
   mine?: string };
+// How often a server asked the sign-in broker meanwhile is chance, and so are the secrets in it.
+const polled = <T extends { url: string; body: string }>(list: T[]): T[] => {
+  const fixed = list.map((item) => /\/v1\/oauth\/linear\/|linear\.app\/oauth\/token/.test(item.url) ? { ...item, body: item.body.replace(/"(state|claimSecret)":"[^"]*"/g, '"$1":"<random>"').replace(/code_verifier=[\w-]+/, 'code_verifier=<random>') } : item);
+  return fixed.filter((item, i) => !item.url.endsWith('/linear/poll') || fixed.findIndex((one) => one.url === item.url && one.body === item.body) === i);
+};
 type Seen = { answers: Json; asked: Json; core: Json; files: Json; heard?: Json };
 export type Difference = { scene: string; place: string; old: string; now: string };
 
@@ -173,7 +180,7 @@ const formed = (item: { headers: Record<string, string>; body: string }) => {
   return { ...item, headers: { ...item.headers, 'content-type': item.headers['content-type']?.replace(mark, '<line>') ?? '' }, body: parts.join('\n') };
 };
 // The library of the old server names itself and the computer in every request.
-const bare = (item: { url: string; headers: Record<string, string> }) => (/\/(speech|transcriptions|speak|listen)$|^https:\/\/(speech\.example\.com|host\.docker\.internal|huggingface\.co|raw\.githubusercontent\.com|files\.pythonhosted\.org)|\/releases\/download\//.test(item.url)
+const bare = (item: { url: string; headers: Record<string, string> }) => (/\/(speech|transcriptions|speak|listen)$|^https:\/\/(speech\.example\.com|host\.docker\.internal|huggingface\.co|raw\.githubusercontent\.com(?!\/openchamber\/openchamber\/)|files\.pythonhosted\.org)|\/releases\/download\/(?!canary\/)/.test(item.url)
   ? { ...item, headers: Object.fromEntries(Object.entries(item.headers).filter(([name]) => !/^(x-stainless-|user-agent$)/.test(name))) } : item) as never;
 const sound = (bytes: Buffer) => (bytes.length > 200_000 || bytes.includes(0) ? `${bytes.length} bytes ${createHash('sha256').update(bytes).digest('hex')}` : bytes.toString('utf8'));
 // Approvals are signed with a secret the server made up, unless the scene gave it one.
@@ -240,9 +247,13 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   // The name of a voice key is a secret of each server too. `<key 0>` is the first one a scene saw.
   const names: string[] = [];
   const named = (text: string) => text.replace(/("(?:keyId|openaiCompatibleKeyId)":")([\w-]{43})"/g, (_, head: string, id: string) => { if (!names.includes(id)) names.push(id); return `${head}<key ${names.indexOf(id)}>"`; });
+  type Asked = { method: string; url: string; headers: Record<string, string>; body: string };
+  const outside = async () => await (await fetch(server.world ?? '')).json() as Asked[];
+  const earlier: Asked[] = [];
   const taken = new Map<string, string>();
   const filled = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_, name) => taken.get(name as string) ?? (name === 'agentToken' ? readFileSync(path.join(server.dir, 'agent-token'), 'utf8') : undefined) ?? `<no ${name as string}>`);
   const ask = async (step: Step): Promise<Json> => {
+    if (step.world && scene.whole) earlier.push(...await outside());
     if (step.core || step.world) await set(step.core, step.world);
     if (step.events) await fetch(`${server.stub}/events`, { method: 'POST', body: JSON.stringify(step.events) });
     if (!step.target) { await Bun.sleep(step.settle ?? 0); return null; }
@@ -275,7 +286,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const answers: Json[] = [];
   for (const step of scene.steps) answers.push(step.together ? await Promise.all(step.together.map(ask)) : await ask(step));
   end.abort();
-  const asked = await (await fetch(server.world ?? '')).json() as { method: string; url: string; headers: Record<string, string>; body: string }[];
+  const asked = polled([...earlier, ...await outside()]);
   // Blood's client asks once more when the line is cut in the middle of a GET.
   const cut = JSON.stringify([scene.world, scene.steps]).includes('"drop":true');
   const core = await (await fetch(server.stub)).json() as { method: string; path: string; body: string }[];
@@ -342,8 +353,8 @@ async function daily(files: string[], mode: string, cases: string, state: string
   const blood = servers.at(-1) as Server;
   let known = 0, wrong = 0, played = 0;
   for (const [i, { key, scene }] of list.entries()) {
-    // Worktree scenes share one repository, so each sees the branches of those before it.
-    if ((/^worktree /.test(scene.name) ? 0 : i % parts) !== part || only && !only.test(key)) continue;
+    // Neighbours stay together: a scene may see what the one before it left, and so did the recording.
+    if (Math.floor(i * parts / list.length) !== part || only && !only.test(key)) continue;
     const want = kept.get(key);
     if (!want) { wrong += 1; console.log(`DIFFERENT\t${key}\tnot recorded, record again`); continue; }
     const began = Date.now();

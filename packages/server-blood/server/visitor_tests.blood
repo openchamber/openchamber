@@ -14,3 +14,22 @@ test "a visitor of a server without a password hears its events and has a name f
         assert admission(closed, locked, BrowserSession {}) is .Reply(_)
     }
 }
+
+test "without a password a key that opens nothing closes no terminal, another site and a relay still meet a closed door" {
+    provide { std.sys.Host, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, occrypt.Crypto, std.os.Libc } {
+        let config = Access { root: "/project", port: 4321, upstream: 4096, token: "owner", profile: Profile { path: "/profile" }, web_session: true, open_ui: true, relay_proof: RELAY_TEST_PROOF }
+        let socket = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer oc_client_gone\r\n"
+        let open = BrowserSession { open: true }
+        assert admission(forward_test_req("GET", "/api/terminal/ws", "${socket}Origin: http://127.0.0.1:4321\r\n", "", 9)?, config, open) is .Proceed
+        assert admission(forward_test_req("GET", "/api/terminal/ws", "${socket}Origin: https://other.example\r\n", "", 9)?, config, open) is .Reply(_)
+        assert admission(forward_test_req("GET", "/api/terminal/ws", "${socket}X-OpenChamber-Relay-Proof: $RELAY_TEST_PROOF\r\n", "", 9)?, config, open) is .Reply(_)
+        // A server whose password was refused, or one that only its launcher may ask, stays closed without a key.
+        for shut in [Access { root: "/project", port: 4321, upstream: 4096, token: "owner", profile: Profile { path: "/profile" } }, Access { root: "/project", port: 4321, upstream: 4096, token: "owner", profile: Profile { path: "/profile" }, web_session: true, password_configured: true }] {
+            let doors: Vec<(u32, str)> = [(9, "/api/terminal/ws"), (832, "/api/dev-tunnel")]
+            for (route, path) in doors {
+                assert admission(forward_test_req("GET", path, "${socket.split("Authorization")[0]}Origin: http://127.0.0.1:4321\r\n", "", route)?, shut, BrowserSession {}) is .Reply(_)
+            }
+        }
+        assert admission(forward_test_req("GET", "/api/terminal/sessions", "Authorization: Bearer oc_client_gone\r\n", "", 5)?, config, open) is .Reply(_)
+    }
+}

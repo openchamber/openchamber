@@ -343,7 +343,7 @@ priv fn dream_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     while dream_pause(stop, rest) {
         rest = 3600000
         let here = opencode_here(config, pages)
-        if !valid_profile(here) { continue }
+        if !valid_profile(here) || !leads(here) { continue }
         if !clean { clean = dream_leftovers(here, pages, links) ?? false }
         let settings = limit_settings(here)
         if queue_value(settings, "agentMemoryToolEnabled") != .Bool(true) || queue_value(settings, "agentMemoryDreamingEnabled") != .Bool(true) { continue }

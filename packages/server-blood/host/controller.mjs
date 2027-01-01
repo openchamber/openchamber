@@ -202,6 +202,14 @@ export async function launchBloodChild(config, options, prepareEnvironment) {
     });
     const deadline = new AbortController();
     const lines = createInterface({ input: child.stderr });
+    const secrets = [options.desktopClientToken, options.uiPassword, env.OPENCHAMBER_LOCAL_TOKEN].filter(Boolean);
+    let said = '';
+    lines.on('line', line => {
+      for (const secret of secrets) line = line.replaceAll(secret, '***');
+      if (!line.trim()) return;
+      said = line.slice(0, 500);
+      config.onLine?.(line);
+    });
     let active = false;
     let stopping = false;
     let disconnect;
@@ -216,7 +224,7 @@ export async function launchBloodChild(config, options, prepareEnvironment) {
         clearTimeout(escalate);
         process.off('exit', terminate);
         signal?.removeEventListener('abort', cancel);
-        deadline.abort(new Error('Blood exited before startup completed'));
+        deadline.abort(new Error(`Blood exited before startup completed (${exitSignal ?? `code ${code}`})${said && `: ${said}`}`));
         const event = { pid: child.pid, code, signal: exitSignal, stopping };
         resolve(event);
       });
@@ -244,7 +252,7 @@ export async function launchBloodChild(config, options, prepareEnvironment) {
       stop();
     }
     signal?.addEventListener('abort', cancel, { once: true });
-    const timer = setTimeout(() => deadline.abort(new Error('Blood startup timed out')), config.startTimeoutMs ?? 15000);
+    const timer = setTimeout(() => deadline.abort(new Error(`Blood startup timed out${said && `: ${said}`}`)), config.startTimeoutMs ?? 15000);
     const interrupted = new Promise((_, reject) => {
       deadline.signal.addEventListener('abort', () => reject(deadline.signal.reason), { once: true });
     });
@@ -273,7 +281,7 @@ export async function launchBloodChild(config, options, prepareEnvironment) {
       if (!assigned || assigned > 65535 || (port && assigned !== port)) throw new Error('Invalid assigned port');
       const readHealth = () => probe(assigned, deadline.signal, socketPath, env.OPENCHAMBER_LOCAL_TOKEN);
       let health = await readHealth();
-      if (trustDesktopClientToken) await Promise.race([trustDesktopClientToken(options.desktopClientToken), interrupted]);
+      if (trustDesktopClientToken) await Promise.race([trustDesktopClientToken(options.desktopClientToken, config.startTimeoutMs), interrupted]);
       deadline.signal.throwIfAborted();
       active = true;
       disconnect = config.connectDesktop?.(desktopCallbacks(options, () => active));

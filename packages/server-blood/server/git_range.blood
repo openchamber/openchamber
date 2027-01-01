@@ -132,7 +132,7 @@ priv fn git_range_fetch(root: str, name: str) -> bool
     let branch = remote_path[slash + 1..remote_path.len()].clone()
     if branch == "HEAD" || branch.starts_with("-") || remote.starts_with("-") ||
         remote.contains("\0") || branch.contains("\0") { return false }
-    let env: Vec<str> = ["PATH=/usr/bin:/bin", "HOME=${std.sys.Env.var("HOME") ?? ""}", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0"]
+    let env: Vec<str> = ["PATH=/usr/bin:/bin", "HOME=${git_home()}", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0"]
     let check = std.sys.command("/usr/bin/git")
     check.cwd = root.clone()
     check.env = .Some(env.clone())

@@ -43,11 +43,11 @@ pub fn options_file(data_dir: str) -> Result<str, str> {
     if data_dir.is_empty() || data_dir.contains("\0") || !host_absolute(data_dir) {
         return .Err("Guest plugin options need an absolute OpenChamber data dir")
     }
-    .Ok(node_join(data_dir, "guest-plugin-options.json"))
+    .Ok(ocdirlock.wire(node_join(data_dir, "guest-plugin-options.json")))
 }
 
 pub fn options_file_from_extensions(extensions_path: str) -> str {
-    node_join(node_dirname(extensions_path), "guest-plugin-options.json")
+    ocdirlock.wire(node_join(node_dirname(extensions_path), "guest-plugin-options.json"))
 }
 
 pub fn read_store(file: str) -> Result<std.json.Value, str> needs { std.sys.Fs } {

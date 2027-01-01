@@ -224,3 +224,12 @@ pub fn Runtime.deleted(mut r: Runtime, session: str) -> bool needs { std.sys.Fs 
     let rows = r.rows.filter { row => row.page.key.session != session }
     rows.len() == r.rows.len() || commit(mut r, move rows, session)
 }
+
+/// Takes the pages of a server that is gone. False when they could not be written down.
+pub fn Runtime.adopt(mut r: Runtime, other: Runtime) -> bool needs { std.sys.Fs } {
+    let rows: Vec<Row> = []
+    for row in r.rows { rows.push(row.clone()) }
+    let before = rows.len()
+    for row in other.rows { if locate(rows, row.page.key).is_none() { rows.push(row.clone()) } }
+    rows.len() == before || commit(mut r, move rows, "")
+}

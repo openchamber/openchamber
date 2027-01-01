@@ -114,7 +114,7 @@ export class Play {
     else if (who !== 'none') all.authorization = `Bearer ${who}`;
     const payload = raw ?? (body === undefined ? undefined : JSON.stringify(body));
     if (payload !== undefined && !('content-type' in all)) all['content-type'] = 'application/json';
-    const reply = await fetch(server.url + (target.startsWith('/api') ? target : BASE + target), { method, headers: all, body: payload, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
+    const reply = await fetch(server.url + (/^\/(api|auth)/.test(target) ? target : BASE + target), { method, headers: all, body: payload, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
     const bytes = Buffer.from(await reply.arrayBuffer());
     const text = bytes.toString('utf8');
     let parsed: any = text;
@@ -127,7 +127,7 @@ export class Play {
     const reply = await this.send(at, method, target, options).catch((error): Answer => ({ status: 0, headers: {}, body: String(error), text: '' }));
     this.note(step, { status: reply.status, headers: reply.headers, body: reply.body });
     const last = this.records.at(-1) as Record;
-    last.asked = { method, target: (target.startsWith('/api') ? target : BASE + target).split('?')[0] as string, who: options.who === undefined || options.who === 'owner' ? 'owner' : options.who === 'none' ? 'none' : 'device', status: reply.status };
+    last.asked = { method, target: (/^\/(api|auth)/.test(target) ? target : BASE + target).split('?')[0] as string, who: options.who === undefined || options.who === 'owner' ? 'owner' : options.who === 'none' ? 'none' : 'device', status: reply.status };
     return reply;
   }
   async until(step: string, at: Machine, target: string, fits: (body: any, reply: Answer) => boolean, seconds = 30): Promise<Answer> {
@@ -176,10 +176,13 @@ export class Play {
     const named = list.filter((event: any) => !(event?.properties?.accounts ?? []).some((account: any) => account.pendingEnrolments?.some((item: any) => item.deviceName === null) || account.invitation && account.pendingEnrolments?.length));
     // The last state may be told again, and whether that is before or after this look is chance.
     const last = this.lastTold.get(at);
+    // A heartbeat and a look at the accounts both notice a removal. How far the next account
+    // has come when the event leaves depends on which of them is first, on the old server too.
+    if (brief) for (const event of named as any[]) if (event?.properties?.signedOutRemotely?.length && event.properties.status?.machine) event.properties.status.machine = '<the next account>';
     for (const event of named) { const text = JSON.stringify(this.calm(event)); if ((shown.at(-1) ?? last) !== text) shown.push(text); }
     if (shown.length) this.lastTold.set(at, shown.at(-1) as string);
     // How many looks at the way to a new state were told is a matter of speed.
-    if (brief) shown.splice(0, shown.length, ...shown.filter((text, i) => !(shown.slice(i + 1).some((later) => later.includes('"openchamber:account.changed"')) && text.includes('"openchamber:account.changed"') && text.includes('"signedOutRemotely":[]'))));
+    if (brief) shown.splice(0, shown.length, ...shown.filter((text, i) => !(shown.slice(i + 1).some((later) => later.includes('"openchamber:account.changed"') && later.includes('"signedOutRemotely":[]')) && text.includes('"openchamber:account.changed"') && text.includes('"signedOutRemotely":[]'))));
     // The state of sync leaves at most once a second, so which steps on the way it shows is chance. The last one counts.
     if (String(type).includes('sync-changed')) shown.splice(0, shown.length - 1);
     this.note(`${step}: events`, [...new Set(shown)].sort().map((text) => JSON.parse(text) as Json));
@@ -217,7 +220,7 @@ export class Play {
     await this.send(by, 'POST', `/accounts/${account}/keys/enrolments/${id}/approve`, { body: { code: started.code } });
     await this.keysAre(at, 'ready', account);
   }
-  async again(at: Machine, kind: Kind = at.kind) {
+  async again(at: Machine, kind: Kind = at.kind, extra: { [name: string]: string } = {}) {
     at.listening.abort();
     at.server.child.kill('SIGTERM');
     await Promise.race([at.server.child.exited, Bun.sleep(8000)]);
@@ -225,7 +228,7 @@ export class Play {
     await at.server.child.exited;
     // The server inside its box ends a moment after the box, and another one refuses a folder in use.
     await Bun.sleep(1000);
-    await open(at, kind, this.options, at.server.name, true);
+    await open(at, kind, this.options, at.server.name, true, extra);
   }
 }
 

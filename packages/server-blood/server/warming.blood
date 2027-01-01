@@ -20,8 +20,11 @@ priv fn warming_allowed(config: Access) -> bool needs { std.sys.Fs, std.os.Libc 
 
 priv fn warming_start(config: Access) -> Warming needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !warming_allowed(config) { return Warming {} }
-    let file = project_state(config, config.root, WARMING)
-    let owner = ocwarming.Runtime.start_scoped(config.profile.path, machine_time(), config.root, file, WARMING) catch {
+    let common = project_state(config, config.root, WARMING)
+    let file = own_name(config, common)
+    // A server beside the first one begins with what the first one saved.
+    let shared = if file == common || !(std.sys.Fs.exists("${config.profile.path}/$common") ?? false) { WARMING.clone() } else { common }
+    let owner = ocwarming.Runtime.start_scoped(config.profile.path, machine_time(), config.root, file, shared) catch {
         ocwarming.ScopeError.Denied => return Warming { denied: true },
         ocwarming.ScopeError.Corrupt | ocwarming.ScopeError.Unavailable => return Warming {},
     }

@@ -15,7 +15,7 @@ priv fn dead_owner(fd: std.os.Fd) -> bool needs { std.os.Libc } {
     let st = fd.fstat() ?? return false
     let meta = std.sys.stat_meta(st)
     if meta.kind != .File || meta.len == 0 || meta.len > 256 ||
-        std.os.current_euid() != .Some(std.sys.stat_uid(st)) { return false }
+        !ocdirlock.mine(st) { return false }
     let bytes = std.bytes.Bytes.zeroed(257)
     let n = fd.read(mut bytes.slice_mut(0,257)) ?? return false
     if n != meta.len { return false }

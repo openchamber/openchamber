@@ -22,7 +22,7 @@ sqlite3 *ocsearch_open(const char *path, int create) {
         if (fd >= 0) close(fd);
     }
     struct stat s;
-    if (lstat(path, &s) || !S_ISREG(s.st_mode) || s.st_nlink != 1 || s.st_uid != geteuid())
+    if (lstat(path, &s) || !S_ISREG(s.st_mode) || s.st_nlink != 1 || (geteuid() && s.st_uid != geteuid()))
         return (void *)&invalid;
     sqlite3 *db = NULL;
     if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW | SQLITE_OPEN_FULLMUTEX, NULL) != SQLITE_OK

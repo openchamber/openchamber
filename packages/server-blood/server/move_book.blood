@@ -39,6 +39,8 @@ priv enum MoveEdit {
     Job(str, std.json.Value),
     Done(str, std.json.Value),
     Part(str, std.json.Value, std.json.Value),
+    // Takes over the jobs whose server is gone.
+    Left,
     // Nothing to change: confirms that what was written is on the disk.
     Confirm,
 }
@@ -90,7 +92,31 @@ priv fn move_text(state: MoveState) -> str {
         ("jobs", move_object(state.jobs)), ("participants", move_object(state.participants))]).encode()
 }
 
-priv layer MoveBook(config: Access): MoveWriters needs { PushDisk, std.sys.Fs, std.os.Libc } {
+// The process that carries a move out. Another server leaves it alone for as long as that one lives.
+priv fn move_signed(job: std.json.Value) -> std.json.Value needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let instance = match task_process(own_pid()) { .Alive(name) => name, _ => "" }
+    fork_replace(job, "server", squad_fields([("pid", std.json.Value.from_u64(own_pid())), ("instance", .Str(instance))]))
+}
+
+// Jobs of the old server name nobody, and it never runs beside this one.
+priv fn move_foreign(job: std.json.Value) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let server = job.get("server") ?? return false
+    let pid = durable_number(server, "pid")
+    if pid == own_pid() { return false }
+    match task_process(pid) {
+        .Alive(now) => { let was = field_text(server, "instance"); was.is_empty() || was == now },
+        .Unknown => true,
+        .Gone => false,
+    }
+}
+
+priv fn move_own(jobs: Map<str, std.json.Value>) -> Map<str, std.json.Value> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let own: Map<str, std.json.Value> = Map.new()
+    for op in jobs.keys_view() { if jobs.get_cloned(op) is .Some(job) { if !move_foreign(job) { own.insert(op.clone(), job) } } }
+    own
+}
+
+priv layer MoveBook(config: Access): MoveWriters needs { std.sys.Clock, std.sys.Process, PushDisk, std.sys.Fs, std.os.Libc } {
     let held: std.sync.Mutex<MoveMemory> = move_memory(config)
     fn enter(session: str) -> MoveGate {
         if session.is_empty() { return .Free }
@@ -114,10 +140,26 @@ priv layer MoveBook(config: Access): MoveWriters needs { PushDisk, std.sys.Fs, s
     fn save(edit: MoveEdit) -> bool {
         held.with { mut m =>
             if m.broken { return false }
-            let next = m.state.clone()
+            // Another server of this profile may have written since.
+            let turn = store_turn(config.profile.path, "session-moves")
+            defer store_done(turn)
+            let stored = if edit is .Confirm { MoveMemory { state: m.state.clone() } } else { move_journal(config.profile.path) }
+            if stored.broken { m.broken = true; return false }
+            let next = stored.state.clone()
             let text = ""
             match edit {
-                .Job(op, job) => next.jobs.insert(op.clone(), job.clone()),
+                .Job(op, job) => next.jobs.insert(op.clone(), move_signed(job)),
+                .Left => {
+                    let found = move_own(next.jobs)
+                    let fresh = false
+                    for op in found.keys_view() {
+                        let job = found.get_cloned(op) ?? continue
+                        if durable_number(job.get("server") ?? .Null, "pid") == own_pid() { continue }
+                        next.jobs.insert(op.clone(), move_signed(job))
+                        fresh = true
+                    }
+                    if !fresh { next.jobs = found; m.state = next; return true }
+                },
                 .Done(op, to) => {
                     if next.jobs.get_cloned(op) is .Some(job) {
                         if !to.is_null() && !(job.get("source") ?? .Null).is_null() { next.hub.insert(field_text(job, "sessionId"), to.clone()) }
@@ -136,6 +178,7 @@ priv layer MoveBook(config: Access): MoveWriters needs { PushDisk, std.sys.Fs, s
                 return false
             }
             m.state = next
+            m.state.jobs = move_own(m.state.jobs)
             true
         }
     }

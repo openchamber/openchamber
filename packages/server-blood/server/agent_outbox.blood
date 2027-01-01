@@ -99,7 +99,7 @@ priv fn remote_taken(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     let now = queue_value(after,"openchamber")
     let remote = ocdispatch.remote_owner(old) ?? return
     if !queue_value(now,"remoteOwner").is_null() || !field_text(now,"parentID").is_empty() { return }
-    let raw = std.sys.Fs.read_text("${config.profile.path}/$RESULTS") ?? ""
+    let raw = std.sys.Fs.read_text(own_path(config,RESULTS)) ?? ""
     if !raw.is_empty() {
         let rows = queue_value(queue_value(std.json.Value.parse(raw) ?? .Null,"journal"),"entries")
         for i in 0..rows.len() {
@@ -163,7 +163,7 @@ priv fn remote_pass(config: Access, mut watch: RemoteWatch, ended: Set<str> = Se
     if slow { watch.due = now + 15000 }
     let busy: Set<str> = Set.new()
     let wrote: Vec<str> = []
-    if std.sys.Fs.exists("${config.profile.path}/$RESULTS") ?? false {
+    if std.sys.Fs.exists(own_path(config,RESULTS)) ?? false {
         let owner = work_owner(config,50000000) ?? { watch.due = std.num.min(watch.due,now + 2000); return wrote }
         let pending = owner.file.journal.pending()
         release_results(move owner)

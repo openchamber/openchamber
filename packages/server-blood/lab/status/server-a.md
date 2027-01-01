@@ -34,8 +34,6 @@
   - `DELETE /api/config/external-opencode-plugin/global-config`
   - `POST /api/config/external-opencode-plugin/global-config`
   - `DELETE /api/debug/location`
-  - `PUT /api/environment`
-  - `GET /api/environment/claude-sign-in`
   - `GET /api/experimental/blob/{id}/content`
   - `GET /api/experimental/flag`
   - `GET /api/experimental/generate/video/{id}`
