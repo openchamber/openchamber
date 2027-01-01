@@ -215,7 +215,8 @@ priv fn relay_parity(part: u32)
             // The same address refuses everyone else through Relay.
             for (auth,cookie) in [("",""),(keys.gone.clone(),""),("oc_client_0123456789012345678901234567890123456789012",""),
                 ("owner",""),("","oc_local_4321=x")] {
-                if id == 43 || id == 201 || pattern == "/health" { continue }
+                // These answer anybody, as on the old server. System info tells a stranger only what runs here.
+                if id == 43 || id == 201 || id == SYSTEM_INFO || pattern == "/health" { continue }
                 let req = relay_sent(relay_call_as("GET",target,auth,""))
                 if !cookie.is_empty() { req = req.header("cookie",cookie) }
                 let res = app.call(req)

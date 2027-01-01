@@ -1,13 +1,13 @@
 // Plays the same requests on the old server and on Blood while a stand-in
 // desktop app answers the calls behind them: update check, install, restart
 // the SSH port of a linked machine, and the server a window shows behind a proxy with headers of its own.
-// PARTS=live plays one part. PARTS=open asks without the window's key: the old server let anybody
-// on this computer in when there was no password, Blood asks for the key. It is not played by itself.
+// PARTS=live plays one part. PARTS=open,visitors ask without the window's key: with no password
+// anybody on this computer comes in, another site and another name of the host do not.
 //   sudo unshare -n sh -c 'ip link set lo up; exec setpriv --reuid=1000 --regid=1000 --init-groups env HOME=$HOME /usr/bin/node parity/desktop-host.ts <old checkout> <unpacked Blood package>'
 import { fork } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import http from 'node:http';
+import http, { request } from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -16,7 +16,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Line = { step: string; value: Json };
-type Part = 'target' | 'updates' | 'absent' | 'link' | 'forward' | 'live' | 'open';
+type Part = 'target' | 'updates' | 'absent' | 'link' | 'forward' | 'live' | 'open' | 'visitors';
 
 const NODES = '/api/openchamber/nodes';
 const CHECK = '/api/openchamber/update-check?appType=web&currentVersion=1.0.0&reportUsage=false';
@@ -85,6 +85,46 @@ async function part(name: Part, kind: string, old: string, blood: string, home: 
     process.send?.({ port: handle.getPort() });
     return;
   }
+  // A server without a password answers people's own scripts and a browser tab, who have no key of the window.
+  if (name === 'visitors') {
+    const raw = (method: string, route: string, headers: { [key: string]: string }) => new Promise<Json>((resolve, reject) => {
+      const sent = request(base + route, { method, headers, agent: false, timeout: 20_000 }, (reply) => {
+        const chunks: Buffer[] = [];
+        reply.on('data', (chunk: Buffer) => { chunks.push(chunk); if (reply.headers['content-type']?.startsWith('text/event-stream')) { resolve({ status: reply.statusCode ?? 0, body: 'stream' }); reply.destroy(); } });
+        reply.on('end', () => {
+          const text = Buffer.concat(chunks).toString();
+          const error = (() => { try { return JSON.parse(text).error ?? null; } catch { return null; } })();
+          const cookie = (reply.headers['set-cookie'] ?? []).map((value) => value.replace(/_\d+=[^;]+/, '=').replace(/Expires=[^;]+/, 'Expires=<date>')).sort();
+          resolve({ status: reply.statusCode ?? 0, error, cookie });
+        });
+      });
+      sent.on('upgrade', (reply, socket) => { resolve({ status: reply.statusCode ?? 0 }); socket.destroy(); });
+      sent.on('timeout', () => { resolve({ status: 0 }); sent.destroy(); });
+      sent.on('error', reject);
+      sent.end();
+    });
+    const host = new URL(base).host;
+    const visitors: [string, { [key: string]: string }][] = [
+      ['curl', {}],
+      ['browser tab', { origin: base, 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors' }],
+      ['window', { origin: 'openchamber-ui://app', authorization: `Bearer ${token}` }],
+      ['old cookie', { origin: base, cookie: `oc_ui_session_${new URL(base).port}=left-over` }],
+      ['other key', { authorization: 'Bearer something-else' }],
+      ['dead window key', { authorization: `Bearer oc_client_desktop_${'x'.repeat(43)}` }],
+      ['other site', { origin: 'https://other.example', 'sec-fetch-site': 'cross-site' }],
+      ['other name', { host: `other.example:${new URL(base).port}` }],
+    ];
+    const asked: [string, string][] = [['GET', '/'], ['GET', '/health'], ['GET', '/auth/session'], ['GET', '/api/config/settings'], ['GET', '/api/system/info'],
+      ['GET', `/api/fs/list?path=${encodeURIComponent(path.join(home, 'project'))}`], ['GET', '/api/fs/home'], ['GET', NODES], ['GET', '/api/client-auth/clients'],
+      ['GET', '/api/notifications/stream'], ['GET', '/api/passkeys'], ['GET', '/api/guests'], ['GET', '/api/no-such-route'], ['POST', '/api/client-auth/pairing']];
+    for (const [who, headers] of visitors) {
+      for (const [method, route] of asked) {
+        lines.push({ step: `${who}: ${method} ${route.split('?')[0]}`, value: await raw(method, route, { host, ...headers }) });
+      }
+      lines.push({ step: `${who}: terminal socket`, value: await raw('GET', '/api/terminal/ws', { host, ...headers, connection: 'Upgrade', upgrade: 'websocket',
+        'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==' }) });
+    }
+  }
   if (name === 'absent') {
     await step('check', 'GET', CHECK);
     await step('install', 'POST', INSTALL);
@@ -99,12 +139,6 @@ async function part(name: Part, kind: string, old: string, blood: string, home: 
     await step('blocked check', 'GET', CHECK);
     app.check = fail('offline');
     await step('failed check', 'GET', CHECK);
-    // Blood asks the desktop window for its token on every route, the old server on none of these.
-    for (const [method, route] of [['GET', '/api/config/settings'], ['GET', CHECK], ['POST', INSTALL]] as const) {
-      const { status } = await ask(method, route, undefined, '');
-      console.error(`${kind}: ${method} ${route.split('?')[0]} without a login: ${status}`);
-    }
-    calls.splice(0);
     await ask('GET', CHECK);
     seen('checks');
     app.install = async () => ({ available: false });
@@ -318,7 +352,7 @@ if (first === '--part') {
     const { port = 0 } = await target.message;
     const play = async (kind: string) => {
       const found: Line[] = [];
-      for (const name of (['updates', 'absent', 'link', 'forward', 'live', 'open'] as const).filter((item) => (process.env.PARTS || 'updates,absent,link,forward,live').split(',').includes(item))) {
+      for (const name of (['updates', 'absent', 'link', 'forward', 'live', 'open', 'visitors'] as const).filter((item) => (process.env.PARTS || 'updates,absent,link,forward,live,open,visitors').split(',').includes(item))) {
         const home = path.join(root, kind, name === 'forward' ? 'link' : name);
         if (name === 'forward') {
           const file = path.join(home, 'data/nodes/nodes.json');
