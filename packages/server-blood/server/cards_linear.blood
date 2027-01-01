@@ -37,7 +37,7 @@ priv fn cards_read(mut owner: TrackerOwner, config: Access, linear: str, batch: 
 // Waits for the tracker while a request of a window holds it.
 priv fn cards_linear(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     linear: str, batch: octracked.Batch) -> octracked.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.sys.Random, std.sys.Clock } {
+    needs { FetchNative, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.sys.Random, std.sys.Clock } {
     if !batch.instance.is_empty() { return .Disconnected }
     for _ in 0..1500 {
         if queue.with_mutex({ mut q => q.stopped }) { return .Unavailable(.None) }
@@ -54,7 +54,7 @@ priv fn cards_linear(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
 
 priv fn cards_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear: str, bells: std.sync.Shared<Bells>)
-    needs { ocrepo.Native, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.sys.Random, std.sys.Clock, std.sys.Process } {
+    needs { occapabilities.Idna, ocrepo.Native, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.sys.Random, std.sys.Clock, std.sys.Process } {
     let pauses = CardPauses {}
     let env = std.sys.EnvMap.empty()
     for item in config.shell_env { env = env.clone().set(item.name,item.value) ?? env.clone() }

@@ -22,7 +22,12 @@ priv struct ForgeMemory {
     priv cancelling: Vec<str> = [],
     // Folders where a chat just finished, with the moment windows hear of it.
     priv turned: Vec<(str, u64)> = [],
+    // Trackers of extensions came, went or changed their state.
+    priv trackers: bool = false,
+    priv grants: Map<str, ForgeGrant> = Map.new(),
 }
+// What the service of an extension may send while one call to it runs.
+priv struct ForgeGrant { guest: str, origin: str, header: str, value: str, methods: Vec<str>, end: u64, sent: Vec<(str, u16)> = [] }
 
 // The agent may have pushed or commented: what was read before says nothing now.
 priv fn forge_turned(mut m: ForgeMemory, directory: str, now: u64) {
@@ -32,10 +37,11 @@ priv fn forge_turned(mut m: ForgeMemory, directory: str, now: u64) {
     let _ = m.kept.remove("kept:reads")
     let age = std.num.parse_u64(m.kept.get_cloned("read-age:*") ?? "0") ?? 0
     m.kept.insert("read-age:*", "${age + 1}")
-    if directory == "global" || directory.is_empty() || m.turned.any { x => x.0 == directory } { return }
+    if directory == "global" || directory.is_empty() || (m.turned.any { x => x.0 == directory }) { return }
     m.turned.push((directory.clone(), now + 3000))
 }
 priv fn forge_activity(mut m: ForgeMemory, now: u64, mut notices: Vec<str>) {
+    if std.mem.replace(mut m.trackers, false) { notices.push(r#"{"type":"openchamber:tracker-providers-changed","properties":{}}"#) }
     for i in 0..m.turned.len() {
         let (directory, due) = m.turned.get_cloned(i) ?? break
         if due > now { continue }
@@ -279,8 +285,8 @@ priv fn forge_contributor(config: Access, directory: str) -> std.json.Value need
     for (_, row) in index.records.entries() { if fetch_digest(std.json.encode(row)) == pin.digest { return row.get("provenance") ?? std.json.Value.Null } }
     .Null
 }
-priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Shared<std.sync.Mutex<ForgeTurn>>): ocforge.Host
-    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
+priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Shared<std.sync.Mutex<ForgeTurn>>, whole: std.sys.EnvMap): ocforge.Host
+    needs { FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
     fn send(ask: ocforge.Ask) -> ocforge.Heard {
         let out = forge_send(config, [ask.clone()], turn.with_mutex { mut t => t.end })
         out[0].clone()
@@ -384,12 +390,40 @@ priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.
     fn home() -> str { home.clone() }
     fn log(text: str) { pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(), text, 0, "") } }
     fn until(ms: u64) { turn.with_mutex { mut t => t.end = if ms == 0 { 0 } else { diagnostic_clock() + ms } } }
+    fn guests() -> Vec<std.json.Value> fails { ocforge.Fail } {
+        let listed = provide { ExtHost(config, pages, whole.clone()) } { ext_list(config, pages) }
+        listed ?? fail ocforge.err("Extension storage is unavailable.")
+    }
+    fn guest_call(guest: std.json.Value, call: ocforge.GuestCall) -> ocforge.GuestHeard {
+        let ask = ExtAsk { method: "POST", path: call.path.clone(), body: .Some(ext_bytes(call.body)), idle_ms: call.idle_ms, timeout_ms: call.ms, max: call.max }
+        match ext_service(config, pages, whole.clone(), guest, ask, || false) {
+            .Ok(got) => ocforge.GuestHeard { status: got.status, body: std.text.from_utf8_lossy(got.body.view_of()) },
+            .Err((code, message)) => ocforge.GuestHeard { why: if code.is_empty() { "error" } else { code.clone() }, message: message.clone() },
+        }
+    }
+    fn grant(guest: str, origin: str, header: str, value: str, methods: Vec<str>, end: u64) -> str {
+        let handle = ""
+        loop { if (try std.sys.Random.bytes(32)) is .Ok(bytes) { handle = std.enc.base64_str(bytes, .UrlNoPad); break } }
+        pages.with_mutex { mut p => p.forge.grants.insert(handle.clone(), ForgeGrant { guest: guest.clone(), origin: origin.clone(), header: header.clone(), value: value.clone(), methods: methods.clone(), end }) }
+        handle
+    }
+    fn ungrant(handle: str) -> Vec<(str, u16)> {
+        let held = pages.with_mutex { mut p => p.forge.grants.remove(handle) } ?? return []
+        held.sent.clone()
+    }
+    fn ungrant_guest(guest: str) {
+        pages.with_mutex { mut p =>
+            let gone = [key.clone() for (key, row) in p.forge.grants.entries() if row.guest == guest]
+            for key in gone { let _ = p.forge.grants.remove(key) }
+        }
+    }
     fn event(name: str, detail: std.json.Value) fails { ocforge.Fail } {
         match name {
             "transport-changed" => forge_transport(config, field_text(detail, "directory"), detail.get("read") ?? .Null)?,
             "provider-changed" | "item-refreshed" => pages.with_mutex { mut p => if p.forge.touched.len() < 256 { p.forge.touched.push(detail.clone()) } },
             "write-starting" | "write-settled" => follow_cancelling(pages, detail, name == "write-starting"),
             "write-done" => follow_written(config, pages, detail)?,
+            "trackers-changed" => pages.with_mutex { mut p => p.forge.trackers = true },
             _ => (),
         }
     }

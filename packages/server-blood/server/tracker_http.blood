@@ -4,11 +4,16 @@ namespace server
 priv fn tracker_route(id: u32) -> bool { id >= 1200 && id <= 1223 }
 
 priv fn tracker_reads(method: str, path: str) -> bool {
-    method == "GET" && ["/issues/list","/issues/get","/issues/states","/items/list","/items/get","/states","/mapping","/preferences"].contains(path)
+    method == "GET" && ["/issues/list","/issues/get","/issues/states","/items/list","/items/get","/states","/mapping","/preferences"].any({ one => one == path })
 }
 
-priv fn tracker_entry(req: http.Request, config: Access, home: str, linear_config: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
+priv fn tracker_name(path: str) -> str {
+    let parts = path[13..path.len()].clone().split("/")
+    parts[0].clone()
+}
+
+priv fn tracker_entry(req: http.Request, config: Access, home: str, linear_config: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, whole: std.sys.EnvMap) -> http.Response
+    needs { FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
     let path = std.text.from_utf8_slice(req.path()) ?? return problem(400,"Invalid path")
     let low = std.text.ascii_lower_str(path)
     while low.len() > 1 && low.ends_with("/") { low = low[0..low.len() - 1].clone() }
@@ -16,13 +21,13 @@ priv fn tracker_entry(req: http.Request, config: Access, home: str, linear_confi
     if method == "HEAD" { method = "GET" }
     let turn = std.sync.Shared.new_mutex(ForgeTurn {})
     defer turn.release_mutex()
-    provide { ForgeHost(config, home, pages, turn) } {
+    provide { ForgeHost(config, home, pages, turn, whole) } {
         let .Ok(registry) = octrackers.Registry.new([octrackers.linear()],["github","gitlab","gitea","forgejo","gerrit"]) else { return problem(500,"Invalid registry") }
         let own = low.starts_with("/api/linear/")
         if low.starts_with("/api/tracker/") && !low.starts_with("/api/tracker/linear/") {
             for (descriptor,uncached) in ocforge.ext_tracker_rows() { let _ = registry.attach(octrackers.extension(descriptor,uncached)) }
         }
-        let provider = if own { "linear" } else if low.starts_with("/api/tracker/") { path[13..path.len()].split("/")[0].clone() } else { "" }
+        let provider = if own { "linear" } else if low.starts_with("/api/tracker/") { tracker_name(path) } else { "" }
         let prefix = if own { "/api/linear" } else { "/api/tracker/$provider" }
         let known = !provider.is_empty() && registry.has(provider) && low.len() > prefix.len()
         let rest = if known { low[prefix.len()..low.len()].clone() } else { "" }
@@ -64,7 +69,7 @@ priv fn tracker_answer(req: http.Request, method: str, path: str, config: Access
         }
     }
     let request = octrackers.Request {
-        method, path: std.text.from_utf8_slice(req.path()) ?? "",
+        method: method.clone(), path: std.text.from_utf8_slice(req.path()) ?? "",
         query: std.text.from_utf8_slice(req.query()) ?? "",
         body: std.text.from_utf8_slice(req.body_bytes()) ?? "",
         origin: octrackers.request_origin(req.header("x-forwarded-proto") ?? "", req.header("x-forwarded-host") ?? "", req.header("host") ?? "", false),

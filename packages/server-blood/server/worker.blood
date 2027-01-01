@@ -361,10 +361,10 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             }
         }
         if tracker_route(meta.route_id) {
-            provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(tracker_entry(req, config, home, linear_config, pages)) }
+            provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(tracker_entry(req, config, home, linear_config, pages, scm_env)) }
         }
         if forge_wide(meta.route_id) {
-            provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(forge_http(req, config, home, pages)) }
+            provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(forge_http(req, config, home, pages, scm_env)) }
         }
         if meta.route_id == 453 { return .Reply(project_identity_request(req, meta, config, pages)) }
         if (meta.route_id >= 450 && meta.route_id <= 452) || forge_route(meta.route_id) ||
