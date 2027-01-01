@@ -546,7 +546,8 @@ priv fn archive_apply(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     if !archive_forget(config, id) { return false }
     if had {
         let value = if archived { "$at" } else { "null" }
-        pages.with_mutex { mut p => p.folder_events.push(("global", "{\"type\":\"openchamber:session-archived\",\"properties\":{\"sessionID\":${std.json.encode(id)},\"archivedAt\":$value}}")) }
+        let event = "{\"type\":\"openchamber:session-archived\",\"properties\":{\"sessionID\":${std.json.encode(id)},\"archivedAt\":$value}}"
+        pages.with_mutex { mut p => p.folder_events.push(("global", event.clone())); ext_hear_text(mut p,event) }
     }
     true
 }

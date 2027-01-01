@@ -36,6 +36,11 @@ priv struct ExtState {
     signins: Vec<ExtSignin> = [],
     held: Vec<str> = [],
     services: ExtServices = ExtServices {},
+    panels: ExtPanels = ExtPanels {},
+    duties: ExtDuties = ExtDuties {},
+    channels: ExtChannels = ExtChannels {},
+    // Viewers of a panel that ended, until their sockets have said so.
+    ended_sights: Map<str, ExtSight> = Map.new(),
     marks: ocextwork.Marks = ocextwork.Marks.new(),
     events: ocextwork.Rate = ocextwork.Rate.new(30, ocextwork.EVENT_CHARS_PER_SECOND),
     // When a limited call was made, by what it is counted for.
@@ -91,17 +96,19 @@ priv fn ext_find(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
 priv fn ext_announce(pages: std.sync.Shared<std.sync.Mutex<Pages>>) { pages.with_mutex { mut p => p.guests_changed = true } }
 priv fn ext_activated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, _id: str) {
     ext_announce(pages)
-    pages.with_mutex { mut p => p.extensions.stale = true }
+    pages.with_mutex { mut p => p.extensions.stale = true; p.extensions.duties.moved = true }
 }
 // `removed` when it is gone for good, not only switched off.
-priv fn ext_deactivated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) {
+priv fn ext_deactivated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) needs { std.sys.Clock } {
     ext_announce(pages)
     let marked = pages.with_mutex { mut p =>
         p.extensions.stale = true
+        p.extensions.duties.moved = true
         let _ = p.extensions.memory.notes.shift_remove(id)
         p.extensions.marks.clear(id)
     }
     if marked { ext_marks_moved(pages) }
+    ext_surface_end(pages, id, 0, "extension-unavailable")
 }
 
 // ---- Git

@@ -37,7 +37,7 @@ priv fn report_read(mut reports: Reports, req: http.Request, meta: http.RequestM
     if !valid_profile(config) { return problem(503, "Temporary profile unavailable") }
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     let response = if meta.route_id == 194 {
-        if !reports.ready {
+        if !reports.ready && !ext_open(config) {
             let result = reports.channels.reconcile([])
             if result.status != 200 { return json(result.status, move result.body) }
             reports.ready = true

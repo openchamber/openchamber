@@ -9,6 +9,9 @@ priv struct QueueOwner {
     priv visible_revision: u64 = 0
     priv schedule_notices: Vec<ScheduleNotice> = []
     priv push_wanted: bool = false
+    // Notices for the channels of extensions, when there are any.
+    priv channels: bool = false
+    priv channel_notes: Vec<(std.json.Value, bool)> = []
     priv push_jobs: Vec<PushJob> = []
     priv push_senders: bool = false
     priv push_out: Vec<PushSend> = []

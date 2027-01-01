@@ -295,6 +295,10 @@ priv fn ext_remove(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         let _ = p.extensions.checks.remove(id)
     }
     if !ocextauth.forget(ext_auth_file(config), id) { return broken }
+    ext_hold(pages, "instructions")
+    let _ = ocextwork.instructions_remove(config.profile.path, id)
+    ext_release(pages, "instructions")
+    pages.with_mutex { mut p => p.extensions.channels.removed.push(id.clone()) }
     ext_deactivated(pages, id)
     http.Response { status: 204, content_type: "", headers: "", body: .Text("") }
 }

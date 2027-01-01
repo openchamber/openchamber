@@ -1,0 +1,682 @@
+namespace server
+
+// The live picture of a panel that the service of an extension draws: the old surface.ts. The reactor owns the sockets,
+// ext_surfaces asks the service, and ExtPanels in Pages is what both know.
+
+priv const EXT_SURFACE: u32 = 2698
+priv const EXT_SURFACE_MESSAGE: u64 = 262144
+priv const EXT_SURFACE_FRAME: u64 = 8000000
+priv const EXT_SURFACE_ASK_MS: u64 = 10000
+priv const EXT_SURFACE_AGENT_NS: u64 = 30000000000
+priv const EXT_SURFACE_IDLE_MS: u64 = 600000
+
+priv enum ExtPanelJob {
+    Control { controller: str, viewer: str },
+    Input { viewer: str, events: std.json.Value, handoff: u64, seen: u64 },
+    Resize { viewer: str, body: std.json.Value },
+    Clipboard { viewer: str, id: str },
+}
+
+priv struct ExtPicture { seq: u64, service_seq: u64, width: u64, height: u64, mime: str, title: str, agent: bool, bytes: Vec<u8> }
+
+priv struct ExtSight {
+    id: str
+    sent: u64 = 0
+    sent_service: u64 = 0
+    shown: u64 = 0
+    waiting: bool = false
+    // What its socket has yet to take, and the word it closes with.
+    out: Vec<ExtSent> = []
+    over: str = ""
+}
+
+priv struct ExtSent { text: str = "", bytes: Vec<u8> = [] }
+
+priv struct ExtPanel {
+    seq: u64
+    guest: std.json.Value
+    sights: Vec<ExtSight> = []
+    latest: Option<ExtPicture> = .None
+    controller: str = "none"
+    agent_until: u64 = 0
+    // Raised when the last viewer leaves, so that the request under way ends.
+    turn: u64 = 0
+    pumping: bool = false
+    jobs: Vec<ExtPanelJob> = []
+    draining: bool = false
+    handoffs: u64 = 0
+}
+
+priv struct ExtPanelWork { id: str, seq: u64, turn: u64, pump: bool }
+
+priv struct ExtPanels {
+    seq: u64 = 0
+    panels: Map<str, ExtPanel> = Map.new()
+    work: Vec<ExtPanelWork> = []
+    running: u64 = 0
+}
+
+// Viewers whose panel ended, until their socket has said so.
+fn ExtPanels.sight(s: ExtPanels, id: str, seq: u64, viewer: str) -> Option<ExtSight> {
+    let .Some(panel) = s.panels.get_view(id) else { return .None }
+    if panel.seq != seq { return .None }
+    for row in panel.sights { if row.id == viewer { return .Some(row.clone()) } }
+    .None
+}
+
+priv fn ext_sight_say(mut row: ExtSight, message: std.json.Value) { row.out.push(ExtSent { text: message.encode() }) }
+
+priv fn ext_say_error(code: str, message: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("type", .Str("error"))
+    out.push("code", .Str(code.clone()))
+    out.push("message", .Str(message.clone()))
+    out.finish()
+}
+
+priv fn ext_say_control(kind: str, mine: bool) -> std.json.Value {
+    let out = std.json.object()
+    out.push("type", .Str("control"))
+    out.push("controller", .Str(kind.clone()))
+    out.push("mine", .Bool(mine))
+    out.finish()
+}
+
+priv fn ExtPanel.kind(p: ExtPanel) -> str { if p.controller == "none" || p.controller == "agent" { p.controller.clone() } else { "user" } }
+
+priv fn ExtPanel.tell(mut p: ExtPanel, viewer: str, message: std.json.Value) {
+    for i in 0..p.sights.len() { if p.sights[i].id == viewer { ext_sight_say(mut p.sights[i], message) } }
+}
+
+priv fn ExtPanel.queue(mut p: ExtPanel, mut work: Vec<ExtPanelWork>, job: ExtPanelJob) {
+    p.jobs.push(job.clone())
+    p.kick(mut work)
+}
+
+priv fn ExtPanel.kick(mut p: ExtPanel, mut work: Vec<ExtPanelWork>) {
+    if p.draining { return }
+    p.draining = true
+    work.push(ExtPanelWork { id: ocext.text(p.guest, "id"), seq: p.seq, turn: 0, pump: false })
+}
+
+priv fn ExtPanel.control(mut p: ExtPanel, mut work: Vec<ExtPanelWork>) {
+    let kind = p.kind()
+    for i in 0..p.sights.len() { ext_sight_say(mut p.sights[i], ext_say_control(kind, p.controller == p.sights[i].id)) }
+    p.queue(mut work, .Control { controller: kind.clone(), viewer: if kind == "user" { p.controller.clone() } else { "" } })
+}
+
+priv fn ExtPanel.hand(mut p: ExtPanel, mut work: Vec<ExtPanelWork>, controller: str) {
+    if p.controller == controller { return }
+    p.controller = controller.clone()
+    p.agent_until = 0
+    p.control(mut work)
+}
+
+// The newest picture, once the viewer has shown the one before.
+priv fn ExtPanel.show(mut p: ExtPanel, viewer: str) {
+    let .Some(now) = p.latest.clone() else { return }
+    for i in 0..p.sights.len() {
+        if p.sights[i].id != viewer || p.sights[i].waiting || p.sights[i].sent >= now.seq { continue }
+        p.sights[i].waiting = true
+        p.sights[i].sent = now.seq
+        p.sights[i].sent_service = now.service_seq
+        let meta = std.json.object()
+        meta.push("type", .Str("frame"))
+        meta.push("seq", std.json.Value.from_u64(now.seq))
+        meta.push("width", std.json.Value.from_u64(now.width))
+        meta.push("height", std.json.Value.from_u64(now.height))
+        meta.push("mime", .Str(now.mime.clone()))
+        meta.push("bytes", std.json.Value.from_u64(now.bytes.len()))
+        meta.push("agentActive", .Bool(now.agent))
+        if !now.title.is_empty() { meta.push("title", .Str(now.title.clone())) }
+        ext_sight_say(mut p.sights[i], meta.finish())
+        p.sights[i].out.push(ExtSent { bytes: now.bytes.clone() })
+    }
+}
+
+// ---- What a viewer says
+
+priv fn ext_whole(value: std.json.Value, low: f64, high: f64) -> bool {
+    let .Some(n) = value.as_f64() else { return false }
+    value.is_number() && std.f64.floor(n) == n && n >= low && n <= high
+}
+
+priv fn ext_short(value: std.json.Value, low: u64, high: u64) -> bool {
+    let .Some(text) = value.as_str() else { return false }
+    let size = occonfig.js_length(text)
+    size >= low && size <= high
+}
+
+priv fn ext_surface_pick(value: std.json.Value, names: str) -> std.json.Value {
+    let out = std.json.object().finish()
+    for name in names.split(" ") { if occonfig.has(value, name) { out = ocext.assign(out, name, ocext.field(value, name)) } }
+    out
+}
+
+// One event as the schema leaves it, .None when it is none.
+priv fn ext_surface_event(value: std.json.Value) -> Option<std.json.Value> {
+    let kind = ocext.text(value, "type")
+    let keys = match kind {
+        "pointer" => "type action x y button buttons modifiers",
+        "wheel" => "type x y deltaX deltaY modifiers",
+        "key" => "type action key code keyCode modifiers",
+        "text" => return if ext_short(ocext.field(value, "text"), 1, 64000) { .Some(ext_surface_pick(value, "type text")) } else { .None },
+        _ => return .None,
+    }
+    let out = ext_surface_pick(value, keys)
+    let mods = ocext.field(value, "modifiers")
+    if !mods.is_object() { return .None }
+    for name in ["alt", "ctrl", "meta", "shift"] { if !ocext.field(mods, name).is_bool() { return .None } }
+    out = ocext.assign(out, "modifiers", ext_surface_pick(mods, "alt ctrl meta shift"))
+    let action = ocext.text(value, "action")
+    if kind != "wheel" && action != "down" && action != "up" && (kind != "pointer" || action != "move") { return .None }
+    if kind == "key" {
+        if !ext_short(ocext.field(value, "key"), 1, 64) || !ext_short(ocext.field(value, "code"), 0, 64) { return .None }
+        if occonfig.has(value, "keyCode") && !ext_whole(ocext.field(value, "keyCode"), 0.0, 255.0) { return .None }
+        return .Some(out)
+    }
+    for name in (if kind == "wheel" { "x y deltaX deltaY" } else { "x y" }).split(" ") { if !ocext.field(value, name).is_number() { return .None } }
+    if kind == "pointer" && (!ext_whole(ocext.field(value, "button"), -1.0, 4.0) || !ext_whole(ocext.field(value, "buttons"), 0.0, 31.0)) { return .None }
+    .Some(out)
+}
+
+priv fn ext_surface_message(text: str) -> Option<std.json.Value> {
+    let value = std.json.Value.parse(text) ?? return .None
+    let good = match ocext.text(value, "type") {
+        "ack" => ext_whole(ocext.field(value, "seq"), 0.0, 9007199254740991.0),
+        "release" => true,
+        "resize" => ext_whole(ocext.field(value, "width"), 1.0, 16384.0) && ext_whole(ocext.field(value, "height"), 1.0, 16384.0),
+        "clipboard-read" => ext_short(ocext.field(value, "id"), 1, 64),
+        "input" => {
+            let rows = ocext.field(value, "events")
+            if !rows.is_array() || rows.len() < 1 || rows.len() > 256 { return .None }
+            let events: Vec<std.json.Value> = []
+            for row in ocext.items(rows) { events.push(ext_surface_event(row)?) }
+            return .Some(ocext.assign(ocext.one("type", .Str("input")), "events", ocext.list(events)))
+        },
+        _ => false,
+    }
+    if good { .Some(value) } else { .None }
+}
+
+// Moving a pointer over the picture with no button held takes nothing from anybody.
+priv fn ext_deliberate(events: std.json.Value) -> bool {
+    for row in ocext.items(events) {
+        if ocext.text(row, "type") != "pointer" || ocext.text(row, "action") != "move" || (ocext.field(row, "buttons").as_f64() ?? 0.0) != 0.0 { return true }
+    }
+    false
+}
+
+priv fn ExtPanels.hear(mut s: ExtPanels, id: str, seq: u64, viewer: str, text: str) {
+    let .Some(panel) = s.panels.lookup(id) else { return }
+    if panel.seq != seq { return }
+    let .Some(said) = ext_surface_message(text) else {
+        panel.tell(viewer, ext_say_error("BAD_MESSAGE", "Not a surface message."))
+        s.panels.insert(id.clone(), panel)
+        return
+    }
+    match ocext.text(said, "type") {
+        "ack" => {
+            let told = ocext.field(said, "seq").as_f64() ?? 0.0
+            for i in 0..panel.sights.len() {
+                if panel.sights[i].id == viewer && told == panel.sights[i].sent.to_f64() {
+                    panel.sights[i].waiting = false
+                    panel.sights[i].shown = panel.sights[i].sent_service
+                    panel.show(viewer)
+                    break
+                }
+            }
+        },
+        "input" => {
+            let shown: u64 = 0
+            for row in panel.sights { if row.id == viewer { shown = row.shown } }
+            panel.queue(mut s.work, .Input { viewer: viewer.clone(), events: ocext.field(said, "events"), handoff: panel.handoffs, seen: shown })
+        },
+        "release" => if panel.controller == viewer {
+            panel.handoffs += 1
+            panel.hand(mut s.work, "none")
+        },
+        "resize" => panel.queue(mut s.work, .Resize { viewer: viewer.clone(), body: ext_surface_pick(said, "width height") }),
+        _ => panel.queue(mut s.work, .Clipboard { viewer: viewer.clone(), id: ocext.text(said, "id") }),
+    }
+    s.panels.insert(id.clone(), panel)
+}
+
+// ---- Coming and going
+
+fn ExtPanels.join(mut s: ExtPanels, guest: std.json.Value, viewer: str) -> u64 {
+    let id = ocext.text(guest, "id")
+    let panel = s.panels.lookup(id) ?? {
+        s.seq += 1
+        ExtPanel { seq: s.seq, guest: guest.clone() }
+    }
+    panel.guest = guest.clone()
+    let row = ExtSight { id: viewer.clone() }
+    let hello = std.json.object()
+    hello.push("type", .Str("hello"))
+    hello.push("viewerId", .Str(viewer.clone()))
+    ext_sight_say(mut row, hello.finish())
+    ext_sight_say(mut row, ext_say_control(panel.kind(), false))
+    panel.sights.push(row)
+    if !panel.pumping {
+        panel.pumping = true
+        s.work.push(ExtPanelWork { id: id.clone(), seq: panel.seq, turn: panel.turn, pump: true })
+    }
+    panel.show(viewer)
+    let seq = panel.seq
+    s.panels.insert(id, panel)
+    seq
+}
+
+fn ExtPanels.leave(mut s: ExtPanels, id: str, seq: u64, viewer: str) {
+    let .Some(panel) = s.panels.lookup(id) else { return }
+    if panel.seq != seq { return }
+    panel.sights.retain { row => row.id != viewer }
+    if panel.controller == viewer {
+        panel.handoffs += 1
+        panel.hand(mut s.work, "none")
+    }
+    if panel.sights.is_empty() {
+        panel.agent_until = 0
+        panel.pumping = false
+        panel.turn += 1
+        // What is asked already still reaches the service, then the panel ends.
+        panel.kick(mut s.work)
+    }
+    s.panels.insert(id.clone(), panel)
+}
+
+// Its viewers read why before their sockets close.
+fn ExtPanels.end(mut s: ExtPanels, mut ended: Map<str, ExtSight>, id: str, seq: u64, reason: str) -> bool {
+    let .Some(panel) = s.panels.lookup(id) else { return false }
+    if seq != 0 && panel.seq != seq { return false }
+    let _ = s.panels.shift_remove(id)
+    for row in panel.sights {
+        let last = row.clone()
+        ext_sight_say(mut last, ocext.assign(ocext.one("type", .Str("ended")), "reason", .Str(reason.clone())))
+        last.over = reason.clone()
+        ended.insert(row.id.clone(), last)
+    }
+    true
+}
+
+priv fn ext_surface_end(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, seq: u64, reason: str) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    pages.with_mutex { mut p => if p.extensions.panels.end(mut p.extensions.ended_sights, id, seq, reason) { p.extensions.services.unhold(id, now) } }
+}
+
+// ---- What the service is asked
+
+priv fn ext_header(got: ocextauth.Got, name: str) -> str {
+    for (key, value) in got.headers { if key.eq_ignore_ascii_case(name) { return value.clone() } }
+    ""
+}
+
+priv fn ext_dimension(text: str) -> Option<u64> {
+    let n = std.num.parse_u64(occonfig.js_trim(text)) ?? return .None
+    if n == 0 { .None } else { .Some(n) }
+}
+
+priv fn ext_picture(got: ocextauth.Got) -> Option<ExtPicture> {
+    let mime = occonfig.js_trim(ext_header(got, "content-type").split(";")[0])
+    if mime != "image/jpeg" && mime != "image/png" { return .None }
+    let seq = ext_dimension(ext_header(got, "x-surface-seq"))?
+    let width = ext_dimension(ext_header(got, "x-surface-width"))?
+    let height = ext_dimension(ext_header(got, "x-surface-height"))?
+    if got.body.is_empty() || got.body.len() > EXT_SURFACE_FRAME { return .None }
+    let title = ext_header(got, "x-surface-title")
+    title = ext_cut(title, 200)
+    .Some(ExtPicture { seq, service_seq: seq, width, height, mime, title, agent: ext_header(got, "x-surface-agent-active") == "1", bytes: got.body.clone() })
+}
+
+priv fn ext_surface_pump(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, work: ExtPanelWork)
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    loop {
+        let now: Option<(std.json.Value, u64)> = pages.with_mutex { mut p => if p.extensions.panels.panels.get_view(work.id) is .Some(panel) && panel.seq == work.seq && panel.turn == work.turn {
+            .Some((panel.guest.clone(), if panel.latest is .Some(shown) { shown.seq } else { 0 })) } else { .None } }
+        let .Some((guest, after)) = now else { return }
+        let query = ocext.assign(ocext.one("after", .Str("$after")), "wait", .Str("25000"))
+        let ask = ExtAsk { method: "GET", path: "/surface/frame", query, accept: "image/jpeg, image/png", timeout_ms: 35000, idle_ms: EXT_SURFACE_IDLE_MS, max: EXT_SURFACE_FRAME }
+        let said = ext_service(config, pages, env, guest, ask, || !ext_surface_turn(pages, work))
+        if !ext_surface_turn(pages, work) { return }
+        let got = match said {
+            .Ok(got) => got.clone(),
+            .Err((code, _)) => return ext_surface_end(pages, work.id, work.seq, if code == "DISABLED" || code == "NO_SERVICE" { "extension-unavailable" } else { "service-stopped" }),
+        }
+        if got.status == 204 { continue }
+        let .Some(picture) = if got.status == 200 { ext_picture(got) } else { Option<ExtPicture>.None } else { return ext_surface_end(pages, work.id, work.seq, "service-stopped") }
+        if picture.seq <= after { picture.seq = after + 1 }
+        pages.with_mutex { mut p =>
+            let .Some(panel) = p.extensions.panels.panels.lookup(work.id) else { return }
+            if panel.seq != work.seq || panel.turn != work.turn { return }
+            panel.latest = .Some(picture)
+            let ids: Vec<str> = []
+            for row in panel.sights { ids.push(row.id.clone()) }
+            for id in ids { panel.show(id) }
+            p.extensions.panels.panels.insert(work.id.clone(), panel)
+        }
+    }
+}
+
+priv fn ext_surface_turn(pages: std.sync.Shared<std.sync.Mutex<Pages>>, work: ExtPanelWork) -> bool {
+    pages.with_mutex { mut p => !p.extensions.services.closed && p.extensions.panels.panels.get_view(work.id) is .Some(panel) && panel.seq == work.seq && panel.turn == work.turn }
+}
+
+priv fn ext_surface_tell(pages: std.sync.Shared<std.sync.Mutex<Pages>>, work: ExtPanelWork, viewer: str, message: std.json.Value) {
+    pages.with_mutex { mut p =>
+        let .Some(panel) = p.extensions.panels.panels.lookup(work.id) else { return }
+        if panel.seq != work.seq { return }
+        panel.tell(viewer, message)
+        p.extensions.panels.panels.insert(work.id.clone(), panel)
+    }
+}
+
+// Jobs of a panel one after another, as the old queue of a session.
+priv fn ext_surface_drain(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, work: ExtPanelWork)
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    loop {
+        let now = std.sys.Clock.now()
+        let next: Option<(ExtPanelJob, std.json.Value)> = pages.with_mutex { mut p =>
+            let .Some(panel) = p.extensions.panels.panels.lookup(work.id) else { return .None }
+            if panel.seq != work.seq { return .None }
+            if panel.jobs.is_empty() {
+                panel.draining = false
+                if panel.sights.is_empty() {
+                    let _ = p.extensions.panels.panels.shift_remove(work.id)
+                    p.extensions.services.unhold(work.id, now)
+                } else { p.extensions.panels.panels.insert(work.id.clone(), panel) }
+                return .None
+            }
+            let job = panel.jobs[0].clone()
+            panel.jobs = panel.jobs.slice(1, panel.jobs.len())
+            let guest = panel.guest.clone()
+            p.extensions.panels.panels.insert(work.id.clone(), panel)
+            .Some((job, guest))
+        }
+        let .Some((job, guest)) = next else { return }
+        ext_surface_job(config, pages, env, work, guest, job)
+    }
+}
+
+priv fn ext_surface_job(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, work: ExtPanelWork, guest: std.json.Value, job: ExtPanelJob)
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let ask = ExtAsk { method: "POST", path: "", timeout_ms: EXT_SURFACE_ASK_MS, idle_ms: EXT_SURFACE_IDLE_MS }
+    match job {
+        .Control { controller, viewer } => {
+            let body = ocext.one("controller", .Str(controller.clone()))
+            if !viewer.is_empty() { body = ocext.assign(body, "viewer", .Str(viewer.clone())) }
+            ask.path = "/surface/control"
+            ask.body = .Some(ext_bytes(body.encode()))
+            let _ = ext_service(config, pages, env, guest, ask, || false)
+        },
+        .Input { viewer, events, handoff, seen } => {
+            let allowed = pages.with_mutex { mut p =>
+                let .Some(panel) = p.extensions.panels.panels.lookup(work.id) else { return false }
+                if panel.seq != work.seq || !panel.has(viewer) { return false }
+                if panel.controller == viewer { return true }
+                if panel.kind() == "user" { panel.tell(viewer, ext_say_control("user", false)) }
+                else if ext_deliberate(events) && handoff == panel.handoffs { panel.hand(mut p.extensions.panels.work, viewer) }
+                let mine = panel.controller == viewer
+                p.extensions.panels.panels.insert(work.id.clone(), panel)
+                mine
+            }
+            if !allowed { return }
+            ask.path = "/surface/input"
+            ask.body = .Some(ext_bytes(ocext.one("events", events).encode()))
+            ask.headers = [("x-surface-viewer", viewer.clone()), ("x-surface-frame-seq", "$seen")]
+            match ext_service(config, pages, env, guest, ask, || false) {
+                .Ok(got) => if got.status == 409 {
+                    ext_surface_tell(pages, work, viewer, ext_say_error("INPUT_STALE", "The picture changed before this input arrived; it was not applied."))
+                } else if got.status < 200 || got.status >= 300 {
+                    ext_surface_tell(pages, work, viewer, ext_say_error("INPUT_REJECTED", "The extension refused this input (HTTP ${got.status})."))
+                },
+                .Err((code, message)) => ext_surface_tell(pages, work, viewer, ext_say_error("INPUT_FAILED", if code.is_empty() { "The input could not be delivered." } else { message.clone() })),
+            }
+        },
+        .Resize { viewer, body } => {
+            let refused = pages.with_mutex { mut p => if p.extensions.panels.panels.get_view(work.id) is .Some(panel) { panel.controller != viewer && panel.controller != "none" && panel.controller != "agent" } else { true } }
+            if refused { return }
+            ask.path = "/surface/resize"
+            ask.body = .Some(ext_bytes(body.encode()))
+            let .Ok(got) = ext_service(config, pages, env, guest, ask, || false) else { return }
+            if got.status != 200 { return }
+            let said = ext_json(got.body.clone()) ?? return
+            if !ext_whole(ocext.field(said, "width"), 1.0, 16384.0) || !ext_whole(ocext.field(said, "height"), 1.0, 16384.0) { return }
+            ext_surface_tell(pages, work, viewer, ocext.assign(ocext.assign(ocext.one("type", .Str("resized")), "width", ocext.field(said, "width")), "height", ocext.field(said, "height")))
+        },
+        .Clipboard { viewer, id } => {
+            let mine = pages.with_mutex { mut p => p.extensions.panels.panels.get_view(work.id) is .Some(panel) && panel.controller == viewer }
+            if !mine { return ext_surface_tell(pages, work, viewer, ext_say_error("NOT_CONTROLLING", "Take control of the surface to copy from it.")) }
+            ask.method = "GET"
+            ask.path = "/surface/clipboard"
+            if ext_service(config, pages, env, guest, ask, || false) is .Ok(got) && got.status == 200 && ext_json(got.body.clone()) is .Some(said) && ext_short(ocext.field(said, "text"), 0, 64000) {
+                return ext_surface_tell(pages, work, viewer, ocext.assign(ocext.assign(ocext.one("type", .Str("clipboard")), "id", .Str(id.clone())), "text", ocext.field(said, "text")))
+            }
+            ext_surface_tell(pages, work, viewer, ext_say_error("CLIPBOARD_UNAVAILABLE", "The extension did not provide clipboard text."))
+        },
+    }
+}
+
+priv fn ExtPanel.has(p: ExtPanel, viewer: str) -> bool {
+    for row in p.sights { if row.id == viewer { return true } }
+    false
+}
+
+// ---- The workers
+
+priv fn ext_worker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>, ready: std.sync.Channel<ExtTask>)
+    needs { http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    loop {
+        let task = ready.recv() ?? return
+        ext_task(config, pages, queue, reports, env, bells, task)
+        pages.with_mutex { mut p => p.extensions.panels.running -= 1 }
+    }
+}
+
+// A worker for every request that is under way. A free one is used again.
+priv fn ext_workers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>)
+    needs { std.tasks.Tasks, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let ready = std.sync.Channel.unbounded<ExtTask>()
+    defer ready.release()
+    scope {
+        let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        loop {
+            let now = std.sys.Clock.now()
+            let (closed, work, running, none) = pages.with_mutex { mut p =>
+                for id in p.extensions.panels.panels.keys() {
+                    let .Some(panel) = p.extensions.panels.panels.lookup(id) else { continue }
+                    if panel.agent_until == 0 || panel.agent_until > now { continue }
+                    panel.agent_until = 0
+                    if panel.controller == "agent" { panel.hand(mut p.extensions.panels.work, "none") }
+                    p.extensions.panels.panels.insert(id.clone(), panel)
+                }
+                let work = std.mem.replace(mut p.extensions.duties.tasks, [])
+                for row in std.mem.replace(mut p.extensions.panels.work, []) { work.push(.Panel(row.clone())) }
+                if p.extensions.services.closed { work = [] }
+                p.extensions.panels.running += work.len()
+                (p.extensions.services.closed, work, p.extensions.panels.running, p.extensions.panels.panels.is_empty())
+            }
+            while workers.len_linear() < running { workers.push_linear(fork { ext_worker(config, pages, queue, reports, env, bells, ready) }) }
+            for row in work { let _ = ready.send(row.clone()) }
+            if closed { break }
+            bells_rest(bells, .Panels, true, 1000000, if none { BELL_NS } else { 50000000 })
+        }
+        ready.close()
+        workers.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
+    }
+}
+
+// ---- The browser provider of an extension draws in the same picture
+
+fn ExtPanels.user_controls(s: ExtPanels, id: str) -> bool { if s.panels.get_view(id) is .Some(panel) { panel.controller != "none" && panel.controller != "agent" } else { false } }
+
+fn ExtPanels.agent_moves(mut s: ExtPanels, id: str, now: u64) {
+    let .Some(panel) = s.panels.lookup(id) else { return }
+    if panel.controller != "none" && panel.controller != "agent" { return }
+    let first = panel.controller != "agent"
+    panel.controller = "agent"
+    panel.agent_until = now + EXT_SURFACE_AGENT_NS
+    if first { panel.control(mut s.work) }
+    s.panels.insert(id.clone(), panel)
+}
+
+// ---- The sockets
+
+priv linear struct ExtSocket { peer: Peer, id: str, seq: u64, viewer: str, part: std.bytes.Bytes, text: bool, parted: bool }
+
+priv linear struct ExtSockets { live: Vec<ExtSocket>, waiting: Map<u64, std.json.Value> = Map.new() }
+
+priv fn ext_sockets_lively(sockets: std.sync.Mutex<ExtSockets>) -> bool { sockets.with { mut t => !t.live.is_empty_linear() || t.waiting.len() != 0 } }
+
+priv fn ext_surface_upgrade(req: http.Request, id: u64, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, sockets: std.sync.Mutex<ExtSockets>) -> http.Outcome
+    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let name = (req.param(0) ?? "").clone()
+    let guest = ext_find(config, pages, name) ?? .Null
+    if guest.is_null() || !ocext.enabled(guest) || !ocext.is_true(ocext.field(guest, "service"), "surface") || !ocext.approved(guest) {
+        return .Reply(ws_plain(404, "No surface for this extension"))
+    }
+    let result = upgrade(req, id)
+    if result is .Upgrade { sockets.with { mut t => t.waiting.insert(id, guest) } }
+    move result
+}
+
+priv fn ext_surface_attach(sockets: std.sync.Mutex<ExtSockets>, flight: u64, move detached: http.DetachedConn, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>)
+    needs { std.sys.Net, std.sys.Random } {
+    let .Some((fd, rx)) = detached_socket(move detached) else { return }
+    let .Some(guest) = sockets.with({ mut t => t.waiting.remove(flight) }) else { std.sys.Net.close_quiet(move fd); return }
+    let viewer = "viewer-${ocext.new_uuid() ?? "0"}"
+    let id = ocext.text(guest, "id")
+    let seq = pages.with_mutex { mut p =>
+        let fresh = p.extensions.panels.panels.get_view(id).is_none()
+        if fresh { p.extensions.services.hold(id) }
+        p.extensions.panels.join(guest, viewer)
+    }
+    bells_ring(bells, .Panels)
+    let pending = Vec.new_linear<ExtSocket>()
+    pending.push_linear(ExtSocket { peer: Peer { fd, rx, client: 0 }, id, seq, viewer, part: std.bytes.Bytes.new(), text: false, parted: false })
+    sockets.with { mut t =>
+        let next: Option<ExtSocket> = try pending.pop_linear()
+        if move next is .Some(row) { t.live.push_linear(move row) }
+    }
+    pending.drain_with { move row => ext_socket_close(move row) }
+}
+
+priv fn ext_socket_close(move row: ExtSocket) needs { std.sys.Net } {
+    let ExtSocket { peer, .. } = move row
+    std.sys.Net.close_quiet(move peer.fd)
+}
+
+priv fn ext_close_with(mut peer: Peer, code: u16, reason: str) {
+    let payload: Vec<u8> = [(code / 256).to_u8(), (code % 256).to_u8()]
+    for b in std.bytes.of_str(reason) { payload.push(b) }
+    http.ws_encode_frame_into(mut peer.tx, true, 8, payload, .None)
+    peer.closing = true
+}
+
+// Whole messages that came. False once the other side is gone.
+priv fn ext_socket_read(mut row: ExtSocket, mut heard: Vec<str>) -> bool needs { std.sys.Net } {
+    let n = std.sys.Net.recv_upto(row.peer.fd, mut row.peer.rx, 65536) catch {
+        std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.WouldBlock { 1 } else { 0 }
+    }
+    if n == 0 { return false }
+    let at = row.peer.consumed
+    for _ in 0..64 {
+        match http.ws_decode_frame(row.peer.rx.view_range(at, row.peer.rx.len()), EXT_SURFACE_MESSAGE) {
+            .Incomplete => break,
+            .Frame { frame, consumed } => {
+                at += consumed
+                if !frame.masked { ext_close_with(mut row.peer, 1002, ""); break }
+                match frame.opcode {
+                    0 | 1 | 2 => {
+                        if (frame.opcode == 0) != row.parted { ext_close_with(mut row.peer, 1002, ""); break }
+                        if frame.opcode != 0 { row.text = frame.opcode == 1; row.part.clear() }
+                        if row.part.len() + frame.payload.len() > EXT_SURFACE_MESSAGE { ext_close_with(mut row.peer, 1009, ""); break }
+                        row.part.push_bytes(frame.payload)
+                        row.parted = !frame.fin
+                        if frame.fin && row.text {
+                            let .Ok(text) = (try std.text.from_utf8_slice(row.part.view_of())) else { ext_close_with(mut row.peer, 1007, ""); break }
+                            heard.push(text.clone())
+                        }
+                    },
+                    8 => {
+                        http.ws_encode_frame_into(mut row.peer.tx, true, 8, frame.payload, .None)
+                        row.peer.closing = true
+                        break
+                    },
+                    9 => http.ws_encode_frame_into(mut row.peer.tx, true, 10, frame.payload, .None),
+                    10 => (),
+                    _ => { ext_close_with(mut row.peer, 1002, ""); break },
+                }
+            },
+            _ => { ext_close_with(mut row.peer, 1009, ""); break },
+        }
+    }
+    row.peer.consumed = at
+    if at > 0 && at >= row.peer.rx.len() - at {
+        let left = row.peer.rx.len() - at
+        row.peer.rx.copy_within(0, at, left)
+        row.peer.rx.truncate(left)
+        row.peer.consumed = 0
+    }
+    true
+}
+
+priv fn ext_socket_step(mut row: ExtSocket, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>) -> bool needs { std.sys.Net } {
+    if !row.peer.closing {
+        let heard: Vec<str> = []
+        if !ext_socket_read(mut row, mut heard) { return false }
+        let (told, over, rang) = pages.with_mutex { mut p =>
+            for text in heard { p.extensions.panels.hear(row.id, row.seq, row.viewer, text) }
+            let rang = !p.extensions.panels.work.is_empty()
+            if p.extensions.ended_sights.lookup(row.viewer) is .Some(last) {
+                let _ = p.extensions.ended_sights.shift_remove(row.viewer)
+                return (last.out.clone(), last.over.clone(), rang)
+            }
+            let told: Vec<ExtSent> = []
+            if p.extensions.panels.panels.lookup(row.id) is .Some(panel) && panel.seq == row.seq {
+                for i in 0..panel.sights.len() { if panel.sights[i].id == row.viewer { told = std.mem.replace(mut panel.sights[i].out, []) } }
+                if !told.is_empty() { p.extensions.panels.panels.insert(row.id.clone(), panel) }
+            }
+            (told, "", rang)
+        }
+        if rang { bells_ring(bells, .Panels) }
+        if !row.peer.closing {
+            for one in told {
+                if one.bytes.is_empty() { http.ws_encode_frame_into(mut row.peer.tx, true, 1, std.bytes.of_str(one.text), .None) }
+                else { http.ws_encode_frame_into(mut row.peer.tx, true, 2, one.bytes, .None) }
+            }
+            if !over.is_empty() { ext_close_with(mut row.peer, 1000, over) }
+        }
+    }
+    flush(mut row.peer)
+}
+
+priv fn ext_sockets_tick(sockets: std.sync.Mutex<ExtSockets>, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>) needs { std.sys.Net } {
+    sockets.with { mut t =>
+        if t.live.is_empty_linear() { return }
+        let old = std.mem.replace(mut t.live, Vec.new_linear<ExtSocket>())
+        old.drain_with { move row =>
+            if ext_socket_step(mut row, pages, bells) { t.live.push_linear(move row) } else {
+                pages.with_mutex { mut p =>
+                    let _ = p.extensions.ended_sights.shift_remove(row.viewer)
+                    p.extensions.panels.leave(row.id, row.seq, row.viewer)
+                }
+                bells_ring(bells, .Panels)
+                ext_socket_close(move row)
+            }
+        }
+    }
+}
+
+// Viewers hear that the server stops, as far as their sockets take it at once.
+priv fn ext_sockets_stop(move sockets: std.sync.Mutex<ExtSockets>) needs { std.sys.Net } {
+    let ExtSockets { live, .. } = move sockets.into_inner()
+    live.drain_with { move row =>
+        if !row.peer.closing {
+            http.ws_encode_frame_into(mut row.peer.tx, true, 1, std.bytes.of_str(r#"{"type":"ended","reason":"host-shutdown"}"#), .None)
+            ext_close_with(mut row.peer, 1000, "host-shutdown")
+        }
+        let _ = flush(mut row.peer)
+        ext_socket_close(move row)
+    }
+}

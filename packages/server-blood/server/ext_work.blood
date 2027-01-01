@@ -50,6 +50,7 @@ priv fn ext_work_text(body: std.json.Value, key: str, max: u64) -> Option<str> {
     if occonfig.js_length(text) > max { .None } else { .Some(text) }
 }
 
+
 priv fn ext_wrong(code: str, message: str) -> std.json.Value { ocext.assign(ocext.one("error", .Str(code.clone())), "message", .Str(message.clone())) }
 priv fn ext_refusal(status: u16, code: str, message: str) -> http.Response { ext_answer(status, ext_wrong(code, message)) }
 
@@ -85,17 +86,7 @@ priv fn ext_generate(req: http.Request, config: Access, guest: std.json.Value, b
     if status == 404 || status == 422 { return ext_refusal(400, "NO_MODEL", "No Small Model is available. Choose one in Settings → Sessions → Small Model.") }
     if status >= 400 { return ext_refusal(502, "MODEL_FAILED", "The Small Model could not complete this request.") }
     let text = ocext.text(said, "text")
-    if occonfig.js_length(text) > 256000 {
-        let units: u64 = 0
-        let end: u64 = 0
-        for c in text.chars() {
-            units += if c > 65535 { 2 } else { 1 }
-            if units > 256000 { break }
-            end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
-        }
-        text = text[0..end].clone()
-    }
-    ext_answer(200, ocext.assign(ocext.one("ok", .Bool(true)), "result", ocext.one("text", .Str(text))))
+    ext_answer(200, ocext.assign(ocext.one("ok", .Bool(true)), "result", ocext.one("text", .Str(ext_cut(text, 256000)))))
 }
 
 priv fn ext_notice_route(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, guest: std.json.Value, body: std.json.Value) -> http.Response

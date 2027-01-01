@@ -205,7 +205,7 @@ priv fn notice_channel(mut reports: Reports, req: http.Request, meta: http.Reque
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     if !valid_profile(config) { return problem(503,"Private profile unavailable") }
     if !call_live(pages,meta) { return problem(401,"Unauthorized") }
-    if !reports.ready {
+    if !reports.ready && !ext_open(config) {
         let result = reports.channels.reconcile([])
         if result.status != 200 { return json(result.status,move result.body) }
         reports.ready = true
@@ -224,7 +224,7 @@ priv fn notice_channel(mut reports: Reports, req: http.Request, meta: http.Reque
     }
     // This server runs no extension notification service that could check the
     // token. Say so and store nothing.
-    match reports.channels.probe(access,ticket,.Error(.Unavailable)) {
+    match reports.channels.probe(access,ticket,.Error(.Unavailable { message: "The channel is no longer active." })) {
         .Ok(_) => problem(500,"Request failed"),
         .Err(reply) => json(reply.status,reply.body.clone()),
     }
@@ -232,9 +232,21 @@ priv fn notice_channel(mut reports: Reports, req: http.Request, meta: http.Reque
 
 priv fn notice_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
-    reports: std.sync.Shared<std.sync.Mutex<Reports>>) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.SseHub } {
+    reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap) -> http.Response
+    needs { http.Client, FetchNative, std.sys.Net, std.sys.Process, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.SseHub } {
     if meta.route_id == 1761 { return notice_emit(req,meta,config,pages,queue) }
     if meta.route_id == 1762 { return problem(410,"This OpenChamber route has been retired") }
+    if ext_open(config) && (meta.route_id == 1763 || meta.route_id == 1764) {
+        if !valid_profile(config) { return problem(503,"Private profile unavailable") }
+        if !call_live(pages,meta) { return problem(401,"Unauthorized") }
+        provide { ExtHost(config,pages,env) } {
+            if ext_list(config,pages) is .Some(guests) { ext_channels_settle(pages,queue,reports,guests) }
+            if meta.route_id == 1763 {
+                let .Some(body) = notice_body(req) else { return problem(400,"Invalid JSON") }
+                let reply = ext_channel_connect(config,pages,reports,env,(req.param(0) ?? "").clone(),body ?? .Null)
+                return json(reply.status,reply.body)
+            }
+        }
+    }
     reports.with_mutex { mut state => notice_channel(mut state,req,meta,config,pages) }
 }

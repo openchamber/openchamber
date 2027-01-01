@@ -62,7 +62,7 @@ priv fn local_page_writer(config:Access, owner:AnswerOwner) -> bool needs { std.
 
 priv fn local_page_events(pages:std.sync.Shared<std.sync.Mutex<Pages>>, events:Vec<str>) {
     pages.with_mutex { mut p =>
-        for event in events { p.routing_events.push(event.clone()) }
+        for event in events { p.routing_events.push(event.clone()); ext_hear_text(mut p,event) }
         let _ = tool_queue(mut p.tool_streams,events)
     }
 }

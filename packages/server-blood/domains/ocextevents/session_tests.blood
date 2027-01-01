@@ -1,0 +1,794 @@
+namespace ocextevents
+
+priv fn json(raw: str) -> std.json.Value { ocmanifest.parse_json(raw) ?? .Null }
+
+priv fn read_state(base: str) -> std.json.Value needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$base/state.json") ?? ""
+    if text.is_empty() { return std.json.object().finish() }
+    std.json.Value.parse(text) ?? std.json.object().finish()
+}
+
+priv fn write_state(base: str, value: std.json.Value) needs { std.sys.Fs } {
+    std.sys.write_text("$base/state.json", value.encode()) ?? ()
+}
+
+priv fn state_get(base: str, key: str) -> std.json.Value needs { std.sys.Fs } {
+    occonfig.field(read_state(base), key)
+}
+
+priv fn state_set(base: str, key: str, value: std.json.Value) needs { std.sys.Fs } {
+    write_state(base, ocext.assign(read_state(base), key, value))
+}
+
+priv fn state_push(base: str, key: str, value: std.json.Value) needs { std.sys.Fs } {
+    let rows = ocext.items(state_get(base.clone(), key.clone()))
+    rows.push(value.clone())
+    state_set(base, key, ocext.list(rows))
+}
+
+priv fn blank_state() -> std.json.Value {
+    json(r#"{"guests":[],"sessions":{},"active":{},"metadata":{},"reply":"Done.","inReview":[],"warnings":[],"fetched":[],"replyReads":0,"metadataReads":0,"nextId":0}"#)
+}
+
+priv fn init_state(base: str, guests: Vec<std.json.Value>) needs { std.sys.Fs } {
+    write_state(base.clone(), ocext.assign(blank_state(), "guests", ocext.list(guests)))
+}
+
+priv fn set_guests(base: str, guests: Vec<std.json.Value>) needs { std.sys.Fs } { state_set(base, "guests", ocext.list(guests)) }
+priv fn set_sessions(base: str, raw: str) needs { std.sys.Fs } { state_set(base, "sessions", json(raw)) }
+priv fn set_active(base: str, raw: str) needs { std.sys.Fs } { state_set(base, "active", json(raw)) }
+priv fn set_metadata(base: str, raw: str) needs { std.sys.Fs } { state_set(base, "metadata", json(raw)) }
+priv fn set_review(base: str, ids: Vec<str>) needs { std.sys.Fs } {
+    let rows: Vec<std.json.Value> = []
+    for id in ids { rows.push(.Str(id.clone())) }
+    state_set(base, "inReview", ocext.list(rows))
+}
+priv fn warnings(base: str) -> Vec<str> needs { std.sys.Fs } { ocext.strings(state_get(base, "warnings")) }
+priv fn fetched(base: str) -> Vec<str> needs { std.sys.Fs } { ocext.strings(state_get(base, "fetched")) }
+priv fn counter(base: str, key: str) -> u64 needs { std.sys.Fs } { state_get(base, key).as_u64() ?? 0 }
+
+priv layer FakeWorld(base: str): World needs { std.sys.Fs } {
+    fn opencode(method: str, path: str, directory: str) -> Option<(u16, std.json.Value)> {
+        state_push(base.clone(), "fetched", .Str(path.clone()))
+        let state = read_state(base.clone())
+        if path == "/api/session/active" {
+            let out = std.json.object()
+            out.push("data", occonfig.field(state, "active"))
+            return .Some((200, out.finish()))
+        }
+        if path.starts_with("/api/session/") {
+            let id = path[13..path.len()].clone()
+            let sessions = occonfig.field(state, "sessions")
+            if sessions.is_object() && occonfig.has(sessions.clone(), id.clone()) {
+                let out = std.json.object()
+                out.push("data", occonfig.field(sessions, id))
+                return .Some((200, out.finish()))
+            }
+            return .Some((404, .Null))
+        }
+        .Some((404, .Null))
+    }
+    fn last_reply(session_id: str, directory: str) -> str {
+        let n = counter(base.clone(), "replyReads") + 1
+        state_set(base.clone(), "replyReads", std.json.Value.from_u64(n))
+        occonfig.text(read_state(base.clone()), "reply")
+    }
+    fn metadata(session_id: str, directory: str) -> std.json.Value {
+        let n = counter(base.clone(), "metadataReads") + 1
+        state_set(base.clone(), "metadataReads", std.json.Value.from_u64(n))
+        let metadata = occonfig.field(read_state(base.clone()), "metadata")
+        if metadata.is_object() && occonfig.has(metadata.clone(), session_id.clone()) {
+            return occonfig.field(metadata, session_id)
+        }
+        .Null
+    }
+    fn in_review(session_id: str) -> bool {
+        for item in ocext.items(state_get(base.clone(), "inReview")) {
+            if item.as_str() == .Some(session_id.clone()) { return true }
+        }
+        false
+    }
+    fn new_id() -> str {
+        let n = counter(base.clone(), "nextId") + 1
+        state_set(base.clone(), "nextId", std.json.Value.from_u64(n))
+        "id-$n".clone()
+    }
+    fn warn(text: str) {
+        state_push(base.clone(), "warnings", .Str(text.clone()))
+    }
+    fn guests() -> Option<Vec<std.json.Value>> {
+        .Some(ocext.items(state_get(base.clone(), "guests")))
+    }
+}
+
+priv fn journal_guest() -> std.json.Value {
+    json(r#"{"id":"journal","name":"Journal","packageRoot":"/pkg/journal","enabled":true,"service":{"entry":"service/main.js","runtime":"host"},"sessionEvents":{"events":["turn-finished","turn-failed","permission-asked","question-asked"]},"capabilityGrants":["service"]}"#)
+}
+
+priv fn reader() -> std.json.Value {
+    json(r#"{"id":"reader","name":"Reader","packageRoot":"/pkg/reader","enabled":true,"service":{"entry":"service/main.js","runtime":"host"},"sessionEvents":{"events":["turn-finished","turn-failed","permission-asked","question-asked"],"content":true},"capabilityGrants":["service","transcript"]}"#)
+}
+
+priv fn lifecycle() -> std.json.Value {
+    ocext.assign(journal_guest(), "sessionEvents", json(r#"{"events":["turn-started","session-created","session-archived","session-deleted"]}"#))
+}
+
+priv fn lifecycle_reader() -> std.json.Value {
+    let guest = ocext.assign(lifecycle(), "sessionEvents", json(r#"{"events":["session-created"],"content":true}"#))
+    ocext.assign(guest, "capabilityGrants", ocext.string_list(["service".clone(), "transcript".clone()]))
+}
+
+priv fn other_guest() -> std.json.Value {
+    let guest = ocext.assign(journal_guest(), "id", .Str("other".clone()))
+    ocext.assign(guest, "packageRoot", .Str("/pkg/other".clone()))
+}
+
+priv fn idle(session_id: str) -> std.json.Value {
+    json("{\"type\":\"session.idle\",\"id\":\"evt_idle\",\"created\":1000,\"properties\":{\"sessionID\":\"$session_id\",\"directory\":\"/repo\"}}")
+}
+
+priv fn idle_id(session_id: str, id: str) -> std.json.Value {
+    json("{\"type\":\"session.idle\",\"id\":\"$id\",\"created\":1000,\"properties\":{\"sessionID\":\"$session_id\"}}")
+}
+
+priv fn idle_aborted(session_id: str) -> std.json.Value {
+    json("{\"type\":\"session.idle\",\"id\":\"evt_abort\",\"created\":1000,\"properties\":{\"sessionID\":\"$session_id\",\"aborted\":true}}")
+}
+
+priv fn busy(session_id: str) -> std.json.Value {
+    json("{\"type\":\"session.status\",\"properties\":{\"sessionID\":\"$session_id\",\"status\":{\"type\":\"busy\"}}}")
+}
+
+priv fn status_idle(session_id: str) -> std.json.Value {
+    json("{\"type\":\"session.status\",\"properties\":{\"sessionID\":\"$session_id\",\"status\":{\"type\":\"idle\"}}}")
+}
+
+priv fn asked(request_id: str) -> std.json.Value {
+    json("{\"type\":\"permission.asked\",\"id\":\"evt_$request_id\",\"created\":3000,\"properties\":{\"sessionID\":\"ses_1\",\"directory\":\"/repo\",\"id\":\"$request_id\",\"action\":\"bash\",\"resources\":[\"rm -rf dist\"],\"message\":\"Clean the build\"}}")
+}
+
+priv fn page_waiting(session_id: str, page_id: str, title: str) -> std.json.Value {
+    json("{\"type\":\"openchamber:page-waiting\",\"properties\":{\"sessionID\":\"$session_id\",\"directory\":\"/repo\",\"page\":{\"id\":\"$page_id\",\"title\":\"$title\"}}}")
+}
+
+priv fn body_event(d: Delivery) -> std.json.Value { occonfig.field(d.body.clone(), "event") }
+priv fn body_type(d: Delivery) -> str {
+    if occonfig.field(body_event(d), "type").as_str() is .Some(value) { value.clone() } else { "" }
+}
+
+priv fn drive_ok(mut e: Events, guests: Vec<std.json.Value>, mut calls: Vec<Delivery>, now: u64) needs { World } {
+    let idx = 0
+    while idx < calls.len() {
+        let d = calls[idx].clone()
+        idx += 1
+        let gid = occonfig.text(d.guest.clone(), "id")
+        let answer: Result<(u16, str), (str, str)> = .Ok((200, "{\"ok\":true}".clone()))
+        let _ = e.delivered(gid, d, answer, now)
+        for next in e.due(guests.clone(), now) { calls.push(next.clone()) }
+    }
+}
+
+priv fn step_ok(mut e: Events, guests: Vec<std.json.Value>, payload: std.json.Value, directory: str, now: u64) -> Vec<Delivery> needs { World } {
+    let calls = e.note(guests.clone(), payload, directory, now)
+    drive_ok(mut e, guests, mut calls, now)
+    calls
+}
+
+priv fn report(mut e: Events, d: Delivery, answer: Result<(u16, str), (str, str)>, now: u64) -> Option<Reply> needs { World } {
+    let gid = occonfig.text(d.guest.clone(), "id")
+    e.delivered(gid, d, answer, now)
+}
+
+priv fn execution_end(mut e: Events, guests: Vec<std.json.Value>, id: str, now: u64) -> Vec<Delivery> needs { World } {
+    let _ = step_ok(mut e, guests.clone(), status_idle("ses_1"), "", now)
+    let got = e.note(guests.clone(), idle_id("ses_1", id), "", now)
+    drive_ok(mut e, guests, mut got, now)
+    got
+}
+
+test "session event subscriber needs an enabled approved package with service grant" {
+    assert is_session_event_subscriber(journal_guest())
+    assert is_session_event_subscriber(reader())
+    assert !is_session_event_subscriber(ocext.assign(journal_guest(), "enabled", .Bool(false)))
+    assert !is_session_event_subscriber(ocext.assign(journal_guest(), "capabilityGrants", ocext.string_list([])))
+    assert !is_session_event_subscriber(ocext.without(journal_guest(), "sessionEvents"))
+    assert !is_session_event_subscriber(ocext.assign(reader(), "capabilityGrants", ocext.string_list(["service".clone()])))
+    assert !is_session_event_subscriber(.Null)
+}
+
+test "turn-finished posts to every subscriber with content only for transcript holders" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [journal_guest(), reader()])
+        set_sessions(base.clone(), r#"{"ses_1":{"id":"ses_1","parentID":null,"title":"Fix the parser","location":{"directory":"/repo"}}}"#)
+        set_metadata(base.clone(), r#"{"ses_1":{"openchamber":{"linked_issues":[{"id":"linear:OPE-367","kind":"linear","provider":"linear","identifier":"OPE-367","title":"Secret title","url":"https://linear.app/x/OPE-367","linkedAt":1},{"id":"acme/tea#12","kind":"pull","number":12,"title":"T","url":"https://github.com/acme/tea/pull/12"},{"id":"broken","kind":"external"}]}}}"#)
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let calls = step_ok(mut e, [journal_guest(), reader()], idle("ses_1"), "/repo", 10000)
+            assert calls.len() == 2
+            assert occonfig.text(calls[0].guest.clone(), "id") == "journal" && occonfig.text(calls[1].guest.clone(), "id") == "reader"
+            assert calls[0].path == "/session-events" && calls[0].timeout_ms == 10000 && calls[0].idle_ms == 600000 && calls[0].max_bytes == 4096
+            assert ocext.granted(calls[0].guest.clone()) == ["service"] && ocext.granted(calls[1].guest.clone()) == ["service", "transcript"]
+            let plain = calls[0].body.clone()
+            let rich = calls[1].body.clone()
+            assert ocmanifest.same_value(plain.clone(), json(r#"{"v":1,"requestId":"id-1","event":{"id":"evt_idle","type":"turn-finished","at":1000,"session":{"id":"ses_1","parentId":null},"project":{"directory":"/repo"},"linked":[{"id":"linear:OPE-367","kind":"linear","url":"https://linear.app/x/OPE-367","provider":"linear","identifier":"OPE-367"},{"id":"acme/tea#12","kind":"pull","url":"https://github.com/acme/tea/pull/12","number":12}]}}"#))
+            assert ocmanifest.same_value(occonfig.field(rich.clone(), "event"), occonfig.field(plain.clone(), "event"))
+            assert occonfig.text(rich.clone(), "requestId") == "id-2"
+            assert ocmanifest.same_value(occonfig.field(rich, "content"), json(r#"{"type":"turn-finished","sessionTitle":"Fix the parser","reply":"Done.","replyTruncated":false}"#))
+            assert !plain.encode().contains("Secret title")
+        }
+    }
+}
+
+test "turn-finished cuts a long reply at the cap and says so" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [reader()])
+        state_set(base.clone(), "reply", .Str("x".repeat(70000)))
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let calls = step_ok(mut e, [reader()], idle("ses_1"), "/repo", 10000)
+            assert calls.len() == 1
+            let content = occonfig.field(calls[0].body.clone(), "content")
+            assert content.is_object()
+            let reply = occonfig.field(content.clone(), "reply")
+            assert occonfig.field(content, "replyTruncated").as_bool() == .Some(true)
+            assert occonfig.js_length(reply.as_str() ?? "") == 64000
+        }
+    }
+}
+
+test "idle without a subscriber reads nothing" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let other = ocext.assign(journal_guest(), "id", .Str("other".clone()))
+        let other = ocext.assign(other, "sessionEvents", json(r#"{"events":["turn-failed"]}"#))
+        let guests: Vec<std.json.Value> = [ocext.assign(journal_guest(), "enabled", .Bool(false)), other]
+        init_state(base.clone(), guests.clone())
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let calls = step_ok(mut e, guests.clone(), idle("ses_1"), "/repo", 10000)
+            assert calls.is_empty()
+            assert fetched(base.clone()).is_empty()
+        }
+    }
+}
+
+test "stopped, duplicate, working child, active goal and auto review idles announce nothing" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [journal_guest()])
+        set_active(base.clone(), r#"{"ses_child":{"type":"busy"}}"#)
+        set_sessions(base.clone(), r#"{"ses_child":{"id":"ses_child","parentID":"ses_1"}}"#)
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            assert step_ok(mut e, [journal_guest()], idle_aborted("ses_1"), "/repo", 10000).is_empty()
+            assert step_ok(mut e, [journal_guest()], idle("ses_1"), "/repo", 10000).is_empty()
+        }
+        init_state(base.clone(), [journal_guest()])
+        set_metadata(base.clone(), r#"{"ses_goal":{"openchamber":{"goal":{"status":"active"}}}}"#)
+        set_review(base.clone(), ["ses_review".clone()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            assert step_ok(mut e, [journal_guest()], idle("ses_goal"), "/repo", 10000).is_empty()
+            assert step_ok(mut e, [journal_guest()], idle("ses_review"), "/repo", 10000).is_empty()
+            let first = step_ok(mut e, [journal_guest()], idle("ses_2"), "/repo", 10000)
+            assert first.len() == 1
+            assert step_ok(mut e, [journal_guest()], idle("ses_2"), "/repo", 10000).is_empty()
+            let later = step_ok(mut e, [journal_guest()], idle("ses_2"), "/repo", 15000)
+            assert later.len() == 1
+        }
+    }
+}
+
+test "open page and form hold the idle until their answer" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [journal_guest()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [journal_guest()]
+            let types: Vec<str> = []
+            for d in step_ok(mut e, guests.clone(), page_waiting("ses_1", "call_1", "Pick one"), "/repo", 10000) { types.push(body_type(d)) }
+            assert step_ok(mut e, guests.clone(), idle("ses_1"), "/repo", 10000).is_empty()
+            let settled = json(r#"{"type":"openchamber:page-settled","properties":{"sessionID":"ses_1","pageID":"call_1"}}"#)
+            assert step_ok(mut e, guests.clone(), settled, "/repo", 10000).is_empty()
+            for d in step_ok(mut e, guests.clone(), idle("ses_1"), "/repo", 10000) { types.push(body_type(d)) }
+            assert types == ["question-asked", "turn-finished"]
+            let form = json(r#"{"type":"form.created","properties":{"sessionID":"ses_1","form":{"id":"form_1","sessionID":"ses_1","title":"Which?","fields":[{"title":"Branch","description":"main or dev"}]}}}"#)
+            for d in step_ok(mut e, guests.clone(), form, "/repo", 10000) { types.push(body_type(d)) }
+            assert step_ok(mut e, guests.clone(), idle("ses_1"), "/repo", 15000).is_empty()
+            let form_settled = json(r#"{"type":"form.settled","properties":{"sessionID":"ses_1","formID":"form_1"}}"#)
+            assert step_ok(mut e, guests.clone(), form_settled, "/repo", 15000).is_empty()
+            for d in step_ok(mut e, guests.clone(), idle("ses_1"), "/repo", 15000) { types.push(body_type(d)) }
+            assert types == ["question-asked", "turn-finished", "question-asked", "turn-finished"]
+        }
+    }
+}
+
+test "turn-failed carries the error and never reads a reply" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [reader()])
+        set_sessions(base.clone(), r#"{"ses_1":{"id":"ses_1","parentID":"ses_parent","title":"Child"}}"#)
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let error = json(r#"{"type":"session.error","id":"evt_err","created":2000,"properties":{"sessionID":"ses_1","error":{"name":"APIError","type":"APIError","message":"rate limited"}}}"#)
+            let calls = step_ok(mut e, [reader()], error, "", 10000)
+            assert calls.len() == 1
+            let body = calls[0].body.clone()
+            let event = occonfig.field(body.clone(), "event")
+            assert occonfig.text(event.clone(), "type") == "turn-failed"
+            assert occonfig.text(occonfig.field(event.clone(), "session"), "id") == "ses_1"
+            assert occonfig.text(occonfig.field(event.clone(), "session"), "parentId") == "ses_parent"
+            assert occonfig.field(occonfig.field(event, "project"), "directory").is_null()
+            assert ocmanifest.same_value(occonfig.field(body, "content"), json(r#"{"type":"turn-failed","sessionTitle":"Child","error":{"type":"APIError","message":"rate limited"}}"#))
+            assert counter(base.clone(), "replyReads") == 0
+        }
+    }
+}
+
+test "permission asked debounces once and a reply before it cancels the ask" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [reader()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [reader()]
+            assert e.note(guests.clone(), asked("perm_1"), "/repo", 10000).is_empty()
+            assert Events.next_due(e.clone()) == .Some(10500)
+            let calls = e.due(guests.clone(), 10500)
+            drive_ok(mut e, guests.clone(), mut calls, 10500)
+            assert calls.len() == 1
+            let event = body_event(calls[0].clone())
+            assert occonfig.text(event.clone(), "type") == "permission-asked"
+            assert ocmanifest.same_value(occonfig.field(event, "permission"), json(r#"{"requestId":"perm_1"}"#))
+            assert ocmanifest.same_value(occonfig.field(calls[0].body.clone(), "content"), json(r#"{"type":"permission-asked","sessionTitle":null,"action":"bash","resources":["rm -rf dist"],"message":"Clean the build"}"#))
+            assert e.note(guests.clone(), asked("perm_1"), "/repo", 10500).is_empty()
+            assert Events.next_due(e.clone()).is_none()
+            assert e.due(guests.clone(), 10500).is_empty()
+        }
+        init_state(base.clone(), [journal_guest()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [journal_guest()]
+            assert e.note(guests.clone(), asked("perm_1"), "/repo", 10000).is_empty()
+            let replied = json(r#"{"type":"permission.replied","properties":{"sessionID":"ses_1","requestID":"perm_1"}}"#)
+            assert step_ok(mut e, guests.clone(), replied, "/repo", 10000).is_empty()
+            assert Events.next_due(e.clone()).is_none()
+            assert e.note(guests.clone(), asked("perm_2"), "/repo", 10000).is_empty()
+            let replied_all = json(r#"{"type":"permission.replied","properties":{"sessionID":"ses_1"}}"#)
+            assert step_ok(mut e, guests.clone(), replied_all, "/repo", 10000).is_empty()
+            assert Events.next_due(e.clone()).is_none()
+            assert e.due(guests.clone(), 99999).is_empty()
+        }
+    }
+}
+
+test "question asked carries normalized form fields or a titled page" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [reader()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [reader()]
+            let global = json(r#"{"type":"form.created","properties":{"sessionID":"global","form":{"id":"form_g","sessionID":"global","title":"Token?"}}}"#)
+            assert step_ok(mut e, guests.clone(), global, "", 10000).is_empty()
+            let form = json(r#"{"type":"form.created","id":"evt_form","created":4000,"properties":{"sessionID":"ses_1","directory":"/repo","form":{"id":"form_1","sessionID":"ses_1","title":"Which?","fields":[{"key":"branch","type":"string","title":"Branch","description":"main or dev","required":true,"options":[{"value":"main","label":"Main"},{"value":"dev"}]},{"key":"force","type":"boolean","title":"Force"},{"key":"tags","type":"multiselect","options":[{"value":"a","label":"A"}],"custom":true,"when":[{"key":"force","op":"eq","value":true},{"key":"bad","op":"gt","value":1}]},{"key":"session","type":"string","hidden":true}]}}}"#)
+            let calls = step_ok(mut e, guests.clone(), form, "/repo", 10000)
+            assert calls.len() == 1
+            assert ocmanifest.same_value(occonfig.field(body_event(calls[0].clone()), "question"), json(r#"{"kind":"form","id":"form_1"}"#))
+            assert ocmanifest.same_value(occonfig.field(calls[0].body.clone(), "content"), json(r#"{"type":"question-asked","sessionTitle":null,"ask":{"kind":"form","id":"form_1","title":"Which?","fields":[{"key":"branch","type":"string","title":"Branch","description":"main or dev","required":true,"options":[{"value":"main","label":"Main"},{"value":"dev","label":"dev"}]},{"key":"force","type":"boolean","title":"Force","description":null,"required":false},{"key":"tags","type":"multiselect","title":"","description":null,"required":false,"options":[{"value":"a","label":"A"}],"custom":true,"when":[{"key":"force","op":"eq","value":true}]}]}}"#))
+            let page = step_ok(mut e, guests.clone(), page_waiting("ses_1", "call_1", "Pick a layout"), "/repo", 10000)
+            assert page.len() == 1
+            assert ocmanifest.same_value(occonfig.field(body_event(page[0].clone()), "question"), json(r#"{"kind":"page","id":"call_1"}"#))
+        }
+    }
+}
+
+test "announcements that reach nobody still track open asks and terminal cleanup" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let only_finished = ocext.assign(journal_guest(), "sessionEvents", json(r#"{"events":["turn-finished"]}"#))
+        init_state(base.clone(), [only_finished.clone()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [only_finished.clone()]
+            assert step_ok(mut e, guests.clone(), page_waiting("ses_waiting", "page_1", "Pick"), "/repo", 10000).is_empty()
+            let perm_w = json(r#"{"type":"permission.asked","properties":{"sessionID":"ses_waiting","id":"permission_1","action":"bash"}}"#)
+            assert e.note(guests.clone(), perm_w, "/repo", 10000).is_empty()
+            assert step_ok(mut e, guests.clone(), page_waiting("ses_cleared", "page_1", "Pick"), "/repo", 10000).is_empty()
+            let perm_c = json(r#"{"type":"permission.asked","properties":{"sessionID":"ses_cleared","id":"permission_1","action":"bash"}}"#)
+            assert e.note(guests.clone(), perm_c, "/repo", 10000).is_empty()
+            let error_cleared = json(r#"{"type":"session.error","properties":{"sessionID":"ses_cleared"}}"#)
+            assert step_ok(mut e, guests.clone(), error_cleared, "/repo", 10000).is_empty()
+            let sids: Vec<str> = []
+            assert step_ok(mut e, guests.clone(), idle("ses_waiting"), "/repo", 10000).is_empty()
+            for d in step_ok(mut e, guests.clone(), idle("ses_cleared"), "/repo", 10000) {
+                sids.push(occonfig.text(occonfig.field(body_event(d), "session"), "id"))
+            }
+            assert sids == ["ses_cleared"]
+            let page_settled = json(r#"{"type":"openchamber:page-settled","properties":{"sessionID":"ses_waiting","pageID":"page_1"}}"#)
+            assert step_ok(mut e, guests.clone(), page_settled, "/repo", 10000).is_empty()
+            assert step_ok(mut e, guests.clone(), idle("ses_waiting"), "/repo", 10000).is_empty()
+            let perm_replied = json(r#"{"type":"permission.replied","properties":{"sessionID":"ses_waiting","requestID":"permission_1"}}"#)
+            assert step_ok(mut e, guests.clone(), perm_replied, "/repo", 10000).is_empty()
+            for d in step_ok(mut e, guests.clone(), idle("ses_waiting"), "/repo", 10000) {
+                sids.push(occonfig.text(occonfig.field(body_event(d), "session"), "id"))
+            }
+            assert sids == ["ses_cleared", "ses_waiting"]
+            assert Events.next_due(e.clone()).is_none()
+        }
+    }
+}
+
+test "failed delivery backs off that guest, warns, and reconcile lets it deliver again" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let guests: Vec<std.json.Value> = [journal_guest(), other_guest()]
+        init_state(base.clone(), guests.clone())
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let calls: Vec<Delivery> = []
+            let failing = true
+            // first idle at 10000: journal fails, other succeeds
+            for d in e.note(guests.clone(), idle("ses_1"), "/repo", 10000) {
+                calls.push(d.clone())
+                if occonfig.text(d.guest.clone(), "id") == "journal" && failing {
+                    let ans: Result<(u16, str), (str, str)> = .Ok((200, "{\"ok\":false,\"error\":\"disk full\"}".clone()))
+                    let _ = report(mut e, d, ans, 10000)
+                } else {
+                    let ans: Result<(u16, str), (str, str)> = .Ok((200, "{\"ok\":true}".clone()))
+                    let _ = report(mut e, d, ans, 10000)
+                }
+            }
+            assert calls.len() == 2
+            assert warnings(base.clone()).len() == 1
+            assert warnings(base.clone())[0].contains("journal") && warnings(base.clone())[0].contains("disk full")
+            assert !warnings(base.clone())[0].contains("ses_1")
+            // second idle at 15000: journal is in backoff and dropped, other receives again
+            for d in e.note(guests.clone(), idle("ses_1"), "/repo", 15000) {
+                calls.push(d.clone())
+                let ans: Result<(u16, str), (str, str)> = .Ok((200, "{\"ok\":true}".clone()))
+                let _ = report(mut e, d, ans, 15000)
+            }
+            assert calls.len() == 3 && occonfig.text(calls[2].guest.clone(), "id") == "other"
+            // after backoff, journal receives again
+            for d in e.note(guests.clone(), idle("ses_1"), "/repo", 45000) {
+                calls.push(d.clone())
+                let ans: Result<(u16, str), (str, str)> = .Ok((200, "{\"ok\":true}".clone()))
+                let _ = report(mut e, d, ans, 45000)
+            }
+            assert calls.len() == 5 && occonfig.text(calls[3].guest.clone(), "id") == "journal" && occonfig.text(calls[4].guest.clone(), "id") == "other"
+            // fail again, then reconcile clears its backoff
+            for d in e.note(guests.clone(), idle("ses_1"), "/repo", 50000) {
+                calls.push(d.clone())
+                if occonfig.text(d.guest.clone(), "id") == "journal" {
+                    let ans: Result<(u16, str), (str, str)> = .Ok((200, "{\"ok\":false,\"error\":\"disk full\"}".clone()))
+                    let _ = report(mut e, d, ans, 50000)
+                } else {
+                    let ans: Result<(u16, str), (str, str)> = .Ok((200, "{\"ok\":true}".clone()))
+                    let _ = report(mut e, d, ans, 50000)
+                }
+            }
+            e.reconcile()
+            for d in e.note(guests.clone(), idle("ses_1"), "/repo", 55000) {
+                calls.push(d.clone())
+                let ans: Result<(u16, str), (str, str)> = .Ok((200, "{\"ok\":true}".clone()))
+                let _ = report(mut e, d, ans, 55000)
+            }
+            let journal_calls: u64 = 0
+            for d in calls.clone() { if occonfig.text(d.guest.clone(), "id") == "journal" { journal_calls += 1 } }
+            assert journal_calls == 4
+        }
+    }
+}
+
+test "turn start resets idle dedupe" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [journal_guest()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [journal_guest()]
+            let calls: Vec<Delivery> = []
+            for d in step_ok(mut e, guests.clone(), idle("ses_1"), "/repo", 10000) { calls.push(d.clone()) }
+            assert step_ok(mut e, guests.clone(), idle("ses_1"), "/repo", 10000).is_empty()
+            assert step_ok(mut e, guests.clone(), busy("ses_1"), "/repo", 10000).is_empty()
+            for d in step_ok(mut e, guests.clone(), idle("ses_1"), "/repo", 10000) { calls.push(d.clone()) }
+            assert calls.len() == 2
+        }
+    }
+}
+
+test "no service is explained once while paused or disabled guests drop silently" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [journal_guest()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [journal_guest()]
+            let first = e.note(guests.clone(), idle("ses_1"), "/repo", 10000)
+            assert first.len() == 1
+            let ans: Result<(u16, str), (str, str)> = .Err(("NO_SERVICE".clone(), "Service entry is missing.".clone()))
+            let _ = report(mut e, first[0].clone(), ans.clone(), 10000)
+            let second = e.note(guests.clone(), idle("ses_1"), "/repo", 15000)
+            assert second.len() == 1
+            let _ = report(mut e, second[0].clone(), ans.clone(), 15000)
+            let warns = warnings(base.clone())
+            assert warns.len() == 1 && warns[0].contains("Service entry is missing.") && !warns[0].contains("ses_1")
+            // disabled code drops without warning or backoff
+            let e2 = Events.new()
+            init_state(base.clone(), [journal_guest()])
+            let third = e2.note(guests.clone(), idle("ses_1"), "/repo", 10000)
+            assert third.len() == 1
+            let paused_ans: Result<(u16, str), (str, str)> = .Err(("DISABLED".clone(), "paused".clone()))
+            let _ = report(mut e2, third[0].clone(), paused_ans, 10000)
+            assert warnings(base.clone()).is_empty()
+            let fourth = e2.note(guests.clone(), idle("ses_1"), "/repo", 15000)
+            assert fourth.len() == 1
+        }
+        init_state(base.clone(), [journal_guest()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [journal_guest()]
+            let first = e.note(guests.clone(), idle("ses_1"), "/repo", 10000)
+            assert first.len() == 1
+            // The package pauses while its service starts.
+            set_guests(base.clone(), [ocext.assign(journal_guest(), "enabled", .Bool(false))])
+            let ans: Result<(u16, str), (str, str)> = .Err(("NO_SERVICE".clone(), "Service entry is missing.".clone()))
+            let _ = report(mut e, first[0].clone(), ans, 10000)
+            assert warnings(base.clone()).is_empty()
+        }
+    }
+}
+
+test "http errors and unexpected result bodies fail delivery" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [journal_guest()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [journal_guest()]
+            let first = e.note(guests.clone(), idle("ses_1"), "/repo", 10000)
+            assert first.len() == 1
+            let bad: Result<(u16, str), (str, str)> = .Ok((500, "boom".clone()))
+            let _ = report(mut e, first[0].clone(), bad, 10000)
+            let warns = warnings(base.clone())
+            assert warns.len() == 1 && warns[0].contains("HTTP 500")
+        }
+        init_state(base.clone(), [journal_guest()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [journal_guest()]
+            let first = e.note(guests.clone(), idle("ses_1"), "/repo", 10000)
+            assert first.len() == 1
+            let odd: Result<(u16, str), (str, str)> = .Ok((200, "{\"ok\":true,\"data\":{}}".clone()))
+            let _ = report(mut e, first[0].clone(), odd, 10000)
+            assert warnings(base.clone()).len() == 1
+        }
+    }
+}
+
+test "delivery is ordered, one at a time per guest, and caps waiting events" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [journal_guest()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [journal_guest()]
+            let calls: Vec<Delivery> = []
+            let first = e.note(guests.clone(), json(r#"{"type":"session.error","id":"evt_0","properties":{"sessionID":"ses_0","error":{"type":"E","message":"m"}}}"#), "/repo", 10000)
+            assert first.len() == 1
+            calls.push(first[0].clone())
+            for i in 1..210 {
+                let payload = json("{\"type\":\"session.error\",\"id\":\"evt_$i\",\"properties\":{\"sessionID\":\"ses_$i\",\"error\":{\"type\":\"E\",\"message\":\"m\"}}}")
+                assert e.note(guests.clone(), payload, "/repo", 10000).is_empty()
+            }
+            let warns = warnings(base.clone())
+            assert calls.len() == 1 && warns.len() == 1 && warns[0].contains("200 events")
+            let idx = 0
+            while idx < calls.len() {
+                let d = calls[idx].clone()
+                idx += 1
+                let ans: Result<(u16, str), (str, str)> = .Ok((200, "{\"ok\":true}".clone()))
+                let _ = report(mut e, d, ans, 10000)
+                for next in e.due(guests.clone(), 10000) { calls.push(next.clone()) }
+            }
+            assert calls.len() == 201
+            let ids: Vec<str> = []
+            for i in 0..3 { ids.push(occonfig.text(body_event(calls[i].clone()), "id")) }
+            assert ids == ["evt_0", "evt_1", "evt_2"]
+        }
+    }
+}
+
+test "reconcile drops queues for guests that stopped subscribing and stop ends timers" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [journal_guest()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [journal_guest()]
+            let error_a = json(r#"{"type":"session.error","id":"a","properties":{"sessionID":"ses_a","error":{"type":"E","message":"m"}}}"#)
+            let error_b = json(r#"{"type":"session.error","id":"b","properties":{"sessionID":"ses_b","error":{"type":"E","message":"m"}}}"#)
+            let first = e.note(guests.clone(), error_a, "/repo", 10000)
+            assert first.len() == 1
+            assert e.note(guests.clone(), error_b, "/repo", 10000).is_empty()
+            set_guests(base.clone(), [ocext.assign(journal_guest(), "enabled", .Bool(false))])
+            e.reconcile()
+            let ans: Result<(u16, str), (str, str)> = .Ok((200, "{\"ok\":true}".clone()))
+            let _ = report(mut e, first[0].clone(), ans, 10000)
+            assert e.due(guests.clone(), 10000).is_empty()
+        }
+        init_state(base.clone(), [reader()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [reader()]
+            let perm = json(r#"{"type":"permission.asked","properties":{"sessionID":"ses_1","id":"perm_1","action":"bash","resources":[]}}"#)
+            assert e.note(guests.clone(), perm, "/repo", 10000).is_empty()
+            assert Events.next_due(e.clone()) == .Some(10500)
+            e.stop()
+            assert Events.next_due(e.clone()).is_none()
+            assert e.note(guests.clone(), idle("ses_1"), "/repo", 10000).is_empty()
+        }
+    }
+}
+
+test "session lifecycle announces turns, creates, deletes and archives with old dedupe" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [lifecycle()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [lifecycle()]
+            let types: Vec<str> = []
+            for d in step_ok(mut e, guests.clone(), busy("ses_1"), "/repo", 10000) { types.push(body_type(d)) }
+            assert step_ok(mut e, guests.clone(), busy("ses_1"), "/repo", 10000).is_empty()
+            assert step_ok(mut e, guests.clone(), status_idle("ses_1"), "/repo", 10000).is_empty()
+            for d in step_ok(mut e, guests.clone(), busy("ses_1"), "/repo", 10000) { types.push(body_type(d)) }
+            assert types == ["turn-started", "turn-started"]
+            let created = json(r#"{"type":"session.created","properties":{"sessionID":"ses_1","info":{"id":"ses_1"}}}"#)
+            let deleted = json(r#"{"type":"session.deleted","properties":{"sessionID":"ses_1","info":{"id":"ses_1"}}}"#)
+            let mut_types: Vec<str> = []
+            for d in step_ok(mut e, guests.clone(), created, "/repo", 10000) { mut_types.push(body_type(d)) }
+            for d in step_ok(mut e, guests.clone(), deleted, "/repo", 10000) { mut_types.push(body_type(d)) }
+            assert mut_types == ["session-created", "session-deleted"]
+        }
+        // archive from file with null archivedAt restores; a number archives
+        init_state(base.clone(), [lifecycle()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [lifecycle()]
+            let cleared = json(r#"{"type":"openchamber:session-archived","properties":{"sessionID":"ses_1","archivedAt":null}}"#)
+            assert step_ok(mut e, guests.clone(), cleared, "", 10000).is_empty()
+            let archived = json(r#"{"type":"openchamber:session-archived","properties":{"sessionID":"ses_1","archivedAt":5}}"#)
+            let got = step_ok(mut e, guests.clone(), archived, "", 10000)
+            assert got.len() == 1 && body_type(got[0].clone()) == "session-archived"
+        }
+        // same archive reported by both sources, again after restore or dedupe window
+        init_state(base.clone(), [lifecycle()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [lifecycle()]
+            let ids: Vec<str> = []
+            let archived = json(r#"{"type":"session.archived","properties":{"sessionID":"ses_1"}}"#)
+            for d in step_ok(mut e, guests.clone(), archived.clone(), "/repo", 10000) { ids.push(occonfig.text(occonfig.field(body_event(d), "session"), "id")) }
+            let file1 = json(r#"{"type":"openchamber:session-archived","properties":{"sessionID":"ses_1","archivedAt":5}}"#)
+            assert step_ok(mut e, guests.clone(), file1, "", 10000).is_empty()
+            let archived2 = json(r#"{"type":"session.archived","properties":{"sessionID":"ses_2"}}"#)
+            let file2 = json(r#"{"type":"openchamber:session-archived","properties":{"sessionID":"ses_2","archivedAt":5}}"#)
+            // second source announces first here
+            for d in step_ok(mut e, guests.clone(), file2, "", 10000) { ids.push(occonfig.text(occonfig.field(body_event(d), "session"), "id")) }
+            assert step_ok(mut e, guests.clone(), archived2, "/repo", 10000).is_empty()
+            assert ids == ["ses_1", "ses_2"]
+            let unarchived = json(r#"{"type":"session.unarchived","properties":{"sessionID":"ses_1"}}"#)
+            assert step_ok(mut e, guests.clone(), unarchived, "/repo", 10000).is_empty()
+            for d in step_ok(mut e, guests.clone(), archived.clone(), "/repo", 10000) { ids.push(occonfig.text(occonfig.field(body_event(d), "session"), "id")) }
+            let cleared = json(r#"{"type":"openchamber:session-archived","properties":{"sessionID":"ses_2","archivedAt":null}}"#)
+            assert step_ok(mut e, guests.clone(), cleared, "", 10000).is_empty()
+            for d in step_ok(mut e, guests.clone(), file2, "", 10000) { ids.push(occonfig.text(occonfig.field(body_event(d), "session"), "id")) }
+            assert ids == ["ses_1", "ses_2", "ses_1", "ses_2"]
+            for d in step_ok(mut e, guests.clone(), archived, "/repo", 15000) { ids.push(occonfig.text(occonfig.field(body_event(d), "session"), "id")) }
+            assert ids == ["ses_1", "ses_2", "ses_1", "ses_2", "ses_1"]
+        }
+    }
+}
+
+test "a subscriber of other events hears nothing and costs no read, and title needs transcript" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [journal_guest()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [journal_guest()]
+            assert step_ok(mut e, guests.clone(), busy("ses_1"), "/repo", 10000).is_empty()
+            assert fetched(base.clone()).is_empty()
+        }
+        init_state(base.clone(), [lifecycle_reader()])
+        set_sessions(base.clone(), r#"{"ses_1":{"id":"ses_1","title":"Fix it"}}"#)
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let created = json(r#"{"type":"session.created","properties":{"sessionID":"ses_1","info":{"id":"ses_1"}}}"#)
+            let calls = step_ok(mut e, [lifecycle_reader()], created, "/repo", 10000)
+            assert calls.len() == 1
+            assert ocmanifest.same_value(occonfig.field(calls[0].body.clone(), "content"), json(r#"{"type":"session-created","sessionTitle":"Fix it"}"#))
+        }
+        let scoped = ocext.assign(journal_guest(), "sessionControl", json(r#"{"content":true}"#))
+        let scoped = ocext.assign(scoped, "capabilityGrants", ocext.string_list(["service".clone(), "transcript".clone(), "sessionControl".clone()]))
+        init_state(base.clone(), [scoped.clone()])
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let calls = step_ok(mut e, [scoped.clone()], idle("ses_1"), "/repo", 10000)
+            assert calls.len() == 1 && !occonfig.has(calls[0].body.clone(), "content")
+        }
+    }
+}
+
+test "turn-finished keeps cached directory until a move or sixty seconds expires" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextevents")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        init_state(base.clone(), [journal_guest()])
+        set_sessions(base.clone(), r#"{"ses_1":{"id":"ses_1","location":{"directory":"/repo"}}}"#)
+        provide { FakeWorld(base.clone()) } {
+            let e = Events.new()
+            let guests: Vec<std.json.Value> = [journal_guest()]
+            let dirs: Vec<str> = []
+            let first = execution_end(mut e, guests.clone(), "end_a", 10000)
+            assert first.len() == 1
+            dirs.push(occonfig.text(occonfig.field(body_event(first[0].clone()), "project"), "directory"))
+            let _ = step_ok(mut e, guests.clone(), busy("ses_1"), "", 10000)
+            let second = execution_end(mut e, guests.clone(), "end_b", 10000)
+            for d in second { dirs.push(occonfig.text(occonfig.field(body_event(d), "project"), "directory")) }
+            assert dirs == ["/repo", "/repo"]
+            set_sessions(base.clone(), r#"{"ses_1":{"id":"ses_1","location":{"directory":"/moved"}}}"#)
+            let moved = json(r#"{"type":"session.updated","properties":{"sessionID":"ses_1","info":{"id":"ses_1","directory":"/moved"}}}"#)
+            assert step_ok(mut e, guests.clone(), moved, "", 10000).is_empty()
+            let _ = step_ok(mut e, guests.clone(), busy("ses_1"), "", 10000)
+            let third = execution_end(mut e, guests.clone(), "end_c", 10000)
+            for d in third { dirs.push(occonfig.text(occonfig.field(body_event(d), "project"), "directory")) }
+            assert dirs[2] == "/moved"
+            set_sessions(base.clone(), r#"{"ses_1":{"id":"ses_1","location":{"directory":"/expired"}}}"#)
+            let _ = step_ok(mut e, guests.clone(), busy("ses_1"), "", 70001)
+            let fourth = execution_end(mut e, guests.clone(), "end_d", 70001)
+            for d in fourth { dirs.push(occonfig.text(occonfig.field(body_event(d), "project"), "directory")) }
+            assert dirs[3] == "/expired"
+        }
+    }
+}

@@ -62,6 +62,8 @@ priv fn ExtServices.change(mut s: ExtServices, seq: u64, act: (mut ExtRun) -> ()
     for i in 0..s.runs.len() { if s.runs[i].seq == seq { act(mut s.runs[i]) } }
 }
 
+fn ExtServices.ready(s: ExtServices, id: str) -> bool { if s.of(id) is .Some(run) { run.life == .Ready } else { false } }
+
 priv fn ExtServices.epoch(s: ExtServices, id: str) -> u64 { s.epochs.lookup(id) ?? 0 }
 
 // Takes the running service away from its extension and asks for its end.
@@ -79,9 +81,9 @@ priv fn ExtServices.arm(mut s: ExtServices, id: str, ms: u64, now: u64) {
 }
 
 // A frame keeps the service of its extension alive between requests.
-priv fn ExtServices.hold(mut s: ExtServices, id: str) { s.holds.insert(id.clone(), (s.holds.lookup(id) ?? 0) + 1) }
+fn ExtServices.hold(mut s: ExtServices, id: str) { s.holds.insert(id.clone(), (s.holds.lookup(id) ?? 0) + 1) }
 
-priv fn ExtServices.unhold(mut s: ExtServices, id: str, now: u64) {
+fn ExtServices.unhold(mut s: ExtServices, id: str, now: u64) {
     let left = (s.holds.lookup(id) ?? 1) - 1
     if left > 0 { s.holds.insert(id.clone(), left); return }
     let _ = s.holds.shift_remove(id)
@@ -557,7 +559,18 @@ priv fn ext_socket_path(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
 }
 
 // Filled by the surface bridge.
-priv fn ext_viewer_headers(_pages: std.sync.Shared<std.sync.Mutex<Pages>>, _id: str, _viewer: str) -> Vec<(str, str)> { [] }
+priv fn ext_viewer_headers(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, viewer: str) -> Vec<(str, str)> {
+    pages.with_mutex { mut p =>
+        if p.extensions.panels.panels.get_view(id) is .Some(panel) {
+            for row in panel.sights {
+                if row.id == viewer && !viewer.is_empty() {
+                    return [("x-surface-viewer", row.id.clone()), ("x-surface-viewer-controls", if panel.controller == viewer { "1" } else { "0" }), ("x-surface-frame-seq", "${row.shown}")]
+                }
+            }
+        }
+        []
+    }
+}
 
 // ---- The processes
 

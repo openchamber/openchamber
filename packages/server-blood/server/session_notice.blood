@@ -440,6 +440,8 @@ priv fn notice_send(event: NoticeEvent, settings: std.json.Value, notice: PushNo
         if push_yes(settings,"nativeNotificationsEnabled") && !(away && notice_visible(q,now)) {
             if q.agent.frames.len() < 128 { q.agent.frames.push(notice_window(event,notice,away)) }
         }
+        ext_channel_note(mut q,if event.kind == "goal" { event.header.clone() } else { event.kind.clone() },notice.title,notice.body,
+            if notice.tag.is_empty() { "${event.kind}-${event.session}" } else { notice.tag.clone() },notice.session,notice.name,event.directory,away,now)
         if q.push_jobs.len() < 128 {
             let kind = if event.kind == "goal" { event.header.clone() } else { event.kind.clone() }
             let job = PushJob { event: event.event.clone(), session: event.session.clone(), kind, notice: .Some(notice.clone()) }

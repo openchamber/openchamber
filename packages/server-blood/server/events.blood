@@ -350,7 +350,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     if !admission.forward { return }
     let .Some(delivery) = e.hub.accept(.Host, block, placement) else { return }
     let heard = observe_event(pages, payload)
-    pages.with_mutex { mut p => goal_observe(mut p,payload) }
+    pages.with_mutex { mut p => goal_observe(mut p,payload); ext_hear(mut p,payload,accepted.directory) }
     // The folder of the chat, whichever project it is in.
     let home = if accepted.directory != "global" { accepted.directory.clone() } else { placement.clone() }
     if turns_kept(config) {

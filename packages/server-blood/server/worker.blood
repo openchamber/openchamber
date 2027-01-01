@@ -268,7 +268,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 return .Reply(walk_http(req, meta, config, walks, pending, pages))
             }
         }
-        if notice_route(meta.route_id) { return .Reply(notice_request(req,meta,config,pages,queue,reports)) }
+        if notice_route(meta.route_id) { return .Reply(notice_request(req,meta,config,pages,queue,reports,scm_env)) }
         if push_route(meta.route_id) { return .Reply(push_http(config,req,meta,queue,pages)) }
         if (meta.route_id >= 601 && meta.route_id <= 607) || (meta.route_id >= 1360 && meta.route_id <= 1371) ||
             (meta.route_id >= 630 && meta.route_id <= 646) || (meta.route_id >= 2660 && meta.route_id <= 2665) {
@@ -457,6 +457,9 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             return reader.with { mut _state => http.Outcome.Reply(memory_request(req, meta, config, pages)) }
         }
         if meta.route_id == 1299 { return .Reply(usage_sync(reports, meta, config, pages)) }
+        if meta.route_id == 194 && ext_open(config) {
+            provide { ExtHost(config,pages,scm_env) } { if ext_list(config,pages) is .Some(guests) { ext_channels_settle(pages,queue,reports,guests) } }
+        }
         if meta.route_id == 194 || meta.route_id == 195 {
             return reports.with_mutex { mut state => http.Outcome.Reply(report_read(mut state, req, meta, config, pages)) }
         }

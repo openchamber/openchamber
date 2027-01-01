@@ -1,0 +1,358 @@
+namespace server
+
+// Channels such as Telegram that the service of an extension feeds: the old extension-channels.ts and outbound-handles.ts.
+// The service never sees the token. It gets a handle that lets it ask the channel's server through this one.
+
+priv const EXT_OUTBOUND: u32 = 2
+priv const EXT_CHANNEL_WAITING: u64 = 200
+
+priv struct ExtHandle { guest: str, origin: str, header: str, value: str, until: u64, answered: Vec<u16> = [] }
+
+priv struct ExtChannels {
+    handles: Map<str, ExtHandle> = Map.new()
+    waiting: Map<str, Vec<(std.json.Value, bool)>> = Map.new()
+    warned: Map<str, u64> = Map.new()
+    // Raised when a channel goes, so that its call under way ends.
+    turns: Map<str, u64> = Map.new()
+    active: Vec<str> = []
+    // Extensions that are gone for good. Their accounts go with them.
+    removed: Vec<str> = []
+}
+
+priv fn ext_channel_guest(guest: std.json.Value) -> Option<ocnotify.Guest> {
+    let given = ocext.field(guest, "notifications")
+    if !given.is_object() { return .None }
+    let token = ocext.field(given, "token")
+    let place = ocext.field(given, "instances")
+    .Some(ocnotify.Guest { id: ocext.text(guest, "id"), name: ocext.text(guest, "name"), enabled: ocext.enabled(guest),
+        notifications_service: ocext.strings(ocext.field(ocext.field(guest, "service"), "provides")).contains("notifications"),
+        requested: ocext.requested(guest), granted: ocext.granted(guest), label: ocext.text(given, "label"),
+        instances: if ocext.text(place, "kind") == "fixed" { ocnotify.Instances.Fixed(ocext.text(place, "origin")) } else { ocnotify.Instances.User { label: ocext.text(place, "label"), placeholder: ocext.text(place, "placeholder") } },
+        scheme: match ocext.text(token, "scheme") { "basic" => ocnotify.Scheme.Basic, "bearer" => .Bearer, "token" => .Token, _ => .None },
+        scopes: ocext.strings(ocext.field(token, "scopes")), create_path: ocext.text(token, "createPath") })
+}
+
+priv fn ext_channel_rows(guests: Vec<std.json.Value>) -> Vec<ocnotify.Guest> {
+    let out: Vec<ocnotify.Guest> = []
+    for guest in guests { if ext_channel_guest(guest) is .Some(row) { out.push(row) } }
+    out
+}
+
+priv fn ext_channels_settle(pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, guests: Vec<std.json.Value>) needs { std.sys.Fs } {
+    let gone = pages.with_mutex { mut p => std.mem.replace(mut p.extensions.channels.removed, []) }
+    let active = reports.with_mutex { mut state =>
+        for id in gone { let _ = state.channels.deactivate(id, true) }
+        state.ready = state.channels.reconcile(ext_channel_rows(guests)).status == 200
+        state.channels.providers()
+    }
+    pages.with_mutex { mut p =>
+        for id in p.extensions.channels.active {
+            if active.contains(id) { continue }
+            p.extensions.channels.turns.insert(id.clone(), (p.extensions.channels.turns.lookup(id) ?? 0) + 1)
+            let _ = p.extensions.channels.waiting.shift_remove(id)
+            for handle in p.extensions.channels.handles.keys() { if p.extensions.channels.handles.lookup(handle) is .Some(row) && "ext-${row.guest}" == id { let _ = p.extensions.channels.handles.shift_remove(handle) } }
+        }
+        p.extensions.channels.active = active.clone()
+    }
+    queue.with_mutex { mut q => q.channels = !active.is_empty() }
+}
+
+// ---- What this server tells
+
+// The notice a window gets, for the channels too. Under the lock of the queue.
+priv fn ext_channel_note(mut q: QueueOwner, kind: str, title: str, body: str, tag: str, session: str, name: str, directory: str, hidden: bool, now: u64) {
+    if !q.channels || q.channel_notes.len() >= EXT_CHANNEL_WAITING { return }
+    let note = std.json.object()
+    note.push("kind", .Str(kind.clone()))
+    note.push("title", .Str(title.clone()))
+    note.push("body", .Str(body.clone()))
+    note.push("tag", .Str(tag.clone()))
+    note.push("at", std.json.Value.from_u64(now))
+    note.push("sessionId", if session.is_empty() { .Null } else { .Str(session.clone()) })
+    let called = occonfig.js_trim(name)
+    note.push("sessionName", if called.is_empty() { .Null } else { .Str(called) })
+    note.push("directory", if directory.is_empty() { .Null } else { .Str(directory.clone()) })
+    note.push("url", if session.is_empty() { .Null } else { .Str("/?session=${service_part(session)}") })
+    q.channel_notes.push((note.finish(), hidden))
+}
+
+priv fn ext_generic_title(kind: str) -> str {
+    match kind {
+        "ready" => "Agent response is ready", "error" => "Agent hit an error", "question" => "Agent needs your input", "permission" => "Agent needs permission",
+        "goal_complete" => "Goal complete", "goal_blocked" => "Goal blocked", "goal_budget" => "Goal reached its token budget", "review" => "Review finished",
+        "pull-request" => "Pull request update", "share-answer" => "A shared page was answered", _ => "Agent update",
+    }
+}
+
+// Hands the waiting notices to the workers, one worker for each channel.
+priv fn ext_channels_pass(pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Clock } {
+    let now = machine_time()
+    let (notes, seen) = queue.with_mutex { mut q => (std.mem.replace(mut q.channel_notes, []), notice_visible(q, now)) }
+    if notes.is_empty() { return }
+    let full: Vec<str> = []
+    pages.with_mutex { mut p =>
+        for (note, hidden) in notes {
+            if hidden && seen { continue }
+            for id in p.extensions.channels.active {
+                let rows = p.extensions.channels.waiting.lookup(id) ?? []
+                if rows.len() >= EXT_CHANNEL_WAITING { if !full.contains(id) { full.push(id.clone()) }; continue }
+                if !p.extensions.channels.waiting.contains(id) { p.extensions.duties.tasks.push(.Notice { provider: id.clone() }) }
+                rows.push((note.clone(), hidden))
+                p.extensions.channels.waiting.insert(id.clone(), rows)
+            }
+        }
+    }
+    for id in full { ext_channel_warn(pages, id, "delivery failed (CHANNEL_BUSY): The channel queue is full.") }
+}
+
+priv fn ext_channel_warn(pages: std.sync.Shared<std.sync.Mutex<Pages>>, provider: str, detail: str) needs { std.sys.Clock } {
+    let now = machine_time()
+    let fresh = pages.with_mutex { mut p =>
+        if now - (p.extensions.channels.warned.lookup(provider) ?? 0) < 60000 { return false }
+        p.extensions.channels.warned.insert(provider.clone(), now)
+        true
+    }
+    if fresh { ext_warn(pages, "[notifications] $provider: $detail") }
+}
+
+// ---- One request to the service of a channel
+
+priv enum ExtChannelFault { Gone { code: str, message: str }, Refused { message: str }, Malformed { message: str }, Provider { status: Option<u16>, code: Option<str>, message: str } }
+
+priv fn ext_channel_value(given: ocnotify.Credential) -> str {
+    match given.scheme {
+        .Bearer => "Bearer ${given.token}",
+        .Token => "token ${given.token}",
+        .Basic => "Basic ${std.enc.base64_str(std.bytes.of_str("${given.login ?? ""}:${given.token}"), .Standard)}",
+        .None => given.token.clone(),
+    }
+}
+
+priv fn ext_channel_call(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value, method: str, instance: str, credential: Option<ocnotify.Credential>, account: std.json.Value, input: std.json.Value) -> Result<std.json.Value, ExtChannelFault>
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let id = ocext.text(guest, "id")
+    let provider = "ext-$id"
+    let name = ocext.text(guest, "name")
+    let limit: u64 = if method == "notify" { 10000 } else { 15000 }
+    let handle = std.enc.base64_str((std.sys.Random.bytes(32) ?? []).view_of(), .UrlNoPad)
+    if handle.len() < 40 { return .Err(.Gone { code: "", message: "No random numbers." }) }
+    let row = ExtHandle { guest: id.clone(), origin: instance.clone(), header: "", value: "", until: machine_time() + limit }
+    if credential is .Some(given) {
+        row.header = ocext.text(ocext.field(ocext.field(guest, "notifications"), "token"), "header")
+        row.value = ext_channel_value(given)
+    }
+    let turn: Option<u64> = pages.with_mutex { mut p =>
+        if !p.extensions.channels.active.contains(provider) { return .None }
+        p.extensions.channels.handles.insert(handle.clone(), row)
+        .Some(p.extensions.channels.turns.lookup(provider) ?? 0)
+    }
+    let .Some(mine) = turn else { return .Err(.Gone { code: "CANCELLED", message: "The channel is no longer active." }) }
+    let session = std.json.object()
+    session.push("instance", .Str(instance.clone()))
+    session.push("handle", .Str(handle.clone()))
+    session.push("account", account)
+    let body = std.json.object()
+    body.push("v", std.json.Value.from_u64(1))
+    body.push("requestId", .Str(ocext.new_uuid() ?? ""))
+    body.push("method", .Str(method.clone()))
+    body.push("provider", .Str(provider.clone()))
+    body.push("session", session.finish())
+    body.push("input", input)
+    let ask = ExtAsk { method: "POST", path: "/notifications", body: .Some(ext_bytes(body.finish().encode())), timeout_ms: limit, max: 16000, idle_ms: 600000 }
+    let said = ext_service(config, pages, env, guest, ask, || pages.with_mutex { mut p => (p.extensions.channels.turns.lookup(provider) ?? 0) != mine })
+    let refused = pages.with_mutex { mut p => if p.extensions.channels.handles.shift_remove(handle) is .Some(row) { row.answered.contains(401) } else { false } }
+    let got = match said {
+        .Ok(got) => got.clone(),
+        .Err((code, message)) => {
+            let word = if code.is_empty() { "error" } else { code.clone() }
+            return .Err(.Gone { code: code.clone(), message: "$name could not answer ($word): $message" })
+        },
+    }
+    let wrong = "$name answered something OpenChamber cannot use: "
+    if got.status != 200 { return .Err(.Malformed { message: "${wrong}HTTP ${got.status}" }) }
+    let .Some(answer) = ext_json(got.body.clone()) else { return .Err(.Malformed { message: "${wrong}not JSON" }) }
+    let keys = occonfig.names(answer)
+    if ocext.field(answer, "ok") == .Bool(true) && keys.len() == 2 && occonfig.has(answer, "data") {
+        let data = ocext.field(answer, "data")
+        if !ext_channel_data(method, data) { return .Err(.Malformed { message: "${wrong}$method does not match its schema" }) }
+        return .Ok(data)
+    }
+    let error = ocext.field(answer, "error")
+    if ocext.field(answer, "ok") != .Bool(false) || keys.len() != 2 || !ext_channel_error(error) { return .Err(.Malformed { message: "${wrong}not a notifications answer" }) }
+    let message = ocext.text(error, "message")
+    let status: Option<u16> = if occonfig.has(error, "status") { .Some((ocext.field(error, "status").as_f64() ?? 400.0).to_u16()) } else { .None }
+    let code: Option<str> = if occonfig.has(error, "code") { .Some(ocext.text(error, "code")) } else { .None }
+    if status == .Some(401) { return .Err(if refused { ExtChannelFault.Refused { message } } else { ExtChannelFault.Malformed { message: "${wrong}a 401 the server did not give" } }) }
+    .Err(.Provider { status, code, message })
+}
+
+priv fn ext_channel_error(error: std.json.Value) -> bool {
+    if !error.is_object() || !ext_short(ocext.field(error, "message"), 1, 2000) { return false }
+    for name in occonfig.names(error) { if name != "message" && name != "status" && name != "code" { return false } }
+    if occonfig.has(error, "status") && !ext_whole(ocext.field(error, "status"), 400.0, 599.0) { return false }
+    if !occonfig.has(error, "code") { return true }
+    let code = ocext.field(error, "code").as_str() ?? return false
+    if code.is_empty() || code.len() > 64 { return false }
+    for c in code.chars() { if c != '_' && (c < 'A' || c > 'Z') { return false } }
+    true
+}
+
+priv fn ext_channel_data(method: str, data: std.json.Value) -> bool {
+    if !data.is_object() { return false }
+    if method == "notify" { return occonfig.names(data).len() == 1 && ocext.field(data, "delivered") == .Bool(true) }
+    if method == "auth.probe" {
+        return ocext.field(data, "supported").is_bool() && (!occonfig.has(data, "version") || ext_short(ocext.field(data, "version"), 0, 128)) &&
+            (!occonfig.has(data, "message") || ext_short(ocext.field(data, "message"), 0, 2000))
+    }
+    let account = ocext.field(data, "account")
+    account.is_object() && ext_short(ocext.field(account, "id"), 1, 256) && ext_short(ocext.field(account, "login"), 1, 256) &&
+        (!occonfig.has(account, "name") || ext_short(ocext.field(account, "name"), 0, 1024))
+}
+
+// ---- Deliveries
+
+priv fn ext_channel_deliver(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, provider: str)
+    needs { ocext.Host, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    loop {
+        let next: Option<(std.json.Value, bool)> = pages.with_mutex { mut p =>
+            let rows = p.extensions.channels.waiting.lookup(provider) ?? []
+            if rows.is_empty() { let _ = p.extensions.channels.waiting.shift_remove(provider); return .None }
+            let row = rows[0].clone()
+            p.extensions.channels.waiting.insert(provider.clone(), rows.slice(1, rows.len()))
+            .Some(row)
+        }
+        let .Some((note, hidden)) = next else { return }
+        ext_hold(pages, "channel:$provider")
+        ext_channel_one(config, pages, queue, reports, env, provider, note, hidden)
+        ext_release(pages, "channel:$provider")
+    }
+}
+
+priv fn ext_channel_one(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, provider: str, note: std.json.Value, hidden: bool)
+    needs { ocext.Host, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let now = machine_time()
+    if hidden && queue.with_mutex({ mut q => notice_visible(q, now) }) { return }
+    let signed = match reports.with_mutex({ mut state => state.channels.signed(provider) }) {
+        .Ok(row) => row.clone(),
+        .Err(why) => return ext_channel_warn(pages, provider, "its account could not be read: $why"),
+    }
+    let .Some(account) = signed else { return }
+    let guest = ext_find(config, pages, provider[4..provider.len()].clone()) ?? return
+    let .Some(row) = ext_channel_guest(guest) else { return }
+    let sent = note.clone()
+    if quota_enterprise(config) {
+        sent = ocext.assign(ocext.assign(sent, "title", .Str(ext_generic_title(ocext.text(note, "kind")))), "body", .Str(""))
+        sent = ocext.assign(ocext.assign(sent, "sessionName", .Null), "directory", .Null)
+    }
+    let who = ocext.assign(ocext.one("id", .Str(account.id.clone())), "login", if account.login is .Some(login) { .Str(login.clone()) } else { .Null })
+    let credential = ocnotify.Credential { token: account.token.clone(), scheme: row.scheme, login: account.login.clone() }
+    match ext_channel_call(config, pages, env, guest, "notify", account.instance, .Some(credential), who, ocext.one("notification", sent)) {
+        .Ok(_) => {},
+        .Err(.Gone { code, message }) => if code == "NO_SERVICE" || code == "DISABLED" || code == "CANCELLED" { pages.with_mutex { mut p => p.extensions.duties.moved = true } }
+            else { ext_channel_warn(pages, provider, "delivery failed (${if code.is_empty() { "error" } else { code.clone() }}): $message") },
+        .Err(.Refused { .. }) => if reports.with_mutex({ mut state => state.channels.refuse(provider, account.revision) }) {
+            ext_channel_warn(pages, provider, "its server refused the account's token; reconnect it in Settings → Integrations")
+        },
+        .Err(.Malformed { message }) => ext_channel_warn(pages, provider, "delivery failed (MALFORMED_PROVIDER_RESPONSE): $message"),
+        .Err(.Provider { code, message, .. }) => ext_channel_warn(pages, provider, "delivery failed (${code.clone() ?? "error"}): $message"),
+    }
+}
+
+// ---- Connecting an account
+
+priv fn ext_channel_failure(fault: ExtChannelFault) -> ocnotify.Failure {
+    match fault {
+        .Gone { message, .. } => .Unavailable { message: message.clone() },
+        .Refused { .. } => .Refused,
+        .Malformed { message } => .Malformed { message: message.clone() },
+        .Provider { status, code, message } => .Provider { status, code: code.clone(), message: message.clone() },
+    }
+}
+
+priv fn ext_channel_connect(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, provider: str, body: std.json.Value) -> ocnotify.Reply
+    needs { ocext.Host, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let access = ocnotify.Access { profile: config.profile.path.clone(), root: config.root.clone(), owner: true }
+    let revision = ocext.new_uuid() ?? ""
+    let ticket = match reports.with_mutex({ mut state => state.channels.begin(access, provider, body, revision) }) { .Ok(row) => row.clone(), .Err(reply) => return reply.clone() }
+    let guest = if provider.len() > 4 { ext_find(config, pages, provider[4..provider.len()].clone()) ?? std.json.Value.Null } else { std.json.Value.Null }
+    let nothing = std.json.object().finish()
+    ext_hold(pages, "channel:$provider")
+    let probed = match ext_channel_call(config, pages, env, guest, "auth.probe", ticket.instance, .None, .Null, nothing) {
+        .Ok(data) => if ocext.is_true(data, "supported") { ocnotify.Probe.Supported } else { ocnotify.Probe.Unsupported { message: ocext.text(data, "message") } },
+        .Err(fault) => ocnotify.Probe.Error(ext_channel_failure(fault)),
+    }
+    ext_release(pages, "channel:$provider")
+    let credential = match reports.with_mutex({ mut state => state.channels.probe(access, ticket, probed) }) { .Ok(row) => row.clone(), .Err(reply) => return reply.clone() }
+    ext_hold(pages, "channel:$provider")
+    let verified = match ext_channel_call(config, pages, env, guest, "auth.verify", ticket.instance, .Some(credential), .Null, nothing) {
+        .Ok(data) => {
+            let account = ocext.field(data, "account")
+            ocnotify.Verification.Account { id: ocext.text(account, "id"), login: ocext.text(account, "login"), name: ocext.text(account, "name") }
+        },
+        .Err(fault) => ocnotify.Verification.Error(ext_channel_failure(fault)),
+    }
+    ext_release(pages, "channel:$provider")
+    let now = machine_time()
+    reports.with_mutex { mut state => state.channels.finish(access, ticket, verified, now) }
+}
+
+// ---- What the service asks of the channel's server
+
+priv fn ext_outbound_refusal(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bearer: str) -> Option<http.Response> needs { std.sys.Clock } {
+    let now = machine_time()
+    let known = pages.with_mutex { mut p => p.extensions.channels.handles.lookup(bearer) }
+    let .Some(row) = known else { return .Some(ext_call_text(403, ext_call_error(403, "HANDLE_UNKNOWN", "This handle is not valid; it ends with the call it was given for"), true)) }
+    if row.until <= now { return .Some(ext_call_text(403, ext_call_error(403, "HANDLE_EXPIRED", "The call this handle was given for has ended"), true)) }
+    .None
+}
+
+priv fn ext_outbound_request(body: std.json.Value) -> bool {
+    if !body.is_object() { return false }
+    for name in occonfig.names(body) { if !"method path query headers body".split(" ").contains(name) { return false } }
+    let path = ocext.text(body, "path")
+    if !"GET POST PUT PATCH DELETE".split(" ").contains(ocext.text(body, "method")) || !ext_short(ocext.field(body, "path"), 1, 2048) || !path.starts_with("/") || path.starts_with("//") { return false }
+    let kinds: Vec<(str, bool, u64)> = [("query", false, 2048), ("headers", true, 1024)]
+    for (key, low_name, high) in kinds {
+        if !occonfig.has(body, key) { continue }
+        let rows = ocext.field(body, key)
+        if !rows.is_object() { return false }
+        for name in occonfig.names(rows) {
+            if low_name && !"accept content-type if-none-match range".split(" ").contains(name) { return false }
+            if occonfig.js_length(name) > 256 || !ext_short(ocext.field(rows, name), 0, high) { return false }
+        }
+    }
+    !occonfig.has(body, "body") || ext_short(ocext.field(body, "body"), 0, 1000000)
+}
+
+priv fn ext_outbound(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bearer: str, body: std.json.Value) -> http.Response needs { FetchNative, std.sys.Clock } {
+    if ext_outbound_refusal(pages, bearer) is .Some(reply) { return reply }
+    let now = machine_time()
+    let .Some(grant) = pages.with_mutex({ mut p => p.extensions.channels.handles.lookup(bearer) }) else { return ext_call_text(403, ext_call_error(403, "HANDLE_UNKNOWN", "This handle is not valid; it ends with the call it was given for")) }
+    if !ext_outbound_request(body) { return ext_call_text(400, ext_call_error(400, "BAD_REQUEST", "The forge request is malformed")) }
+    let method = ocext.text(body, "method")
+    let .Some(url) = ocextauth.join_guest_request_url(grant.origin, ocext.text(body, "path"), ocext.field(body, "query")) else { return ext_call_text(403, ext_call_error(403, "OFF_ORIGIN", "Forge requests must stay on the instance")) }
+    let headers: Vec<(str, str)> = []
+    for name in occonfig.names(ocext.field(body, "headers")) { if !name.eq_ignore_ascii_case(grant.header) { headers.push((name.clone(), ocext.text(ocext.field(body, "headers"), name))) } }
+    if !grant.header.is_empty() { headers.push((grant.header.clone(), grant.value.clone())) }
+    let sent: Option<Vec<u8>> = if method == "GET" || !occonfig.has(body, "body") { .None } else { .Some(ext_bytes(ocext.text(body, "body"))) }
+    let said = ext_fetch(ExtFetch { url, method, headers, body: sent, timeout_ms: std.num.min(20000, grant.until - now), limit: 8000000 }, || false)
+    let status: u16 = match said { .Ok(got) => got.status, .Err(_) => 0 }
+    pages.with_mutex { mut p => if p.extensions.channels.handles.lookup(bearer) is .Some(row) {
+        row.answered.push(status)
+        p.extensions.channels.handles.insert(bearer.clone(), row)
+    } }
+    let got = match said {
+        .Ok(got) => got.clone(),
+        .Err(why) => return ext_call_text(502, if why == "too-large" { ext_call_error(502, "RESPONSE_TOO_LARGE", "The forge answered with more than 8000000 bytes") } else { ext_call_error(502, "FORGE_UNREACHABLE", "The forge did not answer") }),
+    }
+    let relayed = std.json.object().finish()
+    for (name, value) in got.headers {
+        let low = std.text.ascii_lower_str(name)
+        if "content-type link etag x-total-count x-total retry-after".split(" ").contains(low) || low.starts_with("x-ratelimit-") { relayed = ocext.assign(relayed, low, .Str(value.clone())) }
+    }
+    let out = std.json.object()
+    out.push("status", std.json.Value.from_u64(got.status.to_u64()))
+    out.push("headers", relayed)
+    out.push("body", .Str(std.text.from_utf8_lossy(got.body.view_of())))
+    ext_call_text(200, out.finish())
+}

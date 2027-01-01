@@ -75,6 +75,7 @@ Package {
         Dep { name: "ocext", caps: [.Fs, .Random, .Clock] }
         Dep { name: "ocextauth", caps: [.Fs, .Random, .Clock] }
         Dep { name: "ocextplugin", caps: [.Fs, .Random, .Clock, .Env], allow_ffi: true }
+        Dep { name: "ocextevents", caps: [.Fs], allow_ffi: true }
         Dep { name: "ocextwork", caps: [.Fs, .Random, .Clock], allow_ffi: true }
         Dep { name: "ocflow", caps: [.Fs] }
         Dep { name: "ochook", caps: [.Fs] }

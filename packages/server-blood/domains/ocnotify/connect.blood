@@ -22,10 +22,10 @@ priv struct Pending {
 }
 
 pub enum Failure {
-    Busy, Unavailable, Malformed, Refused { outbound_401: bool }, Failed,
-    Provider { status: Option<u16>, code: Option<str> },
+    Busy, Unavailable { message: str }, Malformed { message: str }, Refused, Failed,
+    Provider { status: Option<u16>, code: Option<str>, message: str },
 }
-pub enum Probe { Supported, Unsupported, Error(Failure) }
+pub enum Probe { Supported, Unsupported { message: str }, Error(Failure) }
 pub enum Verification { Account { id: str, login: str, name: str }, Error(Failure) }
 
 priv fn superseded() -> Reply {
@@ -39,20 +39,13 @@ priv fn malformed() -> Reply {
 priv fn rejected(error: Failure, label: str, token: str) -> Reply {
     match error {
         .Busy => failure(503, "CHANNEL_BUSY", "The channel queue is full."),
-        .Unavailable => failure(503, "CHANNEL_UNAVAILABLE", "The channel is no longer active."),
-        .Malformed => malformed(),
-        .Refused { outbound_401 } => if outbound_401 { failure(401, "TOKEN_REFUSED", "$label refused this token.") } else { malformed() },
-        .Provider { status, code } => {
-            let http = status ?? 400
-            // A 401 needs evidence from the outbound proxy via Refused.
-            if http < 400 || http > 599 || http == 401 { return malformed() }
+        .Unavailable { message } => failure(503, "CHANNEL_UNAVAILABLE", message),
+        .Malformed { message } => failure(502, "MALFORMED_PROVIDER_RESPONSE", message),
+        .Refused => failure(401, "TOKEN_REFUSED", "$label refused this token."),
+        .Provider { status, code, message } => {
             let key = code.clone() ?? "CONNECT_FAILED"
-            if key.is_empty() || key.len() > 64 { return malformed() }
-            for c in key.chars() {
-                if c != 95 && (c < 65 || c > 90) { return malformed() }
-            }
-            if code.is_some() && echoed(token, [key.clone()]) { return malformed() }
-            failure(http, key, "The channel could not connect.")
+            if code.is_some() && echoed(token, [key.clone(), message.clone()]) { return malformed() }
+            failure(status ?? 400, key, message)
         },
         .Failed => failure(400, "CONNECT_FAILED", "The channel could not connect."),
     }
@@ -148,7 +141,7 @@ pub fn Store.probe(mut store: Store, access: Access, ticket: Ticket, result: Pro
     let _ = store.pending.remove(ticket.provider)
     match result {
         .Error(err) => .Err(rejected(err, g.label, pending.credential.token)),
-        .Unsupported => .Err(failure(400, "UNSUPPORTED_INSTANCE", "${ticket.instance} is not a server ${g.label} can deliver to.")),
+        .Unsupported { message } => .Err(failure(400, "UNSUPPORTED_INSTANCE", if message.is_empty() { "${ticket.instance} is not a server ${g.label} can deliver to." } else { message.clone() })),
         .Supported => {
             pending.verifying = true
             let credential = pending.credential.clone()

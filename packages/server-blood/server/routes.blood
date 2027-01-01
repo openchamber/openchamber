@@ -55,10 +55,12 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
     theme_change: std.sync.Shared<std.sync.Mutex<bool>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
     output: std.sync.Shared<std.sync.Mutex<GitOutput>>, voice: std.sync.Shared<std.sync.Mutex<VoiceHost>>,
     uploads: std.sync.Channel<UploadJob>, bells: std.sync.Shared<Bells>, skills: std.sync.Shared<std.sync.Mutex<Skills>>): http.Exchange, http.Ticker
-    needs { AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, ModelFiles, AsrCancellation, SherpaCancellation, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, pty.PtySys, octerminal.ProcessTable, tls.Tls } {
+    needs { AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, ModelFiles, AsrCancellation, SherpaCancellation, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.os.Libc, pty.PtySys, octerminal.ProcessTable, tls.Tls } {
     let peers: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new(Vec.new_linear<Peer>())
     let previews: std.sync.Mutex<PreviewTunnels> = std.sync.Mutex.new(PreviewTunnels { live: Vec.new_linear<PreviewBridge>() })
     defer preview_shutdown(move previews)
+    let panels: std.sync.Mutex<ExtSockets> = std.sync.Mutex.new(ExtSockets { live: Vec.new_linear<ExtSocket>() })
+    defer ext_sockets_stop(move panels)
     let voice_sockets: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new(Vec.new_linear<Peer>())
     defer voice_close(move voice_sockets)
     let events: std.sync.Mutex<Vec<Events>> = std.sync.Mutex.new(Vec.new_linear<Events>())
@@ -128,6 +130,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         terminal_routes(mut b)?
         b.add_with_plan(http.Method.Get, "/api/dev-servers", 831, .Worker { max_bytes: .Some(0) })?
         b.add(http.Method.Get, "/api/dev-tunnel", 832)?
+        if ext_open(config) { b.add(http.Method.Get, "/api/guests/{id}/surface/ws", EXT_SURFACE)? }
         b.add(http.Method.Post, "/api/dictation/models/parakeet-uk-v3-int8/download", 444)?
         b.add(http.Method.Delete, "/api/dictation/models/parakeet-uk-v3-int8", 446)?
         b.add_with_plan(http.Method.Post, "/api/dictation/models/{id}/download", 2600, .Worker { max_bytes: .Some(1024) })?
@@ -689,6 +692,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         for id in expired { reset_streams(id, peers, events, reg, pages) }
         for id in expired { voice_revoke(voice, voice_sockets, id) }
         preview_tick(previews,expired,true,config)
+        ext_sockets_tick(panels, pages, bells)
         if rotation > 0 {
             let ack = window.with { mut frame => desktop_ack(mut frame) }
             if !ack { return .Stop }
@@ -777,6 +781,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         if !learned.is_empty() || !changes.is_empty() || !queued.is_empty() || !shown.is_empty() || !expired.is_empty() { lively = true }
         if !lively { lively = pages.with_mutex { mut p => p.uploads_open != 0 } || !octerminal.idle(reg) || !peers.with({ mut list => list.is_empty() }) }
+        if !lively { lively = ext_sockets_lively(panels) }
         if !lively { lively = previews.with { mut t => !t.live.is_empty_linear() || t.waiting.len() != 0 } }
         if !lively && config.native_voice { lively = voice.with_mutex({ mut h => !h.streams.is_empty() }) || !voice_sockets.with({ mut list => list.is_empty() }) }
         let socket: i32 = -1
@@ -860,6 +865,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             space_take(head, move detached, pages)
             return .None
         }
+        if _meta.route_id == EXT_SURFACE {
+            ext_surface_attach(panels, _flight.raw(), move detached, pages, bells)
+            return .None
+        }
         if _meta.route_id == 832 {
             preview_attach(previews,_flight.raw(),move detached,session)
             return .None
@@ -907,7 +916,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if _meta.route_id != 2210 && _meta.route_id != 404 && _meta.route_id != SYSTEM_INFO && _meta.route_id != 1783 && !agent_callback(_meta.route_id) && config.web_session && req.header("cookie").is_some() {
                 let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
                 if scope_state.scope is .Local && local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") &&
-                    !restore_browser(fields, config, mut current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832) {
+                    !restore_browser(fields, config, mut current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832 || _meta.route_id == EXT_SURFACE) {
                     return http.ExchangeHeadVerdict.Reply(problem(401, "Authentication required"))
                 }
             }
@@ -954,7 +963,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                 name
             }
             if !surplus.is_empty() { let _ = fields.remove(surplus) }
-            let grant = session.with { mut current => browser_grant(fields, current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832, started) }
+            let grant = session.with { mut current => browser_grant(fields, current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832 || _meta.route_id == EXT_SURFACE, started) }
             if grant.is_none() && key.is_none() {
                 if hub(req, scope) is .Some(peer) {
                     grant = session.with { mut current => .Some(remember_machine(peer.client_id.clone(), mut current)) }
@@ -978,7 +987,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                 if p.admission.closed { return 503 }
                 if writing && p.tree_releasing && !forward_proxy(_meta.route_id) { return 409 }
                 // Terminal, tool, voice and preview streams carry input over GET.
-                let streaming = _meta.route_id == 9 || _meta.route_id == 410 || _meta.route_id == 442 || _meta.route_id == 832
+                let streaming = _meta.route_id == 9 || _meta.route_id == 410 || _meta.route_id == 442 || _meta.route_id == 832 || _meta.route_id == EXT_SURFACE
                 let chat = fields.get("origin") == .Some("openchamber-ui://app") && desktop_chat(_meta.route_id, std.text.from_utf8_slice(req.path()) ?? "")
                 p.calls.insert(_meta.conn_id.slot, CallTicket { id: _meta.request_id, browser, until, terminal_busy, desktop_chat: chat, writing: writing || streaming, endless: endless_route(_meta.route_id), secret,
                     coding: if std.text.ascii_lower_str(req.header("accept") ?? "").contains("text/event-stream") { .None } else { squeeze_coding(req.header("accept-encoding") ?? "") },
@@ -1217,6 +1226,11 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         if meta.route_id == SPACE_TITLE { return .Reply(space_title_reply(config)) }
         if meta.route_id == 441 { return .Reply(dictation_status(req, config, pages)) }
+        if meta.route_id == EXT_SURFACE {
+            provide { http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+                provide { ExtHost(config, pages, config.extensions.env.clone()) } { return ext_surface_upgrade(req, meta.request_id, config, pages, panels) }
+            }
+        }
         if meta.route_id == 832 { return preview_upgrade(req,meta.request_id,browser,pages,config,previews) }
         if meta.route_id == 442 { return upgrade(req, browser + 1) }
         if meta.route_id == 49 {
