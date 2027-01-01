@@ -12,8 +12,17 @@ import (
 
 type owner struct {
 	Port, PID int
+	Address   string
 	Identity  string
 	Protected bool
+}
+
+// Requests name 127.0.0.1. The connection goes where the server really listens.
+func (o owner) address() string {
+	if o.Address == "" {
+		return "127.0.0.1"
+	}
+	return o.Address
 }
 
 var changed = errors.New("local server owner changed or unavailable")
@@ -27,7 +36,7 @@ func (o owner) dial(ctx context.Context, network, addr string) (net.Conn, error)
 	if addr != "127.0.0.1:"+strconv.Itoa(o.Port) || !o.current(ctx) {
 		return nil, changed
 	}
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp4", addr)
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(o.address(), strconv.Itoa(o.Port)))
 	if err != nil {
 		return nil, err
 	}

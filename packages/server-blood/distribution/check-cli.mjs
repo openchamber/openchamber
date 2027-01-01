@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export async function checkCli(root, version, env) {
@@ -84,4 +84,65 @@ export async function checkCli(root, version, env) {
     }
   }
   console.log('Protected CLI restart: password retained, missing file refused before stop, replacement file accepted');
+  if (!windows) await checkAddresses(exe, cwd);
+}
+
+// People put the address into their shell profile or a service, and the server must start with all of them.
+// A disposable profile never listens on the network, so this starts the command in a home of its own.
+async function checkAddresses(exe, cwd) {
+  const password = randomBytes(16).toString('hex');
+  const home = mkdtempSync(join(realpathSync(join(cwd, '..')), 'addresses-'));
+  const project = join(home, 'project');
+  const logs = join(home, '.config/openchamber/logs');
+  mkdirSync(project);
+  const open = { HOME: home, PATH: '/usr/bin:/bin' };
+  const run = (env, ...args) => {
+    const result = spawnSync(exe, [...args, '--json'], { cwd: project, env, encoding: 'utf8', timeout: 45000 });
+    return { ...result, seen: `${args.join(' ')}: exit ${result.status}\n${result.stdout}${result.stderr}` };
+  };
+  const journal = () => {
+    try {
+      return readdirSync(logs).map(name => `${name}:\n${readFileSync(join(logs, name), 'utf8').slice(-4000)}`).join('\n');
+    } catch (error) { return `no server log: ${error.message}`; }
+  };
+  try {
+    for (const [host, args, env, dial] of [
+      ['0.0.0.0', [], { OPENCHAMBER_HOST: '0.0.0.0', OPENCHAMBER_UI_PASSWORD: password }, '127.0.0.1'],
+      ['localhost', [], { OPENCHAMBER_HOST: ' localhost ' }, 'localhost'],
+      ['0.0.0.0', ['--host', '0.0.0.0'], { OPENCHAMBER_UI_PASSWORD: password }, '127.0.0.1'],
+      ['::', ['--host=::'], { OPENCHAMBER_UI_PASSWORD: password }, '127.0.0.1'],
+      ['0.0.0.0', ['--lan'], { OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN: 'true' }, '127.0.0.1'],
+    ]) {
+      const caller = { ...open, ...env };
+      const started = run(caller, 'serve', ...args);
+      assert.equal(started.status, 0, `${host}: ${started.seen}`);
+      const { port } = JSON.parse(started.stdout);
+      try {
+        const reach = async () => {
+          const health = await fetch(`http://${dial}:${port}/health`, { signal: AbortSignal.timeout(5000) });
+          await health.body?.cancel();
+          assert.equal(health.status, 200, host);
+          assert.equal(JSON.parse(run(open, 'status').stdout).instances[0].bindHost, host);
+        };
+        await reach();
+        // The address belongs to the launch, not to the shell that restarts it.
+        const again = run({ ...caller, OPENCHAMBER_HOST: '' }, 'restart');
+        assert.equal(again.status, 0, `${host}: ${again.seen}`);
+        await reach();
+      } finally {
+        const stopped = run(open, 'stop');
+        assert.equal(stopped.status, 0, stopped.seen);
+      }
+    }
+    for (const env of [{}, { OPENCHAMBER_UI_PASSWORD: '  ' }]) {
+      const refused = run({ ...open, ...env }, 'serve', '--host', '0.0.0.0');
+      assert.equal(refused.status, 4, refused.seen);
+    }
+  } catch (error) {
+    console.error(journal());
+    throw error;
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+  console.log('Native CLI: every form of the listening address starts, answers and survives a restart');
 }

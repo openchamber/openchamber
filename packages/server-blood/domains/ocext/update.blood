@@ -44,8 +44,57 @@ pub fn compare_versions(a: str, b: str) -> Option<i32> {
 
 pub struct Checked { pub version: str = "", pub error: str = "", pub available: bool = false }
 
-priv fn remote_manifest(place: Place, origin: std.json.Value) -> Result<str, str> needs { std.sys.Fs, std.sys.Random, Host } {
-    let scratch = "${place.temp}/openchamber-update-check-${random_hex(8)}"
+priv const SCRATCH: str = "openchamber-update-check-"
+priv const LEFT_NS: i64 = 3600000000000
+
+// The process a folder of a check belongs to, .None for any other name.
+pub fn scratch_owner(name: str) -> Option<u64> {
+    if !name.starts_with(SCRATCH) { return .None }
+    let parts = name[SCRATCH.len()..name.len()].clone().split("-")
+    if parts.len() != 2 || parts[0].starts_with("0") || !digits(parts[0]) || parts[1].len() != 6 || !worded(parts[1], "") || parts[1].contains("_") { return .None }
+    .Some(std.num.parse_u64(parts[0]) ?? return .None)
+}
+
+// Folders of checks whose server died more than an hour ago. `abandoned` knows the processes and the users.
+pub fn clear_scratch(place: Place, now: i64, abandoned: (u64, str) -> bool) needs { std.sys.Fs } {
+    for entry in std.sys.Fs.list(place.temp) ?? [] {
+        let .Some(owner) = scratch_owner(entry.name) else { continue }
+        let path = "${place.temp}/${entry.name}"
+        let .Ok(stat) = try std.sys.Fs.stat(path) else { continue }
+        if stat.kind == .Dir && now - stat.modified.ns >= LEFT_NS && abandoned(owner, path) { std.sys.Fs.remove_tree(path) ?? () }
+    }
+}
+
+// What a killed fetch of an earlier update left in the repository of a checkout.
+pub fn clear_fetch(place: Place, guest: std.json.Value, now: i64) needs { std.sys.Fs, Host } {
+    let root = text(guest, "packageRoot")
+    let packs = "$root/.git/objects/pack"
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(packs) ?? [] { if entry.name.starts_with("tmp_") || entry.name.starts_with("pack-") && entry.name.ends_with(".keep") { names.push(entry.name.clone()) } }
+    if names.is_empty() || !is_copied(place, root) { return }
+    // Nobody waits for a cleanup.
+    let token = Host.lock("${place.file}.checkouts.lock", 0)
+    if token.is_empty() { return }
+    defer give_checkouts(place, token)
+    let released: Vec<(str, Vec<u8>, std.sys.FileTime)> = []
+    for name in names {
+        let file = "$packs/$name"
+        let .Ok(stat) = try std.sys.Fs.stat(file) else { continue }
+        if now - stat.modified.ns < LEFT_NS { continue }
+        if name.starts_with("tmp_") { std.sys.Fs.remove(file) ?? (); continue }
+        let .Ok(content) = try std.sys.Fs.read(file) else { continue }
+        if !std.text.from_utf8_lossy(content.view_of()).starts_with("fetch-pack ") { continue }
+        if (try std.sys.Fs.remove(file)) is .Ok(_) { released.push((file, content, .At { value: stat.modified })) }
+    }
+    if released.is_empty() || Host.git(["--git-dir", "$root/.git", "gc", "--quiet", "--prune=1.hour.ago"], 3000).ok { return }
+    for (file, content, at) in released {
+        std.sys.Fs.write(file, content.clone()) ?? ()
+        std.sys.Fs.set_times(file, at, at) ?? ()
+    }
+}
+
+priv fn remote_manifest(place: Place, origin: std.json.Value, owner: u64) -> Result<str, str> needs { std.sys.Fs, std.sys.Random, Host } {
+    let scratch = "${place.temp}/$SCRATCH$owner-${random_hex(3)}"
     std.sys.Fs.create_dir_mode(scratch, 0o700) ?? return .Err("fetch-failed")
     let result = remote_read(scratch, origin)
     std.sys.Fs.remove_tree(scratch) ?? Host.warn("[guests] Could not remove ${base_of(scratch)}")
@@ -77,9 +126,9 @@ priv fn remote_read(scratch: str, origin: std.json.Value) -> Result<str, str> ne
     if shown.ok { .Ok(shown.out.clone()) } else { .Err("fetch-failed") }
 }
 
-pub fn check_update(place: Place, guest: std.json.Value) -> Checked needs { std.sys.Fs, std.sys.Random, Host } {
+pub fn check_update(place: Place, guest: std.json.Value, owner: u64 = 1) -> Checked needs { std.sys.Fs, std.sys.Random, Host } {
     if text(guest, "version").is_empty() { return Checked { error: "invalid-manifest" } }
-    let raw = match remote_manifest(place, field(guest, "gitOrigin")) { .Ok(raw) => raw, .Err(error) => return Checked { error } }
+    let raw = match remote_manifest(place, field(guest, "gitOrigin"), owner) { .Ok(raw) => raw, .Err(error) => return Checked { error } }
     let .Ok { parsed } = ocmanifest.parse(raw, "") else { return Checked { error: "invalid-manifest" } }
     let next = parsed.version.clone()
     if next.is_empty() { return Checked { error: "invalid-manifest" } }

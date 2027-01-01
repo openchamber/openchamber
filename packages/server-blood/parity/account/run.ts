@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { brief, differences, type Diff } from '../compare.ts';
 import type { Json } from '../model.ts';
-import type { Record } from './play.ts';
+import type { Asked, Record } from './play.ts';
 import { chains } from './scenes.ts';
 
 const args = process.argv.slice(2);
@@ -23,6 +23,8 @@ const again = take('--read', '');
 // What the old pair answered, kept for the daily check: each different answer of its runs once per step.
 const record = take('--record', '');
 const replay = take('--replay', '');
+// Writes one row per address of the group: who asked it, what it answered and where the two servers differ.
+const report = take('--report', '');
 const [old = '', blood = ''] = args;
 if (!old) throw new Error('Usage: run.ts <old checkout> <blood binary> [options]');
 const out = folder || mkdtempSync(path.join(os.tmpdir(), 'parity-account-'));
@@ -41,6 +43,7 @@ await Promise.all(Array.from({ length: atOnce }, async () => {
 
 const read = (folder: string, pair: string, chain: string): Record[] => { try { return JSON.parse(readFileSync(path.join(folder, `${chain}.${pair}.json`), 'utf8')) as Record[]; } catch { return []; } };
 let total = 0;
+const hits: (Asked & { bad: boolean })[] = [];
 type Kept = { chain: string; step: string; values: Json[] };
 const kept = replay ? readFileSync(replay, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Kept) : [];
 const runs = (chain: string): Record[][] => {
@@ -75,11 +78,25 @@ for (const pair of [...(golden || replay ? [] : ['old-old#2']), ...pairs]) {
         differences('', item.value as Json, other.value as Json, diffs);
         return diffs;
       }).sort((a, b) => a.length - b.length)[0] ?? [];
+      if (other.asked) hits.push({ ...other.asked, bad: found.length > 0 || !olds.some((list) => names(list).includes(other.step)) });
       for (const diff of found) say(`${other.step}${diff.name} | ${diff.old} | ${diff.now}`);
     }
   }
   total += count;
   console.log(`${pair}: ${steps} steps, ${count} differences`);
+}
+if (report) {
+  const rows = readFileSync(path.join(import.meta.dir, '../../lab/routes/old-server.tsv'), 'utf8').split('\n').map((line) => line.split('\t')).filter((row) => row[0]?.startsWith('14 '));
+  const lines = rows.map(([, method = '', target = '']) => {
+    const rule = new RegExp(`^${target.split('{}').map((part) => part.replaceAll(/[.*+?^$()|[\]\\]/g, '\\$&')).join('[^/]+')}$`);
+    const own = hits.filter((hit) => hit.method === method && rule.test(hit.target));
+    const statuses = [...new Set(own.map((hit) => hit.status))].sort((a, b) => a - b).map((status) => `${status} ×${own.filter((hit) => hit.status === status).length}`);
+    return `| ${method} | \`${target}\` | ${own.length} | ${['owner', 'device', 'none'].filter((who) => own.some((hit) => hit.who === who)).join(', ') || '-'} | ${statuses.join(', ') || '-'} | ${own.length ? own.filter((hit) => hit.bad).length || 'none' : 'not compared'} |`;
+  });
+  const rules = [`# Account`, '', `${rows.length} addresses, ${hits.length} requests. Written by \`account/run.ts --report\`.`, '',
+    'Besides the answers the scenes compare the files of both computers, the requests to the account service, what the', 'account holds after it is opened with the keys, and the events.', '',
+    '| Method | Address | Requests | Asked by | Answers | Differences |', '|---|---|---|---|---|---|', ...lines, ''];
+  writeFileSync(report, rules.join('\n'));
 }
 if (!folder) rmSync(out, { recursive: true, force: true });
 console.log(`${Math.round((performance.now() - began) / 1000)} s`);

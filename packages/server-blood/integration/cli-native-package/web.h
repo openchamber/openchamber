@@ -1,0 +1,171 @@
+// Servers that an older, Node version of this command started. An update
+// leaves their records behind, and often the running server too.
+
+static bool web_read(const char *name, char *out, size_t cap) {
+    int fd = openat(registry, name, O_RDONLY|O_CLOEXEC|O_NONBLOCK);
+    ssize_t n = fd < 0 ? -1 : read(fd, out, cap - 1);
+    if (fd >= 0) close(fd);
+    out[n > 0 ? n : 0] = 0;
+    return n > 0;
+}
+
+static unsigned hex4(const char *at) {
+    char digits[5] = "";
+    strncpy(digits, at, 4);
+    return strspn(digits, "0123456789abcdefABCDEF") == 4 ? (unsigned)strtoul(digits, NULL, 16) : 0;
+}
+
+// The string after `"name":` in text that JSON.stringify wrote. It escapes
+// quotes inside values, so a value cannot look like a field.
+static bool web_text(const char *json, const char *name, char *out, size_t cap) {
+    char field[80];
+    snprintf(field, sizeof field, "\"%s\":", name);
+    const char *at = strstr(json, field);
+    if (!at) return false;
+    at += strlen(field);
+    at += strspn(at, " ");
+    if (*at++ != '"') return false;
+    size_t n = 0;
+    while (*at && *at != '"') {
+        unsigned char one[4];
+        size_t size = 1;
+        one[0] = (unsigned char)*at++;
+        if (one[0] == '\\') {
+            const char *names = "\"\\/bfnrt", *values = "\"\\/\b\f\n\r\t", *found = *at ? strchr(names, *at) : NULL;
+            if (found) one[0] = (unsigned char)values[found - names], ++at;
+            else if (*at == 'u') {
+                unsigned c = hex4(at + 1);
+                if (!c) return false;
+                at += 5;
+                if (c < 0x80) one[0] = (unsigned char)c;
+                else if (c < 0x800) size = 2, one[0] = (unsigned char)(0xc0 | c >> 6), one[1] = 0x80 | (c & 63);
+                else size = 3, one[0] = (unsigned char)(0xe0 | c >> 12), one[1] = 0x80 | (c >> 6 & 63), one[2] = 0x80 | (c & 63);
+            } else return false;
+        }
+        if (n + size >= cap) return false;
+        memcpy(out + n, one, size);
+        n += size;
+    }
+    out[n] = 0;
+    return *at == '"';
+}
+
+static bool web_true(const char *json, const char *name) {
+    char field[80];
+    snprintf(field, sizeof field, "\"%s\":", name);
+    const char *at = strstr(json, field);
+    if (!at) return false;
+    at += strlen(field);
+    return !strncmp(at + strspn(at, " "), "true", 4);
+}
+
+// The same test as web's isOpenchamberCmdline.
+static bool web_command(int pid) {
+    char line[8192], path[64];
+    size_t n = 0;
+#ifdef __APPLE__
+    snprintf(path, sizeof path, "/bin/ps -p %d -o command=", pid);
+    FILE *ps = popen(path, "r");
+    if (ps) { n = fread(line, 1, sizeof line - 1, ps); pclose(ps); }
+#else
+    snprintf(path, sizeof path, "/proc/%d/cmdline", pid);
+    int fd = open(path, O_RDONLY|O_CLOEXEC);
+    ssize_t got = fd < 0 ? 0 : read(fd, line, sizeof line - 1);
+    if (fd >= 0) close(fd);
+    n = got > 0 ? (size_t)got : 0;
+#endif
+    for (size_t i = 0; i < n; ++i) line[i] = line[i] ? (char)tolower((unsigned char)line[i]) : ' ';
+    line[n] = 0;
+    return strstr(line, "openchamber") != NULL;
+}
+
+// A number taken over by another process belongs to one that started after
+// web wrote the record. A minute covers a clock set since.
+static bool web_older(unsigned long long ticks, const char *name) {
+    struct stat s;
+    if (fstatat(registry, name, &s, AT_SYMLINK_NOFOLLOW)) return false;
+#ifdef __APPLE__
+    long long born = (long long)(ticks / 1000000);
+#else
+    struct timespec now, up;
+    if (clock_gettime(CLOCK_REALTIME, &now) || clock_gettime(CLOCK_BOOTTIME, &up)) return false;
+    long long born = now.tv_sec - up.tv_sec + (long long)(ticks / (unsigned long long)sysconf(_SC_CLK_TCK));
+#endif
+    return born <= (long long)s.st_mtime + 60;
+}
+
+static void web_forget(int port) {
+    const char *suffix[] = {"pid", "json"};
+    for (int i = 0; i < 2; ++i) {
+        char name[64];
+        snprintf(name, sizeof name, "openchamber-%d.%s", port, suffix[i]);
+        if (unlinkat(registry, name, 0) && errno != ENOENT) fail("Cannot clear web registry");
+    }
+}
+
+// A descriptor that ends with the server, or -1 after clearing the record of
+// one that is gone.
+static int web_lookup(int port, Running *out) {
+    static char json[262144];
+    char name[64], text[host_bytes];
+    snprintf(name, sizeof name, "openchamber-%d.pid", port);
+    int pid = web_read(name, text, sizeof text) ? atoi(text) : 0;
+    bool first = pid > 1 && web_older(start_ticks(pid), name);
+    snprintf(name, sizeof name, "openchamber-%d.json", port);
+    web_read(name, json, sizeof json);
+    *out = (Running){.web = true, .fd = pid > 1 ? oc_exit_watch(pid) : -1};
+    Record *rec = &out->record;
+    *rec = (Record){.version = 2, .port = port, .pid = pid, .ticks = pid > 1 ? start_ticks(pid) : 0};
+    const char *host = web_text(json, "host", text, sizeof text) ? host_text(text) : NULL;
+    snprintf(rec->host, sizeof rec->host, "%s", host ? host : "127.0.0.1");
+    // The number can belong to another program by now.
+    if (out->fd < 0 || exited(out->fd, 0) || !rec->ticks || !first || !web_command(pid) || available_port(rec->host, port)) {
+        if (out->fd >= 0) close(out->fd);
+        web_forget(port);
+        return -1;
+    }
+    out->foreground = web_text(json, "launchMode", text, sizeof text) && !strcmp(text, "foreground");
+    rec->api_only = web_true(json, "apiOnly");
+    if (web_true(json, "hasUiPassword")) rec->version = protected_launch;
+    static char value[65537];
+    if (web_text(json, "uiPassword", value, sizeof value) && !(out->web_password = strdup(value))) fail("Out of memory");
+    const char *started = strstr(json, "\"startedAt\":");
+    rec->started = started ? strtoll(started + 12, NULL, 10) : 0;
+    const char *env = strstr(json, "\"launchEnv\":");
+    out->web_env = env != NULL;
+    size_t used = 0;
+    for (unsigned i = 0; env && i < key_count; ++i) {
+        if (!web_text(env, local_keys[i], value, sizeof value)) continue;
+        size_t n = strlen(value) + 1;
+        if (n > sizeof rec->env.values - used) fail("Local launch settings too large");
+        rec->env.present |= 1U << i;
+        memcpy(rec->env.values + used, value, n);
+        used += n;
+    }
+    if (env && web_text(env, "OPENCHAMBER_UI_PASSWORD_FILE", value, sizeof value) && *value == '/' && strlen(value) < PATH_MAX)
+        strcpy(rec->password_file, value);
+    return out->fd;
+}
+
+static int web_signal(const Running *item, int number) {
+#ifdef __APPLE__
+    if (start_ticks(item->record.pid) != item->record.ticks) return errno = ESRCH, -1;
+    return kill(item->record.pid, number);
+#else
+    return pidfd_send_signal(item->fd, number, NULL, 0);
+#endif
+}
+
+static bool web_stop(Running *item) {
+    if (web_signal(item, SIGTERM) && errno != ESRCH) return false;
+    for (int i = 0; i < 1650; ++i) {
+        oc_tick();
+        // As web: thirty seconds to shut down, then the hard way.
+        if (i == 1500) web_signal(item, SIGKILL);
+        if (!exited(item->fd, 20)) continue;
+        web_forget(item->record.port);
+        close(item->fd);
+        return true;
+    }
+    return false;
+}
