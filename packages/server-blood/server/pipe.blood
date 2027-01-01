@@ -92,6 +92,7 @@ priv struct Pages {
     priv voice_files: VoiceFiles = VoiceFiles {},
     priv node_events: NodeEvents = NodeEvents {},
     priv node_previews: NodePreviews = NodePreviews {},
+    priv resumes: Map<str, RestartResume> = Map.new(),
     // Pages and secrets asked for over the tools address, by request.
     priv agent_asks: Map<u64, AgentAsk> = Map.new(),
     priv tool_streams: Map<u64, ToolStream> = Map.new(),

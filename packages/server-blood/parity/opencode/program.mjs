@@ -21,13 +21,25 @@ if (args[0] === 'upgrade') process.exit(plan.upgrade ?? 0);
 if (plan.exit !== undefined) { console.error('broken program'); process.exit(plan.exit); }
 const password = service && !process.env.STUB_PORT ? randomBytes(16).toString('hex') : process.env.OPENCODE_SERVER_PASSWORD;
 const wait = `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`;
+const readers = new Set();
+// What the scene lets happen in the chats, and what the server asked of them.
+const happens = () => { let list; try { list = JSON.parse(readFileSync('/p/say.json', 'utf8')); } catch { return; } rmSync('/p/say.json');
+  for (const [type, data] of list) for (const reader of readers) reader.write(`data: ${JSON.stringify({ id: `evt_${randomBytes(6).toString('hex')}`, created: Date.now(), type, location: { directory: '/p/project' }, data })}\n\n`); };
+setInterval(happens, 100).unref();
+let asked = 0;
 const server = createServer((request, response) => {
   const path = request.url.split('?')[0];
   const send = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)); };
   if (request.headers.authorization !== wait) return send(401, { error: 'Unauthorized' });
   if (path === '/api/experimental/migration/v1') return send(200, { status: plan.stop ? 'error' : 'completed' });
   if (path === '/api/info') return read().sick ? send(500, { error: 'sick' }) : send(200, { version, pid: process.pid });
-  if (path === '/api/event') { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(':ok\n\n'); return undefined; }
+  if (path === '/api/event') { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(':ok\n\n'); readers.add(response); response.on('close', () => readers.delete(response)); return undefined; }
+  if (path === '/api/experimental/generate/image') return undefined;
+  if (path.endsWith('/synthetic')) {
+    let text = ''; request.on('data', (part) => { text += part; });
+    request.on('end', () => { appendFileSync('/p/asked.log', `${JSON.stringify({ at: Date.now(), path, body: JSON.parse(text) })}\n`); const status = (read().synthetic ?? [])[asked++] ?? 200; send(status, status === 200 ? { data: {} } : { _tag: 'ConflictError' }); });
+    return undefined;
+  }
   if (path === '/api/experimental/persistent-pty/handoff') {
     appendFileSync('/p/handoff.log', `${request.method}\n`);
     return send(200, { handoff: { directory: '/p/tmp', instanceID: 'one', ticket: 'two', expiresAt: Date.now() + 30000 } });
@@ -73,8 +85,8 @@ if (plan.load) {
     let call; try { call = JSON.parse(readFileSync('/p/call.json', 'utf8')); } catch { return; }
     rmSync('/p/call.json');
     let answer;
-    try { answer = await tools.get(call.tool).execute(call.input, { sessionID: 'ses_one', messageID: 'msg_one', id: `call_${call.id}`, agent: 'build', signal: AbortSignal.timeout(15000), progress: async () => {}, ...call.context }); } catch (error) { answer = { threw: String(error?.message ?? error) }; }
-    writeFileSync('/p/answer.json', JSON.stringify({ id: call.id, answer }));
+    try { answer = await tools.get(call.tool).execute(call.input, { sessionID: 'ses_one', messageID: 'msg_one', id: `call_${call.id}`, agent: 'build', signal: AbortSignal.timeout(call.wait ?? 15000), progress: async () => {}, ...call.context }); } catch (error) { answer = { threw: String(error?.message ?? error) }; }
+    for (const name of ['answer', `answer-${call.id}`]) writeFileSync(`/p/${name}.json`, JSON.stringify({ id: call.id, answer }));
   }, 100);
 }
 // A run on a copy of the database moves the chats of OpenCode 1, all or up to one of them.

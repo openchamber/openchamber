@@ -427,8 +427,14 @@ cpSync(path.dirname(realpathSync(binary)), path.join(root, 'package/libexec'), {
 cpSync(realpathSync(binary), path.join(root, 'package/libexec/server'));
 mkdirSync(path.join(root, 'package/dist'));
 writeFileSync(path.join(root, 'package/dist/index.html'), '<!doctype html><title>parity</title>');
-const calm = (value: unknown) => JSON.stringify(sorted(value))?.replaceAll(/\b1\d{12}\b/g, '<now>').replaceAll(/\b45[67]\d\d\b/g, '<fixed>').replaceAll(/(\\?"expiresAt\\?":)\d+/g, '$1<time>').replaceAll(/\/p\/data\/(run\/instances\/[^/"]+\/)?opencode\.managed\.json/g, '<managed config>');
-const sorted = (value: unknown): unknown => (Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, item]) => [key, sorted(item)])) : value);
+const words = (text: string) => text.replaceAll(/\b1\d{12}\b/g, '<now>').replaceAll(/\b45[67]\d\d\b/g, '<fixed>').replaceAll(/("expiresAt\\?":)\d+/g, '$1<time>').replaceAll(/\/p\/data\/(run\/instances\/[^/"]+\/)?opencode\.managed\.json/g, '<managed config>');
+const sorted = (value: unknown, of = ''): unknown => {
+  if (Array.isArray(value)) return value.map((item) => sorted(item));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, item]) => [words(key), sorted(item, key)]));
+  if (typeof value === 'number') return of === 'expiresAt' ? '<time>' : /^<.*>$/.test(words(String(value))) ? words(String(value)) : value;
+  return typeof value === 'string' ? words(value) : value;
+};
+const calm = (value: unknown) => JSON.stringify(sorted(value));
 const found: { life: string; note: string; old: unknown; now: unknown }[] = [];
 let notes = 0;
 try {

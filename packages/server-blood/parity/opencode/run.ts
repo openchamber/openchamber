@@ -24,7 +24,7 @@ if (!other) throw new Error(`No server ${target}`);
 
 // Files of the running process and of other groups.
 const quiet = [/^data\/(logs|run|bin|plugins|backups|chats|worktrees)\//, /^data\/(runtime-bridge|projects|session-|sessions|message-|queue|notif|push|update|usage|models|skills-catalog-cache|dispatch|relay|jwt|ui-|remote|client|cloudflare|satellites)/,
-  /\.sqlite(-shm|-wal)?$|guest-plugin-secret-bindings\.json$|\.lock(\.\d+)?$|\.last-good$|\.sock$|\.tmp\b/, /^home\/\.(cache|npm|local\/state)\//, /^tmp\//, /^home\/\.claude/];
+  /\.sqlite(-shm|-wal)?$|guest-plugin-secret-bindings\.json$|\.usage-claim-\d+$|\.lock(\.\d+)?$|\.last-good$|\.sock$|\.tmp\b/, /^home\/\.(cache|npm|local\/state)\//, /^tmp\//, /^home\/\.claude/];
 type Entry = { mode: number; text?: string; link?: string };
 const look = (root: string, at = '', into = new Map<string, Entry>()) => {
   for (const entry of readdirSync(path.join(root, at), { withFileTypes: true })) {

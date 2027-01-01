@@ -245,7 +245,7 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
     pages.with_mutex { mut p =>
         if !p.preview.pending.is_empty() { bells_ring(bells,.Preview); rung = true }
         if !p.environment.stale.is_empty() { bells_ring(bells,.Environment); rung = true }
-        if p.opencode.wanted { bells_ring(bells,.Opencode); rung = true }
+        if p.opencode.wanted || resume_calls(p,now) { bells_ring(bells,.Opencode); rung = true }
         if p.mcp_apps.due != 0 && clock >= p.mcp_apps.due { bells_ring(bells,.Apps); rung = true }
         if !p.shell_orders.is_empty() { bells_ring(bells,.Shells); rung = true }
         if !p.goal_signals.is_empty() { bells_ring(bells,.Goals); rung = true }

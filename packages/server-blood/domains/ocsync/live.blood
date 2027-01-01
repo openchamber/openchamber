@@ -27,6 +27,20 @@ priv fn phase_notice(id: str, phase: str) -> str {
     "{\"type\":\"openchamber:session-activity\",\"properties\":{\"sessionId\":${std.json.encode(id)},\"phase\":\"$phase\"}}"
 }
 
+/// Ends every turn a restart of OpenCode cut short. Returns those chats and what windows hear about them.
+pub fn Directory.restarted(mut d: Directory, now_ms: u64) -> (Vec<str>, Vec<str>) {
+    let busy: Set<str> = Set.new()
+    for id in d.entries.keys_view() { if d.entries.get_view(id) is .Some(entry) && entry.phase is .Busy { let _ = busy.insert(id.clone()) } }
+    let chats = d.restart(now_ms)
+    let out: Vec<str> = []
+    for id in chats {
+        out.push(status_notice(id, "idle", reported_metadata(d, id), .None, now_ms))
+        if busy.contains(id) { out.push(phase_notice(id, "cooldown")) }
+        out.push("{\"type\":\"session.error\",\"properties\":{\"sessionID\":${std.json.encode(id)},\"error\":{\"name\":\"MessageAbortedError\",\"message\":\"The running turn was interrupted when OpenCode restarted.\"}}}")
+    }
+    (chats, out)
+}
+
 priv fn retry_metadata(status: Status) -> std.json.Value {
     let metadata = std.json.object()
     if status is .Retrying(retry) {

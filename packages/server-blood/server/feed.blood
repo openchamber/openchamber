@@ -169,6 +169,10 @@ priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sy
     // A restarted OpenCode is up. The pause counted the time it was down.
     let starts = pages.with_mutex { mut p => p.opencode.starts }
     if starts != e.starts {
+        if config.managed && !space_here(config) {
+            let frames = pages.with_mutex { mut p => if p.opencode.shared { [] } else { resume_begin(mut p, machine_time()) } }
+            show_notices(mut e, frames)
+        }
         e.starts = starts
         e.failures = 0
         e.retry = now
