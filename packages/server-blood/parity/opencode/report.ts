@@ -6,7 +6,7 @@ import { scenes } from './scenes.ts';
 
 const [result = '', out = ''] = process.argv.slice(2);
 if (!out) throw new Error('Usage: report.ts <routes.json> <report.md>');
-const rows = readFileSync(path.join(import.meta.dir, '../../lab/routes/old-server.tsv'), 'utf8').split('\n').map((line) => line.split('\t')).filter((row) => row[0]?.startsWith('03 '));
+const rows = readFileSync(path.join(import.meta.dir, '../../lab/routes/old-server.tsv'), 'utf8').split('\n').map((line) => line.split('\t')).filter((row) => row[0]?.startsWith('03 ') || /machine-classification|routing\/(classifier|token)/.test(row[2] ?? ''));
 const seen = new Map(readFileSync(path.join(import.meta.dir, '../cases/opencode.jsonl'), 'utf8').trim().split('\n').map((line) => { const row = JSON.parse(line) as { id: string; steps: { seen: { status: number } }[] }; return [row.id, row.steps]; }));
 const wrong = new Set((JSON.parse(readFileSync(result, 'utf8')) as { scene: string; step: number }[]).map((row) => `${row.scene}\n${row.step}`));
 const steps = scenes.flatMap((scene) => scene.steps.map((step, i) => ({ scene: scene.id, i, step, status: seen.get(scene.id)?.[i]?.seen.status ?? 0 })));
