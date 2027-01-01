@@ -45,6 +45,27 @@ To replay one cause, run its requests from the report. The `tpbt1_` token replay
 PARITY=$PWD/out/found.json.run-0.json bunx tear test parity.tear.ts --replay <token>
 ```
 
+## Sign-in
+
+Access depends on who asks and from where, so `signin` is compared as a full table, not only by search. All of it uses invented accounts from `fixtures.ts` and runs without a network (`unshare -rn`, then `ip link set lo up`).
+
+```sh
+export PARITY_GROUP=signin
+./stands.sh 2 "$OLD" blood="$BLOOD"
+bun prepare.ts signin out/state-1.json out/catalog-signin.json
+bun matrix.ts signin out/catalog-signin.json blood out/state-1.json out/state-2.json    # b instead of blood: old against old
+./stands.sh 1 "$OLD" blood="$BLOOD" && bun scenarios.ts out/state-1.json
+./stands.sh 2 "$OLD" --open blood="$BLOOD"                                               # no password
+bun matrix.ts signin-open out/catalog-signin.json blood out/state-1.json out/state-2.json
+bun stand.ts out/door.json "$OLD" --tunnel blood="$BLOOD" & bun doors.ts out/door.json blood
+```
+
+- `matrix.ts` sends every address once per role and per host, origin and forwarded header.
+- `scenarios.ts` plays fixed sequences: sign in, pair, revoke, reset, run into a rate limit.
+- `doors.ts` opens what the other two cannot: the one-time link of a tunnel, and WebSocket upgrades.
+
+Without a password the Blood server on a stand has no OpenCode: an already running one is taken only together with a password. So `signin-open` leaves out addresses that go on to OpenCode.
+
 ## How it works
 
 | File | Owns |
@@ -54,6 +75,7 @@ PARITY=$PWD/out/found.json.run-0.json bunx tear test parity.tear.ts --replay <to
 | `harvest.ts`, `values.ts`, `prepare.ts` | Request values: literals beside a key in the old source and its tests, zod schemas, boundaries, broken types |
 | `model.ts`, `parity.tear.ts` | What a request is, and the tear model |
 | `compare.ts` | Status, body, headers, files, requests to OpenCode, and the name of a difference |
+| `matrix.ts`, `scenarios.ts`, `doors.ts` | The table, the sequences and the tunnel and socket doors of `signin` |
 | `hunt.ts` | The loop: find, shrink, collect other symptoms of the same cause, switch it off, go on |
 | `cover.mjs`, `report.ts` | Coverage of the old handlers and the table |
 | `record.ts`, `accept.ts`, `cases/` | Data of the daily check |
