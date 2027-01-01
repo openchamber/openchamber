@@ -131,7 +131,7 @@ priv fn provider_edit(call: ProviderCall, body: std.json.Value, connection: bool
         let said = try provider_move(call, body, pages, writes)
         pages.with_mutex { mut p => let _ = p.provider_moves.remove(id) }
         let .Ok(code) = said else { return web_send_status(409) }
-        return if code == "saved" { http.Response.status(204) } else { json(if code == "forbidden" { 403 } else { 409 }, "{\"code\":\"$code\"}") }
+        return if code == "saved" { web_send_status(204) } else { json(if code == "forbidden" { 403 } else { 409 }, "{\"code\":\"$code\"}") }
     }
     if !ocproviderconfig.label_edit(body, connection) { return web_send_status(400) }
     let key = provider_label_key(pages)
@@ -141,7 +141,7 @@ priv fn provider_edit(call: ProviderCall, body: std.json.Value, connection: bool
             .Some(try ocproviderconfig.edit_labels(call.paths, id, body) { data => provider_seal(key, data) })
         }
     }
-    if edited is .Some(.Ok(true)) { http.Response.status(204) } else { web_send_status(409) }
+    if edited is .Some(.Ok(true)) { web_send_status(204) } else { web_send_status(409) }
 }
 
 priv fn provider_version(call: ProviderCall, id: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ocproviderconfig.LabelView>

@@ -4,6 +4,7 @@ namespace server
 // data folder. The plugin finds this server through `runtime-bridge.json`, which exists while this server runs.
 // 1723 GET, 1877 POST …/global-config, 1878 DELETE …/global-config.
 priv const BRIDGE_PLUGIN: str = "plugins/openchamber"
+priv const BRIDGE_LOCKED: str = "OpenCode configuration at "
 priv const BRIDGE_FILE: str = "runtime-bridge.json"
 
 // How OpenCode gets the plugins of this server: `file` in the configuration it starts with, `none` not at all.
@@ -155,7 +156,11 @@ priv fn bridge_sync(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     if config.limit_token.is_empty() || config.port == 0 { return }
     let active = bridge_delivery(config, pages) == "none" && !bridge_taken(config) && bridge_publish(config)
     if !active && bridge_delivery(config, pages) != "none" { bridge_close(config) }
-    pages.with_mutex { mut p => p.opencode.bridge = active && !p.opencode.stopped }
+    let stopped = pages.with_mutex { mut p =>
+        p.opencode.bridge = active && !p.opencode.stopped
+        p.opencode.stopped
+    }
+    if active && stopped { bridge_close(config) }
     // Waiting for a limit has a plugin of its own there.
     if config.managed && !managed_tool_host(config) && !pages.with_mutex({ mut p => p.opencode.shared }) { let _ = bridge_write(config, TOOLS_FILE, false) }
 }
@@ -298,6 +303,8 @@ priv fn bridge_request(req: http.Request, config: Access, pages: std.sync.Shared
     needs { http.Client, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     if req.route_id == 1723 { return bridge_state(req, config, pages) }
     bridge_edit(req.route_id == 1877, config, pages) catch {
-        occonfig.Failure { message, .. } => json(500, "{\"error\":\"write-failed\",\"message\":${std.json.encode(message)}}"),
+        occonfig.Failure { message, .. } => if message.starts_with(BRIDGE_LOCKED) && message.ends_with(" is read-only") {
+            json(409, "{\"error\":\"config-read-only\",\"path\":${std.json.encode(message[BRIDGE_LOCKED.len()..message.len() - 13])}}")
+        } else { json(500, "{\"error\":\"write-failed\",\"message\":${std.json.encode(message)}}") },
     }
 }

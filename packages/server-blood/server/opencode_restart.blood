@@ -115,6 +115,7 @@ priv fn opencode_here(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     if config.managed {
         let (port, auth) = pages.with_mutex { mut p => (p.opencode.port, p.opencode.auth.clone()) }
         here.upstream = port
+        here.move_pid = pages.with_mutex { mut p => p.opencode.pid }
         here.upstream_auth = auth
     }
     here
@@ -254,7 +255,7 @@ priv fn opencode_down(pages: std.sync.Shared<std.sync.Mutex<Pages>>, message: st
     pages.with_mutex { mut p =>
         p.opencode.error = message.clone()
         p.opencode.again = again
-        p.diagnostics.record(diagnostic_clock(), "managed restart failed", 0, "")
+        p.diagnostics.record(diagnostic_clock(), if p.opencode.starts == 0 { "bootstrap failed" } else { "managed restart failed" }, 0, "")
     }
     opencode_failed(message)
 }
@@ -283,7 +284,7 @@ priv fn opencode_launch(config: Access, plugin: ocprocess.RetryPlugin, switches:
         if !duplex_prepare(mut next) { return .Err(fault) }
         let (file, text) = match launch_config(config, next.config, switches) { .Ok(pair) => pair, .Err(why) => return .Err(OpencodeFault { why }) }
         next.config = text
-        let begun: Option<ocprocess.Child> = try ocprocess.begin(binary, "${config.profile.path}/opencode", next, file, config.opencode_env, mark)
+        let begun: Option<ocprocess.Child> = try ocprocess.begin(binary, "${config.profile.path}/opencode", next, file, program_variables(config, binary), mark)
         if move begun is .Some(child) {
             let pid = child.pid()
             let why = opencode_begun(config, mut child, halted)
@@ -371,6 +372,7 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
         if !link.own {
             // Until there is a service, the process of this server goes on.
             if !link.error.is_empty() { return opencode_down(pages, link.error) }
+            if !shared { std.sys.Stdio.eprintln("Connected to shared OpenCode service at http://127.0.0.1:${link.port}") }
             opencode_join(pages, link)
             let old = children.with { mut owned => std.mem.replace(mut owned, Vec.new_linear<ocprocess.Child>()) }
             old.drain_with { move child => ocprocess.retire(move child) }
@@ -393,16 +395,27 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
         p.opencode.pid = 0
         p.opencode.shortage = .Null
         p.opencode.auth = ""
-        p.opencode.error = "OpenCode is restarting"
-        p.diagnostics.record(diagnostic_clock(), "managed restart started", 0, "")
+        let first = p.opencode.starts == 0 && p.opencode.last_process.is_empty() && !p.opencode.secured
+        if !first {
+            p.opencode.error = "OpenCode is restarting"
+            p.diagnostics.record(diagnostic_clock(), "managed restart started", 0, "")
+        }
     }
     // An empty list means the restart lane already owns this stop.
     let old = children.with { mut owned => std.mem.replace(mut owned, Vec.new_linear<ocprocess.Child>()) }
     old.drain_with { move child => ocprocess.retire(move child) }
     managed_close(config)
-    if !managed_allowed(config) { return opencode_down(pages, "OpenCode network access denied") }
+    // The service others started still runs, so it stays in use when this server cannot start its own.
+    let back = SharedLink { port: before.0, auth: before.1.clone() }
+    if !managed_allowed(config) {
+        if shared { opencode_join(pages, back) }
+        return opencode_down(pages, "OpenCode network access denied")
+    }
     if opencode_halted(pages, server) { return stopping }
-    if !program.error.is_empty() { return opencode_down(pages, program.error, false) }
+    if !program.error.is_empty() {
+        if shared { opencode_join(pages, back) }
+        return opencode_down(pages, program.error, false)
+    }
     let shortage = watch_launch(mut plugin)
     pages.with_mutex { mut p => p.opencode.shortage = shortage.clone() }
     let mark = opencode_mark(config, config.opencode_binary, plugin, switches)
@@ -412,8 +425,7 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
             if opencode_halted(pages, server) { return stopping }
             if fault.launched { pages.with_mutex { mut p => p.opencode.secured = true } }
             if fault.pid != 0 { pages.with_mutex { mut p => p.opencode.last_process = managed_process_snapshot(fault.pid) } }
-            // The service others started still runs, so it stays in use.
-            if shared { opencode_join(pages, SharedLink { port: before.0, auth: before.1.clone() }) }
+            if shared { opencode_join(pages, back) }
             return opencode_down(pages, fault.why, fault.again)
         },
     }
@@ -431,7 +443,7 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
         p.opencode.error = ""
         p.opencode.again = true
         p.opencode.secured = true
-        p.diagnostics.record(diagnostic_clock(), "managed restart ready", 0, "")
+        p.diagnostics.record(diagnostic_clock(), if p.opencode.starts == 1 && p.opencode.last_process.is_empty() { "managed ready" } else { "managed restart ready" }, 0, "")
     }
     bridge_sync(config, pages)
     opencode_reloaded()
@@ -546,10 +558,9 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     let step: u64 = 0
     let due: u64 = 0
     let pulse = OpencodePulse {}
-    if pages.with_mutex({ mut p => p.opencode.port == 0 && p.opencode.again }) {
-        due = std.sys.Clock.now() + opencode_pause(0)
-        step = 1
-    }
+    // The first start happens here, so that the page opens without waiting for OpenCode.
+    let first = pages.with_mutex { mut p => p.opencode.port == 0 && p.opencode.again }
+    if first { due = std.sys.Clock.now() }
     loop {
         if opencode_pulse(config, pages, mut pulse) { pages.with_mutex { mut p => p.opencode.wanted = true } }
         let (stopped, wanted) = pages.with_mutex { mut p =>
@@ -566,6 +577,11 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
                 p.opencode.port == 0 && p.opencode.again
             }
             server.wake()
+            if down && first {
+                std.sys.Stdio.eprintln("Failed to start OpenCode: ${pages.with_mutex({ mut p => p.opencode.error.clone() })}")
+                std.sys.Stdio.eprintln("Continuing without OpenCode integration...")
+            }
+            first = false
             due = if down { std.sys.Clock.now() + opencode_pause(step) } else { 0 }
             step = if down { step + 1 } else { 0 }
         }

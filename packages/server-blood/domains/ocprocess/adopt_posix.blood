@@ -119,9 +119,13 @@ priv fn proc_env(pid: u64) -> Vec<(str, str)> needs { std.sys.Fs } {
 }
 
 // The folder and the arguments `begin` gives. An interpreter may stand before them.
-priv fn proc_ours(pid: u64, profile: str) -> bool needs { std.sys.Fs } {
-    // One that works in a folder of the user names its private folder instead.
-    if (std.sys.Fs.read_link("/proc/$pid/cwd") ?? "") != profile && proc_value(proc_env(pid), "OPENCHAMBER_OPENCODE_PROFILE") != profile { return false }
+priv fn proc_ours(pid: u64, profile: str, started: u64) -> bool needs { std.sys.Fs } {
+    // One that works in a folder of the user names its private folder instead. What runs in a terminal of OpenCode
+    // inherits that name, so there only the group of the started process counts.
+    if (std.sys.Fs.read_link("/proc/$pid/cwd") ?? "") != profile {
+        let fields = proc_stat(pid)
+        if started == 0 || fields.len() < 3 || fields[2] != "$started" || proc_value(proc_env(pid), "OPENCHAMBER_OPENCODE_PROFILE") != profile { return false }
+    }
     let words = proc_words(pid, "cmdline")
     if words.len() < 6 { return false }
     let tail = serve_args(false, words[words.len() - 3], words[words.len() - 1])
@@ -176,11 +180,12 @@ priv struct Seen { ours: Vec<u64>, strange: Vec<u64> }
 priv fn left_scan(profile: str, owner: Option<Owner>, home: bool) -> Seen needs { std.sys.Fs, std.os.Libc } {
     let seen = Seen { ours: [], strange: [] }
     let database = "$profile/data/opencode/opencode"
+    let started = if owner is .Some(o) { o.pid } else { 0 }
     let search = home && (std.sys.Fs.exists("$profile/data/opencode") ?? false)
     for row in std.sys.Fs.list("/proc") ?? [] {
         let pid = std.num.parse_u64(row.name) ?? continue
         if !proc_uid(pid) { continue }
-        if proc_ours(pid, profile) {
+        if proc_ours(pid, profile, started) {
             let env = proc_env(pid)
             let secret = proc_value(env, "OPENCODE_PASSWORD")
             let proven = if owner is .Some(o) { secret.len() == 64 && secret == proc_value(env, "OPENCODE_SERVER_PASSWORD") &&
@@ -222,7 +227,7 @@ pub fn claim(profile: str, home: bool) -> Option<Child>
             left.leads = proc_group(pid)
             let secret = proc_value(left.env, "OPENCODE_PASSWORD")
             let .Some(o) = owner else { left_close(left); continue }
-            if !proc_ours(pid, profile) || std.enc.hex_32(std.crypto.sha256(secret)) != o.secret || left_ended(left, 0) {
+            if !proc_ours(pid, profile, o.pid) || std.enc.hex_32(std.crypto.sha256(secret)) != o.secret || left_ended(left, 0) {
                 left_close(left)
                 continue
             }

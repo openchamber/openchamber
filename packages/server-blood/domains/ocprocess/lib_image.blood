@@ -160,6 +160,8 @@ priv fn spawn(cmd: std.sys.Command, secret: str, move lock: Option<ocdirlock.Hel
         prepared.program = "/bin/sh"
     }
     let process = std.sys.spawn_io(prepared, options) ?? fail .Spawn
+    errdefer std.sys.IoChild.abort(move process)
+    if !launch.is_empty() { owner_save(lock, cmd.cwd, secret, launch, 0, process.pid().to_u64())? }
     let group = Vec.new_linear<std.sys.IoChild>()
     group.push_linear(move process)
     Child { process: move group, left: Left {}, launch: launch.clone(), lock: move lock, bound: 0, secret: secret.clone(),

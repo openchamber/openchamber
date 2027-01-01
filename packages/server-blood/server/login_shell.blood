@@ -13,7 +13,7 @@ priv fn login_environment() -> std.sys.EnvPatch needs { std.sys.Env, std.sys.Pro
     for shell in [std.sys.Env.var("SHELL") ?? "", "/bin/zsh", "/bin/bash", "/bin/sh"] {
         if !found.is_empty() || tried.contains(shell) || !program_runs(shell) { continue }
         tried.push(shell.clone())
-        let said = claude_output(shell, ["-lic", "echo $SHELL_MARK; env -0"], lines, 5000)
+        let said = login_output(shell, lines)
         let from = said.rfind("$SHELL_MARK\n") ?? continue
         let listed = said[from + SHELL_MARK.len() + 1..said.len()].clone()
         for entry in listed.split("\0") {
@@ -31,6 +31,31 @@ priv fn login_environment() -> std.sys.EnvPatch needs { std.sys.Env, std.sys.Pro
     }
     if !found.is_empty() && !path.is_empty() { out = out.set("PATH", std.text.join(path, ":")) ?? std.sys.EnvPatch.new() }
     out
+}
+
+// What the shell printed, in a session of its own: an interactive shell would stop at the terminal of this server.
+priv fn login_output(shell: str, env: Vec<str>) -> str needs { std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command(shell)
+    cmd.args = ["-lic", "echo $SHELL_MARK; env -0"]
+    cmd.env = .Some(env.clone())
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stderr = .Null
+    options.own_group = false
+    options.detached = true
+    let until = std.sys.Clock.now() + 5000000000
+    let child = std.sys.spawn_io(cmd, options) ?? return ""
+    defer std.sys.IoChild.abort(move child)
+    let data = std.bytes.Bytes.new()
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until || data.len() > 10485760 { return "" }
+        if (child.read_stdout_within(mut data, until - now) ?? return "") == 0 { break }
+    }
+    let now = std.sys.Clock.now()
+    let ended: Option<std.sys.Exit> = child.wait_within(if now < until { until - now } else { 1000000 }) ?? .None
+    if !(ended is .Some(.Code(0))) { return "" }
+    std.text.from_utf8_lossy(data.view_of()).clone()
 }
 
 priv fn login_has(list: Vec<(str, str)>, name: str) -> bool {

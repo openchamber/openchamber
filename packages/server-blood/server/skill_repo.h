@@ -40,8 +40,12 @@ static int skill_ended(const Session *session) {
 }
 
 // Called after every piece of data and every unpacked delta.
+static __thread int skill_over;
+
 static int skill_progress(const git_indexer_progress *p, void *arg) {
-    return skill_ended(arg) || p->received_bytes > 128u*1024*1024 || p->total_objects > 1000000 ? -1 : 0;
+    // An answer is no longer about the sign-in once data came.
+    if (skill_ended(arg) || p->received_bytes > 128u*1024*1024 || p->total_objects > 1000000) { skill_over = 1; return -1; }
+    return 0;
 }
 
 static int skill_admit(uintptr_t handle, int enter) {
@@ -199,6 +203,7 @@ int64_t ocfetch_skill_open(const char *dir, const char *url, const char *user, c
             git_strarray specs = {&name, 1};
             fetch.download_tags = GIT_REMOTE_DOWNLOAD_TAGS_NONE;
             fetch.update_fetchhead = 0;
+            fetch.depth = 1;
             fetch.callbacks = calls;
             fetch.callbacks.transfer_progress = skill_progress;
             fetch.callbacks.payload = &s->session;
@@ -216,7 +221,7 @@ int64_t ocfetch_skill_open(const char *dir, const char *url, const char *user, c
     if (!rc && *commit && git_oid_cmp(git_commit_id(s->commit), &s->tip)) rc = -1;
 done:
     // Git names every refused connection as a sign-in it could not use.
-    if (rc == -1 && (ssh || (s->session.handle && oc_rpc_denied(s->session.handle)))) rc = -2;
+    if (rc == -1 && ((ssh && !skill_over) || (s->session.handle && oc_rpc_denied(s->session.handle)))) rc = -2;
     git_remote_free(remote);
     if (!rc) return (int64_t)(uintptr_t)s;
     ocfetch_skill_close((uintptr_t)s);

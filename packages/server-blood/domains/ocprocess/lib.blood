@@ -91,7 +91,7 @@ pub fn Child.listening(mut c: Child, budget: u64) -> bool
                     let exit = c.process[0].try_wait() ?? fail .Output
                     if exit.is_some() { fail .Exited }
                     validate(c.lock, c.home)?
-                    if !c.launch.is_empty() { owner_save(c.lock, c.home, c.secret, c.launch, port)? }
+                    if !c.launch.is_empty() { owner_save(c.lock, c.home, c.secret, c.launch, port, c.process[0].pid().to_u64())? }
                     c.bound = port
                     return true
                 }

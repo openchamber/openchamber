@@ -701,7 +701,6 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
             let shortage: std.json.Value = .Null
             // web: lifecycle.ts. An OpenCode that does not start leaves the server running without it.
             let start_fault: Option<OpencodeFault> = .None
-            let joined: Option<SharedLink> = .None
             let start_name = std.enc.hex_str(std.sys.Random.bytes(32) ?? return 78)
             let owned = if !config.external_core && (!config.opencode_hint.is_empty() || config.opencode_discover) {
                 if !valid_profile(config) || config.token.is_empty() || config.upstream != 0 ||
@@ -736,33 +735,15 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                         .Err(reason) => { std.sys.Stdio.eprintln(reason); return 78 },
                     }
                 }
-                let link = SharedLink { own: true }
-                if share {
-                    link = provide { http.LiteralLookup, tls.Unaudited, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
-                        shared_connect(config, config.opencode_binary, { => false })
-                    }
-                    if link.own { mark = opencode_mark(config, config.opencode_binary, plugin, switches) }
-                }
                 if config.opencode_nowhere { start_fault = .Some(OpencodeFault { why: OPENCODE_NOWHERE.clone(), again: false, launched: false }) }
-                else if !link.error.is_empty() { start_fault = .Some(OpencodeFault { why: link.error.clone(), launched: false }) }
-                else if link.port != 0 { joined = .Some(link.clone()) }
                 else if !program.error.is_empty() { start_fault = .Some(OpencodeFault { why: program.error.clone(), again: false, launched: false }) }
-                else if group.is_empty() {
-                    let begun = provide { http.LiteralLookup, tls.Unaudited, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
-                        opencode_launch(config, plugin, switches, mark, { => false })
+                // web: startup-pipeline-runtime.ts. The page opens first, opencode_loop then starts OpenCode.
+                else if group.is_empty() { start_fault = .Some(OpencodeFault { why: "", launched: false }) }
+                if group.is_empty() {
+                    if start_fault is .Some(fault) && !fault.why.is_empty() {
+                        std.sys.Stdio.eprintln("Failed to start OpenCode: ${fault.why}")
+                        std.sys.Stdio.eprintln("Continuing without OpenCode integration...")
                     }
-                    match move begun {
-                        .Ok(child) => group.push_linear(move child),
-                        .Err(fault) => { start_fault = .Some(fault) },
-                    }
-                }
-                if joined is .Some(service) {
-                    std.sys.Stdio.eprintln("Connected to shared OpenCode service at http://127.0.0.1:${service.port}")
-                    config.upstream = service.port
-                    config.upstream_auth = "Basic $start_name"
-                } else if group.is_empty() {
-                    if start_fault is .Some(fault) { std.sys.Stdio.eprintln("Failed to start OpenCode: ${fault.why}") }
-                    std.sys.Stdio.eprintln("Continuing without OpenCode integration...")
                     // Only names the OpenCode to come. Nothing is sent there.
                     config.upstream = 1
                     config.upstream_auth = "Basic $start_name"
@@ -805,8 +786,6 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
             state.diagnostics = move diagnostics
             state.opencode = if start_fault is .Some(fault) {
                 OpencodeLink { error: fault.why.clone(), again: fault.again, secured: fault.launched, shortage: move shortage }
-            } else if joined is .Some(service) {
-                OpencodeLink { port: service.port, auth: service.auth.clone(), again: true, shared: true, open: service.auth.is_empty() }
             } else { OpencodeLink { port: config.upstream, pid: config.move_pid, auth: config.upstream_auth.clone(), again: true, secured: true, shortage: move shortage } }
             provide { GitSsh } { sb_ssh_start(config) }
             defer { provide { GitSsh } { GitSsh.stop() } }
@@ -844,10 +823,14 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                 let queue = std.sync.Shared.new_mutex(queue_init(config))
                 defer queue.release_mutex()
                 if config.managed {
-                    pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(),if start_fault.is_none() { "managed ready" } else { "bootstrap failed" },0,"") }
-                    agent_moves_ready(config,queue,children)
-                    automation_ready(config,children)
-                    automation_clock_restore(config,pages,children,report_zone(reports))
+                    if start_fault is .Some(fault) {
+                        if !fault.why.is_empty() { pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(),"bootstrap failed",0,"") } }
+                    } else {
+                        pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(),"managed ready",0,"") }
+                        agent_moves_ready(config,queue,children)
+                        automation_ready(config,children)
+                        automation_clock_restore(config,pages,children,report_zone(reports))
+                    }
                 }
                 provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages), MoveClient(config) } {
                     let walks = walk_owner(config)
@@ -860,7 +843,28 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                     defer { let _ = answers.into_inner() }
                     let account_turn: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
                     defer { let _ = account_turn.into_inner() }
-                    if !serve_with_store(walks, pending, wake, db, timer, account_turn, port, config, home, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)? { return startup_refused("local answers or guests") }
+                    let later = config.managed && start_fault.is_some()
+                    scope {
+                        // What a start of OpenCode has to finish from an earlier run.
+                        let recovery = fork {
+                            while later {
+                                let (stopped, up) = pages.with_mutex { mut p => (p.opencode.stopped, p.opencode.port != 0 && !p.opencode.shared) }
+                                if stopped { break }
+                                if up {
+                                    agent_moves_ready(config,queue,children)
+                                    automation_ready(config,children)
+                                    automation_clock_restore(config,pages,children,report_zone(reports))
+                                    break
+                                }
+                                std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
+                            }
+                        }
+                        defer {
+                            pages.with_mutex { mut p => p.opencode.stopped = true }
+                            std.tasks.Task.join_ok<()>(move recovery)
+                        }
+                        if !serve_with_store(walks, pending, wake, db, timer, account_turn, port, config, home, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)? { return startup_refused("local answers or guests") }
+                    }
                 }
             }
             // The host reads this code as a space that stopped itself for idleness.

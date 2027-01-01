@@ -28,11 +28,28 @@ priv fn environment_lines(config: Access) -> Vec<str> {
 }
 
 // What an OpenCode of the user gets when this server runs it.
-priv fn program_env(config: Access, binary: str) -> Vec<str> {
+priv fn program_env(config: Access, binary: str) -> Vec<str> needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if config.opencode_env.is_empty() { return environment_lines(config) }
     let out: Vec<str> = []
-    for (name, value) in config.opencode_env { if name != "OPENCODE_BINARY" && !value.contains("\0") { out.push("$name=$value") } }
+    for (name, value) in program_variables(config, binary) { if name != "OPENCODE_BINARY" && !value.contains("\0") { out.push("$name=$value") } }
     if !binary.is_empty() && !program_bundled(binary) { out.push("OPENCODE_BINARY=$binary") }
+    out
+}
+
+// The folder of the program, and that of the Node or Bun its first line asks for, come first in PATH,
+// the last one in front.
+priv fn program_variables(config: Access, binary: str) -> Vec<(str, str)> needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if binary.is_empty() || program_bundled(binary) || (std.os.target() is .Windows) { return config.opencode_env.clone() }
+    let folders: Vec<str> = [std.path.parent(binary) ?? ""]
+    let runtime = program_shebang(binary)
+    if !runtime.is_empty() { folders.push(std.path.parent(program_runtime(config, runtime)) ?? "") }
+    let out: Vec<(str, str)> = []
+    let path = ""
+    for (name, value) in config.opencode_env { if name == "PATH" { path = value.clone() } else { out.push((name.clone(), value.clone())) } }
+    let parts: Vec<str> = []
+    path_parts(path, mut parts)
+    for folder in folders { if !folder.is_empty() && !parts.contains(folder) { parts.insert(0, folder.clone()) ?? () } }
+    out.push(("PATH", std.text.join(parts, ":")))
     out
 }
 

@@ -518,7 +518,7 @@ priv fn node_oauth(req: http.Request, config: Access, pages: std.sync.Shared<std
     if machine_named(book.rows, id).is_none() { return .Reply(node_failure(404, "node_not_found", "There is no such machine.")) }
     let peer = verified_machine(config, id) ?? return .Reply(denied)
     if peer.port == 0 {
-        if node_background(req.route_id) || node_quota(req.route_id) || req.route_id == 184 { return node_relay_background(req,config,book,peer,root,path) }
+        if node_background(req.route_id) || node_quota(req.route_id) || (match req.route_id { 154 | 155 | 184 | 230 => true, _ => false }) { return node_relay_background(req,config,book,peer,root,path) }
         if !creating { return .Reply(problem(503, "Direct connection required")) }
         let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Reply(problem(400,"Invalid JSON"))
         let wire = node_create_body(folder,root,body) ?? return .Reply(problem(403,"Directory not authorized"))

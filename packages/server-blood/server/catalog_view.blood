@@ -30,7 +30,7 @@ priv struct ModelsCache {
 // OpenCode gets the folder of the header and the query as they came.
 priv fn view_place(req: http.Request, config: Access) -> Access {
     let place = config.clone()
-    place.root = header_folder(req)
+    place.root = sent_folder(req)
     place
 }
 

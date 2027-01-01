@@ -14,16 +14,27 @@ priv fn mcp_callback(req: http.Request, mut registry: ocoauth.Registry) -> http.
     let reply = http.Client.execute(request) ?? return .Reply(http.Response { status: 502,
         content_type: "text/plain; charset=utf-8", headers: "",
         body: .Text("The sign-in could not reach the local callback listener, which usually means OpenCode stopped or the sign-in already ended. Start the sign-in again from the server's page in OpenChamber.") })
-    upstream_response(move reply)
+    signin_reply(move reply)
 }
 
-priv fn signin_error(status: u16 = 502, message: str = "OpenChamber could not prepare this MCP sign-in. Try again.") -> http.Outcome {
-    .Reply(json(status,"{\"_tag\":\"InvalidRequestError\",\"message\":${std.json.encode(message)},\"kind\":\"mcp_oauth\"}"))
+// Status, type and text of the answer, nothing else.
+priv fn signin_reply(move reply: http.ClientResponse) -> http.Outcome {
+    let kind = reply.headers.get("content-type") ?? "application/octet-stream"
+    .Reply(http.Response { status: reply.status, content_type: kind, headers: "", body: .Bytes(move reply.body) })
 }
 
-priv fn cancel_signin(config: Access, integration: str, attempt: str) needs { http.Client } {
+priv fn signin_error(status: u16 = 502, message: str = "OpenChamber could not prepare this MCP sign-in. Check the server log and try again.") -> http.Outcome {
+    .Reply(json_plain(status,"{\"_tag\":\"InvalidRequestError\",\"message\":${std.json.encode(message)},\"kind\":\"mcp_oauth\"}"))
+}
+
+priv fn signin_json(move reply: http.ClientResponse) -> http.Outcome {
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return signin_error()
+    .Reply(json_plain(reply.status,doc.encode()))
+}
+
+priv fn cancel_signin(config: Access, integration: str, attempt: str, search: str) needs { http.Client } {
     if !safe_id(attempt) || !safe_id(integration) { return }
-    let .Some(del) = signed_request(config,"/api/integration/$integration/connect/oauth/$attempt",.None,true) else { return }
+    let .Some(del) = signed_request(config,"/api/integration/$integration/connect/oauth/$attempt$search",.None,true) else { return }
     let _ = try opencode_execute(del)
 }
 
@@ -64,19 +75,31 @@ priv fn signin_view(paths: occonfig.Paths, name: str) -> Option<SigninView> need
     .Some(move view)
 }
 
+// Written as JSON.stringify did: ports in order, two spaces.
 priv fn assignment_doc(records: std.json.Value, previous: u16, next: ocoauth.Assignment) -> str {
-    let table = std.json.object()
+    let ports: Vec<u64> = [next.port.to_u64()]
+    let others: Vec<str> = []
     if records is .Object { keys, .. } {
         for i in 0..keys.len() {
             let key = keys.get(i)
-            if key != "$previous" && key != "${next.port}" { table.push(key,records.get(key) ?? .Null) }
+            if key == "$previous" || key == "${next.port}" { continue }
+            let port = std.num.parse_u64(key) ?? 0
+            if port != 0 && "$port" == key { ports.push(port) } else { others.push(key.clone()) }
         }
     }
-    let record = std.json.object()
-    record.push("name",.Str(next.name.clone()))
-    record.push("redirectUri",.Str(next.redirect.clone()))
-    table.push("${next.port}",record.finish())
-    "{\"assignments\":${table.finish().encode()}}\n"
+    ports.sort()
+    let table = std.json.object()
+    for port in ports {
+        if port != next.port.to_u64() { table.push("$port",records.get("$port") ?? .Null); continue }
+        let record = std.json.object()
+        record.push("name",.Str(next.name.clone()))
+        record.push("redirectUri",.Str(next.redirect.clone()))
+        table.push("$port",record.finish())
+    }
+    for key in others { table.push(key,records.get(key) ?? .Null) }
+    let doc = std.json.object()
+    doc.push("assignments",table.finish())
+    "${std.json.encode_pretty(doc.finish())}\n"
 }
 
 priv enum Prepared { Ready(ocoauth.Routing), Changed, Failed }
@@ -110,94 +133,125 @@ priv fn prepare_signin(config: Access, paths: occonfig.Paths, snapshot: SigninVi
     .Ready(ocoauth.Routing { assignment: next.clone(), written: changed, deadline_ms: 0 })
 }
 
-priv fn bound_signin(config: Access, server: ocoauth.Server, body: str, move route: ocoauth.Routing, mut registry: ocoauth.Registry)
+priv fn bound_signin(config: Access, server: ocoauth.Server, search: str, body: str, move route: ocoauth.Routing, mut registry: ocoauth.Registry)
     -> http.Outcome needs { std.sys.Clock, http.Client } {
-    let path = "/api/integration/${server.integration}/connect/oauth"
+    let path = "/api/integration/${server.integration}/connect/oauth$search"
     route.deadline_ms = oauth_ms() + 8000
     let delay: u64 = 250
     loop {
         let .Some(reply) = execute(config,path,.Some(body.clone())) else { return signin_error() }
         let step = registry.track(server,route,reply.status,std.text.from_utf8_slice(reply.body) ?? "",oauth_ms()) ?? return signin_error()
-        if step.cancel is .Some(id) { cancel_signin(config,server.integration,id) }
+        if step.cancel is .Some(id) { cancel_signin(config,server.integration,id,search) }
         match step.next {
             .Retry => {
-                let now = oauth_ms()
-                if now >= route.deadline_ms { return signin_error(503,"OpenCode has not picked up the sign-in address yet. Try again.") }
-                std.sys.Clock.sleep(std.time.Duration { ns: (std.num.min(delay,route.deadline_ms-now)*1000000).to_i64() })
+                std.sys.Clock.sleep(std.time.Duration { ns: (delay*1000000).to_i64() })
                 delay *= 2
             },
-            .Refuse(status) => return signin_error(status,if status == 503 { "OpenCode has not picked up the sign-in address yet. Try again." } else { "OpenCode did not return a verifiable sign-in address." }),
-            _ => return upstream_response(move reply),
+            .Refuse(status) => return signin_error(status,if status == 503 {
+                "OpenCode has not picked up the sign-in address for this MCP server yet, so the sign-in did not start. Try again in a moment."
+            } else { "OpenCode started the sign-in without a state value, so its callback could not be verified." }),
+            .Accepted => return signin_json(move reply),
+            _ => return signin_reply(move reply),
         }
     }
 }
 
-priv fn mcp_signin(req: http.Request, config: Access, mut registry: ocoauth.Registry, writes: std.sync.Mutex<u64>,
-    server: ocoauth.Server, body: str) -> http.Outcome needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Net } {
-    if !valid_profile(config) || config.options.global_dirs.is_empty() { return signin_error() }
-    let paths = config_paths(config,server.directory.is_some())
-    let path = "/api/integration/${server.integration}/connect/oauth"
-    let proxy = req.header("x-forwarded-host") ?? ""
-    let scheme = req.header("x-forwarded-proto") ?? "http"
-    let origin = if proxy.is_empty() { "" } else { candidate_url("$scheme://$proxy") ?? return signin_error(400,"Invalid callback host") }
-    let kind = ocoauth.Origin.LocalOrAbsent
-    if !origin.is_empty() {
-        let url = http.parse_url(origin) ?? return signin_error(400,"Invalid callback host")
-        if url.target != "/" || proxy.contains("/") || proxy.contains("@") || proxy.contains("?") || proxy.contains("#") {
-            return signin_error(400,"Invalid callback host")
-        }
-        if url.host != "localhost" && !url.host.starts_with("127.") && url.host != "::1" && url.host != "[::1]" {
-            kind = if origin.starts_with("https:") { .Https } else { .Http }
+// Where the browser sees this server. Empty when that cannot be an address.
+priv fn signin_origin(req: http.Request) -> str {
+    let sent = req.header("x-forwarded-proto") ?? ""
+    let scheme = if sent.split(",")[0].is_empty() { "http" } else { sent.split(",")[0].trim().clone() }
+    let given = req.header("x-forwarded-host") ?? ""
+    let host = (if given.is_empty() { req.header("host") ?? "" } else { given }).split(",")[0].trim().clone()
+    if host.is_empty() { return "" }
+    let url = http.parse_url(candidate_url("$scheme://$host") ?? return "") ?? return ""
+    let scheme = std.text.ascii_lower_str(scheme)
+    let port = if (scheme == "http" && url.port == 80) || (scheme == "https" && url.port == 443) { "" } else { ":${url.port}" }
+    "$scheme://${std.text.ascii_lower_str(url.host)}$port"
+}
+
+priv fn signin_loopback(origin: str) -> bool {
+    let url = http.parse_url(origin) ?? return true
+    if url.host == "localhost" || url.host == "::1" || url.host == "[::1]" { return true }
+    let parts = url.host.split(".")
+    if parts.len() != 4 || parts[0] != "127" { return false }
+    for part in parts { if (std.num.parse_u64(part) ?? 256) > 255 { return false } }
+    true
+}
+
+// None when OpenCode answers the request itself.
+priv fn mcp_signin(req: http.Request, config: Access, place: Access, mut registry: ocoauth.Registry, writes: std.sync.Mutex<u64>,
+    name: str, search: str, body: str) -> Option<http.Outcome> needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Net, occapabilities.Idna } {
+    if !valid_profile(config) || config.options.global_dirs.is_empty() { return .Some(signin_error()) }
+    // OpenCode reads the folder of its query first.
+    let named = query_values(req,"location[directory]")
+    let wanted = if named.is_empty() || named[0].is_empty() { place.root.clone() } else { named[0].clone() }
+    let scope = config.clone()
+    let server = ocoauth.Server { name: name.clone(), integration: req.param(0) ?? "", directory: .None }
+    if !wanted.is_empty() {
+        let path = folder_checked(config,wanted) catch { wrong => return .Some(signin_error(400,wrong.why)) }
+        server.directory = .Some(path.clone())
+        scope.root = path
+    } else {
+        let last: Option<SettingsFolder> = try settings_last(config)
+        if last is .Some(found) {
+            server.directory = .Some(found.config.root.clone())
+            scope.root = found.config.root.clone()
         }
     }
+    let paths = config_paths(scope,server.directory.is_some())
+    let path = "/api/integration/${server.integration}/connect/oauth$search"
+    let origin = signin_origin(req)
+    let kind = if origin.is_empty() || signin_loopback(origin) { ocoauth.Origin.LocalOrAbsent }
+        else if origin.starts_with("http:") { ocoauth.Origin.Http } else { ocoauth.Origin.Https }
     for round in 0..3 {
-        let snapshot = signin_view(paths,server.name) ?? return signin_error()
+        let snapshot = signin_view(paths,server.name) ?? return .Some(signin_error())
         let auth = snapshot.entry.get("oauth") ?? .Null
-        if field_text(snapshot.entry,"type") != "remote" || auth == .Bool(false) { break }
+        if field_text(snapshot.entry,"type") != "remote" || auth == .Bool(false) { return .None }
         // The web writer used the process umask. Accept owner files such as 0644.
-        let file = agent_file("${config.profile.path}/$MCP_ASSIGNMENTS") ?? return signin_error()
-        if !valid_profile(config) || (file.mode & 0o022) != 0 { return signin_error() }
+        let file = agent_file("${config.profile.path}/$MCP_ASSIGNMENTS") ?? return .Some(signin_error())
         let records = if file.raw is .Some(raw) {
-            let doc = std.json.Value.parse(raw) ?? return signin_error()
-            if !answer_unique(doc) { return signin_error() }
-            doc.get("assignments") ?? return signin_error()
+            let doc = std.json.Value.parse(raw) ?? return .Some(signin_error())
+            doc.get("assignments") ?? return .Some(signin_error())
         } else { std.json.object().finish() }
-        if !records.is_object() { return signin_error() }
+        if !records.is_object() { return .Some(signin_error()) }
         let current = signin_port(snapshot.entry)
         let record = records.get("$current") ?? .Null
         let assignment = ocoauth.Assignment { name: field_text(record,"name"), redirect: field_text(record,"redirectUri"), port: current }
         let entry = ocoauth.Config { remote: true, enabled: true, redirect: field_text(auth,"redirect_uri"), port: current,
             assignment: .Some(assignment.clone()) }
-        let ctx = ocoauth.Context { local: true, relay: relayed(req,config), origin: kind, round }
-        let plan = ocoauth.plan(server.name,entry,ctx) ?? return signin_error()
-        if plan is .Forward { break }
+        let ctx = ocoauth.Context { local: !config.external_remote, relay: relayed(req,config), origin: kind, round }
+        let plan = ocoauth.plan(server.name,entry,ctx) ?? return .Some(signin_error())
+        if plan is .Forward { return .None }
         if plan is .PasteRelay || plan is .PasteRemote || plan is .PasteOrPrepare {
-            let .Some(reply) = execute(config,path,.Some(body.clone())) else { return signin_error() }
-            let step = ocoauth.paste(plan,reply.status,std.text.from_utf8_slice(reply.body) ?? "") ?? return signin_error()
-            if step.cancel is .Some(id) { cancel_signin(config,server.integration,id) }
-            if step.next is .Refuse(status) { return signin_error(status,"Update OpenCode to 2.2.6 or newer to paste a sign-in address.") }
-            if !(step.next is .Prepare) { return upstream_response(move reply) }
+            let .Some(reply) = execute(place,path,.Some(body.clone())) else { return .Some(signin_error()) }
+            let step = ocoauth.paste(plan,reply.status,std.text.from_utf8_slice(reply.body) ?? "") ?? return .Some(signin_error())
+            if step.cancel is .Some(id) { cancel_signin(place,server.integration,id,search) }
+            if step.next is .Refuse(status) {
+                return .Some(signin_error(status,if plan is .PasteRelay {
+                    "MCP sign-in cannot finish over the private relay with this OpenCode version, because the provider has to redirect the browser to an address that reaches OpenChamber directly. Update OpenCode to 2.2.6 or newer, or open OpenChamber at its LAN or tunnel address and sign in from there."
+                } else {
+                    "MCP sign-in cannot finish here with this OpenCode version, because OpenCode runs on another machine and only that machine can receive the provider's redirect. Update OpenCode to 2.2.6 or newer, sign in where OpenCode runs, or set this server's oauth.redirect_uri to an address that reaches that machine."
+                }))
+            }
+            if step.next is .Accepted { return .Some(signin_json(move reply)) }
+            if !(step.next is .Prepare) { return .Some(signin_reply(move reply)) }
         }
-        for old in registry.supersede(server,oauth_ms()) { cancel_signin(config,old.integration,old.id) }
+        for old in registry.supersede(server,oauth_ms()) { cancel_signin(place,old.integration,old.id,search) }
         if plan is .Track {
-            return bound_signin(config,server,body,ocoauth.Routing { assignment, written: false, deadline_ms: 0 },mut registry)
+            return .Some(bound_signin(place,server,search,body,ocoauth.Routing { assignment, written: false, deadline_ms: 0 },mut registry))
         }
-        if !safe_id(server.name) { return signin_error(400,"Invalid MCP server name") }
         let reserved = snapshot.others.clone()
         for port in registry.ports() { reserved.push(port) }
-        let port = select_port(current,reserved,records)
-        if port == 0 { return signin_error() }
+        let owned = assignment.port != 0 && assignment.name == server.name && assignment.redirect == entry.redirect
+        let port = select_port(if owned { current } else { 0 },reserved,records)
+        if port == 0 { return .Some(signin_error()) }
         let next = ocoauth.Assignment { name: server.name.clone(), port, redirect: "$origin/api/mcp/oauth/${server.name}/callback" }
         let result = writes.with { mut _guard => prepare_signin(config,paths,snapshot,file,records,current,next) }
         match result {
-            .Changed => {
-                if round == 2 { return signin_error(503,"The MCP configuration kept changing. Try again.") }
-                continue
-            },
-            .Failed => return signin_error(),
-            .Ready(route) => return bound_signin(config,server,body,move route,mut registry),
+            .Changed => continue,
+            .Failed => return .Some(signin_error()),
+            .Ready(route) => return .Some(bound_signin(place,server,search,body,move route,mut registry)),
         }
     }
-    let .Some(reply) = execute(config,path,.Some(body.clone())) else { return signin_error() }
-    upstream_response(move reply)
+    .Some(signin_error(503,"This MCP server's config kept changing while the sign-in was being prepared, so the sign-in did not start. Try again in a moment."))
 }

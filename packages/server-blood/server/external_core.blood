@@ -110,6 +110,7 @@ priv fn external_open(mut config: Access) -> bool needs { ExternalCore, http.Cli
         if config.skip_opencode_start { config.opencode_nowhere = true }
         return true
     }
+    config.external_named = true
     // The Windows desktop SDK does not include the loopback proxy.
     if (std.os.target() is .Windows) || config.upstream != 0 { return origin.is_empty() && !config.skip_opencode_start }
     if origin.is_empty() { origin = "http://127.0.0.1:${config.opencode_port}" }

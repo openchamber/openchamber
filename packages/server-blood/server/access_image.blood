@@ -107,6 +107,8 @@ priv struct Access {
     pub root: str,
     pub upstream: u16,
     move_pid: u32 = 0,
+    // The launcher named an OpenCode by host or port.
+    external_named: bool = false,
     pub upstream_auth: str = "",
     // The OpenCode program this server starts.
     opencode_binary: str = "",

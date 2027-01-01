@@ -146,6 +146,10 @@ priv fn settings_folder(req: http.Request, config: Access) -> SettingsFolder nee
 priv fn settings_checkout(req: http.Request, config: Access) -> SettingsFolder needs { std.sys.Fs, std.os.Libc } fails { FolderWrong } {
     if machine_only(req) { fail FolderWrong { why: "Select a checkout." } }
     if folder_requested(req, config)? is .Some(path) { return settings_scope(config, path) }
+    settings_last(config)?
+}
+
+priv fn settings_last(config: Access) -> SettingsFolder needs { std.sys.Fs, std.os.Libc } fails { FolderWrong } {
     if folder_fixed(config) { return SettingsFolder { config: config.clone(), named: true } }
     let saved = limit_settings(config)
     let last = field_text(saved, "lastDirectory")

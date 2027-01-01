@@ -212,15 +212,12 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             return forward(req, meta, config, pages, home)
         }
         if meta.route_id >= 33 && meta.route_id <= 35 {
-            let place = provider ?? config.clone()
-            if provider.is_none() && !request_folder(req).is_empty() { place.root = forward_realpath(request_folder(req)) }
-            if oauth_forwarded(req, config) {
-                if meta.route_id == 34 { attempts.with { mut registry => oauth_forget(req, place, config, mut registry) } }
+            if meta.route_id == 34 {
+                attempts.with { mut registry => oauth_forget(req, mut registry) }
                 return forward(req, meta, config, pages, home)
             }
-            return attempts.with { mut registry =>
-                oauth(req, meta, place, config, mut registry, writes, pages, home)
-            }
+            let answer: Option<http.Outcome> = attempts.with { mut registry => oauth(req, config, mut registry, writes) }
+            return move answer ?? forward(req, meta, config, pages, home)
         }
         if meta.route_id == 2213 { return provider_disabled(config) }
         if provider_account_route(meta.route_id) { return provider_account_request(req, meta, config, pages, renewals) }

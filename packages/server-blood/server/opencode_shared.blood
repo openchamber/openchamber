@@ -2,6 +2,7 @@ namespace server
 
 // web: shared-service.ts and `@opencode/client/service`. With the setting `useGlobalOpenCodeService` this server joins
 // the background OpenCode of the user, which the terminal and other programs use too, and starts it when there is none.
+priv const SHARED_PROBE_NS: u64 = 2000000000
 priv const SHARED_START_NS: u64 = 120000000000
 // The environment of this server must not decide how a service others use is configured.
 priv const SHARED_PRIVATE: [str; 6] = ["OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCHAMBER_AGENT_TOOL_URL", "OPENCHAMBER_AGENT_TOOL_TOKEN"]
@@ -20,7 +21,8 @@ priv enum SharedState { Ready, Waiting, Failed }
 priv struct SharedService { version: str, state: SharedState, compatible: bool }
 
 priv fn shared_wanted(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
-    (limit_settings(config).get("useGlobalOpenCodeService") ?? .Null) == .Bool(true)
+    // A host or port the user names is the OpenCode to use, also while nobody answers there.
+    !config.external_named && config.opencode_port == 0 && (limit_settings(config).get("useGlobalOpenCodeService") ?? .Null) == .Bool(true)
 }
 
 priv fn shared_file(config: Access) -> str {
@@ -67,7 +69,7 @@ priv fn shared_ask(config: Access, link: SharedLink, timeout: u64) -> Option<htt
 // Whether the service the file names is there, and still the one it names.
 priv fn shared_probe(config: Access, note: std.json.Value, link: SharedLink) -> Option<SharedService> needs { http.Client } {
     if link.port == 0 { return .None }
-    let .Some(reply) = shared_ask(config, link, 2000) else { return .None }
+    let .Some(reply) = shared_ask(config, link, SHARED_PROBE_NS / 1000000) else { return .None }
     if reply.status == 404 { return .Some(SharedService { version: field_text(note, "version"), state: .Ready, compatible: false }) }
     let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
     let version = doc.get("version") ?? .Null
@@ -148,7 +150,7 @@ priv fn shared_stop(file: str, note: std.json.Value) -> bool needs { std.sys.Pro
 }
 
 // Starts the service on its own. The shell only waits for it, so that an early end is noticed.
-priv fn shared_spawn(config: Access, binary: str, log: str, ticket: str) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+priv fn shared_spawn(config: Access, binary: str, log: str, ticket: str) -> Option<std.sys.IoChild> needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.sys.Process } {
     let cmd = std.sys.command("/bin/sh")
     cmd.args = ["-c", "log=$$1; shift; if command -v setsid >/dev/null; then set -- setsid \"$$@\"; else set -m; fi; \"$$@\" </dev/null >/dev/null 2>\"$$log\" & wait $$!", "sh", log.clone(), binary.clone(), "serve", "--service"]
     let env: Vec<str> = []
@@ -199,10 +201,12 @@ priv fn shared_wait(config: Access, binary: str, installed: str, halted: () -> b
     let pause: u64 = 5000000000
     let next: u64 = 0
     let silent: u64 = 0
+    let mute: std.json.Value = .Null
     while !halted() {
         if std.sys.Clock.now() >= until { return SharedLink { error: "Timed out waiting for the background service to start" } }
         let note = shared_note(file)
         let link = if note is .Null { SharedLink {} } else { shared_link(note) }
+        let asked = std.sys.Clock.now()
         if shared_probe(config, note, link) is .Some(service) {
             silent = 0
             if shared_outdated(service.version, installed) {
@@ -233,10 +237,18 @@ priv fn shared_wait(config: Access, binary: str, installed: str, halted: () -> b
             }
             // A service that does not answer gets the time of a start before another one is started.
             if next == 0 { next = if note is .Null { now } else { now + pause } }
-            if !(note is .Null) && link.port != 0 {
-                silent += 1
-                if silent > 400 && shared_stop(file, note) { silent = 0; next = now }
-            }
+            // Only a service that takes connections and stays silent is hung. A refused one is gone, and its number
+            // may belong to another program by now.
+            if !(note is .Null) && link.port != 0 && now - asked >= SHARED_PROBE_NS {
+                silent = if shared_same(mute, note) { silent + 1 } else { 1 }
+                mute = note.clone()
+                if silent >= 3 {
+                    std.sys.Fs.remove("$file.pty-handoff") ?? ()
+                    let _ = shared_stop(file, note)
+                    silent = 0
+                    next = now
+                }
+            } else { silent = 0 }
             if waiting.is_empty() && now >= next {
                 let .Some(child) = shared_spawn(config, binary, log, shared_ticket(file)) else { return SharedLink { error: "Failed to start server" } }
                 waiting.push_linear(move child)
