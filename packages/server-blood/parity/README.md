@@ -28,7 +28,7 @@ The daily player differs from the stand in known setup ways only: `/health` comp
 What matters here is what the server asks providers, push services and OpenCode, so this group plays scenes against running servers. A scene sets the files of the profile, the answers of OpenCode and of the providers, sends requests and events, and compares the answers, the requests to the providers and to OpenCode, the files and what an open window hears.
 
 ```sh
-PARITY_SERVER="$BLOOD" packages/server-blood/parity/daily.sh quota     # one Blood server against the recorded old answers
+PARITY_SERVER="$BLOOD" packages/server-blood/parity/daily.sh quota     # one Blood server against the recorded old answers, `speech` too
 PARITY_RECORD="$OLD" packages/server-blood/parity/daily.sh quota       # records them again, old against old
 cd packages/server-blood/parity
 bun stand.ts out/quota.json "$OLD" --world blood="$BLOOD" &
@@ -154,7 +154,7 @@ After another recording with another Git, put its version and the scenes that di
 | `harvest.ts`, `values.ts`, `prepare.ts` | Request values: literals beside a key in the old source and its tests, zod schemas, boundaries, broken types |
 | `model.ts`, `parity.tear.ts` | What a request is, and the tear model |
 | `compare.ts` | Status, body, headers, files, requests to OpenCode, and the name of a difference |
-| `scenes.ts`, `scenes/`, `world.ts`, `world.mjs`, `unseal.ts` | The scenes of `quota`, the stand-in for public services and the keys that open its pushes |
+| `scenes.ts`, `scenes/`, `world.ts`, `world.mjs`, `unseal.ts` | The scenes of `quota` and `speech`, the stand-in for public services and the keys that open its pushes |
 | `matrix.ts`, `scenarios.ts`, `doors.ts` | The table, the sequences and the tunnel and socket doors of `signin` |
 | `scenes/` | The Git scenes, their repositories, the HTTP remote, the runner and the recorder |
 | `hunt.ts` | The loop: find, shrink, collect other symptoms of the same cause, switch it off, go on |

@@ -2209,77 +2209,77 @@ and return 503 for synthesis. In auto mode, `languageSample` takes precedence
 over the spoken text. A matching language preference wins over the requested
 voice, then the server looks for an enhanced or premium voice in the locale.
 
-Key providers come from the active login in `/api/integration`, and `keyId` is
-the login's ID. OpenCode cannot change the key under an ID. A key typed into
-`opencode.json` has no login to name, so it is left out. Addresses match by
-`URL.origin`, as on the web. Only the saved one is trimmed.
+`server/voice_speech.blood` has the speech routes (1815-1823):
+`/api/tts/speak`, `/api/voice/opencode/speech`, `/api/tts/voices`,
+`/api/tts/voices/approval`, `/api/voice/keys` and three addresses that only
+answer that they are gone. Keys live in the profile's `voice-keys.json`, which
+web reads and writes in the same shape. They answer as the web server does:
 
-`server/voice_speech.blood` has the speech routes (1815-1820; 1821-1824 are
-free): `/api/tts/speak`, `/api/voice/opencode/speech`, `/api/tts/voices`,
-`/api/tts/voices/approval` and `/api/voice/keys`. Keys live in the profile's
-`voice-keys.json`, which web reads and writes in the same shape. An approval is
-bound to an origin, a login and a keyed digest of the key's bytes.
-
-- A saved or provider key goes only to an origin confirmed for it. Web sends
-  the saved key of a custom server to any address in a speech request. Here such
-  a request goes without the key, and a 401 or 403 then says why.
-- Nothing follows a redirect. An answer that contains the key it was sent is
-  refused, and an error loses the text that quotes a key.
+- `keyId` is a keyed digest of the provider's key. Its secret lives as long as
+  the server, so an ID from before a restart is refused. An approval is bound to
+  an origin, a login and a digest of the key's bytes.
+- Addresses match by `URL.origin`. Nothing follows a redirect.
 - Enterprise mode allows only a speech server on this machine, and no OpenCode
   speech. A remote custom server needs the desktop app or
   `OPENCHAMBER_ALLOW_REMOTE_OPENAI_COMPAT_URLS`.
 - `OPENAI_API_KEY` and `OPENAI_BASE_URL` of the server's own environment apply
   to speech without a custom server, as in the web's OpenAI client.
 
-OpenCode speech first waits for the config folder's plugins. A folder that has
-just started ignores the server address in its config, and OpenCode would send
-the text and the key to the provider's usual host. Web does not wait.
-
-When OpenCode cannot decode what a provider sent, OpenCode speech answers 502 with
+OpenCode speech waits up to ten seconds for the config folder's plugins. A folder
+that has just started ignores the server address in its config, and OpenCode
+would send the text and the key to the provider's usual host. When OpenCode
+cannot decode what a provider sent, the answer is 502 with
 `reasonCode: 'provider_response_unreadable'`. The window translates that code.
 
 Speech may take minutes, so it waits in its own line with four workers. A client
-that leaves or signs out ends its request to the provider, and so does a stop.
-Voice lists and approvals of an address use the same workers.
+that leaves ends its request to the provider, and so does a stop.
 
-An approval reads the login and its key from OpenCode before it takes the writes
-lock, which every other save needs. Under the lock it checks the session and
-trust again and rereads `voice-keys.json`. When another approval for the same
-provider and address was saved meanwhile, it asks OpenCode again, so an older
-login never replaces a newer one.
+### Dictation
 
-An untrusted project closes the OpenCode reads, OpenCode speech, approvals and
-key changes with 403, the model list too, although that list belongs to the
-config folder. Web would still show it. Both reads check the session, profile
-and trust again before answering.
+`server/dictation.blood` keeps the streams of `/api/dictation/ws` (442) and is
+the web's stream manager in one place: order of chunks, pauses that divide a
+long speech, resumption on another socket, the last text kept for a repeated
+start, and the time a finish may take. `dictation_audio.blood` resamples and
+finds the pauses. Nothing there waits. `voice_tick` applies finished work on the
+server's own beat.
 
-### Local voices
+`dictation_work.blood` does the slow part in four lanes: a request to the user's
+server, to OpenCode or to the engine of this machine, and the correction by a
+text model. Only one lane at a time asks the engine, so a dictation through a
+server never waits behind a local one. A request ends when its dictation does.
 
-Voice settings downloads Kokoro, Supertonic, Qwen TTS and Holos into
-`<profile>/speech-models` (2600, 2601). The release contains none of them.
+### Local models
+
+`speech_models.blood` is the catalog with the web's ids, folders and order.
+`speech_download.blood` fetches into `<profile>/speech-models` (2600, 2601), the
+same folders the web server uses. The release contains no weights.
 `speech_tree_data.blood` and `speech_kokoro.blood` pin each address, size and
-SHA256. A platform without a tree digest is not offered the voice.
+SHA256. The groups of `speech_tree_assets` keep the web's order of download.
 
 - A download goes to a private `.staging-*` folder beside its destination and
   is renamed in one step after every check. Stopping the server cancels it.
-  The models folder has mode 0700, and a link in its place is refused.
+  A link in place of the models folder is refused.
+- Archives unpack with the system's `tar`, and `.tar.bz2` needs `bzip2` there.
+- Recognition (Parakeet, Whisper, Qwen3 ASR) and the Kokoro and Piper voices run
+  in `speech_worker.blood`: the server starts itself with the one argument
+  `speech-worker` and exchanges lines of JSON. Sherpa ends its process on a
+  broken model, and then only the worker ends. What it wrote goes into the error.
 - Supertonic, Qwen TTS and Holos bring their own Python. This is the only code
-  the server runs from the profile. `voice_start` calls `speech_tree_verify`
-  before every start: interpreter, packages and scripts are compared with a
-  digest built into the server, weights by type and size. A change made
-  earlier is refused with an offer to reinstall. Another program of the same
-  user could still replace a file between the check and the start. That is
-  accepted, because such a program can already run any command as this user.
-- The process gets `-I -S -B` and an environment with only `LC_ALL`. Projects,
-  `PATH` and requests never choose the interpreter.
+  the server runs from the profile. `voice_engine_start` calls
+  `speech_tree_verify` before every start: interpreter, packages and scripts are
+  compared with a digest built into the server, weights by type and size. A
+  change made earlier is refused with an offer to reinstall. Another program of
+  the same user could still replace a file between the check and the start. That
+  is accepted, because such a program can already run any command as this user.
+- The Python process gets `-I -S -B` and an environment with only `LC_ALL`.
+  Projects, `PATH` and requests never choose the interpreter.
 - `speech_programs.blood` holds upstream's Python programs byte for byte. The
   test compares their SHA256, so copy a change from upstream whole.
-- Each voice keeps at most one process. Requests at the same time wait for it,
-  eight at most. It ends after five idle minutes, on removal, at shutdown and,
-  unlike upstream, when its request is closed: it cannot abandon a sentence.
-- Speech in a missing Kokoro or Holos voice starts the download and answers 503
-  `model_download_in_progress`. The others need a decision in Settings and
-  answer `models_missing`. No other installed voice takes their place.
+- Every engine keeps at most one process. It ends after five idle minutes, on
+  removal and at shutdown.
+- A missing Kokoro, Holos or dictation model starts its download and answers
+  `model_download_in_progress`. The other voices need a decision in Settings and
+  answer `models_missing`.
 
 ## File upload
 

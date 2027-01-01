@@ -71,3 +71,11 @@ page_short_pin	knowledge	server/page_files.blood	"p" => value.is_str() && page_p
 walkthrough_reason_lost	knowledge	domains/ocwalkthrough/jobs.blood	error(400,"There are no changes to review","empty-diff")	error(400,"There are no changes to review","")
 tidying_variant_lost	knowledge	server/memory_dream.blood	let variant = dream_text(settings, "agentMemoryDreamingVariant")	let variant = ""
 silence_kept	opencode	server/feed.blood	if ok && e.since != 0 && now >= e.silent { ok = false }	if ok && e.since != 0 && now < e.silent { ok = true }
+speech_prompt_lost	speech	server/dictation_work.blood	("prompt", plan.prompt.clone())	("prompt", "")
+speech_correction_any_length	speech	server/dictation_work.blood	if ratio >= 0.6 && ratio <= 1.5 { fixed }	if ratio > 0.0 { fixed }
+speech_provider_error_shown	speech	server/dictation_work.blood	if !provided { return voice_failed(message) }	if provided || !provided { return voice_failed(message) }
+speech_final_forgotten	speech	server/dictation.blood	text: text.clone(), until: now + VOICE_GRACE_NS	text: text.clone(), until: 0
+speech_checksum_skipped	speech	server/speech_download.blood	if model_sha256(path) != asset.sha256 { return	if asset.sha256.is_empty() { return
+speech_old_copy_kept	speech	server/speech_download.blood	for dir in model.replaces { let _ = voice_clear(root, dir) }	for _dir in model.replaces { }
+speech_any_address_approved	speech	server/voice_speech.blood	|| !speech_granted(keys, found[0], origin) { return "" }	{ return "" }
+speech_finish_time_short	speech	server/dictation.blood	open.to_f64() * 15000.0	open.to_f64() * 1500.0
