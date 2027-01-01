@@ -46,7 +46,7 @@ function sameTimes(old: string, now: string) {
 export function moving(value: Json, began: number): Json {
   const day = 86_400_000, midnight = Math.floor(began / day) * day;
   const mark = (at: number, text: string) => (Math.abs(at - began) < 400 * day ? `<t ${Math.round((at - began) / 1000)} ${Math.round(at)} ${Math.round((at - midnight) / 1000)}>` : text);
-  const text = (item: string) => item.replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)/g, (found) => mark(Date.parse(found), found)).replace(/\b1[78]\d{8}(\d{3})?\b/g, (found) => mark(Number(found) * (found.length === 10 ? 1000 : 1), found))
+  const text = (item: string) => item.replace(/"durationMs":\d+/g, '"durationMs":<ms>').replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)/g, (found) => mark(Date.parse(found), found)).replace(/\b1[78]\d{8}(\d{3})?\b/g, (found) => mark(Number(found) * (found.length === 10 ? 1000 : 1), found))
     .replace(/\b\d{4}-\d\d-\d\d\b/g, (found) => { const days = (Date.parse(found) - midnight) / day; return Math.abs(days) <= 12 ? `<day ${days}>` : found; });
   const walk = (item: Json): Json => {
     if (typeof item === 'string') return text(item);

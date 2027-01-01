@@ -89,7 +89,7 @@ test "NanoGPT keeps current limits, inactive state and degraded windows apart" {
     assert(pick(window_of(doc, "weekly"), "usedPercent").is_null())
     assert(value_at(window_of(doc, "monthly"), "usedPercent") == 25.0)
     assert(value_at(window_of(doc, "monthly"), "resetAt") == 1769904000000.0)
-    assert(text(run_one("nano-gpt", r#"{"daily":{"percentUsed":"0.5"}}"#), "error") == "Invalid response from provider")
+    assert(text(run_one("nano-gpt", r#"{"daily":{"percentUsed":"0.5"}}"#), "error").contains("Invalid input: expected number, received string"))
 }
 
 test "Z.ai credits, tool window and gift resets survive a failed gift read" {
