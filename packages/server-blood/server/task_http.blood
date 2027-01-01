@@ -517,7 +517,7 @@ priv fn task_agent_turn(config: Access, call: occaller.Call, env: std.sys.EnvMap
 
 priv fn task_lane_turn(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, repo: std.sync.Mutex<RepoOwner>, clean: bool)
-    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random,
+    needs { std.sys.Stdio, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random,
         http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna } {
     provide { MarksGate(), LiveTrees(config, config.options.home, env.clone(), task_meta(), pages, repo) } {
         if clean { task_clean(config, queue) } else { task_work(config, task_meta(), pages, queue) }
@@ -544,7 +544,7 @@ priv fn task_runs_here(config: Access) -> bool {
 /// One of the workers that run due tasks. `clean` removes worktrees instead.
 priv fn task_lane(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     ready: std.sync.Channel<u8>, clean: bool)
-    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+    needs { std.sys.Stdio, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna } {
     let repo: std.sync.Mutex<RepoOwner> = std.sync.Mutex.new(RepoOwner {})
     defer { let _ = std.sync.Mutex.into_inner(move repo) }
@@ -571,7 +571,7 @@ priv const TASK_SWEEPS: u64 = 3
 
 priv fn task_lanes(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     ready: std.sync.Channel<u8>, sweep: std.sync.Channel<u8>)
-    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+    needs { std.sys.Stdio, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna, std.tasks.Tasks } {
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()

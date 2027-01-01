@@ -161,7 +161,7 @@ priv fn task_tree_mark(folder: str) -> str needs { std.os.Libc } {
 
 /// Waits for the chat of a finished run to come to rest and removes its worktree.
 priv fn task_cleanup(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, record: std.json.Value)
-    needs { SessionTrees, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { std.sys.Stdio, SessionTrees, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let session = field_text(record, "sessionID")
     let project = field_text(record, "projectID")
     let folder = field_text(record, "worktreeDirectory")
@@ -196,7 +196,8 @@ priv fn task_cleanup(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
     if !marked { return }
     let matches = task_tree_mark(folder) == mark
     if matches || field_text(gone, "phase") == "removing" {
-        if (try task_tree_remove(field_text(record, "projectDirectory"), folder, field_text(record, "branch"), matches)).is_err() { return }
+        let ended = try task_tree_remove(field_text(record, "projectDirectory"), folder, field_text(record, "branch"), matches)
+        if ended is .Err(why) { std.sys.Stdio.eprintln("[ScheduledTasks] failed to remove worktree: ${why.message}"); return }
     }
     let _ = try task_cleanup_change(config, project, session, { _old => .Null })
 }
@@ -604,7 +605,7 @@ priv fn task_work(config: Access, meta: http.RequestMeta, pages: std.sync.Shared
 
 /// Removes worktrees of finished runs, one at a time for this worker.
 priv fn task_clean(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { SessionTrees, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { std.sys.Stdio, SessionTrees, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     while !queue.with_mutex({ mut q => q.stopped }) {
         let record = queue.with_mutex { mut q =>
             if q.tasks.cleanups.is_empty() { return std.json.Value.Null }
