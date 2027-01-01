@@ -433,6 +433,28 @@ priv fn node_list_page(plan: NodeListPlan, config: Access, pages: std.sync.Share
     out
 }
 
+// The rows of every machine's sessions name this computer's projects, so its
+// own list of them changes those rows too. A rename or a colour does not.
+priv fn node_hub_moved(mut known: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let doc = std.json.Value.parse(std.sys.Fs.read_text("${config.profile.path}/settings.json") ?? "{}") ?? return
+    let rows = queue_value(doc,"projects")
+    let paths: Vec<str> = []
+    for i in 0..(if rows.is_array() { rows.len() } else { 0 }) {
+        let path = field_text(rows.at(i) ?? .Null,"path")
+        if !path.is_empty() { paths.push(path) }
+    }
+    paths.sort()
+    let now = std.json.encode(paths)
+    if now == known { return }
+    known = now
+    let book = machine_book(config)
+    pages.with_mutex { mut p =>
+        p.node_events.index.projects_at = 0
+        if book is .Some(list) { for row in list.rows { node_stream_notice(mut p,field_text(row,"id"),"list") } }
+    }
+}
+
 // This computer's own projects, to match a machine's to them.
 priv fn node_hub_projects(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reader: std.sync.Mutex<ocsettings.Reader>, now: u64) -> Option<Vec<std.json.Value>>
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, ocsatellite.Native } {

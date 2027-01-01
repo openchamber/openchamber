@@ -133,6 +133,17 @@ export const scenes: { [name: string]: Scene } = {
     await play.until('list after an icon', play.hub, NODES, (body) => body?.nodes?.find((node: any) => node.id === id)?.icon === 'laptop');
     await play.send(play.peer, 'PUT', '/api/config/settings', { body: { nodeIcon: 'server' } });
     play.passed('events', (item) => /event/.test(item.path));
+    // This computer's own list of projects changes the rows of every machine, a label alone does not.
+    const all = await play.listen(play.hub, '/api/global/event');
+    await Bun.sleep(1500);
+    const lab = { id: 'path_L3AvcHJvamVjdA', path: '/p/project', label: 'Lab' };
+    for (const [name, change] of [['a project', () => open(play, play.hub, 'home')], ['a label', () => play.send(play.hub, 'PUT', '/api/config/settings', { body: { projects: [{ ...lab, label: 'Named' }] } })],
+      ['the first list', () => play.send(play.hub, 'PUT', '/api/config/settings', { body: { projects: [lab] } })]] as const) {
+      all.events.length = 0;
+      const put = await change();
+      await Bun.sleep(2500);
+      play.note(`machine lists after ${name}`, { status: put.status, projects: put.body?.projects, told: all.events.map((event) => JSON.stringify(event)).filter((text) => text.includes('openchamber:node-stream') && text.includes(id) && text.includes('"list"')).length > 0 });
+    }
     await remove(play, id);
   },
   'pair through the relay only': async (play) => {

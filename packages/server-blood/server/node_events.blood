@@ -46,7 +46,8 @@ priv struct NodeListener {
 priv fn node_event_request(req: http.Request) -> bool {
     if req.method() != .Get { return false }
     if req.route_id == 407 { return node_event_own(req) }
-    req.route_id == 2 && (std.text.from_utf8_slice(req.path()) ?? "") == "/api/event"
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    req.route_id == 2 && (path == "/api/event" || path == "/api/global/event")
 }
 
 priv fn node_event_own(req: http.Request) -> bool {
