@@ -90,6 +90,16 @@ export function compare(a: Transcript, b: Transcript): string[] {
     const [before, after] = [last(a), last(b)];
     for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) differ(`end ${name}`, before[name], after[name], found);
   }
+  if (group === 'leads') {
+    // "Read it again" may come more than once for a change. What counts is that one comes after the last change.
+    const signal = /"type":"(openchamber:lead-overview-changed|openchamber:source-control\.activity)"/;
+    const last = (list: string[], kind: string) => { const at = list.findLastIndex((line) => line.includes(kind)); return at < 0 ? -1 : list.slice(0, at).filter((line) => !signal.test(line)).length; };
+    for (const kind of new Set([...a.events, ...b.events].flatMap((line) => signal.exec(line)?.[1] ?? []))) {
+      const [before, after] = [last(a.events, kind), last(b.events, kind)];
+      if (after < before - 2 || (before < 0 && after >= 0)) found.push(`last ${kind}: after event ${before} -> ${after}`);
+    }
+    [a, b] = [a, b].map((t) => ({ ...t, events: t.events.filter((line) => !signal.test(line)) })) as [Transcript, Transcript];
+  }
   lines('event', a.events, b.events, found);
   lines('queue event', a.queue, b.queue, found);
   lines('aside', a.aside, b.aside, found);

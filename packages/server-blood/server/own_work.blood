@@ -1,0 +1,155 @@
+namespace server
+
+// What a session started that still runs and will wake it: background commands
+// and subagents, waits, pull request watches, workflows and sessions of its own.
+
+priv struct OwnWork {
+    // {kind,id,label,alias,file,directory} of everything that can be named in `waitingOn`.
+    items: Vec<std.json.Value> = [],
+    // The same and what runs deeper, as a notice tells it.
+    lines: Vec<str> = [],
+    ids: Set<str> = Set.new(),
+    // Something of it waits for the user.
+    blocked: bool = false,
+}
+
+priv fn OwnWork.add(mut w: OwnWork, kind: str, id: str, label: str, more: Vec<(str,std.json.Value)> = []) {
+    let row: Vec<(str,std.json.Value)> = [("kind",.Str(kind.clone())),("id",.Str(id.clone())),("label",.Str(label.clone()))]
+    for pair in more { row.push(pair.clone()) }
+    w.items.push(squad_fields(row))
+    let _ = w.ids.insert(id.clone())
+}
+
+// The workers of a session whose work is not over.
+priv fn own_children(journal: ocdispatch.Journal, id: str, active: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in journal.pending() {
+        if entry.parent != id || entry.remote.is_some() || out.contains(entry.child) { continue }
+        if !entry.follow || active.get_view(entry.child).is_some() || entry.held || entry.watching || entry.waiting { out.push(entry.child.clone()) }
+    }
+    out
+}
+
+// The same outside a pass over the results.
+priv fn own_listed(config: Access, id: str, active: std.json.Value) -> Vec<str> needs { DispatchGate, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let owner = work_owner(config) ?? return []
+    defer release_results(move owner)
+    own_children(owner.file.journal,id,active)
+}
+
+priv fn own_work(config: Access, id: str, active: std.json.Value, children: Vec<str>, now: u64) -> Option<OwnWork>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let out = OwnWork {}
+    let jobs = queue_value(dispatch_get(config,"/api/experimental/job?sessionID=$id&descendants=true&status=running")?,"data")
+    if !jobs.is_array() { return .None }
+    let related: Set<str> = Set.new()
+    let _ = related.insert(id.clone())
+    for child in children { let _ = related.insert(child.clone()) }
+    let shells: Option<std.json.Value> = .None
+    let kept: Vec<std.json.Value> = []
+    let parents: Map<str,std.json.Value> = Map.new()
+    for i in 0..jobs.len() {
+        let job = jobs.at(i) ?? return .None
+        let kind = field_text(job,"kind")
+        let owner = field_text(job,"sessionID")
+        let nested = field_text(job,"childSessionID")
+        if field_text(job,"status") != "running" { continue }
+        if kind == "image" && now > (queue_value(queue_value(job,"time"),"started").as_u64() ?? 0)+1860000 { continue }
+        if kind == "subagent" {
+            if !nested.is_empty() { parents.insert(nested.clone(),job.clone()) }
+            if owner != id && active.get_view(nested).is_none() { continue }
+        }
+        if kind == "shell" && owner != id {
+            // A subagent's command that died with an earlier OpenCode has no shell.
+            if shells.is_none() { shells = .Some(queue_value(dispatch_get(config,"/api/shell")?,"data")) }
+            let list = shells?
+            let found = false
+            for k in 0..list.len() { if field_text(list.at(k) ?? .Null,"id") == field_text(job,"id") { found = true } }
+            if !found { continue }
+        }
+        kept.push(job)
+    }
+    let busy: Set<str> = Set.new()
+    for job in kept {
+        let kind = field_text(job,"kind")
+        let owner = field_text(job,"sessionID")
+        let nested = field_text(job,"childSessionID")
+        let _ = related.insert(owner.clone())
+        let _ = busy.insert(owner.clone())
+        if !nested.is_empty() { let _ = related.insert(nested.clone()); if active.get_view(nested).is_some() { let _ = busy.insert(nested.clone()) } }
+        let raw = field_text(job,"command")
+        let command = std.text.join(std.text.split_whitespace(raw)," ")
+        out.lines.push(if command.is_empty() { kind.clone() } else { "$kind: ${link_prefix(command,120)}" })
+        for key in [field_text(job,"id"),nested] { if !key.is_empty() { let _ = out.ids.insert(key.clone()) } }
+        if owner != id || kind == "subagent" { continue }
+        let label = if !raw.is_empty() { raw } else if !field_text(job,"title").is_empty() { field_text(job,"title") } else { kind.clone() }
+        let key = field_text(job,"id")
+        let more: Vec<(str,std.json.Value)> = []
+        if kind == "shell" && safe_id(key) {
+            let doc = dispatch_get(config,"/api/shell/$key") ?? .Null
+            let shell = if doc.get_view("data").is_some() { queue_value(doc,"data") } else { doc }
+            if !field_text(shell,"file").is_empty() {
+                more.push(("file",.Str(field_text(shell,"file"))))
+                let last = squad_output(shell,jobs,id)
+                if !last.is_null() { more.push(("lastOutputAt",queue_value(last,"at"))) }
+            }
+            more.push(("directory",.Str(config.root.clone())))
+        }
+        out.add(if kind == "shell" { kind } else { "job" },key,label,more)
+    }
+    // A subagent of this session also works while something below it does.
+    let shown: Set<str> = Set.new()
+    for chat in busy.items_view() {
+        let at = chat.clone()
+        for _ in 0..32 {
+            if at == id { break }
+            let job = parents.lookup(at) ?? break
+            let above = field_text(job,"sessionID")
+            if above == id && shown.insert(at.clone()) {
+                out.add("subagent",at,field_text(job,"title"),[("alias",queue_value(job,"id"))])
+            }
+            at = above
+        }
+    }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    let raw = result_raw(dir,WAITS_FILE)?
+    if !raw.trim().is_empty() {
+        let (rows,_) = ocwait.saved_read(raw,now) ?? return .None
+        for w in rows {
+            if w.session != id { continue }
+            out.add("wait",w.id,if w.title.is_empty() { w.source() } else { "${w.source()}: ${w.title}" })
+            out.lines.push("wait: ${w.source()}")
+        }
+    }
+    let project = ocknowledge.project_id(config.root)
+    let journal = local_wait_journal(dir,project)?
+    let tokens: Vec<str> = []
+    for item in journal.pending() { if item.source == "pr" && item.session == id { tokens.push(item.token.clone()) } }
+    if !tokens.is_empty() {
+        let scope = ocdispatch.Scope { caller:.Human,allowed:true,owner:config.profile.path.clone(),project,directory:config.root.clone(),now }
+        let watched = journal.only_pulls(tokens)
+        let pulls = queue_value(std.json.Value.parse(watched.apply(scope,.GetPulls,.Null,ocwait.Context {}).json) ?? .Null,"watches")
+        for i in 0..pulls.len() {
+            let pull = pulls.at(i) ?? continue
+            out.add("wait",field_text(pull,"waitId"),field_text(pull,"title"))
+            out.lines.push("wait: ${field_text(pull,"title")}")
+        }
+    }
+    let runs = ocflow.board_runs(config.profile.path,config.root,id,"") ?? .Null
+    for i in 0..runs.len() {
+        let run = runs.at(i) ?? continue
+        let state = field_text(run,"state")
+        let name = field_text(run,"name")
+        if state == "awaiting-approval" || state == "waiting" { out.blocked = true }
+        if "completed failed stopped declined".split(" ").contains(state) { continue }
+        if state == "running" { out.lines.push("workflow: $name") }
+        out.add("workflow",field_text(run,"id"),name)
+    }
+    for child in children {
+        out.add("session",child,"")
+        out.lines.push("session: $child")
+    }
+    if dispatch_asked(config,related)? { out.blocked = true }
+    .Some(out)
+}

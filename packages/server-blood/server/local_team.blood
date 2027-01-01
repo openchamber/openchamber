@@ -54,6 +54,13 @@ priv fn chat_numbers(row: std.json.Value) -> std.json.Value {
         ("created",queue_value(time,"created")),("idle",queue_value(time,"idle")),("archived",.Bool(!queue_value(time,"archived").is_null()))])
 }
 
+// Windows that show this folder hear what a write left in the metadata of a chat.
+priv fn metadata_told(pages: std.sync.Shared<std.sync.Mutex<Pages>>, row: std.json.Value) {
+    let props = squad_fields([("sessionID",queue_value(row,"id")),("metadata",queue_value(row,"metadata"))])
+    let event = squad_fields([("type",.Str("openchamber:session-metadata")),("properties",props)]).encode()
+    pages.with_mutex { mut p => p.folder_events.push((field_text(queue_value(row,"location"),"directory"),event)) }
+}
+
 priv fn local_team_roster(config: Access, journal: ocdispatch.Journal) -> Option<std.json.Value>
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
     let active = dispatch_active(config)?
@@ -316,9 +323,15 @@ priv fn local_team_action(config: Access, call: occaller.Call, pages: std.sync.S
     }
     if report || call.action == "session.create" || call.action == "session.send" {
         let sent = machine_time()
-        let result = dispatch_local(config,call,false,.Null,"",lead)
+        let running = std.json.Value.Null
+        if report && field_text(call.input,"state").trim() == "waiting" && dispatch_active(config) is .Some(active) {
+            let children = own_listed(config,call.session,active)
+            if own_work(config,call.session,active,children,sent) is .Some(work) { running = queue_list(work.items) }
+        }
+        let result = dispatch_local(config,call,false,.Null,"",lead,.None,running)
         if result.status == 200 { queue.with_mutex { mut q => q.team_due = 0 } }
         if !dispatch_allowed(config) { return denied }
+        if report && result.status == 200 && dispatch_session(config,call.session) is .Some(saved) { metadata_told(pages,saved.row) }
         if !report && result.status == 200 { return local_assignment_reply(config,call,result,sent,wake,after) }
         return dispatch_finish(call,result)
     }
