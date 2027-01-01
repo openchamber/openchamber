@@ -192,3 +192,5 @@ After a known difference the other servers get the old server's state files, oth
 Shared web behaviour lives in `server/web_answer.blood`, not in the group. A group joins `web_json()` there after its handlers have been compared, so it gets the same body rules. `web_private()` decides which paths keep `Cache-Control: no-store`, and 415 checks go through `web_json_request`. Error pages are compared only as pages, not by their text. A setting the old server saves but this server keeps inactive belongs in `cases/<group>.accepted.tsv`, not quieted.
 
 Recorded requests are public. They come from the old source and invented values. Never record from a real profile.
+
+`desktop-host.ts` starts both servers the way the desktop app does, with a stand-in app behind them, and compares update check, install, restart and the SSH port of a linked machine. The command is at the top of the file. The unpacked package must lie in a folder only you can write to.

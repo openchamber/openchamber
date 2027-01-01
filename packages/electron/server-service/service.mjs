@@ -115,6 +115,24 @@ const stop = (reason) => {
   return stopping;
 };
 
+const askMain = (method, withoutMain) => (control.hasMain() ? control.requestMain(method, null, { timeoutMs: 10 * 60_000 }) : withoutMain());
+const checkWithoutMain = async () => {
+  const { checkDetachedDesktopUpdate } = await import('./detached-update.mjs');
+  return checkDetachedDesktopUpdate({
+    currentVersion: launch.appVersion,
+    savedChannel: readSettings().desktopUpdateChannel,
+  });
+};
+
+const desktopHost = {
+  desktopUpdater: {
+    check: () => askMain('updater.check', checkWithoutMain),
+    install: () => askMain('updater.install', checkWithoutMain),
+    restart: () => askMain('updater.restart', async () => {}),
+  },
+  desktopSshForward: (hostId) => (control.hasMain() ? control.requestMain('sshForward.open', { hostId }, { timeoutMs: 60_000 }) : Promise.resolve(null)),
+};
+
 let windowToken;
 let windowMain;
 let attachingMain;
@@ -140,7 +158,7 @@ const activateBlood = async (token, main) => {
     handle = await startDesktopBlood(launch, {
       port: chosenPort, host: config.bindHost, uiPassword: config.uiPassword, lanActive: config.lanActive,
       lanBlockedReason: config.lanBlockedReason,
-      desktopClientToken: token, signal: lifetime.signal, service: true,
+      desktopClientToken: token, signal: lifetime.signal, service: true, ...desktopHost,
       onWindowTrusted: () => { windowMain = attachingMain; },
       onDesktopNotification: (payload) => {
         if (!stopping && !control.notifyMain(windowMain, payload) && !control.hasMain()) showWithoutMain(payload);
@@ -262,15 +280,6 @@ try {
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => void stop(signal));
 stopWithoutMainLater();
 
-const askMain = (method, withoutMain) => (control.hasMain() ? control.requestMain(method, null, { timeoutMs: 10 * 60_000 }) : withoutMain());
-const checkWithoutMain = async () => {
-  const { checkDetachedDesktopUpdate } = await import('./detached-update.mjs');
-  return checkDetachedDesktopUpdate({
-    currentVersion: launch.appVersion,
-    savedChannel: readSettings().desktopUpdateChannel,
-  });
-};
-
 const startWebService = async () => {
   const warning = lanBlockedWarning(config.lanBlockedReason);
   if (warning) log.warn(warning);
@@ -292,12 +301,7 @@ const startWebService = async () => {
     onDesktopNotification: (payload) => (control.hasMain() ? control.broadcast('notification', payload) : showWithoutMain(payload)),
     getIsWindowFocused: () => hostState.focused,
     getDesktopRuntimeConfig: () => hostState.runtimeConfig,
-    desktopUpdater: {
-      check: () => askMain('updater.check', checkWithoutMain),
-      install: () => askMain('updater.install', checkWithoutMain),
-      restart: () => askMain('updater.restart', async () => {}),
-    },
-    desktopSshForward: (hostId) => (control.hasMain() ? control.requestMain('sshForward.open', { hostId }, { timeoutMs: 60_000 }) : Promise.resolve(null)),
+    ...desktopHost,
   });
   await ready();
 };

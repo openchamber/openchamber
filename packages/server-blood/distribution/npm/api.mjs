@@ -4,12 +4,11 @@ import { once } from 'node:events';
 import { lstat, mkdir, mkdtemp, realpath, rm, stat } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { isIP } from 'node:net';
-import { createInterface } from 'node:readline';
 import { homedir } from 'node:os';
 import { join, relative, sep, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { embeddedSocket, launchBloodChild, resolveUiPassword } from '../../host/controller.mjs';
+import { answerHostCalls, embeddedSocket, launchBloodChild, resolveUiPassword } from '../../host/controller.mjs';
 import { platformComponent } from './select.mjs';
 import { parseServeCliOptions } from './subpaths/lib/server-frame/cli-options.ts';
 import { isNetworkAccessBlocked, NETWORK_ACCESS_BLOCKED_ERROR } from '../../../host-shared/lib/enterprise-mode.ts';
@@ -96,7 +95,9 @@ function forward(state, req, res, head) {
         state.ticket = undefined;
         res.once('finish', () => setImmediate(async () => {
           if (!state.ready) return;
-          try { await state.updater.restart(); } catch { state.restartFailed = true; }
+          try { await state.updater.restart(); } catch (error) {
+            state.restartError = error instanceof Error ? error.message : 'Failed to restart after desktop update';
+          }
         }));
       }
     }
@@ -233,27 +234,18 @@ async function environment(root, state, options) {
 }
 
 function bindHostChannel(state, stream) {
-  stream.on('error', () => stream.destroy());
-  const frames = createInterface({ input: stream });
-  frames.on('error', () => stream.destroy());
-  frames.on('line', async line => {
-    let response = 'null';
-    try {
-      const [method, argument] = JSON.parse(line);
-      if (method === 'forward' && state.forward) {
-        const port = await state.forward(argument);
-        if (Number.isInteger(port) && port > 0 && port <= 65535) response = String(port);
-      } else if (method === 'install' && state.updater) {
-        state.restartFailed = false;
-        const info = await state.updater.install();
-        state.ticket = randomUUID();
-        response = JSON.stringify({ info, ticket: state.ticket });
-      } else if (method === 'check' && state.updater) {
-        response = JSON.stringify(argument === 'status' && state.restartFailed
-          ? { restartFailed: true } : { info: await state.updater.check() });
-      }
-    } catch { }
-    if (stream.writable) stream.write(Buffer.byteLength(response) < 262144 ? `${response}\n` : 'null\n');
+  const { updater } = state;
+  answerHostCalls(stream, {
+    forward: state.forward,
+    updater: updater && {
+      check: () => updater.check(),
+      install: () => {
+        state.restartError = null;
+        return updater.install();
+      },
+    },
+    restartError: () => state.restartError,
+    installed: () => state.ticket = randomUUID(),
   });
 }
 
