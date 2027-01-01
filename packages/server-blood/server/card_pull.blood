@@ -177,20 +177,3 @@ priv fn card_provider(grant: CardGrant, pulls: Vec<octracked.Thread>, details: b
     move result
 }
 
-priv fn card_fetch(config: Access, batch: octracked.Batch) -> Option<(CardGrant,octracked.Summaries)>
-    needs { ocrepo.Native, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns,
-        std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Clock } {
-    if batch.pulls.is_empty() || !batch.issues.is_empty() || !batch.discussions.is_empty() ||
-        batch.pulls.len() > (if batch.provider == "github" { 50 } else { 5 }) { return .None }
-    let first = batch.pulls[0]
-    for t in batch.pulls {
-        if t.owner != first.owner || t.repo != first.repo || t.number == 0 || t.number > 2147483647 { return .None }
-    }
-    let grant = card_grant(config,CardTarget { provider: batch.provider.clone(), instance: batch.instance.clone(),
-        account: batch.account.clone(), owner: first.owner.clone(), repo: first.repo.clone() })?
-    let rows = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
-        (try card_provider(grant,batch.pulls)).ok()
-    }
-    if !card_valid(config,card_stamp(grant)) { return .None }
-    .Some((move grant,rows?))
-}

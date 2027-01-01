@@ -294,13 +294,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             }
             // Keep slow forge reads off both the timer and prompt paths.
             let pulls = fork { provide { std.sys.Env.Fixed(agent_env.clone()) } {
-                let retry:Map<str,u64> = Map.new()
                 loop {
                     let _ = pull_ready.recv() ?? break
                     if queue.with_mutex({ mut q => q.stopped }) { break }
-                    provide { TimerGate(config,pages) } {
-                        local_pull_pass(config,pages,queue,mut retry,boot)
-                    }
                     provide { StartupLease(config,children) } { automation_event_pass(config,pages) }
                 }
             } }
@@ -314,7 +310,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 }
             }
             let scheduled = fork { task_lanes(config, tree_env, pages, queue, task_ready, task_sweep) }
-            let waits = fork { waits_lanes(config, pages, queue, waits_ready) }
+            let waits = fork { provide { LivePullReader } { waits_lanes(config, pages, queue, waits_ready) } }
             let dispatch = fork {
                 let next = boot
                 if config.writer_pin.path == "schedule.lock" { dispatch_import(config) }
@@ -331,7 +327,6 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                         }
                         let _ = pull_ready.try_send(1)
                         if config.local_guests { let _ = guest_ready.try_send(1) }
-                        local_timer_pass(config,pages,queue)
                         task_tick(config, queue, task_ready, task_sweep)
                         if queue.with_mutex({ mut q => q.team_due <= machine_time() }) {
                             let _ = quota_ready.try_send(1)
@@ -346,7 +341,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     let quiet = queue.with_mutex { mut q => !queue_calls(q,queue_now()) && !lanes_call(q,task_clock()) }
                     let clock = machine_time()
                     let left = if config.writer_pin.path != "schedule.lock" { BELL_NS } else if next > clock { (next - clock) * 1000000 } else { 1000000 }
-                    left = std.num.min(left, std.num.max(waits_tick(config, queue, waits_ready), 1) * 1000000)
+                    left = std.num.min(left, std.num.max(std.num.min(waits_tick(config, queue, waits_ready), pulls_tick(config, pages, queue, waits_ready)), 1) * 1000000)
                     bells_rest(bells,.Queue,quiet,50000000,left)
                 }
             }
@@ -1069,10 +1064,11 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                 review_wake.close()
                 std.tasks.Task.join_ok<()>(move reviewing)
             }
-            let first = fork { walk_loop(config,home,walks,pending,pages,wake) }
-            let second = fork { walk_loop(config,home,walks,pending,pages,wake) }
-            let third = fork { walk_loop(config,home,walks,pending,pages,wake) }
-            let fourth = fork { walk_loop(config,home,walks,pending,pages,wake) }
+            let walk_env = so_cli_env()
+            let first = fork { walk_loop(config,home,walk_env,walks,pending,pages,wake) }
+            let second = fork { walk_loop(config,home,walk_env,walks,pending,pages,wake) }
+            let third = fork { walk_loop(config,home,walk_env,walks,pending,pages,wake) }
+            let fourth = fork { walk_loop(config,home,walk_env,walks,pending,pages,wake) }
             defer {
                 walks.with { mut owner => owner.stopped = true }
                 pending.close()

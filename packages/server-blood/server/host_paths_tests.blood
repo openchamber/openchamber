@@ -1,0 +1,28 @@
+namespace server
+
+test "the running program is named by a file without links" {
+    provide { std.sys.Host, std.os.Libc } {
+        let path = ocdirlock.program()
+        assert ocdirlock.rooted(path) && std.sys.Fs.exists(path)?
+        assert resolved_path(path) == path
+    }
+}
+
+test "every Git request finds the folder a person named, however it is written" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("oc-named") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer temp.close_quiet()
+        let base = ocdirlock.admitted(temp.path())
+        let root = resolved_path(base)
+        let folder = "$root/Test Київ"
+        std.sys.Fs.make_dir_all(folder)?
+        let config = Access { port: 1, token: "", root: folder.clone(), upstream: 0, options: octrust.Options { home: root.clone(), global_dirs: [] } }
+        let ways: Vec<str> = [folder.clone(), " $folder ", "$folder/", "$root/./Test Київ", "~/Test Київ", "~\\Test Київ"]
+        if std.os.target() is .Windows { ways.push(folder.replace("/", "\\")); ways.push(folder[2..folder.len()].clone()) }
+        for way in ways {
+            if git_asked(config, way) != folder || write_dir_target(way, root) != folder { std.test.fail_msg(way) }
+            assert git_folder_fault(git_asked(config, way)).contains("not a git repository")
+        }
+        assert net_clone_folder("$folder/new/../copy") == "$folder/copy"
+    }
+}

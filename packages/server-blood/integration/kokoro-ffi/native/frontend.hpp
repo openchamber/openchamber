@@ -2,8 +2,13 @@
 
 #include "phon/src/c-api.h"
 #include <unicode/uchar.h>
-#include <unicode/unistr.h>
 #include <unicode/uscript.h>
+#ifdef _WIN32
+#include <unicode/ucnv.h>
+#include <unicode/ustring.h>
+#else
+#include <unicode/unistr.h>
+#endif
 #include <algorithm>
 #include <fstream>
 #include <memory>
@@ -19,6 +24,26 @@ using Sentences = std::vector<Sentence>;
 using Text = std::u32string;
 
 inline Text decode(const std::string &bytes, const char *encoding = "UTF-8") {
+#ifdef _WIN32
+    Text result;
+    if (bytes.empty()) return result;
+    UErrorCode error = U_ZERO_ERROR;
+    UConverter *converter = ucnv_open(encoding, &error);
+    if (U_FAILURE(error) || !converter) return result;
+    std::vector<UChar> utf16(std::max<size_t>(16, bytes.size() * 2 + 2));
+    error = U_ZERO_ERROR;
+    const int32_t length = ucnv_toUChars(converter, utf16.data(), static_cast<int32_t>(utf16.size()),
+        bytes.data(), static_cast<int32_t>(bytes.size()), &error);
+    ucnv_close(converter);
+    if (U_FAILURE(error) || length < 0) return result;
+    for (int32_t i = 0; i < length;) {
+        uint32_t cp = utf16[i++];
+        if (cp >= 0xD800 && cp <= 0xDBFF && i < length && utf16[i] >= 0xDC00 && utf16[i] <= 0xDFFF)
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (utf16[i++] - 0xDC00);
+        result.push_back(static_cast<char32_t>(cp));
+    }
+    return result;
+#else
     icu::UnicodeString value(bytes.data(), static_cast<int32_t>(bytes.size()), encoding);
     Text result;
     for (int i = 0; i < value.length();) {
@@ -27,13 +52,41 @@ inline Text decode(const std::string &bytes, const char *encoding = "UTF-8") {
         i += U16_LENGTH(cp);
     }
     return result;
+#endif
 }
 
 inline std::string encode(const Text &text) {
+#ifdef _WIN32
+    std::vector<UChar> utf16;
+    utf16.reserve(text.size() * 2);
+    for (char32_t cp : text) {
+        if (cp <= 0xFFFF) utf16.push_back(static_cast<UChar>(cp));
+        else {
+            const uint32_t c = static_cast<uint32_t>(cp) - 0x10000;
+            utf16.push_back(static_cast<UChar>(0xD800 + (c >> 10)));
+            utf16.push_back(static_cast<UChar>(0xDC00 + (c & 0x3FF)));
+        }
+    }
+    if (utf16.empty()) return std::string();
+    UErrorCode error = U_ZERO_ERROR;
+    int32_t need = 0;
+    u_strToUTF8WithSub(nullptr, 0, &need, utf16.data(), static_cast<int32_t>(utf16.size()),
+        0xFFFD, nullptr, &error);
+    if (error != U_BUFFER_OVERFLOW_ERROR && U_FAILURE(error)) return std::string();
+    std::string result(static_cast<size_t>(need), '\0');
+    error = U_ZERO_ERROR;
+    int32_t written = 0;
+    u_strToUTF8WithSub(result.empty() ? nullptr : &result[0], static_cast<int32_t>(result.size()),
+        &written, utf16.data(), static_cast<int32_t>(utf16.size()), 0xFFFD, nullptr, &error);
+    if (U_FAILURE(error) || written < 0) return std::string();
+    result.resize(static_cast<size_t>(written));
+    return result;
+#else
     icu::UnicodeString value;
     for (char32_t cp : text) value.append(static_cast<UChar32>(cp));
     std::string result;
     return value.toUTF8String(result);
+#endif
 }
 
 // Match japanese-readings.ts: cheapest reading per word, then longest match.
