@@ -1,0 +1,61 @@
+namespace ocextwork
+
+priv fn json_text(raw: str) -> std.json.Value { ocmanifest.parse_json(raw) ?? .Null }
+
+test "instructions are stored per guest and folder with the old file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocwork")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let data = "$base/data"
+        assert instructions_for(data.clone(), .Some("/repo".clone()), ["desk".clone()]).is_empty()
+        assert instructions_set(data.clone(), "desk", .Some("/repo".clone()), "in the repo")
+        let sub = instructions_for(data.clone(), .Some("/repo/packages/ui".clone()), ["desk".clone()]); assert sub.len() == 1 && sub[0].guest_id == "desk" && sub[0].text == "in the repo"
+        assert instructions_for(data.clone(), .Some("/repo-two".clone()), ["desk".clone()]).is_empty()
+        assert instructions_for(data.clone(), .Some("/other".clone()), ["desk".clone()]).is_empty()
+        // A name that merely begins with two dots is not inside the folder.
+        assert instructions_set(data.clone(), "desk", .Some("/repo/..notes".clone()), "dot")
+        let dotrow = instructions_for(data.clone(), .Some("/repo/..notes".clone()), ["desk".clone()]); assert dotrow.len() == 1 && dotrow[0].text == "dot"
+        assert instructions_set(data.clone(), "desk", .Some("/repo/..notes".clone()), "   ")
+        assert instructions_set(data.clone(), "desk", .Some("/repo".clone()), "in the repo")
+        assert instructions_set(data.clone(), "desk", .None, "everywhere")
+        assert instructions_set(data.clone(), "desk", .Some("/repo".clone()), "wide")
+        assert instructions_set(data.clone(), "desk", .Some("/repo/app".clone()), "narrow")
+        let rows = instructions_for(data.clone(), .Some("/repo/app".clone()), ["desk".clone()])
+        assert rows.len() == 1 && rows[0].text == "everywhere\n\nwide\n\nnarrow"
+        // Sorted guest ids and only requested guests.
+        assert instructions_set(data.clone(), "alpha", .None, "a")
+        let both = instructions_for(data.clone(), .None, ["desk".clone(), "alpha".clone()])
+        assert both.len() == 2 && both[0].guest_id == "alpha" && both[0].text == "a" && both[1].guest_id == "desk"
+        assert instructions_for(data.clone(), .Some("/repo".clone()), ["other".clone()]).is_empty()
+        // The same text does not rewrite the file.
+        let file = "$data/guest-instructions.json"
+        let before = std.sys.Fs.stat(file.clone())?.inode
+        assert instructions_set(data.clone(), "desk", .Some("/repo".clone()), " wide ")
+        assert instructions_set(data.clone(), "missing", .Some("/repo".clone()), "   ")
+        assert instructions_remove(data.clone(), "absent")
+        assert std.sys.Fs.stat(file.clone())?.inode == before
+        assert std.sys.Fs.stat(file.clone())?.mode & 0o777 == 0o600
+        assert instructions_set(data.clone(), "desk", .Some("/repo".clone()), "changed")
+        assert std.sys.Fs.stat(file.clone())?.inode != before
+        let raw = std.sys.Fs.read_text(file.clone())?
+        assert raw == "{\n  \"desk\": {\n    \"/repo\": \"changed\",\n    \"*\": \"everywhere\",\n    \"/repo/app\": \"narrow\"\n  },\n  \"alpha\": {\n    \"*\": \"a\"\n  }\n}\n"
+        // Empty text removes it, and removing the extension leaves an empty object.
+        assert instructions_set(data.clone(), "desk", .Some("/repo".clone()), "   ")
+        assert instructions_set(data.clone(), "alpha", .None, "")
+        assert instructions_remove(data.clone(), "desk")
+        assert std.sys.Fs.read_text(file)?.trim() == "{}"
+        // A malformed or non-object store reads as empty.
+        std.sys.write_text("$data/guest-instructions.json", "[]")?
+        assert instructions_for(data.clone(), .Some("/repo".clone()), ["desk".clone()]).is_empty()
+        assert instructions_set(data.clone(), "desk", .None, "again")
+        // Arrays and strings from the old copyEntries helper.
+        std.sys.write_text("$data/guest-instructions.json", "{\"desk\":[\"first\",\"second\"]}")?
+        let rows2 = instructions_for(data.clone(), .Some("/repo".clone()), ["desk".clone()])
+        assert rows2.is_empty()
+        // Relative directories resolve against the current directory.
+        assert instructions_set(data.clone(), "desk", .Some("relative/a".clone()), "rel")
+        let resolved = ocext.real(".") ?? ""
+        assert instructions_for(data.clone(), .Some("$resolved/relative/a/b".clone()), ["desk".clone()]).len() == 1
+    }
+}

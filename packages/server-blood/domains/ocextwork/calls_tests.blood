@@ -1,0 +1,76 @@
+namespace ocextwork
+
+priv fn read_table(name: str) -> str needs { std.sys.Fs } {
+    for candidate in ["$name", "ocextwork/$name", "domains/ocextwork/$name"] {
+        let text = std.sys.Fs.read_text(candidate) ?? ""
+        if !text.is_empty() { return text }
+    }
+    ""
+}
+
+test "service host calls and widget request schemas match recorded old answers" { provide { std.sys.Host } {
+    let raw = read_table("calls.jsonl")
+    assert !raw.is_empty()
+    let failures: Vec<str> = []
+    let count: u64 = 0
+    for line in raw.lines() {
+        if line.is_empty() { continue }
+        count += 1
+        let .Some(row) = ocmanifest.parse_json(line.clone()) else { assert(false); return }
+        let kind = occonfig.text(row.clone(), "kind")
+        let text = occonfig.text(row.clone(), "text")
+        let .Some(input) = ocmanifest.parse_json(text) else { assert(false); return }
+        let want = occonfig.field(row, "want")
+        let ok_want = occonfig.field(want.clone(), "ok").as_bool() == .Some(true)
+        if kind == "host" {
+            match host_call(input) {
+                .Ok((method, value)) => {
+                    if !ok_want {
+                        if failures.len() < 10 { failures.push("host accepted ${text.clone()}") }
+                    } else if method != occonfig.text(want.clone(), "method") || !ocmanifest.same_value(value, occonfig.field(want, "input")) {
+                        if failures.len() < 10 { failures.push("host value $method ${value.encode()} want ${occonfig.field(want, "input").encode()}") }
+                    }
+                },
+                .Err(error) => {
+                    if ok_want {
+                        if failures.len() < 10 { failures.push("host refused ${text.clone()}: $error") }
+                    } else if error != occonfig.text(want, "error") {
+                        if failures.len() < 10 { failures.push("host error $error want ${occonfig.text(want, "error")} for ${text.clone()}") }
+                    }
+                },
+            }
+        } else if kind == "widget_content" {
+            match widget_content_request(input) {
+                .Ok(value) => {
+                    if !ok_want { if failures.len() < 10 { failures.push("content accepted ${text.clone()}") } }
+                    else if !ocmanifest.same_value(value, occonfig.field(want, "value")) {
+                        if failures.len() < 10 { failures.push("content value ${value.encode()} want ${occonfig.field(want, "value").encode()}") }
+                    }
+                },
+                .Err(error) => {
+                    if ok_want { if failures.len() < 10 { failures.push("content refused ${text.clone()}: $error") } }
+                    else if error != occonfig.text(want, "error") {
+                        if failures.len() < 10 { failures.push("content error $error want ${occonfig.text(want, "error")} for ${text.clone()}") }
+                    }
+                },
+            }
+        } else if kind == "widget_action" {
+            match widget_action_request(input) {
+                .Ok(value) => {
+                    if !ok_want { if failures.len() < 10 { failures.push("action accepted ${text.clone()}") } }
+                    else if !ocmanifest.same_value(value, occonfig.field(want, "value")) {
+                        if failures.len() < 10 { failures.push("action value ${value.encode()} want ${occonfig.field(want, "value").encode()}") }
+                    }
+                },
+                .Err(error) => {
+                    if ok_want { if failures.len() < 10 { failures.push("action refused ${text.clone()}: $error") } }
+                    else if error != occonfig.text(want, "error") {
+                        if failures.len() < 10 { failures.push("action error $error want ${occonfig.text(want, "error")} for ${text.clone()}") }
+                    }
+                },
+            }
+        }
+    }
+    assert count > 200
+    if failures.len() > 0 { std.test.fail_msg("${failures.len()} table differences:\n${std.text.join(failures, "\n")}") }
+} }

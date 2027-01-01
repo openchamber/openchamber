@@ -1,0 +1,307 @@
+namespace ocextwork
+
+priv fn wf_read_state(base: str) -> std.json.Value needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$base/state.json") ?? ""
+    if text.is_empty() { return std.json.object().finish() }
+    std.json.Value.parse(text) ?? std.json.object().finish()
+}
+
+priv fn wf_write_state(base: str, value: std.json.Value) needs { std.sys.Fs } {
+    std.sys.write_text("$base/state.json", value.encode()) ?? ()
+}
+
+priv fn wf_put_state(base: str, key: str, value: std.json.Value) needs { std.sys.Fs } {
+    let state = wf_read_state(base)
+    wf_write_state(base, ocext.assign(state, key.clone(), value))
+}
+
+priv layer FakeWorkflowWorld(base: str): WorkflowWorld needs { std.sys.Fs } {
+    fn guest(id: str) -> std.json.Value {
+        let state = wf_read_state(base)
+        let guests = occonfig.field(state, "guests")
+        if guests.is_object() && occonfig.has(guests.clone(), id.clone()) {
+            return occonfig.field(guests, id)
+        }
+        .Null
+    }
+    fn session_directory(session_id: str) -> Option<str> {
+        let state = wf_read_state(base)
+        let sessions = occonfig.field(state, "sessions")
+        if sessions.is_object() && occonfig.has(sessions.clone(), session_id.clone()) {
+            if occonfig.field(sessions, session_id).as_str() is .Some(dir) { return .Some(dir.clone()) }
+        }
+        .None
+    }
+    fn project_id(directory: str) -> Option<str> {
+        let state = wf_read_state(base)
+        let projects = occonfig.field(state, "projects")
+        if projects.is_object() && occonfig.has(projects.clone(), directory.clone()) {
+            if occonfig.field(projects, directory).as_str() is .Some(project) { return .Some(project.clone()) }
+        }
+        .None
+    }
+    fn runs(_session_id: str) -> Vec<std.json.Value> {
+        let state = wf_read_state(base)
+        let runs = ocext.items(occonfig.field(state.clone(), "runs"))
+        if occonfig.field(state.clone(), "withdrawOnRuns").as_bool() == .Some(true) {
+            let guests = ocext.section(state, "guests")
+            let changed = false
+            for id in ocext.names(guests.clone()) {
+                let guest = ocext.field(guests.clone(), id.clone())
+                if guest.is_object() {
+                    guests = ocext.assign(guests, id, ocext.assign(guest, "capabilityGrants", ocext.string_list([])))
+                    changed = true
+                }
+            }
+            let next = ocext.assign(ocext.assign(state, "guests", guests), "withdrawOnRuns", .Bool(false))
+            if changed { wf_write_state(base, next) }
+        }
+        runs
+    }
+    fn enabled() -> bool {
+        let state = wf_read_state(base)
+        occonfig.field(state, "enabled").as_bool() != .Some(false)
+    }
+}
+
+priv fn wf_json(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+
+priv fn wf_guest_json(enabled: bool = true, capabilities: str = r#"["workflows"]"#, grants: str = r#"["workflows"]"#) -> std.json.Value {
+    let raw = "{\"id\":\"guest\",\"storageId\":\"installation-1\",\"enabled\":$enabled,\"capabilities\":$capabilities,\"capabilityGrants\":$grants}"
+    if enabled { wf_json("{\"id\":\"guest\",\"storageId\":\"installation-1\",\"enabled\":true,\"capabilities\":$capabilities,\"capabilityGrants\":$grants}") }
+    else { wf_json("{\"id\":\"guest\",\"storageId\":\"installation-1\",\"enabled\":false,\"capabilities\":$capabilities,\"capabilityGrants\":$grants}") }
+}
+
+priv fn wf_setup(base: str, guest: std.json.Value, session_dir: str, projects: str = "{}", runs: Vec<std.json.Value> = [], enabled: bool = true, withdraw: bool = false) needs { std.sys.Fs } {
+    let state = std.json.object()
+    let guests = std.json.object()
+    if guest.is_object() { guests.push("guest", guest.clone()) }
+    state.push("guests", guests.finish())
+    let sessions = std.json.object()
+    if !session_dir.is_empty() {
+        sessions.push("ses_local", .Str(session_dir.clone()))
+        sessions.push("ses_remote", .Str("/nodes/123456789abc/project".clone()))
+        sessions.push("ses_backslash", .Str("\\nodes\\project".clone()))
+    }
+    state.push("sessions", sessions.finish())
+    state.push("projects", wf_json(projects))
+    state.push("runs", ocext.list(runs))
+    state.push("enabled", .Bool(enabled))
+    state.push("withdrawOnRuns", .Bool(withdraw))
+    wf_write_state(base, state.finish())
+}
+
+priv fn wf_list(storage: str = "installation-1", session: str = "ses_local", offset_json: str = "") -> std.json.Value {
+    let extra = if offset_json.is_empty() { "" } else { ",\"runsOffset\":$offset_json" }
+    wf_json("{\"storageId\":\"$storage\",\"operation\":\"list\",\"sessionId\":\"$session\"$extra}")
+}
+
+priv fn wf_open(run: str = "wf_run", frame: str = "/project/worktree", visible: str = "/project") -> std.json.Value {
+    wf_json("{\"storageId\":\"installation-1\",\"operation\":\"open\",\"sessionId\":\"ses_local\",\"runId\":\"$run\",\"frameDirectory\":\"$frame\",\"visibleDirectory\":\"$visible\"}")
+}
+
+priv fn wf_base_run(id: str = "wf_run", parent_session: str = "ses_local", directory: str = "/project") -> std.json.Value {
+    wf_json("{\"id\":\"$id\",\"parentSessionId\":\"$parent_session\",\"directory\":\"$directory\",\"name\":\"task\",\"description\":\"details\",\"state\":\"running\",\"attempt\":1,\"createdAt\":1,\"currentPhase\":null,\"phases\":[\"plan\"],\"agents\":[{\"key\":\"private-key\",\"phase\":null,\"state\":\"running\",\"sessionId\":null,\"prompt\":\"private-prompt\"}],\"result\":\"private-result\",\"trigger\":{\"secret\":\"private-trigger\"}}")
+}
+
+test "workflow reads validate, authorize and project runs like the old route" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocwork-flows")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let empty_runs: Vec<std.json.Value> = []
+        wf_setup(base.clone(), wf_guest_json(), "/project", "{}", empty_runs)
+        let long_session = "x".repeat(1025)
+        let bad_bodies = [
+            std.json.Value.Null,
+            wf_json("[]"),
+            wf_json("\"x\""),
+            wf_json("{}"),
+            wf_json("{\"operation\":\"bad\",\"storageId\":\"installation-1\",\"sessionId\":\"ses_local\"}"),
+            wf_json("{\"operation\":\"list\",\"sessionId\":\"ses_local\"}"),
+            wf_json("{\"operation\":\"list\",\"storageId\":\"installation-1\"}"),
+            wf_json("{\"operation\":\"list\",\"storageId\":\"   \",\"sessionId\":\"ses_local\"}"),
+            wf_json("{\"operation\":\"list\",\"storageId\":\"installation-1\",\"sessionId\":\"$long_session\"}"),
+            wf_list("installation-1", "ses_local", "-1"),
+            wf_list("installation-1", "ses_local", "1.5"),
+            wf_list("installation-1", "ses_local", "\"5\""),
+            wf_json("{\"storageId\":\"installation-1\",\"operation\":\"open\",\"sessionId\":\"ses_local\",\"frameDirectory\":\"/project\",\"visibleDirectory\":\"/project\"}"),
+            wf_json("{\"storageId\":\"installation-1\",\"operation\":\"open\",\"sessionId\":\"ses_local\",\"runId\":\"wf_run\",\"frameDirectory\":\"/project\"}"),
+            wf_json("{\"storageId\":\"installation-1\",\"operation\":\"open\",\"sessionId\":\"ses_local\",\"runId\":\"wf_run\",\"frameDirectory\":\"/project\",\"visibleDirectory\":\"\"}"),
+        ]
+        provide { FakeWorkflowWorld(base.clone()) } {
+            for body in bad_bodies {
+                let answer = workflow_rows("guest", body)
+                assert answer.status == 400 && occonfig.text(answer.clone().body, "error") == "HOST_REJECTED" && occonfig.text(answer.body, "message") == "Invalid workflow read."
+            }
+            // Missing installation is checked after the request body.
+            assert workflow_rows("ghost", wf_list()).status == 404
+        }
+        provide { FakeWorkflowWorld(base.clone()) } {
+            let wrong_install = wf_list("retired", "ses_local", "")
+            let missing = workflow_rows("guest", wrong_install)
+            assert missing.status == 404 && occonfig.text(missing.clone().body, "error") == "NOT_FOUND" && occonfig.text(missing.body, "message") == "That extension installation is not available."
+            let missing_session = workflow_rows("guest", wf_list("installation-1", "missing", ""))
+            assert missing_session.status == 404 && occonfig.text(missing_session.body, "message") == "That session is not available."
+            let remote = workflow_rows("guest", wf_list("installation-1", "ses_remote", ""))
+            assert remote.status == 403 && occonfig.text(remote.clone().body, "error") == "UNSUPPORTED"
+            let slash = workflow_rows("guest", wf_list("installation-1", "ses_backslash", ""))
+            assert slash.status == 403 && occonfig.text(slash.clone().body, "error") == "UNSUPPORTED"
+            assert occonfig.text(slash.body, "message") == "Extensions cannot read workflow runs on a paired machine."
+            // Disabled, undeclared or unapproved guests.
+            wf_setup(base.clone(), wf_guest_json(false, r#"["workflows"]"#, r#"["workflows"]"#), "/project", "{}", empty_runs)
+            assert workflow_rows("guest", wf_list()).status == 403
+            wf_setup(base.clone(), wf_guest_json(true, "[]", r#"["workflows"]"#), "/project", "{}", empty_runs)
+            assert workflow_rows("guest", wf_list()).status == 403
+            wf_setup(base.clone(), wf_guest_json(true, r#"["workflows","files"]"#, r#"["workflows"]"#), "/project", "{}", empty_runs)
+            assert workflow_rows("guest", wf_list()).status == 403
+            wf_setup(base.clone(), wf_guest_json(true, r#"["workflows"]"#, "[]"), "/project", "{}", empty_runs)
+            let denied = workflow_rows("guest", wf_list())
+            assert denied.status == 403 && occonfig.text(denied.clone().body, "error") == "NOT_GRANTED"
+            assert occonfig.text(denied.body, "message") == "This extension is not allowed to read workflow runs."
+        }
+    }
+}
+
+test "workflow snapshots cap and project without private fields" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocwork-flows")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let long_a = "a".repeat(90)
+        let long_b = "b".repeat(600)
+        let long_c = "c".repeat(140)
+        let long_run = wf_json("{\"id\":\"wf_run\",\"parentSessionId\":\"ses_local\",\"directory\":\"/project\",\"name\":\"$long_a\",\"description\":\"$long_b\",\"state\":\"running\",\"attempt\":1,\"createdAt\":1,\"phases\":[\"$long_c\"],\"agents\":[{\"key\":\"private-key\",\"phase\":null,\"state\":\"running\",\"sessionId\":null,\"prompt\":\"private-prompt\"}],\"result\":\"private-result\",\"trigger\":{\"secret\":\"private-trigger\"}}")
+        let other_parent = wf_base_run("wf_other", "ses_other", "/project")
+        let remote_run = wf_base_run("wf_remote", "ses_local", "/nodes/123456789abc/project")
+        wf_setup(base.clone(), wf_guest_json(), "/project", "{}", [long_run.clone(), other_parent, remote_run])
+        provide { FakeWorkflowWorld(base.clone()) } {
+            let answer = workflow_rows("guest", wf_list(" installation-1 ", " ses_local ", ""))
+            assert answer.status == 200
+            let body = answer.body
+            assert occonfig.text(body.clone(), "kind") == "workflow-runs" && occonfig.text(body.clone(), "sessionId") == "ses_local"
+            assert occonfig.text(body.clone(), "state") == "ready" && occonfig.field(body.clone(), "runsTotal").as_u64() == .Some(1)
+            assert occonfig.field(body.clone(), "complete").as_bool() == .Some(false)
+            let rows = ocext.items(occonfig.field(body, "runs"))
+            assert rows.len() == 1
+            let run = rows[0].clone()
+            assert occonfig.text(run.clone(), "id") == "wf_run" && occonfig.text(run.clone(), "sessionId") == "ses_local"
+            assert occonfig.text(run.clone(), "state") == "running" && occonfig.field(run.clone(), "attempt").as_u64() == .Some(1)
+            assert occonfig.field(run.clone(), "createdAt").as_u64() == .Some(1)
+            assert occonfig.text(run.clone(), "name") == "a".repeat(64) && occonfig.text(run.clone(), "description") == "b".repeat(500)
+            assert occonfig.field(run.clone(), "startedAt").is_null() && occonfig.field(run.clone(), "endedAt").is_null() && occonfig.field(run.clone(), "currentPhase").is_null()
+            let phases = ocext.items(occonfig.field(run.clone(), "phases"))
+            assert phases.len() == 1 && phases[0].as_str() == .Some("c".repeat(120).clone())
+            assert occonfig.field(run.clone(), "agentsTotal").as_u64() == .Some(1)
+            let agents = ocext.items(occonfig.field(run.clone(), "agents"))
+            assert agents.len() == 1
+            let agent = agents[0].clone()
+            assert occonfig.field(agent.clone(), "index").as_u64() == .Some(0) && occonfig.text(agent.clone(), "state") == "running"
+            assert occonfig.field(agent.clone(), "phase").is_null() && occonfig.field(agent.clone(), "sessionId").is_null()
+            assert occonfig.field(agent.clone(), "startedAt").is_null() && occonfig.field(agent.clone(), "endedAt").is_null()
+            assert !occonfig.has(run.clone(), "directory") && !occonfig.has(run.clone(), "trigger") && !occonfig.has(run.clone(), "result")
+            assert !occonfig.has(agent, "prompt") && !occonfig.has(agent, "key")
+            // Smaller runs are complete and paged from the end.
+            let many: Vec<std.json.Value> = []
+            for i in 0..101 { many.push(wf_base_run("wf_$i", "ses_local", "/project")) }
+            wf_setup(base.clone(), wf_guest_json(), "/project", "{}", many)
+            let paged = workflow_rows("guest", wf_list())
+            assert paged.status == 200 && occonfig.field(paged.clone().body, "runsTotal").as_u64() == .Some(101)
+            assert occonfig.field(paged.clone().body, "complete").as_bool() == .Some(false)
+            let page = ocext.items(occonfig.field(paged.body, "runs"))
+            assert page.len() == 100 && occonfig.text(page[0].clone(), "id") == "wf_1"
+            let older = workflow_rows("guest", wf_list("installation-1", "ses_local", "100"))
+            let old_rows = ocext.items(occonfig.field(older.clone().body, "runs"))
+            assert older.status == 200 && old_rows.len() == 1 && occonfig.text(old_rows[0].clone(), "id") == "wf_0"
+            assert occonfig.field(older.body, "complete").as_bool() == .Some(false)
+            let past = workflow_rows("guest", wf_list("installation-1", "ses_local", "200"))
+            assert ocext.items(occonfig.field(past.body, "runs")).is_empty()
+            // One short run is complete; oversized agent and phase lists are capped and incomplete.
+            wf_setup(base.clone(), wf_guest_json(), "/project", "{}", [wf_base_run()])
+            let ready = workflow_rows("guest", wf_list())
+            assert spring_field(ready.body, "complete") == .Some(true)
+            let big_run = std.json.object()
+            big_run.push("id", .Str("wf_big".clone()))
+            big_run.push("parentSessionId", .Str("ses_local".clone()))
+            big_run.push("directory", .Str("/project".clone()))
+            big_run.push("name", .Str("big".clone()))
+            big_run.push("description", .Str("desc".clone()))
+            big_run.push("state", .Str("running".clone()))
+            big_run.push("attempt", std.json.Value.from_u64(1))
+            big_run.push("createdAt", std.json.Value.from_u64(1))
+            let phases_many: Vec<std.json.Value> = []
+            let agents_many: Vec<std.json.Value> = []
+            for i in 0..101 {
+                phases_many.push(.Str("p$i".clone()))
+                let a = std.json.object()
+                a.push("phase", .Str("p$i".clone()))
+                a.push("state", .Str("running".clone()))
+                agents_many.push(a.finish())
+            }
+            big_run.push("phases", ocext.list(phases_many))
+            big_run.push("agents", ocext.list(agents_many))
+            wf_setup(base.clone(), wf_guest_json(), "/project", "{}", [big_run.finish()])
+            let capped = workflow_rows("guest", wf_list())
+            assert occonfig.field(capped.clone().body, "complete").as_bool() == .Some(false)
+            let capped_run = ocext.items(occonfig.field(capped.body, "runs"))[0].clone()
+            assert ocext.items(occonfig.field(capped_run.clone(), "phases")).len() == 100
+            assert ocext.items(occonfig.field(capped_run.clone(), "agents")).len() == 100
+            assert occonfig.field(capped_run, "agentsTotal").as_u64() == .Some(101)
+        }
+    }
+}
+
+priv fn spring_field(v: std.json.Value, key: str) -> Option<bool> { occonfig.field(v, key).as_bool() }
+
+test "workflow open checks local runs and project scope, rechecks after listing, and handles disabled workflows" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocwork-flows")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let projects = "{\"/project\":\"/project\",\"/project/worktree\":\"/project\",\"/another\":\"/another\"}"
+        wf_setup(base.clone(), wf_guest_json(), "/project", projects, [wf_base_run()])
+        provide { FakeWorkflowWorld(base.clone()) } {
+            let opened = workflow_rows("guest", wf_open(" wf_run ", "/project/worktree", "/project"))
+            assert opened.status == 200 && occonfig.field(opened.body, "allowed").as_bool() == .Some(true)
+            let wrong_project = workflow_rows("guest", wf_open("wf_run", "/project/worktree", "/another"))
+            assert wrong_project.status == 403 && occonfig.text(wrong_project.clone().body, "error") == "HOST_REJECTED"
+            assert occonfig.text(wrong_project.body, "message") == "That workflow run belongs to another project."
+            let remote = workflow_rows("guest", wf_open("wf_run", "/nodes/123456789abc/project", "/project"))
+            assert remote.status == 403 && occonfig.text(remote.clone().body, "error") == "UNSUPPORTED"
+            assert occonfig.text(remote.body, "message") == "Extensions cannot read workflow runs on a paired machine."
+            let missing = workflow_rows("guest", wf_open("wf_missing", "/project/worktree", "/project"))
+            assert missing.status == 404 && occonfig.text(missing.clone().body, "error") == "NOT_FOUND"
+            assert occonfig.text(missing.body, "message") == "That workflow run is not in this session."
+            // A run of another session is not found either.
+            wf_setup(base.clone(), wf_guest_json(), "/project", projects, [wf_base_run("wf_run", "ses_other", "/project")])
+            assert workflow_rows("guest", wf_open()).status == 404
+            // Empty or missing project scope is refused.
+            wf_setup(base.clone(), wf_guest_json(), "/project", "{\"/project\":\"\"}", [wf_base_run()])
+            let empty_project = workflow_rows("guest", wf_open())
+            assert empty_project.status == 403 && occonfig.text(empty_project.body, "error") == "HOST_REJECTED"
+            wf_setup(base.clone(), wf_guest_json(), "/project", "{}", [wf_base_run()])
+            assert workflow_rows("guest", wf_open()).status == 403
+            // Authorization is checked again after the run list is read.
+            wf_setup(base.clone(), wf_guest_json(), "/project", projects, [wf_base_run()], true, true)
+            let withdrawn = workflow_rows("guest", wf_list())
+            assert withdrawn.status == 403 && occonfig.text(withdrawn.clone().body, "error") == "NOT_GRANTED"
+            assert !occonfig.has(withdrawn.body, "runs")
+            wf_setup(base.clone(), wf_guest_json(), "/project", projects, [wf_base_run()], true, true)
+            assert workflow_rows("guest", wf_open()).status == 403
+            // Disabled workflows: list says unavailable before looking for the session, open is refused.
+            wf_setup(base.clone(), wf_guest_json(), "/project", projects, [wf_base_run()], false, false)
+            let unavailable = workflow_rows("guest", wf_list("installation-1", "nowhere", ""))
+            assert unavailable.status == 200
+            assert occonfig.text(unavailable.clone().body, "kind") == "workflow-runs" && occonfig.text(unavailable.clone().body, "sessionId") == "nowhere"
+            assert occonfig.text(unavailable.clone().body, "state") == "unavailable"
+            assert ocext.items(occonfig.field(unavailable.clone().body, "runs")).is_empty()
+            assert occonfig.field(unavailable.clone().body, "runsTotal").as_u64() == .Some(0)
+            assert occonfig.field(unavailable.body, "complete").as_bool() == .Some(false)
+            let disabled_open = workflow_rows("guest", wf_open())
+            assert disabled_open.status == 403 && occonfig.text(disabled_open.clone().body, "error") == "UNSUPPORTED"
+            assert occonfig.text(disabled_open.body, "message") == "Workflows are unavailable."
+            wf_setup(base.clone(), wf_guest_json(true, r#"["workflows"]"#, "[]"), "/project", projects, [wf_base_run()], false, false)
+            assert workflow_rows("guest", wf_list()).status == 403
+        }
+    }
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "ocextauth"
+    ffi: Ffi { symbols: [] }
+    deps: [Dep { name: "occonfig", caps: [.Fs], allow_ffi: true }, Dep { name: "ocext", caps: [.Fs] }]
+}

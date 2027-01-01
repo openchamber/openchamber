@@ -1,0 +1,179 @@
+namespace ocextwork
+
+pub const MENTIONS_SEARCH_PATH: str = "/mentions/search"
+pub const MENTIONS_RESOLVE_PATH: str = "/mentions/resolve"
+pub const MENTIONS_SEARCH_TIMEOUT_MS: u64 = 2000
+pub const MENTIONS_RESOLVE_TIMEOUT_MS: u64 = 10000
+pub const MENTIONS_IDLE_MS: u64 = 600000
+pub const MENTIONS_ITEMS_MAX: u64 = 20
+pub const MENTION_ID_MAX: u64 = 256
+pub const MENTION_TITLE_MAX: u64 = 120
+pub const MENTION_TEXT_MAX: u64 = 16000
+pub const RESOLVE_ANSWER_MAX: u64 = 97024
+pub const SEARCH_ANSWER_MAX: u64 = 256000
+
+pub struct MentionGroup {
+    pub guest_id: str
+    pub label: str
+    pub items: Vec<std.json.Value>
+}
+
+priv fn is_mention_guest(guest: std.json.Value) -> bool {
+    ocext.enabled(guest.clone())
+        && ocext.granted(guest.clone()).contains("service")
+        && ocext.approved(guest)
+}
+
+priv fn service_keep_running(guest: std.json.Value) -> bool {
+    occonfig.truthy(occonfig.field(ocext.field(guest, "service"), "keepRunning"))
+}
+
+priv fn idle_ms(guest: std.json.Value) -> u64 {
+    if service_keep_running(guest) { 0 } else { MENTIONS_IDLE_MS }
+}
+
+priv fn url_ok(raw: str) -> Option<str> {
+    let value = occonfig.js_trim(raw)
+    if occonfig.js_length(value.clone()) == 0 { return .None }
+    let parsed: std.url.Url = std.url.parse(value.clone()) catch { std.Malformed { .. } => return .None }
+    let scheme_ok = std.text.eq_ignore_ascii_case(parsed.scheme.clone(), "http") || std.text.eq_ignore_ascii_case(parsed.scheme.clone(), "https")
+    if !scheme_ok || parsed.host.is_empty() { return .None }
+    .Some(value)
+}
+
+priv fn mention_item(item: std.json.Value) -> Option<std.json.Value> {
+    if !item.is_object() { return .None }
+    let id_raw = match get_field(item.clone(), "id") {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let id = match string_value(.Some(id_raw)) { .Ok(s) => s, .Err(_) => return .None }
+    let id_len = occonfig.js_length(id.clone())
+    if id_len < 1 || id_len > MENTION_ID_MAX { return .None }
+    let title_raw = match get_field(item.clone(), "title") { .Some(v) => v, .None => return .None }
+    let title = match string_trimmed(.Some(title_raw), 1, MENTION_TITLE_MAX) { .Ok(s) => s, .Err(_) => return .None }
+    let out = std.json.object()
+    out.push("id", .Str(id))
+    out.push("title", .Str(title))
+    if get_field(item.clone(), "subtitle") is .Some(raw) {
+        let subtitle = match string_trimmed(.Some(raw), 1, MENTION_TITLE_MAX) { .Ok(s) => s, .Err(_) => return .None }
+        out.push("subtitle", .Str(subtitle))
+    }
+    if get_field(item, "url") is .Some(raw) {
+        let url_raw = match string_value(.Some(raw)) { .Ok(s) => s, .Err(_) => return .None }
+        let url = url_ok(url_raw) ?? return .None
+        if occonfig.js_length(url.clone()) > 2048 { return .None }
+        out.push("url", .Str(url))
+    }
+    .Some(out.finish())
+}
+
+pub fn mention_ask(guest: std.json.Value, query: str, directory: Option<str>) -> Option<MentionGroup> needs { Service } {
+    let body = std.json.object()
+    body.push("query", .Str(query.clone()))
+    match directory.clone() {
+        .Some(dir) => body.push("directory", .Str(dir)),
+        .None => body.push("directory", .Null),
+    }
+    let request = Ask {
+        method: "POST".clone(), path: MENTIONS_SEARCH_PATH.clone(), query: [],
+        body: .Some(body.finish().encode()), accept: "application/json".clone(),
+        timeout_ms: MENTIONS_SEARCH_TIMEOUT_MS, idle_ms: idle_ms(guest.clone()),
+        max_bytes: SEARCH_ANSWER_MAX,
+    }
+    let got = match Service.ask(guest.clone(), request) {
+        .Ok(g) => g,
+        .Err(_) => return .None,
+    }
+    if got.status != 200 { return .None }
+    let payload = std.json.Value.parse(got.body.clone()) ?? return .None
+    if !payload.is_object() { return .None }
+    let items_value = occonfig.field(payload, "items")
+    if !items_value.is_array() { return .None }
+    let items: Vec<std.json.Value> = []
+    let limit = std.num.min(items_value.len(), MENTIONS_ITEMS_MAX)
+    for i in 0..limit {
+        match mention_item(items_value.at(i) ?? .Null) {
+            .Some(parsed) => items.push(parsed),
+            .None => {},
+        }
+    }
+    if items.is_empty() { return .None }
+    let mentions = ocext.field(guest, "mentions")
+    .Some(MentionGroup { guest_id: ocext.text(guest.clone(), "id"), label: ocext.text(mentions, "label"), items })
+}
+
+pub fn mention_guests(guests: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for guest in guests {
+        if occonfig.truthy(occonfig.field(guest.clone(), "mentions"))
+            && occonfig.truthy(occonfig.field(guest.clone(), "service"))
+            && is_mention_guest(guest.clone()) {
+            out.push(guest.clone())
+        }
+    }
+    out
+}
+
+priv fn group_value(group: MentionGroup) -> std.json.Value {
+    let out = std.json.object()
+    out.push("guestId", .Str(group.guest_id.clone()))
+    out.push("label", .Str(group.label.clone()))
+    out.push("items", ocext.list(group.items.clone()))
+    out.finish()
+}
+
+pub fn mention_groups(guests: Vec<std.json.Value>, body: std.json.Value) -> Answer needs { Service } {
+    let query = ""
+    let directory: Option<str> = .None
+    if body.is_object() {
+        if occonfig.field(body.clone(), "query").as_str() is .Some(s) { query = js_slice(s.clone(), 200) }
+        if occonfig.field(body.clone(), "directory").as_str() is .Some(s) { if !s.is_empty() { directory = .Some(s.clone()) } }
+    }
+    let groups: Vec<std.json.Value> = []
+    for guest in mention_guests(guests) {
+        match mention_ask(guest, query.clone(), directory.clone()) {
+            .Some(group) => groups.push(group_value(group)),
+            .None => {},
+        }
+    }
+    let out = std.json.object()
+    out.push("groups", ocext.list(groups))
+    answer_json(200, out.finish())
+}
+
+pub fn mention_text(guest: std.json.Value, body: std.json.Value) -> Answer needs { Service } {
+    let id = ""
+    if body.is_object() {
+        if occonfig.field(body, "id").as_str() is .Some(s) { id = s.clone() }
+    }
+    if id.is_empty() { return answer_json(400, error_body("BAD_REQUEST")) }
+    if !guest.is_object() || !occonfig.truthy(occonfig.field(guest.clone(), "mentions")) || !is_mention_guest(guest.clone()) {
+        return answer_json(404, error_body("NOT_FOUND"))
+    }
+    if !occonfig.truthy(occonfig.field(guest.clone(), "service")) {
+        return answer_json(502, error_body("MENTION_FAILED"))
+    }
+    let request_body = std.json.object()
+    request_body.push("id", .Str(id.clone()))
+    let request = Ask {
+        method: "POST".clone(), path: MENTIONS_RESOLVE_PATH.clone(), query: [],
+        body: .Some(request_body.finish().encode()), accept: "application/json".clone(),
+        timeout_ms: MENTIONS_RESOLVE_TIMEOUT_MS, idle_ms: idle_ms(guest.clone()),
+        max_bytes: RESOLVE_ANSWER_MAX,
+    }
+    let got = match Service.ask(guest, request) {
+        .Ok(g) => g,
+        .Err(_) => return answer_json(502, error_body("MENTION_FAILED")),
+    }
+    if got.status != 200 { return answer_json(502, error_body("MENTION_FAILED")) }
+    let payload = std.json.Value.parse(got.body) ?? return answer_json(502, error_body("MENTION_FAILED"))
+    if !payload.is_object() { return answer_json(502, error_body("MENTION_FAILED")) }
+    let text = match string_trimmed(get_field(payload, "text"), 1, MENTION_TEXT_MAX) {
+        .Ok(s) => s,
+        .Err(_) => return answer_json(502, error_body("MENTION_FAILED")),
+    }
+    let out = std.json.object()
+    out.push("text", .Str(text))
+    answer_json(200, out.finish())
+}
