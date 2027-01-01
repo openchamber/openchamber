@@ -91,7 +91,7 @@ function probe(port, signal, socketPath, token) {
       response.on('end', () => {
         try {
           const health = JSON.parse(text);
-          if (response.statusCode !== 200 || health.runtime !== 'blood' || health.status !== 'ok') {
+          if (response.statusCode !== 200 || !['desktop', 'web'].includes(health.runtime) || health.status !== 'ok') {
             throw new Error('Blood server unavailable');
           }
           resolve(health);

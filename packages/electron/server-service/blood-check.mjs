@@ -43,7 +43,7 @@ const first = token();
 const second = token();
 const check = async (port, bearer, status) => {
   const base = `http://127.0.0.1:${port}`;
-  assert.equal((await (await fetch(`${base}/health`)).json()).runtime, 'blood');
+  assert.equal((await (await fetch(`${base}/health`)).json()).runtime, 'desktop');
   const headers = { origin: 'openchamber-ui://app', authorization: `Bearer ${bearer}` };
   const response = await fetch(`${base}/api/config/settings`, { headers });
   assert.equal(response.status, status);

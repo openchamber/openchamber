@@ -46,7 +46,7 @@ async function exercise(slot, previous, next) {
   try {
     assert.ok(Number.isInteger(port) && port > 0 && pid > 1);
     assert.equal(command('status').instances[0].pid, pid);
-    assert.equal((await (await request('/health')).json()).runtime, 'blood');
+    assert.match((await (await request('/health')).json()).runtime, /^(desktop|web)$/);
     assert.equal((await request('/')).status, 200);
     assert.equal((await request('/api/session-warming')).status, 401);
     assert.equal(command('projects', '--port', String(port)).projects[0].path, directory);
