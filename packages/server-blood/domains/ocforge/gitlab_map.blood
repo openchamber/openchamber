@@ -64,7 +64,7 @@ pub fn lab_map_labels(v: std.json.Value) -> std.json.Value {
     }
     list(out)
 }
-pub fn lab_map_project(api: LabApi, v: std.json.Value, remote: Option<str> = .None) -> std.json.Value {
+pub fn lab_map_project(api: LabApi, v: std.json.Value, remote: Option<str> = .None) -> std.json.Value needs { Host } {
     if !v.is_object() { return undef() }
     let id = g(v, "id")
     let path = g(v, "path_with_namespace")
@@ -102,11 +102,11 @@ pub fn lab_map_project(api: LabApi, v: std.json.Value, remote: Option<str> = .No
     if remote is .Some(r) { rows.push(("remoteName", s(r))) }
     obj(rows)
 }
-priv fn lab_remote_on_path(candidate: str, origin: str, expected: str) -> bool {
+priv fn lab_remote_on_path(candidate: str, origin: str, expected: str) -> bool needs { Host } {
     let hit = lab_parse_remote(candidate, origin, "", []) ?? return false
     lower(hit.0) == expected
 }
-fn lab_upgrade_url(raw: str, instance: str) -> str {
+fn lab_upgrade_url(raw: str, instance: str) -> str needs { Host } {
     let u = parse_url(raw) ?? return raw.clone()
     if u.protocol != "http:" { return raw.clone() }
     let origin = normalize("gitlab", instance) catch { Fail { .. } => return raw.clone() }

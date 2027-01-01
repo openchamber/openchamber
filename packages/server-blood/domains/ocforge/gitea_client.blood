@@ -32,13 +32,13 @@ pub fn network_fail(h: Heard) -> Fail {
     if h.error == "timeout" { return Fail { message: "This operation was aborted", kind: "unreachable" } }
     Fail { message: "fetch failed", kind: if h.error == "blocked" { "" } else { "unreachable" } }
 }
-priv fn gitea_refused(api: Api, h: Heard) -> Fail {
+priv fn gitea_refused(api: Api, h: Heard) -> Fail needs { Host } {
     let said = t(h.json() ?? .Null, "message")
     let kind = if h.status == 401 { "invalid-token" } else if h.status == 429 || h.status >= 500 { "temporarily-unavailable" } else { "provider-error" }
     Fail { message: if said.is_empty() { "${label(api.provider)} request failed with status ${h.status}" } else { said }, status: h.status, kind }
 }
 
-priv fn gitea_ask(api: Api, call: Call) -> Ask fails { Fail } {
+priv fn gitea_ask(api: Api, call: Call) -> Ask needs { Host } fails { Fail } {
     let base = "${api.origin}/api/${api.root}v1/"
     let path = call.path.clone()
     while path.starts_with("/") { path = tail(path, 1) }
@@ -55,7 +55,7 @@ priv fn gitea_ask(api: Api, call: Call) -> Ask fails { Fail } {
     Ask { url, method: call.method.clone(), headers, body, ms: 15000, redirect: "manual" }
 }
 // None asks for another attempt.
-priv fn gitea_heard(api: Api, call: Call, move h: Heard, final: bool) -> Option<Got> fails { Fail } {
+priv fn gitea_heard(api: Api, call: Call, move h: Heard, final: bool) -> Option<Got> needs { Host } fails { Fail } {
     if !h.error.is_empty() { if final { fail network_fail(h) }; return .None }
     if h.status >= 300 && h.status < 400 { fail provider_error("${label(api.provider)} answered with a redirect; requests stay on the instance", h.status) }
     if h.ok() {
@@ -95,7 +95,7 @@ pub fn gitea_many(api: Api, calls: Vec<Call>, width: u64) -> Vec<Result<Got, Fai
     }
     out
 }
-priv fn gitea_judged(api: Api, call: Call, h: Heard) -> Got fails { Fail } { gitea_heard(api, call, h.clone(), true)? ?? fail provider_error("fetch failed") }
+priv fn gitea_judged(api: Api, call: Call, h: Heard) -> Got needs { Host } fails { Fail } { gitea_heard(api, call, h.clone(), true)? ?? fail provider_error("fetch failed") }
 pub fn gitea_get(api: Api, path: str, query: Vec<(str, str)> = []) -> std.json.Value needs { Host } fails { Fail } {
     gitea_call(api, Call { path: path.clone(), query: query.clone() })?.value
 }

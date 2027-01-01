@@ -60,7 +60,7 @@ priv fn cli_view(provider: str, instance: str, user: std.json.Value, current: bo
         ("providerUserStatus", s("available")), ("user", placed(user, provider, instance)), ("current", b(current)), ("source", s("cli")), ("status", s("valid"))])
 }
 
-pub fn not_connected(provider: str, instance: str, account: str) -> Fail {
+pub fn not_connected(provider: str, instance: str, account: str) -> Fail needs { Host } {
     Fail { message: "${label(provider)} is not connected", status: 401, kind: "account-unavailable", extra: if account.is_empty() { .Null } else { identity(provider, instance, account) } }
 }
 

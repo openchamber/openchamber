@@ -2,7 +2,7 @@ namespace ocforge
 
 // Mutations on Gerrit, as gerrit/resources.ts and gerrit/provider.ts write them.
 priv fn gerrit_cannot() -> Fail { err("This source control provider does not support this operation", "SOURCE_CONTROL_CAPABILITY_UNSUPPORTED", 501) }
-pub fn gerrit_intent(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+pub fn gerrit_intent(provider: str, route: str, input: std.json.Value, context: Context) -> Intent needs { Host } fails { Fail } {
     let allowed: Vec<str> = ["/pr/merge", "/pr/ready", "/pr/draft", "/pr/review", "/pr/review/comment",
         "/pr/review/comment/update", "/pr/review/comment/delete", "/pr/review/discard", "/pr/comment", "/pr/thread/reply", "/pr/state", "/pr/reviewers"]
     if !allowed.contains(route.clone()) { fail gerrit_cannot() }

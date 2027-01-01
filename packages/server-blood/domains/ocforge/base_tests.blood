@@ -1,19 +1,23 @@
 namespace ocforge
 test "addresses parse as the URL class parses them" {
-    let u = parse_url("HTTPS://User:p%40@Git.Example.com:443/a/../b/./c?x=1#f") ?? Url {}
-    assert u.href() == "https://User:p%40@git.example.com/b/c?x=1#f"
-    assert parse_url("https://").is_none()
-    assert parse_url("nope").is_none()
-    assert (ssh_address("git@host.example:2222") ?? ("", 0)) == ("host.example", 2222)
-    assert (normalize("gitlab", "Git.lan:8443") ?? "") == "https://git.lan:8443"
-    assert (normalize("gitlab", "http://git.lan") ?? "") == "http://git.lan"
-    assert (normalize("gitlab", "http://git.example.com") catch { Fail { message, .. } => message }) == "GitLab instances must use HTTPS"
-    assert (normalize("github", "https://ghe.example.com/") ?? "") == "ghe.example.com"
-    assert public_list().len() == 5
-    assert component("a b/ї") == "a%20b%2F%D1%97"
-    assert query([("a b", "c/d")]) == "a+b=c%2Fd"
-    assert pretty(obj([("a", list([])), ("b", list([n(1)])), ("c", undef())])) == "{\n  \"a\": [],\n  \"b\": [\n    1\n  ]\n}"
-    assert dump(g(describe("github"), "capabilities")).len() > 10
+    let files: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new(std.sync.Mutex.new(Map.new()))
+    defer files.release_mutex()
+    provide { Host.Fake(files) } {
+        let u = parse_url("HTTPS://User:p%40@Git.Example.com:443/a/../b/./c?x=1#f") ?? Url {}
+        assert u.href() == "https://User:p%40@git.example.com/b/c?x=1#f"
+        assert parse_url("https://").is_none()
+        assert parse_url("nope").is_none()
+        assert (ssh_address("git@host.example:2222") ?? ("", 0)) == ("host.example", 2222)
+        assert (normalize("gitlab", "Git.lan:8443") ?? "") == "https://git.lan:8443"
+        assert (normalize("gitlab", "http://git.lan") ?? "") == "http://git.lan"
+        assert (normalize("gitlab", "http://git.example.com") catch { Fail { message, .. } => message }) == "GitLab instances must use HTTPS"
+        assert (normalize("github", "https://ghe.example.com/") ?? "") == "ghe.example.com"
+        assert public_list().len() == 5
+        assert component("a b/ї") == "a%20b%2F%D1%97"
+        assert query([("a b", "c/d")]) == "a+b=c%2Fd"
+        assert pretty(obj([("a", list([])), ("b", list([n(1)])), ("c", undef())])) == "{\n  \"a\": [],\n  \"b\": [\n    1\n  ]\n}"
+        assert dump(g(describe("github"), "capabilities")).len() > 10
+    }
 }
 
 layer Host.Fake(files: std.sync.Shared<std.sync.Mutex<Map<str, str>>>): Host {

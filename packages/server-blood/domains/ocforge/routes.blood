@@ -103,7 +103,7 @@ priv fn unsupported() -> Answer { said(501, "This source control provider does n
 priv fn bad(message: str) -> Answer { reply(400, obj([("error", s(message))])) }
 pub fn no_provider() -> Answer { said(404, "Source control provider is unavailable", "SOURCE_CONTROL_PROVIDER_UNAVAILABLE") }
 
-priv fn instance_in(hit: Hit) -> str fails { Fail } {
+priv fn instance_in(hit: Hit) -> str needs { Host } fails { Fail } {
     let asked = q(hit.req, "instance")
     normalize(hit.provider, if asked.is_empty() && hit.provider == "github" { "github.com" } else { asked })?
 }
@@ -118,13 +118,13 @@ priv fn trusted_read(hit: Hit, instance: str) -> Context needs { Host } fails { 
 priv const READS: [(str, str); 14] = [("/pr/status", "changeRequests"), ("/references/labels", "labels"), ("/references/reviewers", "reviewers"), ("/references", "referencePicker"),
     ("/references/detail", "referencePicker"), ("/pr/review/state", "reviewDrafts"), ("/references/status", "referencePicker"), ("/pulls/list", "changeRequests"), ("/pulls/context", "changeRequests"),
     ("/issues/list", "issues"), ("/issues/get", "issues"), ("/issues/comments", "issues"), ("/repo/upstream", "projects"), ("/repo/branches", "projects")]
-priv fn revision_problem(provider: str, v: std.json.Value) -> str {
+priv fn revision_problem(provider: str, v: std.json.Value) -> str needs { Host } {
     if is_undef(v) || is_text(v) && text(v).is_empty() { return "" }
     if !truthy(cap(provider, "revisions")) { return "This source control provider does not keep change request revisions" }
     let x = lower(trim(text(v)))
     if is_text(v) && x.len() == 40 && all_hex(x) { "" } else { "revision must be a full commit SHA" }
 }
-priv fn read_refusal(hit: Hit) -> Option<Answer> {
+priv fn read_refusal(hit: Hit) -> Option<Answer> needs { Host } {
     let req = hit.req.clone()
     let project = project_of(hit)
     let named = project.is_object()

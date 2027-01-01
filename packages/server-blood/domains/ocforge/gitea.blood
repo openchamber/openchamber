@@ -107,12 +107,12 @@ priv fn network(session: Session, directory: str, project: std.json.Value, remot
     }
     fail missing("${label(api.provider)} repository is outside the bound repository network")
 }
-priv fn need_pull(api: Api, raw: std.json.Value, project: std.json.Value) -> std.json.Value fails { Fail } {
+priv fn need_pull(api: Api, raw: std.json.Value, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
     let out = gitea_pull(api, raw, project)
     if is_undef(out) { fail odd("${label(api.provider)} returned an invalid pull request") }
     out
 }
-priv fn need_issue(api: Api, raw: std.json.Value, project: std.json.Value) -> std.json.Value fails { Fail } {
+priv fn need_issue(api: Api, raw: std.json.Value, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
     if !gone(g(raw, "pull_request")) { fail missing("${label(api.provider)} issue #${show(g(raw, "number"))} is a pull request") }
     let out = gitea_issue(api, raw, project)
     if is_undef(out) { fail odd("${label(api.provider)} returned an invalid issue") }

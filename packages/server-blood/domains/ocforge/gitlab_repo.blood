@@ -23,7 +23,7 @@ fn lab_scp_remote(value: str) -> Option<(str, str)> {
     if path.starts_with("/") || host.is_empty() { return .None }
     .Some((lower(host), path))
 }
-pub fn lab_parse_remote(raw: str, instance: str, ssh_url: str, aliases: Vec<str>) -> Option<(str, str)> {
+pub fn lab_parse_remote(raw: str, instance: str, ssh_url: str, aliases: Vec<str>) -> Option<(str, str)> needs { Host } {
     let value = trim(raw)
     if value.is_empty() { return .None }
     let origin = normalize("gitlab", instance) catch { Fail { .. } => return .None }

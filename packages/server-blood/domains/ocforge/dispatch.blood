@@ -2,10 +2,10 @@ namespace ocforge
 
 // Sends each question to the service that knows it.
 priv fn cannot() -> Fail { err("This source control provider does not support this operation", "SOURCE_CONTROL_CAPABILITY_UNSUPPORTED", 501) }
-pub fn intent_of(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+pub fn intent_of(provider: str, route: str, input: std.json.Value, context: Context) -> Intent needs { Host } fails { Fail } {
     match provider { "gitlab" => lab_intent(provider, route, input, context)?, "gerrit" => gerrit_intent(provider, route, input, context)?, "github" => hub_intent(provider, route, input, context)?, _ => gitea_intent(provider, route, input, context)? }
 }
-pub fn writes(provider: str, route: str) -> bool {
+pub fn writes(provider: str, route: str) -> bool needs { Host } {
     if provider == "github" { return !hub_operation(route).is_empty() }
     if provider == "gerrit" { return one_of(route, ["/pr/merge", "/pr/ready", "/pr/draft", "/pr/review", "/pr/review/comment", "/pr/review/comment/update", "/pr/review/comment/delete", "/pr/review/discard", "/pr/comment", "/pr/thread/reply", "/pr/state", "/pr/reviewers"]) }
     if provider == "gitlab" && route == "/pr/thread/start" { return true }
@@ -108,7 +108,7 @@ pub struct Signed {
     pub pending: bool = false
     pub body: std.json.Value
 }
-pub fn has_device(provider: str) -> bool { gg(describe(provider), "authMethods.device").as_bool() == .Some(true) }
+pub fn has_device(provider: str) -> bool needs { Host } { gg(describe(provider), "authMethods.device").as_bool() == .Some(true) }
 pub fn device_start(provider: str, instance: str) -> Device needs { Host } fails { Fail } {
     match provider { "gitlab" => lab_device_start(provider, instance)?, "gerrit" => gerrit_device_start(provider, instance)?, "github" => hub_device_start(provider, instance)?, _ => fail cannot() }
 }

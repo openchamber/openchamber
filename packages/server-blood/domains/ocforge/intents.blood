@@ -6,8 +6,8 @@ pub struct Intent {
     pub input: std.json.Value
     pub digest: std.json.Value
 }
-priv fn cap(provider: str, path: str) -> std.json.Value { gg(describe(provider), "capabilities.$path") }
-priv fn feature(provider: str, name: str) -> bool { gg(describe(provider), "features.$name").as_bool() == .Some(true) }
+priv fn cap(provider: str, path: str) -> std.json.Value needs { Host } { gg(describe(provider), "capabilities.$path") }
+priv fn feature(provider: str, name: str) -> bool needs { Host } { gg(describe(provider), "features.$name").as_bool() == .Some(true) }
 
 pub const MUTATION_ROUTES: [(str, str); 37] = [
     ("/pr/create", "changeRequests"), ("/pr/update", "changeRequests"), ("/pr/merge", "merge"), ("/pr/ready", "draftChangeRequests"), ("/pr/draft", "draftConversion"),
@@ -20,7 +20,7 @@ pub const MUTATION_ROUTES: [(str, str); 37] = [
     ("/discussions/answer", "discussions"), ("/discussions/labels", "discussions"), ("/discussions/update", "discussions"), ("/pr/base", "changeRequests"),
     ("/pr/update-branch", "changeRequests"), ("/pr/rebase", "changeRequests")]
 
-pub fn standard_kind(provider: str, route: str) -> str {
+pub fn standard_kind(provider: str, route: str) -> str needs { Host } {
     match route {
         "/pr/create" => "change-request-create", "/pr/update" => "change-request-update", "/pr/merge" => "change-request-merge", "/pr/ready" => "change-request-ready",
         "/pr/draft" => "change-request-draft", "/pr/review" => "change-request-review", "/pr/review/comment" => "change-request-review-comment",
@@ -40,7 +40,7 @@ pub fn standard_kind(provider: str, route: str) -> str {
     }
 }
 
-pub fn comment_text(provider: str, v: std.json.Value, required: bool) -> std.json.Value fails { Fail } {
+pub fn comment_text(provider: str, v: std.json.Value, required: bool) -> std.json.Value needs { Host } fails { Fail } {
     if is_undef(v) && !required { return undef() }
     if !is_text(v) || trim(text(v)).is_empty() || units(text(v)) > count(gg(describe(provider), "limits"), "commentMaxLength") {
         fail mutation_err("body is required and must fit a ${label(provider)} comment")
@@ -72,7 +72,7 @@ priv fn draft_comment_id(v: std.json.Value) -> str fails { Fail } {
     if id.len() > 200 || !ssh_word(id, "_:=-") { fail mutation_err("commentId is invalid") }
     id
 }
-pub fn review_position(provider: str, input: std.json.Value) -> std.json.Value fails { Fail } {
+pub fn review_position(provider: str, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
     let path = g(input, "path")
     let line = g(input, "line")
     let start = g(input, "startLine")
@@ -93,7 +93,7 @@ pub fn review_position(provider: str, input: std.json.Value) -> std.json.Value f
 }
 priv fn whole(kind: str, input: std.json.Value) -> Intent { Intent { kind: kind.clone(), input: input.clone(), digest: input.clone() } }
 
-priv fn votes_intent(provider: str, kind: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+priv fn votes_intent(provider: str, kind: str, input: std.json.Value, context: Context) -> Intent needs { Host } fails { Fail } {
     if has(input, "verdict") { fail mutation_err("${label(provider)} reviews are votes; update the app to review here") }
     if count(context.target, "number") == 0 || t(context.target, "headSha").is_empty() { fail mutation_err("target number and head SHA are required") }
     let votes = or(g(input, "votes"), obj([]))
@@ -111,7 +111,7 @@ priv fn votes_intent(provider: str, kind: str, input: std.json.Value, context: C
 }
 
 // The same checks for every service; GitHub and Gerrit add their own routes.
-pub fn standard_intent(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+pub fn standard_intent(provider: str, route: str, input: std.json.Value, context: Context) -> Intent needs { Host } fails { Fail } {
     let kind = standard_kind(provider, route)
     if kind.is_empty() { fail mutation_err("Source control mutation is unsupported") }
     let target = context.target.clone()
@@ -215,7 +215,7 @@ pub fn standard_intent(provider: str, route: str, input: std.json.Value, context
     }
 }
 priv fn named(kind: str, field: str, rows: Vec<str>) -> Intent { Intent { kind: kind.clone(), input: obj([("names", texts(rows))]), digest: obj([(field.clone(), texts(rows))]) } }
-priv fn state_intent(provider: str, kind: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+priv fn state_intent(provider: str, kind: str, input: std.json.Value, context: Context) -> Intent needs { Host } fails { Fail } {
     if count(context.target, "number") == 0 || !one_of(t(input, "state"), ["open", "closed"]) { fail mutation_err("target number and state are required") }
     if has(input, "reason") { fail mutation_err("${label(provider)} closes without a reason") }
     whole(kind, obj([("state", g(input, "state"))]))
@@ -227,7 +227,7 @@ priv fn head_intent(kind: str, input: std.json.Value, context: Context) -> Inten
     if has(context.target, "headSha") && t(context.target, "headSha") != sha { fail mutation_err("expectedHeadSha does not match the target head") }
     whole(kind, obj([("expectedHeadSha", s(sha))]))
 }
-priv fn dismiss_intent(provider: str, kind: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+priv fn dismiss_intent(provider: str, kind: str, input: std.json.Value, context: Context) -> Intent needs { Host } fails { Fail } {
     needs_number(context)?
     let title = label(provider)
     let wanted = g(input, "dismissed")

@@ -40,7 +40,7 @@ priv fn gerrit_scp_remote(value: str) -> Option<(str, str)> {
     .Some((host, path))
 }
 // One remote address as the Gerrit project it names, or None.
-pub fn gerrit_parse_remote(raw: str, instance: str) -> Option<GerritRemote> {
+pub fn gerrit_parse_remote(raw: str, instance: str) -> Option<GerritRemote> needs { Host } {
     let value = trim(raw)
     if value.is_empty() { return .None }
     let origin = normalize("gerrit", instance) catch { Fail { .. } => return .None }
@@ -67,7 +67,7 @@ priv fn tracking_remote(tracking: str) -> str {
     if spot(tracking, "/") is .Some(i) { if i > 0 { return cut(tracking, 0, i) } }
     ""
 }
-priv fn remote_parsed(remote: std.json.Value, instance: str) -> Option<GerritRemote> {
+priv fn remote_parsed(remote: std.json.Value, instance: str) -> Option<GerritRemote> needs { Host } {
     let push = t(remote, "pushUrl")
     let fetch = t(remote, "fetchUrl")
     let raw = if push.is_empty() { fetch.clone() } else { push.clone() }

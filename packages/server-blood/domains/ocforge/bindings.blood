@@ -22,7 +22,7 @@ priv fn need(v: std.json.Value, name: str, who: Asker = .Binding) -> str fails {
 priv fn exact(input: std.json.Value, names: Vec<str>) fails { Fail } {
     for name in names { if need(g(input, name), name)? != t(input, name) { fail bind_err("$name is invalid") } }
 }
-priv fn need_instance(provider: str, v: std.json.Value, who: Asker = .Binding) -> str fails { Fail } {
+priv fn need_instance(provider: str, v: std.json.Value, who: Asker = .Binding) -> str needs { Host } fails { Fail } {
     let value = need(v, "instance", who)?
     provider_instance(provider, value) ?? fail asker_err(who, "instance is invalid")
 }
@@ -144,7 +144,7 @@ priv fn binding_swap(id: str, expected: u64, draft: std.json.Value) -> std.json.
     record
 }
 
-priv fn grants_account(x: std.json.Value, provider: str, instance: str, account: str) -> bool {
+priv fn grants_account(x: std.json.Value, provider: str, instance: str, account: str) -> bool needs { Host } {
     if t(x, "mode") != "managed" { return false }
     let r = parse_reference(t(x, "credentialId")) ?? return false
     r.transport == "https" && r.provider == provider && same_instance(provider, r.instance, instance) && r.credential == account

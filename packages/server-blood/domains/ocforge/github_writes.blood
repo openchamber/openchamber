@@ -80,7 +80,7 @@ priv fn hub_names(v: std.json.Value, name: str, limit: u64) -> std.json.Value fa
     texts(out)
 }
 priv fn yes_or_no(v: std.json.Value, name: str, missing: bool) fails { Fail } { if v.as_bool().is_none() && !(missing && is_undef(v)) { fail mutation_err("$name is invalid") } }
-pub fn hub_intent(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+pub fn hub_intent(provider: str, route: str, input: std.json.Value, context: Context) -> Intent needs { Host } fails { Fail } {
     let op = hub_operation(route)
     if op.is_empty() { fail mutation_err("Source control mutation is unsupported") }
     let fields = intent_fields(op, if input.is_object() { input } else { obj([]) }, context)?
@@ -89,7 +89,7 @@ pub fn hub_intent(provider: str, route: str, input: std.json.Value, context: Con
     if has(fields, "addLabels") { digest = obj([("add", g(fields, "addLabels")), ("remove", g(fields, "removeLabels"))]) }
     Intent { kind: if own_kind(op) { op.clone() } else { "change-request-$op" }, input: clean(fields), digest: with(digest, "kind", s(op)) }
 }
-priv fn intent_fields(op: str, body: std.json.Value, context: Context) -> std.json.Value fails { Fail } {
+priv fn intent_fields(op: str, body: std.json.Value, context: Context) -> std.json.Value needs { Host } fails { Fail } {
     let target = context.target.clone()
     if op == "create" {
         let title = asked_text(g(body, "title"), "title")?
