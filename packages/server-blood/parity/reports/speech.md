@@ -37,7 +37,8 @@ Callers: the owner, a paired phone, another machine, nobody, a wrong key. Provid
 - Recognition, Kokoro and Piper run in a copy of the server itself instead of a Node process. A crash reads `Dictation worker exited (code null, signal …)` in both, with other words of the engine after it. A model the engine refuses reads `Failed to create offline recognizer` in both, and the old server added its whole configuration.
 - The correction of a dictation asks OpenCode for its models each time. The old server kept the list for 30 seconds.
 - At most four downloads run at once, and four dictations through servers. More wait their turn. The old server had no limit.
-- For a few seconds after a start, until OpenCode answers, the lists of providers and voice models are 503 here.
+- In the first moments of a start the old server says 409 to speech through OpenCode, because it does not know yet who manages it, and then 503. Here it is 503 from the beginning.
+- Speech through OpenCode waits up to ten seconds for a folder that lists no plugins yet. The old server sends the text at once, and a folder without its plugins can send it to the wrong host.
 - The name and version of the OpenAI library (`user-agent`, `x-stainless-*`) are not sent to speech servers.
 
 ## Protections of this server that are gone
@@ -51,10 +52,15 @@ The old server had none of them, and a phone that is let in could already do the
 
 Models in the GGUF format, the `speech-inbox` folder and two routes of an unreleased desktop build are gone too: the old server never had them.
 
+## While OpenCode starts
+
+`stand.ts --managed --late=6000` holds OpenCode back for six seconds and asks each server every second from its first one on. The lists of providers and of voice models are 503 with the same words in both servers until OpenCode is ready, without waiting. Keys, speech status, dictation status and voices of an own server answer at once in both.
+
+A listener who leaves while others wait for the same engine gives up the place (`blood test`, `speech_download_tests.blood`).
+
 ## Not compared
 
 - Removal of the previous Parakeet Ultra folder once the new one is there: it needs the whole archive of the real release.
-- A listener who leaves while others wait for the same engine.
 - macOS and Windows: `say` with a real voice, the MLX engines of Apple computers, unpacking with Windows' own `tar` (the old server brought 7-Zip).
 - Qwen TTS with its real engine. Its download, refusals and program are compared. The program is the old one byte for byte.
 - Qwen3 ASR, Whisper turbo and large, Parakeet v3, Ultra and Ukrainian with real models. They share the code of the two that were run.

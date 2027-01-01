@@ -1268,9 +1268,10 @@ const startEmbeddedServer = async (config) => {
   localStartup.signal.throwIfAborted();
   applyLocalServerEnv(process.env, config, paths);
   const start = paths.bloodRoot
-    ? (options) => startDesktopBlood({
+    ? async (options) => startDesktopBlood({
       ...paths, userDataDir: app.getPath('userData'), settingsPath: settingsFilePath(), appVersion: APP_VERSION,
       packaged: app.isPackaged, resourcesPath: process.resourcesPath,
+      loginShellEnv: await startShellEnvironmentProbe().catch(() => null),
     }, {
       ...options,
       signal: localStartup.signal,

@@ -93,7 +93,8 @@ priv fn launch_proxy(config: Access, plugin: ocprocess.RetryPlugin) -> Vec<str> 
         if !value.is_empty() { out.push("$name=$value"); out.push("${std.text.ascii_lower_str(name)}=$value") }
     }
     // Node sends its own requests through a proxy only when told to.
-    if !plugin.node.is_empty() { out.push("NODE_USE_ENV_PROXY=1") }
+    let program = config.opencode_binary.replace("\\", "/")
+    if !plugin.node.is_empty() || program.ends_with("/opencode-server/launch") || program.ends_with("/opencode-server/launch.exe") { out.push("NODE_USE_ENV_PROXY=1") }
     out
 }
 
