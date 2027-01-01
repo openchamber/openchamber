@@ -221,6 +221,8 @@ test "archive members cannot leave the engine folder" {
         (Member { name: "python/out", data: "", kind: "1", target: "python/lib/json.py" }, plain.clone(), "changed python"),
         (Member { name: "python/ok", data: "x" }, wheel("../../escaped", "x"), "asset numpy.whl"),
         (Member { name: "python/ok", data: "x" }, wheel("/escaped", "x"), "asset numpy.whl"),
+        (Member { name: "python/ok", data: "x" }, wheel("a.data/platlib/../../../escaped", "x"), "asset numpy.whl"),
+        (Member { name: "python/ok", data: "x" }, wheel("a.data/platlib//escaped", "x"), "asset numpy.whl"),
     ]
     provide { std.sys.Host } {
         for (member, module, want) in cases {
@@ -245,6 +247,29 @@ priv fn speech_hosts() -> Vec<(str, str, str)> {
     out.push(("qwen3-tts-0.6b", "darwin-arm64", "mlx"))
     out.push(("holos-uk-v1", "darwin-arm64", "mlx"))
     out
+}
+
+test "a library kept in the data folder of a wheel lands beside its package, also in an engine installed earlier" {
+    provide { std.sys.Host } {
+        for (name, place) in [("trie-1.data/platlib/cpp.dll", "cpp.dll"), ("trie-1.data/purelib/trie/a.py", "trie/a.py"),
+            ("trie-1.data/scripts/run", "trie-1.data/scripts/run"), ("trie/x.data/platlib/b", "trie/x.data/platlib/b")] {
+            let temp = std.r#test.TempDir.with_prefix("speech-tree")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            let base = temp.path().clone()
+            let tree = engine(base, python_archive(python_members()), wheel(name, "library"))?
+            std.sys.Fs.make_dir_all("$base/a")?
+            speech_unpack(tree, "$base/dl", "$base/a")?
+            assert std.sys.Fs.read_text("$base/a/runtime/$place")? == "library"
+            if place == name { continue }
+            // The folders of the wheel stay, as its own entries create them.
+            std.sys.Fs.make_dir_all("$base/a/runtime/${std.path.parent(name)?}")?
+            let digest = speech_code_digest("$base/a", speech_entries("$base/a", false)?)?
+            std.sys.Fs.rename("$base/a/runtime/$place", "$base/a/runtime/$name")?
+            assert speech_code_digest("$base/a", speech_entries("$base/a", false)?)? != digest
+            speech_tree_repair("$base/a")
+            assert speech_code_digest("$base/a", speech_entries("$base/a", false)?)? == digest
+        }
+    }
 }
 
 test "only an engine with a known digest is offered" {
