@@ -485,7 +485,7 @@ priv fn rename_loop(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     let repo: std.sync.Mutex<RepoOwner> = std.sync.Mutex.new(RepoOwner {})
     defer { let _ = std.sync.Mutex.into_inner(move repo) }
-    let meta = http.RequestMeta { request_id: 1, conn_id: http.ConnId { slot: 1, gen: 1 }, route_id: 274 }
+    let meta = http.RequestMeta { request_id: OWN_WORK, conn_id: http.ConnId { slot: 1, gen: 1 }, route_id: 274 }
     while !queue.with_mutex({ mut q => q.stopped }) {
         let ids = pages.with_mutex { mut p => std.mem.replace(mut p.chat_renames, []) }
         for id in ids { rename_one(config, env, meta, pages, repo, id) }

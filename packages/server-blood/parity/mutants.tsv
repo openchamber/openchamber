@@ -24,3 +24,5 @@ forged_session_taken	signin	domains/ocuisecret/session.blood	    if !std.crypto.
 machine_work_for_device	signin	server/machine_actions.blood	        if valid || restricted { return .Reply(json(403,r#"{"error":"Only another OpenChamber that added this one as a machine may do this","code":"hub_only"}"#)) }	        if valid { return .Proceed }
 foreign_write_taken	signin	server/access_image.blood	    if writing && !sc_inbound_webhook(	    if writing && config.ui_password.is_empty() && !sc_inbound_webhook(
 key_beats_session	signin	server/login.blood	{ "authorization" } else { "cookie" }	{ "cookie" } else { "authorization" }
+squad_worker_runs_free	sessions	server/agent_callbacks.blood	field_text(link, "kind") != "workflow-agent"	field_text(link, "kind") == "workflow-agent"
+moved_queue_left_behind	sessions	server/queue_api.blood	    owner.with_mutex { mut q => queue_moves(mut q, config) }	    owner.with_mutex { mut q => if false { queue_moves(mut q, config) } }
