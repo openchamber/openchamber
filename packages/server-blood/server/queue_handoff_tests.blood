@@ -43,7 +43,7 @@ test "mixed queues reconcile compact by ID and keep scheduled provenance private
     assert again.take_all("ses_work")?.len() == 1
     assert again.ids("ses_work") == ["task1"]
     let rollback = std.json.Value.parse(r#"{"version":1,"revision":45,"sessions":{"ses_work":{"directory":"/work","items":[{"id":"task2","text":"next occurrence","scheduledTask":{"projectId":"project","taskId":"task"},"sendConfig":{}}]}}}"#)?
-    assert queue_import(mut again, "/work", rollback) == .Some(true)
+    assert queue_import(mut again, "/work", rollback) == .Some(false)
     let returned = ocqueue.Queue.restore(again.checkpoint(), "three", 600)?
     // One message per schedule waits in a chat, as in web.
     assert returned.ids("ses_work") == ["task1"]

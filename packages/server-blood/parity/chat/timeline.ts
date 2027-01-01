@@ -20,11 +20,14 @@ export class Timeline {
     if (!Number.isInteger(value) || Math.abs(away) > 800 * DAY) return String(value);
     if (value % MINUTE === 0) return `<${new Date(value).toISOString()}>`;
     if (Math.abs(away) > 40 * DAY) return String(value);
+    // Between two stretches the exact distance hangs on how long the steps took.
+    const stretch = this.starts.slice(0, -1).findLastIndex((start, i) => value >= start && value < Math.min(start + 3 * MINUTE, this.starts[i + 1]));
+    if (stretch >= 0) return `<clock ${stretch}>`;
     const minutes = Math.round(away / MINUTE);
     if (minutes === 0 || minutes === -1) return '<now>';
-    // Between two stretches the exact distance hangs on how long the steps took.
-    const stretch = this.starts.slice(0, -1).findLastIndex((start) => value >= start && value < start + 3 * MINUTE);
-    if (stretch >= 0) return `<clock ${stretch}>`;
+    // "Now" plus the time left until a minute, with the clock read twice.
+    const whole = Math.round(value / MINUTE) * MINUTE;
+    if (away > 0 && Math.abs(value - whole) < 20) return `<${new Date(whole).toISOString()}>`;
     return `<now ${minutes > 0 ? '+' : ''}${minutes} min>`;
   }
   iso(text: string): string { const shown = this.number(Date.parse(text)); return /^<(now|clock)/.test(shown) ? `${shown.slice(0, -1)} iso>` : text; }

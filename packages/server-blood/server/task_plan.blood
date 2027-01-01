@@ -17,7 +17,12 @@ priv struct TaskResult {
 priv enum TaskOwner { Gone, Alive(str), Unknown }
 
 /// Which process had this number: the boot and the moment it started.
-priv fn task_process(pid: u64) -> TaskOwner needs { std.sys.Fs } {
+priv fn task_process(pid: u64) -> TaskOwner needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if !(std.os.target() is .Linux) {
+        if pid == 0 || !task_alive(pid) { return .Gone }
+        let name = process_instance(pid)
+        return if name.is_empty() { .Unknown } else { .Alive(name) }
+    }
     if pid == 0 || !(std.sys.Fs.exists("/proc/$pid") ?? true) { return .Gone }
     let boot = std.text.ascii_lower_str((std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id") ?? "").trim())
     let line = std.sys.Fs.read_text("/proc/$pid/stat") ?? return if std.sys.Fs.exists("/proc/$pid") ?? true { .Unknown } else { .Gone }
@@ -30,7 +35,7 @@ priv fn task_process(pid: u64) -> TaskOwner needs { std.sys.Fs } {
     .Alive("linux:$boot:${parts[19]}")
 }
 
-priv fn task_own_process() -> std.json.Value needs { std.sys.Fs } {
+priv fn task_own_process() -> std.json.Value needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let pid = own_pid()
     let out = std.json.object()
     out.push("pid", .from_u64(pid))
@@ -163,7 +168,7 @@ priv fn task_without_state(task: std.json.Value) -> str {
 
 /// A one-time task that had its run is turned off.
 priv fn task_consume(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value) -> std.json.Value
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let id = octasks.text(task, "id")
     for _ in 0..5 {
         let current = task_find(task_list(config, project) catch { ServiceStop { .. } => return task.clone() }, id)
@@ -197,7 +202,7 @@ priv fn task_arm_retry(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, proje
 /// task changed meanwhile.
 priv fn task_retry(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value, due: u64,
     reason: str, unfinished: bool = false) -> std.json.Value
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let id = octasks.text(task, "id")
     let attempts = std.num.max(octasks.retry_attempts(task, due), 1)
     let exhausted = attempts >= octasks.MAX_SENDS
@@ -234,7 +239,7 @@ priv fn task_arm_folder(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, proj
 
 /// The run waits until the folder of its project is back.
 priv fn task_wait_folder(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value, due: u64, claimed: bool) -> TaskRun
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let id = octasks.text(task, "id")
     let why = "The folder does not answer: ${task_folder(config, queue, project)}. Its drive or network share may be offline."
     let pairs: Vec<(str, std.json.Value)> = [("waitingForFolder", .from_u64(due)), ("lastStatus", .Str("queued")), ("lastError", .Str(why.clone())), ("nextRunAt", .Null)]
@@ -253,7 +258,7 @@ priv fn task_wait_folder(config: Access, queue: std.sync.Shared<std.sync.Mutex<Q
 // Runs that another process left unfinished.
 
 priv fn task_recover(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value, now: u64) -> std.json.Value
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let id = octasks.text(task, "id")
     let owner = octasks.get(octasks.get(task, "state"), "runningOwner")
     if octasks.status(task) != "running" || owner.is_null() && !octasks.text(task, "targetSessionId").is_empty() { return task.clone() }
@@ -288,7 +293,7 @@ priv fn task_recover(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
 // Reading a project again.
 
 priv fn task_sync_one(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value, armed: bool, now: u64) -> std.json.Value
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let id = octasks.text(task, "id")
     let current = task_recover(config, queue, project, task, now)?
     let patch = octasks.schedule_patch(current, armed, now)
@@ -317,7 +322,15 @@ priv fn task_sync_one(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
 
 /// Reads the tasks of a project again, follows its loop files and arms timers.
 priv fn task_sync(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str) -> Vec<std.json.Value>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    // One at a time: an older list must not replace a newer one on the board.
+    while !queue.with_mutex({ mut q => q.stopped || q.tasks.syncing.insert(project.clone()) }) { std.sys.Clock.sleep(std.time.Duration { ns: 2000000 }) }
+    defer { queue.with_mutex { mut q => q.tasks.syncing.remove(project) } }
+    task_sync_now(config, queue, project)?
+}
+
+priv fn task_sync_now(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str) -> Vec<std.json.Value>
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let folder = task_folder(config, queue, project)
     let files: Option<Vec<octasks.LoopFile>> = if folder.is_empty() || project == task_chats(config) { .None } else { task_loop_files(config, folder) }
     let tasks = if files is .Some(found) { task_reconcile(config, project, octasks.loops_of(found))? } else { task_list(config, project)? }
@@ -334,7 +347,7 @@ priv fn task_sync(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
 }
 
 priv fn task_sync_all(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let scopes = task_scopes(config)
     queue.with_mutex { mut q =>
         q.tasks.paths = Map.new()
@@ -346,9 +359,9 @@ priv fn task_sync_all(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
     for (id, _) in scopes { let _ = try task_sync(config, queue, id) }
 }
 
-priv fn task_start(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
-    let started = queue.with_mutex { mut q => std.mem.replace(mut q.tasks.started, true) }
-    if started { return }
+/// Reads everything once. A worker does it, so a held file does not stop messages.
+priv fn task_start(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if !queue.with_mutex({ mut q => std.mem.replace(mut q.tasks.opening, false) }) { return }
     let records = task_cleanups(config)
     task_sync_all(config, queue)
     let kept: Vec<std.json.Value> = []
@@ -361,5 +374,5 @@ priv fn task_start(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
         }
         kept.push(record.clone())
     }
-    queue.with_mutex { mut q => for record in kept { q.tasks.cleanups.push(record.clone()) } }
+    queue.with_mutex { mut q => for record in kept { q.tasks.cleanups.push(TaskSweep { record: record.clone() }) } }
 }

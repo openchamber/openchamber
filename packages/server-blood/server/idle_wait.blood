@@ -167,7 +167,7 @@ priv fn feed_calm(e: Events, now: u64) -> bool {
 }
 
 priv fn queue_calls(q: QueueOwner, now: u64) -> bool {
-    if !q.task_results.is_empty() || (!q.tasks.cleanups.is_empty() && q.tasks.cleaning.len() < TASK_SWEEPS) { return true }
+    if !q.task_results.is_empty() || (q.tasks.cleaning.len() < TASK_SWEEPS && q.tasks.sweepable(now)) { return true }
     for child in q.projects { if queue_calls(child, now) { return true } }
     if q.running || !q.ready || !q.online || q.stopped { return false }
     if q.dirty { return true }

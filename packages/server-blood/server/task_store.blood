@@ -43,7 +43,20 @@ priv fn task_path(config: Access, project: str) -> str fails { ServiceStop } {
 
 priv fn own_pid() -> u64 { std.os.current_pid().to_u64() }
 
-priv fn task_alive(pid: u64) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("/proc/$pid") ?? true }
+priv fn task_alive(pid: u64) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if std.os.target() is .Linux { std.sys.Fs.exists("/proc/$pid") ?? true } else { (try std.sys.Process.kill(pid, 0)).is_ok() }
+}
+
+// Removes a lock its owner left behind. Two that find it at once take turns,
+// so the second cannot remove the lock the first one has just made.
+priv fn task_lock_break(lock: str, seen: str) needs { std.sys.Fs, std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(std.path.parent(lock) ?? "/") ?? return
+    defer dir.close_quiet()
+    let fd = ocdirlock.lock_target(dir) ?? return
+    defer ocdirlock.release(move fd)
+    if (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() { return }
+    if (std.sys.Fs.read_text(lock) ?? seen) == seen { std.sys.Fs.remove(lock) ?? () }
+}
 
 // Nothing when the lock is taken, otherwise whether it was written.
 priv fn task_lock_new(lock: str, text: str) -> Option<bool> needs { std.os.Libc } {
@@ -54,9 +67,9 @@ priv fn task_lock_new(lock: str, text: str) -> Option<bool> needs { std.os.Libc 
 }
 
 // Keeps everybody else, here or in another server, from changing the file
-// until `task_unlock`.
-priv fn task_lock(file: str)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+// until `task_unlock`, which takes the answer.
+priv fn task_lock(file: str) -> str
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
     let lock = "$file.lock"
     std.sys.Fs.make_dir_all(std.path.parent(file) ?? "/") ?? fail task_fault("Failed to write project configuration")
     let own = own_pid()
@@ -66,21 +79,25 @@ priv fn task_lock(file: str)
             let parts = file.split("/")
             fail task_fault("timeout acquiring project config lock for ${parts[parts.len() - 1]}")
         }
-        if task_lock_new(lock, "{\"pid\":$own,\"at\":${machine_time()}}") is .Some(wrote) {
-            if wrote { break }
+        // The last field tells two threads of this server apart.
+        let mine = "{\"pid\":$own,\"at\":${machine_time()},\"turn\":${std.sys.Clock.now()}}"
+        if task_lock_new(lock, mine) is .Some(wrote) {
+            if wrote { return mine }
             std.sys.Fs.remove(lock) ?? ()
             fail task_fault("Failed to write project configuration")
         }
         if (std.sys.Fs.exists(lock) ?? false) {
-            let doc = std.json.Value.parse(std.sys.Fs.read_text(lock) ?? "") ?? .Null
+            let seen = std.sys.Fs.read_text(lock) ?? ""
+            let doc = std.json.Value.parse(seen) ?? .Null
             if doc.is_null() {
                 // Somebody is writing it right now, or died while doing so.
-                if (try std.sys.Fs.lstat(lock)) is .Ok(st) && std.sys.Clock.wall().ns - st.modified.ns > 60000000000 { std.sys.Fs.remove(lock) ?? () }
+                if (try std.sys.Fs.lstat(lock)) is .Ok(st) && std.sys.Clock.wall().ns - st.modified.ns > 60000000000 { task_lock_break(lock, seen) }
             } else {
                 let pid = queue_value(doc, "pid").as_u64() ?? 0
                 let at = queue_value(doc, "at").as_u64() ?? machine_time()
                 if pid == 0 || !task_alive(pid) || at + 60000 < machine_time() {
-                    std.sys.Fs.remove(lock) ?? ()
+                    task_lock_break(lock, seen)
+                    std.sys.Clock.sleep(std.time.Duration { ns: 1000000 })
                     continue
                 }
             }
@@ -89,10 +106,9 @@ priv fn task_lock(file: str)
     }
 }
 
-priv fn task_unlock(file: str) needs { std.sys.Fs, std.os.Libc } {
+priv fn task_unlock(file: str, mine: str) needs { std.sys.Fs, std.os.Libc } {
     let lock = "$file.lock"
-    let doc = std.json.Value.parse(std.sys.Fs.read_text(lock) ?? "") ?? .Null
-    if queue_value(doc, "pid").as_u64() == .Some(own_pid()) { std.sys.Fs.remove(lock) ?? () }
+    if (std.sys.Fs.read_text(lock) ?? "") == mine { std.sys.Fs.remove(lock) ?? () }
 }
 
 // The JSON object in a file, nothing when there is no file. Another value
@@ -176,11 +192,11 @@ priv fn task_write(config: Access, project: str, file: TaskFile, tasks: Vec<std.
 
 priv fn task_gone_file(config: Access) -> str { "${config.profile.path}/projects/.account-sync/deleted-tasks.json" }
 
-priv fn task_gone_change(config: Access, change: std.json.Value -> std.json.Value) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+priv fn task_gone_change(config: Access, change: std.json.Value -> std.json.Value) needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
     let file = task_gone_file(config)
     let held = file
-    task_lock(held)?
-    defer { task_unlock(held) }
+    let turn = task_lock(held)?
+    defer { task_unlock(held, turn) }
     let old = task_document(file)? ?? octasks.fields([("version", .from_u64(1)), ("deleted", octasks.list([])), ("pending", octasks.list([])), ("checkedProjects", octasks.list([]))])
     let next = change(old)
     if next.is_null() { return () }
@@ -207,7 +223,7 @@ priv fn task_gone_row(cells: Vec<str>) -> std.json.Value {
 
 // Called before the tasks are saved, with `task_gone_end` afterwards.
 priv fn task_gone_begin(config: Access, project: str, ids: Vec<str>)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
     if ids.is_empty() { return }
     task_gone_change(config, { doc =>
         let next = doc.clone()
@@ -219,7 +235,7 @@ priv fn task_gone_begin(config: Access, project: str, ids: Vec<str>)
     })?
 }
 
-priv fn task_gone_end(config: Access, project: str, ids: Vec<str>) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn task_gone_end(config: Access, project: str, ids: Vec<str>) needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if ids.is_empty() { return }
     let _ = try task_gone_change(config, { doc =>
         let next = doc.clone()
@@ -232,7 +248,7 @@ priv fn task_gone_end(config: Access, project: str, ids: Vec<str>) needs { std.s
 }
 
 // A task saved again is no longer deleted.
-priv fn task_forget_gone(config: Access, project: str, id: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn task_forget_gone(config: Access, project: str, id: str) needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !(std.sys.Fs.exists(task_gone_file(config)) ?? false) { return }
     let _ = try task_gone_change(config, { doc =>
         let deleted = task_gone_without(octasks.get(doc, "deleted"), project, [id.clone()])
@@ -250,10 +266,10 @@ priv fn task_invalid(reason: octasks.Invalid) -> ServiceStop { task_fault(reason
 /// Creates or replaces a task. `guard` sees the stored task, or null, right
 /// before the write and may refuse it.
 priv fn task_upsert(config: Access, project: str, given: std.json.Value, how: TaskWrite, guard: std.json.Value -> Option<ServiceStop>) -> TaskSaved
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let held = task_path(config, project)?
-    task_lock(held)?
-    defer { task_unlock(held) }
+    let turn = task_lock(held)?
+    defer { task_unlock(held, turn) }
     let file = task_load(config, project)?
     let old = task_find(file.tasks, octasks.text(given, "id"))
     if octasks.text(given, "id").is_empty() { old = .Null }
@@ -275,10 +291,10 @@ priv fn task_upsert(config: Access, project: str, given: std.json.Value, how: Ta
 }
 
 priv fn task_delete(config: Access, project: str, id: str, guard: std.json.Value -> Option<ServiceStop>) -> bool
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let held = task_path(config, project)?
-    task_lock(held)?
-    defer { task_unlock(held) }
+    let turn = task_lock(held)?
+    defer { task_unlock(held, turn) }
     let file = task_load(config, project)?
     let old = task_find(file.tasks, id)
     if guard(old) is .Some(stop) { fail stop.clone() }
@@ -297,10 +313,10 @@ priv fn task_delete(config: Access, project: str, id: str, guard: std.json.Value
 /// gone, and whether anything was written.
 priv fn task_change(config: Access, project: str, id: str, may: std.json.Value -> bool, patch: std.json.Value -> std.json.Value,
     consume: std.json.Value -> bool) -> (std.json.Value, bool)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let held = task_path(config, project)?
-    task_lock(held)?
-    defer { task_unlock(held) }
+    let turn = task_lock(held)?
+    defer { task_unlock(held, turn) }
     let file = task_load(config, project)?
     let old = task_find(file.tasks, id)
     if old.is_null() { return (std.json.Value.Null, false) }
@@ -322,7 +338,7 @@ priv fn task_change(config: Access, project: str, id: str, may: std.json.Value -
 }
 
 priv fn task_update(config: Access, project: str, id: str, may: std.json.Value -> bool, patch: std.json.Value -> std.json.Value) -> (std.json.Value, bool)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     task_change(config, project, id, { old => may(old) }, { old => patch(old) }, { _old => false })?
 }
 
@@ -330,10 +346,10 @@ priv fn task_any(_task: std.json.Value) -> bool { true }
 
 /// Makes the tasks follow the loop files found for the project.
 priv fn task_reconcile(config: Access, project: str, loops: Vec<octasks.LoopEntry>) -> Vec<std.json.Value>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let held = task_path(config, project)?
-    task_lock(held)?
-    defer { task_unlock(held) }
+    let turn = task_lock(held)?
+    defer { task_unlock(held, turn) }
     let file = task_load(config, project)?
     let ids: Vec<str> = []
     for _ in 0..loops.len() { ids.push(memory_uuid()) }
@@ -358,10 +374,10 @@ priv fn task_reconcile(config: Access, project: str, loops: Vec<octasks.LoopEntr
 }
 
 priv fn task_approve_loop(config: Access, project: str, path: str, fingerprint: str)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
     let held = task_path(config, project)?
-    task_lock(held)?
-    defer { task_unlock(held) }
+    let turn = task_lock(held)?
+    defer { task_unlock(held, turn) }
     let doc = task_raw(config, project)?
     let approvals = octasks.get(doc, "loopApprovals")
     if !approvals.is_object() { approvals = std.json.object().finish() }
@@ -399,10 +415,10 @@ priv fn task_cleanups(config: Access) -> Vec<std.json.Value> needs { std.sys.Fs 
 /// Replaces the record of one session. Null removes it. `decide` may also
 /// answer with a text, which leaves the file alone. True when it was written.
 priv fn task_cleanup_change(config: Access, project: str, session: str, decide: std.json.Value -> std.json.Value) -> bool
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
     let held = task_path(config, project)?
-    task_lock(held)?
-    defer { task_unlock(held) }
+    let turn = task_lock(held)?
+    defer { task_unlock(held, turn) }
     let doc = task_raw(config, project)?
     let rows: Vec<std.json.Value> = []
     let old = std.json.Value.Null

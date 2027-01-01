@@ -64,7 +64,7 @@ test "one saved approval fills a new squad and two different sets do not" {
 test "a session tool call runs here or on the named machine and reports where" {
     if !(std.os.target() is .Linux) { return }
     provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, ocsatellite.Native, NoGuestWait, ocpairing.Native, IndexProcess, ocrepo.Native, FetchNative,
-        ModelCollation, MoveWriters, ProjectFiles, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files, HandlerTicket, http.Client.Stub(http.ClientStubConfig.empty()) } { {
+        ModelCollation, MoveWriters, ProjectFiles, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, HandlerTicket, http.Client.Stub(http.ClientStubConfig.empty()) } { {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-place")? }

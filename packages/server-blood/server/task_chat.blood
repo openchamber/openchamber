@@ -132,9 +132,32 @@ priv fn task_cancel_queued(config: Access, queue: std.sync.Shared<std.sync.Mutex
     }
 }
 
-/// Writes down what the queue told about scheduled prompts.
+/// The same after the task was paused or got another chat. A one-time task
+/// that was trying again is over.
+priv fn task_cancel(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, id: str)
+    needs { std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    task_cancel_queued(config, queue, project, id)
+    let task = task_find(task_list(config, project)?, id)
+    if octasks.get(octasks.get(task, "state"), "sendRetry").is_null() { return }
+    queue.with_mutex { mut q => q.tasks.arm(project, id, .None) }
+    let waiting = octasks.retry_due(task).is_some()
+    let patch = octasks.fields([("sendRetry", .Null), ("nextRunAt", .Null), ("lastStatus", .Str("cancelled")), ("lastError", .Null)])
+    let (cleared, _) = task_update(config, project, id, { _old => true }, { _old => patch.clone() })?
+    if waiting && !cleared.is_null() { let _ = task_consume(config, queue, project, cleared) }
+}
+
+/// Writes down what the queue told about scheduled prompts, one worker at a
+/// time, so that what happened last is written last.
 priv fn task_settle_results(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    while queue.with_mutex({ mut q => queue_has_results(q) && !std.mem.replace(mut q.tasks.settling, true) }) {
+        task_settle_batch(config, queue)
+        queue.with_mutex { mut q => q.tasks.settling = false }
+    }
+}
+
+priv fn task_settle_batch(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let results = queue.with_mutex { mut root =>
         let out = std.mem.take(mut root.task_results)
         let live: Set<str> = Set.new()
@@ -151,7 +174,7 @@ priv fn task_settle_results(config: Access, queue: std.sync.Shared<std.sync.Mute
 }
 
 priv fn task_settle(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, result: TaskResult)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let cause = if result.status == "queued" && !result.cause.is_empty() { octasks.retry_note(result.cause) } else { result.cause.clone() }
     let pairs: Vec<(str, std.json.Value)> = [("lastStatus", .Str(result.status.clone())), ("lastError", task_nullable(cause))]
     if result.status == "failed" || result.status == "cancelled" { pairs.push(("lastCheckDigest", .Null)) }
@@ -190,7 +213,7 @@ priv fn task_before_send(config: Access, session: str, folder: str, raw: std.jso
 // Runs.
 
 priv fn task_record(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, id: str, status: str, cause: str, ran: u64, forget: bool) -> std.json.Value
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let pairs: Vec<(str, std.json.Value)> = [("lastStatus", .Str(status.clone())), ("lastError", task_nullable(cause))]
     if ran > 0 { pairs.push(("lastRunAt", .from_u64(ran))) }
     if forget { pairs.push(("lastCheckDigest", .Null)) }

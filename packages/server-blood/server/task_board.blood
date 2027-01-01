@@ -33,8 +33,20 @@ priv struct TaskJob {
     slot: bool = false
 }
 
+// A worktree to remove once its chat rests.
+priv struct TaskSweep {
+    record: std.json.Value
+    // When to look again and when to give up, on the clock that never jumps.
+    next: u64 = 0
+    until: u64 = 0
+}
+
 priv struct TaskBoard {
     priv started: bool = false
+    // Nobody has read the files yet.
+    priv opening: bool = false
+    priv syncing: Set<str> = Set.new()
+    priv settling: bool = false
     priv lists: Map<str, Vec<std.json.Value>> = Map.new()
     priv paths: Map<str, str> = Map.new()
     priv timers: Map<str, TaskTimer> = Map.new()
@@ -46,7 +58,7 @@ priv struct TaskBoard {
     // Runs on their way into an existing chat, and whether they were cancelled.
     priv admissions: Map<str, bool> = Map.new()
     priv admitting: Set<str> = Set.new()
-    priv cleanups: Vec<std.json.Value> = []
+    priv cleanups: Vec<TaskSweep> = []
     priv cleaning: Set<str> = Set.new()
 }
 
@@ -193,8 +205,13 @@ pub fn TaskBoard.tick(mut b: TaskBoard, wall: u64, clock: u64) -> bool {
             },
         }
     }
-    if !b.cleanups.is_empty() { return true }
     for job in b.jobs { if !(job.wait is .Due) || b.may_run(job.project) { return true } }
+    false
+}
+
+/// A worktree that is due for a look.
+pub fn TaskBoard.sweepable(b: TaskBoard, clock: u64) -> bool {
+    for item in b.cleanups { if item.next <= clock { return true } }
     false
 }
 

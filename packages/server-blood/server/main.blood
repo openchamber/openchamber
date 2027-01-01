@@ -308,7 +308,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 let next = boot
                 while !queue.with_mutex({ mut q => q.stopped }) {
                     queue_tick(config, queue,pages)
-                    let (results, trees_left) = queue.with_mutex { mut q => (queue_has_results(q), !q.tasks.cleanups.is_empty()) }
+                    let (results, trees_left) = queue.with_mutex { mut q => (queue_has_results(q), q.tasks.sweepable(task_clock())) }
                     if results { let _ = task_ready.try_send(1) }
                     if trees_left { let _ = task_sweep.try_send(1) }
                     if config.writer_pin.path == "schedule.lock" && machine_time() >= next {

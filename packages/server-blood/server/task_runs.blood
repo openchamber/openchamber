@@ -159,74 +159,113 @@ priv fn task_tree_mark(folder: str) -> str needs { std.os.Libc } {
     "${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}"
 }
 
-/// Waits for the chat of a finished run to come to rest and removes its worktree.
-priv fn task_cleanup(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, record: std.json.Value)
-    needs { std.sys.Stdio, SessionTrees, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv enum TaskRest { Quiet, Working, Lost }
+
+/// One look at a finished run: removes its worktree once the chat rests.
+/// Answers when to look again, nothing when this record is done with here.
+priv fn task_cleanup(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, record: std.json.Value) -> Option<u64>
+    needs { std.sys.Stdio, SessionTrees, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } {
     let session = field_text(record, "sessionID")
     let project = field_text(record, "projectID")
     let folder = field_text(record, "worktreeDirectory")
     let mark = field_text(record, "directoryIdentity")
-    let until = std.sys.Clock.now() + 1800000000000
     let remove = field_text(record, "phase") == "removing"
     if task_tree_mark(folder) == mark {
-        let scope = service_scope(config, folder)
-        if (try task_core_ready(config)).is_err() { return }
-        loop {
-            if queue.with_mutex({ mut q => q.stopped }) || std.sys.Clock.now() >= until { return }
-            if task_tree_mark(folder) != mark { remove = false; break }
-            let quiet = task_quiet(config, scope, session, octasks.moment(record, "startedAt") ?? 0) ?? return
-            if quiet { remove = task_tree_mark(folder) == mark; break }
-            let rest = std.sys.Clock.now() + 5000000000
-            while std.sys.Clock.now() < rest {
-                if queue.with_mutex({ mut q => q.stopped }) { return }
-                std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
-            }
+        if (try task_core_ready(config)).is_err() { return .None }
+        match task_rest(config, service_scope(config, folder), session, octasks.moment(record, "startedAt") ?? 0) {
+            .Quiet => remove = task_tree_mark(folder) == mark,
+            .Working => return .Some(5000),
+            .Lost => return .None,
         }
     }
-    if !remove { let _ = try task_cleanup_change(config, project, session, { _old => .Null }); return }
-    // The record says that the removal began, so a restart finishes it.
+    if !remove {
+        // Another server may be in the middle of removing it.
+        let _ = try task_cleanup_change(config, project, session, { old => if field_text(old, "phase") == "removing" { .Str("kept") } else { .Null } })
+        return .None
+    }
+    // The record says that the removal began and by whom, so a restart finishes it.
+    let owner = octasks.text(task_own_process(), "instance")
+    if owner.is_empty() { return .None }
     let gone = std.json.Value.Null
     let marked = task_cleanup_change(config, project, session, { old =>
         gone = old.clone()
         if old.is_null() { return .Str("gone") }
+        let named = octasks.text(old, "ownerInstance")
+        if field_text(old, "phase") == "removing" && !named.is_empty() {
+            match task_process(octasks.moment(old, "ownerPID") ?? 0) { .Alive(now) => { if now == named { return .Str("taken") } }, .Unknown => return .Str("taken"), .Gone => {} }
+        }
         let next = old.clone()
-        octasks.set(mut next, "phase", .Str("removing"))
+        for (key, value) in [("phase", std.json.Value.Str("removing")), ("ownerPID", .from_u64(own_pid())), ("ownerInstance", .Str(owner.clone()))] { octasks.set(mut next, key, value) }
         next
-    }) catch { ServiceStop { .. } => return }
-    if !marked { return }
+    }) catch { ServiceStop { .. } => return .None }
+    if !marked { return .None }
     let matches = task_tree_mark(folder) == mark
     if matches || field_text(gone, "phase") == "removing" {
         let ended = try task_tree_remove(field_text(record, "projectDirectory"), folder, field_text(record, "branch"), matches)
-        if ended is .Err(why) { std.sys.Stdio.eprintln("[ScheduledTasks] failed to remove worktree: ${why.message}"); return }
+        if ended is .Err(why) {
+            std.sys.Stdio.eprintln("[ScheduledTasks] failed to remove worktree: ${why.message}")
+            let _ = try task_cleanup_change(config, project, session, { old =>
+                if old.is_null() { return .Str("gone") }
+                let next = old.clone()
+                octasks.set(mut next, "ownerPID", .from_u64(0))
+                next
+            })
+            return .None
+        }
     }
     let _ = try task_cleanup_change(config, project, session, { _old => .Null })
+    .None
 }
 
-// True when neither the chat nor its children, goal or background commands
-// work any more. Nothing when OpenCode could not tell.
-priv fn task_quiet(config: Access, scope: Access, session: str, started: u64) -> Option<bool>
+// Whether the chat, its children, goal or background commands still work.
+// A chat that works is asked again later: a wait for its end would hold this
+// worker, and the stop of the server, for as long as the chat goes on.
+priv fn task_rest(config: Access, scope: Access, session: str, started: u64) -> TaskRest
     needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let .Some(req) = signed_request(scope, "/api/experimental/session/${service_part(session)}/wait", .Some(""), false, false) else { return .None }
-    let reply = opencode_execute(req.with_timeout(http.ClientTimeout { connect_ms: 15000, headers_ms: 1800000, idle_ms: 1800000, total_ms: 1800000 })) catch { _ => return .None }
-    if reply.status < 200 || reply.status >= 300 { return .None }
-    let active = queue_read(scope, "/api/session/active") ?? return .None
-    let .Object { keys, .. } = active else { return .None }
+    let before = queue_read(scope, "/api/session/active") ?? return .Lost
+    if before.get_view(session).is_some() { return .Working }
+    let .Some(req) = signed_request(scope, "/api/experimental/session/${service_part(session)}/wait", .Some(""), false, false) else { return .Lost }
+    let reply = opencode_execute(req.with_timeout(http.ClientTimeout { connect_ms: 2000, headers_ms: 5000, idle_ms: 5000, total_ms: 5000 })) catch {
+        // It began to work again.
+        _ => return .Working,
+    }
+    if reply.status < 200 || reply.status >= 300 { return .Lost }
+    let active = queue_read(scope, "/api/session/active") ?? return .Lost
+    let .Object { keys, .. } = active else { return .Lost }
     let parents: Map<str, str> = Map.new()
-    for i in 0..keys.len() { if shell_descends(config, keys.get(i), session, mut parents) ?? return .None { return .Some(false) } }
-    let row = service_session(scope, session) catch { ServiceStop { .. } => return .None }
-    if field_text(queue_value(queue_value(queue_value(row, "metadata"), "openchamber"), "goal"), "status") == "active" { return .Some(false) }
-    let jobs = queue_read(scope, "/api/experimental/job?status=running&kind=shell") ?? return .None
+    for i in 0..keys.len() { if shell_descends(config, keys.get(i), session, mut parents) ?? return .Lost { return .Working } }
+    let row = service_session(scope, session) catch { ServiceStop { .. } => return .Lost }
+    if field_text(queue_value(queue_value(queue_value(row, "metadata"), "openchamber"), "goal"), "status") == "active" { return .Working }
+    let jobs = queue_read(scope, "/api/experimental/job?status=running&kind=shell") ?? return .Lost
     for job in octasks.rows(jobs) {
         if (octasks.moment(queue_value(job, "time"), "started") ?? started) < started { continue }
-        if shell_descends(config, field_text(job, "sessionID"), session, mut parents) ?? return .None { return .Some(false) }
+        if shell_descends(config, field_text(job, "sessionID"), session, mut parents) ?? return .Lost { return .Working }
     }
-    .Some(true)
+    .Quiet
+}
+
+// Whether the project can have a worktree. Only Git's own word that there is
+// no repository lets the run go on in the project itself.
+priv fn task_in_git(config: Access, folder: str) -> bool needs { SessionTrees, std.sys.Fs } fails { ServiceStop } {
+    let top = SessionTrees.git(folder, ["rev-parse", "--show-toplevel"])
+    if top.code == 0 {
+        let root = top.out.trim()
+        return root.is_empty() || root != "/" && root != std.path.normalize(config.options.home)
+    }
+    let said = top.err.trim()
+    if top.code == 128 {
+        let plain = std.text.ascii_lower_str(said)
+        if plain.contains("fatal: not a git repository (or any ") { return false }
+        if plain.contains("must be run in a work tree") { return true }
+    }
+    let why = if !said.is_empty() { said } else if !top.message.is_empty() { top.message.clone() } else { "Git could not read this directory." }
+    fail task_fault("failed to check whether the project is a git repository: $why")
 }
 
 // The run itself.
 
 priv fn task_record_session(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value, at: TaskAttempt)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let patch = octasks.fields([("lastSessionId", .Str(at.session.clone())), ("lastRunIsolated", if at.tree.is_empty() { .Null } else { .Bool(true) }),
         ("lastRunBranch", task_branch(task, at))])
     if (try task_update(config, project, octasks.text(task, "id"), { _old => true }, { _old => patch.clone() })) is .Ok(saved) { task_remember(queue, project, saved.0) }
@@ -262,7 +301,7 @@ priv fn task_fresh(config: Access, meta: http.RequestMeta, pages: std.sync.Share
     task_core_ready(config)?
     let chats = project == task_chats(config)
     let place = if chats { service_chat_folder(config)? } else { folder.clone() }
-    if !chats && octasks.yes(task, "runInWorktree") && SessionTrees.git(folder, ["rev-parse", "--is-inside-work-tree"]).code == 0 {
+    if !chats && octasks.yes(task, "runInWorktree") && task_in_git(config, folder)? {
         let (path, branch) = task_tree_create(folder, octasks.text(task, "baseBranch")) catch {
             ServiceStop { message, .. } => fail task_fault("failed to create isolated worktree: $message"),
         }
@@ -310,7 +349,7 @@ priv fn task_fresh(config: Access, meta: http.RequestMeta, pages: std.sync.Share
             fail ServiceStop { status, message, code }
         },
     }
-    defer { if !cleanup.is_null() { queue.with_mutex { mut q => if q.tasks.started { q.tasks.cleanups.push(cleanup.clone()) } } } }
+    defer { if !cleanup.is_null() { queue.with_mutex { mut q => if q.tasks.started { q.tasks.cleanups.push(TaskSweep { record: cleanup.clone() }) } } } }
     at.folder = place.clone()
     task_record_session(config, queue, project, task, at)
     task_event(queue, project, octasks.text(task, "id"), "running", started, at.session)
@@ -385,7 +424,7 @@ priv fn task_near(a: Option<u64>, b: u64) -> bool {
 // Claims a due run in the file, so that no other server starts it too.
 // Nothing when it may go on.
 priv fn task_claim(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value, due: u64, started: u64, owner: std.json.Value) -> Option<TaskRun>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let id = octasks.text(task, "id")
     let next = octasks.next_run(task, std.num.max(started, due + 1))
     let patch = octasks.fields([("lastScheduledFor", .from_u64(due)), ("lastRunAt", .from_u64(started)), ("lastStatus", .Str("running")), ("runningOwner", owner.clone()),
@@ -425,7 +464,7 @@ priv fn task_claim(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 }
 
 priv fn task_claim_manual(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value, started: u64, owner: std.json.Value) -> Option<TaskRun>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let loop_file = octasks.text(task, "loopFile")
     let patch = octasks.fields([("lastRunAt", .from_u64(started)), ("lastStatus", .Str("running")), ("runningOwner", owner.clone()), ("lastError", .Null), ("lastSessionId", .Null)])
     let (stored, written) = task_update(config, project, octasks.text(task, "id"), { old => loop_file.is_empty() || octasks.text(old, "loopFile") == loop_file },
@@ -575,6 +614,7 @@ priv fn task_run_now(config: Access, meta: http.RequestMeta, pages: std.sync.Sha
 priv fn task_work(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
     needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
     while !queue.with_mutex({ mut q => q.stopped }) {
+        task_start(config, queue)
         task_settle_results(config, queue)
         let .Some(job) = queue.with_mutex({ mut q => q.tasks.take() }) else { return }
         let due = job.due ?? 0
@@ -603,21 +643,29 @@ priv fn task_work(config: Access, meta: http.RequestMeta, pages: std.sync.Shared
     }
 }
 
-/// Removes worktrees of finished runs, one at a time for this worker.
+/// Looks at the worktrees of finished runs that are due, one at a time for this worker.
 priv fn task_clean(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { std.sys.Stdio, SessionTrees, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { std.sys.Stdio, SessionTrees, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } {
     while !queue.with_mutex({ mut q => q.stopped }) {
-        let record = queue.with_mutex { mut q =>
-            if q.tasks.cleanups.is_empty() { return std.json.Value.Null }
-            let next = q.tasks.cleanups.remove(0) ?? return std.json.Value.Null
-            let session = field_text(next, "sessionID")
-            if q.tasks.cleaning.contains(session) { return std.json.Value.Null }
-            q.tasks.cleaning.insert(session)
-            next
+        let clock = task_clock()
+        let found: Option<TaskSweep> = queue.with_mutex { mut q =>
+            for i in 0..q.tasks.cleanups.len() {
+                let item = q.tasks.cleanups[i].clone()
+                if item.next > clock { continue }
+                let _ = try q.tasks.cleanups.remove(i)
+                let session = field_text(item.record, "sessionID")
+                if !q.tasks.cleaning.insert(session) { return .None }
+                return .Some(item)
+            }
+            .None
         }
-        if record.is_null() { return }
-        task_cleanup(config, queue, record)
-        queue.with_mutex { mut q => q.tasks.cleaning.remove(field_text(record, "sessionID")) }
+        let .Some(item) = found else { return }
+        if item.until == 0 { item.until = clock + 1800000 }
+        let again: Option<u64> = if clock >= item.until { .None } else { task_cleanup(config, queue, item.record) }
+        queue.with_mutex { mut q =>
+            q.tasks.cleaning.remove(field_text(item.record, "sessionID"))
+            if again is .Some(rest) { q.tasks.cleanups.push(TaskSweep { record: item.record.clone(), next: task_clock() + rest, until: item.until }) }
+        }
     }
 }
 

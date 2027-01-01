@@ -103,7 +103,7 @@ priv fn task_folder_for_model(config: Access, project: str, path: str, session: 
 }
 
 priv fn task_list_now(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, given: str) -> Vec<std.json.Value>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let (id, _) = task_project(config, given)?
     task_sync(config, queue, id)?
 }
@@ -139,7 +139,7 @@ priv fn task_equal(a: std.json.Value, b: std.json.Value) -> bool {
 /// Saves a task. `based` is the task a change was worked out from, or null.
 priv fn task_save(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, given: str, input: std.json.Value, based: std.json.Value, caller: TaskCaller)
     -> (Vec<std.json.Value>, std.json.Value, bool)
-    needs { DispatchGate, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, DispatchGate, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let (project, path) = task_project(config, given)?
     if !input.is_object() && !input.is_array() { fail task_refused(400, "task payload is required") }
     octasks.within_limits(input) catch { octasks.Invalid { message } => fail task_refused(400, message) }
@@ -169,7 +169,7 @@ priv fn task_save(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     } }
     let was = octasks.text(old, "targetSessionId")
     if !was.is_empty() && (octasks.yes(old, "enabled") && !octasks.yes(saved.task, "enabled") || was != octasks.text(saved.task, "targetSessionId")) {
-        task_cancel_queued(config, queue, project, id)
+        let _ = try task_cancel(config, queue, project, id)
     }
     let _ = task_sync(config, queue, project)?
     let tasks = task_list(config, project)?
@@ -186,7 +186,7 @@ priv fn task_loop_managed(task: std.json.Value) -> Option<ServiceStop> needs { s
 }
 
 priv fn task_remove(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, given: str, asked: str, caller: TaskCaller) -> Vec<std.json.Value>
-    needs { DispatchGate, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, DispatchGate, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let (project, _) = task_project(config, given)?
     let id = octasks.trim(asked)
     if id.is_empty() { fail task_refused(400, "taskId is required") }
@@ -205,7 +205,7 @@ priv fn task_remove(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
 // Loop files.
 
 priv fn task_loop_task(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, asked: str) -> std.json.Value
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let id = octasks.trim(asked)
     if id.is_empty() { fail task_refused(400, "taskId is required") }
     let task = task_find(task_sync(config, queue, project)?, id)
@@ -235,7 +235,7 @@ priv fn task_loop_approve(config: Access, file: str) needs { std.sys.Fs, std.os.
 
 /// `careful` refuses what only the person at this machine may approve.
 priv fn task_loop_set(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, given: str, asked: str, enabled: bool, careful: bool, caller: TaskCaller) -> std.json.Value
-    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let (project, path) = task_project(config, given)?
     let task = task_loop_task(config, queue, project, asked)?
     let name = octasks.text(task, "name")
@@ -251,9 +251,9 @@ priv fn task_loop_set(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
 }
 
 priv fn task_loop_write(config: Access, project: str, path: str, file: str, name: str, checked: str, enabled: bool, careful: bool, caller: TaskCaller)
-    needs { DispatchGate, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
-    task_lock(file)?
-    defer { task_unlock(file) }
+    needs { std.sys.Process, DispatchGate, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let turn = task_lock(file)?
+    defer { task_unlock(file, turn) }
     if careful { task_loop_may(config, path, file, name, enabled, caller)? }
     if enabled {
         let (_, print) = task_loop_print(file)
@@ -279,15 +279,15 @@ priv fn task_loop_may(config: Access, path: str, file: str, name: str, enabled: 
 }
 
 priv fn task_loop_remove(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, given: str, asked: str) -> Vec<std.json.Value>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let (project, _) = task_project(config, given)?
     task_loop_unlink(octasks.text(task_loop_task(config, queue, project, asked)?, "loopFile"))?
     task_sync(config, queue, project)?
 }
 
-priv fn task_loop_unlink(file: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
-    task_lock(file) catch { ServiceStop { message, .. } => fail task_refused(500, message) }
-    defer { task_unlock(file) }
+priv fn task_loop_unlink(file: str) needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let turn = task_lock(file) catch { ServiceStop { message, .. } => fail task_refused(500, message) }
+    defer { task_unlock(file, turn) }
     std.sys.Fs.remove(file) catch { std.sys.IoError { kind, .. } => {
         let why = if kind is .NotFound { "ENOENT: no such file or directory" } else if kind is .Denied { "EACCES: permission denied" } else { "EIO: i/o error" }
         fail task_refused(500, "$why, unlink '$file'")
@@ -295,7 +295,7 @@ priv fn task_loop_unlink(file: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clo
 }
 
 priv fn task_enable(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, given: str, asked: str, enabled: bool, caller: TaskCaller) -> std.json.Value
-    needs { DispatchGate, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    needs { std.sys.Process, DispatchGate, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let (project, path) = task_project(config, given)?
     let task = task_find(task_sync(config, queue, project)?, asked)
     if task.is_null() { fail task_refused(404, "Task not found") }
@@ -558,10 +558,10 @@ priv fn task_lane(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<st
 priv fn task_tick(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>, sweep: std.sync.Channel<u8>)
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     if !task_runs_here(config) { return }
-    task_start(config, queue)
+    queue.with_mutex { mut q => if !std.mem.replace(mut q.tasks.started, true) { q.tasks.opening = true } }
     let wall = machine_time()
     let clock = task_clock()
-    let (busy, dirty) = queue.with_mutex { mut q => (q.tasks.tick(wall, clock) || queue_has_results(q), !q.tasks.cleanups.is_empty()) }
+    let (busy, dirty) = queue.with_mutex { mut q => (q.tasks.tick(wall, clock) || q.tasks.opening || queue_has_results(q), q.tasks.sweepable(clock)) }
     if busy { for _ in 0..TASK_LANES { let _ = ready.try_send(1) } }
     if dirty { for _ in 0..TASK_SWEEPS { let _ = sweep.try_send(1) } }
 }

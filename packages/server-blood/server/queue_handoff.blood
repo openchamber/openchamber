@@ -180,6 +180,8 @@ priv fn queue_import(mut queue: ocqueue.Queue, root: str, doc: std.json.Value) -
             let compact = field_text(row, "action") == "compact"
             if id.is_empty() || (!compact && row.get_view("action").is_some()) || row.get_view("promptId").is_some() { return .None }
             let scheduled = queue_origin(row)
+            // One message per schedule waits in a chat, and it is the one already here.
+            if scheduled is .Some(task) && queue.holds_schedule(task) { continue }
             let payload = queue_item(row, id, created, key, false, .None, scheduled.is_some()) ?? return .None
             // Only compact persists a Core ID before posting. Never use a
             // newly assigned identity as evidence about a web send.

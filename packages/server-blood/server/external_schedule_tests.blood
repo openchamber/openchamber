@@ -97,12 +97,12 @@ test "a connected external OpenCode keeps tasks and waits, and other callers sta
                 // Tool views come from the plugin of a managed OpenCode.
                 assert timer_call(http.TestReq.get("/api/openchamber/sessions/ses_one/tool-events"))?.0 == 404
             }
-            // An address without a connected OpenCode grants nothing.
+            // Without a connected OpenCode the tasks are still listed, as they always were.
             let bare = config.clone()
             bare.external_core = false
             provide { TimerGate(bare,pages) } { assert !dispatch_allowed(bare) }
             provide { TimerApp(bare,pages,queue) } {
-                assert timer_call(http.TestReq.get(tasks))?.0 == 404
+                assert timer_call(http.TestReq.get(tasks))?.0 == 200
                 assert timer_call(http.TestReq.get("/api/extension-waits"))?.0 == 404
             }
         }
