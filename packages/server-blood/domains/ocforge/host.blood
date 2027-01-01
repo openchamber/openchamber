@@ -89,7 +89,19 @@ pub service Host {
     fn until(ms: u64);
     // Tells the rest of the server: write-starting, write-settled, write-done, transport-changed, reads-changed, item-refreshed.
     fn event(name: str, detail: std.json.Value) fails { Fail };
+    // Installed extensions, as the extension list holds them.
+    fn guests() -> Vec<std.json.Value> fails { Fail };
+    // One POST to the service of an extension. `why` is empty when it answered, else the code of the failure.
+    fn guest_call(guest: std.json.Value, call: GuestCall) -> GuestHeard;
+    // Lets that service send requests to one origin with this header until the moment `end`. Gives the handle.
+    fn grant(guest: str, origin: str, header: str, value: str, methods: Vec<str>, end: u64) -> str;
+    // Ends it and tells what was sent: (method, status), 0 for no answer.
+    fn ungrant(handle: str) -> Vec<(str, u16)>;
+    // Forgets every handle of an extension.
+    fn ungrant_guest(guest: str);
 }
+pub struct GuestCall { pub path: str, pub body: str, pub ms: u64, pub max: u64, pub idle_ms: u64 }
+pub struct GuestHeard { pub status: u16 = 0, pub body: str = "", pub why: str = "", pub message: str = "" }
 
 pub fn uuid() -> str needs { Host } {
     let raw = Host.random(16)
