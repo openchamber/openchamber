@@ -101,7 +101,8 @@ const loaded = async (run: Run) => {
     await run.until(() => run.seen('answer.json').startsWith(`{"id":${at},`), 20);
     const { answer } = JSON.parse(run.seen('answer.json') || '{}') as { answer?: { content?: string } };
     // The order of the fields in the text is the one thing not compared.
-    run.note(`${at} ${tool} ${JSON.stringify(input)}`, { ...answer, ...(typeof answer?.content === 'string' ? { content: JSON.parse(answer.content) as unknown } : {}) });
+    const told = JSON.stringify({ ...answer, ...(typeof answer?.content === 'string' ? { content: JSON.parse(answer.content) as unknown } : {}) }).replace(/secrets\/[0-9a-f]{32}/g, 'secrets/one');
+    run.note(`${at} ${tool} ${JSON.stringify(input)}`, JSON.parse(told));
   }
 };
 // What of OpenCode still runs once the server itself stopped, died or restarted it, and what the next server does with it.
