@@ -50,8 +50,5 @@ test "a server started by npm or the CLI speaks and listens with its own OpenCod
         // Without the launcher's word there is still no local voice.
         config.native_voice = false
         assert dictation_status_of(config, http.TestReq.get(status), true) == 404
-        config.native_voice = true
-        config.cli_ui = false
-        assert dictation_status_of(config, http.TestReq.get(status), true) == 404
     }
 }

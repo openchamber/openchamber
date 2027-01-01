@@ -334,8 +334,11 @@ priv fn voice_finish(mut h: VoiceHost, id: str, seq: f64, now: u64) {
     let .Some(now_at) = voice_at(h, id) else { return }
     let ms = voice_allowance(h.streams[now_at])
     h.streams[now_at].until = now + (ms * 1000000.0).to_u64()
-    voice_emit(mut h, id, "finish_accepted", "\"timeoutMs\":${std.json.Value.from_f64(ms).encode()}")
+    voice_emit(mut h, id, "finish_accepted", "\"timeoutMs\":${json_number(ms)}")
 }
+
+// A whole number without a fraction, as JavaScript writes it.
+priv fn json_number(value: f64) -> str { if value.to_i64().to_f64() == value { "${value.to_i64()}" } else { std.json.Value.from_f64(value).encode() } }
 
 // How long the last words may take, in milliseconds.
 priv fn voice_allowance(s: Dictation) -> f64 {
