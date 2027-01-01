@@ -93,6 +93,30 @@ test "an engine speaks again without a restart and ends with its request" {
     }
 }
 
+priv fn voice_waiting(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> u64 {
+    pages.with_mutex({ mut p => (p.voice_files.engines.lookup(HOLOS) ?? VoiceEngine {}).waiting })
+}
+
+test "who leaves the line for an engine gives up the place" {
+    provide { std.sys.Host, std.os.Libc, VoiceProcesses } {
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        // Somebody else speaks and the line has one place.
+        pages.with_mutex { mut p => p.voice_files.engines.insert(HOLOS, move VoiceEngine { busy: true }) }
+        let launch = VoiceLaunch { id: HOLOS, dir: "/nowhere", python: "python", backend: "onnx" }
+        let asked = std.sync.Shared.new_mutex(0u64)
+        defer asked.release_mutex()
+        let began = std.sys.Clock.now()
+        // Leaves at the third look at the line, which meanwhile is full for others.
+        let left = voice_ask(HOLOS, .Some(launch.clone()), "one", pages, 1, 120000000000, || {
+            if voice_waiting(pages) == 1 { assert voice_ask(HOLOS, .Some(launch.clone()), "two", pages, 1, 1, || true) is .Failed(_) }
+            asked.with_mutex { mut n => n += 1; n < 3 }
+        })
+        assert left is .Gone && voice_waiting(pages) == 0
+        assert std.sys.Clock.now() - began < 5000000000
+    }
+}
+
 test "engine threads follow the CPU quota of the container" {
     assert voice_cpus("Name:\tx\nCpus_allowed_list:\t0-3,8\n") == 5
     assert voice_quota({ path => match path {
