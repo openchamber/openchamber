@@ -39,9 +39,10 @@ priv fn agent_recover_moves(config:Access, queue:std.sync.Shared<std.sync.Mutex<
     if origin.root != config.root || origin.common_dir != origin.git_dir { return }
     let tree = tree_identity(config,origin) ?? return
     let prefix = "${tree.journal}.move-"
-    let entries = std.sys.Fs.list(config.profile.path) ?? return
+    let folder = std.path.parent(tree.journal) ?? return
+    let entries = std.sys.Fs.list(folder) ?? return
     for entry in entries {
-        let file = "${config.profile.path}/${entry.name}"
+        let file = "$folder/${entry.name}"
         if !file.starts_with(prefix) || !file.ends_with(".agent") { continue }
         let id = file[prefix.len()..file.len()-6].clone()
         if work_id(id) { agent_recover_move(config,origin,id,queue) }

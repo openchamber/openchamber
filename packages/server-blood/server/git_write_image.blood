@@ -367,6 +367,9 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         if meta.route_id == 270 || meta.route_id == 272 {
             let pull = !(data.get("changeRequestSource") ?? .Null).is_null()
             if pull {
+                if tree_claims_fork(data, config.git_store) {
+                    return json(400, r#"{"error":"Invalid contributor worktree request","code":"INVALID_CONTRIBUTOR_WORKTREE"}"#)
+                }
                 if !answer_unique(data) || selected != config.root { return problem(403, "Worktree not authorized") }
                 // Only contributor_create derives the remote from a verified PR.
                 let browser = config.git_store && scm_browser_reader(req,meta,config,pages)

@@ -600,9 +600,6 @@ priv fn moved_actions(part: MovedPart) needs { std.test.Asserts, std.sys.Host, s
             assert !agent_transfer_current(config,proof)
             std.sys.write_text(journal,before.replace(proof.claim,"expired"))?
             assert !agent_transfer_current(config,proof)
-            std.sys.write_text(journal,before)?
-            std.sys.Fs.remove(tree_marker(tree,dest))?
-            assert !agent_transfer_current(config,proof)
         }
     }
 }

@@ -1117,7 +1117,7 @@ priv fn queue_open(mut q: QueueOwner, config: Access) -> bool needs { std.sys.Fs
         // A receipt-only owner can be reopened from its checkpoint.
         // Completed chats must not consume the registered-project limit.
         q.projects.retain { child =>
-            !(managed_chat_name(config, child.root) || inside(child.root, "${config.profile.path}/worktrees")) || child.running || child.dirty ||
+            !(managed_chat_name(config, child.root) || !worktree_primary(child.root).is_empty()) || child.running || child.dirty ||
                 !child.events.is_empty() || !child.queue.can_unload()
         }
     }

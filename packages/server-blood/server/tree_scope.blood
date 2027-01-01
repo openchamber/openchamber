@@ -45,6 +45,18 @@ priv fn tree_owned(scope: TreeScope, path: str) -> Option<ocrepo.Checkout>
     .Some(co)
 }
 
+// Every checkout of a repository shares one journal.
+priv fn tree_journal(config: Access, common: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    "${tree_state(config)}/${std.enc.hex_32(std.crypto.sha256(common))}.json"
+}
+
+// A linked worktree this server made. Anyone else's has no owner file.
+priv fn tree_ours(config: Access, path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let primary = worktree_primary(path)
+    if primary.is_empty() || config.profile.path.is_empty() { return false }
+    !repo_missing("${tree_journal(config, "$primary/.git")}.${std.enc.hex_32(std.crypto.sha256(path))}.owner")
+}
+
 priv fn tree_state(config: Access) -> str needs { std.sys.Fs, std.os.Libc } {
     let state = if !config.durable.state.is_empty() { config.durable.state.clone() } else { config.profile.path.clone() }
     let dir = "$state/openchamber-worktrees"

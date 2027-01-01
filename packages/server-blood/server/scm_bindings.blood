@@ -100,20 +100,6 @@ priv fn sb_http(req: http.Request, meta: http.RequestMeta, config: Access,
         !request_header(req,config) || !repo_live(config,meta,pages) {
         return problem(403,"Repository access denied")
     }
-    if read &&
-        (managed_chat_root(config,config.root) || managed_chat_name(config,config.root)) {
-        // A signed-in browser may learn that its chat has no repository. It
-        // never inherits the launch checkout's binding or mutation grants.
-        let pairs = parameters(req) ?? return problem(403,"Repository access denied")
-        if pairs.len() != 1 || pairs[0].0 != "directory" || pairs[0].1 != config.root {
-            return problem(403,"Repository access denied")
-        }
-        if assessment(config,config.root) is .Some(report) && report.scan.repository == config.root &&
-            repo_missing("${config.root}/HEAD") {
-            return json(422,r#"{"error":"Directory is not a supported Git repository","code":"UNSUPPORTED_SOURCE_CONTROL_REPOSITORY","reason":"not-a-git-repository"}"#)
-        }
-        return problem(403,"Repository access denied")
-    }
     let reply = sb_request(req,meta,config,pages,mut pin)
     json(reply.status.to_u16(),move reply.json)
 }
@@ -173,7 +159,8 @@ priv fn sb_request(req: http.Request, meta: http.RequestMeta, original: Access,
         for (key,value) in pairs { if key != "directory" || value != config.root { return denied } }
     }
     let named = config.git_group_access && (route == 682 || route == 683)
-    let repo = if named { sb_named_repository(config) ?? return denied } else if route == 683 { sb_read_repository(config) ?? return denied } else {
+    let repo = if named { sb_named_repository(config) ?? return ScmReply { status: 422,
+        json: r#"{"error":"Directory is not a supported Git repository","code":"UNSUPPORTED_SOURCE_CONTROL_REPOSITORY","reason":"not-a-git-repository"}"# } } else if route == 683 { sb_read_repository(config) ?? return denied } else {
         if config.git_origin.is_none() || !config.git_writes || !config.git_store { return denied }
         sb_repository(config) ?? return busy
     }

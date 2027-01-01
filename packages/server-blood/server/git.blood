@@ -47,7 +47,7 @@ priv fn git_batch(req: http.Request, config: Access) -> http.Response needs { st
                     // project_dispatch verified the selected worktree. A second
                     // row still needs its own grant.
                     let selected = req.route_id == 26 && canonical == root && !config.queue_root.is_empty() &&
-                        root.starts_with("${config.profile.path}/worktrees/")
+                        tree_ours(config, root)
                     let readable = allowed || selected || managed_chat_open(config, canonical)
                     result.push(ocworktrees.project(key, if readable { .Some(canonical.clone()) } else { .None }, batch))
                 }

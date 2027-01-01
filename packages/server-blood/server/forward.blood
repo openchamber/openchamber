@@ -495,8 +495,7 @@ priv fn forward_bootstrap_status(config: Access, folder: str, pages: std.sync.Sh
     if repo_bind(canonical) is .Some(co) && !co.common_dir.is_empty() { common_dir = co.common_dir.clone() }
     else if repo_bind(config.root) is .Some(origin) { common_dir = origin.common_dir.clone() }
     if common_dir.is_empty() { return ready }
-    let key = std.enc.hex_32(std.crypto.sha256(common_dir.clone()))
-    let journal = "${config.profile.path}/worktrees-$key.json"
+    let journal = tree_journal(config, common_dir)
     let raw = std.sys.Fs.read_text(journal) ?? return ready
     let doc = std.json.Value.parse_bytes(std.bytes.of_str(raw)) ?? return ready
     let entries = doc.get("entries") ?? return ready
