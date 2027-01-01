@@ -142,9 +142,13 @@ priv fn assess_folder(config: Access, path: str) -> Option<octrust.Report> needs
 priv fn folder_trust(config: Access, path: str, activation: bool, server_name: str) -> Option<http.Response>
     needs { std.sys.Fs, std.os.Libc } {
     if !ocdirlock.absolute(path) { return .Some(problem(403, "Directory not authorized")) }
+    let kept = trust_open_has(config, path)
+    if kept && !activation { return .None }
+    let turn = if kept { Option<u64>.None } else { trust_open_turn(config) }
     let doc = load_store(config) ?? TrustStore { repositories: Map.new() }
     let canonical = resolved_path(path)
     let paths: Vec<str> = if canonical.is_empty() || canonical == path { [path.clone()] } else { [path.clone(), canonical.clone()] }
+    let opening = true
     for path in paths {
         let .Some(report) = assess_folder(config, path) else { return .Some(problem(403, "Could not assess project configuration")) }
         let scan = report.scan
@@ -152,7 +156,8 @@ priv fn folder_trust(config: Access, path: str, activation: bool, server_name: s
         let trust = ocprojects.evaluate(scan.location, .Some(scan.clone()), approvals, [chats_root(config)])
         if trust.renew is .Some(key) { let _ = trust_record(config, scan.repository, [key.clone()]) }
         let disabled = activation && report.disabled_mcp.contains(server_name)
-        let allowed = trust.opening
+        let allowed = trust.opening || kept
+        if !trust.opening { opening = false }
         if disabled {
             allowed = trust.activation
             if report.disabled_fingerprints.get_view(server_name) is .Some(key) {
@@ -164,6 +169,7 @@ priv fn folder_trust(config: Access, path: str, activation: bool, server_name: s
             return .Some(json(403, "{\"error\":\"OpenCode is paused for this folder until you trust the plugins and commands in its configuration\",\"code\":\"opencode_trust_required\",\"directory\":${std.json.encode(path)}$extra}"))
         }
     }
+    if opening { trust_open_keep(config, path, canonical, turn) }
     .None
 }
 
@@ -219,6 +225,7 @@ priv fn trust_request(req: http.Request, config: Access) -> http.Response needs 
     } else if req.route_id != 38 { return trust_problem(405, "Method not allowed") }
     if path.is_empty() { return trust_problem(400, "directory is required") }
     let failed = "Failed to check the folder configuration"
+    let turn = trust_open_turn(config)
     let .Some(store) = load_store(config) else { return trust_problem(500, failed) }
     let .Some(report) = assess_folder(config, std.path.normalize(path)) else { return trust_problem(500, failed) }
     let scan = report.scan
@@ -226,6 +233,10 @@ priv fn trust_request(req: http.Request, config: Access) -> http.Response needs 
     if found.renew is .Some(key) { let _ = trust_record(config, scan.repository, [key.clone()]) }
     let print = if activation { scan.activation.clone() } else { scan.opening.clone() }
     let trusted = if activation { found.activation } else { found.opening }
+    // A question about the folder looks at it again, and its answer counts from now on.
+    if !activation && turn.is_some() {
+        if trusted { trust_open_keep(config, path, resolved_path(path), turn) } else if trust_open_has(config, path) { trust_open_forget(config, path) }
+    }
     let status: u16 = 200
     let error = ""
     if req.route_id == 39 {

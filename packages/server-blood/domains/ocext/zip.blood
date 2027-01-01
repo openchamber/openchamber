@@ -59,7 +59,7 @@ pub fn extract_zip(b: [u8], root: str) -> bool needs { std.sys.Fs } {
         let body: Vec<u8> = []
         if method == 0 { for byte in b[data..at] { body.push(byte) } } else { body = inflate(b[data..at], size, crc) ?? return false }
         if body.len() != size { return false }
-        let target = std.path.normalize("$base/$name")
+        let target = below(base, name)
         if !within(base, target) { return false }
         std.sys.Fs.make_dir_all(folder_of(target)) ?? return false
         if target == base || is_dir(target) { return false }

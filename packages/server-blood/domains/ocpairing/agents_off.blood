@@ -8,40 +8,19 @@ priv fn canonical_client_id(id: str) -> bool {
     true
 }
 
-// Older clients have no switch. A malformed switch cannot grant permission.
-priv fn agents_disabled(row: Map<str, std.json.Value>) -> bool fails { Error } {
-    if !row.contains("agentsOff") { return false }
-    let .Some(value) = (row.get("agentsOff") ?? .Null).as_bool() else { fail .Corrupt }
-    value
-}
-
 // Node status reports restrictions across all credentials of a hub, including
 // account grants. It never authenticates the holder of any of those credentials.
 priv fn disabled_ids(rows: Vec<Map<str, std.json.Value>>, at: i64) -> Vec<str> fails { Error } {
     if at <= 0 { fail .Io }
     let ids: Vec<str> = []
     let seen: Set<str> = Set.new()
+    // A row that makes no sense says nothing. It must not silence the others.
     for row in rows {
         let key = trim(text(row, "dedupeKey"))
-        if trim(text(row, "clientKind")) != "hub" {
-            if key.starts_with("hub:") { fail .Corrupt }
-            continue
-        }
-        if !absent(row, "revokedAt") {
-            if text(row, "revokedAt").is_empty() { fail .Corrupt }
-            continue
-        }
-        if !absent(row, "expiresAt") {
-            let expiry = std.time.parse_rfc3339(trim(text(row, "expiresAt"))) catch {
-                std.Malformed { .. } => fail .Corrupt,
-            }
-            if expiry.ns / 1000000 <= at { continue }
-        }
-        if !agents_disabled(row)? { continue }
-        if !key.starts_with("hub:") || text(row, "tokenHash").is_empty() { fail .Corrupt }
+        if trim(text(row, "clientKind")) != "hub" || !key.starts_with("hub:") || !absent(row, "revokedAt") ||
+            ended(row, at) || !flag(row, "agentsOff") || text(row, "tokenHash").is_empty() { continue }
         let id = key[4..key.len()].clone()
-        if !valid_id(id) { fail .Corrupt }
-        if seen.insert(id.clone()) { ids.push(id) }
+        if valid_id(id) && seen.insert(id.clone()) { ids.push(id) }
     }
     ids
 }

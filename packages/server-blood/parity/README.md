@@ -95,6 +95,19 @@ Scenes of `workflows` set the clock themselves (`clock`), so a day, a change to 
 
 Events are compared in order. Two kinds are compared as sets, because their order against the turn is chance in the old server too: notes about a chat (`aside`) and writes of such notes (`marks`).
 
+## Source control and trackers
+
+`scenes/scm-*.ts` play GitHub, GitLab, Gitea, Forgejo, Gerrit, Linear and the services of extensions the same way as usage does. Each address of a service is broken in turn: no answer, a refusal, a limit, an odd body.
+
+```sh
+PARITY_SERVER="$BLOOD" parity/daily.sh scm                 # scenes/scm-daily.ts, then the watches of scenes/scm-watch-daily.ts
+SCENE='^github: a merge' PARITY_SERVER="$BLOOD" parity/daily.sh scm
+PARITY_RECORD="$OLD" parity/daily.sh scm                   # records them again
+bun scenes.ts scenes/scm-github.ts blood out/github.json out/scm.json   # every broken answer, on a running stand
+```
+
+The daily check plays every ordinary scene and every twelfth broken answer. There is no list of accepted differences. The table of addresses is `reports/scm.md`.
+
 ## OpenCode: configuration, sign-ins, start and restart
 
 Addresses that read and write the configuration of OpenCode are played as scenes: files before the first request, answers of OpenCode, requests. Compared are status, body, headers, files with their modes and links, and what OpenCode was asked.
@@ -145,6 +158,16 @@ bun stand.ts out/door.json "$OLD" --tunnel blood="$BLOOD" & bun doors.ts out/doo
 - `doors.ts` opens what the other two cannot: the one-time link of a tunnel, and WebSocket upgrades.
 
 Without a password the Blood server on a stand has no OpenCode: an already running one is taken only together with a password. So `signin-open` leaves out addresses that go on to OpenCode.
+
+## An organization's policy and connected devices
+
+```sh
+PARITY_SERVER="$BLOOD" packages/server-blood/parity/daily.sh devices   # the built server against the recorded old answers
+PARITY_RECORD="$OLD" packages/server-blood/parity/daily.sh devices     # records them again
+bun devices/run.ts "$OLD" "$BLOOD" --only '^policy, relay'             # both servers side by side, some scenes
+```
+
+Every scene of `devices/` starts a server with the command a person types, in a network, a `/etc/openchamber` and a home of its own. It changes the policy file while the server runs, stops the server as a service manager does and starts it again over the same files. `192.168.77.5` is the address other computers use: a card that leads nowhere. `enterprise.ts` walks every policy past every address it governs, `device.ts` takes a device from its link to its end, `relay.ts` does the same with the tunnel of the real app and a relay of our own. Needs `bwrap`, `unshare` and a kernel with bridges. `cases/devices.accepted.tsv` holds the differences somebody decided about, as patterns with the reason. A pattern that finds nothing fails the run.
 
 ## Git
 

@@ -4,5 +4,5 @@ Package {
         symbols: ["occap_ascii"]
         common: Link { c_sources: ["idna.c"], libs: ["icuuc"] }
     }
-    deps: [Dep { name: "ocdirlock", allow_ffi: true }]
+    deps: [Dep { name: "ocdirlock", allow_ffi: true }, Dep { name: "octasks" }]
 }

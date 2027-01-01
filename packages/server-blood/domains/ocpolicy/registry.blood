@@ -47,7 +47,7 @@ pub struct Registry {
 priv fn safe(profile: str) -> bool needs { std.sys.Fs } {
     if !ocdirlock.absolute(profile) { return false }
     let info = std.sys.Fs.lstat(profile) ?? return false
-    info.kind is .Dir && ocdirlock.private_at(profile, info, 0o777, 0o700)
+    info.kind is .Dir && ocdirlock.private_at(profile, info, 0, 0)
 }
 
 priv fn read_generation(profile: str) -> Option<str> needs { std.sys.Fs } {

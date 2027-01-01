@@ -447,7 +447,7 @@ priv fn project_options(guest: std.json.Value, store: std.json.Value, vault: Vau
 
 priv fn vault_for(file: str, vault: Option<Vault>) -> Vault needs { std.sys.Fs, std.sys.Env, Tool } {
     if vault is .Some(actual) { return actual.clone() }
-    let data_dir = ocext.folder_of(node_resolve(file))
+    let data_dir = node_dirname(node_resolve(file))
     create_vault(VaultOptions { data_dir: data_dir })
 }
 
@@ -943,7 +943,7 @@ priv fn forget_locked(id: str, file: str, vault: Vault) -> bool
         cleanup_store.push("pendingSecretDeletions", pending_list_value(pending.clone()))
         let _ = cleanup_after_commit(cleanup_store.finish(), file.clone(), vault)
     }
-    let data_dir = ocext.folder_of(node_resolve(file))
+    let data_dir = node_dirname(node_resolve(file))
     let bindings = read_bindings(data_dir.clone())
     let remaining: Vec<Binding> = []
     for binding in bindings.clone() { if binding.guest_id != id { remaining.push(binding.clone()) } }

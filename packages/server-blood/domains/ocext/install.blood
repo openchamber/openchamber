@@ -76,7 +76,7 @@ priv fn publish(place: Place, mut memory: Memory, guest: std.json.Value, staged:
     let canonical = real(target) ?? "${real(place.copies()) ?? place.copies()}/$id"
     let registered = false
     for path in strings(field(read_store(place.file)?, "paths")) {
-        let plain = std.path.normalize(path)
+        let plain = ocdirlock.joined("/", path)
         if plain == target || plain == canonical { registered = true }
     }
     if registered {
