@@ -429,6 +429,7 @@ priv fn auth_steps(hit: Hit) -> Answer needs { Host } fails { Fail } {
             }
         },
         "/auth/token" => {
+            if hit.provider.starts_with("ext-") && !takes_tokens(hit.provider) { return unsupported() }
             let instance = instance_in(hit) catch { Fail { message, .. } => return bad(message) }
             let token = trim(t(body, "token"))
             if token.is_empty() { return bad("token is required") }
@@ -578,6 +579,11 @@ pub fn answer(req: Req) -> Answer needs { Host } {
         }
         return ok(if path == "/binding/reset" { read } else { present(read) })
     }
+    if path.starts_with("/ext-") {
+        let rest = tail(path, 1)
+        let provider = cut(rest, 0, spot(rest, "/") ?? rest.len())
+        if known(provider) && provider_answer(provider, tail(path, provider.len() + 1), req) is .Some(x) { return x }
+    }
     for provider in PROVIDERS {
         if path.starts_with("/$provider/") && provider_answer(provider, tail(path, provider.len() + 1), req) is .Some(x) { return x }
     }
@@ -645,7 +651,7 @@ priv fn instance_list() -> std.json.Value needs { Host } {
     let aliases = alias_state() catch { Fail { message, .. } => { Host.log("Failed to read source control instance aliases: $message"); obj([]) } }
     let rows: Vec<std.json.Value> = []
     let lost: Vec<str> = []
-    for provider in PROVIDERS {
+    for provider in providers_now() {
         match try listed_of(provider, aliases) {
             .Ok(more) => { for x in more { rows.push(x.clone()) } },
             .Err(why) => { lost.push(provider.clone()); Host.log("Failed to list ${label(provider)} instances: ${why.message}") },
@@ -665,7 +671,7 @@ priv fn alias_answer(body: std.json.Value) -> Answer needs { Host } {
         if !aliases.contains(name) { aliases.push(name) }
     }
     let listed: Vec<std.json.Value> = []
-    for id in PROVIDERS { for x in listed_of(id, obj([])) ?? [] { listed.push(x.clone()) } }
+    for id in providers_now() { for x in listed_of(id, obj([])) ?? [] { listed.push(x.clone()) } }
     let there = false
     for x in listed { if t(x, "provider") == provider && t(x, "instance") == instance { there = true } }
     if !there || defaults_of(provider).contains(instance) { return said(404, "Source control instance is unknown", "SOURCE_CONTROL_INSTANCE_UNKNOWN") }

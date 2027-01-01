@@ -222,10 +222,16 @@ priv fn opencode_program(config: Access) -> OpencodeProgram
 
 // The server a bundle starts runs in Node, a program of its own runs itself.
 priv fn opencode_node(config: Access, path: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
-    if !path.replace("\\", "/").ends_with("/serve.mjs") { return "" }
-    let beside = "${std.path.parent(path) ?? ""}/node"
+    let plain = path.replace("\\", "/")
+    if !plain.ends_with("/serve.mjs") { return "" }
+    let beside = program_beside(plain)
     if program_runs(beside) { return beside }
     program_runtime(config, "node")
+}
+
+// The Node that came with a bundled OpenCode, whose program lies next to it.
+priv fn program_beside(plain: str) -> str {
+    "${std.path.parent(plain) ?? ""}/${if std.os.target() is .Windows { "node.exe" } else { "node" }}"
 }
 
 // Node before 24 has the numbers Code Mode needs behind a flag.
