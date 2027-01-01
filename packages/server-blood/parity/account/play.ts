@@ -206,6 +206,8 @@ export class Play {
     await Promise.race([at.server.child.exited, Bun.sleep(8000)]);
     at.server.child.kill('SIGKILL');
     await at.server.child.exited;
+    // The server inside its box ends a moment after the box, and another one refuses a folder in use.
+    await Bun.sleep(1000);
     await open(at, kind, this.options, at.server.name, true);
   }
 }

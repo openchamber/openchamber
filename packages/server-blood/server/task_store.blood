@@ -137,7 +137,7 @@ priv fn task_document(file: str) -> Option<std.json.Value> needs { std.sys.Fs } 
             if kind is .NotFound { return .None }
             fail task_fault("Failed to read project configuration")
         },
-        std.Malformed { .. } => "",
+        std.Malformed { .. } => fail task_fault(octasks.json_fault("")),
     }
     let doc = std.json.Value.parse(text) ?? fail task_fault(octasks.json_fault(text))
     .Some(if doc.is_object() { doc } else { std.json.object().finish() })
@@ -426,7 +426,7 @@ priv fn task_cleanups(config: Access) -> Vec<std.json.Value> needs { std.sys.Fs 
         let doc = (task_document("$folder/${entry.name}") catch { ServiceStop { .. } => .None }) ?? continue
         for row in octasks.rows(octasks.get(doc, "scheduledWorktreeCleanups")) {
             if !task_cleanup_fits(row) { continue }
-            let own = task_path(config, octasks.text(row, "projectID")) catch { ServiceStop { .. } => "" }
+            let .Ok(own) = try task_path(config, octasks.text(row, "projectID")) else { continue }
             if own == "$folder/${entry.name}" { out.push(row.clone()) }
         }
     }
