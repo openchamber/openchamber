@@ -121,30 +121,32 @@ ln -s ../closed launch/link"#]
             // The queues of the three folders do not replace one another.
             assert http.call_req(git_ask("branches", config.root, r#"{"name":"next"}"#).header("sec-fetch-site", "same-origin").header("cookie", "owner=session")).status == 200
 
-            for folder in ["$projects/closed", "$projects/launch/link", "$projects/launch/../closed", "$second/..", stranger.clone(), projects.clone(), path.clone()] {
-                let answer = http.call_req(git_ask("stage", folder, file).header("sec-fetch-site", "same-origin").header("cookie", "owner=session"))
-                if answer.status != 403 { std.test.fail_msg("$folder ${answer.status}") }
+            // Git group routes use any folder the caller names, without a confirmed project.
+            for folder in ["$projects/closed", stranger.clone()] {
+                let staged = http.call_req(git_ask("stage", folder, file).header("sec-fetch-site", "same-origin").header("cookie", "owner=session"))
+                if staged.status != 200 { std.test.fail_msg("$folder ${staged.status}") }
+                let cleared = http.call_req(git_ask("unstage", folder, r#"{"path":"file"}"#).header("sec-fetch-site", "same-origin").header("cookie", "owner=session"))
+                if cleared.status != 200 { std.test.fail_msg("unstage $folder ${cleared.status}") }
             }
             assert http.call_req(git_ask("stage", second, file)).status == 401
             assert http.call_req(git_ask("stage", second, file).header("cookie", "owner=other")).status == 401
             assert http.call_req(git_ask("stage", second, file).header("sec-fetch-site", "same-origin").header("cookie", "owner=session").header("origin", "https://example.com")).status == 403
             assert http.call_req(git_ask("stage", second, file).bearer("agent-token")).status == 401
-            // main lets a linked machine do this too. Here it still needs its own admission.
-            assert http.call_req(git_ask("stage", second, file).bearer(grant.clientToken)).status == 403
+            assert http.call_req(git_ask("stage", second, file).bearer(grant.clientToken)).status == 200
 
             assert project_save(dir, std.json.encode(ProjectGrants { profile: owner }))
             for folder in [second.clone(), mine.clone()] {
-                assert http.call_req(git_ask("stage", folder, file).header("sec-fetch-site", "same-origin").header("cookie", "owner=session")).status == 403
+                assert http.call_req(git_ask("stage", folder, file).header("sec-fetch-site", "same-origin").header("cookie", "owner=session")).status == 200
             }
         }
         cmd.cwd = projects.clone()
         cmd.args = ["-ec", "for name in launch second; do git -C $$name log --format=%s -1; done; git -C \"$mine\" log --format=%s -1; git -C closed status --short"]
         let done = std.sys.Process.run(cmd)?
         assert std.text.from_utf8_lossy(done.stdout) == "second\nsecond\nsecond\n?? file\n"
-        // A task container keeps its refusal.
+        // The old server has no launcher write switch on its Git group.
         config.git_writes = false
         provide { GitFolderApp(config, session, pages) } {
-            assert http.call_req(git_ask("stage", config.root, file).header("sec-fetch-site", "same-origin").header("cookie", "owner=session")).status == 403
+            assert http.call_req(git_ask("stage", config.root, file).header("sec-fetch-site", "same-origin").header("cookie", "owner=session")).status == 200
         }
     }
 }

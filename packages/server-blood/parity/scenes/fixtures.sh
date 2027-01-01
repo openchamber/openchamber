@@ -776,6 +776,7 @@ wt_plain() {
   g commit -q -m 'third'
   g branch feature HEAD~1
   g branch fix HEAD
+  g config branch.main.openchamberPinned '1700000000001 main-list'
   new_remote
   g push -q -u origin main
   g push -q origin feature fix
@@ -916,6 +917,7 @@ net_ssh_keys() {
   root=$2
   export GIT_AUTHOR_DATE=2025-01-19T00:00:00Z GIT_COMMITTER_DATE=2025-01-19T00:00:00Z
   net_base
+  rm -rf /p/home/.ssh
   mkdir -p /p/home/.ssh
   chmod 700 /p/home/.ssh
   cat > /p/home/.ssh/id_encrypted <<'KEY'
@@ -940,6 +942,7 @@ net_ssh_saved() {
   root=$2
   export GIT_AUTHOR_DATE=2025-01-20T00:00:00Z GIT_COMMITTER_DATE=2025-01-20T00:00:00Z
   net_base
+  rm -rf /p/home/.ssh
   mkdir -p /p/data/git-ssh-private-keys
   chmod 700 /p/data/git-ssh-private-keys
   cat > /p/data/git-ssh-private-keys/ssh_fixed.key <<'KEY'
@@ -980,7 +983,318 @@ net_https_closed() {
   unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
 }
 
+net_contributor_ready() {
+  root=$2
+  export GIT_AUTHOR_DATE=2025-01-22T00:00:00Z GIT_COMMITTER_DATE=2025-01-22T00:00:00Z
+  new_repo
+  printf 'one\n' > README.md
+  g add README.md
+  g commit -q -m 'first'
+  printf 'two\n' > README.md
+  printf 'a\n' > a.txt
+  g add README.md a.txt
+  g commit -q -m 'second'
+  g branch feature HEAD~1
+  g remote add origin https://example.invalid/org/repo.git
+  printf '/s/net_contributor_ready/\n' > marker.txt
+  unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+  ROOT="$root" node <<'JS'
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const root = process.env.ROOT;
+const repo = path.join(root, 'repo');
+const gitDir = fs.realpathSync(path.join(repo, '.git'));
+const gitStat = fs.statSync(gitDir);
+const fixedId = 'repo_' + 'A'.repeat(43);
+const url = 'https://example.invalid/org/repo.git';
+const digest = (...values) => crypto.createHash('sha256').update(values.join('\0')).digest('base64url');
+const fingerprint = (raw) => {
+  const parsed = new URL(raw);
+  parsed.username = '';
+  parsed.password = '';
+  parsed.hostname = parsed.hostname.toLowerCase();
+  parsed.search = '';
+  parsed.hash = '';
+  return crypto.createHash('sha256').update(parsed.toString().replace(/\/$/, '')).digest('base64url');
+};
+const fp = fingerprint(url);
+const remotes = [{ name: 'origin', fetch: fp, push: fp }];
+const configRevision = digest('repository-config-v2', fixedId, JSON.stringify(remotes));
+const sourceSha = require('child_process').execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+const worktreeId = 'worktree_' + crypto.createHash('sha256').update(`${fixedId}\0${gitDir}\0${gitStat.dev}\0${gitStat.ino}`).digest('base64url');
+const data = '/p/data';
+fs.mkdirSync(path.join(data, 'repository-identities'), { recursive: true });
+const idFile = path.join(data, 'repository-identities', `${digest(gitDir)}.json`);
+fs.writeFileSync(idFile, JSON.stringify({ version: 1, ino: String(gitStat.ino), birthtimeMs: gitStat.birthtimeMs, repositoryId: fixedId }) + '\n', { mode: 0o600 });
+fs.chmodSync(idFile, 0o600);
+const binding = {
+  version: 2,
+  repositories: {
+    [fixedId]: {
+      revision: 1,
+      binding: {
+        repositoryId: fixedId,
+        revision: 1,
+        state: 'bound',
+        configRevision,
+        providers: [],
+        remotes: [
+          {
+            name: 'origin',
+            fetch: { displayUrl: url, fingerprint: fp },
+            push: { displayUrl: url, fingerprint: fp },
+            mode: 'managed',
+            credentialId: 'credential-one',
+            readiness: 'ready',
+          },
+        ],
+        auxiliary: [],
+      },
+    },
+  },
+};
+const bindingFile = path.join(data, 'source-control-bindings.json');
+fs.writeFileSync(bindingFile, JSON.stringify(binding, null, 2) + '\n', { mode: 0o600 });
+fs.chmodSync(bindingFile, 0o600);
+const provenance = {
+  version: 1,
+  records: [
+    {
+      worktreeId,
+      repositoryId: fixedId,
+      revision: 2,
+      gitDirectory: gitDir,
+      provenance: {
+        kind: 'contributor-fork',
+        remoteName: 'origin',
+        endpointFingerprint: fp,
+        sourceSha,
+        sourceRef: 'refs/heads/main',
+        sourceProjectId: 'project-source',
+        targetProjectId: 'project-target',
+        provider: 'github',
+        instance: 'github.com',
+        accountId: 'account-one',
+        bindingRevision: 1,
+        primaryRemote: 'origin',
+        projectId: 'project-one',
+        setupCommand: '',
+      },
+    },
+  ],
+};
+const provenanceFile = path.join(data, 'git-contributor-provenance.json');
+fs.writeFileSync(provenanceFile, JSON.stringify(provenance, null, 2) + '\n', { mode: 0o600 });
+fs.chmodSync(provenanceFile, 0o600);
+JS
+}
+
+
+read_bare() {
+  root=$2
+  new_repo
+  printf 'one\n' > a.txt
+  g add a.txt
+  g commit -q -m 'first'
+  g init -q --bare "$root/bare.git"
+  g push -q "$root/bare.git" main
+  rm -rf "$root/repo"
+  mv "$root/bare.git" "$root/repo"
+}
+
+net_http_slow() {
+  root=$2
+  export GIT_AUTHOR_DATE=2025-02-01T00:00:00Z GIT_COMMITTER_DATE=2025-02-01T00:00:00Z
+  net_base
+  printf '4000\n' > "$root/.http-delay"
+  unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+}
+
+net_ssh_import() {
+  root=$2
+  export GIT_AUTHOR_DATE=2025-02-02T00:00:00Z GIT_COMMITTER_DATE=2025-02-02T00:00:00Z
+  new_repo
+  printf 'one\n' > README.md
+  g add README.md
+  g commit -q -m 'first'
+  rm -f /p/data/git-ssh-credentials.json /p/data/git-ssh-credentials.json.lock
+  rm -rf /p/data/git-ssh-private-keys
+  rm -rf /p/home/.ssh
+  mkdir -p /p/home/.ssh
+  chmod 700 /p/home/.ssh
+  cat > /p/home/.ssh/id_ed25519 <<'KEY'
+-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
+QyNTUxOQAAACAV2kybNglGJHUB4C9SH7/rStu/UR2NP10lt9YgqYfezwAAAJhrwf65a8H+
+uQAAAAtzc2gtZWQyNTUxOQAAACAV2kybNglGJHUB4C9SH7/rStu/UR2NP10lt9YgqYfezw
+AAAECnyNQ5ivokde8TiWRASy0WfUmfojAuos7m2Vh43XlypBXaTJs2CUYkdQHgL1Ifv+tK
+279RHY0/XSW31iCph97PAAAAEHBhcml0eSBmaXhlZCBrZXkBAgMEBQ==
+-----END OPENSSH PRIVATE KEY-----
+KEY
+  chmod 600 /p/home/.ssh/id_ed25519
+  unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+}
+
+net_repo_credential() {
+  root=$2
+  export GIT_AUTHOR_DATE=2025-02-03T00:00:00Z GIT_COMMITTER_DATE=2025-02-03T00:00:00Z
+  new_repo
+  printf 'one\n' > README.md
+  g add README.md
+  g commit -q -m 'first'
+  mkdir -p "$root/secretrepo"
+  cd "$root/secretrepo"
+  g init -q
+  g config user.name Parity
+  g config user.email parity@example.test
+  g commit -q --allow-empty -m 'fixture commit'
+  secret=$(node -e 'const fs=require("fs"); const p="/p/data/git-credential-endpoint.json"; process.stdout.write(JSON.parse(fs.readFileSync(p,"utf8")).secret)')
+  g config user.name "$secret"
+  unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+}
+
+net_review_ready() {
+  root=$2
+  export GIT_AUTHOR_DATE=2025-02-04T00:00:00Z GIT_COMMITTER_DATE=2025-02-04T00:00:00Z
+  net_base
+  printf '/s/net_review_ready/\n' > marker.txt
+  unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+  ROOT="$root" node <<'JS'
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const root = process.env.ROOT;
+const repo = path.join(root, 'repo');
+const gitDir = fs.realpathSync(path.join(repo, '.git'));
+const gitStat = fs.statSync(gitDir);
+const fixedId = 'repo_' + 'B'.repeat(43);
+const url = require('child_process').execFileSync('git', ['-C', repo, 'config', 'remote.origin.url'], { encoding: 'utf8' }).trim();
+const digest = (...values) => crypto.createHash('sha256').update(values.join('\0')).digest('base64url');
+const fingerprint = (raw) => {
+  const parsed = new URL(raw);
+  parsed.username = '';
+  parsed.password = '';
+  parsed.hostname = parsed.hostname.toLowerCase();
+  parsed.search = '';
+  parsed.hash = '';
+  return crypto.createHash('sha256').update(parsed.toString().replace(/\/$/, '')).digest('base64url');
+};
+const fp = fingerprint(url);
+const remotes = [{ name: 'origin', fetch: fp, push: fp }];
+const configRevision = digest('repository-config-v2', fixedId, JSON.stringify(remotes));
+const worktreeId = 'worktree_' + crypto.createHash('sha256').update(`${fixedId}\0${gitDir}\0${gitStat.dev}\0${gitStat.ino}`).digest('base64url');
+const data = '/p/data';
+fs.mkdirSync(path.join(data, 'repository-identities'), { recursive: true });
+const idFile = path.join(data, 'repository-identities', `${digest(gitDir)}.json`);
+fs.writeFileSync(idFile, JSON.stringify({ version: 1, ino: String(gitStat.ino), birthtimeMs: gitStat.birthtimeMs, repositoryId: fixedId }) + '\n', { mode: 0o600 });
+fs.chmodSync(idFile, 0o600);
+const point = { displayUrl: url, fingerprint: fp };
+const binding = {
+  version: 2,
+  repositories: {
+    [fixedId]: {
+      revision: 1,
+      binding: {
+        repositoryId: fixedId,
+        revision: 1,
+        state: 'bound',
+        configRevision,
+        providers: [
+          {
+            provider: 'gerrit',
+            instance: 'https://example.invalid',
+            accountId: 'account-one',
+            primaryRemote: 'origin',
+            readiness: 'ready',
+            endpoint: point,
+            repository: { owner: 'team', name: 'repo' },
+          },
+        ],
+        remotes: [
+          { name: 'origin', fetch: point, push: point, mode: 'system', readiness: 'ready' },
+        ],
+        auxiliary: [],
+      },
+    },
+  },
+};
+const bindingFile = path.join(data, 'source-control-bindings.json');
+fs.writeFileSync(bindingFile, JSON.stringify(binding, null, 2) + '\n', { mode: 0o600 });
+fs.chmodSync(bindingFile, 0o600);
+JS
+}
+
+
+read_blame_edge() {
+  root=$2
+  new_repo
+  printf 'caf\351\n' > win.txt
+  yes x | head -n 50001 > many.txt || true
+  g add win.txt many.txt
+  g commit -q -m 'edge'
+}
+
+read_submodule_conflict() {
+  root=$2
+  new_repo
+  printf 'root\n' > root.txt
+  g add root.txt
+  g commit -q -m 'root'
+  mkdir -p "$root/sub"
+  cd "$root/sub"
+  g init -q
+  g config user.name Parity
+  g config user.email parity@example.test
+  printf 'base\n' > lib.txt
+  g add lib.txt
+  g commit -q -m 'sub base'
+  s1=$(git rev-parse HEAD)
+  cd "$root/repo"
+  g -c protocol.file.allow=always submodule add -q "$root/sub" sub
+  g commit -q -m 'add sub'
+  g branch feature
+  cd "$root/repo/sub"
+  git config user.name Parity
+  git config user.email parity@example.test
+  git checkout -q -B main
+  printf 'main\n' > lib.txt
+  git add lib.txt
+  git commit -q -m 'main sub'
+  cd "$root/repo"
+  g add sub
+  g commit -q -m 'main pointer'
+  g checkout -q feature
+  cd "$root/repo/sub"
+  git checkout -q "$s1"
+  printf 'feature\n' > lib.txt
+  git add lib.txt
+  git commit -q -m 'feature sub'
+  cd "$root/repo"
+  g add sub
+  g commit -q -m 'feature pointer'
+  g checkout -q main
+}
+
+read_remote_fetch() {
+  root=$2
+  new_repo
+  printf 'one\n' > a.txt
+  g add a.txt
+  g commit -q -m 'first'
+  new_remote
+  g push -q -u origin main
+  g checkout -q -b extra
+  printf 'extra\n' > extra.txt
+  g add extra.txt
+  g commit -q -m 'extra'
+  g push -q origin extra
+  g checkout -q main
+  g branch -q -D extra
+  git update-ref -d refs/remotes/origin/extra
+}
+
 name=$1
 root=$2
-"$name" "$name" "$root"
+"$name" "$root"
 

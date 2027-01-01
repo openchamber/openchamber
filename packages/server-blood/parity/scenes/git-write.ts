@@ -146,6 +146,7 @@ const scenes: Scene[] = [
     id: 'write_commit_no_identity',
     repo: 'write_noident',
     steps: [
+      sh('rm -f /p/home/.gitconfig'),
       get('/api/git/has-local-identity'),
       get('/api/git/current-identity'),
       post('/api/git/commit', { message: 'no author', addAll: true }),
@@ -343,9 +344,10 @@ const scenes: Scene[] = [
       del('/api/git/branches', { branch: 'feature', force: true }),
       del('/api/git/branches', { branch: 'fix' }),
       get('/api/git/branches'),
-      put('/api/git/branches/rename', { oldName: 'feature', newName: 'next-name' }),
       put('/api/git/branches/rename', { oldName: 'main', newName: 'feature' }),
+      put('/api/git/branches/rename', { oldName: 'feature', newName: 'main' }),
       put('/api/git/branches/rename', { oldName: 'main', newName: 'main2' }),
+      put('/api/git/branches/rename', { oldName: 'feature', newName: 'next-name' }),
       get('/api/git/branches'),
     ],
   },
@@ -746,6 +748,7 @@ const scenes: Scene[] = [
     id: 'write_identities_crud',
     repo: 'write_base',
     steps: [
+      sh('rm -f /p/data/git-identities.json'),
       get('/api/git/identities'),
       post('/api/git/identities', PROFILE),
       post('/api/git/identities', {
@@ -786,13 +789,14 @@ const scenes: Scene[] = [
     id: 'write_set_identity',
     repo: 'write_base',
     steps: [
-      post('/api/git/identities', { ...PROFILE, signCommits: true, signingKey: '/tmp/sign.pub', color: 'blue', icon: 'briefcase' }),
+      sh('rm -f /p/data/git-identities.json /p/home/.gitconfig'),
+      post('/api/git/identities', { ...PROFILE, id: 'write-set-work', name: 'Work', signCommits: true, signingKey: '/tmp/sign.pub', color: 'blue', icon: 'briefcase' }),
       get('/api/git/global-identity'),
       get('/api/git/current-identity'),
       get('/api/git/has-local-identity'),
       sh('git config --unset user.name && git config --unset user.email'),
       get('/api/git/current-identity'),
-      post('/api/git/set-identity', { profileId: 'author-one' }),
+      post('/api/git/set-identity', { profileId: 'write-set-work' }),
       get('/api/git/current-identity'),
       get('/api/git/has-local-identity'),
       sh('git config --get user.name && git config --get user.email && git config --get commit.gpgsign && git config --get user.signingkey'),
@@ -801,17 +805,17 @@ const scenes: Scene[] = [
       get('/api/git/has-local-identity'),
       post('/api/git/set-identity', { profileId: 'missing' }),
       post('/api/git/set-identity', {}),
-      post('/api/git/set-identity', { profileId: 'author-one', extra: true }),
+      post('/api/git/set-identity', { profileId: 'write-set-work', extra: true }),
       get('/api/git/current-identity', {}, { query: {} } as Partial<Step>),
       get('/api/git/has-local-identity', {}, { query: {} } as Partial<Step>),
-      post('/api/git/set-identity', { profileId: 'author-one' }, {}, { query: {} } as Partial<Step>),
+      post('/api/git/set-identity', { profileId: 'write-set-work' }, {}, { query: {} } as Partial<Step>),
     ],
   },
   {
     id: 'write_set_identity_global',
     repo: 'write_base',
     steps: [
-      sh('git config --global user.name "Global Machine" && git config --global user.email "global@example.test"'),
+      sh('rm -f /p/home/.gitconfig && git config --global user.name "Global Machine" && git config --global user.email "global@example.test"'),
       get('/api/git/global-identity'),
       get('/api/git/current-identity'),
       get('/api/git/has-local-identity'),
@@ -821,6 +825,7 @@ const scenes: Scene[] = [
       post('/api/git/set-identity', { profileId: 'global' }),
       get('/api/git/current-identity'),
       get('/api/git/has-local-identity'),
+      sh('rm -f /p/home/.gitconfig'),
     ],
   },
   {
@@ -871,7 +876,7 @@ export const canon: Canon = {
     before: [sh('git checkout -q feature && git rebase main >/dev/null 2>&1 || true'), sh('printf "resolved\\n" > conflict.txt && git add conflict.txt')],
     body: {},
   },
-  'POST /api/git/stash': { repo: 'write_changes', body: { message: 'canon stash' } },
+  'POST /api/git/stash': { repo: 'write_base', body: { message: 'canon stash' } },
   'POST /api/git/stash/apply': { repo: 'write_stash', body: {} },
   'POST /api/git/stash/pop': { repo: 'write_stash', body: { ref: STASH } },
   'POST /api/git/stash/drop': { repo: 'write_stash', body: { ref: STASH } },
@@ -891,12 +896,12 @@ export const canon: Canon = {
   },
   'GET /api/git/identities': { repo: 'write_base' },
   'POST /api/git/identities': { repo: 'write_base', body: PROFILE_EDIT },
-  'PUT /api/git/identities/canon-edit': {
+  'PUT /api/git/identities/{}': {
     repo: 'write_base',
     before: [post('/api/git/identities', PROFILE_EDIT)],
     body: { id: 'canon-edit', name: 'Edited', userName: 'Canon Edited', userEmail: 'edited@example.test' },
   },
-  'DELETE /api/git/identities/canon-del': {
+  'DELETE /api/git/identities/{}': {
     repo: 'write_base',
     before: [post('/api/git/identities', PROFILE_DEL)],
   },

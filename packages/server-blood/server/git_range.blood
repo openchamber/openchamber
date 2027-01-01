@@ -75,9 +75,6 @@ priv fn git_range_failure(route: u32, error: ocgitrange.Error, query: ocgitrange
 }
 
 priv fn git_range_summaries(req: http.Request, root: str) -> http.Response needs { ocgitrange.Native } {
-    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-        return problem(415, "Expected application/json")
-    }
     let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
     let items = body.get("shas") ?? .Null
     let shas: Vec<str> = []
@@ -109,7 +106,36 @@ priv fn git_range_read(route: u32, root: str, query: ocgitrange.Query, branch: s
     }
 }
 
-priv fn git_range_request(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, ocgitrange.Native } {
+
+priv fn git_range_fetch(root: str, name: str) -> bool
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let value = ocknowledge.clean(name)
+    let remote_path = if value.starts_with("refs/remotes/") { value[13..value.len()].clone() }
+        else if value.starts_with("remotes/") { value[8..value.len()].clone() } else { value.clone() }
+    let slash = remote_path.find("/") ?? return false
+    if slash == 0 || slash + 1 >= remote_path.len() { return false }
+    let remote = remote_path[0..slash].clone()
+    let branch = remote_path[slash + 1..remote_path.len()].clone()
+    if branch == "HEAD" || branch.starts_with("-") || remote.starts_with("-") ||
+        remote.contains("\0") || branch.contains("\0") { return false }
+    let env: Vec<str> = ["PATH=/usr/bin:/bin", "HOME=${std.sys.Env.var("HOME") ?? ""}", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0"]
+    let check = std.sys.command("/usr/bin/git")
+    check.cwd = root.clone()
+    check.env = .Some(env.clone())
+    check.args = ["remote"]
+    let raw = sb_run(check, false, "", 5000000000) ?? return false
+    let names = raw.to_str() ?? return false
+    if !names.lines().contains(remote) { return false }
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(env)
+    cmd.args = ["fetch", "--quiet", "--no-recurse-submodules", "--no-tags", "--",
+        remote.clone(), "+refs/heads/$branch:refs/remotes/$remote/$branch"]
+    let _ = sb_run(cmd, false, "", 30000000000) ?? return false
+    true
+}
+
+priv fn git_range_request(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc, ocgitrange.Native } {
     let route = req.route_id
     let raw = std.text.from_utf8_slice(req.query()) ?? return problem(400, "Invalid query")
     let pairs = request_query(raw) ?? return problem(400, "Invalid query")
@@ -152,14 +178,24 @@ priv fn git_range_request(req: http.Request, config: Access) -> http.Response ne
         }
         if query.base.is_empty() || query.head.is_empty() { return problem(400, "base and head parameters are required") }
     }
-    let result = git_range_read(route, root, query, branch) catch {
-        e => return git_range_failure(route, e, query),
+    let attempt: u64 = 0
+    let result = ""
+    while attempt < 4 {
+        attempt += 1
+        let read: Result<str, ocgitrange.Error> = try git_range_read(route, root, query, branch)
+        match read {
+            .Ok(body) => { result = body.clone(); attempt = 10 }
+            .Err(error) => {
+                if error is .Unavailable(name) && git_range_fetch(root, name) { continue }
+                return git_range_failure(route, error, query)
+            }
+        }
     }
     json(200, move result)
 }
 
 priv fn git_range_api(req: http.Request, config: Access) -> http.Outcome
-    needs { std.sys.Fs, ocgitrange.Native } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc, ocgitrange.Native } {
     let read = req.method() == http.Method.Get || req.method() == http.Method.Head
     let post = req.method() == http.Method.Post
     if (req.route_id == 88 && !post) || (req.route_id != 88 && !read) {

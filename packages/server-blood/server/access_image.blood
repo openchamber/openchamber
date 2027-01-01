@@ -59,6 +59,8 @@ priv struct Access {
     gitlab_client: str = "",
     scm_fixture: bool = false,
     git_writes: bool = false,
+    // The old server's Git group may use any folder a signed-in caller names.
+    git_group_access: bool = false,
     // The open project of a request outside the launch folder.
     git_primary: str = "",
     session_tree_root: Profile = Profile {},
@@ -134,6 +136,7 @@ priv struct Access {
 }
 
 priv fn directory_scope(req: http.Request, fields: http.ClientHeaders, config: Access) -> Option<http.Response> needs { std.sys.Fs } {
+    if git_group_route(req.route_id) { return .None }
     let marker = fields.get("x-opencode-directory-encoding")
     let .Some(header) = fields.get("x-opencode-directory") else {
         if marker.is_some() { return .Some(problem(400, "Missing directory")) }
@@ -449,6 +452,14 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     // A device key opens what a browser session opens. It never manages others.
     let device = valid && fields.get("authorization").is_some() && !authorized(fields, config.token)
+    if git_group_route(req.route_id) {
+        // Repository credentials authenticate themselves in their handler.
+        if req.route_id == 404 || valid || device_request(req, config) || hub(req, config).is_some() { return .Proceed }
+        if config.web_session && !config.ui_password.is_empty() {
+            return .Reply(json(401, r#"{"error":"UI authentication required","locked":true}"#))
+        }
+        return .Reply(json(401, r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
+    }
     if node_session_write(req) && node_session_admit(req, config, fields, valid, device || session.keyed.is_some()) is .Some(verdict) { return verdict }
     if node_guest_route(req.route_id) { return node_guest_admit(req, config, fields, valid, session.keyed.is_some()) }
     // The grant and the device's proof in the body are the credential.

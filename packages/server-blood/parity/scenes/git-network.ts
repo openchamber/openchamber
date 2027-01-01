@@ -576,6 +576,34 @@ const scenes: Scene[] = [
     ],
   },
   {
+    id: 'net_contributor_ready',
+    repo: 'net_contributor_ready',
+    steps: [
+      get('/api/git/contributor-destinations', { directory: '{{repo}}' }),
+      ...coords(),
+      post('/api/git/contributor-destinations', {
+        directory: '{{repo}}', repositoryId: 'repo_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', bindingRevision: 1, configRevision: '{{cfg}}',
+        provenanceRevision: 1, remote: origin, sourceRef: 'refs/heads/main', destinationRef: 'refs/heads/topic',
+        transportMode: 'managed',
+      }),
+      post('/api/git/contributor-destinations', {
+        directory: '{{repo}}', repositoryId: 'repo_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', bindingRevision: 1, configRevision: '{{cfg}}',
+        provenanceRevision: 2, remote: origin, sourceRef: 'refs/heads/main', destinationRef: 'refs/heads/topic',
+        transportMode: 'system',
+      }),
+      post('/api/git/contributor-destinations', {
+        directory: '{{repo}}', repositoryId: 'repo_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', bindingRevision: 1, configRevision: '{{cfg}}',
+        provenanceRevision: 2, remote: origin, sourceRef: 'refs/heads/main', destinationRef: 'refs/heads/topic',
+        transportMode: 'managed',
+      }),
+      post('/api/git/contributor-destinations', {
+        directory: '{{repo}}', repositoryId: 'repo_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', bindingRevision: 1, configRevision: '{{cfg}}',
+        provenanceRevision: 2, remote: { name: 'origin', endpoint: { displayUrl: '{{url}}', fingerprint: '{{fp}}' } },
+        sourceRef: 'refs/heads/main', destinationRef: 'bad', transportMode: 'managed',
+      }),
+    ],
+  },
+  {
     id: 'net_managed_ssh_keys_unavailable',
     repo: 'net_ssh_keys',
     steps: [
@@ -592,6 +620,120 @@ const scenes: Scene[] = [
     steps: [
       post('/api/git/managed-ssh-credentials', { operation: 'inventory' }),
       post('/api/git/managed-ssh-credentials', { operation: 'discover' }),
+    ],
+  },
+  {
+    id: 'net_ssh_import',
+    repo: 'net_ssh_import',
+    steps: [
+      post('/api/git/managed-ssh-credentials', { operation: 'discover' }, {}, { keep: { cid: 'candidates.0.candidateId', cfp: 'candidates.0.fingerprint' } }),
+      post('/api/git/managed-ssh-credentials', { operation: 'import', confirmed: true, candidateId: '{{cid}}', expectedFingerprint: '{{cfp}}' }),
+      post('/api/git/managed-ssh-credentials', { operation: 'inventory' }),
+      post('/api/git/managed-ssh-credentials', { operation: 'import', confirmed: true, candidateId: '{{cid}}', expectedFingerprint: '{{cfp}}' }),
+    ],
+  },
+  {
+    id: 'net_repository_credential_secret',
+    repo: 'net_repo_credential',
+    steps: [
+      get('/api/git/current-identity', { directory: '{{root}}/secretrepo' }, { keep: { secret: 'userName' } }),
+      post('/api/git/repository-credential', {
+        cwd: '{{repo}}', query: 'protocol=https\nhost=example.invalid\npath=org/repo.git\n\n',
+      }, {}, { headers: { authorization: 'Bearer {{secret}}' } }),
+      post('/api/git/repository-credential', {
+        cwd: '{{repo}}', query: 'protocol=http\nhost=example.invalid\npath=org/repo.git\n\n',
+      }, {}, { headers: { authorization: 'Bearer {{secret}}' } }),
+      post('/api/git/repository-credential', {
+        cwd: '', query: 'protocol=https\nhost=example.invalid\npath=org/repo.git\n\n',
+      }, {}, { headers: { authorization: 'Bearer {{secret}}' } }),
+      post('/api/git/repository-credential', {
+        cwd: '{{repo}}', query: 'protocol=https\nhost=example.invalid\npath=org/repo.git\n\n',
+      }, {}, { headers: { authorization: 'Bearer wrong-secret' } }),
+    ],
+  },
+  {
+    id: 'net_sync_fast_forward',
+    repo: 'net_http_ff',
+    steps: [
+      ...coords(),
+      post('/api/git/network-operations', {
+        operation: 'sync', directory: '{{repo}}', repositoryId: '{{rid}}', bindingRevision: 0, configRevision: '{{cfg}}',
+        fetch: { remote: origin, sourceRef: 'refs/heads/main', destinationRef: 'refs/remotes/origin/main', transportMode: 'system' },
+        pull: { destinationRef: 'refs/heads/main' },
+        push: { remote: origin, sourceRef: 'refs/heads/main', destinationRef: 'refs/heads/main', transportMode: 'system' },
+      }, {}, { keep: { id: 'operationId' } }),
+      execute(),
+      readOp(),
+      sh('git log --oneline -1 && git status --porcelain'),
+    ],
+  },
+  {
+    id: 'net_sync_conflict',
+    repo: 'net_http_conflict',
+    steps: [
+      ...coords(),
+      post('/api/git/network-operations', {
+        operation: 'sync', directory: '{{repo}}', repositoryId: '{{rid}}', bindingRevision: 0, configRevision: '{{cfg}}',
+        fetch: { remote: origin, sourceRef: 'refs/heads/main', destinationRef: 'refs/remotes/origin/main', transportMode: 'system' },
+        pull: { destinationRef: 'refs/heads/main' },
+        push: { remote: origin, sourceRef: 'refs/heads/main', destinationRef: 'refs/heads/main', transportMode: 'system' },
+      }, {}, { keep: { id: 'operationId' } }),
+      execute(),
+      readOp(),
+    ],
+  },
+  {
+    id: 'net_clone_local',
+    repo: 'net_http_plain',
+    steps: [
+      ...coords(),
+      post('/api/git/network-operations', {
+        operation: 'clone', remoteUrl: '{{url}}', destinationPath: '{{root}}/cloned',
+        transportMode: 'system', unverifiedConfirmed: true,
+      }, {}, { keep: { id: 'operationId' } }),
+      execute(),
+      readOp(),
+      sh('test -d "{{root}}/cloned/.git" && git -C "{{root}}/cloned" log --oneline -1'),
+    ],
+  },
+  {
+    id: 'net_checkout_hydration',
+    repo: 'net_http_plain',
+    steps: [
+      ...coords(),
+      post('/api/git/network-operations', {
+        operation: 'checkout-hydration', directory: '{{repo}}', repositoryId: '{{rid}}', bindingRevision: 0,
+        configRevision: '{{cfg}}', remote: origin,
+      }, {}, { keep: { id: 'operationId' } }),
+      execute(),
+      readOp(),
+    ],
+  },
+  {
+    id: 'net_review_push',
+    repo: 'net_review_ready',
+    steps: [
+      ...coords(),
+      post('/api/git/network-operations', {
+        operation: 'push', directory: '{{repo}}', repositoryId: '{{rid}}', bindingRevision: 1, configRevision: '{{cfg}}',
+        remote: origin, transportMode: 'system', sourceRef: 'refs/heads/main', review: { target: 'main' },
+      }, {}, { keep: { id: 'operationId' } }),
+      execute(),
+      readOp(),
+      sh("git ls-remote origin 'refs/for/*'"),
+    ],
+  },
+  {
+    id: 'net_cancel_during_execute',
+    repo: 'net_http_slow',
+    steps: [
+      ...coords(),
+      fetchPlan(),
+      { start: 'run', method: 'POST', path: '/api/git/network-operations/{{id}}/execute', body: {} },
+      sh('sleep 0.5'),
+      cancel(),
+      { join: 'run' },
+      readOp(),
     ],
   },
   {
@@ -706,7 +848,15 @@ export const canon: Canon = {
   'POST /api/git/fetch': { repo: 'net_http_plain', query: { directory: '{{repo}}' }, body: {} },
   'DELETE /api/git/remote-branches': { repo: 'net_http_plain', query: { directory: '{{repo}}' }, body: { remote: 'origin', branch: 'feature' } },
   'GET /api/git/contributor-destinations': { repo: 'net_http_plain', query: { directory: '{{repo}}' } },
-  'POST /api/git/contributor-destinations': { repo: 'net_http_plain', body: {} },
+  'POST /api/git/contributor-destinations': {
+    repo: 'net_contributor_ready',
+    before: coords(),
+    body: {
+      directory: '{{repo}}', repositoryId: '{{rid}}', bindingRevision: 1, configRevision: '{{cfg}}',
+      provenanceRevision: 2, remote: origin, sourceRef: 'refs/heads/main', destinationRef: 'refs/heads/topic',
+      transportMode: 'managed',
+    },
+  },
   'POST /api/git/managed-ssh-credentials': { repo: 'net_http_plain', body: { operation: 'inventory' } },
   'POST /api/git/repository-credential': { repo: 'net_http_plain', body: {} },
   'POST /api/git/refresh-remote-ref': {

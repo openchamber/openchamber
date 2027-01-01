@@ -47,6 +47,23 @@ priv fn read_journal(path: str) -> Option<Journal> needs { std.sys.Fs } fails { 
     .Some(entry)
 }
 
+priv fn sha_text(value: std.json.Value) -> str {
+    if value.is_null() { return "" }
+    if value.as_str() is .Some(text) { return text.clone() }
+    if value.as_bool() is .Some(flag) { return if flag { "true" } else { "false" } }
+    if value.as_f64() is .Some(_) { return value.encode() }
+    value.encode()
+}
+
+priv fn sha_ok(raw: str) -> bool {
+    let sha = raw.trim()
+    if sha.len() < 4 || sha.len() > 64 { return false }
+    for c in sha.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'F' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
 priv fn plan(root: str, body: std.json.Value, run: (Command) -> Option<Output>) -> Plan fails { Failure } {
     let source = text(body,"sourceBranch").trim()
     let target = text(body,"targetBranch").trim()
@@ -142,7 +159,7 @@ priv fn publish(ctx: Context, entry: Journal, run: (Command) -> Option<Output>)
 priv fn remove_checkout(ctx: Context, co: ocrepo.Checkout, run: (Command) -> Option<Output>)
     needs { ocrepo.Native, std.sys.Fs } fails { Failure } {
     if !ocrepo.current(co) { fail Failure { message: "Temporary checkout changed" } }
-    let _ = git(ctx.checkout.root, ["worktree","remove",co.root.clone()],run)?
+    let _ = git(ctx.checkout.root, ["worktree","remove","--force",co.root.clone()],run)?
     std.sys.Fs.remove(ctx.journal) ?? fail Failure { message: "Cannot clear integration state" }
 }
 
@@ -269,16 +286,25 @@ priv fn integrate(ctx: Context, op: Operation, body: std.json.Value, run: (Comma
     if op is .Conflicts { return ok("[]") }
     if !(op is .Run) { return ok(r#"{"kind":"gone"}"#) }
     let input = field(body,"plan")
-    let target = text(input,"targetBranch")
-    let source = text(input,"sourceBranch")
-    if !safe(target) || !safe(source) || exec(root, ["check-ref-format","refs/heads/$target"],run)?.code != 0 {
-        fail Failure { message: "Invalid branch" }
+    let target = text(input,"targetBranch").trim()
+    let source = text(input,"sourceBranch").trim()
+    if source.is_empty() { fail Failure { message: "sourceBranch is required" } }
+    if !safe(source) { fail Failure { message: "Invalid sourceBranch" } }
+    if target.is_empty() { fail Failure { message: "targetBranch is required" } }
+    if !safe(target) { fail Failure { message: "Invalid targetBranch" } }
+    let commits: Vec<str> = []
+    let listed = field(input,"commits")
+    if listed is .List(values) {
+        for i in 0..values.len() {
+            let raw = values.at(i) ?? .Null
+            let sha = sha_text(raw).trim()
+            if !sha_ok(sha.clone()) { fail Failure { message: "Invalid commit SHA" } }
+            commits.push(sha)
+        }
     }
-    let commits: Vec<str> = std.json.decode(std.json.encode(field(input,"commits"))) ?? fail Failure { message: "Invalid commit SHA" }
     if commits.is_empty() { return ok(r#"{"kind":"noop","reason":"No commits to move"}"#) }
-    for sha in commits {
-        if !full_hash(sha) || verify(root,"$sha^{commit}",run)? != sha { fail Failure { message: "Invalid commit SHA" } }
-    }
+    if exec(root, ["check-ref-format","refs/heads/$target"],run)?.code != 0 { fail Failure { message: "Branch not found: $target" } }
+    if verify(root, "refs/heads/$target", run)?.is_empty() { fail Failure { message: "Branch not found: $target" } }
     let _ = destination(ctx,target,run)?
     let before = git(root, ["rev-parse","--verify","--end-of-options","refs/heads/$target^{commit}"],run)?.trim()
     let remote_ref = git(root,["for-each-ref","--format=%(upstream)","refs/heads/$target"],run)?.trim()

@@ -40,9 +40,21 @@ priv fn relative_path(raw: str) -> str fails { Failure } {
 }
 
 priv fn resolve(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix: str, raw: str, directory: bool) -> str needs { ocrepo.Native } fails { Failure } {
-    let name = relative_path(raw)?
-    let candidates: Vec<str> = [name.clone()]
-    if !prefix.is_empty() { candidates.push("$prefix$name") }
+    if raw.is_empty() { fail .Reject(400, "path parameter is required") }
+    if raw.contains("\0") { fail .Reject(500, "Invalid repository path") }
+    let root = repo.root.clone()
+    let base = if prefix.is_empty() { root.clone() } else { std.path.normalize(std.path.join(root.clone(), prefix.clone())) }
+    let dir_abs = if std.path.is_abs(raw) { std.path.normalize(raw.clone()) } else { std.path.normalize(std.path.join(base.clone(), raw.clone())) }
+    if dir_abs != base && !dir_abs.starts_with("$base/") {
+        fail .Reject(500, "Path is outside repository: $raw")
+    }
+    let root_abs = if std.path.is_abs(raw) { std.path.normalize(raw.clone()) } else { std.path.normalize(std.path.join(root.clone(), raw.clone())) }
+    let candidates: Vec<str> = []
+    if root_abs == root { fail .Reject(500, "Path is a separate Git repository: $raw") }
+    if root_abs.starts_with("$root/") { candidates.push(root_abs[root.len() + 1..root_abs.len()].clone()) }
+    let dir_rel = if dir_abs == root { "" } else if dir_abs.starts_with("$root/") { dir_abs[root.len() + 1..dir_abs.len()].clone() } else { "" }
+    if !dir_rel.is_empty() && !candidates.contains(dir_rel) { candidates.push(dir_rel.clone()) }
+    if candidates.is_empty() { fail .Reject(500, "Path is outside repository: $raw") }
     let reason = "Path not found in working tree, index, or HEAD: $raw"
     for path in candidates {
         let names: Vec<str> = [path.clone()]
@@ -128,12 +140,15 @@ priv fn revert(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, path: st
     if tracked.is_empty() {
         let untracked = checked(execute(repo, run, specs(["ls-files", "-z", "--others"], names))?)?
         if untracked.split("\0").contains(path) {
-            checked(execute(repo, run, specs(["clean", "-f"], names))?)?
+            checked(execute(repo, run, specs(["clean", "-f", "-d"], names))?)?
         }
         return
     }
     if all { unstage(repo, run, names)? }
-    checked(execute(repo, run, specs(["restore"], names))?)?
+    let restored = execute(repo, run, specs(["restore"], names))?
+    if restored.code != 0 {
+        checked(execute(repo, run, specs(["checkout"], names))?)?
+    }
     ()
 }
 

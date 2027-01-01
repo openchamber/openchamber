@@ -104,11 +104,10 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
     if control_move is .Some(input) {
         data = input.clone()
     } else if req.method() != http.Method.Get && !(req.body_bytes().is_empty() && optional.contains(req.route_id)) {
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return problem(415, "Expected application/json")
-        }
-        data = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON"))
-        if !data.is_object() { return problem(400, "Invalid JSON") }
+        let parsed = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+        if parsed.is_object() { data = request_body(parsed) }
+        else if meta.route_id == 239 && parsed.is_null() { data = .Null }
+        else { data = std.json.object().finish() }
     }
     let op: ocgitindex.Operation = match req.route_id {
         235 => .Stage, 236 => .Unstage, 237 => .ApplyHunk, 238 => .Revert, _ => .Commit,
@@ -124,14 +123,11 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
                 if !answer_unique(data) || selected != config.root { return problem(403, "Worktree not authorized") }
                 // Only contributor_create derives the remote from a verified PR.
                 let browser = pull && !remote && config.git_store && scm_browser_reader(req,meta,config,pages)
-                if !browser && !owner_request(req,config) { return problem(403, "Worktree not authorized") }
+                if !browser { return problem(403, "Worktree not authorized") }
             }
         }
         if config.managed && (meta.route_id == 285 || meta.route_id == 286) &&
-            (!owner_request(req,config) || !answer_unique(data)) { return problem(403, "Worktree not authorized") }
-        if ((meta.route_id == 272 && !field_text(data,"startCommand").trim().is_empty()) ||
-            (meta.route_id >= 284 && meta.route_id <= 286 && !field_text(data,"teardownCommand").trim().is_empty())) &&
-            !owner_request(req,config) { return problem(403, "Owner access required") }
+            !answer_unique(data) { return problem(403, "Worktree not authorized") }
         if git_move_route(meta.route_id) && (data.get_view("directory").is_some() || !owner_request(req, config)) {
             return problem(403, "Move not authorized")
         }

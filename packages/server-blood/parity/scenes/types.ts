@@ -5,6 +5,8 @@ export type Step = {
   query?: Record<string, string>; body?: Json; raw?: string; type?: string; headers?: Record<string, string>;
   who?: 'owner' | 'none' | 'device' | 'hub';
   sh?: string;
+  start?: string;
+  join?: string;
   until?: { field: string; in: Json[] };
   keep?: Record<string, string>;
 };

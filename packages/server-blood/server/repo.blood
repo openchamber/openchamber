@@ -172,27 +172,29 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
     if !repo_live(config, meta, pages) { return denied }
     let .Some(query) = parameters(req, true) else { return problem(400, "Invalid query") }
     let root = ""
-    for (name, value) in query {
-        if name != "directory" { return problem(400, "Invalid query") }
-        if !root.is_empty() || value != config.root { return denied }
-        root = value.clone()
+    if id < 228 {
+        for (name, value) in query {
+            if name != "directory" || id <= 224 { continue }
+            if !root.is_empty() || value != config.root { return denied }
+            root = value.clone()
+        }
     }
     let body = ""
     let validate = ""
+    let is_repo = false
     if req.method() == http.Method.Post || req.method() == http.Method.Put {
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return problem(415, "Expected application/json")
-        }
         body = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-        let data = request_body(std.json.Value.parse(body) ?? return problem(400, "Invalid JSON"))
+        let data = if id < 228 { request_body(std.json.Value.parse(body) ?? std.json.object().finish()) }
+            else { request_body(std.json.Value.parse(body) ?? return problem(400, "Invalid JSON")) }
         if id >= 228 {
             root = field_text(data, "directory")
             if root.is_empty() { return problem(400, "directory is required") }
-            if root != config.root { return denied }
             if id == 228 {
                 validate = field_text(data, "worktreeRoot")
                 if validate.is_empty() { return problem(400, "worktreeRoot is required") }
-                if directory(validate).is_empty() { return denied }
+                let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
+                let probe = provide { std.sys.Env.Fixed(move env) } { ocgit.check(root) }
+                is_repo = probe.code == 200 && probe.body == r#"{"isGitRepository":true}"#
             }
         }
     }
@@ -200,13 +202,13 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
     let op: ocrepo.Operation = match id {
         220 => .List, 221 => .Create(body.clone()), 222 => .Update(req.param(0) ?? "", body.clone()),
         223 => .Delete(req.param(0) ?? ""), 224 => .Global, 225 => .Current, 226 => .HasLocal,
-        227 => .Set(body.clone()), 228 => .Validate(validate.clone()), _ => .Canonicalize,
+        227 => .Set(body.clone()), 228 => .Validate(validate.clone(), is_repo), _ => .Canonicalize,
     }
     let context = ocrepo.Context { data_dir: config.profile.path.clone(), directory: root.clone(),
         global_config: "$home/.gitconfig", worktree_root: "", checkout: .None }
     if id >= 225 {
         context.checkout = repo_bind(root)
-        if context.checkout.is_none() && (id < 228 || !repo_missing("$root/.git")) { return problem(409, "Checkout unavailable") }
+        if id < 228 && context.checkout.is_none() { return problem(409, "Checkout unavailable") }
     }
     owner.with { mut state =>
         repo_select(mut state, config.root)

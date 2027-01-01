@@ -4,7 +4,7 @@ import { spawn } from 'bun';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { brief, calm, differences, parse, walk, type Diff } from '../compare.ts';
+import { brief, calm, differences, parse, quietHeaders, walk, type Diff } from '../compare.ts';
 import type { Server } from '../stand.ts';
 import type { Canon, CanonEntry, Json, Scene, Step } from './types.ts';
 
@@ -570,19 +570,79 @@ async function drainStub(server: Server): Promise<Array<Record<string, Json>>> {
   } catch { return []; }
 }
 
-const uuidPattern = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const uuidPattern = /[0-9a-f]{8}[-_][0-9a-f]{4}[-_][0-9a-f]{4}[-_][0-9a-f]{4}[-_][0-9a-f]{12}/gi;
+// A working-tree range revision carries inode and times, which differ between the two copies of one fixture.
+const rangeRevisionPattern = /^([0-9a-f]{7,64}):(\d+):\d+:\d+:(\d+):\d+$/;
+// Old integration creates its temp worktree with mkdtemp; each server copy needs a fresh temp name.
+const integrateTempPattern = /oc-integrate-[A-Za-z0-9]{6}(?![A-Za-z0-9])/g;
+// A server can embed its clock in a label or message, not only return a bare date.
+const embeddedIsoPattern = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g;
+const calmIso = (token: string) => {
+  const time = Date.parse(token);
+  return Number.isFinite(time) && Math.abs(time - Date.now()) < 86_400_000 ? '<now iso>' : token;
+};
+// Opaque ids whose value legitimately differs between the two fixture copies: repository ids come from
+// the copy's inode, fingerprints and config revisions hash the per-server loopback port, and some ids are random.
+// Listed once here; every occurrence is mapped to <id N> per scene and per server in first-seen order, so
+// repeated use of one id still matches and a changed id still differs. Loopback ports are folded to <port>.
+const OPAQUE_ID_FIELDS = new Set([
+  'repositoryId', 'fingerprint', 'configRevision', 'endpointFingerprint', 'targetFingerprints',
+  'expectedFingerprint', 'credentialId', 'candidateId', 'ino',
+]);
+type SceneIds = Map<string, string> & { secret?: string };
+const loopbackPortPattern = /((?:127\.0\.0\.1|localhost|\[::1\])):\d+/g;
+const repoTokenPattern = /\brepo_[A-Za-z0-9_-]{43}\b/g;
+const makeSceneIds = (server: Server): SceneIds => {
+  const ids = new Map() as SceneIds;
+  try {
+    const endpoint = JSON.parse(readFileSync(path.join(server.dir, 'data', 'git-credential-endpoint.json'), 'utf8')) as { secret?: unknown };
+    if (typeof endpoint.secret === 'string' && endpoint.secret) ids.secret = endpoint.secret;
+  } catch { /* server without the helper endpoint */ }
+  return ids;
+};
+const opaqueLabel = (ids: SceneIds, raw: string): string => {
+  const key = raw.toLowerCase();
+  let label = ids.get(key);
+  if (!label) {
+    label = `<id ${ids.size + 1}>`;
+    ids.set(key, label);
+  }
+  return label;
+};
 // Random ids in git responses and files are UUIDs; clocks/urls/pids are handled by compare.ts calm.
-const normalizeStringExtra = (text: string): string => text.replace(uuidPattern, '<uuid>');
-const normalizeJsonExtra = (value: Json): Json => {
-  if (typeof value === 'string') return normalizeStringExtra(value);
-  if (Array.isArray(value)) return value.map(normalizeJsonExtra);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalizeJsonExtra(item)]));
+const normalizeStringExtra = (text: string, ids?: SceneIds, field?: string): string => {
+  if (ids && field && OPAQUE_ID_FIELDS.has(field) && text) return opaqueLabel(ids, text);
+  let value = text;
+  if (ids?.secret) value = value.split(ids.secret).join('<secret>');
+  value = value.replace(rangeRevisionPattern, '$1:$2:<time>:$3:<inode>');
+  value = value.replace(repoTokenPattern, (token) => (ids ? opaqueLabel(ids, token) : '<repo>'));
+  value = value.replace(uuidPattern, (token) => (ids ? opaqueLabel(ids, token) : '<uuid>'));
+  value = value.replace(integrateTempPattern, 'oc-integrate-<tmp>');
+  value = value.replace(embeddedIsoPattern, calmIso);
+  return ids ? value.replace(loopbackPortPattern, '$1:<port>') : value;
+};
+const normalizeJsonExtra = (value: Json, ids?: SceneIds, field?: string): Json => {
+  if (typeof value === 'string') return normalizeStringExtra(value, ids, field);
+  if (typeof value === 'number') {
+    if (ids && field && OPAQUE_ID_FIELDS.has(field)) return opaqueLabel(ids, String(value));
+    if (field && /At$/.test(field) && Math.abs(value - Date.now()) < 400 * 86_400_000) return '<now ms>';
+    return value;
+  }
+  if (Array.isArray(value)) return value.map((item) => normalizeJsonExtra(item, ids, field));
+  if (value && typeof value === 'object') {
+    const out: Record<string, Json> = {};
+    for (const [key, item] of Object.entries(value)) {
+      const normalizedKey = normalizeStringExtra(key, ids);
+      out[normalizedKey] = normalizeJsonExtra(item, ids, key);
+    }
+    return out;
+  }
   return value;
 };
-const normalizeValue = (value: Json, server: Server): Json => normalizeJsonExtra(calm(value, server));
+const normalizeValue = (value: Json, server: Server, ids?: SceneIds): Json => normalizeJsonExtra(calm(value, server), ids);
 // Token ids and hashes are minted per server; sort the client list and blank those fields, keep timestamps/transport.
-const normalizeDataValue = (name: string, value: Json, server: Server): Json => {
-  const normalized = normalizeValue(value, server);
+const normalizeDataValue = (name: string, value: Json, server: Server, ids?: SceneIds): Json => {
+  const normalized = normalizeValue(value, server, ids);
   if (name !== 'remote-clients.json' || !normalized || typeof normalized !== 'object' || Array.isArray(normalized)) return normalized;
   const clients = (normalized as Record<string, Json>).clients;
   if (!Array.isArray(clients)) return normalized;
@@ -602,20 +662,20 @@ const normalizeDataValue = (name: string, value: Json, server: Server): Json => 
   });
   return { ...(normalized as Record<string, Json>), clients: mapped };
 };
-const normalizeText = (text: string, server: Server): string => normalizeStringExtra(calm(text, server) as string);
-const normalizeHeaders = (headers: Headers, server: Server): Record<string, string> => {
+const normalizeText = (text: string, server: Server, ids?: SceneIds): string => normalizeStringExtra(calm(text, server) as string, ids);
+const normalizeHeaders = (headers: Headers, server: Server, ids?: SceneIds): Record<string, string> => {
   const out: Record<string, string> = {};
   for (const [name, value] of headers) {
     if (name.toLowerCase() in quietHeaders) continue;
     // ETag is a content digest in a server-specific format; the body itself is compared.
-    out[name.toLowerCase()] = name.toLowerCase() === 'etag' ? '<etag>' : normalizeStringExtra(calm(value, server) as string);
+    out[name.toLowerCase()] = name.toLowerCase() === 'etag' ? '<etag>' : normalizeText(value, server, ids);
   }
   return out;
 };
-const parseBody = (text: string, server: Server): { value: Json; text: boolean; raw: Json } => {
+const parseBody = (text: string, server: Server, ids?: SceneIds): { value: Json; text: boolean; raw: Json } => {
   const parsed = parse(text);
   const raw = parsed.value;
-  return { value: normalizeValue(parsed.value, server), text: parsed.text, raw };
+  return { value: normalizeValue(parsed.value, server, ids), text: parsed.text, raw };
 };
 
 // --- request execution ---
@@ -678,17 +738,17 @@ const buildRequest = (server: Server, tokens: Tokens, step: Step): BuiltRequest 
   const description = `${method} ${pathname}${who === 'owner' ? '' : ` as ${who}`}${body !== undefined ? ` ${body.length > 240 ? `${body.slice(0, 240)}…` : body}` : ''}`;
   return { method, target: pathname, headers, body, description };
 };
-const sendRequest = async (server: Server, built: BuiltRequest): Promise<SideReply> => {
+const sendRequest = async (server: Server, built: BuiltRequest, ids?: SceneIds): Promise<SideReply> => {
   try {
     const response = await fetch(server.url + built.target, {
       method: built.method, headers: built.headers, body: built.body, redirect: 'manual',
       signal: AbortSignal.timeout(25_000),
     });
     const text = await response.text();
-    const parsed = parseBody(text, server);
-    return { status: response.status, headers: normalizeHeaders(response.headers, server), body: parsed.value, text: parsed.text, raw: parsed.raw };
+    const parsed = parseBody(text, server, ids);
+    return { status: response.status, headers: normalizeHeaders(response.headers, server, ids), body: parsed.value, text: parsed.text, raw: parsed.raw };
   } catch (error) {
-    const message = normalizeText(error instanceof Error ? error.message : String(error), server);
+    const message = normalizeText(error instanceof Error ? error.message : String(error), server, ids);
     return { status: 0, headers: {}, body: message, text: true, raw: message, error: message };
   }
 };
@@ -750,36 +810,35 @@ const parseSnapshot = (text: string): Map<string, string> => {
 };
 // Reconciled asynchronously when our own project registration changes settings.json; not git output.
 const extraQuietData = new Set(['project-identities.json']);
-const readDataFile = (server: Server, name: string): Json | undefined => {
+const readDataFile = (server: Server, name: string, ids?: SceneIds): Json | undefined => {
   if (extraQuietData.has(name)) return undefined;
   const file = path.join(server.dir, 'data', name);
   if (!existsSync(file)) return undefined;
   try {
     const text = readFileSync(file, 'utf8');
     const parsed = parse(text);
-    return normalizeDataValue(name, parsed.value, server);
+    return normalizeDataValue(name, parsed.value, server, ids);
   } catch {
-    try { return normalizeStringExtra(readFileSync(file).toString('base64')); } catch { return undefined; }
+    try { return normalizeStringExtra(readFileSync(file).toString('base64'), ids); } catch { return undefined; }
   }
 };
-const changedData = (server: Server, before: Map<string, string>, after: Map<string, string>): Record<string, Json> => {
+const changedData = (server: Server, before: Map<string, string>, after: Map<string, string>, ids?: SceneIds): Record<string, Json> => {
   const changed: Record<string, Json> = {};
   for (const [name, mark] of after) {
     if (before.get(name) === mark || extraQuietData.has(name)) continue;
-    const value = readDataFile(server, name);
-    changed[normalizeStringExtra(name)] = value === undefined ? '<removed>' : value;
+    const value = readDataFile(server, name, ids);
+    changed[normalizeStringExtra(name, ids)] = value === undefined ? '<removed>' : value;
   }
-  for (const name of before.keys()) if (!after.has(name)) changed[normalizeStringExtra(name)] = '<removed>';
+  for (const name of before.keys()) if (!after.has(name)) changed[normalizeStringExtra(name, ids)] = '<removed>';
   return changed;
 };
-const touchedData = (server: Server, name: string): Json | undefined => {
-  const changedName = name.replace(/<uuid>/g, '');
+const touchedData = (server: Server, name: string, ids?: SceneIds): Json | undefined => {
   // A changed file key was normalised; for the untouched side look by its exact original name.
   const data = path.join(server.dir, 'data');
   let names: string[];
   try { names = readdirSync(data); } catch { return undefined; }
-  const original = names.find((item) => normalizeStringExtra(item) === name) ?? changedName;
-  return readDataFile(server, original);
+  const original = names.find((item) => normalizeStringExtra(item) === name) ?? names.find((item) => normalizeStringExtra(item, ids) === name);
+  return original === undefined ? undefined : readDataFile(server, original, ids);
 };
 
 // --- comparison helpers ---
@@ -814,8 +873,8 @@ const diffHeaders = (oldHeaders: Record<string, string>, nowHeaders: Record<stri
   return out;
 };
 const diffSnapshot = (oldText: string, nowText: string): RawDiff[] => {
-  const oldSections = parseSnapshot(oldText);
-  const nowSections = parseSnapshot(nowText);
+  const oldSections = parseSnapshot(normalizeStringExtra(oldText));
+  const nowSections = parseSnapshot(normalizeStringExtra(nowText));
   if (oldSections.size === 0 && nowSections.size === 0 && oldText !== nowText) {
     return [{ rawName: 'snapshot differs', old: rawBrief(oldText), now: rawBrief(nowText) }];
   }
@@ -830,11 +889,11 @@ const diffSnapshot = (oldText: string, nowText: string): RawDiff[] => {
   }
   return out;
 };
-const diffData = (oldChanged: Record<string, Json>, nowChanged: Record<string, Json>, oldServer: Server, targetServer: Server): RawDiff[] => {
+const diffData = (oldChanged: Record<string, Json>, nowChanged: Record<string, Json>, oldServer: Server, targetServer: Server, oldIds?: SceneIds, nowIds?: SceneIds): RawDiff[] => {
   const out: RawDiff[] = [];
   for (const name of [...new Set([...Object.keys(oldChanged), ...Object.keys(nowChanged)])].sort()) {
-    const a = Object.hasOwn(oldChanged, name) ? oldChanged[name] : touchedData(oldServer, name);
-    const b = Object.hasOwn(nowChanged, name) ? nowChanged[name] : touchedData(targetServer, name);
+    const a = Object.hasOwn(oldChanged, name) ? oldChanged[name] : touchedData(oldServer, name, oldIds);
+    const b = Object.hasOwn(nowChanged, name) ? nowChanged[name] : touchedData(targetServer, name, nowIds);
     const temp: Diff[] = [];
     if (a === undefined || b === undefined) {
       if (a === b) continue;
@@ -846,16 +905,16 @@ const diffData = (oldChanged: Record<string, Json>, nowChanged: Record<string, J
   }
   return out;
 };
-const diffEvents = (oldEvents: EventItem[], nowEvents: EventItem[], oldServer: Server, targetServer: Server): RawDiff[] => {
-  const a = oldEvents.map((item) => normalizeValue(item.value, oldServer));
-  const b = nowEvents.map((item) => normalizeValue(item.value, targetServer));
+const diffEvents = (oldEvents: EventItem[], nowEvents: EventItem[], oldServer: Server, targetServer: Server, oldIds?: SceneIds, nowIds?: SceneIds): RawDiff[] => {
+  const a = oldEvents.map((item) => normalizeValue(item.value, oldServer, oldIds));
+  const b = nowEvents.map((item) => normalizeValue(item.value, targetServer, nowIds));
   const temp: Diff[] = [];
   differences('events', a, b, temp);
   return temp.map((item) => ({ rawName: item.name, old: item.old, now: item.now }));
 };
 // Reads of OpenCode that are background polling of the server, not caused by the git request.
 const backgroundOpenCodePaths = new Set(['/api/session/active', '/api/event', '/api/info', '/api/session', '/api/experimental/automation', '/api/project', '/api/plugin']);
-const sentFromStub = (entries: Array<Record<string, Json>>, server: Server): string[] => entries.filter((entry) => {
+const sentFromStub = (entries: Array<Record<string, Json>>, server: Server, ids?: SceneIds): string[] => entries.filter((entry) => {
   const method = String(entry.method ?? '').toUpperCase();
   const rawPath = String(entry.path ?? '');
   const pathname = rawPath.split('?')[0] ?? '';
@@ -864,7 +923,14 @@ const sentFromStub = (entries: Array<Record<string, Json>>, server: Server): str
   const method = String(entry.method ?? '');
   const rawPath = String(entry.path ?? '');
   const body = String(entry.body ?? '');
-  return normalizeText(`${method} ${rawPath}${body ? ` ${body}` : ''}`, server);
+  let normalizedBody = '';
+  if (body) {
+    try { normalizedBody = JSON.stringify(normalizeJsonExtra(JSON.parse(body) as Json, ids)); }
+    catch { normalizedBody = normalizeText(body, server, ids); }
+  }
+  const normalizedMethod = normalizeText(method, server, ids);
+  const normalizedPath = normalizeText(rawPath, server, ids);
+  return `${normalizedMethod} ${normalizedPath}${body ? ` ${normalizedBody}` : ''}`;
 }).sort();
 const diffOpenCode = (oldSent: string[], nowSent: string[]): RawDiff[] => {
   if (oldSent.length === nowSent.length && oldSent.every((item, i) => item === nowSent[i])) return [];
@@ -915,6 +981,7 @@ async function registerProjects(stand: Stand): Promise<void> {
 }
 
 // --- run one scene ---
+type PendingRequest = { old: Promise<SideReply>; now: Promise<SideReply>; builtOld: BuiltRequest; builtNow: BuiltRequest };
 type StepCollect = {
   oldReply: SideReply; nowReply: SideReply; builtOld: BuiltRequest; builtNow: BuiltRequest;
   eventsOld: EventItem[]; eventsNow: EventItem[];
@@ -922,10 +989,11 @@ type StepCollect = {
   dataOld: Record<string, Json>; dataNow: Record<string, Json>;
   openOld: string[]; openNow: string[];
   statusOnly: boolean;
+  started?: boolean;
   afterDataOld: Map<string, string>; afterDataNow: Map<string, string>;
   endEventsOld: number; endEventsNow: number;
 };
-async function collectStep(stand: Stand, scene: Scene, step: Step, sideOldVars: Record<string, string>, sideNowVars: Record<string, string>, marks: { eventsOld: number; eventsNow: number; dataOld: Map<string, string>; dataNow: Map<string, string> }, keepOld: Record<string, string>, keepNow: Record<string, string>, testState: TestHookState, hostSafe: boolean): Promise<StepCollect> {
+async function collectStep(stand: Stand, scene: Scene, step: Step, sideOldVars: Record<string, string>, sideNowVars: Record<string, string>, marks: { eventsOld: number; eventsNow: number; dataOld: Map<string, string>; dataNow: Map<string, string> }, keepOld: Record<string, string>, keepNow: Record<string, string>, testState: TestHookState, hostSafe: boolean, pending: Map<string, PendingRequest>, idsOld: SceneIds, idsNow: SceneIds): Promise<StepCollect> {
   const oldTokens = stand.tokens as Tokens;
   const targetTokens = stand.targetTokens as Tokens;
   const traceStep = process.env.PARITY_TRACE ? { t0: performance.now(), t1: 0, t2: 0, t3: 0 } : null;
@@ -937,7 +1005,33 @@ async function collectStep(stand: Stand, scene: Scene, step: Step, sideOldVars: 
   let statusOnly = false;
   let requestCount = 0;
   let answeredOld = false;
-  if (stepOld.sh !== undefined) {
+  if (stepOld.start !== undefined || stepNow.start !== undefined) {
+    const name = stepOld.start ?? stepNow.start ?? '';
+    builtOld = buildRequest(stand.old, oldTokens, stepOld);
+    builtNow = buildRequest(stand.target, targetTokens, stepNow);
+    pending.set(name, {
+      old: sendRequest(stand.old, builtOld, idsOld),
+      now: sendRequest(stand.target, builtNow, idsNow),
+      builtOld, builtNow,
+    });
+    const marker: SideReply = { status: 0, headers: {}, body: '', text: true, raw: '' };
+    return {
+      oldReply: marker, nowReply: marker, builtOld, builtNow, eventsOld: [], eventsNow: [], snapOld: '', snapNow: '',
+      dataOld: {}, dataNow: {}, openOld: [], openNow: [], statusOnly: true, started: true,
+      afterDataOld: marks.dataOld, afterDataNow: marks.dataNow,
+      endEventsOld: marks.eventsOld, endEventsNow: marks.eventsNow,
+    };
+  } else if (stepOld.join !== undefined || stepNow.join !== undefined) {
+    const name = stepOld.join ?? stepNow.join ?? '';
+    const entry = pending.get(name);
+    if (!entry) throw new Error(`join: no started request named ${name}`);
+    [oldReply, nowReply] = await Promise.all([entry.old, entry.now]);
+    builtOld = entry.builtOld;
+    builtNow = entry.builtNow;
+    requestCount = 1;
+    if (oldReply.status < 400) answeredOld = true;
+    statusOnly = oldReply.status !== nowReply.status;
+  } else if (stepOld.sh !== undefined) {
     const runShell = async (server: Server, shell: string): Promise<void> => {
       if (testState.skipShServers.has(server.name)) return;
       await runBwrap(server, { cwd: `/p/s/${scene.id}/repo`, shell, timeoutMs: 30_000 });
@@ -954,7 +1048,7 @@ async function collectStep(stand: Stand, scene: Scene, step: Step, sideOldVars: 
     if (stepOld.until) {
       const began = Date.now();
       for (;;) {
-        [oldReply, nowReply] = await Promise.all([sendRequest(stand.old, builtOld), sendRequest(stand.target, builtNow)]);
+        [oldReply, nowReply] = await Promise.all([sendRequest(stand.old, builtOld, idsOld), sendRequest(stand.target, builtNow, idsNow)]);
         requestCount += 1;
         if (oldReply.status < 400) answeredOld = true;
         if (fieldMatches(oldReply.raw, stepOld.until) && fieldMatches(nowReply.raw, stepOld.until)) break;
@@ -962,7 +1056,7 @@ async function collectStep(stand: Stand, scene: Scene, step: Step, sideOldVars: 
         await sleep(100);
       }
     } else {
-      [oldReply, nowReply] = await Promise.all([sendRequest(stand.old, builtOld), sendRequest(stand.target, builtNow)]);
+      [oldReply, nowReply] = await Promise.all([sendRequest(stand.old, builtOld, idsOld), sendRequest(stand.target, builtNow, idsNow)]);
       requestCount = 1;
       if (oldReply.status < 400) answeredOld = true;
     }
@@ -989,13 +1083,15 @@ async function collectStep(stand: Stand, scene: Scene, step: Step, sideOldVars: 
   let snapOld = ''; let snapNow = '';
   const openPromise = Promise.all([drainStub(stand.old), drainStub(stand.target)]);
   if (!statusOnly) {
-    [snapOld, snapNow] = await Promise.all([snapshot(stand.old, scene.id, hostSafe), snapshot(stand.target, scene.id, hostSafe)]);
+    const [rawSnapOld, rawSnapNow] = await Promise.all([snapshot(stand.old, scene.id, hostSafe), snapshot(stand.target, scene.id, hostSafe)]);
+    snapOld = normalizeText(rawSnapOld, stand.old, idsOld);
+    snapNow = normalizeText(rawSnapNow, stand.target, idsNow);
     // Snapshots usually cover the local event write; a short wait catches a very fast snapshot.
     await sleep(3);
   }
   const [openEntriesOld, openEntriesNow] = await openPromise;
-  const openOld = sentFromStub(openEntriesOld, stand.old);
-  const openNow = sentFromStub(openEntriesNow, stand.target);
+  const openOld = sentFromStub(openEntriesOld, stand.old, idsOld);
+  const openNow = sentFromStub(openEntriesNow, stand.target, idsNow);
   if (traceStep) traceStep.t2 = performance.now();
   if (traceStep) traceStep.t3 = performance.now();
   const afterMarksOld = walk(path.join(stand.old.dir, 'data'));
@@ -1003,8 +1099,8 @@ async function collectStep(stand: Stand, scene: Scene, step: Step, sideOldVars: 
   if (traceStep) console.error(`  tinternal req=${Math.round(traceStep.t1 - traceStep.t0)} stub=${Math.round(traceStep.t2 - traceStep.t1)} snap=${Math.round(traceStep.t3 - traceStep.t2)} tail=${Math.round(performance.now() - traceStep.t3)}`);
   const eventsOld = statusOnly ? [] : (eventsOfTarget.get(stand.old.dir)?.events.slice(marks.eventsOld) ?? []);
   const eventsNow = statusOnly ? [] : (eventsOfTarget.get(stand.target.dir)?.events.slice(marks.eventsNow) ?? []);
-  const dataOld = changedData(stand.old, marks.dataOld, afterMarksOld);
-  const dataNow = changedData(stand.target, marks.dataNow, afterMarksNow);
+  const dataOld = changedData(stand.old, marks.dataOld, afterMarksOld, idsOld);
+  const dataNow = changedData(stand.target, marks.dataNow, afterMarksNow, idsNow);
   return {
     oldReply, nowReply, builtOld, builtNow, eventsOld, eventsNow, snapOld, snapNow, dataOld, dataNow, openOld, openNow, statusOnly,
     afterDataOld: afterMarksOld, afterDataNow: afterMarksNow,
@@ -1049,6 +1145,8 @@ async function runScene(stand: Stand, scene: Scene, overrideSteps?: Step[], test
   const varsOld: Record<string, string> = { repo: `/p/s/${scene.id}/repo`, root: `/p/s/${scene.id}`, remote: `/p/s/${scene.id}/remote.git` };
   const varsNow: Record<string, string> = { ...varsOld };
   const keepOld: Record<string, string> = {}; const keepNow: Record<string, string> = {};
+  const idsOld = makeSceneIds(old); const idsNow = makeSceneIds(target);
+  const pending = new Map<string, PendingRequest>();
   const steps = overrideSteps ?? scene.steps;
   const diffs: DiffRecord[] = [];
   let comparedSteps = 0;
@@ -1056,10 +1154,12 @@ async function runScene(stand: Stand, scene: Scene, overrideSteps?: Step[], test
     for (const [idx, step] of steps.entries()) {
       comparedSteps += 1;
       const stepStart = performance.now();
-      const collected = await collectStep(stand, scene, step, varsOld, varsNow, marks, keepOld, keepNow, hooks, hostSafe);
+      const collected = await collectStep(stand, scene, step, varsOld, varsNow, marks, keepOld, keepNow, hooks, hostSafe, pending, idsOld, idsNow);
       if (process.env.PARITY_TRACE) console.error(`trace ${scene.id}#${idx + 1} step ${Math.round(performance.now() - stepStart)}ms hostSafe=${hostSafe}`);
+      if (collected.started) continue;
       const request = collected.builtOld.description;
       const address = collected.builtOld.method === 'SH' ? 'sh' : addressFor(collected.builtOld);
+      if (process.env.PARITY_STATUS) console.error(`${scene.id}#${idx + 1} ${address} old=${collected.oldReply.status} now=${collected.nowReply.status} ${request.slice(0, 180)}`);
       let raws: RawDiff[] = [];
       if (collected.oldReply.status !== collected.nowReply.status) {
         raws = [diffStatus(collected.oldReply.status, collected.nowReply.status)];
@@ -1069,14 +1169,14 @@ async function runScene(stand: Stand, scene: Scene, overrideSteps?: Step[], test
           ...diffHeaders(collected.oldReply.headers, collected.nowReply.headers),
           ...diffOpenCode(collected.openOld, collected.openNow),
           ...diffSnapshot(collected.snapOld, collected.snapNow),
-          ...diffData(collected.dataOld, collected.dataNow, old, target),
-          ...diffEvents(collected.eventsOld, collected.eventsNow, old, target),
+          ...diffData(collected.dataOld, collected.dataNow, old, target, idsOld, idsNow),
+          ...diffEvents(collected.eventsOld, collected.eventsNow, old, target, idsOld, idsNow),
         ];
       } else {
         raws = [
           ...diffSnapshot(collected.snapOld, collected.snapNow),
-          ...diffData(collected.dataOld, collected.dataNow, old, target),
-          ...diffEvents(collected.eventsOld, collected.eventsNow, old, target),
+          ...diffData(collected.dataOld, collected.dataNow, old, target, idsOld, idsNow),
+          ...diffEvents(collected.eventsOld, collected.eventsNow, old, target, idsOld, idsNow),
         ];
       }
       // A late writer or a delayed event is checked once more before it is called a difference.
@@ -1084,7 +1184,9 @@ async function runScene(stand: Stand, scene: Scene, overrideSteps?: Step[], test
         const onlyTransient = raws.every((item) => /^(snapshot|data|events)/.test(item.rawName));
         if (onlyTransient && collected.builtOld.method !== 'SH') {
           await sleep(80);
-          const [snapOld, snapNow] = await Promise.all([snapshot(old, scene.id, hostSafe), snapshot(target, scene.id, hostSafe)]);
+          const [rawSnapOld, rawSnapNow] = await Promise.all([snapshot(old, scene.id, hostSafe), snapshot(target, scene.id, hostSafe)]);
+          const snapOld = normalizeText(rawSnapOld, old, idsOld);
+          const snapNow = normalizeText(rawSnapNow, target, idsNow);
           const afterOld = walk(dataDirOld); const afterNow = walk(dataDirTarget);
           let lateOld = collected.eventsOld; let lateNow = collected.eventsNow;
           if (stand.events) lateOld = stand.events.events.slice(marks.eventsOld);
@@ -1092,8 +1194,8 @@ async function runScene(stand: Stand, scene: Scene, overrideSteps?: Step[], test
           if (targetEvents) lateNow = targetEvents.events.slice(marks.eventsNow);
           const retry = [
             ...diffSnapshot(snapOld, snapNow),
-            ...diffData(changedData(old, marks.dataOld, afterOld), changedData(target, marks.dataNow, afterNow), old, target),
-            ...diffEvents(lateOld, lateNow, old, target),
+            ...diffData(changedData(old, marks.dataOld, afterOld, idsOld), changedData(target, marks.dataNow, afterNow, idsNow), old, target, idsOld, idsNow),
+            ...diffEvents(lateOld, lateNow, old, target, idsOld, idsNow),
           ];
           raws = raws.filter((item) => !/^(snapshot|data|events)/.test(item.rawName)).concat(retry);
         }
@@ -1211,8 +1313,14 @@ for (const stand of stands) for (const server of [stand.old, stand.target]) {
 cleanupScratch();
 
 // --- output ---
-const causes = new Map<string, { name: string; count: number; example: string }>();
+const firstStepOf = new Map<string, number>();
 for (const diff of differencesOut) {
+  const step = firstStepOf.get(diff.scene);
+  if (step === undefined || diff.step < step) firstStepOf.set(diff.scene, diff.step);
+}
+const firstDiffs = differencesOut.filter((diff) => diff.step === firstStepOf.get(diff.scene));
+const causes = new Map<string, { name: string; count: number; example: string }>();
+for (const diff of firstDiffs) {
   const entry = causes.get(diff.name);
   if (entry) entry.count += 1;
   else causes.set(diff.name, { name: diff.name, count: 1, example: `${diff.scene}#${diff.step} ${diff.request}` });
@@ -1234,10 +1342,10 @@ mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
 writeFileSync(outPath, `${JSON.stringify(output, null, 2)}\n`);
 
 if (causeList.length > 0) {
-  console.log(`causes (${differencesOut.length} differences, ${causeList.length} names):`);
-  for (const cause of causeList) {
-    const example = cause.example.length > 180 ? `${cause.example.slice(0, 180)}…` : cause.example;
-    console.log(`${String(cause.count).padStart(5)}  ${cause.name}  e.g. ${example}`);
+  console.log(`causes (${differencesOut.length} differences, ${firstDiffs.length} in first differing steps, ${causeList.length} names):`);
+  for (const cause of causeList.slice(0, 40)) {
+    const line = `${String(cause.count).padStart(5)}  ${cause.name}  e.g. ${cause.example}`;
+    console.log(line.length > 200 ? line.slice(0, 200) : line);
   }
 } else {
   console.log('0 differences');
@@ -1246,7 +1354,7 @@ console.log(`compared ${results.length} scenes, ${comparedAtAll} steps in ${elap
 const answeredCount = coverageOut.filter((item) => item.answered).length;
 console.log(`coverage: ${answeredCount}/${routes.length} addresses answered with status < 400`);
 for (const item of coverageOut) {
-  console.log(`${item.answered ? 'yes' : 'no '} ${String(item.requests).padStart(5)}  ${item.method} ${item.path}`);
+  if (!item.answered) console.log(`${String(item.requests).padStart(5)}  ${item.method} ${item.path}`);
 }
 
 if (differencesOut.length > 0) process.exit(1);

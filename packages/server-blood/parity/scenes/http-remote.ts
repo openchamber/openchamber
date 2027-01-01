@@ -31,6 +31,7 @@ const parseTarget = (urlPath: string) => {
   return {
     projectRoot: path.dirname(repository),
     pathInfo: `/${path.basename(repository)}${rest}`,
+    repository,
   };
 };
 
@@ -54,6 +55,12 @@ const backend = async (req: http.IncomingMessage, res: http.ServerResponse) => {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     res.end('Not found\n');
     return;
+  }
+  // Optional per-fixture delay lets a scene cancel an operation while its transfer is waiting.
+  const delayFile = path.join(path.dirname(target.repository), '.http-delay');
+  if (fs.existsSync(delayFile)) {
+    const delay = Number.parseInt(fs.readFileSync(delayFile, 'utf8').trim(), 10);
+    if (Number.isFinite(delay) && delay > 0) await new Promise((resolve) => setTimeout(resolve, Math.min(delay, 30_000)));
   }
   const body = req.method === 'GET' || req.method === 'HEAD' ? Buffer.alloc(0) : await readBody(req);
   const env: NodeJS.ProcessEnv = {

@@ -48,11 +48,11 @@ test "a pending MOVE read waits for Core and matches the exact checkout and proj
 }
 
 test "a confirmed folder gets only the routes that keep nothing of the launch folder" {
-    for id in [2u32, 19, 20, 21, 22, 25, 26, 28, 38, 15, 18, 80, 287, 2041] { assert project_route(id) }
+    for id in [2u32, 19, 20, 21, 22, 25, 26, 28, 38, 15, 18, 80, 147, 287, 2041] { assert project_route(id) }
     assert !project_route(41)
     for id in [110u32, 111, 112, 113, 114, 115, 116, 117, 130] { assert project_route(id) }
     for id in [5u32, 6, 7, 8, 9, 11, 12, 840, 841, 842] { assert project_route(id) }
-    for id in [14u32, 147, 172, 288, 307, 851, 1700, 1705] { assert !project_route(id) }
+    for id in [14u32, 172, 288, 307, 851, 1700, 1705] { assert !project_route(id) }
 }
 
 priv layer ProjectRequest(config: Access): http.App needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
@@ -115,10 +115,10 @@ priv fn project_requests(config: Access, parent: str) needs { std.sys.Fs, std.os
         assert queue.status == 200 && std.text.from_utf8_lossy(queue.body) == "$parent/café%2F"
         let terminal = http.call_req(http.TestReq.post("/api/terminal/create").header("x-opencode-directory", "$parent/caf%C3%A9%252F").header("x-opencode-directory-encoding", "uri"))
         assert terminal.status == 200 && std.text.from_utf8_lossy(terminal.body) == "$parent/café%2F"
-        for path in ["/api/fs/write", "/api/git/stage"] {
-            let denied = http.call_req(http.TestReq.post("$path?directory=$parent%2Fcaf%C3%A9%252F"))
-            assert denied.status == 403 && std.text.from_utf8_lossy(denied.body).contains("project_route_unavailable")
-        }
+        let denied = http.call_req(http.TestReq.post("/api/fs/write?directory=$parent%2Fcaf%C3%A9%252F"))
+        assert denied.status == 403 && std.text.from_utf8_lossy(denied.body).contains("project_route_unavailable")
+        let staged = http.call_req(http.TestReq.post("/api/git/stage?directory=$parent%2Fcaf%C3%A9%252F"))
+        assert staged.status == 200 && std.text.from_utf8_lossy(staged.body) == "$parent/café%2F"
     }
 }
 
@@ -200,10 +200,10 @@ test "a browser directory and its encoded query choose the same confirmed folder
                     assert http.call_req(http.TestReq.get(route).header("x-opencode-directory", second)).status == 403
                 }
                 assert http.call_req(http.TestReq.post("/api/config/commands/review").header("x-opencode-directory", leaf)).status == 403
-                assert http.call_req(http.TestReq.get("/api/git/status?directory=$day")).status == 403
-                assert http.call_req(http.TestReq.get("/api/git/status?directory=$day/session-link")).status == 403
+                assert http.call_req(http.TestReq.get("/api/git/status?directory=$day")).status == 200
+                assert http.call_req(http.TestReq.get("/api/git/status?directory=$day/session-link")).status == 200
                 assert http.call_req(http.TestReq.get("/api/fs/list?directory=$path/chats")).status == 403
-                assert http.call_req(http.TestReq.post("/api/git/stage?directory=$path/chats")).status == 403
+                assert http.call_req(http.TestReq.post("/api/git/stage?directory=$path/chats")).status == 200
             }
             let relocated = projects.join("conversation-store")?
             let custom = std.sys.EnvMap.empty().set("OPENCHAMBER_CHATS_DIR", "  $relocated/./  ")?

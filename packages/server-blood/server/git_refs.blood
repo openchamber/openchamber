@@ -1,5 +1,15 @@
 namespace server
 
+priv fn refs_temp_parent(home: str) -> bool needs { std.sys.Fs } {
+    for path in ["$home/.config", "$home/.config/openchamber", "$home/.config/openchamber/tmp"] {
+        if !(std.sys.Fs.exists(path) ?? false) {
+            std.sys.Fs.create_dir_mode(path, 0o700) ?? return false
+        }
+    }
+    let info = std.sys.Fs.lstat("$home/.config/openchamber/tmp") ?? return false
+    info.kind is .Dir
+}
+
 priv fn refs_op(id: u32) -> ocgitrefs.Operation {
     match id {
         240 => .Create, 241 => .Delete, 242 => .Rename, 243 => .Checkout, 244 => .CheckoutCommit,
@@ -131,14 +141,15 @@ priv fn refs_apply(bound: ocrepo.Checkout, body: std.json.Value, config: Access,
     let op = refs_op(meta.route_id)
     let path = ocgitrefs.directory(op, config.root, body)
     let details = op is .IntegrateDetails || op is .CherryPickStatus
-    if path.is_empty() { return problem(400, "directory parameter is required") }
+    if path.is_empty() { return problem(400, ocgitrefs.directory_required(op)) }
     if !details && path != config.root { return problem(403, "Directory not authorized") }
     let key = std.enc.hex_32(std.crypto.sha256(bound.common_dir))
-    let journal = "${config.profile.path}/integration-$key.json"
+    let temp_parent = "$home/.config/openchamber/tmp"
+    let journal = "$temp_parent/openchamber-integrate-$key.json"
     let marker = "$journal.owner"
     let ctx = ocgitrefs.Context { checkout: bound.clone(), directory: path.clone(), journal: journal.clone(),
         now_iso: std.time.format_rfc3339(std.sys.Clock.wall()),
-        release_allowed: config.git_empty && !config.managed && config.upstream == 0 && config.upstream_auth.is_empty() }
+        release_allowed: !config.managed && config.upstream == 0 && config.upstream_auth.is_empty() }
     let changed = problem(409, "Integration checkout changed")
     ctx.provenance_pin = refs_provenance(config,bound,.None) ?? return contributor_error()
     if meta.route_id >= 262 {
@@ -156,8 +167,8 @@ priv fn refs_apply(bound: ocrepo.Checkout, body: std.json.Value, config: Access,
             let state = record.get("state") ?? return changed
             if field_text(state, "repoRoot") != bound.root { return problem(403, "Integration not authorized") }
             let tmp = field_text(state, "tempWorktreePath")
-            if !tmp.starts_with("${config.profile.path}/integration-$key-") || (std.path.parent(tmp) ?? "") != config.profile.path ||
-                directory(tmp).is_empty() { return changed }
+            if !tmp.starts_with("$temp_parent/oc-integrate-") || (std.path.parent(tmp) ?? "") != temp_parent ||
+                std.path.normalize(tmp) != tmp || directory(tmp).is_empty() { return changed }
             let .Some(co) = repo_bind(tmp) else { return changed }
             if !refs_registered(ctx, co) || field_text(record, "admin") != co.git_dir ||
                 contributor_checkout(config,co) != .Some(ContributorPin {}) { return changed }
@@ -168,12 +179,18 @@ priv fn refs_apply(bound: ocrepo.Checkout, body: std.json.Value, config: Access,
                 ctx.checkout = co.clone()
             }
         } else {
-            if details { return problem(403, "Temporary checkout not authorized") }
-            if !repo_missing(marker) { return changed }
-            if op is .Run {
-                let (pid, nonce) = std.sys.Fs.temp_seed(journal)
-                ctx.scratch = "${config.profile.path}/integration-$key-$pid-$nonce"
-                if !repo_missing(ctx.scratch) { return changed }
+            if details {
+                if path != config.root { return problem(403, "Temporary checkout not authorized") }
+            } else {
+                if !repo_missing(marker) { return changed }
+                if op is .Run {
+                    if !refs_temp_parent(home) { return problem(500, "Invalid temporary checkout") }
+                    let (pid, nonce) = std.sys.Fs.temp_seed(journal)
+                    let suffix = if nonce.len() >= 6 { nonce[0..6].clone() }
+                        else if pid.len() >= 6 { pid[0..6].clone() } else { return changed }
+                    ctx.scratch = "$temp_parent/oc-integrate-$suffix"
+                    if !repo_missing(ctx.scratch) { return changed }
+                }
             }
         }
     }

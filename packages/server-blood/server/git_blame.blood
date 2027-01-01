@@ -4,7 +4,7 @@ priv const BLAME_BYTES: u64 = 1000000
 priv const BLAME_LINES: u64 = 50000
 priv const BLAME_NS: u64 = 120000000000
 // IndexProcess drops a command once its answer passes this size.
-priv const BLAME_OUTPUT: u64 = 16777216
+priv const BLAME_OUTPUT: u64 = 20 * 1024 * 1024
 
 priv struct BlameCommit {
     hash: str,
@@ -224,7 +224,8 @@ priv fn blame_read(p: std.ffi.MutPtr<u8>, config: Access, name: str, file: Vec<u
     }
     let committed = false
     for record in std.text.from_utf8_lossy(out).split("\0") {
-        if record.starts_with("100") && record.ends_with("\t$name") { committed = true }
+        let tab = record.find("\t") ?? continue
+        if record.starts_with("100") && record[tab + 1..record.len()] == name { committed = true }
     }
     if !committed { return json(200, r#"{"kind":"untracked"}"#) }
     match blame_run(p, config, ["blame", "--porcelain", "--no-textconv", "--contents", "-", "--", name.clone()], file, meta, pages, deadline) {

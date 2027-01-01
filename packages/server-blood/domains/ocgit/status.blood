@@ -68,11 +68,15 @@ priv fn read_root(directory: str, op: Read) -> Response needs { std.sys.Fs, std.
         return Response { code: 400, body: r#"{"error":"Invalid repository root"}"# }
     }
     let result: Result<str, str> = try {
-        if directory.ends_with("/") || directory == home() { return non_repository(op) }
-        let nested = std.sys.Fs.exists(std.path.join(directory, ".git"))?
-        // A bare clone and a .git folder are repositories themselves.
-        let repo = if nested { git.discover(directory)? } else { git.open_bare(directory)? }
-        if (nested && ocdirlock.wire(repo.root) != directory) || !std.sys.Fs.exists(std.path.join(repo.common_dir, "objects"))? ||
+        let dir = if directory.len > 1 && directory.ends_with("/") { directory[0..directory.len() - 1].clone() } else { directory.clone() }
+        if dir == home() { return non_repository(op) }
+        let nested = std.sys.Fs.exists(std.path.join(dir, ".git"))?
+        // A bare clone and a .git folder are repositories themselves; a subfolder discovers its parent.
+        let repo = if nested { git.discover(dir)? } else {
+            let opened: Option<git.Repo> = try git.open_bare(dir)
+            if opened is .Some(found) { found } else { git.discover(dir)? }
+        }
+        if (nested && ocdirlock.wire(repo.root) != dir) || !std.sys.Fs.exists(std.path.join(repo.common_dir, "objects"))? ||
             !std.sys.Fs.exists(std.path.join(repo.common_dir, "refs"))? {
             return non_repository(op)
         }
@@ -90,8 +94,9 @@ priv fn read_root(directory: str, op: Read) -> Response needs { std.sys.Fs, std.
         let body = match op {
             .Check => r#"{"isGitRepository":true}"#,
             .Top(path) => {
-                let prefix = if path == directory { "" } else { path[directory.len() + 1..path.len()].clone() }
-                "{\"root\":${std.json.encode(directory)},\"prefix\":${std.json.encode(prefix)}}"
+                let top = ocdirlock.wire(repo.root)
+                let prefix = if path == top { "" } else if path.starts_with("${top}/") { path[top.len() + 1..path.len()].clone() } else { "" }
+                "{\"root\":${std.json.encode(top)},\"prefix\":${std.json.encode(prefix)}}"
             },
             .Branches(heads) => branch_list(repo, heads)?,
             .Status(light) => snapshot(repo, light)?,
@@ -171,6 +176,7 @@ priv fn snapshot(repo: git.Repo, light: bool) -> str needs { std.sys.Fs } fails 
     w.begin_object()
     w.field_str("current", current)
     w.field_bool("unborn", head.is_none())
+    if head is .Some(id) { w.field_str("headCommit", id.to_hex()) } else { w.field_null("headCommit") }
     w.field_bool("isClean", entries.is_empty())
     operations(repo, mut w)
     tracking_status(repo, current, head, light, mut store, mut w)?
