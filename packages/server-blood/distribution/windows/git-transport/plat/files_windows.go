@@ -276,14 +276,6 @@ func Root(dir int) (*os.Root, error) {
 const Safe = 0
 
 func PushPrivate(fd int, directory bool) bool { return Private(fd, directory) }
-func ReadKey(path string) (*os.File, error) {
-	fd, e := Openat(C.OCWF_CWD, path, os.O_RDONLY, 0)
-	if e != nil {
-		return nil, e
-	}
-	return os.NewFile(uintptr(fd), path), nil
-}
-func KeyOwner(f *os.File, info os.FileInfo) bool { return Private(int(f.Fd()), false) }
 func RelayFile(root *os.Root, name string) (*os.File, error) {
 	before, e := root.Lstat(name)
 	if e != nil {
