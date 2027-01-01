@@ -12,10 +12,6 @@ Use the full `distribution/build.sh` tree with its matching UI and standalone Co
 Both checks require the producer's `ui-server.sha256` receipt binding `libexec/server` (`libexec/server.exe` on Windows)
 to the entire `dist` tree. Use an older intact package directly for rollback.
 The native server owns Git through libgit2, speech libraries, OpenCode and built-in extensions.
-Linux x64 packaging requires `lib/liboc_asr.so`, `lib/libtranscribe.so` and
-`lib/glibc-hwcaps/x86-64-v3/libtranscribe.so` in the distribution's verified
-`SHA256SUMS`. The server loads the adapter beside Sherpa.
-Keep GGUF models in the user's `speech-models` directory, outside the app.
 Builder uses a separate app manifest with bundled shell dependencies. Its `afterPack` hook copies
 the distribution intact to `resources/openchamber-native`, checks the copied files and links
 `web-dist` to the same UI. Windows copies the verified UI because installer links
@@ -92,9 +88,6 @@ the fourth argument because its installer runner has no workspace dependencies.
 The embedded launcher then checks terminal output and exit status, imports the
 models, synthesizes speech and dictates it over the desktop socket. Pass
 `--channel-only` in place of the model directory to skip the speech round trip.
-For Linux x64, set `OC_SMOKE_GGUF_DIR` to a directory containing
-`parakeet-tdt-0.6b-v3-Q8_0.gguf` and `whisper-large-v3-turbo-Q8_0.gguf` to
-check discovery and transcribe the same audio with both local models.
 The smoke runs in a disposable OS account. It does not automate the renderer.
 
 - macOS needs the relocatable signed image from `distribution/macos/direct.sh`.

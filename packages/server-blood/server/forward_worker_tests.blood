@@ -8,7 +8,7 @@ priv layer ForwardNoWatch: WatchStore {
     fn advance(_ctx: ocwatch.Context, _ticket: ocwatch.Due) -> bool { false }
     fn deliveries(_ctx: ocwatch.Context) -> Option<Vec<std.json.Value>> { .None }
     fn ready_alarm(_ctx: ocwatch.Context) -> Option<std.json.Value> { .None }
-    fn stopped(_ctx: ocwatch.Context) -> bool { true }
+    fn stopped(_ctx: ocwatch.Context, _work: ocwatch.WorkState) -> bool { true }
     fn ack(_owner: str, _id: str, _status: u16) -> bool { false }
     fn arm(_deadline: Option<u64>) -> Option<u64> { .None }
 }
