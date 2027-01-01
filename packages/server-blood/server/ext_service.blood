@@ -232,26 +232,32 @@ priv fn ext_refused(code: str, message: str) -> Result<u64, (str, str)> { .Err((
 
 priv const EXT_CUT: str = "The service was stopped before it became ready."
 
-priv fn ext_start(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value, overrides: std.json.Value, epoch: u64) -> Result<u64, (str, str)>
+// A start between the launch of the process and its first answer.
+priv struct ExtReadying { ticket: u64, id: str, epoch: u64, seq: u64, port: u16, token: str, end: u64, fetch: u64 = 0, next: u64 = 0, left: bool = false, ready: bool = false }
+
+priv fn ext_unready(code: str, message: str) -> Result<ExtReadying, (str, str)> { .Err((code.clone(), message.clone())) }
+
+priv fn ext_launch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value, overrides: std.json.Value, epoch: u64, ticket: u64) -> Result<ExtReadying, (str, str)>
     needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
     let id = ocext.text(guest, "id")
+    if ext_memory(pages).is_unloaded(ocext.text(guest, "packageRoot")) { return ext_unready("NO_SERVICE", "The extension is being rebuilt; try again once its build finishes.") }
     while !(pages.with_mutex { mut p => p.extensions.services.swept || p.extensions.services.closed }) { std.sys.Clock.sleep(EXT_LOOK) }
-    if (pages.with_mutex { mut p => p.extensions.services.closed }) { return ext_refused("NO_SERVICE", "The host is shutting down.") }
+    if (pages.with_mutex { mut p => p.extensions.services.closed }) { return ext_unready("NO_SERVICE", "The host is shutting down.") }
     ext_wait_ending(pages, id)
     ext_discard(pages, id)
     let root = std.path.normalize(ocext.text(guest, "packageRoot"))
     let entry = std.path.normalize(std.path.join(root, ocext.text(ocext.field(guest, "service"), "entry")))
-    if !ocext.inside(root, entry) { return ext_refused("NO_SERVICE", "Service entry must stay inside the package.") }
-    if !ocext.exists(entry) { return ext_refused("NO_SERVICE", "Service entry is missing.") }
-    if ext_halted(pages, id, epoch) { return ext_refused("NO_SERVICE", EXT_CUT) }
+    if !ocext.inside(root, entry) { return ext_unready("NO_SERVICE", "Service entry must stay inside the package.") }
+    if !ocext.exists(entry) { return ext_unready("NO_SERVICE", "Service entry is missing.") }
+    if ext_halted(pages, id, epoch) { return ext_unready("NO_SERVICE", EXT_CUT) }
     let port = listen_port(0)
-    if port == 0 { return ext_refused("", "No loopback port") }
+    if port == 0 { return ext_unready("", "No loopback port") }
     let token = ocext.random_hex(24)
     let data = "${config.profile.path}/guest-data/$id"
     for folder in ["${config.profile.path}/guest-data", data.clone()] {
         if !ocext.is_dir(folder) { std.sys.Fs.create_dir_mode(folder, 0o700) ?? () }
     }
-    if !ocext.is_dir(data) { return ext_refused("SERVICE_FAILED", "The service's data folder could not be created.") }
+    if !ocext.is_dir(data) { return ext_unready("SERVICE_FAILED", "The service's data folder could not be created.") }
     let callback = ext_callback(pages)
     let vars = ext_service_env(env)
     vars.push("OPENCHAMBER_SERVICE_PORT=$port")
@@ -271,12 +277,12 @@ priv fn ext_start(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     if reads { vars.push("OPENCHAMBER_OPENCODE_URL=http://127.0.0.1:$callback") }
     pages.with_mutex { mut p => if reads { let _ = p.extensions.services.readers.insert(id.clone()) } else { let _ = p.extensions.services.readers.remove(id.clone()) } }
     let program = ext_node(config, pages)
-    if program.is_empty() { return ext_refused("SERVICE_FAILED", "The extension's service failed to start. Node.js was not found.") }
+    if program.is_empty() { return ext_unready("SERVICE_FAILED", "The extension's service failed to start. Node.js was not found.") }
     let args: Vec<str> = []
     let name = std.path.file_name(program) ?? ""
     if !name.starts_with("bun") { args.push("--title=OpenChamber Extension $id") }
     args.push(entry.clone())
-    if ext_halted(pages, id, epoch) { return ext_refused("NO_SERVICE", EXT_CUT) }
+    if ext_halted(pages, id, epoch) { return ext_unready("NO_SERVICE", EXT_CUT) }
     let seq = pages.with_mutex { mut p =>
         p.extensions.services.seq += 1
         p.extensions.services.runs.push(ExtRun { seq: p.extensions.services.seq, id: id.clone(), port, token: token.clone(), entry: entry.clone(),
@@ -284,22 +290,40 @@ priv fn ext_start(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
         p.extensions.services.current.insert(id.clone(), p.extensions.services.seq)
         p.extensions.services.seq
     }
-    let end = std.sys.Clock.now() + EXT_READY_NS
-    let ready = false
-    while !ready && std.sys.Clock.now() < end && !ext_halted(pages, id, epoch) && !ext_dead(pages, seq) {
-        let up = pages.with_mutex { mut p => if p.extensions.services.find(seq) is .Some(run) { run.spawned } else { false } }
-        if up {
-            let ask = ExtFetch { url: "http://127.0.0.1:$port/health", headers: [("Accept", "application/json"), ("Authorization", "Bearer $token")],
-                timeout_ms: 1500, limit: EXT_ANSWER_MAX }
-            if ext_fetch(ask, || ext_halted(pages, id, epoch) || ext_dead(pages, seq)) is .Ok(got) && got.status == 200 { ready = true; break }
-            for _ in 0..20 { if !ext_halted(pages, id, epoch) && !ext_dead(pages, seq) { std.sys.Clock.sleep(std.time.Duration { ns: 10000000 }) } }
-        } else { std.sys.Clock.sleep(EXT_LOOK) }
+    .Ok(ExtReadying { ticket, id, epoch, seq, port, token, end: std.sys.Clock.now() + EXT_READY_NS })
+}
+
+// One look at a start that waits for the first answer of its service. True once there is nothing more to wait for.
+priv fn ext_ready_look(pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut row: ExtReadying) -> bool needs { FetchNative, std.sys.Clock } {
+    let over = ext_halted(pages, row.id, row.epoch) || ext_dead(pages, row.seq)
+    if row.fetch != 0 {
+        let size = FetchNative.models_state(row.fetch)
+        if size == 0 {
+            if over && !row.left { row.left = true; FetchNative.outside_cancel(row.fetch) }
+            return false
+        }
+        let said = ext_fetch_end(row.fetch, size, row.left)
+        row.fetch = 0
+        if said is .Ok(got) && got.status == 200 { row.ready = true; return true }
+        row.next = std.sys.Clock.now() + 200000000
     }
-    if ext_halted(pages, id, epoch) {
+    let now = std.sys.Clock.now()
+    if over || now >= row.end { return true }
+    if now < row.next || !pages.with_mutex({ mut p => if p.extensions.services.find(row.seq) is .Some(run) { run.spawned } else { false } }) { return false }
+    row.fetch = ext_fetch_begin(ExtFetch { url: "http://127.0.0.1:${row.port}/health", headers: [("Accept", "application/json"), ("Authorization", "Bearer ${row.token}")],
+        timeout_ms: 1500, limit: EXT_ANSWER_MAX })
+    false
+}
+
+// The end of a start: the service runs, or what is left of it goes.
+priv fn ext_ready_end(pages: std.sync.Shared<std.sync.Mutex<Pages>>, row: ExtReadying) -> Result<u64, (str, str)> needs { std.sys.Clock } {
+    let id = row.id.clone()
+    let seq = row.seq
+    if ext_halted(pages, id, row.epoch) {
         if (pages.with_mutex { mut p => p.extensions.services.current.lookup(id) == .Some(seq) }) { ext_discard(pages, id) }
         return ext_refused("NO_SERVICE", EXT_CUT)
     }
-    if !ready || ext_dead(pages, seq) {
+    if !row.ready || ext_dead(pages, seq) {
         let detail = pages.with_mutex { mut p => if p.extensions.services.find(seq) is .Some(run) { run.output.clone() } else { "" } }
         let at = machine_time()
         pages.with_mutex { mut p => p.extensions.services.failures.insert(id.clone(), ExtFailure { at, output: detail.clone() }) }
@@ -323,12 +347,9 @@ priv fn ext_callback(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> u16 needs
     0
 }
 
-// The running service, started when it does not run. Requests that come together share one start.
-priv fn ext_running(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value, overrides: std.json.Value, epoch: u64) -> Result<u64, (str, str)>
-    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
-    let id = ocext.text(guest, "id")
-    let root = ocext.text(guest, "packageRoot")
-    let (seq, ticket, mine): (u64, u64, bool) = pages.with_mutex { mut p =>
+// What a request finds: a running service, or the number of the start it waits for, which it may have to begin itself.
+priv fn ext_claim(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> (u64, u64, bool) {
+    pages.with_mutex { mut p =>
         if p.extensions.services.of(id) is .Some(run) && run.life == .Ready && !run.gone { return (run.seq, 0, false) }
         if p.extensions.services.starting.lookup(id) is .Some(ticket) { return (0, ticket, false) }
         p.extensions.services.seq += 1
@@ -337,24 +358,48 @@ priv fn ext_running(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         p.extensions.services.starts.insert(ticket, ExtStart {})
         (0, ticket, true)
     }
+}
+
+// Tells everyone who waits for a start how it ended.
+priv fn ext_started(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, ticket: u64, result: Result<u64, (str, str)>) {
+    let row = match result { .Ok(run) => ExtStart { done: true, run }, .Err((code, message)) => ExtStart { done: true, code: code.clone(), message: message.clone() } }
+    pages.with_mutex { mut p =>
+        p.extensions.services.starts.insert(ticket, row.clone())
+        let _ = p.extensions.services.starting.shift_remove(id)
+        // Those who wait read it within moments.
+        let old: Vec<u64> = []
+        for at in p.extensions.services.starts.keys_view() { if at + 1000 < p.extensions.services.seq { old.push(at) } }
+        for at in old { let _ = p.extensions.services.starts.shift_remove(at) }
+    }
+}
+
+// .None while the start goes on.
+priv fn ext_start_said(pages: std.sync.Shared<std.sync.Mutex<Pages>>, ticket: u64) -> Option<Result<u64, (str, str)>> {
+    let row = pages.with_mutex { mut p => if p.extensions.services.starts.lookup(ticket) is .Some(row) { row.clone() } else { ExtStart { done: true, code: "NO_SERVICE", message: EXT_CUT.clone() } } }
+    if !row.done { return .None }
+    .Some(if row.run != 0 { .Ok(row.run) } else { .Err((row.code.clone(), row.message.clone())) })
+}
+
+// The running service, started when it does not run. Requests that come together share one start.
+priv fn ext_running(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value, overrides: std.json.Value, epoch: u64) -> Result<u64, (str, str)>
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let id = ocext.text(guest, "id")
+    let (seq, ticket, mine) = ext_claim(pages, id)
     if seq != 0 { return .Ok(seq) }
     if mine {
-        let result = if ext_memory(pages).is_unloaded(root) { ext_refused("NO_SERVICE", "The extension is being rebuilt; try again once its build finishes.") }
-            else { ext_start(config, pages, env, guest, overrides, epoch) }
-        let row = match result { .Ok(run) => ExtStart { done: true, run }, .Err((code, message)) => ExtStart { done: true, code: code.clone(), message: message.clone() } }
-        pages.with_mutex { mut p =>
-            p.extensions.services.starts.insert(ticket, row.clone())
-            let _ = p.extensions.services.starting.shift_remove(id)
-            // Those who wait read it within moments.
-            let old: Vec<u64> = []
-            for at in p.extensions.services.starts.keys_view() { if at + 1000 < p.extensions.services.seq { old.push(at) } }
-            for at in old { let _ = p.extensions.services.starts.shift_remove(at) }
+        let result = match ext_launch(config, pages, env, guest, overrides, epoch, ticket) {
+            .Ok(row) => {
+                let readying = row.clone()
+                while !ext_ready_look(pages, mut readying) { std.sys.Clock.sleep(EXT_LOOK) }
+                ext_ready_end(pages, readying)
+            },
+            .Err((code, message)) => ext_refused(code, message),
         }
+        ext_started(pages, id, ticket, result)
         return result
     }
     loop {
-        let row = pages.with_mutex { mut p => if p.extensions.services.starts.lookup(ticket) is .Some(row) { row.clone() } else { ExtStart { done: true, code: "NO_SERVICE", message: EXT_CUT.clone() } } }
-        if row.done { return if row.run != 0 { .Ok(row.run) } else { .Err((row.code.clone(), row.message.clone())) } }
+        if ext_start_said(pages, ticket) is .Some(said) { return said }
         std.sys.Clock.sleep(EXT_LOOK)
     }
     ext_refused("NO_SERVICE", EXT_CUT)
@@ -375,10 +420,12 @@ priv struct ExtAsk {
     max: u64 = EXT_ANSWER_MAX
 }
 
-// One request to the service of an extension, which starts when needed. The error is
-// a code of the old server and its text. An empty code is a fault of this server.
-priv fn ext_service(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value, ask: ExtAsk, gone: () -> bool) -> Result<ocextauth.Got, (str, str)>
-    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+// A request that may go: what it found when it was asked for.
+priv struct ExtOpen { epoch: u64, locale: str, overrides: std.json.Value }
+
+// Whether this request may be asked at all. The error is a code of the old server and its text.
+// An empty code is a fault of this server.
+priv fn ext_ask_open(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value, ask: ExtAsk) -> Result<ExtOpen, (str, str)> needs { std.sys.Fs, std.os.Libc } {
     let id = ocext.text(guest, "id")
     let root = ocext.text(guest, "packageRoot")
     let (closed, epoch) = pages.with_mutex { mut p => (p.extensions.services.closed, p.extensions.services.epoch(id)) }
@@ -398,15 +445,19 @@ priv fn ext_service(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     }
     if !allowed { return .Err(("NO_SERVICE", "Allow this extension's local service in Settings → Extensions.")) }
     let overrides = ocext.field(ocext.section(store, "serviceSocketOverrides"), id)
-    let seq = match ext_running(config, pages, env, guest, overrides, epoch) { .Ok(seq) => seq, .Err((code, message)) => return .Err((code.clone(), message.clone())) }
-    let run: Option<ExtRun> = pages.with_mutex { mut p => if p.extensions.services.closed || p.extensions.services.epoch(id) != epoch { .None } else { p.extensions.services.find(seq) } }
+    .Ok(ExtOpen { epoch, locale, overrides })
+}
+
+// Sends it to the running service and returns the request under way.
+priv fn ext_ask_send(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, seq: u64, open: ExtOpen, ask: ExtAsk) -> Result<u64, (str, str)> needs { FetchNative, std.sys.Clock } {
+    let run: Option<ExtRun> = pages.with_mutex { mut p => if p.extensions.services.closed || p.extensions.services.epoch(id) != open.epoch { .None } else { p.extensions.services.find(seq) } }
     let .Some(service) = run else { return .Err(("NO_SERVICE", "The service was stopped before the request could run.")) }
     let origin = "http://127.0.0.1:${service.port}"
     let .Some(url) = ocextauth.join_guest_request_url(origin, ask.path, ask.query) else { return .Err(("BAD_PATH", "Request path must stay on the service.")) }
     let headers = ask.headers.clone()
     headers.push(("Accept", ask.accept.clone()))
     headers.push(("Authorization", "Bearer ${service.token}"))
-    headers.push(("x-openchamber-locale", locale))
+    headers.push(("x-openchamber-locale", open.locale.clone()))
     let body: Option<Vec<u8>> = if ask.method == "GET" { .None } else { ask.body.clone() }
     if body.is_some() { headers.push(("Content-Type", if ask.binary { "application/octet-stream" } else { "application/json" })) }
     if ask.idle_ms != 0 {
@@ -416,7 +467,10 @@ priv fn ext_service(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
             if p.extensions.services.idle.lookup(id) is .Some(row) { p.extensions.services.idle.insert(id.clone(), ExtIdle { ms: row.ms, due: row.due, inflight: row.inflight + 1 }) }
         }
     }
-    let answer = ext_fetch(ExtFetch { url, method: ask.method.clone(), headers, body, timeout_ms: ask.timeout_ms, limit: ask.max }, gone)
+    .Ok(ext_fetch_begin(ExtFetch { url, method: ask.method.clone(), headers, body, timeout_ms: ask.timeout_ms, limit: ask.max }))
+}
+
+priv fn ext_ask_end(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, seq: u64, ask: ExtAsk, answer: Result<ocextauth.Got, str>) -> Result<ocextauth.Got, (str, str)> needs { std.sys.Clock } {
     if ask.idle_ms != 0 {
         let now = std.sys.Clock.now()
         pages.with_mutex { mut p =>
@@ -438,6 +492,23 @@ priv fn ext_service(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     }
 }
 
+// One request to the service of an extension, which starts when needed, for a caller that waits. Long ones go through ext_room.
+priv fn ext_service(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value, ask: ExtAsk, gone: () -> bool) -> Result<ocextauth.Got, (str, str)>
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let id = ocext.text(guest, "id")
+    let open = match ext_ask_open(config, pages, guest, ask) { .Ok(open) => open.clone(), .Err((code, message)) => return .Err((code.clone(), message.clone())) }
+    let seq = match ext_running(config, pages, env, guest, open.overrides, open.epoch) { .Ok(seq) => seq, .Err((code, message)) => return .Err((code.clone(), message.clone())) }
+    let fetch = match ext_ask_send(pages, id, seq, open, ask) { .Ok(fetch) => fetch, .Err((code, message)) => return .Err((code.clone(), message.clone())) }
+    let size = FetchNative.models_state(fetch)
+    let left = false
+    while size == 0 {
+        if !left && gone() { left = true; FetchNative.outside_cancel(fetch) }
+        std.sys.Clock.sleep(NATIVE_WAIT)
+        size = FetchNative.models_state(fetch)
+    }
+    ext_ask_end(pages, id, seq, ask, ext_fetch_end(fetch, size, left))
+}
+
 // ---- Routes
 
 priv fn ext_service_fault(code: str, message: str, internal: str) -> http.Response {
@@ -450,8 +521,8 @@ priv fn ext_service_fault(code: str, message: str, internal: str) -> http.Respon
 
 priv fn ext_panel_idle(guest: std.json.Value) -> u64 { if occonfig.truthy(ocext.field(ocext.field(guest, "service"), "keepRunning")) { 0 } else { EXT_IDLE_MS } }
 
-priv fn ext_call_left(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) -> bool {
-    !(pages.with_mutex { mut p => p.calls.lookup(meta.conn_id.slot) is .Some(ticket) && ticket.id == meta.request_id })
+priv fn ext_call_left(pages: std.sync.Shared<std.sync.Mutex<Pages>>, conn: http.ConnId, request: u64) -> bool {
+    !(pages.with_mutex { mut p => p.calls.lookup(conn.slot) is .Some(ticket) && ticket.id == request })
 }
 
 priv fn ext_query(req: http.Request, name: str) -> str {
@@ -498,15 +569,7 @@ priv fn ext_service_route(req: http.Request, meta: http.RequestMeta, config: Acc
             let sent: Option<Vec<u8>> = if input.body is .Some(text) { .Some(ext_bytes(text)) } else { .None }
             let ask = ExtAsk { method: input.method.clone(), path: input.path.clone(), query: input.query.clone(), body: sent, idle_ms: ext_panel_idle(guest),
                 headers: ext_viewer_headers(pages, id, viewer), locale: ext_query(req, "locale") }
-            match ext_service(config, pages, env, guest, ask, || false) {
-                .Ok(got) => {
-                    let out = std.json.object()
-                    out.push("status", std.json.Value.from_u64(got.status.to_u64()))
-                    out.push("body", .Str(std.text.from_utf8_lossy(got.body.view_of())))
-                    ext_answer(200, out.finish())
-                },
-                .Err((code, message)) => ext_service_fault(code, message, internal),
-            }
+            ext_park(config, pages, guest, ask, meta, false)
         },
         376 => ext_transfer(req, meta, config, pages, env, guest),
         _ => ext_socket_path(config, pages, guest, body),
@@ -531,14 +594,7 @@ priv fn ext_transfer(req: http.Request, meta: http.RequestMeta, config: Access, 
     let ask = ExtAsk { method: input.method.clone(), path: input.path.clone(), query: input.query.clone(), body: sent, binary: marked, idle_ms: ext_panel_idle(guest),
         accept: if wants { "*/*" } else { "application/json" }, timeout_ms: 300000, max: if wants { EXT_BYTES_MAX } else { EXT_ANSWER_MAX },
         headers: ext_viewer_headers(pages, ocext.text(guest, "id"), viewer), locale: ext_query(req, "locale") }
-    match ext_service(config, pages, env, guest, ask, || ext_call_left(pages, meta)) {
-        .Ok(got) => {
-            let out = ext_frame_bytes("{\"status\":${got.status}}")
-            out.push_bytes(got.body.view_of())
-            http.Response { status: 200, content_type: "application/octet-stream", headers: "X-Oc-No-Etag: 1\r\n", body: .Bytes(std.bytes.Bytes.into_vec(move out)) }
-        },
-        .Err((code, message)) => ext_service_fault(code, message, "Failed to proxy guest service request"),
-    }
+    ext_park(config, pages, guest, ask, meta, true)
 }
 
 priv fn ext_socket_path(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value, body: std.json.Value) -> http.Response

@@ -340,8 +340,13 @@ priv fn ext_update(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     ext_row(pages, if next.is_null() { next } else { ext_with_update(pages, next) })
 }
 
+priv fn ext_own_folder(path: str) -> bool needs { std.os.Libc } {
+    let st = std.os.lstat(path) ?? return false
+    std.os.current_euid() == .Some(std.sys.stat_uid(st))
+}
+
 priv fn ext_check_updates(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value) -> http.Response
-    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { std.sys.Process, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     if !body.is_null() && !body.is_object() || !ext_optional_flag(body, "force") { return problem(400, "invalid-request") }
     let force = (body.get("force") ?? .Null).as_bool() == .Some(true)
     let broken = ext_failed("Failed to check guest updates")
@@ -357,7 +362,10 @@ priv fn ext_check_updates(config: Access, pages: std.sync.Shared<std.sync.Mutex<
         let version = ocext.text(guest, "version")
         let saved = pages.with_mutex { mut p => ext_checked(p, id) }
         if !force && saved is .Some(last) && last.version == version && std.u64.saturating_sub(now, last.at) < 3600000 { continue }
-        let found = ocext.check_update(place, guest)
+        let clock = (now * 1000000).to_i64()
+        ocext.clear_fetch(place, guest, clock)
+        ocext.clear_scratch(place, clock, |pid, path| !ext_pid_alive(pid) && ext_own_folder(path))
+        let found = ocext.check_update(place, guest, std.sys.Process.pid().to_u64())
         if !ocext.checkout_unchanged(place, guest) {
             pages.with_mutex { mut p => p.extensions.memory.forget() }
             continue

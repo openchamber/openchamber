@@ -487,7 +487,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move services)
                 pages.with_mutex { mut p => warming_stop(mut p.warming, config) }
             }
-            provide { GitLane(helpers,.Extension,jobs) } { provide { GitLane(calls,.Control,jobs) } { provide { GitLane(forwards,.Forward,jobs) } { provide { GitLane(voices,.Speech,jobs) } { provide { GitLane(transfers,.Network,jobs) } {
+            let ext_parked = std.sync.Shared.new_mutex(Set.new<u64>())
+            defer ext_parked.release_mutex()
+            provide { GitLane(helpers,.Extension,jobs) } { provide { ExtParking(pages,bells,ext_parked) } { provide { GitLane(calls,.Control,jobs) } { provide { GitLane(forwards,.Forward,jobs) } { provide { GitLane(voices,.Speech,jobs) } { provide { GitLane(transfers,.Network,jobs) } {
                 provide { GitLane(repositories,.Repository,jobs) } { provide { GitLane(checkouts,.Worktree,jobs) } {
                     provide { GitLane(cancels,.Cancel,jobs) } { provide { GitLane(usage,.Usage,jobs) } {
                         provide { WaitLane(line,handle), WaitHead(line) } {
@@ -511,7 +513,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                         }
                     } }
                 } }
-            } } } } }
+            } } } } } }
         }
     }
 }

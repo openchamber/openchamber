@@ -308,7 +308,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         b.take_any_tail(873)
         b.add_with_plan(http.Method.Post, "/api/browser-control/active", 650, .Buffer { max_bytes: .Some(1048576) })?
         view_routes(mut b)?
-        standalone_routes(mut b)?
+        standalone_routes(mut b, config.extensions.upload_max)?
         b.add(http.Method.Post, "/api/openchamber/node/agent-action", 183, large_body(WEB_WIRE))?
         b.add_with_plan(http.Method.Post, WORKFLOW_AGENT, 1929, .Worker { max_bytes: .Some(1048576) })?
         b.add_with_plan(http.Method.Get, OUTBOX_PATH, 1930, read)?

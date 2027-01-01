@@ -1,0 +1,180 @@
+namespace server
+
+// Requests to services that are under way. A service may take minutes to answer, and a panel keeps one request
+// open for as long as it is looked at, so none of them holds a task: one loop, ext_workers, looks after them all.
+
+priv const EXT_ROOM_NS: u64 = 5000000
+priv const EXT_PARKED: str = "openchamber/parked"
+
+// What to do with the answer.
+priv enum ExtThen {
+    // A request of a browser. `frame` is the form of /service/transfer.
+    Reply { conn: http.ConnId, request: u64, frame: bool },
+    Event { id: str, delivery: ocextevents.Delivery },
+    Keep { id: str },
+    Scheduled { id: str, entry: str },
+    Frame { work: ExtPanelWork, after: u64 },
+    Job { work: ExtPanelWork, job: ExtPanelJob },
+}
+
+priv struct ExtTurn { guest: std.json.Value, ask: ExtAsk, open: ExtOpen, then: ExtThen, ticket: u64 = 0, seq: u64 = 0, fetch: u64 = 0, left: bool = false }
+
+priv struct ExtRoom {
+    arrived: Vec<ExtTurn> = []
+    readying: Vec<ExtReadying> = []
+    replies: Vec<(http.ConnId, http.Response)> = []
+}
+
+// Takes a request in. An error means that it was refused, and nothing more comes.
+priv fn ext_enroll(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value, ask: ExtAsk, then: ExtThen) -> Option<(str, str)> needs { std.sys.Fs, std.os.Libc } {
+    match ext_ask_open(config, pages, guest, ask) {
+        .Ok(open) => {
+            let turn = ExtTurn { guest: guest.clone(), ask: ask.clone(), open: open.clone(), then: then.clone() }
+            pages.with_mutex { mut p => p.extensions.room.arrived.push(turn) }
+            .None
+        },
+        .Err((code, message)) => .Some((code.clone(), message.clone())),
+    }
+}
+
+// The answer of a request that waits in the room. ExtParking holds it back and sends the real one later.
+priv fn ext_park(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value, ask: ExtAsk, meta: http.RequestMeta, frame: bool) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    if ext_enroll(config, pages, guest, ask, .Reply { conn: meta.conn_id, request: meta.request_id, frame }) is .Some((code, message)) { return ext_service_fault(code, message, EXT_PROXY_FAILED) }
+    http.Response { status: 500, content_type: EXT_PARKED, headers: "", body: .Text("") }
+}
+
+priv const EXT_PROXY_FAILED: str = "Failed to proxy guest service request"
+
+priv fn ext_reply(frame: bool, said: Result<ocextauth.Got, (str, str)>) -> http.Response {
+    match said {
+        .Ok(got) => {
+            if frame {
+                let out = ext_frame_bytes("{\"status\":${got.status}}")
+                out.push_bytes(got.body.view_of())
+                return http.Response { status: 200, content_type: "application/octet-stream", headers: "X-Oc-No-Etag: 1\r\n", body: .Bytes(std.bytes.Bytes.into_vec(move out)) }
+            }
+            let out = std.json.object()
+            out.push("status", std.json.Value.from_u64(got.status.to_u64()))
+            out.push("body", .Str(std.text.from_utf8_lossy(got.body.view_of())))
+            ext_answer(200, out.finish())
+        },
+        .Err((code, message)) => ext_service_fault(code, message, EXT_PROXY_FAILED),
+    }
+}
+
+// Nobody waits for this answer any more.
+priv fn ext_turn_left(pages: std.sync.Shared<std.sync.Mutex<Pages>>, then: ExtThen) -> bool {
+    match then {
+        .Reply { conn, request, frame } => frame && ext_call_left(pages, conn, request),
+        .Frame { work, .. } => !ext_surface_turn(pages, work),
+        _ => false,
+    }
+}
+
+// One look at a request: .None while it goes on.
+priv fn ext_turn_look(pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut turn: ExtTurn) -> Option<Result<ocextauth.Got, (str, str)>> needs { FetchNative, std.sys.Clock } {
+    let id = ocext.text(turn.guest, "id")
+    if turn.fetch == 0 {
+        if (pages.with_mutex { mut p => p.extensions.services.closed }) { return .Some(.Err(("NO_SERVICE", "The host is shutting down."))) }
+        if turn.ticket == 0 {
+            let (seq, ticket, mine) = ext_claim(pages, id)
+            turn.seq = seq
+            turn.ticket = ticket
+            if mine { pages.with_mutex { mut p => p.extensions.duties.tasks.push(.Start { ticket, guest: turn.guest.clone(), overrides: turn.open.overrides.clone(), epoch: turn.open.epoch }) } }
+        }
+        if turn.seq == 0 {
+            match ext_start_said(pages, turn.ticket)? {
+                .Ok(seq) => { turn.seq = seq },
+                .Err((code, message)) => return .Some(.Err((code.clone(), message.clone()))),
+            }
+        }
+        match ext_ask_send(pages, id, turn.seq, turn.open, turn.ask) {
+            .Ok(fetch) => { turn.fetch = fetch },
+            .Err((code, message)) => return .Some(.Err((code.clone(), message.clone()))),
+        }
+        // The service has its copy.
+        turn.ask.body = .None
+    }
+    let size = FetchNative.models_state(turn.fetch)
+    if size == 0 {
+        if !turn.left && ext_turn_left(pages, turn.then) { turn.left = true; FetchNative.outside_cancel(turn.fetch) }
+        return .None
+    }
+    .Some(ext_ask_end(pages, id, turn.seq, turn.ask, ext_fetch_end(turn.fetch, size, turn.left)))
+}
+
+// One look at everything that waits. True while something does.
+priv fn ext_room(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>, mut turns: Vec<ExtTurn>) -> bool needs { FetchNative, std.sys.Clock } {
+    let (arrived, readying) = pages.with_mutex { mut p => (std.mem.replace(mut p.extensions.room.arrived, []), std.mem.replace(mut p.extensions.room.readying, [])) }
+    for turn in arrived { turns.push(turn.clone()) }
+    for row in readying {
+        let now = row.clone()
+        let over = ext_ready_look(pages, mut now)
+        pages.with_mutex { mut p => if over { p.extensions.duties.tasks.push(.Ready(now)) } else { p.extensions.room.readying.push(now) } }
+    }
+    let replied = false
+    let at: u64 = 0
+    while at < turns.len() {
+        let .Some(said) = ext_turn_look(pages, mut turns[at]) else { at += 1; continue }
+        let turn = turns.swap_remove(at) ?? break
+        if turn.then is .Reply { conn, frame, .. } {
+            let reply = ext_reply(frame, said)
+            pages.with_mutex { mut p => p.extensions.room.replies.push((conn, reply)) }
+            replied = true
+        } else { pages.with_mutex { mut p => p.extensions.duties.tasks.push(.Said { then: turn.then.clone(), said }) } }
+    }
+    if replied { bells_wake(bells) }
+    !turns.is_empty() || !readying.is_empty()
+}
+
+// The server ends, and so do the services. Whoever waits for one gets an answer, and every request its end.
+priv fn ext_room_shut(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>, mut turns: Vec<ExtTurn>) needs { FetchNative, std.sys.Clock } {
+    let end = std.sys.Clock.now() + 1000000000
+    loop {
+        for row in std.mem.replace(mut turns, []) {
+            let turn = row.clone()
+            if turn.fetch != 0 && !turn.left && std.sys.Clock.now() >= end { turn.left = true; FetchNative.outside_cancel(turn.fetch) }
+            turns.push(turn)
+        }
+        if !ext_room(pages, bells, mut turns) { return }
+        std.sys.Clock.sleep(EXT_LOOK)
+    }
+}
+
+// Holds the answers of parked requests back until the room has them. Only the reactor calls a lane.
+priv layer ExtParking(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>, parked: std.sync.Shared<std.sync.Mutex<Set<u64>>>): http.WorkerLane needs { http.WorkerLane } {
+    fn is_active() -> bool { http.WorkerLane.is_active() }
+    fn is_closed() -> bool { http.WorkerLane.is_closed() }
+    fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }
+    fn claim_reactor(id: u64, move wake: http.OffloadWake) -> bool { http.WorkerLane.claim_reactor(id, move wake) }
+    fn release_reactor(id: u64) { http.WorkerLane.release_reactor(id) }
+    fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody) -> Result<(), (http.Overloaded, http.Request)> {
+        http.WorkerLane.try_submit(id, conn, meta, move req, move body)
+    }
+    fn in_flight() -> u64 { http.WorkerLane.in_flight() + parked.with_mutex { mut set => set.len() } }
+    fn drain_into(id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        let before = out.len()
+        let _ = http.WorkerLane.drain_into(id, mut out)
+        let at = before
+        let fresh = false
+        while at < out.len() {
+            if out[at].value is .Reply(reply) && reply.content_type == EXT_PARKED {
+                let conn = out[at].conn
+                let _ = out.swap_remove(at) ?? break
+                parked.with_mutex { mut set => let _ = set.insert(conn.raw()) }
+                fresh = true
+            } else { at += 1 }
+        }
+        if fresh { bells_ring(bells, .Panels) }
+        if parked.with_mutex({ mut set => !set.is_empty() }) {
+            let ready: Vec<(http.ConnId, http.Response)> = pages.with_mutex { mut p => std.mem.replace(mut p.extensions.room.replies, []) }
+            let early: Vec<(http.ConnId, http.Response)> = []
+            for (conn, reply) in ready {
+                // The room was faster than the worker that parked it.
+                if parked.with_mutex({ mut set => set.remove(conn.raw()) }) { out.push(http.OffloadResult { conn, value: .Reply(reply.clone()) }) } else { early.push((conn, reply.clone())) }
+            }
+            if !early.is_empty() { pages.with_mutex { mut p => for row in early { p.extensions.room.replies.push(row.clone()) } } }
+        }
+        out.len() - before
+    }
+}

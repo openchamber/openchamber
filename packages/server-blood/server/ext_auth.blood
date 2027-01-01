@@ -26,6 +26,19 @@ priv struct ExtFetch {
 
 // Error "timeout", "too-large", "cancelled" or "failed". `gone` says that nobody waits for the answer any more.
 priv fn ext_fetch(ask: ExtFetch, gone: () -> bool) -> Result<ocextauth.Got, str> needs { FetchNative, std.sys.Clock } {
+    let id = ext_fetch_begin(ask)
+    let size = FetchNative.models_state(id)
+    let left = false
+    while size == 0 {
+        if !left && gone() { left = true; FetchNative.outside_cancel(id) }
+        std.sys.Clock.sleep(NATIVE_WAIT)
+        size = FetchNative.models_state(id)
+    }
+    ext_fetch_end(id, size, left)
+}
+
+// Starts the request and returns at once. Whoever starts it asks models_state until that is not 0 and then ends it.
+priv fn ext_fetch_begin(ask: ExtFetch) -> u64 needs { FetchNative } {
     let request = std.json.object()
     request.push("url", .Str(ask.url.clone()))
     request.push("method", .Str(ask.method.clone()))
@@ -39,14 +52,10 @@ priv fn ext_fetch(ask: ExtFetch, gone: () -> bool) -> Result<ocextauth.Got, str>
     request.push("proxy", .Str(ask.proxy.clone()))
     let frame = ext_frame_bytes(request.finish().encode())
     if ask.body is .Some(sent) { frame.push_bytes(sent.view_of()) }
-    let id = FetchNative.outside(frame.view_of())
-    let size = FetchNative.models_state(id)
-    let left = false
-    while size == 0 {
-        if !left && gone() { left = true; FetchNative.outside_cancel(id) }
-        std.sys.Clock.sleep(NATIVE_WAIT)
-        size = FetchNative.models_state(id)
-    }
+    FetchNative.outside(frame.view_of())
+}
+
+priv fn ext_fetch_end(id: u64, size: i64, left: bool) -> Result<ocextauth.Got, str> needs { FetchNative } {
     if size < 0 { return .Err("failed") }
     let bytes = std.bytes.Bytes.zeroed(size.to_u64())
     FetchNative.models_read(id, mut bytes.slice_mut(0, size.to_u64()))
