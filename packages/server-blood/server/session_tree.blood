@@ -43,7 +43,8 @@ priv fn session_tree_profile(config: Access) -> bool needs { std.sys.Fs, std.os.
     let source = config.session_tree_root.path.clone()
     if source.is_empty() || source == config.root { return valid_profile(config) }
     let managed = std.path.parent(std.path.parent(config.root) ?? "") ?? ""
-    if managed != "${config.profile.path}/worktrees" { return false }
+    // A worktree outside the profile is accepted by its Git links to the project.
+    if managed != "${config.profile.path}/worktrees" && worktree_primary(config.root) != source { return false }
     let owner = config.clone()
     owner.root = source
     valid_profile(owner)
