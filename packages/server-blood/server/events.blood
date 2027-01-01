@@ -379,8 +379,8 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     if ended == "session.execution.succeeded" || ended == "session.execution.failed" || ended == "session.execution.interrupted" {
         let chat = field_text(queue_value(payload,"data"),"sessionID")
         pages.with_mutex { mut p =>
-            if p.remote_ended.len() > 500 { p.remote_ended = Set.new() }
-            let _ = p.remote_ended.insert(chat)
+            if p.remote_ended.len() > 500 { p.remote_ended = Map.new() }
+            p.remote_ended.insert(chat, machine_time())
         }
     }
     if ended == "session.renamed" {

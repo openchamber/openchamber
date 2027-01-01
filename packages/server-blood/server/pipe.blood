@@ -44,7 +44,8 @@ priv struct Pages {
     // Worktrees a chat waits to move into while their setup commands run, by what was asked.
     priv trees_waiting: Map<str,str> = Map.new(),
     // Chats whose turn ended since another computer's results were looked at.
-    priv remote_ended: Set<str> = Set.new(),
+    // When the last turn of a chat ended.
+    priv remote_ended: Map<str, u64> = Map.new(),
     // Chats that got a new name. Their worktree may be called after them.
     priv chat_renames: Vec<str> = [],
     // Chats whose model is Auto, whoever chose it: the person, the queue.
