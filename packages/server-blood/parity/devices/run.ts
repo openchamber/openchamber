@@ -2,7 +2,8 @@
 //   bun devices/run.ts <old checkout> <server binary> [--only <regexp>] [--jobs 4] [--out found.json]
 //     --pair old-old        what differs is noise
 //     --accepted <list.tsv>  differences somebody decided about: patterns of the scene, the step and the values, then why
-//     --record <cases.json> keeps what the old server did,  --replay <cases.json> plays only the new one against that
+//     --record <cases.json.gz> keeps what the old server did,  --replay <cases.json.gz> plays only the new one against that
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { spawn, spawnSync } from 'bun';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -17,7 +18,7 @@ const option = (name: string) => { const at = rest.indexOf(name); return at < 0 
 const only = new RegExp(option('--only') ?? '.');
 const [record, replay, pair] = [option('--record'), option('--replay'), option('--pair') ?? 'old-blood'];
 type Played = { scene: string; failure: string; notes: [string, unknown][] };
-const saved = (replay ? JSON.parse(readFileSync(replay, 'utf8')) : {}) as Record<string, Played>;
+const saved = (replay ? JSON.parse(gunzipSync(readFileSync(replay)).toString()) : {}) as Record<string, Played>;
 const old = realpathSync(checkout);
 const here = path.dirname(import.meta.dir);
 const work = mkdtempSync(path.join(tmpdir(), 'parity-devices-'));
@@ -99,7 +100,7 @@ const decided = (row: Found) => { const rule = rules.find((item) => item.scene.t
 found.splice(0, found.length, ...found.filter((row) => !decided(row)));
 if (!option('--only')) for (const rule of rules) if (rule.used === 0) found.push({ scene: 'the list of decisions', label: rule.line, old: 'found nothing', now: 'remove the line' });
 rmSync(work, { recursive: true, force: true });
-if (record) writeFileSync(record, `${JSON.stringify(Object.fromEntries(Object.entries(recorded).sort(([a], [b]) => (a < b ? -1 : 1))))}\n`);
+if (record) writeFileSync(record, gzipSync(`${JSON.stringify(Object.fromEntries(Object.entries(recorded).sort(([a], [b]) => (a < b ? -1 : 1))))}\n`, { level: 9 }));
 const out = option('--out');
 if (out) writeFileSync(out, JSON.stringify({ compared, found, scenes: Object.keys(recorded).sort() }, null, 1));
 // The same difference under many policies is one line with the names of them.
