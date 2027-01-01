@@ -364,6 +364,13 @@ priv fn net_snapshot(op: NetOp) -> std.json.Value {
         out.push("transport", .Null)
         target = std.json.object()
         target.push("operation", .Str(op.action.clone()))
+    } else if op.action == "contributor-fetch" {
+        out.push("transport", system)
+        target = std.json.object()
+        target.push("operation", .Str(op.action.clone()))
+        target.push("remote", net_remote_json(op.part, false))
+        target.push("sourceRef", .Str(op.part.source.clone()))
+        target.push("destinationRef", .Str(op.part.dest.clone()))
     } else if op.action == "checkout-hydration" {
         out.push("transport", system)
         target.push("remote", net_remote_json(op.part, false))
@@ -411,7 +418,7 @@ priv fn net_saved(op: NetOp) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Cl
         .Some(service_replace(both, "push", .Some(git_net_transport_part(net_transport_json(push.mode), push.credential))))
     } else { .None }
     git_net_record_value(op.config, net_snapshot(op), op.credential, .Some((op.published, op.integrating)),
-        if op.action == "checkout-hydration" { .Some(net_sides_json(op.scan)) } else { .None }, links, if op.bare { op.repository.clone() } else { "" }, if op.action == "checkout-hydration" { "" } else if op.action == "clone" { net_account(op.credential) } else { net_person_of(op) })
+        if op.action == "checkout-hydration" { .Some(net_sides_json(op.scan)) } else { .None }, links, if op.bare || op.action == "contributor-fetch" { op.repository.clone() } else { "" }, if op.action == "checkout-hydration" { "" } else if op.action == "clone" { net_account(op.credential) } else { net_person_of(op) })
 }
 
 priv fn net_update(turn: NetTurn, change: (mut NetOp) -> ()) -> bool
@@ -446,7 +453,7 @@ priv fn net_recheck(turn: NetTurn, op: NetOp, part: NetPart, sha: str)
     needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative, ocrepo.Native } fails { NetStop } {
     net_phase(turn)?
     if !op.worktree.is_empty() {
-        let known = net_contributor(op.config, op.root) catch { _ => .None }
+        let known = net_contributor(op.config, op.root) catch { NetFault { .. } => .None }
         let same = if known is .Some(now) { now.worktree == op.worktree && now.revision == op.fork } else { false }
         if !same { fail net_stop("STALE_CONFIG", "Contributor worktree provenance changed") }
     }
@@ -608,7 +615,7 @@ priv fn net_run_single(turn: NetTurn, op: NetOp) -> NetDone
         if done.state != "succeeded" && done.state != "cancelled" { done.state = "partial" }
     }
     if !flow.temporary.is_empty() {
-        let _ = net_command(turn, net_with(flow.way, ["update-ref", "-d", flow.temporary.clone()]), if flow.way.env.is_empty() { net_env() } else { flow.way.env.clone() }, true) catch { _ => {
+        let _ = net_command(turn, net_with(flow.way, ["update-ref", "-d", flow.temporary.clone()]), if flow.way.env.is_empty() { net_env() } else { flow.way.env.clone() }, true) catch { NetStop { .. } => {
             if done.state == "succeeded" { done = NetDone { state: "failed", code: "UNKNOWN", text: "Git network operation cleanup failed" } }
             NetRan { code: 1, out: "", err: "" }
         } }
@@ -1105,8 +1112,8 @@ priv fn net_refresh(req: http.Request, config: Access, pages: std.sync.Shared<st
 priv fn net_refresh_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, folder: str, remote: str, branch: str, full: str) -> bool
     needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } {
     net_tidy(config, pages)
-    let body = net_refresh_body(config, folder, remote, branch, full) catch { _ => return false }
-    let op = net_plan_one(config, pages, body) catch { _ => return false }
+    let body = net_refresh_body(config, folder, remote, branch, full) catch { NetFault { .. } => return false }
+    let op = net_plan_one(config, pages, body) catch { NetFault { .. } => return false }
     if !net_room(pages, op) || !net_saved(op) { return false }
     match net_started(pages, op.id) { .Ok(now) => now.state == "succeeded", .Err(_) => false }
 }

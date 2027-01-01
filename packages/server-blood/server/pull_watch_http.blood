@@ -61,7 +61,11 @@ priv fn pull_watch_http(req:http.Request,meta:http.RequestMeta,config:Access,
     // Ask before taking the store: a slow answer must not hold up a wake.
     let roots = project_roots(config)
     let held = (local_wait_journal(dir,project) ?? return failed).pending().any({ item => item.source == "pr" && item.session == target })
-    if !held { return json(200,"{\"watching\":[],\"stopped\":false}") }
+    if !held {
+        // An address that names no pull request is refused before anything is looked for.
+        let (status,text) = ocwait.pull_stopped_none(input.finish())
+        return json(status,text)
+    }
     let home = pull_watch_home(config,pages,roots,target)
     if home == .Foreign { return chat_foreign() }
     if !local_wait_enter(pages) { return problem(409,"Wait store busy") }

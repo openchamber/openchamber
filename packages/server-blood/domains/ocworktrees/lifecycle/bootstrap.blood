@@ -90,7 +90,6 @@ priv fn ready(book: Book, co: ocrepo.Checkout) -> bool {
 
 pub fn setup_error(code: str, hydration: str = "") -> str {
     match code {
-        code if code == FORK_RECOVERY => "Could not confirm contributor provenance. Inspect the worktree before using it.",
         "OUTCOME_UNKNOWN" => "Worktree bootstrap completion is unknown. Inspect the checkout and repair setup before use.",
         "CANCELLED" => "Worktree checkout hydration was cancelled",
         "TIMEOUT" => "Worktree checkout hydration timed out",
@@ -235,24 +234,6 @@ priv fn issue(code: str, message: str) -> str {
     "{\"code\":${q(code)},\"message\":${q(message)}}"
 }
 
-priv fn remote_plan(b: std.json.Value, root: str, start: str, local: str) -> Command {
-    let remote = ""
-    let branch = ""
-    if yes(b,"setUpstream") {
-        remote = value(b,"upstreamRemote").trim()
-        branch = clean_branch(value(b,"upstreamBranch"))
-        let ref = if start.starts_with("refs/remotes/") { start[13..].clone() }
-            else if start.starts_with("remotes/") { start[8..].clone() } else { start.clone() }
-        let slash = ref.find("/") ?? 0
-        if slash > 0 && !ref.starts_with("refs/") {
-            if remote.is_empty() { remote = ref[0..slash].clone() }
-            if branch.is_empty() { branch = ref[slash+1..].clone() }
-        }
-    }
-    Command { root: root.clone(), kind: "remote-check",
-        args: [value(b,"ensureRemoteName").trim(),value(b,"ensureRemoteUrl").trim(),remote,branch,local.clone()] }
-}
-
 priv struct ExistingChoice {
     branch: str
     checkout: str = ""
@@ -341,6 +322,21 @@ priv fn start_source(root: str, start: str, run: (Command) -> Option<Output>) ->
     kept
 }
 
+// A branch of the remote that comes with the request is taken as it is here, never fetched.
+priv fn resolve_brought(ctx: Context, b: std.json.Value, preferred: str, run: (Command) -> Option<Output>) -> Option<ExistingChoice>
+    needs { std.sys.Fs } fails { Failure } {
+    let (remote, branch, full) = parse_remote_ref(value(b,"existingBranch")) ?? return .None
+    if value(b,"ensureRemoteUrl").trim().is_empty() || value(b,"ensureRemoteName").trim() != remote { return .None }
+    let tip = verify(ctx.directory, full, run)?
+    let sha = ctx.pull.sha
+    let wrong = if ctx.pull.fork { if tip != sha { "Transferred branch revision does not match the requested change request head" } else { "" } }
+        else if tip.is_empty() { "Remote branch is not available locally: remotes/$remote/$branch. Transfer it explicitly and retry." }
+        else if !sha.is_empty() && tip != sha { "Remote branch revision does not match the requested change request head" } else { "" }
+    if !wrong.is_empty() { return .Some(ExistingChoice { branch: "", error: wrong }) }
+    let local = if preferred.is_empty() { clean_branch(branch) } else { preferred.clone() }
+    .Some(ExistingChoice { branch: local, checkout: full, create_local: true, upstream_remote: remote, upstream_branch: branch })
+}
+
 priv fn resolve_existing(root: str, requested: str, preferred: str, run: (Command) -> Option<Output>) -> ExistingChoice
     needs { std.sys.Fs } fails { Failure } {
     if requested.is_empty() { return ExistingChoice { branch: "", error: "existingBranch is required in existing mode" } }
@@ -359,17 +355,33 @@ priv fn resolve_existing(root: str, requested: str, preferred: str, run: (Comman
     ExistingChoice { branch: local, checkout: full, create_local: true, upstream_remote: remote, upstream_branch: branch }
 }
 
-priv fn validate(ctx: Context, b: std.json.Value, existing: bool, preferred: str, start: str, book: Book, run: (Command) -> Option<Output>) -> (Vec<str>, ExistingChoice)
+priv fn validate(ctx: Context, b: std.json.Value, existing: bool, wanted: str, start: str, book: Book, run: (Command) -> Option<Output>) -> (Vec<str>, ExistingChoice)
     needs { std.sys.Fs, std.sys.Env } fails { Failure } {
     let errors: Vec<str> = []
     let root = ctx.directory.clone()
-    let choice = if existing { resolve_existing(root, value(b,"existingBranch").trim(), preferred.clone(), run)? }
-        else { ExistingChoice { branch: preferred.clone() } }
-    if existing && !choice.error.is_empty() { errors.push(issue("branch_not_found", choice.error.clone())) }
+    let preferred = wanted.clone()
+    let pull = ctx.pull.clone()
+    let (own_name, own_url) = (value(b,"ensureRemoteName").trim(), value(b,"ensureRemoteUrl").trim())
+    let taken = false
+    if pull.fork && !own_name.is_empty() && !own_url.is_empty() {
+        let have = send(Command { root: root.clone(), args: ["remote","get-url",own_name.clone()] },run)?
+        taken = have.code == 0 && !same_remote(root, have.out.trim(), own_url, run)?
+        if taken { errors.push(issue("remote_name_collision", "Remote $own_name already exists with a different endpoint")) }
+    }
+    let choice = ExistingChoice { branch: preferred.clone() }
+    if !pull.sha.is_empty() && !pull.here && (existing || pull.fork) || !existing && pull.fork {
+        choice = ExistingChoice { branch: "", error: "Contributor worktree transfer requires managed credentials" }
+        preferred = ""
+        errors.push(issue("contributor_transfer_unavailable", choice.error.clone()))
+    } else if existing {
+        choice = if taken { ExistingChoice { branch: "", error: "Existing branch not found" } }
+            else { resolve_brought(ctx, b, preferred.clone(), run)? ?? resolve_existing(root, value(b,"existingBranch").trim(), preferred.clone(), run)? }
+        if !taken && !choice.error.is_empty() { errors.push(issue("branch_not_found", choice.error.clone())) }
+    }
     let local_branch = if existing { if choice.error.is_empty() { choice.branch.clone() } else { "" } } else { preferred.clone() }
     let mut_start_remote = false
     let mut_start_branch = ""
-    if !existing {
+    if !existing && !pull.fork {
         if !preferred.is_empty() && !verify(root, "refs/heads/$preferred", run)?.is_empty() {
             errors.push(issue("branch_exists", "Branch already exists: $preferred"))
         }
@@ -408,6 +420,7 @@ priv fn validate(ctx: Context, b: std.json.Value, existing: bool, preferred: str
     if ensure_name.is_empty() != ensure_url.is_empty() {
         errors.push(issue("invalid_remote_config", "Both ensureRemoteName and ensureRemoteUrl are required together"))
     }
+    if pull.fork && yes(b,"setUpstream") { errors.push(issue("contributor_upstream_forbidden", "Contributor worktrees cannot configure upstream tracking")) }
     if yes(b,"setUpstream") {
         let upstream_remote = value(b,"upstreamRemote").trim()
         let upstream_branch = value(b,"upstreamBranch").trim()
@@ -443,11 +456,18 @@ priv fn local_branch_of(root: str, ref_text: str, run: (Command) -> Option<Outpu
     ""
 }
 
+// The settings of Git may rewrite an address, so the two can look different and be the same.
+priv fn same_remote(root: str, have: str, url: str, run: (Command) -> Option<Output>) -> bool fails { Failure } {
+    if have == url { return true }
+    let seen = send(Command { root: root.clone(), kind: "remote-probe", args: [url.clone()] },run)?
+    seen.code == 0 && seen.out.trim() == have
+}
+
 priv fn ensure_remote(root: str, name: str, url: str, run: (Command) -> Option<Output>) fails { Failure } {
     if name.is_empty() || url.is_empty() { return }
     let probe = send(Command { root: root.clone(), args: ["remote","get-url","--",name.clone()] },run)?
     if probe.code == 0 {
-        if probe.out.trim() != url {
+        if !same_remote(root, probe.out.trim(), url, run)? {
             fail Failure { status: 409, code: "CONTRIBUTOR_REMOTE_COLLISION", message: "Remote $name already exists with a different endpoint" }
         }
         return
@@ -456,8 +476,49 @@ priv fn ensure_remote(root: str, name: str, url: str, run: (Command) -> Option<O
     if added.code != 0 { fail problem("Failed to add git remote") }
 }
 
+// A checkout that was not made takes the remote it brought away again.
 priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: (Command) -> Option<Output>) -> ocrepo.Reply
     needs { std.sys.Fs, std.sys.Env, ocrepo.Native, std.os.Libc } fails { Failure } {
+    let name = value(b,"ensureRemoteName").trim()
+    if !(op is .Create) || value(b,"mode") != "existing" || name.is_empty() || value(b,"ensureRemoteUrl").trim().is_empty() {
+        return create_steps(ctx,op,b,book,run)?
+    }
+    let there = send(Command { root: ctx.directory.clone(), args: ["remote","get-url",name.clone()] },run)?.code == 0
+    create_steps(ctx,op,b,book,run) catch { Failure { status, message, code } => {
+        if !there && send(Command { root: ctx.directory.clone(), args: ["remote","get-url",name.clone()] },run)?.code == 0 {
+            let _ = send(Command { root: ctx.directory.clone(), args: ["remote","remove","--",name.clone()] },run)?
+        }
+        fail Failure { status, message, code }
+    } }
+}
+
+priv struct Reused { tip: str = "", backup: str = "" }
+
+// The branch of an earlier checkout of this change request moves on. Commits only it has stay under another name.
+priv fn reused_branch(root: str, branch: str, sha: str, run: (Command) -> Option<Output>) -> Reused needs { std.sys.Fs } fails { Failure } {
+    let tip = verify(root,"refs/heads/$branch^{commit}",run)?
+    if tip.is_empty() || ancestor(root,tip,sha,run)? { return Reused { tip } }
+    let backup = "$branch-backup-${tip[0..7]}"
+    let kept = verify(root,"refs/heads/$backup^{commit}",run)?
+    if !kept.is_empty() && kept != tip { fail problem("Branch $branch has commits the change request no longer has, and $backup already exists") }
+    if kept.is_empty() && send(Command { root: root.clone(), args: ["branch","--no-track",backup.clone(),tip.clone()] },run)?.code != 0 {
+        fail problem("Failed to keep $branch as $backup")
+    }
+    Reused { tip, backup }
+}
+
+// Takes a checkout that turned out wrong away, and its branch back to where it was.
+priv fn undo(ctx: Context, book: Book, path: str, branch: str, tip: str, message: str, run: (Command) -> Option<Output>)
+    needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let done = send(Command { root: ctx.directory.clone(), kind: "pull-undo", args: [path.clone(),branch.clone(),tip.clone()] },run)?
+    if done.code != 1 { save(ctx,book,path,.None)? }
+    let more = if done.code == 1 { ", and the worktree could not be removed safely" } else if done.code == 2 { ", and the local branch could not be restored safely" } else { "" }
+    fail problem("$message$more")
+}
+
+priv fn create_steps(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: (Command) -> Option<Output>) -> ocrepo.Reply
+    needs { std.sys.Fs, std.sys.Env, ocrepo.Native, std.os.Libc } fails { Failure } {
+    let pull = ctx.pull.clone()
     if !(op is .Preview) {
         if b.get_view("contributorFork").is_some() || b.get_view("changeRequestTransfer").is_some() ||
             b.get_view("contributorTransferComplete").is_some() || (!field(b,"changeRequestSource").is_null() && b.get_view("ensureRemoteUrl").is_some()) {
@@ -474,28 +535,31 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
         let shown = if existing { preferred.clone() } else { found.branch.clone() }
         return ok("{\"name\":${q(found.name)},\"branch\":${q(shown)},\"path\":${q(found.path)}}")
     }
-    if ctx.contributor || !field(b,"changeRequestSource").is_null() { fail unsupported() }
+    if !field(b,"changeRequestSource").is_null() { fail unsupported() }
     let (errors, choice) = validate(ctx,b,existing,preferred.clone(),start.clone(),book,run)?
     if op is .Validate {
         let mode = if existing { "existing" } else { "new" }
-        let resolved = if existing { if choice.error.is_empty() { choice.branch.clone() } else { "" } } else { preferred.clone() }
+        let resolved = if existing || !choice.error.is_empty() { if choice.error.is_empty() { choice.branch.clone() } else { "" } } else { preferred.clone() }
         let local = if resolved.is_empty() { "null" } else { q(resolved) }
         let joined = std.text.join(errors,",")
         return ok("{\"ok\":${errors.is_empty()},\"errors\":[$joined],\"resolved\":{\"mode\":\"$mode\",\"localBranch\":$local}}")
     }
     // Only a request that wants its folder at once is checked as a whole
     // beforehand. Any other one fails where Git does, with Git's words.
-    let checked = yes(b,"returnAfterDirectoryCreated")
+    let checked = yes(b,"returnAfterDirectoryCreated") || pull.fork
     let messages: Vec<str> = []
     for error in errors {
         let issue_data = std.json.Value.parse(error) ?? fail problem("Worktree validation failed")
         let code = value(issue_data,"code")
+        if checked && code == "remote_name_collision" { fail Failure { status: 409, code: "CONTRIBUTOR_REMOTE_COLLISION", message: value(issue_data,"message") } }
+        if checked && code == "contributor_transfer_unavailable" { fail Failure { status: 409, code: "CONTRIBUTOR_MANAGED_TRANSFER_REQUIRED", message: value(issue_data,"message") } }
         if checked || code == "branch_exists" || code == "branch_in_use" || code == "branch_not_found" { messages.push(value(issue_data,"message")) }
     }
     if checked && !messages.is_empty() { fail problem(std.text.join(messages,"\n")) }
-    let create_command = value(b,"createCommand").trim()
+    let create_command = if pull.fork { "" } else { value(b,"createCommand").trim() }
     let ensure_name = value(b,"ensureRemoteName").trim()
     let ensure_url = value(b,"ensureRemoteUrl").trim()
+    let reused = if existing && choice.create_local && !pull.sha.is_empty() { reused_branch(ctx.directory,choice.branch,pull.sha,run)? } else { Reused {} }
     ensure_remote(ctx.directory.clone(), ensure_name.clone(), ensure_url.clone(), run)?
     let lost = ""
     if !existing {
@@ -515,6 +579,8 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
         if local_branch.starts_with("-") || local_branch == "HEAD" { fail bad("Invalid branch name") }
         let _ = git(ctx.directory,["check-ref-format","refs/heads/${local_branch}"],run)?
     }
+    let moved = !reused.tip.is_empty()
+    if moved { choice.checkout = pull.sha.clone() } else if existing && choice.create_local && !pull.sha.is_empty() { choice.checkout = pull.sha.clone() }
     let checkout_start = if existing { choice.checkout.clone() } else { start.clone() }
     let head = if existing && !choice.create_local {
         verify(ctx.directory,"refs/heads/$local_branch^{commit}",run)?
@@ -533,6 +599,7 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
             let args: Vec<str> = ["branch"]
             if remote_start is .Some(_) { args.push("--no-track") }
             if existing && choice.create_local { args.push("--no-track") }
+            if moved { args.push("-f") }
             args.push(local_branch.clone())
             args.push(checkout_start.clone())
             let made = send(Command { root: ctx.directory.clone(), args },run)?
@@ -547,7 +614,7 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
             args: [dest.path.clone(), local_branch.clone(), create_command.clone()] },run)?
         if ran.code != 0 {
             if branch_made {
-                let _ = send(Command { root: ctx.directory.clone(), args: ["branch","-D",local_branch.clone()] },run)?
+                let _ = send(Command { root: ctx.directory.clone(), args: if moved { ["branch","-f",local_branch.clone(),reused.tip.clone()] } else { ["branch","-D",local_branch.clone()] } },run)?
             }
             if !(std.sys.Fs.exists(dest.path) ?? true) { save(ctx,reserved,dest.path,.None)? }
             fail Failure { status: 500, code: "WORKTREE_CREATE_COMMAND_FAILED", message: "Worktree create command failed: ${ran.out}" }
@@ -557,7 +624,7 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
         if ctx.later {
             if !existing && remote_start is .Some(_) { args.push("--no-track") }
             if create_local {
-                args.push("-b")
+                args.push(if moved { "-B" } else { "-b" })
                 args.push(local_branch.clone())
             }
             args.push(dest.path.clone())
@@ -583,12 +650,12 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
             args.push(dest.path.clone())
             args.push(head.clone())
         }
+        if moved && pull.fork {
+            for key in ["remote","merge"] { let _ = send(Command { root: ctx.directory.clone(), args: ["config","--unset-all","branch.$local_branch.$key"] },run)? }
+        }
         if !ocrepo.current(ctx.checkout) { fail changed() }
         let added = send(Command { root: ctx.directory.clone(), args },run)?
         if added.code != 0 {
-            if added.code == 409 && added.out == FORK_RECOVERY {
-                return fork_recovery(ctx,reserved,state,dest.branch)
-            }
             if !(std.sys.Fs.exists(dest.path) ?? true) { save(ctx,reserved,dest.path,.None)? }
             if added.code == 409 { fail changed() }
             if ctx.later {
@@ -600,7 +667,23 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
     let .Some(created) = ocrepo.bind(dest.path) else { fail changed() }
     if created.common_dir != ctx.checkout.common_dir || created.git_dir == created.common_dir { fail changed() }
     let row = registered(created)?
+    if !existing {
+        let parent = if remote_start is .Some(remote_item) { remote_item.1.clone() }
+            else { local_branch_of(ctx.directory.clone(), start.clone(), run)? }
+        if !parent.is_empty() && parent != local_branch {
+            set_config(ctx.directory.clone(), "branch.${local_branch}.gh-merge-base", parent, run)?
+        }
+    }
+    if !pull.sha.is_empty() && row.head != pull.sha {
+        undo(ctx,reserved,dest.path,if existing && create_local { local_branch } else { "" },reused.tip,"Created worktree revision does not match the requested change request head",run)?
+    }
     if row.head != head || row.branch != local_branch { fail changed() }
+    let fork_revision = ""
+    if pull.fork {
+        let kept = send(Command { root: ctx.directory.clone(), kind: "fork-record", args: [dest.path.clone(),value(b,"startCommand").trim()] },run)?
+        if kept.code != 0 { undo(ctx,reserved,dest.path,if existing && create_local { local_branch } else { "" },reused.tip,kept.out,run)? }
+        fork_revision = kept.out.trim()
+    }
     state.admin = created.git_dir.clone()
     let pending = setup_json(state)
     let populated = checkpoint(ctx,reserved,dest.path,.Some(state.clone()))?
@@ -664,21 +747,22 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
             set_config(ctx.directory,"$key.openchamberGeneratedPrefix",prefix,run)?
         }
     }
-    if !existing {
-        let parent = if remote_start is .Some(remote_item) { remote_item.1.clone() }
-            else { local_branch_of(ctx.directory.clone(), start.clone(), run)? }
-        if !parent.is_empty() && parent != local_branch {
-            set_config(ctx.directory.clone(), "branch.${local_branch}.gh-merge-base", parent, run)?
-        }
-    }
     if ctx.later {
-        let _ = send(Command { root: dest.path.clone(), kind: "setup-later", args: [head.clone(),value(b,"startCommand"),
-            checkout_start.clone(),upstream_remote.clone(),upstream_branch.clone(),local_branch.clone(),if create_command.is_empty() { "" } else { "filled" }] },run)?
+        let args: Vec<str> = [head.clone(),value(b,"startCommand"),
+            checkout_start.clone(),upstream_remote.clone(),upstream_branch.clone(),local_branch.clone(),if create_command.is_empty() { "" } else { "filled" }]
+        // What is missing in the files of a change request comes from where its branch is.
+        if !pull.endpoint.is_empty() {
+            let from = if existing { choice.upstream_remote.clone() } else { "" }
+            for item in [from,pull.endpoint.clone(),if pull.fork { "quiet" } else { "" }] { args.push(item.clone()) }
+        }
+        let _ = send(Command { root: dest.path.clone(), kind: "setup-later", args },run)?
     }
-    let fast = yes(b,"returnAfterDirectoryCreated")
+    let fast = yes(b,"returnAfterDirectoryCreated") && !pull.fork
     let shown = if fast { "" } else { head.clone() }
-    let branch_created = create_local
+    let branch_created = create_local && !moved
     let extra = if fast { "" } else { ",\"branchCreated\":$branch_created" }
+    if !reused.backup.is_empty() { extra.push(",\"branchBackup\":${q(reused.backup)}") }
+    if pull.fork { extra.push(fork_shown(fork_revision)) }
     if !lost.is_empty() {
         extra.push(",\"sourceFetchFailed\":true")
         let text = std.text.ascii_lower_str(lost)
@@ -704,6 +788,21 @@ priv fn name_clashes(root: str, branch: str, run: (Command) -> Option<Output>) -
     if found.code != 0 { return false }
     for line in found.out.lines() { if names.contains(line.trim()) || line.trim().starts_with("$path/") { return true } }
     false
+}
+
+priv fn fork_shown(revision: str) -> str {
+    ",\"provenance\":{\"kind\":\"contributor-fork\",\"revision\":$revision,\"trust\":\"untrusted\",\"push\":\"destination-selection-required\"}"
+}
+
+// A checkout of a change request whose setup failed is set up again. `record` is what is known of its fork.
+pub fn reopen(ctx: Context, target: ocrepo.Checkout, branch: str, head: str, revision: str) -> Option<ocrepo.Reply> needs { std.sys.Fs, std.os.Libc } {
+    try {
+        let state = Setup { path: target.root.clone(), head: head.clone(), admin: target.git_dir.clone(), status: "pending", phase: "directory-created", updated: ctx.now_ms }
+        save(ctx,load_book(ctx)?,target.root,.Some(state.clone()))?
+        let parts = target.root.split("/")
+        let more = if revision.is_empty() { "" } else { fork_shown(revision) }
+        .Some(ok("{\"head\":${q(head)},\"name\":${q(parts[parts.len() - 1])},\"branch\":${q(branch)},\"path\":${q(target.root)},\"directoryCreated\":true,\"bootstrapStatus\":${setup_json(state)}$more}"))
+    } catch { Failure { .. } => .None }
 }
 
 priv fn unsupported() -> Failure {
