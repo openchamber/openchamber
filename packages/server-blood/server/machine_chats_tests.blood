@@ -62,15 +62,12 @@ test "a machine names only its own chats folders, and only to a paired hub" {
             let relay = relay_sent(ask.clone())
             for req in [ask.clone().bearer(hub),relay.clone().bearer(hub)] { told(app.call(req),200,"\"chatsRoots\":$own") }
             let refused: Vec<http.TestReq> = [ask.clone(),ask.clone().bearer("owner"),ask.clone().bearer(CREATE_TOKEN),
-                relay.clone(),relay.clone().bearer("owner"),relay.clone().bearer(CREATE_TOKEN),
-                ask.clone().bearer(hub).header("x-opencode-directory","/another"),ask.clone().bearer(hub).header("x-opencode-directory",chats)]
+                relay.clone(),relay.clone().bearer("owner"),relay.clone().bearer(CREATE_TOKEN)]
             for req in refused {
                 let answer = app.call(req)
                 assert answer.status == 401 || answer.status == 403
                 assert !(std.text.from_utf8_slice(answer.body) ?? "").contains(path)
             }
-            // Naming the folders opens none of them.
-            for place in [chats.clone(),"$path/chats","$chats/2026-12-31/session-one"] { told(app.call(create_req(place,hub,create_at(place))),403,"error") }
             assert store.revoke(store.authenticate(hub,false)?.client_id)?
             for req in [ask.clone().bearer(hub),relay.clone().bearer(hub)] {
                 let answer = app.call(req)

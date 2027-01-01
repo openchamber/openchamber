@@ -325,12 +325,11 @@ priv fn project_state(config: Access, root: str, name: str) -> str {
 
 // The profile of this launch as it is now, with the rules of its kind.
 priv fn profile_now(config: Access, root: str) -> Profile needs { std.sys.Fs, std.os.Libc } {
-    // Managed chat requests use the launch folder for the profile separation check.
-    // A queue owner keeps the same launch folder in queue_launch so that
-    // its data file can be keyed by the chat leaf instead of the launch root.
+    // A request in another folder keeps the profile of the launch. That folder may hold the profile, as a home
+    // folder does, or lie inside it, as a chat or a worktree does. A queue owner keeps the launch folder in
+    // queue_launch, because its data file is keyed by the chat leaf.
     let launch = if config.queue_root.is_empty() { config.queue_launch.clone() } else { config.queue_root.clone() }
-    if root == config.root && !launch.is_empty() && (managed_chat_name(config, root) || managed_chat_root(config, root) ||
-        (config.checkout_pin.is_some() && config.checkout_pin == folder_pin(root) && worktree_primary(root) == launch)) {
+    if root == config.root && !launch.is_empty() {
         if directory(root).is_empty() { return Profile {} }
         if config.durable.profile.path.is_empty() { return profile(config.profile.path, launch) }
         return durable_profile(config.durable, launch)

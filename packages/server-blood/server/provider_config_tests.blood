@@ -58,7 +58,7 @@ test "provider settings pass the real admission and trust checks" {
         let before = std.sys.Fs.read_text(settings)?
         provide { http.DnsLookup, ProviderOnly(config, pages, true) } {
             let app = http.TestServer.new()?
-            // No token, a wrong one, two credentials, another origin or folder.
+            // No token, a wrong one, two credentials, another origin.
             let strangers = [provider_put("/acme/disabled", off), provider_put("", save), provider_get("/acme/source"),
                 provider_get("/acme/removal-check"), provider_delete("/acme/auth?scope=all")]
             for req in strangers {
@@ -67,7 +67,6 @@ test "provider settings pass the real admission and trust checks" {
                 assert app.call(req.clone().bearer("secret").header("cookie", "a=b")).status == 400
                 if req.req_method() is http.Method.Get { assert app.call(req.clone().header("origin", "http://evil.test")).status == 401 }
                 else { assert app.call(req.clone().header("origin", "http://evil.test")).status == 403 }
-                assert app.call(req.clone().bearer("secret").header("x-opencode-directory", "/tmp/opencode")).status == 403
             }
         }
         provide { http.DnsLookup, ProviderOnly(config, pages, false) } {

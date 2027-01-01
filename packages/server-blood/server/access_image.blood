@@ -136,6 +136,8 @@ priv struct Access {
 }
 
 priv fn directory_scope(req: http.Request, fields: http.ClientHeaders, config: Access) -> Option<http.Response> needs { std.sys.Fs } {
+    // Any folder may be named elsewhere, see folder_open. The answer to a wrong one waits for the sign-in.
+    if !folder_fixed(config) { return .None }
     let marker = fields.get("x-opencode-directory-encoding")
     let .Some(header) = fields.get("x-opencode-directory") else {
         if marker.is_some() { return .Some(problem(400, "Missing directory")) }
