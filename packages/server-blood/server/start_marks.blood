@@ -1,0 +1,33 @@
+namespace server
+
+// On Windows one look at the profile opens a dozen files through the antivirus, and every request and worker asks.
+// There a good look counts for a second in a running server, so what another program changes waits that long.
+priv fn profile_looked(config: Access, keep: bool) -> bool {
+    if config.born == 0 { return false }
+    let pin = config.profile
+    let key = "${pin.path}\0${pin.dev}\0${pin.inode}\0${config.root}\0${config.writer_pin.path}\0${config.writer_generation}"
+    ocdirlock.native_look(std.bytes.of_str(key), if keep { 1 } else { 0 }) == 1
+}
+
+// The desktop app keeps what its server says in server.log. These lines show which step of a slow start took the time.
+priv fn start_mark(config: Access, step: str) needs { std.sys.Clock, std.sys.Stdio } {
+    if !config.desktop_channel || config.born == 0 { return }
+    std.sys.Stdio.eprintln("[start] ${(std.sys.Clock.now() - config.born) / 1000000} ms: $step")
+}
+
+// The loop that answers requests and the window. `parts` are the moments inside one turn of it.
+priv struct LoopWatch { ended: u64 = 0, answered: bool = false }
+
+priv const LOOP_SLOW: u64 = 1000000000
+
+// One line when nobody was answered for a second: how long requests took since the last turn and each part of this one.
+priv fn loop_watch(config: Access, mut watch: LoopWatch, parts: Vec<u64>) needs { std.sys.Clock, std.sys.Stdio } {
+    let now = std.sys.Clock.now()
+    let before = if watch.ended == 0 { parts[0] } else { watch.ended }
+    watch.ended = now
+    if now - before < LOOP_SLOW { return }
+    let said: Vec<str> = []
+    for i in 1..parts.len() { said.push("${(parts[i] - parts[i - 1]) / 1000000}") }
+    said.push("${(now - parts[parts.len() - 1]) / 1000000}")
+    start_mark(config, "no answers for ${(now - before) / 1000000} ms, requests ${(parts[0] - before) / 1000000}, own work ${std.text.join(said, " + ")}")
+}

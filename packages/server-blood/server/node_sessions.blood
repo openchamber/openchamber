@@ -425,7 +425,7 @@ priv fn node_list_page(plan: NodeListPlan, config: Access, pages: std.sync.Share
                 p.node_events.index.lists.insert(id.clone(),move list)
             }
             let list = p.node_events.index.lists.get_cloned(id) ?? NodeList {}
-            out.marks.push(node_list_mark(row,seen ?? machine_seen(id),list,projects))
+            out.marks.push(node_list_mark(row,seen ?? machine_seen(id),list,projects,config))
             out.records.push(list.records.clone())
         }
         waiting = !p.node_events.index.jobs.is_empty()
@@ -480,7 +480,7 @@ priv fn node_unread(row: std.json.Value) -> bool {
     (row.get("identityUnread") ?? .Null).as_bool() ?? field_text(row,"identity").is_empty()
 }
 
-priv fn node_list_mark(row: std.json.Value, seen: ocnodes.Observation, list: NodeList, hub: Option<Vec<std.json.Value>>) -> std.json.Value needs { std.sys.Fs } {
+priv fn node_list_mark(row: std.json.Value, seen: ocnodes.Observation, list: NodeList, hub: Option<Vec<std.json.Value>>, config: Access) -> std.json.Value needs { std.sys.Fs } {
     let id = field_text(row,"id")
     let own = hub ?? []
     let out = std.json.object()
@@ -519,7 +519,7 @@ priv fn node_list_mark(row: std.json.Value, seen: ocnodes.Observation, list: Nod
     if hub.is_none() { out.push("hubProjectsUnread",.Bool(true)) } else if !blind.is_empty() { out.push("hubProjectsUnread",queue_list(blind)) }
     if !seen.sidebar.is_null() { out.push("sidebar",seen.sidebar.clone()) }
     if seen.chats_roots is .Some(roots) { out.push("chatsRoots",std.json.Value.parse(std.json.encode(roots)) ?? .Null) }
-    let label = server_label()
+    let label = server_label(config)
     if std.text.ascii_lower_str(label).ends_with(".local") { label = label[0..label.len() - 6].clone() }
     out.push("hubName",.Str(label))
     let kept = Set.new<str>()

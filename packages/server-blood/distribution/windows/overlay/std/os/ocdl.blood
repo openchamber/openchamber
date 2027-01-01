@@ -14,6 +14,7 @@ priv shareable extern service OcdlNative {
     fn program_data(mut out: [u8]) -> i64 = "ocdl_program_data";
     fn protect(path: [u8]) -> u32 = "ocdl_protect";
     fn variables(mut out: [u8]) -> i64 = "ocdl_variables";
+    fn look(key: [u8], keep: i32) -> i32 = "ocdl_look";
 }
 /// Fixed symbol from ocdirlock. Windows only.
 pub fn std.os.ocdl_trusted(handle: u64, exclusive: i32) -> i32 {
@@ -60,6 +61,10 @@ pub fn std.os.ocdl_program_data(mut out: [u8]) -> i64 {
 }
 pub fn std.os.ocdl_variables(mut out: [u8]) -> i64 {
     provide { OcdlNative } { OcdlNative.variables(mut out) }
+}
+/// Fixed symbol from ocdirlock. Windows only.
+pub fn std.os.ocdl_look(key: [u8], keep: i32) -> i32 {
+    provide { OcdlNative } { OcdlNative.look(key, keep) }
 }
 /// Fixed symbol from ocdirlock. Windows only.
 pub fn std.os.ocdl_protect(path: [u8]) -> u32 {

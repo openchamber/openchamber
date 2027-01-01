@@ -59,7 +59,7 @@ static char *document(const char *name) {
     struct stat s;
     char *raw = NULL;
     if (!fstat(fd, &s) && S_ISREG(s.st_mode) && (!geteuid() || s.st_uid == geteuid()) && s.st_nlink == 1 &&
-        (s.st_mode & 07777) == 0600 && s.st_size > 0 && s.st_size <= 8388608) {
+        s.st_size > 0 && s.st_size <= 8388608) {
         size_t n = (size_t)s.st_size;
         raw = malloc(n + 1);
         if (raw) {

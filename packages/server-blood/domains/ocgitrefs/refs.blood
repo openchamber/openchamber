@@ -59,7 +59,7 @@ priv fn verify(root: str, name: str, run: (Command) -> Option<Output>) -> str fa
 }
 
 priv fn under(root: str, path: str) -> bool {
-    path == root || (path.starts_with("$root/") && std.path.normalize(path) == path)
+    path == root || (path.starts_with("$root/") && ocdirlock.clean(path) == path)
 }
 
 pub fn apply(ctx: Context, op: Operation, body: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply

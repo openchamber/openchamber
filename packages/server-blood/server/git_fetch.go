@@ -208,7 +208,7 @@ func (tools transportTools) credentialCommand(ctx context.Context) *exec.Cmd {
 	cmd.Env = []string{tools.path, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=" + tools.askpass, "GCM_INTERACTIVE=never"}
 	names := []string{"HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_NOSYSTEM", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"}
 	if runtime.GOOS == "windows" {
-		names = append(names, "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP")
+		cmd.Env = append(cmd.Env, windowsVariables()...)
 	}
 	for _, name := range names {
 		if v, ok := os.LookupEnv(name); ok {

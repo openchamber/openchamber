@@ -245,7 +245,7 @@ priv fn run(root: str, directory: str, query: Query, paths: Vec<str>, batch: boo
         return ocgit.Response { code: 400, body: r#"{"error":"paths must be 1 to 1000 non-empty strings"}"# }
     }
     if !batch && query.path.is_empty() { return ocgit.Response { code: 400, body: r#"{"error":"path parameter is required"}"# } }
-    if directory.contains("\0") || std.path.normalize(directory) != directory || (directory != root && !directory.starts_with("$root/")) {
+    if directory.contains("\0") || ocdirlock.clean(directory) != directory || (directory != root && !directory.starts_with("$root/")) {
         return ocgit.Response { code: 403, body: r#"{"error":"Directory outside authorized root"}"# }
     }
     let check = ocgit.check(root)

@@ -69,7 +69,7 @@ priv fn repo_pointed(marker: str) -> str needs { std.sys.Fs, std.os.Libc } {
     if !text.starts_with("gitdir:") { return "" }
     let target = text[7..text.len()].trim()
     if target.is_empty() { return "" }
-    resolved_path(if target.starts_with("/") || ocdirlock.rooted(target) { target.clone() } else { std.path.normalize("${std.path.parent(marker) ?? ""}/$target") })
+    resolved_path(if target.starts_with("/") || ocdirlock.rooted(target) { target.clone() } else { ocdirlock.clean("${std.path.parent(marker) ?? ""}/$target") })
 }
 
 priv fn repo_bind(root: str) -> Option<ocrepo.Checkout> needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
@@ -79,7 +79,7 @@ priv fn repo_bind(root: str) -> Option<ocrepo.Checkout> needs { std.sys.Fs, std.
     let common = admin.clone()
     if !repo_missing("$admin/commondir") {
         let link = (repo_file("$admin/commondir") ?? return .None).trim()
-        common = resolved_path(if link.starts_with("/") || ocdirlock.rooted(link) { link.clone() } else { std.path.normalize("$admin/$link") })
+        common = resolved_path(if link.starts_with("/") || ocdirlock.rooted(link) { link.clone() } else { ocdirlock.clean("$admin/$link") })
         if directory(common).is_empty() { return .None }
     }
     let pinned: Vec<str> = [admin.clone(), common.clone()]

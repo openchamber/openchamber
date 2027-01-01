@@ -125,6 +125,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     defer bridge_close(config)
     if !environment_bind(config) { std.sys.Stdio.eprintln("Agent shell callback unavailable") }
     std.sys.Stdio.eprintln(if embedded { "Embedded HTTP ready" } else { "Listening on http://${url_host(bind_bare(host))}:${handle.port()}" })
+    start_mark(config, "listens")
     pages.with_mutex { mut p => p.diagnostic_port = config.port }
     if TUNNEL_ROUTES && docker_launch(config) && !tunnel_boot(config,pages) {
         std.sys.Stdio.eprintln("Tunnel startup failed. Check enterprise policy, provider, mode and credentials.")
@@ -564,7 +565,7 @@ priv fn schedule_host(config: Access) -> bool {
 
 // False means that another server already runs this profile's work.
 priv fn schedule_claim(mut config: Access, mut writers: Vec<ProfileWriter>) -> bool
-    needs { std.sys.Fs, std.sys.Random, std.os.Libc } {
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc } {
     if schedule_host(config) { writers.push_linear(writer_open(mut config,"schedule.lock") ?? return false) }
     true
 }
@@ -651,6 +652,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                 }
             }
             let config = access(port, durable)
+            config.born = std.sys.Clock.now()
             config.login_path = login_path.clone()
             config.relay_proof = relay_proof_new()
             if std.os.target() is .Windows {
@@ -825,6 +827,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                 // Run the descriptor sweep before listener, workers and PTYs exist.
                 diagnostics.record(diagnostic_clock(),"managed launch",0,"")
                 let .Some(limits) = limit_install(mut config) else { return 78 }
+                start_mark(config, "looks for OpenCode")
                 let program = opencode_program(config)
                 config.opencode_binary = program.path.clone()
                 config.windows_tool_host = (std.os.target() is .Windows) && DuplexIO.bundled(std.bytes.of_str(config.opencode_binary)) == 1
@@ -867,6 +870,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                 managed_fork_launch(mut config)
                 move group
             } else { Vec.new_linear<ocprocess.Child>() }
+            start_mark(config, "OpenCode prepared")
             config.assist_root = assist_pin(config)
             // Ordinary releases serve installed extensions from ext_host, without a pinned catalogue.
             config.local_guests = !config.image.guests.is_empty() && !config.token.is_empty() && config.satellite.is_empty() &&

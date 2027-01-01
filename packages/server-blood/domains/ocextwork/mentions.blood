@@ -68,23 +68,23 @@ priv fn mention_item(item: std.json.Value) -> Option<std.json.Value> {
     .Some(out.finish())
 }
 
-pub fn mention_ask(guest: std.json.Value, query: str, directory: Option<str>) -> Option<MentionGroup> needs { Service } {
+priv fn mention_request(guest: std.json.Value, query: str, directory: Option<str>) -> Ask {
     let body = std.json.object()
     body.push("query", .Str(query.clone()))
     match directory.clone() {
         .Some(dir) => body.push("directory", .Str(dir)),
         .None => body.push("directory", .Null),
     }
-    let request = Ask {
+    Ask {
         method: "POST".clone(), path: MENTIONS_SEARCH_PATH.clone(), query: [],
         body: .Some(body.finish().encode()), accept: "application/json".clone(),
         timeout_ms: MENTIONS_SEARCH_TIMEOUT_MS, idle_ms: idle_ms(guest.clone()),
         max_bytes: SEARCH_ANSWER_MAX,
     }
-    let got = match Service.ask(guest.clone(), request) {
-        .Ok(g) => g,
-        .Err(_) => return .None,
-    }
+}
+
+priv fn mention_read(guest: std.json.Value, said: Result<Got, (str, str)>) -> Option<MentionGroup> {
+    let .Ok(got) = said else { return .None }
     if got.status != 200 { return .None }
     let payload = std.json.Value.parse(got.body.clone()) ?? return .None
     if !payload.is_object() { return .None }
@@ -131,12 +131,10 @@ pub fn mention_groups(guests: Vec<std.json.Value>, body: std.json.Value) -> Answ
         if occonfig.field(body.clone(), "directory").as_str() is .Some(s) { if !s.is_empty() { directory = .Some(s.clone()) } }
     }
     let groups: Vec<std.json.Value> = []
-    for guest in mention_guests(guests) {
-        match mention_ask(guest, query.clone(), directory.clone()) {
-            .Some(group) => groups.push(group_value(group)),
-            .None => {},
-        }
-    }
+    let asked: Vec<(std.json.Value, Ask)> = []
+    for guest in mention_guests(guests) { asked.push((guest.clone(), mention_request(guest, query.clone(), directory.clone()))) }
+    let said = Service.ask_all(asked.clone())
+    for i in 0..asked.len() { if mention_read(asked[i].0, said[i].clone()) is .Some(group) { groups.push(group_value(group)) } }
     let out = std.json.object()
     out.push("groups", ocext.list(groups))
     answer_json(200, out.finish())

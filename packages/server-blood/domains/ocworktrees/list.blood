@@ -58,7 +58,7 @@ priv fn primary(repo: git.Repo, fallback: str) -> str {
 }
 
 pub fn primary_root(root: str, directory: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Error } {
-    if directory != root && (!directory.starts_with("$root/") || std.path.normalize(directory) != directory || directory.contains("\0")) {
+    if directory != root && (!directory.starts_with("$root/") || ocdirlock.clean(directory) != directory || directory.contains("\0")) {
         fail .InvalidRoot
     }
     let .Some(repo) = repository(root)? else { return directory.clone() }

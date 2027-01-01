@@ -37,7 +37,7 @@ priv fn clear_dead(dir: std.os.DirFd, name: str) -> bool needs { std.sys.Fs, std
     let aside = ".schedule-$pid-$nonce.dead"
     dir.rename_at_bytes(std.bytes.of_str(name),dir,std.bytes.of_str(aside)) ?? return false
     let ours = inode(dir,aside) == .Some(move held)
-    if !ours { dir.link_at_bytes(std.bytes.of_str(aside),dir,std.bytes.of_str(name),0) ?? () }
+    if !ours { ocdirlock.rename_new_at(dir,aside,dir,name) ?? () }
     dir.unlink_at(aside,0) ?? ()
     if !ours { return false }
     // A web writer that read the same dead lock removes it by name. Let it

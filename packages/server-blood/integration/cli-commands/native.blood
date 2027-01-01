@@ -1,0 +1,38 @@
+namespace occli
+
+// The commands of the native program next to this one. It starts this program to read arguments the way
+// the old command did, and gets them back in one plain form, each ended by a zero byte.
+priv fn native_command(command: str) -> bool { contains_text(["start", "serve", "stop", "restart", "status", "logs"], command) }
+
+pub fn native_arguments(command: str, options: Options) -> Vec<str> {
+    let list: Vec<str> = [command.clone()]
+    if options.json { list.push("--json") }
+    if options.quiet { list.push("--quiet") }
+    if options.plain { list.push("--plain") }
+    if options.explicit_port { list.push("--port=${options.port}") }
+    if options.host is .Some(host) { list.push("--host=$host") }
+    if options.explicit_ui_password { list.push("--ui-password=${options.ui_password ?? ""}") }
+    if options.api_only { list.push("--api-only") }
+    if options.foreground { list.push("--foreground") }
+    if command == "logs" {
+        if options.all { list.push("--all") }
+        if !options.follow { list.push("--no-follow") }
+        list.push("--lines=${options.lines}")
+    }
+    list
+}
+
+priv fn hand_back(command: str, options: Options) -> bool needs { std.sys.Env, std.os.Libc } {
+    let fd = (std.num.parse_u64(std.sys.Env.var("OPENCHAMBER_CLI_ARGUMENTS_FD") ?? "") ?? 0u64).to_i32()
+    if fd < 3 { return false }
+    let text = ""
+    for argument in native_arguments(command, options) { text.push("$argument\0") }
+    let bytes = std.bytes.of_str(text)
+    let sent = 0
+    while sent < bytes.len() {
+        let n = std.os.Libc.write(fd, bytes[sent..bytes.len()]) ?? return false
+        if n <= 0 { return false }
+        sent += n.to_u64()
+    }
+    true
+}

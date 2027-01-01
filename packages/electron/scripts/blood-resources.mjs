@@ -81,7 +81,7 @@ export async function checkBloodResources(root, manifest, { contents = true } = 
   const extension = mac ? 'dylib' : 'so';
   const pty = mac ? `darwin-${arch}` : `linux-${arch}-gnu`;
   const executables = [
-    ...(mac ? [] : ['bin/openchamber-native', 'libexec/oc-session-cli']), 'libexec/server', 'libexec/npm-owner',
+    ...(mac ? [] : ['bin/openchamber-native', 'libexec/oc-cli-commands']), 'libexec/server', 'libexec/npm-owner',
     'libexec/oc-workflow-vm',
     ...(account ? ['libexec/owner-bun', `${owner}/managed`, `${owner}/owner-bun`,
       `${modules}/pty-${pty}/bin/opencode-pty`] : ['libexec/oc-workflow-engine']),

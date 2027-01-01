@@ -31,7 +31,7 @@ func configSwitchName(name string) bool {
 // A damaged list is an error. Read as empty it would switch every plugin on,
 // here and on every other device.
 func configSwitchRead(profile *os.File) (*configSwitches, error) {
-	raw, mode, err := configReadFile(profile, configSwitchFile, 0)
+	raw, mode, err := configReadFile(profile, configSwitchFile)
 	if err != nil {
 		return nil, err
 	}

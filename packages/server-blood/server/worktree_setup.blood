@@ -103,9 +103,9 @@ priv fn tree_failed(job: TreeJob, code: str, hydration: str = "") needs { std.sy
 
 // Runs a command of the person in the new checkout until it ends or the server stops.
 priv fn tree_script(path: str, command: str, halted: () -> bool) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
-    let cmd = std.sys.command("/bin/bash")
+    let cmd = std.sys.command(if std.os.target() is .Windows { "cmd.exe" } else { "/bin/bash" })
     cmd.cwd = path.clone()
-    cmd.args = ["-lc", command.clone()]
+    if std.os.target() is .Windows { cmd.args = ["/c", command.clone()] } else { cmd.args = ["-lc", command.clone()] }
     let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0"]
     for item in std.sys.Env.vars_bytes() {
         let name = item.key.to_str() ?? continue
@@ -115,7 +115,7 @@ priv fn tree_script(path: str, command: str, halted: () -> bool) -> bool needs {
     cmd.env = .Some(env)
     let options = std.sys.SpawnOptions.piped()
     options.own_group = true
-    let child = std.sys.spawn_io(cmd, options) ?? return false
+    let child = std.sys.spawn_io(host_ready(cmd), options) ?? return false
     defer std.sys.IoChild.abort(move child)
     child.close_stdin()
     let out = std.bytes.Bytes.new()

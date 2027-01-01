@@ -1,0 +1,173 @@
+namespace occli
+
+@derive(Copy)
+pub struct Output {
+    pub json: bool
+    pub quiet: bool
+    pub human: bool
+    pub plain: bool
+    pub tty: bool
+    pub color: bool
+    pub bold: bool
+    pub unicode: bool
+}
+
+@derive(Copy)
+pub enum StatusKind {
+    Success,
+    Warning,
+    Error,
+    Info,
+}
+
+pub fn Output.init(json: bool, quiet: bool, plain_flag: bool) -> Output needs { std.sys.Env, std.sys.Stdio } {
+    let tty = std.sys.Stdio.is_tty(1)
+    let force = std.sys.Env.var("FORCE_COLOR")
+    let no_color = std.sys.Env.var("NO_COLOR")
+    let term = std.sys.Env.var("TERM") ?? ""
+    let color = match force {
+        .Some(value) => value != "0" && value != "false",
+        .None => {
+            let no_color_off = match no_color {
+                .Some(value) => !value.is_empty(),
+                .None => false,
+            }
+            tty && !term.is_empty() && term != "dumb" && !no_color_off
+        }
+    }
+    let bold = tty && match no_color {
+        .Some(value) => value != "1",
+        .None => true,
+    } && !plain_flag
+    let unicode = term != "linux"
+    Output {
+        json,
+        quiet,
+        human: !quiet && !json,
+        plain: plain_flag,
+        tty,
+        color,
+        bold,
+        unicode,
+    }
+}
+
+pub fn write_out(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(text) ?? ()
+}
+
+pub fn write_err_line(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+}
+
+pub fn json_quote(value: str) -> str {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_byte('"')
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c == '"' { bytes.push_str("\\\"") }
+        else if c == '\\' { bytes.push_str("\\\\") }
+        else if c == 8 { bytes.push_str("\\b") }
+        else if c == 12 { bytes.push_str("\\f") }
+        else if c == 10 { bytes.push_str("\\n") }
+        else if c == 13 { bytes.push_str("\\r") }
+        else if c == 9 { bytes.push_str("\\t") }
+        else if c < 32 {
+            let hex = "0123456789abcdef"
+            bytes.push_str("\\u00")
+            bytes.push_byte(hex.byte((c >> 4).to_u64()))
+            bytes.push_byte(hex.byte((c & 15).to_u64()))
+        }
+        else { bytes.push_byte(c) }
+    }
+    bytes.push_byte('"')
+    bytes.to_str() catch { std.Malformed { .. } => "\"\"" }
+}
+
+priv fn symbol(out: Output, color: i32, glyph: str, ascii_glyph: str) -> str {
+    let chosen = if out.unicode { glyph } else { ascii_glyph }
+    if !out.color { return chosen.clone() }
+    "\x1b[${color}m${chosen}\x1b[39m"
+}
+
+priv fn symbol_text(out: Output, kind: StatusKind) -> str {
+    match kind {
+        .Success => symbol(out, 32, "◆", "*"),
+        .Warning => symbol(out, 33, "▲", "!"),
+        .Error => symbol(out, 31, "■", "x"),
+        .Info => symbol(out, 34, "●", "•"),
+    }
+}
+
+priv fn bar(out: Output) -> str {
+    symbol(out, 90, "│", "|")
+}
+
+pub fn intro(out: Output, text: str) needs { std.sys.Stdio } {
+    write_out("${symbol(out, 90, "┌", "T")}  $text\n")
+}
+
+pub fn outro(out: Output, text: str) needs { std.sys.Stdio } {
+    write_out("${bar(out)}\n${symbol(out, 90, "└", "—")}  $text\n\n")
+}
+
+pub fn log_status(out: Output, kind: StatusKind, message: str, detail: Option<str>) needs { std.sys.Stdio } {
+    let full = match detail {
+        .Some(value) => {
+            if value.is_empty() { message.clone() } else { "${message}\n${value}" }
+        }
+        .None => message.clone(),
+    }
+    let lines = full.split("\n")
+    let result = "${bar(out)}\n"
+    let marker = symbol_text(out, kind)
+    for i in 0..lines.len() {
+        let line = lines[i]
+        if i == 0 {
+            if line.is_empty() { result.push(marker) } else { result.push("${marker}  ${line}") }
+        } else {
+            let guide = bar(out)
+            if line.is_empty() { result.push(guide) } else { result.push("${guide}  ${line}") }
+        }
+        result.push("\n")
+    }
+    write_out(result)
+}
+
+pub fn print_json_error(text: str) needs { std.sys.Stdio } {
+    write_out("{\n  \"status\": \"error\",\n  \"error\": {\n    \"message\": ${json_quote(text)}\n  }\n}\n")
+}
+
+pub fn print_json_removed_errors(errors: [str]) needs { std.sys.Stdio } {
+    let result = "{\n  \"status\": \"error\",\n  \"error\": {\n    \"message\": ${json_quote(errors[0])},\n    \"details\": [\n"
+    for i in 0..errors.len() {
+        if i > 0 { result.push(",\n") }
+        result.push("      ${json_quote(errors[i])}")
+    }
+    result.push("\n    ]\n  }\n}\n")
+    write_out(result)
+}
+
+pub fn print_json_unknown_command(message: str) needs { std.sys.Stdio } {
+    write_out("{\n  \"status\": \"error\",\n  \"error\": {\n    \"message\": ${json_quote(message)}\n  },\n  \"messages\": [\n    {\n      \"level\": \"info\",\n      \"code\": \"USAGE_HELP\",\n      \"message\": \"Use --help to see available commands\"\n    }\n  ]\n}\n")
+}
+
+pub fn print_json_version(version: str) needs { std.sys.Stdio } {
+    write_out("{\n  \"status\": \"ok\",\n  \"version\": ${json_quote(version)}\n}\n")
+}
+
+pub fn print_failure(out: Output, code: u8, message: str) needs { std.sys.Stdio } {
+    if out.json {
+        print_json_error(message)
+        return
+    }
+    if out.tty && !out.plain {
+        let title = if out.bold { "\x1b[1mError\x1b[22m" } else { "Error" }
+        intro(out, title)
+        log_status(out, .Error, message, .None)
+        outro(out, "failed")
+    } else {
+        write_err_line("Error: $message")
+    }
+    let _ = code
+}

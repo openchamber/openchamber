@@ -1,0 +1,3495 @@
+namespace occli
+
+// Tunnel lifecycle commands: saved profiles, provider capabilities, readiness, diagnostics,
+// status, start and stop. Output matches bin/lib/commands-tunnel.ts in text, JSON, quiet and
+// exit codes.
+
+pub const EXIT_USAGE: u8 = 2
+pub const EXIT_GENERAL: u8 = 1
+
+priv fn tunnel_bar(out: Output) -> str {
+    let glyph = if out.unicode { "│" } else { "|" }
+    if out.color { "\x1b[90m${glyph}\x1b[39m" } else { glyph }
+}
+
+priv fn bold_text(out: Output, text: str) -> str {
+    if out.bold { "\x1b[1m${text}\x1b[22m" } else { text.clone() }
+}
+
+priv fn log_step(out: Output, text: str) needs { std.sys.Stdio } {
+    let glyph = if out.unicode { "◇" } else { "o" }
+    let marker = if out.color { "\x1b[32m${glyph}\x1b[39m" } else { glyph }
+    let lines = text.split("\n")
+    let out_text = "${tunnel_bar(out)}\n"
+    for i in 0..lines.len() {
+        if i == 0 {
+            out_text.push("${marker}  ${lines[i]}\n")
+        } else {
+            let line = lines[i]
+            if line.is_empty() { out_text.push("${tunnel_bar(out)}\n") }
+            else { out_text.push("${tunnel_bar(out)}  ${line}\n") }
+        }
+    }
+    write_out(out_text)
+}
+
+priv fn log_message(out: Output, text: str) needs { std.sys.Stdio } {
+    let lines = text.split("\n")
+    let out_text = "${tunnel_bar(out)}\n"
+    for i in 0..lines.len() {
+        if i == 0 {
+            out_text.push("${tunnel_bar(out)}  ${lines[i]}\n")
+        } else {
+            let line = lines[i]
+            if line.is_empty() { out_text.push("${tunnel_bar(out)}\n") }
+            else { out_text.push("${tunnel_bar(out)}  ${line}\n") }
+        }
+    }
+    write_out(out_text)
+}
+
+pub fn format_provider_with_icon(provider: str) -> str {
+    if provider.trim().is_empty() { return "unknown" }
+    let normalized = std.text.lower(provider.trim())
+    if normalized == "cloudflare" { return "☁ ${normalized}" }
+    normalized
+}
+
+priv fn default_cloudflared_config_path() -> str needs { std.sys.Env } {
+    std.path.join(std.path.join(current_home(), ".cloudflared"), "config.yml")
+}
+
+priv fn is_readable_regular_file(file_path: str) -> bool needs { std.sys.Fs } {
+    if file_path.trim().is_empty() { return false }
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(file_path.clone())) catch {
+        std.sys.IoError { .. } => return false,
+    }
+    st.kind is .File
+}
+
+priv struct TunnelModeChoice {
+    key: str
+    label: str
+    hint: Option<str>
+}
+
+priv fn tunnel_provider_mode_choices(provider: str) -> Vec<TunnelModeChoice> {
+    let choices: Vec<TunnelModeChoice> = []
+    let caps = default_tunnel_provider_capabilities()
+    if !caps.is_array() { return choices }
+    for i in 0..caps.len() {
+        let entry = caps.at(i) catch { NotFound { .. } => continue }
+        if field_text_or(entry.clone(), "provider", "") != provider { continue }
+        let modes = value_get(entry, "modes") ?? .Null
+        if !modes.is_array() { return choices }
+        for j in 0..modes.len() {
+            let mode = modes.at(j) catch { NotFound { .. } => continue }
+            let key = field_text_or(mode.clone(), "key", "unknown")
+            let raw_label = field_text_or(mode.clone(), "label", "")
+            let label = if raw_label.is_empty() { key.clone() } else { raw_label }
+            let req_text = field_mode_requires_display(mode)
+            let hint: Option<str> = if req_text == "none" { Option.None } else { Option.Some("requires: ${req_text}".clone()) }
+            choices.push(TunnelModeChoice { key, label, hint })
+        }
+        return choices
+    }
+    choices
+}
+
+pub fn tunnel_can_prompt(out: Output) -> bool needs { std.sys.Stdio } {
+    out.human && out.tty && std.sys.Stdio.is_tty(0)
+}
+
+priv fn spinner_marker(out: Output, success: bool) -> str {
+    let glyph = if success {
+        if out.unicode { "◇" } else { "o" }
+    } else {
+        if out.unicode { "■" } else { "x" }
+    }
+    if !out.color { return glyph.clone() }
+    let code: u32 = if success { 32 } else { 31 }
+    "\x1b[${code}m${glyph}\x1b[39m"
+}
+
+priv fn spinner_start(out: Output) needs { std.sys.Stdio } {
+    write_out("\x1b[?25l${tunnel_bar(out)}\n")
+}
+
+priv fn spinner_stop(out: Output, message: str) needs { std.sys.Stdio } {
+    write_out("${spinner_marker(out, true)}  ${message}\n\x1b[?25h")
+}
+
+priv fn spinner_error(out: Output, message: str) needs { std.sys.Stdio } {
+    write_out("${spinner_marker(out, false)}  ${message}\n\x1b[?25h")
+}
+
+priv fn spinner_clear(out: Output) needs { std.sys.Stdio } {
+    write_out("\x1b[?25h")
+}
+
+@derive(std.Eq)
+priv struct DryAddProfile {
+    name: str
+    provider: str
+    mode: str
+    hostname: str
+    token: str
+}
+
+priv fn dry_add_profile_json(p: DryAddProfile, show_secrets: bool) -> str {
+    let token = profile_display_token(p.token.clone(), show_secrets)
+    let lines: Vec<str> = [
+        "  {",
+        "    \"name\": ${json_quote(p.name)},",
+        "    \"provider\": ${json_quote(p.provider)},",
+        "    \"mode\": ${json_quote(p.mode)},",
+        "    \"hostname\": ${json_quote(p.hostname)},",
+        "    \"token\": ${json_quote(token)}",
+        "  }",
+    ]
+    std.text.join(lines, "\n")
+}
+
+priv fn write_profiles_error_json(message: str) needs { std.sys.Stdio } {
+    print_json_error(message)
+}
+
+priv fn profile_action_error(out: Output, exit_code: u8, message: str) needs { std.sys.Stdio } {
+    if out.json {
+        write_profiles_error_json(message)
+    } else if out.tty && !out.plain {
+        let title = if out.bold { "\x1b[1mError\x1b[22m" } else { "Error" }
+        intro(out, title)
+        log_status(out, .Error, message, .None)
+        outro(out, "failed")
+    } else {
+        write_err_line("Error: ${message}")
+    }
+    let _ = exit_code
+}
+
+fn tunnel_profiles_subcommand(options: Options, raw_action: Option<str>, out: Output) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Process, std.os.Libc } fails { CliError } {
+    let sub = match raw_action {
+        .Some(value) => std.text.lower(value.trim()),
+        .None => "",
+    }
+    let store = ensure_tunnel_profiles_migrated(!out.json && !out.quiet, options.dry_run)
+    if sub.is_empty() {
+        if out.json {
+            write_out("{\n  \"status\": \"ok\",\n  \"command\": \"tunnel profile\",\n  \"subcommands\": [\n    \"list\",\n    \"show\",\n    \"add\",\n    \"remove\"\n  ]\n}\n")
+            return 0
+        }
+        if !out.quiet {
+            intro(out, "Tunnel Profile")
+            log_status(out, .Info, "Available subcommands", .Some("list, show, add, remove"))
+            log_step(out, "List profiles: `openchamber tunnel profile list`")
+            log_step(out, "Show one profile: `openchamber tunnel profile show --name <name>`")
+            log_step(out, "Add profile: `openchamber tunnel profile add --provider cloudflare --mode managed-remote --name <name> --hostname <host> --token <token>`")
+            log_step(out, "Remove profile: `openchamber tunnel profile remove --name <name>`")
+            outro(out, "Choose a subcommand")
+        }
+        return 0
+    }
+    if sub == "list" {
+        let provider_filter = normalize_profile_provider(options.provider)
+        let profiles: Vec<TunnelProfile> = []
+        for profile in store.profiles {
+            if provider_filter.is_empty() || profile.provider == provider_filter {
+                profiles.push(profile.clone())
+            }
+        }
+        if out.json {
+            write_out(profiles_json_payload(profiles, options.show_secrets))
+            return 0
+        }
+        if out.quiet {
+            for profile in profiles {
+                write_out("${profile.name} ${profile.provider}/${profile.mode} ${profile.hostname}\n")
+            }
+            return 0
+        }
+        intro(out, "Tunnel Profiles")
+        for profile in profiles {
+            let detail = "${profile.hostname} ${format_profile_token_status(profile.token, options.show_secrets)}"
+            log_status(out, .Success, "${profile.name} (${profile.provider}/${profile.mode})", .Some(detail))
+        }
+        outro(out, "${profiles.len()} profile(s)")
+        return 0
+    }
+    if sub == "show" {
+        let name = normalize_profile_name(options.name)
+        if name.is_empty() {
+            return fail CliError { message: "`tunnel profile show` requires --name <name>.", exit_code: 1 }
+        }
+        let profile = match resolve_profile_by_name(store.profiles, name, options.provider) {
+            .Ok(value) => value,
+            .Err(message) => return fail CliError { message, exit_code: 1 },
+        }
+        if out.json {
+            write_out(redacted_profile_json_payload(profile, options.show_secrets))
+            return 0
+        }
+        if out.quiet {
+            write_out("${profile.name} ${profile.provider}/${profile.mode} ${profile.hostname} ${format_profile_token_status(profile.token, options.show_secrets)}\n")
+            return 0
+        }
+        intro(out, "Tunnel Profile")
+        let detail = "${profile.hostname} ${format_profile_token_status(profile.token, options.show_secrets)}"
+        log_status(out, .Success, "${profile.name} (${profile.provider}/${profile.mode})", .Some(detail))
+        outro(out, "show complete")
+        return 0
+    }
+    if sub == "add" {
+        let provider = normalize_profile_provider(options.provider)
+        let mode = normalize_profile_mode(options.mode)
+        let name = normalize_profile_name(options.name)
+        let hostname = normalize_profile_hostname(options.hostname)
+        let resolved = resolve_token(options)?
+        let token = normalize_profile_token(resolved)
+
+        if tunnel_can_prompt(out) {
+            if provider.is_empty() {
+                let resolved_providers = resolve_tunnel_providers(options.clone())
+                let provider_ids: Vec<str> = []
+                let provider_list = resolved_providers.providers
+                if provider_list.is_array() {
+                    for i in 0..provider_list.len() {
+                        let entry = provider_list.at(i) catch { NotFound { .. } => continue }
+                        let provider_id = normalize_profile_provider(Option.Some(field_text_or(entry, "provider", "")))
+                        if !provider_id.is_empty() && !provider_ids.contains(provider_id.clone()) {
+                            provider_ids.push(provider_id)
+                        }
+                    }
+                }
+                if provider_ids.len() == 1 {
+                    provider = provider_ids[0].clone()
+                } else if provider_ids.len() > 1 {
+                    let choices: Vec<SelectOption> = []
+                    for provider_id in provider_ids {
+                        choices.push(option(provider_id.clone(), format_provider_with_icon(provider_id), .None))
+                    }
+                    match select("Select tunnel provider", choices) {
+                        .Some(selected) => provider = normalize_profile_provider(Option.Some(selected)),
+                        .None => {
+                            cancel("Profile add cancelled.")
+                            return 0
+                        }
+                    }
+                }
+            }
+            if mode.is_empty() { mode = "managed-remote" }
+            if name.is_empty() {
+                let entered = match text(
+                    "Profile name (Enter to accept/edit)",
+                    .Some("prod-main".clone()),
+                    .Some("prod-main".clone()),
+                    { value => if normalize_profile_name(Option.Some(value.clone())).is_empty() { Option.Some("Profile name is required.".clone()) } else { Option.None } },
+                ) {
+                    .Some(value) => value,
+                    .None => {
+                        cancel("Profile add cancelled.")
+                        return 0
+                    }
+                }
+                name = normalize_profile_name(Option.Some(entered))
+            }
+            let existing_profile: Option<TunnelProfile> = match find_profile_index(store.profiles, provider.clone(), name.clone()) {
+                .Some(index) => Option.Some(store.profiles[index].clone()),
+                .None => Option.None,
+            }
+            if hostname.is_empty() {
+                let suggested = match existing_profile.clone() {
+                    .Some(profile) => profile.hostname.clone(),
+                    .None => "app.example.com".clone(),
+                }
+                let entered = match text(
+                    "Tunnel hostname (Enter to accept/edit)",
+                    .Some(suggested.clone()),
+                    .Some(suggested),
+                    { value => if normalize_profile_hostname(Option.Some(value.clone())).is_empty() { Option.Some("Hostname is required.".clone()) } else { Option.None } },
+                ) {
+                    .Some(value) => value,
+                    .None => {
+                        cancel("Profile add cancelled.")
+                        return 0
+                    }
+                }
+                hostname = normalize_profile_hostname(Option.Some(entered))
+            }
+            if token.is_empty() {
+                match existing_profile.clone() {
+                    .Some(profile) => {
+                        if !profile.token.is_empty() {
+                            let reuse_message = "Reuse saved token for profile '${profile.name}'?"
+                            match confirm(reuse_message) {
+                                .Some(true) => token = profile.token.clone(),
+                                .Some(false) => {}
+                                .None => {
+                                    cancel("Profile add cancelled.")
+                                    return 0
+                                }
+                            }
+                        }
+                    }
+                    .None => {}
+                }
+            }
+        }
+
+        if provider.is_empty() || mode.is_empty() || name.is_empty() || hostname.is_empty() {
+            return fail CliError { message: "`tunnel profile add` requires --provider, --mode managed-remote, --name, and --hostname.", exit_code: 1 }
+        }
+        if token.is_empty() {
+            if tunnel_can_prompt(out) {
+                let entered = match password("Enter tunnel token for profile '${name}'") {
+                    .Some(value) => value,
+                    .None => {
+                        cancel("Profile add cancelled.")
+                        return 0
+                    }
+                }
+                if entered.trim().is_empty() {
+                    cancel("Profile add cancelled.")
+                    return 0
+                }
+                token = normalize_profile_token(Option.Some(entered.trim().clone()))
+            }
+            if token.is_empty() {
+                return fail CliError { message: "`tunnel profile add` requires a token (--token, --token-file, or --token-stdin).", exit_code: 1 }
+            }
+        }
+        if mode != "managed-remote" {
+            return fail CliError { message: "`tunnel profile add` currently supports only --mode managed-remote.", exit_code: 1 }
+        }
+        let existing_index = find_profile_index(store.profiles, provider.clone(), name.clone())
+        if existing_index is .Some(_) && !options.force {
+            if tunnel_can_prompt(out) {
+                if !options.dry_run {
+                    let overwrite_message = "Profile '${name}' already exists for provider '${provider}'. Overwrite?"
+                    match confirm(overwrite_message) {
+                        .Some(true) => {}
+                        .Some(false) => {
+                            cancel("Profile add cancelled.")
+                            return 0
+                        }
+                        .None => {
+                            cancel("Profile add cancelled.")
+                            return 0
+                        }
+                    }
+                }
+            } else {
+                return fail CliError {
+                    message: "Profile '${name}' already exists for provider '${provider}'. Use --force to overwrite.",
+                    exit_code: 1,
+                }
+            }
+        }
+        if options.dry_run {
+            let dry = DryAddProfile {
+                name: name.clone(),
+                provider: provider.clone(),
+                mode: mode.clone(),
+                hostname: hostname.clone(),
+                token: token.clone(),
+            }
+            if out.json {
+                write_out("{\n  \"status\": \"ok\",\n  \"ok\": true,\n  \"dryRun\": true,\n  \"action\": \"${if existing_index is .Some(_) { "overwrite" } else { "create" }}\",\n  \"profile\": ${dry_add_profile_json(dry, options.show_secrets)}\n}\n")
+            } else if !out.quiet {
+                intro(out, "Tunnel Profile Add (dry-run)")
+                let action = if existing_index is .Some(_) { "overwrite" } else { "create" }
+                let detail = "${hostname} ${format_profile_token_status(token, options.show_secrets)}"
+                log_status(out, .Info, "Would ${action}: ${name} (${provider}/${mode})", .Some(detail))
+                outro(out, "dry-run complete (no changes applied)")
+            }
+            return 0
+        }
+        let next: Vec<TunnelProfile> = store.profiles.clone()
+        let now = now_ms()
+        let mut_id = new_uuid()
+        match existing_index {
+            .Some(index) => {
+                let current = next[index]
+                next[index] = TunnelProfile {
+                    id: current.id.clone(),
+                    name: current.name.clone(),
+                    provider: current.provider.clone(),
+                    mode,
+                    hostname,
+                    token: token.clone(),
+                    created_at: current.created_at,
+                    updated_at: now,
+                }
+            }
+            .None => {
+                next.push(TunnelProfile {
+                    id: mut_id.clone(),
+                    name: name.clone(),
+                    provider: provider.clone(),
+                    mode: mode.clone(),
+                    hostname: hostname.clone(),
+                    token: token.clone(),
+                    created_at: now,
+                    updated_at: now,
+                })
+            }
+        }
+        write_tunnel_profiles(next.clone())?
+        write_managed_remote_pairs(next.clone())?
+        let added_index = find_profile_index(next, provider.clone(), name.clone())
+        let added = match added_index {
+            .Some(index) => next[index].clone(),
+            .None => return fail CliError { message: "Cannot read properties of undefined (reading 'name')", exit_code: 1 },
+        }
+        if out.json {
+            write_out("{\n  \"status\": \"ok\",\n  \"ok\": true,\n  \"profile\": ${profile_json_inline(added, options.show_secrets, "  ")}\n}\n")
+            return 0
+        }
+        if out.quiet {
+            write_out("saved ${added.name} ${added.provider}/${added.mode} ${added.hostname}\n")
+            return 0
+        }
+        write_out("\n")
+        intro(out, bold_text(out, "Tunnel Profile Saved"))
+        let detail = "${added.hostname} ${format_profile_token_status(added.token, options.show_secrets)}"
+        log_status(out, .Success, "${added.name} (${added.provider}/${added.mode})", .Some(detail))
+        outro(out, "save complete")
+        log_status(out, .Info, "[START_PROFILE]", .Some("openchamber tunnel start --profile ${added.name}"))
+        outro(out, "")
+        return 0
+    }
+    if sub == "remove" {
+        let name = normalize_profile_name(options.name)
+        if name.is_empty() {
+            return fail CliError { message: "`tunnel profile remove` requires --name <name>.", exit_code: 1 }
+        }
+        let profile = match resolve_profile_by_name(store.profiles, name, options.provider) {
+            .Ok(value) => value,
+            .Err(message) => return fail CliError { message, exit_code: 1 },
+        }
+        if options.dry_run {
+            if out.json {
+                write_out("{\n  \"status\": \"ok\",\n  \"ok\": true,\n  \"dryRun\": true,\n  \"action\": \"remove\",\n  \"profile\": ${profile_json_inline(profile, options.show_secrets, "  ")}\n}\n")
+            } else if !out.quiet {
+                intro(out, "Tunnel Profile Remove (dry-run)")
+                let detail = profile.hostname.clone()
+                log_status(out, .Info, "Would remove: ${profile.name} (${profile.provider}/${profile.mode})", .Some(detail))
+                outro(out, "dry-run complete (no changes applied)")
+            }
+            return 0
+        }
+        let next: Vec<TunnelProfile> = []
+        for entry in store.profiles {
+            if entry.id != profile.id { next.push(entry.clone()) }
+        }
+        write_tunnel_profiles(next.clone())?
+        write_managed_remote_pairs(next.clone())?
+        if out.json {
+            write_out("{\n  \"status\": \"ok\",\n  \"ok\": true,\n  \"removed\": ${profile_json_inline(profile, options.show_secrets, "  ")}\n}\n")
+            return 0
+        }
+        if out.quiet {
+            write_out("removed ${profile.name} ${profile.provider}/${profile.mode} ${profile.hostname}\n")
+            return 0
+        }
+        intro(out, "Tunnel Profile Removed")
+        log_status(out, .Success, "${profile.name} (${profile.provider}/${profile.mode})", .Some(profile.hostname.clone()))
+        outro(out, "remove complete")
+        return 0
+    }
+    let known = ["list", "show", "add", "remove"]
+    let suggestion = find_closest_match(sub.clone(), known, 3)
+    let hint = match suggestion {
+        .Some(value) => " Did you mean '${value}'?",
+        .None => "",
+    }
+    fail CliError {
+        message: "Unknown tunnel profile subcommand '${sub}'.${hint} Use 'openchamber tunnel help'.",
+        exit_code: 2,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared helpers
+
+priv fn pad_spaces(count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push(" ") }
+    out
+}
+
+priv fn empty_json_list() -> std.json.Value {
+    std.json.Value.parse("[]") catch { std.json.Bad { .. } => .Null }
+}
+
+priv fn format_json_number_text(text: str) -> str {
+    let value = std.num.parse_f64(text) catch { std.Malformed { .. } => return text.clone() }
+    if value.is_finite() { format_number(value) } else { text.clone() }
+}
+
+pub fn json_pretty(value: std.json.Value, depth: u64) -> str {
+    match value.clone() {
+        .Null => "null",
+        .Bool { value } => if value { "true" } else { "false" },
+        .Number { value } => format_json_number_text(value.text),
+        .Str { value } => json_quote(value),
+        .List { items } => {
+            if items.len() == 0 { return "[]" }
+            let out = "["
+            for i in 0..items.len() {
+                out.push("\n")
+                out.push(pad_spaces((depth + 1) * 2))
+                out.push(json_pretty(items.get(i).clone(), depth + 1))
+                if i + 1 < items.len() { out.push(",") }
+            }
+            out.push("\n")
+            out.push(pad_spaces(depth * 2))
+            out.push("]")
+            out
+        }
+        .Object { keys, values } => {
+            if keys.len() == 0 { return "{}" }
+            let count = std.num.min(keys.len(), values.len())
+            let out = "{"
+            for i in 0..count {
+                out.push("\n")
+                out.push(pad_spaces((depth + 1) * 2))
+                out.push(json_quote(keys.get(i).clone()))
+                out.push(": ")
+                out.push(json_pretty(values.get(i).clone(), depth + 1))
+                if i + 1 < count { out.push(",") }
+            }
+            out.push("\n")
+            out.push(pad_spaces(depth * 2))
+            out.push("}")
+            out
+        }
+    }
+}
+
+priv fn write_json_value(value: std.json.Value) needs { std.sys.Stdio } {
+    write_out("${json_pretty(value, 0)}\n")
+}
+
+priv fn value_get(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    match value.get_view(key) {
+        .Some(found) => .Some(found.to_owned()),
+        .None => .None,
+    }
+}
+
+pub fn value_is_truthy(value: std.json.Value) -> bool {
+    match value {
+        .Null => false,
+        .Bool { value } => value,
+        .Number { value } => {
+            let number = std.num.parse_f64(value.text) catch { std.Malformed { .. } => return false }
+            number != 0.0 && !number.is_nan()
+        }
+        .Str { value } => !value.is_empty(),
+        .List { .. } | .Object { .. } => true,
+    }
+}
+
+priv fn field_truthy(value: std.json.Value, key: str) -> bool {
+    match value_get(value, key) {
+        .Some(found) => value_is_truthy(found),
+        .None => false,
+    }
+}
+
+priv fn value_text(value: std.json.Value) -> Option<str> {
+    match value {
+        .Str { value } => .Some(value.clone()),
+        .Bool { value } => .Some(if value { "true" } else { "false" }),
+        .Number { value } => .Some(format_json_number_text(value.text)),
+        .Null | .List { .. } | .Object { .. } => .None,
+    }
+}
+
+priv fn field_text_or(value: std.json.Value, key: str, fallback: str) -> str {
+    match value_get(value, key) {
+        .Some(found) => {
+            if value_is_truthy(found.clone()) {
+                match value_text(found) {
+                    .Some(text) => text,
+                    .None => fallback,
+                }
+            } else { fallback }
+        }
+        .None => fallback,
+    }
+}
+
+priv fn field_number_or_zero(value: std.json.Value, key: str) -> f64 {
+    match value_get(value, key) {
+        .Some(found) => match found {
+            .Number { value } => {
+                let number = std.num.parse_f64(value.text) catch { std.Malformed { .. } => return 0.0 }
+                if number.is_finite() && number != 0.0 { number } else { 0.0 }
+            }
+            _ => 0.0,
+        },
+        .None => 0.0,
+    }
+}
+
+pub fn field_mode_requires_display(value: std.json.Value) -> str {
+    let key = field_text_or(value.clone(), "key", "")
+    if key == "managed-local" { return "config-path (or default cloudflared config)" }
+    let req_items: Vec<str> = []
+    match value_get(value, "requires") {
+        .Some(list) => if list.is_array() {
+            for i in 0..list.len() {
+                let item = list.at(i) catch { NotFound { .. } => continue }
+                if value_is_truthy(item.clone()) {
+                    match value_text(item) {
+                        .Some(text) => req_items.push(text),
+                        .None => {}
+                    }
+                }
+            }
+        },
+        .None => {}
+    }
+    if req_items.is_empty() { return "none" }
+    std.text.join(req_items, ", ")
+}
+
+priv fn object_set_field(value: std.json.Value, target_key: str, replacement: std.json.Value) -> std.json.Value {
+    if !value.is_object() { return value.clone() }
+    let out = std.json.object()
+    let found = false
+    match value {
+        .Object { keys, values } => {
+            let count = std.num.min(keys.len(), values.len())
+            for i in 0..count {
+                let key = keys.get(i).clone()
+                if key == target_key {
+                    out.push(key, replacement)
+                    found = true
+                } else {
+                    out.push(key, values.get(i).clone())
+                }
+            }
+        }
+        _ => {}
+    }
+    if !found { out.push(target_key.clone(), replacement) }
+    out.finish()
+}
+
+pub fn annotate_tunnel_providers(providers: std.json.Value) -> std.json.Value {
+    if !providers.is_array() { return providers.clone() }
+    let provider_rows: Vec<std.json.Value> = []
+    for i in 0..providers.len() {
+        let provider = providers.at(i) catch { NotFound { .. } => continue }
+        if !provider.is_object() {
+            provider_rows.push(provider.clone())
+            continue
+        }
+        let modes_value = value_get(provider.clone(), "modes") ?? .Null
+        let annotated_modes: Vec<std.json.Value> = []
+        if modes_value.is_array() {
+            for j in 0..modes_value.len() {
+                let mode = modes_value.at(j) catch { NotFound { .. } => continue }
+                if !mode.is_object() {
+                    annotated_modes.push(mode.clone())
+                    continue
+                }
+                let requires_display: std.json.Value = .Str { value: field_mode_requires_display(mode.clone()) }
+                annotated_modes.push(object_set_field(mode, "displayRequires", requires_display))
+            }
+        }
+        let modes_copy = annotated_modes.clone()
+        let new_modes: std.json.Value = .List { items: modes_copy.items }
+        provider_rows.push(object_set_field(provider, "modes", new_modes))
+    }
+    let copy = provider_rows.clone()
+    .List { items: copy.items }
+}
+
+pub fn default_tunnel_provider_capabilities() -> std.json.Value {
+    std.json.Value.parse(r#"[{"provider":"cloudflare","defaults":{"mode":"quick","optionDefaults":{}},"modes":[{"key":"quick","label":"Quick Tunnel","intent":"ephemeral-public","requires":[],"supports":["sessionTTL"],"stability":"ga"},{"key":"managed-remote","label":"Managed Remote Tunnel","intent":"persistent-public","requires":["token","hostname"],"supports":["customDomain","sessionTTL"],"stability":"ga"},{"key":"managed-local","label":"Managed Local Tunnel","intent":"persistent-public","requires":[],"supports":["configFile","customDomain","sessionTTL"],"stability":"ga"}]},{"provider":"ngrok","defaults":{"mode":"quick","optionDefaults":{}},"modes":[{"key":"quick","label":"Quick Tunnel","intent":"ephemeral-public","requires":[],"supports":["sessionTTL"],"stability":"beta"}]},{"provider":"tailscale","defaults":{"mode":"serve","optionDefaults":{}},"modes":[{"key":"serve","label":"Serve","intent":"private-network","requires":[],"supports":["sessionTTL"],"httpsPorts":[443,8443,10000],"stability":"beta"},{"key":"funnel","label":"Funnel","intent":"persistent-public","requires":[],"supports":["sessionTTL"],"httpsPorts":[443,8443,10000],"stability":"beta"}]}]"#) catch {
+        std.json.Bad { .. } => .Null,
+    }
+}
+
+pub fn js_encode_uri_component(value: str) -> str {
+    let encoded = ""
+    let hex = "0123456789ABCDEF"
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let safe = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+            || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '!'
+            || c == '~' || c == '*' || c == '\'' || c == '(' || c == ')'
+        if safe {
+            encoded.push(value[i..i + 1].clone())
+        } else {
+            encoded.push("%")
+            encoded.push(hex[(c >> 4).to_u64()..(c >> 4).to_u64() + 1].clone())
+            encoded.push(hex[(c & 15).to_u64()..(c & 15).to_u64() + 1].clone())
+        }
+    }
+    encoded
+}
+
+pub fn js_form_encode(value: str) -> str {
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c == ' ' {
+            out.push("+")
+        } else if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+            || (c >= '0' && c <= '9') || c == '*' || c == '-' || c == '.' || c == '_' {
+            out.push(value[i..i + 1].clone())
+        } else {
+            out.push("%")
+            out.push(hex[(c >> 4).to_u64()..(c >> 4).to_u64() + 1].clone())
+            out.push(hex[(c & 15).to_u64()..(c & 15).to_u64() + 1].clone())
+        }
+    }
+    out
+}
+
+fn parse_digits_prefix(text: str, start: u64) -> Option<(u64, u64)> {
+    let i = start
+    while i < text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' { break }
+        i += 1
+    }
+    if i == start { return .None }
+    let value = std.num.parse_u64(text[start..i]) catch {
+        std.Malformed { .. } | std.Overflow { .. } => return .None,
+    }
+    .Some((value, i))
+}
+
+pub fn parse_human_duration_ms(raw: str) -> Option<u64> {
+    let trimmed = std.text.lower(raw.trim())
+    if trimmed.is_empty() { return .None }
+    let digits_only = true
+    for i in 0..trimmed.len() {
+        let c = trimmed.byte(i)
+        if c < '0' || c > '9' { digits_only = false; break }
+    }
+    if digits_only {
+        let parsed = std.num.parse_u64(trimmed) catch {
+            std.Malformed { .. } | std.Overflow { .. } => return .None,
+        }
+        return .Some(parsed)
+    }
+    let normalized = ""
+    for i in 0..trimmed.len() {
+        let c = trimmed.byte(i)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 11 || c == 12 { continue }
+        normalized.push(trimmed[i..i + 1].clone())
+    }
+    if normalized.is_empty() { return .None }
+    let cursor: u64 = 0
+    let total: u64 = 0
+    while cursor < normalized.len() {
+        let .Some((amount, after_digits)) = parse_digits_prefix(normalized.clone(), cursor) else { return .None }
+        if after_digits >= normalized.len() { return .None }
+        let first_unit = normalized.byte(after_digits)
+        let unit_len: u64 = if first_unit == 'm' && after_digits + 1 < normalized.len() && normalized.byte(after_digits + 1) == 's' { 2 } else { 1 }
+        let unit = normalized[after_digits..after_digits + unit_len].clone()
+        let unit_ms: u64 = if unit == "ms" { 1 }
+            else if unit == "s" { 1000 }
+            else if unit == "m" { 60000 }
+            else if unit == "h" { 3600000 }
+            else if unit == "d" { 86400000 }
+            else { return .None }
+        let added = amount * unit_ms
+        if total > 18446744073709551615 - added { return .None }
+        total += added
+        cursor = after_digits + unit_len
+    }
+    .Some(total)
+}
+
+pub fn parse_ttl_ms_or_throw(raw: str, flag_name: str, min_ms: u64, max_ms: u64) -> u64 fails { CliError } {
+    let parsed = parse_human_duration_ms(raw) ?? return fail CliError {
+        message: "Invalid value for ${flag_name}. Use a positive duration like 30m, 24h, 1d, or milliseconds.",
+        exit_code: 2,
+    }
+    if parsed <= 0 {
+        return fail CliError {
+            message: "Invalid value for ${flag_name}. Use a positive duration like 30m, 24h, 1d, or milliseconds.",
+            exit_code: 2,
+        }
+    }
+    if parsed < min_ms || parsed > max_ms {
+        return fail CliError {
+            message: "${flag_name} must be between ${min_ms}ms and ${max_ms}ms.",
+            exit_code: 2,
+        }
+    }
+    parsed
+}
+
+pub fn is_unsafe_browser_port(port: u64) -> bool {
+    let ports = [
+        0u64, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69,
+        77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119,
+        123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515,
+        526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990,
+        993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 5060, 5061, 6000, 6566,
+        6665, 6666, 6667, 6668, 6669, 6697, 10080,
+    ]
+    for item in ports {
+        if item == port { return true }
+    }
+    false
+}
+
+pub fn assert_safe_browser_port(port: u64, context: str) needs { std.sys.Env } fails { CliError } {
+    if !is_unsafe_browser_port(port) { return }
+    let url = build_local_url(port, "/", .None)
+    fail CliError {
+        message: "${context} cannot use port ${port}. Port ${port} is browser-unsafe (ERR_UNSAFE_PORT) and is not supported for OpenChamber UI at ${url}. Use a safe port such as 3000, 5173, 8080, or a high ephemeral port.",
+        exit_code: 2,
+    }
+}
+
+priv struct Outcome {
+    port: u64
+    error: Option<str>
+    body: std.json.Value
+}
+
+priv fn outcome_value(outcome: Outcome, body_field: str) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("port", .Number { value: std.json.Number { text: "${outcome.port}" } })
+    match outcome.error.clone() {
+        .Some(message) => obj.push("error", .Str { value: message }),
+        .None => obj.push(body_field.clone(), outcome.body.clone()),
+    }
+    obj.finish()
+}
+
+priv fn outcomes_payload(failed: bool, outcomes: Vec<Outcome>, body_field: str) -> std.json.Value {
+    let rows: Vec<std.json.Value> = []
+    for outcome in outcomes {
+        rows.push(outcome_value(Outcome { port: outcome.port, error: outcome.error.clone(), body: outcome.body.clone() }, body_field))
+    }
+    let copy = rows.clone()
+    let list: std.json.Value = .List { items: copy.items }
+    let obj = std.json.object()
+    obj.push("status", .Str { value: if failed { "error" } else { "ok" } })
+    obj.push("instances", list)
+    obj.finish()
+}
+
+priv fn request_read_one(port: u64, endpoint: str, fallback_prefix: str) -> Outcome needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let outcome: Result<JsonResponse, CliError> = try request_json(port, endpoint, RequestOptions {})
+    match outcome {
+        .Ok(response) => {
+            let ok = response.status >= 200 && response.status <= 299
+            if ok {
+                return Outcome { port, error: .None, body: response.body }
+            }
+            let detail = match value_get(response.body.clone(), "error") {
+                .Some(error_value) => {
+                    if value_is_truthy(error_value.clone()) {
+                        value_text(error_value).unwrap_or("").clone()
+                    } else { "" }
+                }
+                .None => "",
+            }
+            let message = if detail.is_empty() { "${fallback_prefix} ${response.status}" } else { detail }
+            Outcome { port, error: .Some(message), body: .Null }
+        }
+        .Err(error) => Outcome { port, error: .Some(error.message), body: .Null },
+    }
+}
+
+priv fn outcomes_failed(outcomes: [Outcome]) -> bool {
+    for outcome in outcomes {
+        if outcome.error.is_some() { return true }
+    }
+    false
+}
+
+priv fn resolve_tunnel_read_entries(options: Options) -> Vec<Instance> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    let running = discover_running_instances(.None, options.dry_run)
+    if options.explicit_port {
+        for entry in running {
+            if entry.port == options.port { return [entry.clone()] }
+        }
+        return fail CliError { message: "No running OpenChamber instance found on port ${options.port}.", exit_code: 1 }
+    }
+    if running.is_empty() {
+        return fail CliError { message: "No running OpenChamber instance found. Start one with `openchamber serve`.", exit_code: 1 }
+    }
+    running
+}
+
+// ---------------------------------------------------------------------------
+// providers
+
+pub struct ResolvedTunnelProviders {
+    pub providers: std.json.Value
+    pub source: str
+}
+
+pub fn resolve_tunnel_providers(options: Options) -> ResolvedTunnelProviders needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let running = discover_running_instances(.None, options.dry_run)
+    let candidate_ports: Vec<u64> = []
+    if options.port > 0 { candidate_ports.push(options.port) }
+    for entry in running { candidate_ports.push(entry.port) }
+    if !candidate_ports.contains(DEFAULT_PORT) { candidate_ports.push(DEFAULT_PORT) }
+    let providers = default_tunnel_provider_capabilities()
+    let source = "fallback"
+    for port in candidate_ports {
+        match fetch_tunnel_providers_from_port(port) {
+            .Some(value) => {
+                providers = value
+                source = "api:${port}"
+                break
+            }
+            .None => {}
+        }
+    }
+    ResolvedTunnelProviders { providers, source }
+}
+
+priv fn tunnel_providers_run(options: Options, out: Output) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let resolved = resolve_tunnel_providers(options)
+    let providers = resolved.providers
+    let source = resolved.source
+    let annotated = annotate_tunnel_providers(providers.clone())
+    if out.json {
+        let obj = std.json.object()
+        obj.push("status", .Str { value: "ok" })
+        obj.push("providers", annotated)
+        obj.push("source", .Str { value: source })
+        write_json_value(obj.finish())
+        return 0
+    }
+    if out.quiet {
+        for i in 0..providers.len() {
+            let provider = providers.at(i) catch { NotFound { .. } => continue }
+            let provider_id = field_text_or(provider.clone(), "provider", "unknown")
+            let modes = value_get(provider.clone(), "modes") ?? .Null
+            let mode_count = if modes.is_array() { modes.len() } else { 0 }
+            write_out("provider ${provider_id} modes ${mode_count}\n")
+            if modes.is_array() {
+                for j in 0..modes.len() {
+                    let mode = modes.at(j) catch { NotFound { .. } => continue }
+                    let req_text = std.text.join(field_mode_requires_display(mode.clone()).split(", "), ",")
+                    let key = field_text_or(mode.clone(), "key", "unknown")
+                    write_out("mode ${key} requires ${req_text}\n")
+                }
+            }
+        }
+        return 0
+    }
+    intro(out, "Tunnel Providers")
+    for i in 0..providers.len() {
+        let provider = providers.at(i) catch { NotFound { .. } => continue }
+        let modes = value_get(provider.clone(), "modes") ?? .Null
+        let mode_count = if modes.is_array() { modes.len() } else { 0 }
+        let provider_id = field_text_or(provider.clone(), "provider", "")
+        let provider_label = format_provider_with_icon(provider_id)
+        log_status(out, .Success, "${provider_label} — ${mode_count} mode(s)", .None)
+        if modes.is_array() {
+            for j in 0..modes.len() {
+                let mode = modes.at(j) catch { NotFound { .. } => continue }
+                let key = field_text_or(mode.clone(), "key", "unknown")
+                let label_raw = field_text_or(mode.clone(), "label", "")
+                let label = if label_raw.is_empty() { key.clone() } else { label_raw }
+                let req_text = field_mode_requires_display(mode.clone())
+                log_step(out, "${key} — ${label}\n  requires: ${req_text}")
+            }
+        }
+    }
+    outro(out, "${providers.len()} provider(s)")
+    0
+}
+
+// ---------------------------------------------------------------------------
+// ready
+
+priv fn tunnel_ready_run(options: Options, out: Output) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
+    let entries = resolve_tunnel_read_entries(options.clone())?
+    let provider_raw = match options.provider.clone() {
+        .Some(value) => value.trim().clone(),
+        .None => "",
+    }
+    let provider = if provider_raw.is_empty() { "cloudflare" } else { std.text.lower(provider_raw) }
+    let outcomes: Vec<Outcome> = []
+    for entry in entries {
+        let outcome = request_read_one(entry.port, "/api/openchamber/tunnel/check?provider=${js_encode_uri_component(provider)}", "check")
+        outcomes.push(outcome)
+    }
+    let failed = outcomes_failed(outcomes.clone())
+    let count = outcomes.len()
+    if out.json {
+        write_json_value(outcomes_payload(failed, outcomes.clone(), "result"))
+        return if failed { 1 } else { 0 }
+    }
+    if out.quiet {
+        for outcome in outcomes {
+            match outcome.error {
+                .Some(message) => write_err_line("port ${outcome.port} failed: ${message}"),
+                .None => {
+                    let provider_id = field_text_or(outcome.body.clone(), "provider", provider)
+                    if field_truthy(outcome.body.clone(), "available") {
+                        let version = field_text_or(outcome.body.clone(), "version", "unknown")
+                        write_out("port ${outcome.port} ready ${provider_id} ${version}\n")
+                    } else {
+                        let message = field_text_or(outcome.body.clone(), "message", "not ready")
+                        write_out("port ${outcome.port} not-ready ${provider_id} ${message}\n")
+                    }
+                }
+            }
+        }
+        return if failed { 1 } else { 0 }
+    }
+    intro(out, "Tunnel Ready")
+    for outcome in outcomes {
+        match outcome.error.clone() {
+            .Some(message) => log_status(out, .Error, "port ${outcome.port} failed", .Some(message)),
+            .None => {
+                let provider_id = field_text_or(outcome.body.clone(), "provider", provider)
+                let available = field_truthy(outcome.body.clone(), "available")
+                let detail = if available {
+                    let version = field_text_or(outcome.body.clone(), "version", "unknown version")
+                    "ready (${version})"
+                } else {
+                    field_text_or(outcome.body.clone(), "message", "not ready")
+                }
+                log_status(out, if available { .Success } else { .Warning }, "port ${outcome.port} provider ${format_provider_with_icon(provider_id)}", .Some(detail))
+            }
+        }
+    }
+    outro(out, "${count} instance(s)")
+    if failed { 1 } else { 0 }
+}
+
+// ---------------------------------------------------------------------------
+// status
+
+priv fn tunnel_status_run(options: Options, out: Output) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
+    let entries = resolve_tunnel_read_entries(options.clone())?
+    let outcomes: Vec<Outcome> = []
+    for entry in entries {
+        outcomes.push(request_read_one(entry.port, "/api/openchamber/tunnel/status", "status"))
+    }
+    let failed = outcomes_failed(outcomes.clone())
+    let count = outcomes.len()
+    if out.json {
+        write_json_value(outcomes_payload(failed, outcomes.clone(), "status"))
+        return if failed { 1 } else { 0 }
+    }
+    if out.quiet {
+        for outcome in outcomes {
+            match outcome.error {
+                .Some(message) => write_err_line("port ${outcome.port} failed: ${message}"),
+                .None => {
+                    let active = field_truthy(outcome.body.clone(), "active")
+                    let provider = field_text_or(outcome.body.clone(), "provider", "unknown")
+                    let mode = field_text_or(outcome.body.clone(), "mode", "unknown")
+                    let url = field_text_or(outcome.body.clone(), "url", "n/a")
+                    write_out("port ${outcome.port} ${if active { "active" } else { "inactive" }} ${provider}/${mode} ${url}\n")
+                }
+            }
+        }
+        return if failed { 1 } else { 0 }
+    }
+    intro(out, "Tunnel Status")
+    for outcome in outcomes {
+        match outcome.error.clone() {
+            .Some(message) => log_status(out, .Error, "port ${outcome.port} failed", .Some(message)),
+            .None => {
+                let active = field_truthy(outcome.body.clone(), "active")
+                let provider = field_text_or(outcome.body.clone(), "provider", "unknown")
+                let mode = field_text_or(outcome.body.clone(), "mode", "unknown")
+                let url = field_text_or(outcome.body.clone(), "url", "n/a")
+                let line = "port ${outcome.port} ${if active { "active" } else { "inactive" }} (${format_provider_with_icon(provider)}/${mode})"
+                log_status(out, if active { .Success } else { .Info }, line, .Some(url))
+            }
+        }
+    }
+    outro(out, "${count} instance(s)")
+    if failed { 1 } else { 0 }
+}
+
+// ---------------------------------------------------------------------------
+// stop
+
+priv fn resolve_stop_entries(options: Options) -> Vec<Instance> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    let running = discover_running_instances(.None, options.dry_run)
+    if options.all {
+        if running.is_empty() {
+            return fail CliError { message: "No running OpenChamber instance found. Start one with `openchamber serve`.", exit_code: 1 }
+        }
+        return running
+    }
+    if options.explicit_port {
+        for entry in running {
+            if entry.port == options.port { return [entry.clone()] }
+        }
+        return fail CliError { message: "No running OpenChamber instance found on port ${options.port}.", exit_code: 1 }
+    }
+    if running.len() == 1 { return [running[0].clone()] }
+    if running.is_empty() {
+        return fail CliError { message: "No running OpenChamber instance found. Start one with `openchamber serve`.", exit_code: 1 }
+    }
+    let ports: Vec<str> = []
+    for entry in running { ports.push("${entry.port}") }
+    fail CliError {
+        message: "Multiple OpenChamber instances found: ${std.text.join(ports, ", ")}. Use --port <port> or --all.",
+        exit_code: 1,
+    }
+}
+
+priv fn tunnel_stop_run(options: Options, out: Output) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.os.Libc } fails { CliError } {
+    let entries = resolve_stop_entries(options.clone())?
+    if options.all && entries.len() > 1 && !options.force && !options.dry_run && tunnel_can_prompt(out) {
+        let message = "Stop tunnels on all ${entries.len()} instances?"
+        match confirm(message) {
+            .Some(true) => {}
+            .Some(false) => {
+                cancel("Tunnel stop cancelled.")
+                return 0
+            }
+            .None => {
+                cancel("Tunnel stop cancelled.")
+                return 0
+            }
+        }
+    }
+    if options.dry_run {
+        let rows: Vec<std.json.Value> = []
+        let messages: Vec<str> = []
+        for entry in entries {
+            let row = std.json.object()
+            row.push("port", .Number { value: std.json.Number { text: "${entry.port}" } })
+            rows.push(row.finish())
+            messages.push("Would stop tunnel on port ${entry.port}")
+        }
+        if out.json {
+            let copy = rows.clone()
+            let obj = std.json.object()
+            obj.push("status", .Str { value: "ok" })
+            obj.push("ok", .Bool { value: true })
+            obj.push("dryRun", .Bool { value: true })
+            obj.push("instances", .List { items: copy.items })
+            write_json_value(obj.finish())
+        } else if !out.quiet {
+            intro(out, "Tunnel Stop (dry-run)")
+            log_status(out, .Info, std.text.join(messages, "\n"), .None)
+            outro(out, "dry-run complete (no changes applied)")
+        }
+        return 0
+    }
+    let outcomes: Vec<Outcome> = []
+    for entry in entries {
+        let spin_active = out.human && tunnel_can_prompt(out)
+        if spin_active { spinner_start(out) }
+        let post_options = RequestOptions { method: .Some("POST") }
+        let outcome: Result<JsonResponse, CliError> = try request_json(entry.port, "/api/openchamber/tunnel/stop", post_options)
+        match outcome {
+            .Ok(response) => {
+                let ok = response.status >= 200 && response.status <= 299
+                if ok {
+                    if spin_active { spinner_stop(out, "Stopped tunnel on port ${entry.port}") }
+                    outcomes.push(Outcome { port: entry.port, error: .None, body: response.body })
+                } else {
+                    if spin_active { spinner_error(out, "Failed to stop tunnel on port ${entry.port}") }
+                    let detail = match value_get(response.body.clone(), "error") {
+                        .Some(error_value) => {
+                            if value_is_truthy(error_value.clone()) {
+                                value_text(error_value).unwrap_or("").clone()
+                            } else { "" }
+                        }
+                        .None => "",
+                    }
+                    let message = if detail.is_empty() { "stop ${response.status}" } else { detail }
+                    outcomes.push(Outcome { port: entry.port, error: .Some(message), body: .Null })
+                }
+            }
+            .Err(error) => {
+                if spin_active { spinner_error(out, "Failed to stop tunnel on port ${entry.port}") }
+                outcomes.push(Outcome { port: entry.port, error: .Some(error.message), body: .Null })
+            }
+        }
+    }
+    let failed = outcomes_failed(outcomes.clone())
+    let count = outcomes.len()
+    if out.json {
+        write_json_value(outcomes_payload(failed, outcomes.clone(), "result"))
+        return if failed { 1 } else { 0 }
+    }
+    if out.quiet {
+        for outcome in outcomes {
+            match outcome.error {
+                .Some(message) => write_err_line("port ${outcome.port} failed: ${message}"),
+                .None => write_out("port ${outcome.port} stopped\n"),
+            }
+        }
+        return if failed { 1 } else { 0 }
+    }
+    intro(out, "Tunnel Stop")
+    for outcome in outcomes {
+        match outcome.error.clone() {
+            .Some(message) => log_status(out, .Error, "port ${outcome.port} failed", .Some(message)),
+            .None => {
+                let revoked = field_number_or_zero(outcome.body.clone(), "revokedBootstrapCount")
+                let invalidated = field_number_or_zero(outcome.body.clone(), "invalidatedSessionCount")
+                log_status(out, .Success, "port ${outcome.port} stopped", .Some("revoked ${format_number(revoked)}, invalidated ${format_number(invalidated)}"))
+            }
+        }
+    }
+    outro(out, "${count} instance(s)")
+    if failed { 1 } else { 0 }
+}
+
+// ---------------------------------------------------------------------------
+// doctor
+
+priv fn value_is_record(value: std.json.Value) -> bool {
+    value.is_object() || value.is_array()
+}
+
+priv fn strict_bool_field(value: std.json.Value, key: str) -> Option<bool> {
+    match value_get(value, key) {
+        .Some(found) => match found {
+            .Bool { value } => .Some(value),
+            _ => .None,
+        },
+        .None => .None,
+    }
+}
+
+priv fn js_string_value(value: std.json.Value) -> str {
+    match value {
+        .Null => "null",
+        .Bool { value } => if value { "true" } else { "false" },
+        .Number { value } => format_json_number_text(value.text),
+        .Str { value } => value.clone(),
+        .List { items } => {
+            let out = ""
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                let item = items.get(i).clone()
+                if !item.is_null() { out.push(js_string_value(item)) }
+            }
+            out
+        }
+        .Object { .. } => "[object Object]",
+    }
+}
+
+priv fn field_is_array(value: std.json.Value, key: str) -> bool {
+    match value_get(value, key) {
+        .Some(found) => found.is_array(),
+        .None => false,
+    }
+}
+
+priv fn is_doctor_record(value: std.json.Value) -> bool {
+    value_is_record(value)
+}
+
+priv fn is_doctor_mode_entry(value: std.json.Value) -> bool {
+    if !is_doctor_record(value.clone()) { return false }
+    match value_get(value.clone(), "mode") {
+        .Some(mode_value) => if !mode_value.is_str() { return false },
+        .None => return false,
+    }
+    let ready_is_bool = strict_bool_field(value.clone(), "ready").is_some()
+    let blockers_array = field_is_array(value.clone(), "blockers")
+    if ready_is_bool && blockers_array { return true }
+    let checks_array = field_is_array(value.clone(), "checks")
+    if !checks_array { return false }
+    match value_get(value, "summary") {
+        .Some(summary) => is_doctor_record(summary.clone()) && strict_bool_field(summary, "ready").is_some(),
+        .None => false,
+    }
+}
+
+pub fn is_valid_tunnel_doctor_response(body: std.json.Value) -> bool {
+    if !body.is_object() { return false }
+    if strict_bool_field(body.clone(), "ok") != .Some(true) { return false }
+    if !field_is_array(body.clone(), "providerChecks") { return false }
+    if !field_is_array(body.clone(), "modes") { return false }
+    let modes = value_get(body, "modes") ?? return false
+    for i in 0..modes.len() {
+        let entry = modes.at(i) catch { NotFound { .. } => return false }
+        if !is_doctor_mode_entry(entry) { return false }
+    }
+    true
+}
+
+priv fn doctor_body_ok_truthy(body: std.json.Value) -> bool {
+    match value_get(body, "ok") {
+        .Some(value) => value_is_truthy(value),
+        .None => false,
+    }
+}
+
+pub fn is_doctor_mode_ready(mode_value: std.json.Value) -> bool {
+    if strict_bool_field(mode_value.clone(), "ready") == .Some(true) { return true }
+    match value_get(mode_value, "summary") {
+        .Some(summary) => value_is_record(summary.clone()) && strict_bool_field(summary, "ready") == .Some(true),
+        .None => false,
+    }
+}
+
+priv fn check_chain_text(check: std.json.Value) -> str {
+    let keys = ["detail", "label", "id"]
+    for key in keys {
+        match value_get(check, key) {
+            .Some(found) => {
+                if value_is_truthy(found) { return js_string_value(found) }
+            }
+            .None => {}
+        }
+    }
+    "undefined"
+}
+
+pub fn list_doctor_mode_blockers(mode_value: std.json.Value) -> Vec<str> {
+    let blockers: Vec<str> = []
+    match value_get(mode_value.clone(), "blockers") {
+        .Some(blockers_value) => {
+            if blockers_value.is_array() {
+                for i in 0..blockers_value.len() {
+                    let item = blockers_value.at(i) catch { NotFound { .. } => continue }
+                    blockers.push(js_string_value(item))
+                }
+                return blockers
+            }
+        }
+        .None => {}
+    }
+    match value_get(mode_value, "checks") {
+        .Some(checks_value) => {
+            if checks_value.is_array() {
+                for i in 0..checks_value.len() {
+                    let check = checks_value.at(i) catch { NotFound { .. } => continue }
+                    if !is_doctor_record(check.clone()) { continue }
+                    match value_get(check.clone(), "status") {
+                        .Some(status) => match status {
+                            .Str { value } => if value != "fail" { continue },
+                            _ => continue,
+                        },
+                        .None => continue,
+                    }
+                    let is_startup = match value_get(check.clone(), "id") {
+                        .Some(id) => match id {
+                            .Str { value } => value == "startup_readiness",
+                            _ => false,
+                        },
+                        .None => false,
+                    }
+                    if is_startup { continue }
+                    blockers.push(check_chain_text(check))
+                }
+            }
+        }
+        .None => {}
+    }
+    blockers
+}
+
+priv struct DoctorPortStatus {
+    port: Option<u64>
+    available: bool
+    line: str
+    detail: str
+}
+
+priv struct DoctorPorts {
+    statuses: Vec<DoctorPortStatus>
+    available_entries: Vec<Instance>
+}
+
+priv fn instance_mtime(inst: Instance) -> f64 needs { std.sys.Fs } {
+    let st = stat_optional(inst.pid_file_path.clone()) ?? return 0.0
+    st.modified.ns.to_f64() / 1000000.0
+}
+
+priv fn doctor_diagnostics_entries(entries: [Instance]) -> Vec<Instance> needs { std.sys.Fs } {
+    let out: Vec<Instance> = []
+    let used: Vec<bool> = []
+    for _ in 0..entries.len() { used.push(false) }
+    for _ in 0..entries.len() {
+        let best: u64 = 0
+        let have = false
+        let best_m = 0.0
+        for i in 0..entries.len() {
+            if used[i] { continue }
+            let m = instance_mtime(entries[i])
+            if !have || m > best_m {
+                have = true
+                best = i
+                best_m = m
+            }
+        }
+        if have {
+            used[best] = true
+            out.push(entries[best].clone())
+        }
+    }
+    out
+}
+
+priv fn resolve_doctor_port_statuses(options: Options) -> DoctorPorts needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let running = discover_running_instances(.None, options.dry_run)
+    let desktop_port = discover_desktop_instance()
+    let statuses: Vec<DoctorPortStatus> = []
+    let available_entries: Vec<Instance> = []
+    if options.explicit_port {
+        let requested = options.port
+        let matched = false
+        for entry in running.clone() {
+            if entry.port == requested {
+                statuses.push(DoctorPortStatus {
+                    port: .Some(requested),
+                    available: true,
+                    line: "port ${requested} available for tunneling",
+                    detail: "Double-check this same port is configured in your provider dashboard/config.",
+                })
+                available_entries.push(entry.clone())
+                matched = true
+                break
+            }
+        }
+        if matched { return DoctorPorts { statuses, available_entries } }
+        if desktop_port == .Some(requested) {
+            statuses.push(DoctorPortStatus {
+                port: .Some(requested),
+                available: false,
+                line: "port ${requested} not available (desktop runtime)",
+                detail: "Use a CLI instance port from `openchamber serve` for tunneling.",
+            })
+            return DoctorPorts { statuses, available_entries }
+        }
+        statuses.push(DoctorPortStatus {
+            port: .Some(requested),
+            available: false,
+            line: "port ${requested} not available (no running instance)",
+            detail: "Start one with `openchamber serve --port ${requested}`.",
+        })
+        return DoctorPorts { statuses, available_entries }
+    }
+    for entry in running.clone() {
+        statuses.push(DoctorPortStatus {
+            port: .Some(entry.port),
+            available: true,
+            line: "port ${entry.port} available for tunneling",
+            detail: "Double-check this same port is configured in your provider dashboard/config.",
+        })
+        available_entries.push(entry.clone())
+    }
+    match desktop_port {
+        .Some(desktop) => {
+            let seen = false
+            for entry in running.clone() {
+                if entry.port == desktop { seen = true }
+            }
+            if !seen {
+                statuses.push(DoctorPortStatus {
+                    port: .Some(desktop),
+                    available: false,
+                    line: "port ${desktop} not available (desktop runtime)",
+                    detail: "Use a CLI instance port from `openchamber serve` for tunneling.",
+                })
+            }
+        }
+        .None => {}
+    }
+    if running.is_empty() {
+        statuses.push(DoctorPortStatus {
+            port: .None,
+            available: false,
+            line: "no CLI ports available for tunneling",
+            detail: "Start one with `openchamber serve`.",
+        })
+    }
+    DoctorPorts { statuses, available_entries }
+}
+
+priv fn doctor_query_string(
+    provider_option: str,
+    options: Options,
+    doctor_hostname: str,
+    has_saved_managed_remote: bool,
+) -> str {
+    let parts: Vec<str> = []
+    if !provider_option.is_empty() { parts.push("provider=${js_form_encode(provider_option)}") }
+    match options.mode.clone() {
+        .Some(value) => {
+            let normalized = std.text.lower(value.trim().clone())
+            if !value.trim().is_empty() { parts.push("mode=${js_form_encode(normalized)}") }
+        }
+        .None => {}
+    }
+    match options.config_path.clone() {
+        .Some(value) => parts.push("configPath=${js_form_encode(value)}"),
+        .None => {}
+    }
+    if !doctor_hostname.is_empty() {
+        parts.push("managedRemoteTunnelHostname=${js_form_encode(doctor_hostname)}")
+    }
+    if has_saved_managed_remote {
+        parts.push("hasSavedManagedRemoteProfile=1")
+    }
+    std.text.join(parts, "&")
+}
+
+priv struct DoctorCheckView {
+    id: str
+    has_label: bool
+    label: str
+    has_detail: bool
+    detail: str
+    status: str
+    has_status: bool
+}
+
+priv fn doctor_check_view(check: std.json.Value) -> DoctorCheckView {
+    let label_value = value_get(check.clone(), "label")
+    let detail_value = value_get(check.clone(), "detail")
+    let status_value = value_get(check.clone(), "status")
+    let id_value = value_get(check, "id")
+    let label = match label_value {
+        .Some(value) => if value_is_truthy(value.clone()) { js_string_value(value) } else { js_string_value(value) },
+        .None => "undefined",
+    }
+    let detail = match detail_value {
+        .Some(value) => js_string_value(value),
+        .None => "undefined",
+    }
+    let status = match status_value.clone() {
+        .Some(value) => js_string_value(value),
+        .None => "undefined",
+    }
+    let id = match id_value {
+        .Some(value) => js_string_value(value),
+        .None => "undefined",
+    }
+    let has_label = label_value.is_some()
+    let has_detail = detail_value.is_some()
+    let has_status = status_value.is_some()
+    DoctorCheckView { id, has_label, label, has_detail, detail, status, has_status }
+}
+
+priv fn doctor_field_string(check: std.json.Value, key: str) -> Option<str> {
+    match value_get(check, key) {
+        .Some(value) => .Some(js_string_value(value)),
+        .None => .None,
+    }
+}
+
+priv fn doctor_field_truthy_string(check: std.json.Value, key: str) -> Option<str> {
+    match value_get(check, key) {
+        .Some(value) => if value_is_truthy(value.clone()) { .Some(js_string_value(value)) } else { .None },
+        .None => .None,
+    }
+}
+
+priv struct TroubleshootingHint {
+    key: str
+    code: str
+    lines: Vec<str>
+}
+
+priv fn tunnel_doctor_run(options: Options, out: Output) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { CliError } {
+    let doctor_spin = out.human && tunnel_can_prompt(out)
+    if doctor_spin { spinner_start(out) }
+    let port_result = resolve_doctor_port_statuses(options.clone())
+    let statuses = port_result.statuses.clone()
+    let available_entries = port_result.available_entries.clone()
+
+    let provider_option = match options.provider.clone() {
+        .Some(value) => {
+            let trimmed = value.trim()
+            if trimmed.is_empty() { "" } else { std.text.lower(trimmed) }
+        }
+        .None => "",
+    }
+    let doctor_profile: Option<TunnelProfile> = .None
+    let doctor_hostname = match options.hostname.clone() {
+        .Some(value) => value.trim().clone(),
+        .None => "",
+    }
+    let explicit_hostname_provided = !doctor_hostname.is_empty()
+    let explicit_token_provided = options.token_stdin
+        || match options.token.clone() {
+            .Some(value) => !value.trim().is_empty(),
+            .None => false,
+        }
+        || match options.token_file.clone() {
+            .Some(value) => !value.trim().is_empty(),
+            .None => false,
+        }
+    let doctor_token = resolve_token(options.clone())?
+    let has_saved_managed_remote_profile = false
+    let normalized_mode = match options.mode.clone() {
+        .Some(value) => std.text.lower(value.trim()),
+        .None => "",
+    }
+    let profile_option: Option<str> = match options.profile.clone() {
+        .Some(value) => if value.trim().is_empty() { Option.None } else { Option.Some(value) },
+        .None => Option.None,
+    }
+    match profile_option.clone() {
+        .Some(profile_name) => {
+            let store = ensure_tunnel_profiles_migrated(!out.json && !out.quiet, options.dry_run)
+            let lookup_provider: Option<str> = if !provider_option.is_empty() { Option.Some(provider_option.clone()) } else { options.provider.clone() }
+            match resolve_profile_by_name(store.profiles, profile_name, lookup_provider) {
+                .Ok(profile) => doctor_profile = .Some(profile),
+                .Err(message) => return fail CliError { message, exit_code: 1 },
+            }
+        }
+        .None => {
+            if doctor_hostname.is_empty() && !explicit_token_provided && (normalized_mode.is_empty() || normalized_mode == "managed-remote") {
+                let store = ensure_tunnel_profiles_migrated(!out.json && !out.quiet, options.dry_run)
+                let remote_profiles: Vec<TunnelProfile> = []
+                for entry in store.profiles {
+                    if entry.mode != "managed-remote" { continue }
+                    if !provider_option.is_empty() && entry.provider != provider_option { continue }
+                    remote_profiles.push(entry.clone())
+                }
+                for entry in remote_profiles.clone() {
+                    let saved_hostname = normalize_profile_hostname(.Some(entry.hostname.clone()))
+                    let saved_token = normalize_profile_token(.Some(entry.token.clone()))
+                    if !saved_hostname.is_empty() && !saved_token.is_empty() {
+                        has_saved_managed_remote_profile = true
+                        break
+                    }
+                }
+                if remote_profiles.len() == 1 {
+                    doctor_profile = .Some(remote_profiles[0].clone())
+                }
+            }
+        }
+    }
+    match doctor_profile.clone() {
+        .Some(profile) => {
+            if provider_option.is_empty() { provider_option = profile.provider.clone() }
+            if doctor_hostname.is_empty() { doctor_hostname = profile.hostname.trim().clone() }
+            let token_empty = match doctor_token.clone() {
+                .Some(value) => value.trim().is_empty(),
+                .None => true,
+            }
+            if token_empty { doctor_token = .Some(profile.token.trim().clone()) }
+        }
+        .None => {}
+    }
+
+    let doctor_result: Option<std.json.Value> = .None
+    let doctor_error: Option<str> = .None
+    let diagnostics_entries = doctor_diagnostics_entries(available_entries)
+    if !diagnostics_entries.is_empty() {
+        let query = doctor_query_string(provider_option.clone(), options.clone(), doctor_hostname.clone(), has_saved_managed_remote_profile)
+        let body_text = "{\"managedRemoteTunnelTokenProvided\":${if explicit_token_provided { "true" } else { "false" }},\"managedRemoteTunnelHostnameProvided\":${if explicit_hostname_provided { "true" } else { "false" }}${match doctor_token.clone() { .Some(value) => if !value.trim().is_empty() { ",\"managedRemoteTunnelToken\":${json_quote(value)}" } else { "" }, .None => "" }}}"
+        let failed_ports: Vec<str> = []
+        for entry in diagnostics_entries {
+            let request_options = RequestOptions {
+                host: .None,
+                timeout_ms: .Some(10000),
+                method: .Some("POST"),
+                body: .Some(body_text.clone()),
+            }
+            let endpoint = "/api/openchamber/tunnel/doctor?${query}"
+            let outcome: Result<JsonResponse, CliError> = try request_json(entry.port, endpoint, request_options)
+            match outcome {
+                .Ok(response) => {
+                    let ok = response.status >= 200 && response.status <= 299
+                    let body = response.body.clone()
+                    if ok && doctor_body_ok_truthy(body.clone()) && is_valid_tunnel_doctor_response(body.clone()) {
+                        doctor_result = .Some(body)
+                        doctor_error = .None
+                        break
+                    }
+                    let looks_incompatible = ok && (!value_is_record(body.clone()) || !doctor_body_ok_truthy(body.clone()))
+                    if looks_incompatible {
+                        failed_ports.push("port ${entry.port}: doctor endpoint unavailable or incompatible (restart this CLI instance)")
+                    } else {
+                        let detail = ""
+                        match value_get(body.clone(), "error") {
+                            .Some(error_value) => {
+                                if value_is_truthy(error_value.clone()) { detail = js_string_value(error_value) }
+                            }
+                            .None => {}
+                        }
+                        if detail.is_empty() { detail = "doctor ${response.status}" }
+                        failed_ports.push("port ${entry.port}: ${detail}")
+                    }
+                }
+                .Err(error) => failed_ports.push("port ${entry.port}: ${error.message}"),
+            }
+        }
+        if doctor_result.is_none() {
+            if !failed_ports.is_empty() {
+                doctor_error = .Some(failed_ports[0].clone())
+            } else {
+                doctor_error = .Some("No compatible CLI instance found for tunnel doctor.")
+            }
+        }
+    }
+
+    if doctor_spin { spinner_clear(out) }
+    if out.json {
+        let root = std.json.object()
+        let cli_rows: Vec<std.json.Value> = []
+        let desktop_rows: Vec<std.json.Value> = []
+        for status in statuses.clone() {
+            if status.available {
+                let row = std.json.object()
+                match status.port {
+                    .Some(port) => row.push("port", .Number { value: std.json.Number { text: "${port}" } }),
+                    .None => row.push("port", .Null),
+                }
+                row.push("type", .Str { value: "cli" })
+                row.push("available", .Bool { value: true })
+                cli_rows.push(row.finish())
+            }
+        }
+        for status in statuses.clone() {
+            if !status.available {
+                let row = std.json.object()
+                match status.port {
+                    .Some(port) => row.push("port", .Number { value: std.json.Number { text: "${port}" } }),
+                    .None => row.push("port", .Null),
+                }
+                row.push("type", .Str { value: "desktop" })
+                row.push("available", .Bool { value: false })
+                desktop_rows.push(row.finish())
+            }
+        }
+        let all_rows: Vec<std.json.Value> = []
+        for row in cli_rows.clone() { all_rows.push(row.clone()) }
+        for row in desktop_rows.clone() { all_rows.push(row.clone()) }
+        let rows_copy = all_rows.clone()
+        root.push("ports", .List { items: rows_copy.items })
+        match doctor_result.clone() {
+            .Some(result) => {
+                let provider_obj = std.json.object()
+                match value_get(result.clone(), "provider") {
+                    .Some(value) => provider_obj.push("id", value),
+                    .None => {}
+                }
+                let checks_value = value_get(result.clone(), "providerChecks") ?? empty_json_list()
+                provider_obj.push("checks", checks_value)
+                root.push("provider", provider_obj.finish())
+                let modes_value = value_get(result, "modes") ?? empty_json_list()
+                root.push("modes", modes_value)
+            }
+            .None => {
+                root.push("provider", .Null)
+                root.push("modes", empty_json_list())
+            }
+        }
+        match doctor_error.clone() {
+            .Some(message) => {
+                if !message.is_empty() { root.push("error", .Str { value: message }) }
+            }
+            .None => {}
+        }
+        root.push("status", .Str { value: "ok" })
+        // Rebuild with status first, preserving the rest.
+        let built = root.finish()
+        let rebuilt = std.json.object()
+        let status_value = value_get(built.clone(), "status") ?? .Str { value: "ok" }
+        rebuilt.push("status", status_value)
+        for key in ["ports", "provider", "modes", "error"] {
+            match value_get(built, key) {
+                .Some(value) => rebuilt.push(key.clone(), value),
+                .None => {}
+            }
+        }
+        write_json_value(rebuilt.finish())
+        return 0
+    }
+
+    let cli_port_ids: Vec<str> = []
+    for status in statuses.clone() {
+        if status.available {
+            match status.port {
+                .Some(port) => cli_port_ids.push("${port}"),
+                .None => {}
+            }
+        }
+    }
+    if out.quiet {
+        let joined = if cli_port_ids.is_empty() { "none" } else { std.text.join(cli_port_ids.clone(), ",") }
+        write_out("cli-ports ${joined}\n")
+        match doctor_error.clone() {
+            .Some(message) => {
+                write_err_line("doctor-error ${message}")
+                return 0
+            }
+            .None => {}
+        }
+        let result = match doctor_result.clone() {
+            .Some(value) => value,
+            .None => {
+                write_out("doctor unavailable\n")
+                return 0
+            }
+        }
+        let provider_label = match value_get(result.clone(), "provider") {
+            .Some(value) => {
+                if value_is_truthy(value.clone()) { js_string_value(value) }
+                else if !provider_option.is_empty() { provider_option.clone() }
+                else { "unknown" }
+            }
+            .None => if !provider_option.is_empty() { provider_option.clone() } else { "unknown" },
+        }
+        write_out("provider ${provider_label}\n")
+        let modes_value = value_get(result, "modes") ?? empty_json_list()
+        if modes_value.is_array() {
+            for i in 0..modes_value.len() {
+                let mode_entry = modes_value.at(i) catch { NotFound { .. } => continue }
+                let mode_name = field_text_or(mode_entry.clone(), "mode", "undefined")
+                if is_doctor_mode_ready(mode_entry.clone()) {
+                    write_out("mode ${mode_name} ready\n")
+                    continue
+                }
+                let blockers = list_doctor_mode_blockers(mode_entry)
+                write_out("mode ${mode_name} not-ready ${blockers.len()}\n")
+                for blocker in blockers {
+                    write_out("blocker ${mode_name} ${blocker}\n")
+                }
+            }
+        }
+        return 0
+    }
+
+    intro(out, bold_text(out, "Ports"))
+    for status in statuses.clone() {
+        if status.available {
+            if status.port is .Some(port) {
+                log_status(out, .Success, "port ${port} — CLI (available)", .None)
+            }
+        }
+    }
+    let desktop_unavailable: Vec<u64> = []
+    for status in statuses.clone() {
+        if status.available { continue }
+        let port = match status.port {
+            .Some(value) => value,
+            .None => continue,
+        }
+        if status.line.contains("desktop runtime") {
+            desktop_unavailable.push(port)
+            log_status(out, .Error, "port ${port} — Desktop (tunneling not supported)", .None)
+        } else {
+            log_status(out, .Error, "port ${port} — No running instance", .None)
+        }
+    }
+    if !desktop_unavailable.is_empty() {
+        log_message(out, "Only CLI instances (openchamber serve) support tunneling.")
+    }
+    if cli_port_ids.is_empty() {
+        log_status(out, .Warning, "No CLI instances available for tunneling", .Some("Start one with `openchamber serve`."))
+        outro(out, "No CLI ports available")
+        return 0
+    }
+    let cli_count = cli_port_ids.len()
+    outro(out, "${cli_count} CLI ${if cli_count == 1 { "port" } else { "ports" }} available")
+    write_out("\n")
+    match doctor_profile.clone() {
+        .Some(profile) => {
+            log_status(out, .Info, "Using saved profile for managed-remote checks", .Some("${profile.name} (${profile.provider}/${profile.mode})"))
+            write_out("\n")
+        }
+        .None => {}
+    }
+    match doctor_error.clone() {
+        .Some(message) => {
+            intro(out, bold_text(out, "Provider"))
+            log_status(out, .Error, "Provider diagnostics failed", .Some(message))
+            outro(out, "Failed")
+            return 0
+        }
+        .None => {}
+    }
+    let result = match doctor_result.clone() {
+        .Some(value) => value,
+        .None => {
+            intro(out, bold_text(out, "Provider"))
+            log_status(out, .Warning, "Could not reach a running instance for diagnostics", .None)
+            outro(out, "Unavailable")
+            return 0
+        }
+    }
+    let provider_raw = match value_get(result.clone(), "provider") {
+        .Some(value) => match value {
+            .Str { value } => value.clone(),
+            _ => "unknown",
+        },
+        .None => "unknown",
+    }
+    let provider_label = format_provider_with_icon(provider_raw)
+    intro(out, bold_text(out, "Provider: ${provider_label}"))
+    let provider_checks = value_get(result.clone(), "providerChecks") ?? empty_json_list()
+    let provider_pass_count: u64 = 0
+    if provider_checks.is_array() {
+        for i in 0..provider_checks.len() {
+            let entry = provider_checks.at(i) catch { NotFound { .. } => continue }
+            if entry.is_null() || !value_is_record(entry.clone()) {
+                return fail CliError {
+                    message: "Cannot read properties of ${if entry.is_null() { "null" } else { "undefined" }} (reading 'status')",
+                    exit_code: 1,
+                }
+            }
+            let status = doctor_field_string(entry.clone(), "status") ?? "";
+            let label = doctor_field_string(entry.clone(), "label") ?? "undefined";
+            let detail = doctor_field_truthy_string(entry.clone(), "detail");
+            if status == "pass" {
+                provider_pass_count += 1
+                let line = match detail.clone() {
+                    .Some(text) => "${label} — ${text}",
+                    .None => label.clone(),
+                }
+                log_status(out, .Success, line, .None)
+            } else {
+                match detail.clone() {
+                    .Some(text) => log_status(out, .Error, label.clone(), .Some(text)),
+                    .None => log_status(out, .Error, label.clone(), .None),
+                }
+            }
+        }
+    }
+    let dep_failed = false
+    if provider_checks.is_array() {
+        for i in 0..provider_checks.len() {
+            let entry = provider_checks.at(i) catch { NotFound { .. } => continue }
+            if !value_is_record(entry.clone()) { continue }
+            let id = doctor_field_string(entry.clone(), "id") ?? ""
+            if id == "dependency" || id == "provider_dependency" {
+                let status = doctor_field_string(entry.clone(), "status") ?? ""
+                if status != "pass" { dep_failed = true }
+                break
+            }
+        }
+    }
+    if dep_failed {
+        outro(out, "1 blocker — resolve before checking modes")
+        return 0
+    }
+    outro(out, "${provider_pass_count} ${if provider_pass_count == 1 { "check" } else { "checks" }} passed")
+    write_out("\n")
+    let modes_value = value_get(result, "modes") ?? empty_json_list()
+    if !modes_value.is_array() || modes_value.len() == 0 { return 0 }
+    intro(out, bold_text(out, "Modes"))
+    let total_blockers: u64 = 0
+    let hints: Vec<TroubleshootingHint> = []
+    for i in 0..modes_value.len() {
+        let mode_entry = modes_value.at(i) catch { NotFound { .. } => continue }
+        let mode_name = field_text_or(mode_entry.clone(), "mode", "undefined")
+        if is_doctor_mode_ready(mode_entry.clone()) {
+            let pass_detail: Option<str> = .None
+            match value_get(mode_entry.clone(), "checks") {
+                .Some(checks_value) => {
+                    if checks_value.is_array() {
+                        for j in 0..checks_value.len() {
+                            let check = checks_value.at(j) catch { NotFound { .. } => continue }
+                            if !value_is_record(check.clone()) { continue }
+                            let status = doctor_field_string(check.clone(), "status") ?? ""
+                            if status != "pass" { continue }
+                            let id = doctor_field_string(check.clone(), "id") ?? ""
+                            if id == "startup_readiness" || id == "quick_mode_prerequisites" { continue }
+                            pass_detail = doctor_field_truthy_string(check, "detail")
+                            break
+                        }
+                    }
+                }
+                .None => {}
+            }
+            let suffix = match pass_detail {
+                .Some(text) => " (${text})",
+                .None => "",
+            }
+            log_status(out, .Success, "${mode_name} — Ready${suffix}", .None)
+        } else {
+            let blockers = list_doctor_mode_blockers(mode_entry.clone())
+            total_blockers += blockers.len()
+            let count = blockers.len()
+            let word = if count == 1 { "blocker" } else { "blockers" }
+            let suffix = if count > 0 { " (${count} ${word})" } else { "" }
+            log_status(out, .Error, "${mode_name} — Not ready${suffix}", .None)
+            for blocker in blockers.clone() {
+                log_message(out, "  ${blocker}")
+            }
+            let has_token_issue = false
+            let has_port_issue = false
+            for blocker in blockers.clone() {
+                let lower = std.text.lower(blocker.clone())
+                if lower.contains("token") || lower.contains("unauthorized") || lower.contains("forbidden")
+                    || lower.contains("authentication") || lower.contains("auth") {
+                    has_token_issue = true
+                }
+                if lower.contains("port") || lower.contains("localhost") || lower.contains("127.0.0.1")
+                    || lower.contains("connection refused") || lower.contains("dial tcp") {
+                    has_port_issue = true
+                }
+            }
+            let is_managed_remote = mode_name == "managed-remote"
+            if is_managed_remote && (has_port_issue || has_token_issue) {
+                hints.push(TroubleshootingHint {
+                    key: "managed-remote-port",
+                    code: "[PORT_MISMATCH]",
+                    lines: [
+                        "Cloudflare target must match the active OpenChamber CLI port.",
+                        "Example: `http://127.0.0.1:<port>`",
+                        "If CLI picked a different port, update Cloudflare or run `openchamber serve --port <port>`.",
+                    ],
+                })
+            }
+            if is_managed_remote && has_token_issue {
+                hints.push(TroubleshootingHint {
+                    key: "managed-remote-token",
+                    code: "[QR_PREFETCH_TOKEN]",
+                    lines: [
+                        "Some QR readers pre-fetch scanned URLs.",
+                        "Pre-fetch can consume one-time bootstrap tokens.",
+                        "If validation fails, generate a fresh token/QR and use it immediately in one browser/device.",
+                    ],
+                })
+            }
+        }
+    }
+    let outro_text = if total_blockers > 0 {
+        "Done (${total_blockers} ${if total_blockers == 1 { "issue" } else { "issues" }})"
+    } else { "All modes ready" };
+    outro(out, outro_text)
+    let deduped: Vec<TroubleshootingHint> = []
+    for hint in hints.clone() {
+        let seen = false
+        for existing in deduped.clone() {
+            if existing.key == hint.key { seen = true }
+        }
+        if !seen { deduped.push(hint.clone()) }
+    }
+    if !deduped.is_empty() {
+        write_out("\n")
+        intro(out, bold_text(out, "Suggestion notes"))
+        for hint in deduped.clone() {
+            let detail: Option<str> = if hint.lines.is_empty() { Option.None } else {
+                let prefixed: Vec<str> = []
+                for line in hint.lines.clone() { prefixed.push("  ${line}") }
+                Option.Some(std.text.join(prefixed, "\n"))
+            }
+            log_status(out, .Info, hint.code.clone(), detail)
+        }
+        let hint_count = deduped.len()
+        outro(out, "${hint_count} ${if hint_count == 1 { "suggestion" } else { "suggestions" }}")
+    }
+    0
+}
+
+// ---------------------------------------------------------------------------
+// start
+
+pub fn js_shell_quote(value: str) -> str {
+    if value.is_empty() { return "''" }
+    let safe = true
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+            || c == '.' || c == '_' || c == '-' || c == '/' || c == ':' || c == '='
+        if !ok { safe = false; break }
+    }
+    if safe { return value.clone() }
+    let out = "'"
+    let start: u64 = 0
+    for i in 0..value.len() {
+        if value.byte(i) == '\'' {
+            out.push(value[start..i].clone())
+            out.push("'\"'\"'")
+            start = i + 1
+        }
+    }
+    out.push(value[start..value.len()].clone())
+    out.push("'")
+    out
+}
+
+priv fn format_duration_for_cli(ms: Option<u64>) -> Option<str> {
+    match ms {
+        .Some(value) => {
+            if value == 0 { return .None }
+            if value % 86400000 == 0 { return .Some("${value / 86400000}d") }
+            if value % 3600000 == 0 { return .Some("${value / 3600000}h") }
+            if value % 60000 == 0 { return .Some("${value / 60000}m") }
+            if value % 1000 == 0 { return .Some("${value / 1000}s") }
+            .Some("${value}ms")
+        }
+        .None => .None,
+    }
+}
+
+pub fn build_tunnel_replay_command(
+    port: u64,
+    provider: str,
+    mode: str,
+    profile_name: Option<str>,
+    config_present: bool,
+    config_path: Option<str>,
+    hostname: Option<str>,
+    https_port: Option<str>,
+    connect_ttl_ms: Option<u64>,
+    session_ttl_ms: Option<u64>,
+    qr: bool,
+    no_qr: bool,
+    include_token_placeholder: bool,
+    token_via_stdin: bool,
+    token_file_provided: bool,
+) -> str {
+    let parts: Vec<str> = ["openchamber", "tunnel", "start"]
+    if port > 0 { parts.push("--port"); parts.push("${port}") }
+    match profile_name {
+        .Some(value) => if !value.is_empty() { parts.push("--profile"); parts.push(js_shell_quote(value)) },
+        .None => {}
+    }
+    if !provider.is_empty() { parts.push("--provider"); parts.push(js_shell_quote(provider)) }
+    if !mode.is_empty() { parts.push("--mode"); parts.push(js_shell_quote(mode)) }
+    if config_present {
+        match config_path.clone() {
+            .Some(value) => {
+                if !value.trim().is_empty() { parts.push("--config"); parts.push(js_shell_quote(value)) }
+            }
+            .None => {}
+        }
+    }
+    match hostname.clone() {
+        .Some(value) => if !value.trim().is_empty() { parts.push("--hostname"); parts.push(js_shell_quote(value)) },
+        .None => {}
+    }
+    match https_port.clone() {
+        .Some(value) => {
+            let parsed = std.num.parse_u64(value.trim()) catch {
+                std.Malformed { .. } | std.Overflow { .. } => 0u64,
+            }
+            if parsed > 0 || value.trim() == "0" {
+                parts.push("--https-port"); parts.push("${parsed}")
+            }
+        }
+        .None => {}
+    }
+    match format_duration_for_cli(connect_ttl_ms) {
+        .Some(text) => { parts.push("--connect-ttl"); parts.push(text) }
+        .None => {}
+    }
+    match format_duration_for_cli(session_ttl_ms) {
+        .Some(text) => { parts.push("--session-ttl"); parts.push(text) }
+        .None => {}
+    }
+    if qr { parts.push("--qr") }
+    if no_qr { parts.push("--no-qr") }
+    if include_token_placeholder {
+        if token_via_stdin {
+            parts.push("--token-stdin")
+        } else if token_file_provided {
+            parts.push("--token-file")
+            parts.push("<redacted>")
+        } else {
+            parts.push("--token")
+            parts.push("<redacted>")
+        }
+    }
+    std.text.join(parts, " ")
+}
+
+pub fn build_tunnel_profile_add_command(provider: str, hostname: str) -> str {
+    let chosen_provider = if provider.is_empty() { "cloudflare" } else { provider }
+    let chosen_hostname = if hostname.is_empty() { "<hostname>" } else { hostname }
+    let parts: Vec<str> = [
+        "openchamber", "tunnel", "profile", "add",
+        "--provider", js_shell_quote(chosen_provider),
+        "--mode", "managed-remote",
+        "--name", "<name>",
+        "--hostname", js_shell_quote(chosen_hostname),
+        "--token", "<token>",
+    ]
+    std.text.join(parts, " ")
+}
+
+priv fn generate_ui_password() -> str needs { std.sys.Random } {
+    let charset = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
+    let bytes = std.sys.Random.bytes(16) ?? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let out = ""
+    for i in 0..16 {
+        let index = bytes[i].to_u64() % charset.len()
+        out.push(charset[index..index + 1].clone())
+    }
+    out
+}
+
+priv fn is_truthy_env(value: Option<str>) -> bool {
+    match value {
+        .Some(raw) => {
+            let normalized = std.text.lower(raw.trim())
+            if normalized.is_empty() { return false }
+            !(normalized == "0" || normalized == "false" || normalized == "no")
+        }
+        .None => false,
+    }
+}
+
+priv fn should_display_tunnel_qr(options: Options, out: Output) -> bool needs { std.sys.Env } {
+    if out.json { return false }
+    if out.quiet { return false }
+    if options.explicit_qr { return options.qr }
+    if !out.tty { return false }
+    !is_truthy_env(std.sys.Env.var("CI"))
+}
+
+pub fn tunnel_qr_text(url: str) -> str {
+    "\n📱 Scan this QR code to access the tunnel:\n\n${qr_small_text(url)}\n\n"
+}
+
+priv fn display_tunnel_qr(url: str) needs { std.sys.Stdio } {
+    write_out(tunnel_qr_text(url))
+}
+
+priv fn inspect_attachability(port: u64, require_healthy: bool) -> (bool, str) needs { http.Client, std.sys.Env, std.sys.Fs } {
+    let info = fetch_system_info_from_port(port, .None)
+    match info.clone() {
+        .None => return (false, "unreachable"),
+        .Some(_) => {}
+    }
+    let info_value = info ?? return (false, "unreachable")
+    if is_desktop_runtime_for_port(.Some(info_value.clone()), port) {
+        return (false, "desktop")
+    }
+    if require_healthy {
+        if !is_server_health_ready(port, 1200) { return (false, "unhealthy") }
+    }
+    (true, "ok")
+}
+
+priv struct TunnelAutoStartOutcome {
+    started: bool
+    port: u64
+    messages: Vec<std.json.Value>
+    generated_password: Option<str>
+}
+
+priv fn tunnel_auto_start_error_message(result: NativeResult) -> str {
+    let parsed = std.json.Value.parse(result.stdout.clone()) catch { std.json.Bad { .. } => std.json.Value.Null }
+    if parsed.is_object() {
+        match value_get(parsed.clone(), "error") {
+            .Some(error_value) => {
+                match value_get(error_value, "message") {
+                    .Some(message_value) => {
+                        if message_value.is_str() { return message_value.as_str() ?? "" }
+                    }
+                    .None => {}
+                }
+            }
+            .None => {}
+        }
+    }
+    let raw = if !result.stderr.trim().is_empty() { result.stderr.trim().clone() } else { result.stdout.trim().clone() }
+    if raw.starts_with("Error: ") { return raw[7..raw.len()].clone() }
+    raw
+}
+
+priv fn host_socket_address(host: str, port: u64) -> Option<std.sys.SocketAddr> {
+    let h = host.trim().clone()
+    if h == "localhost" || h == "127.0.0.1" {
+        return .Some(std.sys.SocketAddr.localhost(port.to_u16()))
+    }
+    if h == "0.0.0.0" { return .Some(std.sys.SocketAddr.unspecified(port.to_u16())) }
+    if h == "::" || h == "[::]" { return .Some(std.sys.SocketAddr.unspecified_v6(port.to_u16())) }
+    let raw = if h.starts_with("[") && h.ends_with("]") && h.len() >= 2 {
+        h[1..h.len() - 1].clone()
+    } else { h.clone() }
+    let parsed = std.sys.SocketAddr.parse_ip(raw, port.to_u16()) catch {
+        std.Malformed { .. } => return Option.None,
+    }
+    Option.Some(parsed)
+}
+
+pub fn is_port_available(port: u64, host: str) -> bool needs { std.sys.Net } {
+    if port == 0 || port > 65535 { return false }
+    let addr = host_socket_address(host.clone(), port) ?? return false
+    let fd = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 1 }) catch {
+        std.sys.IoError { .. } => return false,
+    }
+    std.sys.Net.close(move fd) catch { std.sys.IoError { .. } => return true }
+    true
+}
+
+priv fn tunnel_validate_explicit_serve(options: Options) -> () needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Net } fails { CliError } {
+    let target = options.port
+    let effective_host = configured_bind_host(options.host.clone())
+    let info = fetch_system_info_from_port(target, Option.Some(effective_host.clone()))
+    match info {
+        .Some(system_info) => {
+            if system_info.runtime == "desktop" {
+                return fail CliError {
+                    message: "Port ${target} is used by OpenChamber Desktop app. Choose another port or stop the desktop app.",
+                    exit_code: 1,
+                }
+            }
+            if !system_info.runtime.is_empty() {
+                return fail CliError {
+                    message: "OpenChamber is already running on port ${target}. Use `openchamber status` or `openchamber stop --port ${target}`.",
+                    exit_code: 1,
+                }
+            }
+        }
+        .None => {}
+    }
+    if !is_port_available(target, effective_host.clone()) {
+        // A second probe distinguishes a desktop app that answered the first time too slowly.
+        match fetch_system_info_from_port(target, Option.Some(effective_host)) {
+            .Some(system_info) => if system_info.runtime == "desktop" {
+                return fail CliError {
+                    message: "Port ${target} is used by OpenChamber Desktop app. Choose another port or stop the desktop app.",
+                    exit_code: 1,
+                }
+            },
+            .None => {}
+        }
+        return fail CliError {
+            message: "Port ${target} is already in use by another process.",
+            exit_code: 1,
+        }
+    }
+}
+
+priv fn tunnel_auto_start_server(options: Options, explicit: bool, out: Output) -> TunnelAutoStartOutcome needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Stdio } fails { CliError } {
+    match std.sys.Env.var("OPENCHAMBER_UI_PASSWORD_FILE") {
+        .Some(_) => {
+            return fail CliError {
+                message: "Tunnel start cannot auto-start a server with OPENCHAMBER_UI_PASSWORD_FILE. Run `openchamber serve`, sign in, and start the tunnel from the UI.",
+                exit_code: 4,
+            }
+        }
+        .None => {}
+    }
+    let has_password = match options.ui_password.clone() {
+        .Some(value) => !value.trim().is_empty(),
+        .None => false,
+    }
+    let generated: Option<str> = if has_password { Option.None } else { Option.Some(generate_ui_password()) }
+    let effective_password = match generated.clone() {
+        .Some(value) => value,
+        .None => match options.ui_password.clone() {
+            .Some(value) => value,
+            .None => "",
+        },
+    }
+    if explicit {
+        tunnel_validate_explicit_serve(options.clone())?
+    }
+    if options.dry_run {
+        return TunnelAutoStartOutcome { started: false, port: options.port, messages: [], generated_password: generated }
+    }
+    let serve_options = ServeNativeOptions {
+        port: options.port,
+        explicit_port: explicit,
+        host: options.host.clone(),
+        ui_password: Option.Some(effective_password),
+        explicit_ui_password: true,
+        api_only: options.api_only,
+        foreground: false,
+        json: true,
+        quiet: false,
+        plain: true,
+    }
+    let serve_spin = out.human && tunnel_can_prompt(out)
+    if serve_spin { spinner_start(out) }
+    let result = native_serve(serve_options)
+    let success = match result.code {
+        .Some(code) => code == 0,
+        .None => false,
+    }
+    if !success {
+        return fail CliError { message: tunnel_auto_start_error_message(result), exit_code: 1 }
+    }
+    if serve_spin { spinner_clear(out) }
+    let parsed = std.json.Value.parse(result.stdout.clone()) catch {
+        std.json.Bad { .. } => return fail CliError { message: "OpenChamber daemon did not report its port.", exit_code: 1 },
+    }
+    let port = json_u64(parsed.clone(), "port") ?? return fail CliError { message: "OpenChamber daemon did not report its port.", exit_code: 1 }
+    let messages: Vec<std.json.Value> = []
+    match value_get(parsed, "messages") {
+        .Some(list) => if list.is_array() {
+            for i in 0..list.len() {
+                let item = list.at(i) catch { NotFound { .. } => continue }
+                messages.push(item.clone())
+            }
+        },
+        .None => {}
+    }
+    TunnelAutoStartOutcome {
+        started: true,
+        port,
+        messages,
+        generated_password: generated,
+    }
+}
+
+priv struct TargetResolution {
+    instance: Option<Instance>
+    auto_started: bool
+    generated_password: Option<str>
+    messages: Vec<std.json.Value>
+}
+
+priv fn resolve_start_target(options: Options, out: Output) -> TargetResolution needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Stdio } fails { CliError } {
+    let running = discover_running_instances(.None, options.dry_run)
+    if options.explicit_port {
+        for entry in running.clone() {
+            if entry.port == options.port {
+                let (attachable, reason) = inspect_attachability(entry.port, true)
+                if !attachable {
+                    if reason == "desktop" {
+                        return fail CliError {
+                            message: "Port ${options.port} is used by OpenChamber Desktop app. Tunnel attach requires a CLI instance from `openchamber serve`.",
+                            exit_code: 1,
+                        }
+                    }
+                    return fail CliError {
+                        message: "Port ${options.port} is not an attachable OpenChamber tunnel instance. Ensure it is healthy and running OpenChamber CLI runtime.",
+                        exit_code: 1,
+                    }
+                }
+                return TargetResolution { instance: Option.Some(entry.clone()), auto_started: false, generated_password: Option.None, messages: [] }
+            }
+        }
+        let system_info = fetch_system_info_from_port(options.port, options.host.clone())
+        if is_desktop_runtime_for_port(system_info, options.port) {
+            return fail CliError {
+                message: "Port ${options.port} is used by OpenChamber Desktop app. Tunnel attach requires a CLI instance from `openchamber serve`.",
+                exit_code: 1,
+            }
+        }
+        let auto = tunnel_auto_start_server(options.clone(), true, out)?
+        if options.dry_run {
+            return TargetResolution { instance: Option.None, auto_started: false, generated_password: auto.generated_password, messages: auto.messages }
+        }
+        let running_after = discover_running_instances(.None, false)
+        for entry in running_after {
+            if entry.port == options.port {
+                return TargetResolution { instance: Option.Some(entry.clone()), auto_started: true, generated_password: auto.generated_password, messages: auto.messages }
+            }
+        }
+        return fail CliError { message: "No running OpenChamber instance found on port ${options.port}.", exit_code: 1 }
+    }
+    let attachable_entries: Vec<Instance> = []
+    let saw_desktop = false
+    for entry in running.clone() {
+        let (attachable, reason) = inspect_attachability(entry.port, true)
+        if reason == "desktop" { saw_desktop = true }
+        if attachable { attachable_entries.push(entry.clone()) }
+    }
+    if attachable_entries.len() == 1 {
+        return TargetResolution { instance: Option.Some(attachable_entries[0].clone()), auto_started: false, generated_password: Option.None, messages: [] }
+    }
+    if attachable_entries.len() > 1 {
+        let ports: Vec<str> = []
+        for entry in attachable_entries { ports.push("${entry.port}") }
+        return fail CliError {
+            message: "Multiple attachable OpenChamber instances found: ${std.text.join(ports, ", ")}. Use --port <port> or --all.",
+            exit_code: 1,
+        }
+    }
+    let auto = tunnel_auto_start_server(options.clone(), false, out)?
+    if options.dry_run {
+        return TargetResolution { instance: Option.None, auto_started: false, generated_password: auto.generated_password, messages: auto.messages }
+    }
+    let running_after = discover_running_instances(.None, false)
+    let started: Option<Instance> = {
+        let found = false
+        let chosen: Option<Instance> = Option.None
+        for entry in running_after.clone() {
+            if entry.port == auto.port {
+                chosen = Option.Some(entry.clone())
+                found = true
+                break
+            }
+        }
+        if found { chosen } else { get_latest_instance(running_after) }
+    }
+    match started {
+        .Some(entry) => {
+            return TargetResolution {
+                instance: Option.Some(entry),
+                auto_started: true,
+                generated_password: auto.generated_password,
+                messages: auto.messages,
+            }
+        }
+        .None => {}
+    }
+    if saw_desktop {
+        return fail CliError { message: "Only OpenChamber Desktop instance(s) detected. Tunnel attach requires a CLI instance from `openchamber serve`.", exit_code: 1 }
+    }
+    fail CliError { message: "No attachable OpenChamber instance found. Start one with `openchamber serve`.", exit_code: 1 }
+}
+
+priv struct JsonEntry {
+    key: str
+    value: std.json.Value
+}
+
+priv fn entries_upsert(mut entries: Vec<JsonEntry>, key: str, value: std.json.Value) -> Vec<JsonEntry> {
+    for i in 0..entries.len() {
+        if entries[i].key == key {
+            entries[i].value = value.clone()
+            return entries.clone()
+        }
+    }
+    entries.push(JsonEntry { key: key.clone(), value: value.clone() })
+    entries.clone()
+}
+
+priv fn entries_to_object(entries: Vec<JsonEntry>) -> std.json.Value {
+    let obj = std.json.object()
+    for entry in entries {
+        obj.push(entry.key, entry.value)
+    }
+    obj.finish()
+}
+
+priv fn entries_get(entries: [JsonEntry], key: str) -> Option<std.json.Value> {
+    for entry in entries {
+        if entry.key == key { return .Some(entry.value.clone()) }
+    }
+    .None
+}
+
+priv fn value_array_from(rows: Vec<std.json.Value>) -> std.json.Value {
+    let copy = rows.clone()
+    .List { items: copy.items }
+}
+
+priv fn messages_status(messages_value: Option<std.json.Value>) -> str {
+    let messages = match messages_value {
+        .Some(value) => value,
+        .None => return "ok",
+    }
+    if !messages.is_array() { return "ok" }
+    let has_warning = false
+    let has_error = false
+    for i in 0..messages.len() {
+        let item = messages.at(i) catch { NotFound { .. } => continue }
+        if !value_is_record(item.clone()) { continue }
+        match value_get(item.clone(), "level") {
+            .Some(level) => match level {
+                .Str { value } => {
+                    if value == "error" { has_error = true }
+                    else if value == "warning" { has_warning = true }
+                }
+                _ => {}
+            },
+            .None => {}
+        }
+    }
+    if has_error { return "error" }
+    if has_warning { return "warning" }
+    "ok"
+}
+
+priv fn print_json_entries(base: Vec<JsonEntry>) needs { std.sys.Stdio } {
+    let base_status = entries_get(base.clone(), "status")
+    let normalized = match base_status.clone() {
+        .Some(status_value) => match status_value {
+            .Str { value } => if value == "ok" || value == "warning" || value == "error" { value.clone() } else {
+                messages_status(entries_get(base.clone(), "messages"))
+            },
+            _ => messages_status(entries_get(base.clone(), "messages")),
+        },
+        .None => messages_status(entries_get(base.clone(), "messages")),
+    }
+    let status_value: std.json.Value = match base_status {
+        .Some(value) => value,
+        .None => .Str { value: normalized },
+    }
+    let entries: Vec<JsonEntry> = [JsonEntry { key: "status", value: status_value }]
+    for entry in base {
+        if entry.key == "status" { continue }
+        entries.push(entry.clone())
+    }
+    write_json_value(entries_to_object(entries))
+}
+
+priv fn validate_connect_ttl_text(value: str) -> Option<str> {
+    match try parse_ttl_ms_or_throw(value, "--connect-ttl", 60000, 86400000) {
+        .Ok(_) => Option.None,
+        .Err(error) => Option.Some(error.message),
+    }
+}
+
+priv fn validate_session_ttl_text(value: str) -> Option<str> {
+    match try parse_ttl_ms_or_throw(value, "--session-ttl", 300000, 2592000000) {
+        .Ok(_) => Option.None,
+        .Err(error) => Option.Some(error.message),
+    }
+}
+
+priv fn tunnel_start_run(mut options: Options, out: Output) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.os.Libc } fails { CliError } {
+    let provider_raw = match options.provider.clone() {
+        .Some(value) => {
+            let trimmed = value.trim()
+            if trimmed.is_empty() { "" } else { std.text.lower(trimmed) }
+        }
+        .None => "",
+    }
+    let mode_raw = match options.mode.clone() {
+        .Some(value) => {
+            let trimmed = value.trim()
+            if trimmed.is_empty() { "" } else { std.text.lower(trimmed) }
+        }
+        .None => "",
+    }
+    let provider = provider_raw
+    let mode = mode_raw
+    let resolved_token = resolve_token(options.clone())?
+    let token: Option<str> = match resolved_token.clone() {
+        .Some(value) => Option.Some(value),
+        .None => Option.None,
+    }
+    let hostname: Option<str> = options.hostname.clone()
+    let selected_profile: Option<TunnelProfile> = Option.None
+
+    if options.explicit_port {
+        assert_safe_browser_port(options.port, "Tunnel start")?
+    }
+    match options.profile.clone() {
+        .Some(profile_value) => {
+            if !profile_value.trim().is_empty() {
+                let store = ensure_tunnel_profiles_migrated(!out.json && !out.quiet, options.dry_run)
+                let lookup_provider: Option<str> = if !provider.is_empty() { Option.Some(provider.clone()) } else { options.provider.clone() }
+                match resolve_profile_by_name(store.profiles, profile_value, lookup_provider) {
+                    .Ok(profile) => {
+                        selected_profile = Option.Some(profile.clone())
+                        if provider.is_empty() { provider = profile.provider.clone() }
+                        if mode.is_empty() { mode = profile.mode.clone() }
+                        let token_present = match token.clone() {
+                            .Some(value) => !value.trim().is_empty(),
+                            .None => false,
+                        }
+                        if !token_present { token = Option.Some(profile.token.clone()) }
+                        let has_explicit_hostname = match options.hostname.clone() {
+                            .Some(value) => !value.trim().is_empty(),
+                            .None => false,
+                        }
+                        if !has_explicit_hostname { hostname = Option.Some(profile.hostname.clone()) }
+                    }
+                    .Err(message) => return fail CliError { message, exit_code: 1 },
+                }
+            }
+        }
+        .None => {}
+    }
+    if selected_profile.is_none() && mode.is_empty() && tunnel_can_prompt(out) {
+        let store = ensure_tunnel_profiles_migrated(!out.json && !out.quiet, options.dry_run)
+        if store.profiles.len() > 0 {
+            let profile_choices: Vec<SelectOption> = [
+                option("__mode__", "Choose a mode manually", .None),
+            ]
+            for profile in store.profiles.clone() {
+                profile_choices.push(option(profile.id.clone(), "${profile.name} (${profile.provider}/${profile.mode})", .Some(profile.hostname.clone())))
+            }
+            let choice = match select("Start from a saved profile or choose a mode?", profile_choices) {
+                .Some(value) => value,
+                .None => {
+                    cancel("Tunnel start cancelled.")
+                    return 0
+                }
+            }
+            if choice != "__mode__" {
+                for profile in store.profiles.clone() {
+                    if profile.id == choice {
+                        selected_profile = Option.Some(profile.clone())
+                        if provider.is_empty() { provider = profile.provider.clone() }
+                        if mode.is_empty() { mode = profile.mode.clone() }
+                        let token_present = match token.clone() {
+                            .Some(value) => !value.trim().is_empty(),
+                            .None => false,
+                        }
+                        if !token_present { token = Option.Some(profile.token.clone()) }
+                        let has_explicit_hostname = match options.hostname.clone() {
+                            .Some(value) => !value.trim().is_empty(),
+                            .None => false,
+                        }
+                        if !has_explicit_hostname { hostname = Option.Some(profile.hostname.clone()) }
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    if provider.is_empty() { provider = "cloudflare" }
+    if mode.is_empty() && tunnel_can_prompt(out) {
+        let mode_choices = tunnel_provider_mode_choices(provider.clone())
+        if mode_choices.len() > 1 {
+            let choices: Vec<SelectOption> = []
+            for choice in mode_choices {
+                choices.push(option(choice.key.clone(), "${choice.key} — ${choice.label}", choice.hint))
+            }
+            let message = "Select tunnel mode for ${format_provider_with_icon(provider.clone())}"
+            match select(message, choices) {
+                .Some(value) => mode = value,
+                .None => {
+                    cancel("Tunnel start cancelled.")
+                    return 0
+                }
+            }
+        }
+    }
+    let default_caps_mode = default_mode_for_provider(provider.clone())
+    if mode.is_empty() { mode = default_caps_mode }
+    if mode.is_empty() { mode = "quick" }
+
+    if mode == "managed-remote" {
+        let hostname_present = match hostname.clone() {
+            .Some(value) => !value.trim().is_empty(),
+            .None => false,
+        }
+        if !hostname_present {
+            if tunnel_can_prompt(out) {
+                let profiles_store = ensure_tunnel_profiles_migrated(!out.json && !out.quiet, options.dry_run)
+                let best_updated: f64 = -1.0
+                let last_hostname = ""
+                for profile in profiles_store.profiles {
+                    if profile.provider == provider && profile.mode == "managed-remote" {
+                        if profile.updated_at > best_updated {
+                            best_updated = profile.updated_at
+                            last_hostname = normalize_profile_hostname(Option.Some(profile.hostname.clone()))
+                        }
+                    }
+                }
+                let suggested = if last_hostname.is_empty() { "app.example.com".clone() } else { last_hostname }
+                let entered = match text(
+                    "Enter managed-remote tunnel hostname",
+                    .Some(suggested.clone()),
+                    .Some(suggested),
+                    { value => if value.trim().is_empty() { Option.Some("Hostname is required.".clone()) } else { Option.None } },
+                ) {
+                    .Some(value) => value,
+                    .None => {
+                        cancel("Tunnel start cancelled.")
+                        return 0
+                    }
+                }
+                hostname = Option.Some(entered.trim().clone())
+            } else {
+                return fail CliError { message: "Managed-remote mode requires --hostname <hostname>.", exit_code: 1 }
+            }
+        }
+        let token_present = match token.clone() {
+            .Some(value) => !value.trim().is_empty(),
+            .None => false,
+        }
+        if !token_present {
+            if tunnel_can_prompt(out) {
+                let entered = match password("Enter managed-remote tunnel token") {
+                    .Some(value) => value,
+                    .None => {
+                        cancel("Tunnel start cancelled.")
+                        return 0
+                    }
+                }
+                if entered.trim().is_empty() {
+                    cancel("Tunnel start cancelled.")
+                    return 0
+                }
+                token = Option.Some(entered.trim().clone())
+            } else {
+                return fail CliError { message: "Managed-remote mode requires a token (--token, --token-file, or --token-stdin).", exit_code: 1 }
+            }
+        }
+        if selected_profile.is_none() && tunnel_can_prompt(out) {
+            let run_choices: Vec<SelectOption> = [
+                option("run", "Run once", .Some("Do not save profile")),
+                option("save-run", "Save profile and run", .Some("Reuse with --profile later")),
+            ]
+            let run_choice = match select("Run once, or save profile and run?", run_choices) {
+                .Some(value) => value,
+                .None => {
+                    cancel("Tunnel start cancelled.")
+                    return 0
+                }
+            }
+            if run_choice == "save-run" {
+                let hostname_text = match hostname.clone() {
+                    .Some(value) => value,
+                    .None => "",
+                }
+                let suggested_name = suggest_profile_name_from_hostname(Option.Some(hostname_text))
+                let entered_profile_name = match text(
+                    "Profile name",
+                    .Some(suggested_name.clone()),
+                    .Some(suggested_name),
+                    { value => if normalize_profile_name(Option.Some(value.clone())).is_empty() { Option.Some("Profile name is required.".clone()) } else { Option.None } },
+                ) {
+                    .Some(value) => value,
+                    .None => {
+                        cancel("Tunnel start cancelled.")
+                        return 0
+                    }
+                }
+                let desired_name = normalize_profile_name(Option.Some(entered_profile_name))
+                let store = ensure_tunnel_profiles_migrated(!out.json && !out.quiet, options.dry_run)
+                let existing_index = find_profile_index(store.profiles, provider.clone(), desired_name.clone())
+                if existing_index is .Some(_) {
+                    let overwrite_message = "Profile '${desired_name}' already exists. Overwrite and run?"
+                    match confirm(overwrite_message) {
+                        .Some(true) => {}
+                        .Some(false) => {
+                            cancel("Tunnel start cancelled.")
+                            return 0
+                        }
+                        .None => {
+                            cancel("Tunnel start cancelled.")
+                            return 0
+                        }
+                    }
+                }
+                let profile_hostname = match hostname.clone() {
+                    .Some(value) => value,
+                    .None => "",
+                }
+                let profile_token = match token.clone() {
+                    .Some(value) => value,
+                    .None => "",
+                }
+                let now = now_ms()
+                let next_profiles: Vec<TunnelProfile> = store.profiles.clone()
+                match existing_index {
+                    .Some(index) => {
+                        let current = next_profiles[index]
+                        next_profiles[index] = TunnelProfile {
+                            id: current.id.clone(),
+                            name: current.name.clone(),
+                            provider: current.provider.clone(),
+                            mode: "managed-remote".clone(),
+                            hostname: profile_hostname.clone(),
+                            token: profile_token.clone(),
+                            created_at: current.created_at,
+                            updated_at: now,
+                        }
+                    }
+                    .None => {
+                        next_profiles.push(TunnelProfile {
+                            id: new_uuid(),
+                            name: desired_name.clone(),
+                            provider: provider.clone(),
+                            mode: "managed-remote".clone(),
+                            hostname: profile_hostname.clone(),
+                            token: profile_token.clone(),
+                            created_at: now,
+                            updated_at: now,
+                        })
+                    }
+                }
+                if !options.dry_run {
+                    write_tunnel_profiles(next_profiles.clone())?
+                    write_managed_remote_pairs(next_profiles.clone())?
+                }
+                match find_profile_index(next_profiles.clone(), provider.clone(), desired_name.clone()) {
+                    .Some(index) => selected_profile = Option.Some(next_profiles[index].clone()),
+                    .None => selected_profile = Option.None,
+                }
+            }
+        }
+        let token_flag_present = options.token.is_some()
+        let token_file_present = match options.token_file.clone() {
+            .Some(value) => !value.trim().is_empty(),
+            .None => false,
+        }
+        if token_flag_present && !token_file_present && !options.token_stdin && tunnel_can_prompt(out) {
+            box(
+                "Token passed via --token is visible in your shell history and process list.
+Consider using --token-file or --token-stdin for better security.",
+                "Security Warning",
+            )
+        }
+    }
+
+    if mode == "managed-local" {
+        let has_config_path = if options.config_present {
+            match options.config_path.clone() {
+                .Some(value) => !value.trim().is_empty(),
+                .None => false,
+            }
+        } else { false }
+        if !has_config_path && tunnel_can_prompt(out) {
+            let last_config_path = read_last_managed_local_config_path()
+            let default_config_path = default_cloudflared_config_path()
+            let suggested_config_path = if !last_config_path.is_empty() { last_config_path } else { default_config_path.clone() }
+            let suggested_found = is_readable_regular_file(suggested_config_path.clone())
+            let default_found = is_readable_regular_file(default_config_path.clone())
+            if suggested_found || default_found {
+                let found_path = if suggested_found { suggested_config_path.clone() } else { default_config_path.clone() }
+                let config_choices: Vec<SelectOption> = [
+                    option("default", "Use found config", .Some(found_path.clone())),
+                    option("custom", "Enter config path", .None),
+                ]
+                let config_choice = match select("Managed-local config", config_choices) {
+                    .Some(value) => value,
+                    .None => {
+                        cancel("Tunnel start cancelled.")
+                        return 0
+                    }
+                }
+                if config_choice == "default" {
+                    options.config_path = Option.Some(found_path)
+                    options.config_present = true
+                }
+            }
+            let still_missing = if options.config_present {
+                match options.config_path.clone() {
+                    .Some(value) => value.trim().is_empty(),
+                    .None => true,
+                }
+            } else { true }
+            if still_missing {
+                let entered_path = match text(
+                    "Enter managed-local config path",
+                    .Some(suggested_config_path.clone()),
+                    .Some(suggested_config_path),
+                    { value => if value.trim().is_empty() { Option.Some("Config path is required.".clone()) } else { Option.None } },
+                ) {
+                    .Some(value) => value,
+                    .None => {
+                        cancel("Tunnel start cancelled.")
+                        return 0
+                    }
+                }
+                options.config_path = Option.Some(entered_path.trim().clone())
+                options.config_present = true
+            }
+            let chosen_path = match options.config_path.clone() {
+                .Some(value) => value,
+                .None => "",
+            }
+            if !options.dry_run && !chosen_path.trim().is_empty() {
+                write_last_managed_local_config_path(chosen_path) ?? ()
+            }
+        }
+    }
+
+    let connect_ttl_raw: Option<str> = options.connect_ttl.clone()
+    let session_ttl_raw: Option<str> = options.session_ttl.clone()
+    let should_prompt_ttl = connect_ttl_raw.is_none() && session_ttl_raw.is_none() && tunnel_can_prompt(out)
+    let connect_choice_raw = connect_ttl_raw
+    let session_choice_raw = session_ttl_raw
+    if should_prompt_ttl {
+        let connect_choices: Vec<SelectOption> = [
+            option("180000", "3m", .None),
+            option("1800000", "30m", .None),
+            option("7200000", "2h", .None),
+            option("28800000", "8h", .None),
+            option("86400000", "24h", .None),
+            option("__custom__", "Custom", .None),
+        ]
+        let connect_choice = match select("Select connect-link TTL", connect_choices) {
+            .Some(value) => value,
+            .None => {
+                cancel("Tunnel start cancelled.")
+                return 0
+            }
+        }
+        if connect_choice == "__custom__" {
+            let entered = match text(
+                "Enter connect-link TTL (e.g. 30m, 2h, 1d)",
+                .Some("30m".clone()),
+                Option.None,
+                validate_connect_ttl_text,
+            ) {
+                .Some(value) => value,
+                .None => {
+                    cancel("Tunnel start cancelled.")
+                    return 0
+                }
+            }
+            connect_choice_raw = Option.Some(entered.trim().clone())
+        } else {
+            connect_choice_raw = Option.Some(connect_choice)
+        }
+        let session_choices: Vec<SelectOption> = [
+            option("3600000", "1h", .None),
+            option("28800000", "8h", .None),
+            option("43200000", "12h", .None),
+            option("86400000", "24h", .None),
+            option("604800000", "1w", .None),
+            option("2592000000", "30d", .None),
+            option("__custom__", "Custom", .None),
+        ]
+        let session_choice = match select("Select session TTL", session_choices) {
+            .Some(value) => value,
+            .None => {
+                cancel("Tunnel start cancelled.")
+                return 0
+            }
+        }
+        if session_choice == "__custom__" {
+            let entered = match text(
+                "Enter session TTL (e.g. 8h, 24h, 1d)",
+                .Some("8h".clone()),
+                Option.None,
+                validate_session_ttl_text,
+            ) {
+                .Some(value) => value,
+                .None => {
+                    cancel("Tunnel start cancelled.")
+                    return 0
+                }
+            }
+            session_choice_raw = Option.Some(entered.trim().clone())
+        } else {
+            session_choice_raw = Option.Some(session_choice)
+        }
+    }
+    let connect_ttl_ms: Option<u64> = match connect_choice_raw {
+        .Some(value) => Option.Some(parse_ttl_ms_or_throw(value, "--connect-ttl", 60000, 86400000)?),
+        .None => Option.None,
+    }
+    let session_ttl_ms: Option<u64> = match session_choice_raw {
+        .Some(value) => Option.Some(parse_ttl_ms_or_throw(value, "--session-ttl", 300000, 2592000000)?),
+        .None => Option.None,
+    }
+
+    if !options.explicit_port && tunnel_can_prompt(out) {
+        let running_instances = discover_running_instances(.None, options.dry_run)
+        if running_instances.len() > 1 {
+            let safe_instances: Vec<Instance> = []
+            for entry in running_instances {
+                if !is_unsafe_browser_port(entry.port) { safe_instances.push(entry.clone()) }
+            }
+            if safe_instances.is_empty() {
+                return fail CliError {
+                    message: "All discovered OpenChamber instance ports are browser-unsafe. Start or target a safe port (3000, 5173, 8080, or high ephemeral).",
+                    exit_code: 2,
+                }
+            }
+            let attachable_safe: Vec<Instance> = []
+            for entry in safe_instances {
+                let (attachable, _) = inspect_attachability(entry.port, true)
+                if attachable { attachable_safe.push(entry.clone()) }
+            }
+            if attachable_safe.is_empty() {
+                return fail CliError {
+                    message: "No attachable OpenChamber CLI instances found on safe ports. Start one with `openchamber serve --port 3000`.",
+                    exit_code: 2,
+                }
+            }
+            let selected_port: Option<u64> = if options.dry_run {
+                if attachable_safe.len() > 0 { Option.Some(attachable_safe[0].port) } else { Option.None }
+            } else {
+                let port_choices: Vec<SelectOption> = []
+                for entry in attachable_safe {
+                    port_choices.push(option("${entry.port}", "port ${entry.port}", .None))
+                }
+                match select("Select OpenChamber instance port", port_choices) {
+                    .Some(value) => {
+                        let parsed_port = std.num.parse_u64(value.trim()) catch {
+                            std.Malformed { .. } | std.Overflow { .. } => 0u64,
+                        }
+                        if parsed_port > 0 { Option.Some(parsed_port) } else { Option.None }
+                    }
+                    .None => {
+                        cancel("Tunnel start cancelled.")
+                        return 0
+                    }
+                }
+            }
+            match selected_port {
+                .Some(port) => {
+                    options.port = port
+                    options.explicit_port = true
+                }
+                .None => {}
+            }
+        }
+    }
+
+    let target = resolve_start_target(options.clone(), out)?
+    let generated_password = target.generated_password.clone()
+    let json_messages = target.messages.clone()
+    if options.dry_run || target.instance.is_none() {
+        if out.json {
+            let root = std.json.object()
+            root.push("status", .Str { value: "ok" })
+            root.push("ok", .Bool { value: true })
+            root.push("dryRun", .Bool { value: true })
+            root.push("provider", .Str { value: provider.clone() })
+            root.push("mode", .Str { value: mode.clone() })
+            let hostname_payload: std.json.Value = match hostname.clone() {
+                .Some(value) => if value.is_empty() { .Null } else { .Str { value } },
+                .None => .Null,
+            }
+            root.push("hostname", hostname_payload)
+            let has_token = match token.clone() {
+                .Some(value) => !value.trim().is_empty(),
+                .None => false,
+            }
+            root.push("hasToken", .Bool { value: has_token })
+            let profile_payload: std.json.Value = match selected_profile.clone() {
+                .Some(profile) => .Str { value: profile.name.clone() },
+                .None => .Null,
+            }
+            root.push("profile", profile_payload)
+            let config_payload: std.json.Value = if options.config_present {
+                match options.config_path.clone() {
+                    .Some(value) => if value.is_empty() { .Null } else { .Str { value } },
+                    .None => .Null,
+                }
+            } else { .Null }
+            root.push("configPath", config_payload)
+            let connect_payload: std.json.Value = match connect_ttl_ms {
+                .Some(value) => .Number { value: std.json.Number { text: "${value}" } },
+                .None => .Null,
+            }
+            root.push("connectTtlMs", connect_payload)
+            let session_payload: std.json.Value = match session_ttl_ms {
+                .Some(value) => .Number { value: std.json.Number { text: "${value}" } },
+                .None => .Null,
+            }
+            root.push("sessionTtlMs", session_payload)
+            let https_payload: std.json.Value = match options.https_port.clone() {
+                .Some(value) => {
+                    let parsed = std.num.parse_u64(value.trim()) catch {
+                std.Malformed { .. } | std.Overflow { .. } => 0u64,
+            }
+                    .Number { value: std.json.Number { text: "${parsed}" } }
+                }
+                .None => .Null,
+            }
+            root.push("httpsPort", https_payload)
+            if !json_messages.is_empty() { root.push("messages", value_array_from(json_messages.clone())) }
+            write_json_value(root.finish())
+        } else if !out.quiet {
+            intro(out, "Tunnel Start (dry-run)")
+            let host_display = match hostname.clone() {
+                .Some(value) => if value.is_empty() { "(ephemeral URL)" } else { value },
+                .None => "(ephemeral URL)",
+            }
+            let message = "Would start ${format_provider_with_icon(provider.clone())}/${mode}\n${host_display}"
+            log_status(out, .Info, message, .None)
+            outro(out, "dry-run complete (no changes applied)")
+        }
+        return 0
+    }
+    let instance = target.instance ?? return fail CliError { message: "No attachable OpenChamber instance found. Start one with `openchamber serve`.", exit_code: 1 }
+    let auto_started = target.auto_started
+    if auto_started && out.human {
+        log_status(out, .Info, "Using auto-started instance on port ${instance.port}", .Some("logs: openchamber logs -p ${instance.port}"))
+    }
+    if auto_started && out.quiet && !out.json && !options.explicit_port {
+        write_out("${instance.port}\n")
+    }
+    if auto_started {
+        let progress_spin = out.human && tunnel_can_prompt(out)
+        if progress_spin { spinner_start(out) }
+        let healthy = wait_for_server_health(instance.port, 60000, 250)
+        if progress_spin {
+            if healthy { spinner_stop(out, "Instance ${instance.port} is healthy") }
+            else { spinner_stop(out, "OpenChamber is still starting") }
+        }
+        if !healthy {
+            let health_url = build_local_url(instance.port, "/health", .None)
+            return fail CliError {
+                message: "OpenChamber on port ${instance.port} is still starting after 60s. Startup time can vary by machine performance. Wait another minute, then check health with `curl -fsS ${health_url}`. If health is OK, retry tunnel start with `openchamber tunnel start --port ${instance.port}`. For diagnostics run `openchamber logs -p ${instance.port}`.",
+                exit_code: 1,
+            }
+        }
+    }
+    match selected_profile.clone() {
+        .Some(profile) => {
+            if mode == "managed-remote" {
+                let body = "{\"presetId\":${json_quote(profile.id)},\"presetName\":${json_quote(profile.name)}"
+                match hostname.clone() {
+                    .Some(value) => body.push(",\"managedRemoteTunnelHostname\":${json_quote(value)}"),
+                    .None => {}
+                }
+                match token.clone() {
+                    .Some(value) => body.push(",\"managedRemoteTunnelToken\":${json_quote(value)}"),
+                    .None => {}
+                }
+                body.push("}")
+                let preset_options = RequestOptions { host: .None, method: .Some("PUT"), body: .Some(body) }
+                let preset_outcome: Result<JsonResponse, CliError> = try request_json(instance.port, "/api/openchamber/tunnel/managed-remote-token", preset_options)
+                match preset_outcome {
+                    .Ok(response) => {
+                        let ok = response.status >= 200 && response.status <= 299
+                        if !ok || !doctor_body_ok_truthy(response.body.clone()) {
+                            let detail = match value_get(response.body.clone(), "error") {
+                                .Some(error_value) => if value_is_truthy(error_value.clone()) { js_string_value(error_value) } else { "" },
+                                .None => "",
+                            }
+                            let message = if !detail.is_empty() { detail } else { "Failed to sync tunnel profile token (${response.status})" }
+                            return fail CliError { message, exit_code: 1 }
+                        }
+                    }
+                    .Err(error) => return fail CliError { message: error.message, exit_code: 1 },
+                }
+            }
+        }
+        .None => {}
+    }
+
+    let payload = "{\"provider\":${json_quote(provider.clone())},\"mode\":${json_quote(mode.clone())}"
+    match connect_ttl_ms {
+        .Some(value) => payload.push(",\"connectTtlMs\":${value}"),
+        .None => {}
+    }
+    match session_ttl_ms {
+        .Some(value) => payload.push(",\"sessionTtlMs\":${value}"),
+        .None => {}
+    }
+    if options.config_present {
+        match options.config_path.clone() {
+            .Some(value) => payload.push(",\"configPath\":${json_quote(value)}"),
+            .None => payload.push(",\"configPath\":null"),
+        }
+    }
+    match token.clone() {
+        .Some(value) => payload.push(",\"token\":${json_quote(value)}"),
+        .None => {}
+    }
+    match hostname.clone() {
+        .Some(value) => payload.push(",\"hostname\":${json_quote(value)}"),
+        .None => {}
+    }
+    match options.https_port.clone() {
+        .Some(value) => {
+            let parsed = std.num.parse_u64(value.trim()) catch {
+                std.Malformed { .. } | std.Overflow { .. } => 0u64,
+            }
+            payload.push(",\"httpsPort\":${parsed}")
+        }
+        .None => {}
+    }
+    match selected_profile.clone() {
+        .Some(profile) => {
+            payload.push(",\"managedRemoteTunnelPresetId\":${json_quote(profile.id)}")
+            payload.push(",\"managedRemoteTunnelPresetName\":${json_quote(profile.name)}")
+        }
+        .None => {}
+    }
+    payload.push("}")
+    let start_options = RequestOptions {
+        host: .None,
+        timeout_ms: .Some(60000),
+        method: .Some("POST"),
+        body: .Some(payload),
+    }
+    let start_spin = out.human && tunnel_can_prompt(out)
+    if start_spin { spinner_start(out) }
+    let start_outcome: Result<JsonResponse, CliError> = try request_json(instance.port, "/api/openchamber/tunnel/start", start_options)
+    let response = match start_outcome {
+        .Ok(value) => value,
+        .Err(error) => {
+            if error.message.contains("/api/openchamber/tunnel/start") && error.message.contains("timed out") {
+                if start_spin { spinner_error(out, "Tunnel start timed out") }
+                return fail CliError {
+                    message: "Tunnel start timed out after 60s. cloudflared may still be starting; check with `openchamber tunnel status --port ${instance.port}`. Run `openchamber logs -p ${instance.port}` for details.",
+                    exit_code: 1,
+                }
+            }
+            if start_spin { spinner_error(out, "Tunnel start failed") }
+            return fail CliError {
+                message: "${error.message} Run `openchamber logs -p ${instance.port}` for details.",
+                exit_code: 1,
+            }
+        }
+    }
+    let ok = response.status >= 200 && response.status <= 299
+    if !ok || !doctor_body_ok_truthy(response.body.clone()) {
+        if start_spin { spinner_error(out, "Tunnel start failed") }
+        let body = response.body.clone()
+        let code = field_text_or(body.clone(), "code", "")
+        if code == "ui_password_required" {
+            return fail CliError {
+                message: "OpenChamber on port ${instance.port} runs without a UI password, which a public tunnel requires. Stop it with `openchamber stop -p ${instance.port}`, then run tunnel start again: the instance it starts gets a UI password.",
+                exit_code: 1,
+            }
+        }
+        let detail = match value_get(body.clone(), "error") {
+            .Some(error_value) => if value_is_truthy(error_value.clone()) { js_string_value(error_value) } else { "" },
+            .None => "",
+        }
+        let base_error = if !detail.is_empty() { detail } else { "Tunnel start failed (${response.status})" }
+        let lower = std.text.lower(base_error.clone())
+        let is_cloudflare_timeout = lower.contains("context deadline exceeded")
+            || lower.contains("client.timeout exceeded while awaiting headers")
+            || lower.contains("failed to request quick tunnel")
+        let user_error = if is_cloudflare_timeout { "Cloudflare quick tunnel request timed out. ${base_error}" } else { base_error }
+        return fail CliError {
+            message: "${user_error} Run `openchamber logs -p ${instance.port}` for details.",
+            exit_code: 1,
+        }
+    }
+    if start_spin { spinner_clear(out) }
+    let body = response.body.clone()
+    let replay_command = build_tunnel_replay_command(
+        instance.port,
+        provider.clone(),
+        mode.clone(),
+        match selected_profile.clone() { .Some(profile) => Option.Some(profile.name.clone()), .None => Option.None },
+        options.config_present,
+        options.config_path.clone(),
+        hostname.clone(),
+        options.https_port.clone(),
+        connect_ttl_ms,
+        session_ttl_ms,
+        options.qr,
+        false,
+        selected_profile.is_none() && mode == "managed-remote" && match token.clone() { .Some(value) => !value.trim().is_empty(), .None => false },
+        options.token_stdin,
+        match options.token_file.clone() { .Some(value) => !value.trim().is_empty(), .None => false },
+    )
+    if out.json {
+        let entries: Vec<JsonEntry> = [
+            JsonEntry { key: "port", value: .Number { value: std.json.Number { text: "${instance.port}" } } },
+            JsonEntry { key: "replayCommand", value: .Str { value: replay_command.clone() } },
+        ]
+        if !json_messages.is_empty() {
+            entries.push(JsonEntry { key: "messages", value: value_array_from(json_messages.clone()) })
+        }
+        if body.is_object() {
+            match body.clone() {
+                .Object { keys, values } => {
+                    let count = std.num.min(keys.len(), values.len())
+                    for i in 0..count {
+                        entries = entries_upsert(mut entries, keys.get(i).clone(), values.get(i).clone())
+                    }
+                }
+                _ => {}
+            }
+        }
+        match generated_password.clone() {
+            .Some(password) => {
+                entries = entries_upsert(mut entries, "password", .Str { value: password })
+            }
+            .None => {}
+        }
+        print_json_entries(entries)
+    } else if out.quiet {
+        let quiet_url = field_text_or(body.clone(), "connectUrl", "")
+        let url = if !quiet_url.is_empty() { quiet_url } else {
+            let fallback_url = field_text_or(body.clone(), "url", "")
+            if !fallback_url.is_empty() { fallback_url } else { "n/a" }
+        }
+        let password_suffix = match generated_password.clone() {
+            .Some(password) => " pass:${password}",
+            .None => "",
+        }
+        write_out("port ${instance.port} ${url}${password_suffix}\n")
+    } else {
+        write_out("\n")
+        intro(out, bold_text(out, "Tunnel Started"))
+        let body_provider = field_text_or(body.clone(), "provider", "")
+        let body_mode = field_text_or(body.clone(), "mode", "undefined")
+        log_status(out, .Success, "port ${instance.port} ${format_provider_with_icon(body_provider)}/${body_mode}", .None)
+        let connect_url = field_text_or(body.clone(), "connectUrl", "")
+        let url = if !connect_url.is_empty() { connect_url } else {
+            let fallback_url = field_text_or(body.clone(), "url", "")
+            if !fallback_url.is_empty() { fallback_url } else { "n/a" }
+        }
+        log_status(out, .Success, url.clone(), .None)
+        match generated_password.clone() {
+            .Some(password) => {
+                log_status(out, .Success, "UI password", .Some(password))
+                log_status(out, .Warning, "save this password", .Some("it is not shown again"))
+            }
+            .None => {}
+        }
+        if field_truthy(body.clone(), "replacedTunnel") {
+            let revoked = field_number_or_zero(body.clone(), "revokedBootstrapCount")
+            let invalidated = field_number_or_zero(body.clone(), "invalidatedSessionCount")
+            let previous_mode = "unknown"
+            match value_get(body.clone(), "replaced") {
+                .Some(replaced) => {
+                    if value_is_record(replaced.clone()) {
+                        match value_get(replaced, "mode") {
+                            .Some(mode_value) => match mode_value {
+                                .Str { value } => previous_mode = value.clone(),
+                                _ => {}
+                            },
+                            .None => {}
+                        }
+                    }
+                }
+                .None => {}
+            }
+            log_status(out, .Warning, "replaced previous ${previous_mode} tunnel", .Some("revoked ${format_number(revoked)}, invalidated ${format_number(invalidated)}"))
+        }
+        outro(out, "")
+        write_out("\n")
+        intro(out, "Optional Tips")
+        let tip_lines: Vec<str> = ["Check status", "Stop tunnel", "If needed, repeat with same settings"]
+        let tip_details: Vec<str> = ["openchamber tunnel status", "openchamber tunnel stop", replay_command.clone()]
+        if selected_profile.is_none() && mode == "managed-remote" {
+            let hostname_text = match hostname.clone() {
+                .Some(value) => value,
+                .None => "",
+            }
+            if !hostname_text.trim().is_empty() {
+                tip_lines.push("Optional: save reusable profile (stores hostname + token locally)")
+                tip_details.push(build_tunnel_profile_add_command(provider.clone(), hostname_text.clone()))
+                tip_lines.push("Start from saved profile")
+                tip_details.push("openchamber tunnel start --profile <name>")
+            }
+        }
+        for i in 0..tip_lines.len() {
+            log_status(out, .Info, tip_lines[i].clone(), .Some(tip_details[i].clone()))
+        }
+        outro(out, "")
+    }
+    if should_display_tunnel_qr(options.clone(), out) {
+        let connect_url = field_text_or(body.clone(), "connectUrl", "")
+        let url = if !connect_url.is_empty() { connect_url } else { field_text_or(body.clone(), "url", "") }
+        if !url.is_empty() {
+            display_tunnel_qr(url)
+        }
+    }
+    0
+}
+
+pub fn default_mode_for_provider(provider: str) -> str {
+    if provider == "cloudflare" { return "quick" }
+    if provider == "ngrok" { return "quick" }
+    if provider == "tailscale" { return "serve" }
+    ""
+}
+
+pub fn tunnel_command(options: Options, subcommand: str, action: Option<str>, out: Output) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Net, std.os.Libc } fails { CliError } {
+    if subcommand == "profile" {
+        return tunnel_profiles_subcommand(options, action, out)?
+    }
+    if subcommand == "providers" {
+        return tunnel_providers_run(options, out)
+    }
+    if subcommand == "ready" {
+        return tunnel_ready_run(options, out)?
+    }
+    if subcommand == "status" {
+        return tunnel_status_run(options, out)?
+    }
+    if subcommand == "stop" {
+        return tunnel_stop_run(options, out)?
+    }
+    if subcommand == "doctor" {
+        return tunnel_doctor_run(options, out)?
+    }
+    if subcommand == "start" {
+        let start_options = options.clone()
+        return tunnel_start_run(mut start_options, out)?
+    }
+    return fail CliError {
+        message: "Tunnel command '${subcommand}' is not available in this build.",
+        exit_code: 1,
+    }
+}

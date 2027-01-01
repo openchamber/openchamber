@@ -11,6 +11,10 @@ typedef struct {
     int port, pid, to_port;
     bool password;
     const char *host, *error;
+    // Its process manager starts a foreground server again.
+    bool foreground;
+    // "desktop" and "unmanaged" servers have no record of this command.
+    const char *runtime;
 } OcInstance;
 
 static struct {
@@ -181,9 +185,10 @@ static inline _Noreturn void oc_unknown(const char *command, const char *suggest
     exit(2);
 }
 
-static inline void oc_reassigned(bool existing) {
-    oc.notice = existing ? "Port 3000 is used by an existing OpenChamber instance; using a free port"
-                         : "Port 3000 in use; using a free port";
+static inline void oc_reassigned(const char *runtime) {
+    oc.notice = !runtime ? "Port 3000 in use; using a free port" : !strcmp(runtime, "desktop") ?
+        "Port 3000 is used by OpenChamber Desktop; using a free port" :
+        "Port 3000 is used by an existing OpenChamber instance; using a free port";
     if (oc.human) oc_log(33, oc.notice, NULL);
 }
 
@@ -251,24 +256,38 @@ static inline void oc_started(int port, int pid, bool password, const char *expo
     }
 }
 
+static inline const char *oc_mode(const OcInstance *item) { return item->foreground ? "foreground" : "daemon"; }
+
 static inline void oc_status(const OcInstance *items, size_t count) {
-    char text[96];
+    char text[160];
     if (oc.json) printf("{\n  \"status\": \"ok\",\n  \"state\": \"%s\",\n  \"runningCount\": %zu,\n"
                         "  \"instances\": [", count ? "running" : "stopped", count);
     else if (oc.human) oc_intro("OpenChamber Status");
     for (size_t i = 0; i < count; ++i) {
         int port = items[i].port, pid = items[i].pid;
+        const char *runtime = items[i].runtime ? items[i].runtime : "cli";
+        bool desktop = !strcmp(runtime, "desktop");
+        const char *password = items[i].runtime ? "unknown" : items[i].password ? "yes" : "no";
         if (oc.json) {
-            printf("%s\n    {\n      \"runtime\": \"cli\",\n      \"port\": %d,\n      \"pid\": %d,\n"
-                            "      \"launchMode\": \"daemon\",\n      \"passwordProtected\": %s,\n"
-                            "      \"bindHost\": ", i ? "," : "", port, pid, items[i].password ? "true" : "false");
-            oc_quote(items[i].host, strlen(items[i].host));
+            char number[16] = "null";
+            if (pid) snprintf(number, sizeof number, "%d", pid);
+            printf("%s\n    {\n      \"runtime\": \"%s\",\n      \"port\": %d,\n      \"pid\": %s,\n"
+                            "      \"launchMode\": %s%s%s,\n      \"passwordProtected\": %s,\n"
+                            "      \"bindHost\": ", i ? "," : "", runtime, port, number,
+                            desktop ? "" : "\"", desktop ? "null" : oc_mode(&items[i]), desktop ? "" : "\"",
+                            items[i].runtime ? "null" : items[i].password ? "true" : "false");
+            if (items[i].runtime) fputs("null", stdout);
+            else oc_quote(items[i].host, strlen(items[i].host));
             fputs("\n    }", stdout);
         }
-        else if (oc.quiet) printf("port %d mode:daemon pass:%s\n", port, items[i].password ? "yes" : "no");
+        else if (oc.quiet) printf("port %d mode:%s pass:%s\n", port, desktop ? "n/a" : oc_mode(&items[i]), password);
         else {
-            snprintf(text, sizeof text, "port %d (PID: %d)", port, pid);
-            oc_log(32, text, items[i].password ? "mode: daemon; password: yes" : "mode: daemon; password: no");
+            char tail[32] = "", detail[64];
+            if (pid) snprintf(tail, sizeof tail, " (PID: %d)", pid);
+            snprintf(text, sizeof text, "%sport %d%s", desktop ? "desktop app on " : "", port, tail);
+            if (desktop) snprintf(detail, sizeof detail, "password: %s", password);
+            else snprintf(detail, sizeof detail, "mode: %s; password: %s", oc_mode(&items[i]), password);
+            oc_log(desktop ? 34 : 32, text, detail);
         }
     }
     if (oc.json) puts(count ? "\n  ]\n}" : "]\n}");
@@ -283,15 +302,16 @@ static inline void oc_begin(bool restart) {
     if (oc.human) oc_intro(restart ? "OpenChamber Restart" : "OpenChamber Stop");
 }
 
-static inline void oc_progress(bool restart, int port, int pid) {
-    char text[96];
+static inline void oc_progress(bool restart, int port, int pid, const char *mode) {
+    char text[96], detail[32];
+    snprintf(detail, sizeof detail, "mode: %s", mode);
     if (oc.spin) {
         snprintf(text, sizeof text, "%d", port);
         oc_spinner(restart ? "Restarting" : "Stopping", text);
     } else if (oc.human) {
         if (restart) snprintf(text, sizeof text, "restarting port %d", port);
         else snprintf(text, sizeof text, "stopping port %d (PID: %d)", port, pid);
-        oc_log(34, text, restart ? "mode: daemon" : NULL);
+        oc_log(34, text, restart ? detail : NULL);
     }
 }
 
@@ -301,13 +321,15 @@ static inline void oc_result(bool restart, OcInstance item) {
     if (oc.spin) {
         const char *verb = item.error ? (restart ? "Failed to restart" : "Failed to stop")
                                      : (restart ? "Restarted" : "Stopped");
-        snprintf(text, sizeof text, "%s OpenChamber on port %d", verb, port);
+        if (restart && item.foreground && !item.error)
+            snprintf(text, sizeof text, "Stopped foreground instance on port %d (process manager will restart)", port);
+        else snprintf(text, sizeof text, "%s OpenChamber on port %d", verb, port);
         oc_end_spinner(text, item.error != NULL);
     }
     if (oc.human && (!oc.spin || (!restart && item.error))) {
         if (item.error) snprintf(text, sizeof text, restart ? "failed to restart port %d" : "error stopping port %d", port);
-        else snprintf(text, sizeof text, restart ? "port %d restarted" : "stopped port %d", port);
-        oc_log(item.error ? 31 : 32, text, item.error ? item.error : restart ? "mode: daemon" : NULL);
+        else snprintf(text, sizeof text, restart ? item.foreground ? "port %d stopped" : "port %d restarted" : "stopped port %d", port);
+        oc_log(item.error ? 31 : 32, text, item.error ? item.error : !restart ? NULL : item.foreground ? "process manager will restart" : "mode: daemon");
     }
     if (restart && item.error) oc_error(1, item.error);
 }
@@ -342,13 +364,13 @@ static inline void oc_finish(bool restart, const OcInstance *items, size_t count
     size_t success = 0;
     for (size_t i = 0; i < count; ++i) if (!items[i].error) ++success;
     printf("{\n  \"status\": \"%s\",\n  \"%sCount\": %zu,\n  \"results\": [",
-           success == count ? "ok" : "warning", restart ? "restarted" : "stopped", success);
+           success == count ? "ok" : "error", restart ? "restarted" : "stopped", success);
     if (missing) printf("\n    {\n      \"port\": %d,\n      \"stopped\": false,\n      \"reason\": \"not-found\"\n    }", target);
     for (size_t i = 0; i < count; ++i) {
         OcInstance item = items[i];
         if (i) putchar(',');
         if (restart) printf("\n    {\n      \"fromPort\": %d,\n      \"toPort\": %d,\n"
-                            "      \"launchMode\": \"daemon\",\n      \"ok\": true\n    }", item.port, item.to_port);
+                            "      \"launchMode\": \"%s\",\n      \"ok\": true\n    }", item.port, item.to_port, oc_mode(&item));
         else {
             printf("\n    {\n      \"port\": %d,\n      \"pid\": %d,\n      \"stopped\": ", item.port, item.pid);
             if (item.error) {
@@ -360,6 +382,54 @@ static inline void oc_finish(bool restart, const OcInstance *items, size_t count
     }
     if (generated) printf("\n  ],\n  \"password\": \"%s\"\n}\n", generated);
     else puts(count || missing ? "\n  ]\n}" : "]\n}");
+}
+
+// Stopping the one server on --port that has no record here. `who` is its runtime.
+// `state`: 0 failed, 1 stopped, 2 asked to stop and still there.
+static inline void oc_foreign_stop(int port, const char *who, int state) {
+    bool stopped = state == 1;
+    char text[128];
+    bool desktop = !strcmp(who, "desktop");
+    const char *reason = desktop ? "desktop-managed" : state ? "shutdown-requested-port-busy" : "stop-failed";
+    if (oc.json) {
+        printf("{\n  \"status\": \"%s\",\n  \"stoppedCount\": %d,\n  \"results\": [\n    {\n      \"port\": %d,\n"
+               "      \"runtime\": \"%s\",\n      \"stopped\": %s%s%s%s\n    }\n  ]", stopped ? "ok" : desktop || state ? "warning" : "error", stopped, port,
+               desktop ? who : "unmanaged", stopped ? "true" : "false", stopped ? "" : ",\n      \"reason\": \"", stopped ? "" : reason, stopped ? "" : "\"");
+        if (!stopped) printf(",\n  \"messages\": [\n    {\n      \"level\": \"%s\",\n      \"code\": \"%s\",\n      \"message\": \"", desktop || state ? "warning" : "error", desktop ? "DESKTOP_MANAGED_PORT" : state ? "SHUTDOWN_PARTIAL" : "STOP_FAILED");
+        if (desktop) printf("Port %d is managed by OpenChamber Desktop and cannot be stopped with this command.", port);
+        else if (state == 2) printf("Shutdown was requested for port %d, but the port is still occupied.", port);
+        else if (!stopped) printf("Could not stop OpenChamber on port %d.", port);
+        puts(stopped ? "\n}" : "\"\n    }\n  ]\n}");
+    } else if (oc.quiet) {
+        if (stopped) printf("stopped %d\n", port);
+        else fprintf(stderr, "failed %d %s\n", port, reason);
+    } else if (desktop) {
+        snprintf(text, sizeof text, "port %d is managed by OpenChamber Desktop", port);
+        oc_log(33, text, "cannot be stopped with this command");
+        oc_outro("no changes applied");
+    } else if (state == 2) {
+        snprintf(text, sizeof text, "shutdown requested on port %d", port);
+        oc_log(33, text, "port is still occupied");
+        oc_outro("partial stop");
+    } else {
+        snprintf(text, sizeof text, stopped ? "stopped OpenChamber on port %d" : "could not stop OpenChamber on port %d", port);
+        oc_log(stopped ? 32 : 31, text, NULL);
+        oc_outro(stopped ? "stop complete" : "failed");
+    }
+}
+
+static inline void oc_desktop_restart(int port) {
+    char text[128];
+    if (oc.json) printf("{\n  \"status\": \"warning\",\n  \"restartedCount\": 0,\n  \"results\": [\n    {\n      \"fromPort\": %d,\n"
+        "      \"runtime\": \"desktop\",\n      \"ok\": false,\n      \"reason\": \"desktop-managed\"\n    }\n  ],\n  \"messages\": [\n    {\n"
+        "      \"level\": \"warning\",\n      \"code\": \"DESKTOP_MANAGED_PORT\",\n"
+        "      \"message\": \"Port %d is managed by OpenChamber Desktop and cannot be restarted with this command.\"\n    }\n  ]\n}\n", port, port);
+    else if (oc.quiet) puts("restarted 0");
+    else {
+        snprintf(text, sizeof text, "port %d is managed by OpenChamber Desktop", port);
+        oc_log(33, text, "cannot be restarted with this command");
+        oc_outro("no changes applied");
+    }
 }
 
 #include "logs.h"

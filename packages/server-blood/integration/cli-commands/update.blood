@@ -1,0 +1,1725 @@
+namespace occli
+
+// update command, port of commands-update.ts, package-manager.ts and helpers.
+
+const PACKAGE_NAME_UPDATE: str = "@openchamber/web"
+const DEFAULT_UPDATE_CHECK_URL: str = "https://api.openchamber.dev/v1/update/check"
+const GITHUB_RELEASES_TAG_URL: str = "https://github.com/openchamber/openchamber/releases/tag"
+
+struct UpdateInfo {
+    available: bool,
+    current_version: str,
+    version: str,
+    error: Option<str>,
+}
+
+struct VersionParts {
+    parts: Vec<i64>,
+    pre: Option<Vec<str>>,
+}
+
+priv fn parse_int_prefix_i64(text: str) -> i64 {
+    let raw = text.trim()
+    if raw.is_empty() { return 0 }
+    let i: u64 = 0
+    let negative = raw.byte(0) == '-'
+    if negative || raw.byte(0) == '+' { i = 1 }
+    let start = i
+    while i < raw.len() {
+        let c = raw.byte(i)
+        if c < '0' || c > '9' { break }
+        i += 1
+    }
+    if i == start { return 0 }
+    let parsed = std.num.parse_i64(raw[start..i]) catch { _ => return 0 }
+    if negative { -parsed } else { parsed }
+}
+
+priv fn parse_version_for_compare(value: str) -> VersionParts {
+    let normalized = value.clone()
+    if normalized.starts_with("v") { normalized = normalized[1..normalized.len()].clone() }
+    let plus = normalized.find("+") catch { NotFound { .. } => normalized.len() }
+    normalized = normalized[0..plus].clone()
+    let dash = normalized.find("-") catch { NotFound { .. } => normalized.len() }
+    let core = normalized[0..dash].clone()
+    let parts: Vec<i64> = []
+    for part in core.split(".") {
+        parts.push(parse_int_prefix_i64(part.clone()))
+    }
+    let pre: Option<Vec<str>> = if dash < normalized.len() {
+        let rest = normalized[dash + 1..normalized.len()].clone()
+        let items: Vec<str> = []
+        for item in rest.split(".") { items.push(item.clone()) }
+        Option.Some(items)
+    } else { Option.None }
+    VersionParts { parts, pre }
+}
+
+priv fn is_numeric_part(text: str) -> bool {
+    if text.is_empty() { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+priv fn compare_versions(left: str, right: str) -> i64 {
+    let a = parse_version_for_compare(left)
+    let b = parse_version_for_compare(right)
+    let length = std.num.max(a.parts.len(), b.parts.len())
+    for i in 0..length {
+        let av: i64 = if i < a.parts.len() { a.parts[i] } else { 0 }
+        let bv: i64 = if i < b.parts.len() { b.parts[i] } else { 0 }
+        if av != bv { return if av < bv { -1 } else { 1 } }
+    }
+    let a_pre = a.pre
+    let b_pre = b.pre
+    if a_pre.is_none() || b_pre.is_none() {
+        if a_pre.is_some() { return -1 }
+        if b_pre.is_some() { return 1 }
+        return 0
+    }
+    let ap = a_pre ?? []
+    let bp = b_pre ?? []
+    let plen = std.num.max(ap.len(), bp.len())
+    for i in 0..plen {
+        if i >= ap.len() { return -1 }
+        if i >= bp.len() { return 1 }
+        let a_part = ap[i]
+        let b_part = bp[i]
+        let a_num = is_numeric_part(a_part.clone())
+        let b_num = is_numeric_part(b_part.clone())
+        if a_num && b_num {
+            let diff = parse_int_prefix_i64(a_part.clone()) - parse_int_prefix_i64(b_part.clone())
+            if diff != 0 { return if diff < 0 { -1 } else { 1 } }
+        } else if a_num != b_num {
+            return if a_num { -1 } else { 1 }
+        } else if a_part != b_part {
+            return if a_part < b_part { -1 } else { 1 }
+        }
+    }
+    0
+}
+
+priv fn normalize_target_version(value: str) -> Option<str> {
+    let trimmed = value.trim()
+    let normalized = if trimmed.starts_with("v") { trimmed[1..trimmed.len()].clone() } else { trimmed.clone() }
+    if normalized.is_empty() { return .None }
+    let i: u64 = 0
+    for part_index in 0..3 {
+        let start = i
+        while i < normalized.len() {
+            let c = normalized.byte(i)
+            if c < '0' || c > '9' { break }
+            i += 1
+        }
+        if i == start { return .None }
+        if part_index < 2 {
+            if i >= normalized.len() || normalized.byte(i) != '.' { return .None }
+            i += 1
+        }
+    }
+    if i < normalized.len() {
+        let sep = normalized.byte(i)
+        if sep != '-' && sep != '+' { return .None }
+        if i + 1 >= normalized.len() { return .None }
+        i += 1
+        while i < normalized.len() {
+            let c = normalized.byte(i)
+            let ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '.' || c == '-'
+            if !ok { return .None }
+            i += 1
+        }
+    }
+    .Some(normalized)
+}
+
+priv fn quote_posix_shell_arg(value: str) -> str {
+    if value.is_empty() { return "''" }
+    let simple = true
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '/' || c == ':' || c == '@' || c == '-'
+        if !ok { return "'${value.replace("'", "'\\''")}'" }
+    }
+    let _ = simple
+    value.clone()
+}
+
+priv fn quote_command(command: str) -> str {
+    if command.is_empty() { return command.clone() }
+    let has_space = command.contains(" ") || command.contains("\t")
+    if !has_space { return command.clone() }
+    "'${command.replace("'", "'\\''")}'"
+}
+
+priv fn is_package_manager_name(name: str) -> bool {
+    name == "npm" || name == "pnpm" || name == "yarn" || name == "bun"
+}
+
+priv fn pm_candidates(pm: str) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    if pm == "bun" {
+        let exe = "bun"
+        match std.sys.Env.var("BUN_INSTALL") {
+            .Some(value) => if !value.is_empty() { out.push(std.path.join(std.path.join(value, "bin"), exe.clone())) },
+            .None => {}
+        }
+        match std.sys.Env.var("HOME") {
+            .Some(value) => if !value.is_empty() { out.push(std.path.join(std.path.join(value, ".bun"), std.path.join("bin", exe.clone()))) },
+            .None => {}
+        }
+        match std.sys.Env.var("USERPROFILE") {
+            .Some(value) => if !value.is_empty() { out.push(std.path.join(std.path.join(value, ".bun"), std.path.join("bin", exe.clone()))) },
+            .None => {}
+        }
+    }
+    if !out.contains(pm.clone()) { out.push(pm.clone()) }
+    out
+}
+
+priv fn is_command_available(command: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(command)
+    cmd.args = ["--version"]
+    let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return false }
+    match output.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+priv fn resolve_pm_command(pm: str) -> str needs { std.sys.Process, std.sys.Env } {
+    for candidate in pm_candidates(pm) {
+        if is_command_available(candidate) { return candidate.clone() }
+    }
+    pm.clone()
+}
+
+priv fn get_command_output(command: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command(command)
+    cmd.args = args.clone()
+    let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return .None }
+    let ok = match output.status { .Code { code } => code == 0, _ => false }
+    if !ok { return .None }
+    let text = output.stdout.trim()
+    if text.is_empty() { .None } else { .Some(text.clone()) }
+}
+
+priv fn normalized_compare_path(path: str) -> Option<str> needs { std.sys.Fs } {
+    if path.is_empty() { return .None }
+    let resolved = std.path.resolve(path) catch { std.sys.IoError { .. } => std.path.normalize(path) }
+    .Some(std.path.normalize(resolved))
+}
+
+priv fn comparable_paths(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    match normalized_compare_path(path) {
+        .Some(value) => out.push(value),
+        .None => {}
+    }
+    let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
+    if !real.is_empty() {
+        match normalized_compare_path(real) {
+            .Some(value) => if !out.contains(value.clone()) { out.push(value) },
+            .None => {}
+        }
+    }
+    out
+}
+
+priv fn evaluate_current_package_root() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let exe = std.sys.Process.self_path() ?? ""
+    if exe.is_empty() { return "" }
+    let dir = oc_dirname(exe)
+    loop {
+        let manifest = std.path.join(dir.clone(), "package.json")
+        let text = oc_read_text(manifest) ?? ""
+        if !text.is_empty() {
+            let parsed = std.json.Value.parse(text) catch { std.json.Bad { .. } => std.json.Value.Null }
+            if parsed.is_object() {
+                let name = match parsed.get_view("name") { .Some(v) => v.as_str() ?? "", .None => "" }
+                if name == "@openchamber/web" { return dir.clone() }
+            }
+        }
+        let parent = oc_dirname(dir.clone())
+        if parent == dir || dir == "/" { break }
+        dir = parent
+    }
+    let parent_of_libexec = oc_dirname(oc_dirname(exe))
+    std.path.normalize(parent_of_libexec)
+}
+
+priv fn package_root_from_binary(binary_path: str) -> Option<str> needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve(binary_path) catch { std.sys.IoError { .. } => binary_path.clone() }
+    let dir = oc_dirname(real.clone())
+    loop {
+        let manifest = std.path.join(dir.clone(), "package.json")
+        let text = oc_read_text(manifest) ?? ""
+        if !text.is_empty() {
+            let parsed = std.json.Value.parse(text) catch { std.json.Bad { .. } => std.json.Value.Null }
+            if parsed.is_object() {
+                let name = match parsed.get_view("name") { .Some(v) => v.as_str() ?? "", .None => "" }
+                if name == "@openchamber/web" { return .Some(dir.clone()) }
+            }
+        }
+        let parent = oc_dirname(dir.clone())
+        if parent == dir || dir == "/" { return .None }
+        dir = parent
+    }
+    .None
+}
+
+priv fn global_bin_dirs(pm: str) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let command = resolve_pm_command(pm)
+    if !is_command_available(command.clone()) { return [] }
+    let dirs: Vec<str> = []
+    if pm == "pnpm" {
+        match get_command_output(command.clone(), ["bin", "-g"]) { .Some(v) => dirs.push(v), .None => {} }
+        match get_command_output(command, ["prefix", "-g"]) { .Some(v) => dirs.push(std.path.join(v, "bin")), .None => {} }
+    } else if pm == "yarn" {
+        match get_command_output(command, ["global", "bin"]) { .Some(v) => dirs.push(v), .None => {} }
+    } else if pm == "bun" {
+        match get_command_output(command, ["pm", "bin", "-g"]) { .Some(v) => dirs.push(v), .None => {} }
+    } else {
+        match get_command_output(command, ["prefix", "-g"]) { .Some(v) => dirs.push(std.path.join(v, "bin")), .None => {} }
+    }
+    let out: Vec<str> = []
+    for dir in dirs {
+        let resolved = std.path.resolve(dir.clone()) catch { std.sys.IoError { .. } => std.path.normalize(dir) }
+        if !out.contains(resolved.clone()) { out.push(resolved) }
+    }
+    out
+}
+
+priv fn global_node_modules_roots(pm: str) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let command = resolve_pm_command(pm)
+    if !is_command_available(command.clone()) { return [] }
+    let roots: Vec<str> = []
+    if pm == "pnpm" {
+        match get_command_output(command.clone(), ["root", "-g"]) { .Some(v) => roots.push(v), .None => {} }
+        match get_command_output(command, ["prefix", "-g"]) { .Some(v) => roots.push(std.path.join(std.path.join(v, "lib"), "node_modules")), .None => {} }
+    } else if pm == "yarn" {
+        match get_command_output(command, ["global", "dir"]) { .Some(v) => roots.push(std.path.join(v, "node_modules")), .None => {} }
+    } else if pm == "bun" {
+        match get_command_output(command, ["pm", "bin", "-g"]) {
+            .Some(v) => {
+                roots.push(std.path.resolve(std.path.join(v.clone(), "../install/global/node_modules")) catch { std.sys.IoError { .. } => "" })
+                roots.push(std.path.resolve(std.path.join(v, "../../node_modules")) catch { std.sys.IoError { .. } => "" })
+            }
+            .None => {}
+        }
+    } else {
+        match get_command_output(command.clone(), ["root", "-g"]) { .Some(v) => roots.push(v), .None => {} }
+        match get_command_output(command, ["prefix", "-g"]) { .Some(v) => roots.push(std.path.join(std.path.join(v, "lib"), "node_modules")), .None => {} }
+    }
+    let out: Vec<str> = []
+    for root in roots {
+        if root.is_empty() { continue }
+        let resolved = std.path.resolve(root.clone()) catch { std.sys.IoError { .. } => std.path.normalize(root) }
+        if !out.contains(resolved.clone()) { out.push(resolved) }
+    }
+    out
+}
+
+priv fn get_npm_global_install_prefix(package_path: str) -> Option<str> needs { std.sys.Fs } {
+    if !package_path.starts_with("/") { return .None }
+    let normalized = std.text.lower(package_path.clone())
+    for part in ["/.pnpm/", "/pnpm/", "/pnpm-store/", "/.yarn/", "/.bun/", "/bun/install/", "/.volta/", "/tools/image/packages/"] {
+        if normalized.contains(part) { return .None }
+    }
+    let prefix = std.path.resolve(std.path.join(package_path.clone(), "../../../..")) catch { std.sys.IoError { .. } => return .None }
+    let candidate_pkg = std.path.join(std.path.join(std.path.join(std.path.join(prefix.clone(), "lib"), "node_modules"), "@openchamber"), "web")
+    let wanted = std.path.resolve(package_path.clone()) catch { std.sys.IoError { .. } => std.path.normalize(package_path) }
+    if std.path.normalize(candidate_pkg) != std.path.normalize(wanted) { return .None }
+    let lib_pkg = std.path.join(std.path.join(prefix.clone(), "lib"), "package.json")
+    if std.sys.Fs.exists(lib_pkg) ?? false { return .None }
+    .Some(prefix)
+}
+
+priv fn same_filesystem_path(a: str, b: str) -> bool needs { std.sys.Fs } {
+    let left = comparable_paths(a)
+    let right = comparable_paths(b)
+    for p in left { if right.contains(p.clone()) { return true } }
+    false
+}
+
+priv fn custom_npm_global_prefix(npm_command: str, package_path: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let install_prefix = get_npm_global_install_prefix(package_path.clone()) ?? return .None
+    match get_command_output(npm_command, ["prefix", "-g"]) {
+        .Some(configured) => {
+            if configured.starts_with("/") && same_filesystem_path(install_prefix.clone(), configured) { return .None }
+        }
+        .None => {}
+    }
+    .Some(install_prefix)
+}
+
+priv fn npm_prefix_args(npm_command: str, package_path: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
+    match custom_npm_global_prefix(npm_command, package_path) {
+        .Some(prefix) => ["--prefix", prefix],
+        .None => [],
+    }
+}
+
+priv fn package_manager_owns_current_install(pm: str, package_path: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let current_paths = comparable_paths(package_path)
+    let candidates: Vec<str> = []
+    for root in global_node_modules_roots(pm.clone()) {
+        candidates.push(std.path.join(std.path.join(root, "@openchamber"), "web"))
+    }
+    for bin_dir in global_bin_dirs(pm.clone()) {
+        let binary = std.path.join(bin_dir, "openchamber")
+        if !(std.sys.Fs.exists(binary.clone()) ?? false) { continue }
+        match package_root_from_binary(binary) { .Some(root) => candidates.push(root), .None => {} }
+    }
+    for candidate in candidates {
+        let candidate_paths = comparable_paths(candidate)
+        for p in current_paths.clone() {
+            if candidate_paths.contains(p.clone()) { return true }
+        }
+    }
+    if pm == "npm" {
+        let command = resolve_pm_command("npm")
+        if is_command_available(command.clone()) && custom_npm_global_prefix(command, package_path).is_some() { return true }
+    }
+    false
+}
+
+priv fn detect_pm_from_install_path(path: str) -> Option<str> {
+    let normalized = std.text.lower(path.replace("\\", "/"))
+    if normalized.contains("/.pnpm/") || normalized.contains("/pnpm/") || normalized.contains("/pnpm-store/") { return .Some("pnpm") }
+    if normalized.contains("/.yarn/") { return .Some("yarn") }
+    if normalized.contains("/.bun/") || normalized.contains("/bun/install/") { return .Some("bun") }
+    if normalized.contains("/node_modules/") { return .Some("npm") }
+    .None
+}
+
+priv fn detect_pm_from_runtime_path(path: str) -> Option<str> {
+    if path.is_empty() { return .None }
+    let normalized = std.text.lower(path.replace("\\", "/"))
+    if normalized.contains("/.bun/bin/bun") || normalized.ends_with("/bun") || normalized.ends_with("/bun.exe") { return .Some("bun") }
+    if normalized.contains("/pnpm/") { return .Some("pnpm") }
+    if normalized.contains("/yarn/") { return .Some("yarn") }
+    if normalized.contains("/node") || normalized.ends_with("/node.exe") { return .Some("npm") }
+    .None
+}
+
+priv fn detect_pm_from_invocation_path(path: str) -> Option<str> {
+    if path.is_empty() { return .None }
+    let normalized = std.text.lower(path.replace("\\", "/"))
+    if normalized.contains("/.bun/bin/") { return .Some("bun") }
+    if normalized.contains("/.pnpm/") { return .Some("pnpm") }
+    if normalized.contains("/.yarn/") { return .Some("yarn") }
+    .None
+}
+
+priv fn package_installed_with(pm: str, package_path: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let command = resolve_pm_command(pm.clone())
+    let args: Vec<str> = if pm == "pnpm" {
+        ["list", "-g", "--depth=0", PACKAGE_NAME_UPDATE]
+    } else if pm == "yarn" {
+        ["global", "list", "--depth=0"]
+    } else if pm == "bun" {
+        ["pm", "ls", "-g"]
+    } else {
+        let a: Vec<str> = ["list", "-g"]
+        for item in npm_prefix_args(command.clone(), package_path) { a.push(item.clone()) }
+        a.push("--depth=0")
+        a.push(PACKAGE_NAME_UPDATE.clone())
+        a
+    }
+    match get_command_output(command, args) {
+        .Some(text) => text.contains(PACKAGE_NAME_UPDATE) || text.contains("openchamber"),
+        .None => {
+            // getCommandOutput hides status; check stdout even on nonzero like spawnSync status text
+            let command2 = resolve_pm_command(pm.clone())
+            let cmd = std.sys.command(command2)
+            let a: Vec<str> = if pm == "pnpm" { ["list", "-g", "--depth=0", PACKAGE_NAME_UPDATE] }
+                else if pm == "yarn" { ["global", "list", "--depth=0"] }
+                else if pm == "bun" { ["pm", "ls", "-g"] }
+                else {
+                    let b: Vec<str> = ["list", "-g"]
+                    for item in npm_prefix_args(resolve_pm_command("npm"), package_path) { b.push(item.clone()) }
+                    b.push("--depth=0")
+                    b.push(PACKAGE_NAME_UPDATE.clone())
+                    b
+                }
+            cmd.args = a
+            let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return false }
+            let ok = match output.status { .Code { code } => code == 0, _ => false }
+            if !ok { return false }
+            output.stdout.contains(PACKAGE_NAME_UPDATE) || output.stdout.contains("openchamber")
+        }
+    }
+}
+
+priv fn detect_package_manager() -> str needs { std.sys.Env, std.sys.Process, std.sys.Fs } {
+    if std.sys.Env.var("OPENCHAMBER_RUNTIME") == .Some("desktop") { return "electron" }
+    let package_path = evaluate_current_package_root()
+    let forced_raw = std.sys.Env.var("OPENCHAMBER_PACKAGE_MANAGER") ?? ""
+    let forced = forced_raw.trim()
+    if !forced.is_empty() && is_package_manager_name(forced.clone()) {
+        let command = resolve_pm_command(forced.clone())
+        if is_command_available(command) { return forced.clone() }
+    }
+    match detect_pm_from_install_path(package_path.clone()) {
+        .Some(pm) => if package_manager_owns_current_install(pm.clone(), package_path.clone()) { return pm },
+        .None => {}
+    }
+    for candidate in ["pnpm", "yarn", "bun", "npm"] {
+        if package_manager_owns_current_install(candidate.clone(), package_path.clone()) { return candidate.clone() }
+    }
+    let user_agent = std.sys.Env.var("npm_config_user_agent") ?? ""
+    let hinted: Option<str> = .None
+    if user_agent.starts_with("pnpm") { hinted = .Some("pnpm") }
+    else if user_agent.starts_with("yarn") { hinted = .Some("yarn") }
+    else if user_agent.starts_with("bun") { hinted = .Some("bun") }
+    else if user_agent.starts_with("npm") { hinted = .Some("npm") }
+    let exec_path = std.sys.Env.var("npm_execpath") ?? ""
+    if hinted.is_none() {
+        if exec_path.contains("pnpm") { hinted = .Some("pnpm") }
+        else if exec_path.contains("yarn") { hinted = .Some("yarn") }
+        else if exec_path.contains("bun") { hinted = .Some("bun") }
+        else if exec_path.contains("npm") { hinted = .Some("npm") }
+    }
+    let install_path_pm = detect_pm_from_install_path(package_path.clone())
+    if hinted.is_none() {
+        let argv = std.os.args()
+        if argv.len() > 1 { hinted = detect_pm_from_invocation_path(argv[1].clone()) }
+    }
+    if hinted.is_none() { hinted = install_path_pm.clone() }
+    match hinted.clone() {
+        .Some(pm) => {
+            let command = resolve_pm_command(pm.clone())
+            if is_command_available(command) && package_installed_with(pm.clone(), package_path.clone()) { return pm }
+        }
+        .None => {}
+    }
+    let runtime_pm = detect_pm_from_runtime_path(std.sys.Process.self_path() ?? "")
+    match runtime_pm.clone() {
+        .Some(pm) => {
+            let command = resolve_pm_command(pm.clone())
+            if is_command_available(command) && package_installed_with(pm.clone(), package_path.clone()) { return pm }
+        }
+        .None => {}
+    }
+    for pm in ["pnpm", "yarn", "bun", "npm"] {
+        let command = resolve_pm_command(pm.clone())
+        if is_command_available(command) && package_installed_with(pm.clone(), package_path.clone()) { return pm.clone() }
+    }
+    "npm"
+}
+
+priv fn get_npm_permission_error(pm: str) -> Option<str> needs { std.sys.Env, std.sys.Process, std.sys.Fs } {
+    if pm != "npm" { return .None }
+    match std.os.target() { .Linux => {}, _ => return .None }
+    match std.os.current_euid() { .Some(0) => return .None, .None => {}, .Some(_) => {} }
+    let package_path = evaluate_current_package_root()
+    let install_prefix = get_npm_global_install_prefix(package_path.clone())
+    let prefix: Option<str> = match install_prefix.clone() {
+        .Some(value) => .Some(value),
+        .None => match get_command_output("npm", ["prefix", "-g"]) {
+            .Some(value) => .Some(value),
+            .None => .None,
+        },
+    }
+    let prefix_value = match prefix { .Some(v) => v, .None => return .None }
+    if !prefix_value.starts_with("/") { return .None }
+    let bin_dir = std.path.join(prefix_value.clone(), "bin")
+    let denied = dir_write_denied(bin_dir.clone())
+    if denied {
+        let has_bin = std.sys.Fs.exists(std.path.join(bin_dir.clone(), "openchamber")) ?? false
+        let mut_bin_links = true
+        let prefix_args = npm_prefix_args("npm", package_path.clone())
+        let args: Vec<str> = ["config", "get", "bin-links", "--global"]
+        let mut_all_args = args
+        for item in prefix_args { mut_all_args.push(item.clone()) }
+        match get_command_output("npm", mut_all_args) {
+            .Some(value) => if value == "false" { mut_bin_links = false },
+            .None => {}
+        }
+        if has_bin || mut_bin_links {
+            return .Some("Can't write to ${bin_dir}.\nRun the update as root: sudo openchamber update".clone())
+        }
+    }
+    let global_root: Option<str> = match install_prefix {
+        .Some(value) => .Some(std.path.join(std.path.join(value, "lib"), "node_modules")),
+        .None => get_command_output("npm", ["root", "-g"]),
+    }
+    let root_value = match global_root { .Some(v) => v, .None => return .None }
+    if !root_value.starts_with("/") { return .None }
+    let scope_dir = std.path.join(root_value, "@openchamber")
+    if !dir_write_denied(scope_dir.clone()) { return .None }
+    .Some("Can't write to ${scope_dir}.\nRun the update as root: sudo openchamber update".clone())
+}
+
+priv fn dir_write_denied(path: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", "test -d \"$1\" && ! test -w \"$1\"", "sh", path.clone()]
+    let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return false }
+    match output.status { .Code { code } => code == 0, _ => false }
+}
+
+priv fn get_installed_global_version(pm: str) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let command = resolve_pm_command(pm.clone())
+    let package_path = evaluate_current_package_root()
+    let args: Vec<str> = if pm == "pnpm" { ["list", "-g", "--depth=0", PACKAGE_NAME_UPDATE] }
+        else if pm == "yarn" { ["global", "list", "--depth=0"] }
+        else if pm == "bun" { ["pm", "ls", "-g"] }
+        else {
+            let a: Vec<str> = ["list", "-g"]
+            for item in npm_prefix_args(command.clone(), package_path) { a.push(item.clone()) }
+            a.push("--depth=0")
+            a.push(PACKAGE_NAME_UPDATE.clone())
+            a
+        }
+    let cmd = std.sys.command(command)
+    cmd.args = args
+    let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return .None }
+    let text = output.stdout
+    let needle = "@openchamber/web"
+    let at = text.find(needle) catch { NotFound { .. } => return .None }
+    let i = at + needle.len()
+    while i < text.len() && (text.byte(i) == '@' || text.byte(i) == ' ' || text.byte(i) == '\t') { i += 1 }
+    if i < text.len() && text.byte(i) == 'v' { i += 1 }
+    let start = i
+    while i < text.len() {
+        let c = text.byte(i)
+        let ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '.' || c == '_' || c == '+' || c == '-'
+        if !ok { break }
+        i += 1
+    }
+    if i == start { return .None }
+    .Some(text[start..i].clone())
+}
+
+priv fn get_pnpm_allow_build_flags(pm_command: str) -> str needs { std.sys.Process } {
+    let version_raw = get_command_output(pm_command.clone(), ["--version"]) ?? return ""
+    let version = match normalize_target_version(version_raw) { .Some(v) => v, .None => return "" }
+    if compare_versions(version, "10.4.0") < 0 { return "" }
+    " --allow-build=msgpackr-extract --allow-build=node-pty"
+}
+
+priv fn get_update_command(pm: str, target_version: Option<str>) -> str needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { CliError } {
+    let target: Option<str> = match target_version.clone() {
+        .Some(value) => match normalize_target_version(value.clone()) {
+            .Some(v) => .Some(v),
+            .None => fail CliError { message: "Invalid target version for update: ${value}", exit_code: 1 },
+        },
+        .None => .None,
+    }
+    let spec = match target { .Some(v) => "@${v}", .None => "@latest" }
+    let resolved = resolve_pm_command(pm.clone())
+    let quoted = quote_command(resolved.clone())
+    if pm == "pnpm" {
+        return "${quoted} add -g${get_pnpm_allow_build_flags(resolved.clone())} ${PACKAGE_NAME_UPDATE}${spec}"
+    }
+    if pm == "yarn" { return "${quoted} global add ${PACKAGE_NAME_UPDATE}${spec}" }
+    if pm == "bun" { return "${quoted} add -g ${PACKAGE_NAME_UPDATE}${spec}" }
+    let package_path = evaluate_current_package_root()
+    let tokens: Vec<str> = [quoted.clone(), "install", "-g"]
+    let mut_args = tokens
+    for item in npm_prefix_args(resolved, package_path.clone()) { mut_args.push(quote_posix_shell_arg(item)) }
+    mut_args.push("${PACKAGE_NAME_UPDATE}${spec}")
+    std.text.join(mut_args, " ")
+}
+
+struct ExecuteResult {
+    success: bool,
+    exit_code: Option<i32>,
+    error: Option<str>,
+}
+
+priv fn execute_update(pm: str, target_version: Option<str>, silent: bool) -> ExecuteResult needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let command = get_update_command(pm.clone(), target_version.clone())?
+    if !silent {
+        write_out("Updating ${PACKAGE_NAME_UPDATE} using ${pm}...\n")
+        write_out("Running: ${command}\n")
+    }
+    let cmd = std.sys.shell_command(command)
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return ExecuteResult { success: false, exit_code: .Some(1), error: .Some("Package manager exited with code 1") } }
+    let status_code: Option<i32> = match output.status { .Code { code } => .Some(code.to_i32()), _ => .None }
+    let ok = match status_code { .Some(code) => code == 0, .None => false }
+    if !ok {
+        let code_text = match status_code { .Some(code) => "${code}", .None => "null" }
+        return ExecuteResult { success: false, exit_code: status_code, error: .Some("Package manager exited with code ${code_text}".clone()) }
+    }
+    let target: Option<str> = match target_version { .Some(v) => normalize_target_version(v), .None => Option.None }
+    let normalized_target = match target { .Some(v) => v, .None => return ExecuteResult { success: true, exit_code: status_code, error: .None } }
+    let installed = get_installed_global_version(pm.clone()) ?? return ExecuteResult {
+        success: false,
+        exit_code: status_code,
+        error: .Some("Could not determine the globally installed ${PACKAGE_NAME_UPDATE} version after the update; not reporting success".clone()),
+    }
+    if compare_versions(installed.clone(), normalized_target.clone()) != 0 {
+        return ExecuteResult {
+            success: false,
+            exit_code: status_code,
+            error: .Some("Installed ${PACKAGE_NAME_UPDATE} version ${installed} does not match target ${normalized_target}. The package manager may have resolved different metadata or filtered the release.".clone()),
+        }
+    }
+    ExecuteResult { success: true, exit_code: status_code, error: .None }
+}
+
+struct UpdateAnswer {
+    ok: bool,
+    status: u16,
+    body: std.json.Value,
+    parsed: bool,
+    error_code: str,
+}
+
+priv fn update_http(method: str, url: str, headers: Vec<(str, str)>, body: Option<str>, timeout_ms: u64) -> UpdateAnswer needs { http.Client } {
+    let req0 = if method == "POST" { http.ClientRequest.post(url.clone()) }
+        else if method == "HEAD" { http.ClientRequest.head(url.clone()) }
+        else { http.ClientRequest.get(url.clone()) }
+    let req1 = req0.with_max_response_bytes(8_388_608)
+        .with_timeout(http.ClientTimeout { connect_ms: timeout_ms, headers_ms: timeout_ms, total_ms: timeout_ms, idle_ms: timeout_ms })
+    let req2 = match add_update_headers(move req1, headers, url.clone()) {
+        .Ok(value) => value,
+        .Err(_) => return UpdateAnswer { ok: false, status: 0, body: std.json.Value.Null, parsed: false, error_code: "TypeError" },
+    }
+    let req3 = match body {
+        .Some(data) => req2.with_json_body(data),
+        .None => req2,
+    }
+    let response = http.Client.execute(req3) catch {
+        http.ClientError.Request { kind, .. } => {
+            let code = match kind {
+                http.RequestError.Timeout { .. } => "TimeoutError",
+                http.RequestError.Dns { .. } => "EAI_AGAIN",
+                http.RequestError.Connect { .. } => "ECONNREFUSED",
+                _ => "UND_ERR_SOCKET",
+            }
+            return UpdateAnswer { ok: false, status: 0, body: std.json.Value.Null, parsed: false, error_code: code }
+        }
+        http.ClientError.Response { .. } => return UpdateAnswer { ok: false, status: 0, body: std.json.Value.Null, parsed: false, error_code: "UND_ERR_SOCKET" },
+    }
+    let parsed_body = std.json.Value.parse_bytes(response.body.view_of()) catch {
+        std.json.Bad { .. } => return UpdateAnswer { ok: response.status >= 200 && response.status < 300, status: response.status, body: std.json.Value.Null, parsed: false, error_code: "" },
+    }
+    UpdateAnswer { ok: response.status >= 200 && response.status < 300, status: response.status, body: parsed_body, parsed: true, error_code: "" }
+}
+
+priv fn update_invalid_header(url: str) -> http.ClientError {
+    http.ClientError.Request { method: http.Method.Get, url: url.clone(), kind: http.RequestError.InvalidHeader { err: http.InvalidHeader.EmptyName } }
+}
+
+priv fn add_update_headers(move req: http.ClientRequest, headers: [ (str, str) ], url: str) -> Result<http.ClientRequest, http.ClientError> {
+    let current = req
+    for (name, value) in headers {
+        let next = current.with_header(name, value) catch { _ => return .Err(update_invalid_header(url)) }
+        current = next
+    }
+    .Ok(current)
+}
+
+struct RegistryUrl {
+    base: str,
+    host: str,
+    path: str,
+}
+
+priv fn split_url_host_port(authority: str) -> Option<(str, str)> {
+    if authority.is_empty() { return .None }
+    let host: str = ""
+    let port: str = ""
+    if authority.starts_with("[") {
+        let close = authority.find("]") catch { NotFound { .. } => return .None }
+        host = authority[0..close + 1].clone()
+        if close + 1 < authority.len() {
+            if authority.byte(close + 1) != ':' { return .None }
+            port = authority[close + 2..authority.len()].clone()
+        }
+    } else {
+        let colon_at = authority.find(":") catch { NotFound { .. } => authority.len() }
+        host = authority[0..colon_at].clone()
+        if colon_at < authority.len() { port = authority[colon_at + 1..authority.len()].clone() }
+    }
+    if host.is_empty() { return .None }
+    .Some((host, port))
+}
+
+priv fn parse_registry_url(raw: str) -> Option<RegistryUrl> {
+    let text = raw.trim()
+    let sep = text.find("://") catch { NotFound { .. } => return .None }
+    let scheme = std.text.lower(text[0..sep].clone())
+    if scheme != "http" && scheme != "https" { return .None }
+    let rest = text[sep + 3..text.len()].clone()
+    let auth_end = rest.len()
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c == '/' || c == '?' || c == '#' { auth_end = i; break }
+    }
+    let authority = rest[0..auth_end].clone()
+    if authority.is_empty() { return .None }
+    // strip userinfo
+    let host_start: u64 = 0
+    for i in 0..authority.len() {
+        if authority.byte(i) == '@' { host_start = i + 1 }
+    }
+    let host_port = authority[host_start..authority.len()].clone()
+    let (host, port) = split_url_host_port(host_port) ?? return .None
+    if !port.is_empty() {
+        for i in 0..port.len() {
+            let c = port.byte(i)
+            if c < '0' || c > '9' { return .None }
+        }
+    }
+    let rest_after = if auth_end < rest.len() { rest[auth_end..rest.len()].clone() } else { "" }
+    if rest_after.contains("?") || rest_after.contains("#") { return .None }
+    let path = if rest_after.is_empty() { "/" } else { rest_after }
+    if !path.starts_with("/") { return .None }
+    while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    if path == "/" { path = "" }
+    let host_lower = std.text.lower(host)
+    let port_part = if !port.is_empty() {
+        let parsed = std.num.parse_u64(port.clone()) catch { _ => return .None }
+        let default_port: u64 = if scheme == "http" { 80 } else { 443 }
+        if parsed > 65535 { return .None }
+        if parsed != default_port { ":${parsed}" } else { "" }
+    } else { "" }
+    let base = "${scheme}://${host_lower}${port_part}${path}/"
+    .Some(RegistryUrl { base, host: "${host_lower}${port_part}", path })
+}
+
+priv fn unquote_npmrc(value: str) -> str {
+    if value.len() >= 2 {
+        let first = value.byte(0)
+        let last = value.byte(value.len() - 1)
+        if (first == '"' || first == '\'') && first == last {
+            return value[1..value.len() - 1].clone()
+        }
+    }
+    value.clone()
+}
+
+priv fn expand_npmrc_value(raw: str) -> Option<str> needs { std.sys.Env } {
+    let out = ""
+    let i: u64 = 0
+    while i < raw.len() {
+        if i + 1 < raw.len() && raw.byte(i) == '$' && raw.byte(i + 1) == '{' {
+            let close = raw[i + 2..raw.len()].find("}") catch { NotFound { .. } => {
+                out.push(raw[i..raw.len()].clone())
+                return .Some(out)
+            } }
+            let name = raw[i + 2..i + 2 + close].clone()
+            let value = std.sys.Env.var(name) ?? return .None
+            out.push(value)
+            i = i + 2 + close + 1
+        } else {
+            out.push(raw[i..i + 1].clone())
+            i += 1
+        }
+    }
+    .Some(out)
+}
+
+priv fn npmrc_values() -> Vec<(str, str)> needs { std.sys.Env, std.sys.Fs } {
+    let configured: Option<str> = match std.sys.Env.var("npm_config_userconfig") {
+        .Some(v) => { let t = v.trim(); if !t.is_empty() { .Some(t.clone()) } else { .None } }
+        .None => .None,
+    }
+    let config_path = match configured {
+        .Some(v) => v,
+        .None => match std.sys.Env.var("NPM_CONFIG_USERCONFIG") {
+            .Some(v) => { let t = v.trim(); if !t.is_empty() { t.clone() } else { std.path.join(current_home(), ".npmrc") } }
+            .None => std.path.join(current_home(), ".npmrc"),
+        },
+    }
+    let out: Vec<(str, str)> = []
+    let text = oc_read_text(config_path) ?? return out
+    for raw_line in text.split("\n") {
+        let line = raw_line.trim()
+        if line.is_empty() || line.starts_with("#") || line.starts_with(";") { continue }
+        let sep = line.find("=") catch { NotFound { .. } => continue }
+        if sep < 1 { continue }
+        let key = line[0..sep].trim().clone()
+        let value = unquote_npmrc(line[sep + 1..line.len()].trim().clone())
+        let replaced = false
+        for i in 0..out.len() {
+            if out[i].0 == key { out[i] = (key.clone(), value.clone()); replaced = true; break }
+        }
+        if !replaced { out.push((key, value)) }
+    }
+    out
+}
+
+priv fn npmrc_get(values: Vec<(str, str)>, key: str) -> Option<str> {
+    for i in 0..values.len() {
+        let name = values[i].0.clone()
+        let value = values[i].1.clone()
+        if name == key && !value.is_empty() { return .Some(value) }
+    }
+    .None
+}
+
+priv fn npmrc_configured(values: Vec<(str, str)>, key: str) -> Option<str> needs { std.sys.Env } {
+    let raw = npmrc_get(values, key) ?? return .None
+    expand_npmrc_value(raw)
+}
+
+priv fn env_npm_registry(names: [str]) -> Option<str> needs { std.sys.Env } {
+    for name in names {
+        match std.sys.Env.var(name) {
+            .Some(value) => { let t = value.trim(); if !t.is_empty() { return .Some(t.clone()) } }
+            .None => {}
+        }
+    }
+    .None
+}
+
+struct RegistryRequest {
+    valid: bool,
+    url: str,
+    error: str,
+    headers: Vec<(str, str)>,
+}
+
+priv fn resolve_npm_registry_request(package_name: str, metadata_path: Option<str>) -> RegistryRequest needs { std.sys.Env, std.sys.Fs } {
+    let values = npmrc_values()
+    let registry_raw = match env_npm_registry(["npm_config_@openchamber:registry", "NPM_CONFIG_@openchamber:REGISTRY"]) {
+        .Some(v) => v,
+        .None => match npmrc_configured(values.clone(), "@openchamber:registry") {
+            .Some(v) => v,
+            .None => match env_npm_registry(["npm_config_registry", "NPM_CONFIG_REGISTRY"]) {
+                .Some(v) => v,
+                .None => match npmrc_configured(values.clone(), "registry") {
+                    .Some(v) => v,
+                    .None => "https://registry.npmjs.org",
+                },
+            },
+        },
+    }
+    let registry = parse_registry_url(registry_raw) ?? return RegistryRequest { valid: false, url: "", error: "Invalid npm registry URL", headers: [] }
+    let headers: Vec<(str, str)> = []
+    let registry_scope = "//${registry.host}${registry.path}/"
+    let best_prefix = ""
+    for (key, _) in values.clone() {
+        let suffix = ""
+        if key.ends_with(":_authToken") { suffix = ":_authToken" }
+        else if key.ends_with(":_auth") { suffix = ":_auth" }
+        else if key.ends_with(":username") { suffix = ":username" }
+        else if key.ends_with(":_password") { suffix = ":_password" }
+        else { continue }
+        let prefix = key[0..key.len() - suffix.len()].clone()
+        if !prefix.starts_with("//") || !prefix.ends_with("/") { continue }
+        if registry_scope.starts_with(prefix.clone()) && (best_prefix.is_empty() || prefix.len() > best_prefix.len()) {
+            best_prefix = prefix
+        }
+    }
+    if !best_prefix.is_empty() {
+        match npmrc_configured(values.clone(), "${best_prefix}:_authToken") {
+            .Some(token) => if !token.is_empty() { headers.push(("Authorization", "Bearer ${token}".clone())) },
+            .None => {
+                match npmrc_configured(values.clone(), "${best_prefix}:_auth") {
+                    .Some(auth) => if !auth.is_empty() { headers.push(("Authorization", "Basic ${auth}".clone())) },
+                    .None => {
+                        let username = npmrc_configured(values.clone(), "${best_prefix}:username") ?? ""
+                        let password_b64 = npmrc_configured(values.clone(), "${best_prefix}:_password") ?? ""
+                        if !username.is_empty() && !password_b64.is_empty() {
+                            let decoded_bytes = std.enc.base64_decode_vec(password_b64, .Standard) catch { std.Malformed { .. } => [] }
+                            let decoded = std.text.from_utf8_lossy(decoded_bytes.view_of())
+                            let cred = std.enc.base64_str(std.bytes.of_str("${username}:${decoded}"), .Standard)
+                            headers.push(("Authorization", "Basic ${cred}".clone()))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let encoded = std.enc.percent_encode(std.bytes.of_str(package_name), .Component)
+    let encoded_pkg = if encoded.starts_with("%40") { "@${encoded[3..encoded.len()]}".clone() } else { encoded }
+    let meta = match metadata_path {
+        .Some(path) => "/${std.enc.percent_encode(std.bytes.of_str(path), .Component)}",
+        .None => "",
+    }
+    RegistryRequest {
+        valid: true,
+        url: "${registry.base}${encoded_pkg}${meta}",
+        error: "",
+        headers,
+    }
+}
+
+struct DistTagsResult {
+    ok: bool,
+    tags: std.json.Value,
+    error: Option<str>,
+}
+
+priv fn npm_fetch_dist_tags() -> DistTagsResult needs { http.Client, std.sys.Env, std.sys.Fs } {
+    let request = resolve_npm_registry_request(PACKAGE_NAME_UPDATE, .None)
+    if !request.valid {
+        return DistTagsResult { ok: false, tags: std.json.Value.Null, error: .Some("Unable to read the latest version from the npm registry (Error)") }
+    }
+    let headers = request.headers.clone()
+    let mut_headers: Vec<(str, str)> = [("Accept", "application/json")]
+    for (name, value) in headers { mut_headers.push((name.clone(), value.clone())) }
+    let answer = update_http("GET", request.url, mut_headers, .None, 10_000)
+    let failure = "Unable to read the latest version from the npm registry (${answer.status})"
+    if !answer.ok {
+        let detail = if answer.status > 0 { "HTTP ${answer.status}" } else { answer.error_code.clone() }
+        return DistTagsResult { ok: false, tags: std.json.Value.Null, error: .Some("Unable to read the latest version from the npm registry (${detail})".clone()) }
+    }
+    let _ = failure
+    if !answer.parsed {
+        return DistTagsResult { ok: false, tags: std.json.Value.Null, error: .Some("Unable to read the latest version from the npm registry (SyntaxError)") }
+    }
+    let tags = match answer.body.get_view("dist-tags") {
+        .Some(value) => if value.is_object() { value.to_owned() } else { std.json.Value.Null },
+        .None => std.json.Value.Null,
+    }
+    DistTagsResult { ok: true, tags, error: .None }
+}
+
+struct LatestResult {
+    ok: bool,
+    value: str,
+    error: Option<str>,
+}
+
+priv fn get_latest_version() -> LatestResult needs { http.Client, std.sys.Env, std.sys.Fs } {
+    let result = npm_fetch_dist_tags()
+    if !result.ok { return LatestResult { ok: false, value: "", error: result.error } }
+    if !result.tags.is_object() { return LatestResult { ok: true, value: "", error: .None } }
+    let latest = result.tags.get_view("latest") ?? return LatestResult { ok: true, value: "", error: .None }
+    if latest.is_str() { return LatestResult { ok: true, value: (latest.as_str() ?? "").clone(), error: .None } }
+    if latest.is_number() {
+        let parsed = latest.as_f64() ?? return LatestResult { ok: true, value: "", error: .None }
+        return LatestResult { ok: true, value: format_number(parsed), error: .None }
+    }
+    LatestResult { ok: true, value: "", error: .None }
+}
+
+priv fn update_truthy(value: std.json.Value) -> bool {
+    if value.is_null() { return false }
+    if value.is_bool() { return value.as_bool() ?? false }
+    if value.is_str() { return !(value.as_str() ?? "").is_empty() }
+    if value.is_number() { return (value.as_f64() ?? 0.0) != 0.0 }
+    true
+}
+
+priv fn update_platform() -> str {
+    match std.os.target() {
+        .Linux => "linux",
+        .MacOs => "macos",
+        .Windows => "windows",
+        _ => "web",
+    }
+}
+
+priv fn update_arch() -> str needs { std.sys.Env } {
+    match std.os.uname_arch() {
+        .Some(.X86_64) => "x64",
+        .Some(.Aarch64) => "arm64",
+        .None => "unknown",
+    }
+}
+
+priv fn update_get_or_create_install_id(scope: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Random } {
+    let normalized = if scope == "desktop-electron" || scope == "vscode" || scope == "web" || scope == "mobile-capacitor" { scope.clone() } else { "web" }
+    let home = current_home()
+    if home.is_empty() { return .None }
+    let dir = std.path.join(std.path.join(home, ".config"), "openchamber")
+    let path = std.path.join(dir.clone(), "install-id-${normalized}")
+    let existing = (oc_read_text(path.clone()) ?? "").trim().clone()
+    if !existing.is_empty() { return .Some(existing) }
+    let id_value = std.Uuid.v4() catch { std.os.Errno { .. } => return .None }
+    let generated = id_value.text()
+    std.sys.Fs.make_dir_all(dir) ?? return .None
+    oc_write_file(path, "${generated}\n", 0o600) catch { std.sys.IoError { .. } => return .None }
+    .Some(generated)
+}
+
+priv fn read_update_channel(current_version: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let path = std.path.join(openchamber_data_dir(), "settings.json")
+    let text = oc_read_text(path) ?? ""
+    if !text.is_empty() {
+        let parsed = std.json.Value.parse(text) catch { std.json.Bad { .. } => std.json.Value.Null }
+        if parsed.is_object() {
+            match parsed.get_view("serverUpdateChannel") {
+                .Some(field) => {
+                    let value = field.as_str() ?? ""
+                    if value == "stable" || value == "canary" { return value.clone() }
+                }
+                .None => {}
+            }
+        }
+    }
+    if current_version.contains("-canary.") { "canary" } else { "stable" }
+}
+
+priv fn check_for_updates_from_api(current_version: str) -> Option<UpdateInfo> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let url = std.sys.Env.var("OPENCHAMBER_UPDATE_API_URL") ?? ""
+    let target_url = if url.trim().is_empty() { DEFAULT_UPDATE_CHECK_URL.clone() } else { url.clone() }
+    let report_usage = is_usage_reporting_allowed(true)
+    let channel = if current_version.contains("-canary.") { "canary" } else { "stable" }
+    let payload = "{\"appType\":\"web\",\"deviceClass\":\"unknown\",\"platform\":${json_quote(update_platform())},\"arch\":${json_quote(update_arch())},\"channel\":${json_quote(channel)},\"currentVersion\":${json_quote(current_version)}"
+    let mut_payload = payload
+    if report_usage {
+        match update_get_or_create_install_id("web") {
+            .Some(id) => mut_payload.push(",\"installId\":${json_quote(id)}"),
+            .None => {}
+        }
+    }
+    mut_payload.push(",\"instanceMode\":\"unknown\",\"reportUsage\":${if report_usage { "true" } else { "false" }}}")
+    let answer = update_http("POST", target_url, [("Accept", "application/json"), ("Content-Type", "application/json")], .Some(mut_payload), 10_000)
+    if !answer.ok || !answer.parsed || !answer.body.is_object() { return .None }
+    let latest = match answer.body.get_view("latestVersion") {
+        .Some(field) => if field.is_str() { (field.as_str() ?? "").clone() } else { return .None },
+        .None => return .None,
+    }
+    let comparison = compare_versions(latest.clone(), current_version.clone())
+    if comparison < 0 { return .None }
+    let available_field: std.json.Value = match answer.body.get_view("updateAvailable") { .Some(v) => v.to_owned(), .None => std.json.Value.Null }
+    let update_available = update_truthy(available_field) && comparison > 0
+    .Some(UpdateInfo { available: update_available, current_version: current_version.clone(), version: latest, error: .None })
+}
+
+priv fn check_channel_for_updates(channel: str, current_version: str) -> UpdateInfo needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let _ = check_for_updates_from_api(current_version.clone())
+    let result = npm_fetch_dist_tags()
+    if !result.ok {
+        return UpdateInfo { available: false, current_version: current_version.clone(), version: "", error: result.error }
+    }
+    let tags = result.tags
+    let chosen = if tags.is_object() {
+        let key = if channel == "canary" { "canary" } else { "latest" }
+        match tags.get_view(key) {
+            .Some(field) => if field.is_str() { (field.as_str() ?? "").clone() } else { "" },
+            .None => "",
+        }
+    } else { "" }
+    let target = match normalize_target_version(chosen) { .Some(v) => v, .None => return UpdateInfo { available: false, current_version: current_version.clone(), version: "", error: .None } }
+    let available = if channel == "canary" { compare_versions(target.clone(), current_version.clone()) > 0 } else { target != current_version }
+    UpdateInfo { available, current_version: current_version.clone(), version: target, error: .None }
+}
+
+priv fn check_for_updates(current_version: str) -> UpdateInfo needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+    let pm = detect_package_manager()
+    let _ = pm
+    let channel = read_update_channel(current_version.clone())
+    if channel == "canary" || current_version.contains("-canary.") {
+        return check_channel_for_updates(channel, current_version)
+    }
+    let remote = check_for_updates_from_api(current_version.clone())
+    match remote.clone() {
+        .Some(info) => {
+            let mut_available = info.available
+            if info.available {
+                let latest_result = get_latest_version()
+                if !latest_result.ok {
+                    return UpdateInfo { available: false, current_version: current_version.clone(), version: info.version, error: latest_result.error }
+                }
+                let latest = latest_result.value
+                if latest.is_empty() || compare_versions(latest.clone(), info.version.clone()) < 0 {
+                    mut_available = false
+                }
+            }
+            return UpdateInfo { available: mut_available, current_version: current_version.clone(), version: info.version, error: .None }
+        }
+        .None => {}
+    }
+    let latest_result = get_latest_version()
+    if !latest_result.ok {
+        return UpdateInfo { available: false, current_version: current_version.clone(), version: "", error: latest_result.error }
+    }
+    let latest = latest_result.value
+    if latest.is_empty() || current_version == "unknown" {
+        return UpdateInfo { available: false, current_version: current_version.clone(), version: "", error: .Some("Unable to determine versions") }
+    }
+    let available = compare_versions(latest.clone(), current_version.clone()) > 0
+    UpdateInfo { available, current_version: current_version.clone(), version: latest, error: .None }
+}
+
+// Update runtime: startup service checks and running server restarts.
+
+priv fn parse_pid_text(text: str) -> Option<i64> {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { return .None }
+    let i: u64 = 0
+    while i < trimmed.len() {
+        let c = trimmed.byte(i)
+        if c < '0' || c > '9' { break }
+        i += 1
+    }
+    if i == 0 { return .None }
+    let value = std.num.parse_i64(trimmed[0..i]) catch { _ => return .None }
+    if value > 0 { .Some(value) } else { .None }
+}
+
+priv fn parse_launchd_pid(text: str) -> Option<i64> {
+    let needle = "\"PID\" = "
+    let at = text.find(needle) catch { NotFound { .. } => return .None }
+    let rest = text[at + needle.len()..text.len()]
+    parse_pid_text(rest)
+}
+
+priv fn get_startup_service_pid() -> Option<i64> needs { std.sys.Process, std.sys.Env } {
+    let platform = platform_name()
+    if platform == "linux" {
+        let cmd = std.sys.command("systemctl")
+        cmd.args = ["--user", "show", "--property=MainPID", "--value", "openchamber.service"]
+        let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return .None }
+        let ok = match output.status { .Code { code } => code == 0, _ => false }
+        if !ok { return .None }
+        return parse_pid_text(output.stdout)
+    }
+    if platform == "macos" {
+        let cmd = std.sys.command("/bin/launchctl")
+        cmd.args = ["list", STARTUP_SERVICE_ID]
+        let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return .None }
+        let ok = match output.status { .Code { code } => code == 0, _ => false }
+        if !ok { return .None }
+        return parse_launchd_pid(output.stdout)
+    }
+    .None
+}
+
+priv fn find_startup_service_instance(instances: [Instance]) -> Option<Instance> needs { std.sys.Process, std.sys.Env } {
+    if platform_name() == "windows" { return .None }
+    let pid = get_startup_service_pid() ?? return .None
+    for instance in instances {
+        match instance.pid {
+            .Some(value) => if value == pid { return .Some(instance.clone()) },
+            .None => {}
+        }
+    }
+    .None
+}
+
+priv fn runs_from_install(pid: i64, install_root: str) -> bool needs { std.sys.Fs } {
+    if pid <= 0 { return false }
+    let proc_dir = "/proc/${pid}"
+    let root_real = std.sys.Fs.resolve(install_root.clone()) catch { std.sys.IoError { .. } => install_root.clone() }
+    if root_real.is_empty() { return false }
+    let root = "${root_real}/"
+    let cwd = std.sys.Fs.read_link("${proc_dir}/cwd") catch { std.sys.IoError { .. } => return false }
+    let cmdline = oc_read_text("${proc_dir}/cmdline") ?? return false
+    for arg in cmdline.split("\0") {
+        if arg.is_empty() { continue }
+        let file = if arg.starts_with("/") {
+            std.path.normalize(arg.clone())
+        } else {
+            std.path.normalize(std.path.join(cwd.clone(), arg.clone()))
+        }
+        if !(std.sys.Fs.exists(file.clone()) ?? false) { continue }
+        let real = std.sys.Fs.resolve(file) catch { std.sys.IoError { .. } => continue }
+        if real.starts_with(root.clone()) { return true }
+    }
+    false
+}
+
+priv fn is_linux_service_unanswered() -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if platform_name() != "linux" { return false }
+    let pid = get_startup_service_pid() ?? return false
+    runs_from_install(pid, evaluate_current_package_root())
+}
+
+struct ShellStateResult {
+    state: str,
+    unit: Option<str>,
+}
+
+priv fn read_service_shells(instance: Instance, service_identified: bool, options: Options) -> ShellStateResult needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    if platform_name() != "linux" { return ShellStateResult { state: "idle", unit: .None } }
+    let info = fetch_system_info_from_port(instance.port, instance.host.clone())
+    let pid_match = match info {
+        .Some(value) => match (value.pid, instance.pid) {
+            (.Some(pid_f), .Some(pid_i)) => pid_f == pid_i.to_f64(),
+            _ => false,
+        },
+        .None => false,
+    }
+    if !pid_match { return ShellStateResult { state: "unknown", unit: .None } }
+    let req_options = RequestOptions {
+        host: instance.host.clone(),
+        explicit_ui_password: options.explicit_ui_password,
+        ui_password: options.ui_password.clone(),
+    }
+    let answer = request_json(instance.port, "/api/openchamber/update-shells", req_options) catch {
+        CliError { .. } => return ShellStateResult { state: "unknown", unit: .None },
+    }
+    if answer.status == 401 {
+        fail CliError { message: "Could not sign in to the server on port ${instance.port} to check for running shell commands. Retry the update with --ui-password <password>.", exit_code: 1 }
+    }
+    if answer.status == 404 {
+        let restart = if service_identified { "run `systemctl --user restart openchamber.service`" } else { "restart it" }
+        fail CliError { message: "The server on port ${instance.port} runs an older version that can't report running shell commands. Once its commands finish, ${restart}, then retry the update.", exit_code: 1 }
+    }
+    if answer.status < 200 || answer.status >= 300 { return ShellStateResult { state: "unknown", unit: .None } }
+    let body = answer.body
+    if !body.is_object() { return ShellStateResult { state: "unknown", unit: .None } }
+    let body_pid = json_f64(body.clone(), "pid")
+    let pid_ok = match (body_pid, instance.pid) {
+        (.Some(pid_f), .Some(pid_i)) => pid_f == pid_i.to_f64(),
+        _ => false,
+    }
+    if !pid_ok { return ShellStateResult { state: "unknown", unit: .None } }
+    let state = match body.get_view("state") { .Some(v) => v.as_str() ?? "", .None => "" }
+    let unit: Option<str> = match body.get_view("unit") {
+        .Some(v) => if v.is_str() { .Some((v.as_str() ?? "").clone()) } else { .None },
+        .None => .None,
+    }
+    if !service_identified && unit.is_some() && state == "idle" {
+        let name = unit ?? ""
+        if !name.is_empty() {
+            fail CliError { message: "Could not identify the systemd service ${name}. Check access to the user service manager and retry the update.", exit_code: 1 }
+        }
+    }
+    if state == "idle" || state == "busy" {
+        return ShellStateResult { state: state.clone(), unit }
+    }
+    ShellStateResult { state: "unknown", unit }
+}
+
+priv fn shell_update_error(state: str) -> Option<str> {
+    if state == "idle" { return .None }
+    if state == "busy" { return .Some("A shell command is running. Let it finish or stop it, then retry the update.") }
+    .Some("Could not check for running shell commands. Check the OpenCode connection and retry the update.")
+}
+
+priv fn wait_for_server_version(instance: Instance, version: Option<str>, timeout_ms: u64) -> bool needs { http.Client, std.sys.Env, std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    let deadline = start + timeout_ms * 1_000_000
+    while std.sys.Clock.now() < deadline {
+        let url = build_local_url(instance.port, "/health", instance.host.clone())
+        let req = http.ClientRequest.get(url)
+            .with_max_response_bytes(1_048_576)
+            .with_timeout(http.ClientTimeout { connect_ms: 1000, headers_ms: 1000, total_ms: 1000, idle_ms: 1000 })
+        let response = http.Client.execute(req) catch { _ => {
+            std.time.sleep(std.time.millis(500))
+            continue
+        } }
+        if response.status >= 200 && response.status < 300 {
+            let body = std.json.Value.parse_bytes(response.body.view_of()) catch { std.json.Bad { .. } => std.json.Value.Null }
+            if body.is_object() {
+                let matches = match version.clone() {
+                    .Some(wanted) => {
+                        if wanted.is_empty() { true } else {
+                            let got = match body.get_view("openchamberVersion") { .Some(v) => v.as_str() ?? "", .None => "" }
+                            got == wanted
+                        }
+                    }
+                    .None => true,
+                }
+                if matches { return true }
+            }
+        }
+        std.time.sleep(std.time.millis(500))
+    }
+    false
+}
+
+priv fn stop_cli_instance(instance: Instance) needs { http.Client, std.sys.Env, std.sys.Process, std.sys.Fs } {
+    let _ = request_server_shutdown(instance.port, instance.host.clone())
+    let _ = native_stop(instance.port, true, false, true, true)
+    std.sys.Fs.remove(instance.pid_file_path.clone()) ?? ()
+    std.sys.Fs.remove(instance.instance_file_path.clone()) ?? ()
+}
+
+priv fn start_stopped_instance(instance: Instance) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
+    let stored = read_instance_record(instance.port)
+    let mut_port = instance.port
+    let mut_host: Option<str> = instance.host.clone()
+    let mut_password: Option<str> = .None
+    let mut_api_only = false
+    match stored {
+        .Some(record) => {
+            match json_f64(record.clone(), "port") {
+                .Some(value) => if value > 0.0 { mut_port = value.to_u64() },
+                .None => {}
+            }
+            match record.get_view("host") {
+                .Some(field) => {
+                    let text = field.as_str() ?? ""
+                    let trimmed = text.trim()
+                    if !trimmed.is_empty() { mut_host = .Some(trimmed.clone()) }
+                }
+                .None => {}
+            }
+            match record.get_view("uiPassword") {
+                .Some(field) => if field.is_str() {
+                    let value = field.as_str() ?? ""
+                    if !value.is_empty() { mut_password = .Some(value.clone()) }
+                },
+                .None => {}
+            }
+            match record.get_view("apiOnly") {
+                .Some(field) => mut_api_only = field.as_bool() ?? false,
+                .None => {}
+            }
+        }
+        .None => {}
+    }
+    let explicit_password = mut_password.is_some()
+    let result = native_serve(ServeNativeOptions {
+        port: mut_port,
+        explicit_port: true,
+        host: mut_host,
+        ui_password: mut_password,
+        explicit_ui_password: explicit_password,
+        api_only: mut_api_only,
+        foreground: false,
+        json: false,
+        quiet: true,
+        plain: false,
+    })
+    match result.code {
+        .Some(0) => {
+            if !result.stdout.is_empty() { write_out(result.stdout.clone()) }
+            true
+        }
+        _ => fail CliError { message: native_serve_failure(result), exit_code: 1 },
+    }
+}
+
+priv fn restart_startup_service(instance: Instance) -> bool needs { std.sys.Process, std.sys.Env } fails { CliError } {
+    let platform = platform_name()
+    if platform == "macos" {
+        let uid = std.os.current_euid() ?? 0
+        let cmd = std.sys.command("/bin/launchctl")
+        cmd.args = ["kickstart", "-k", "gui/${uid}/${STARTUP_SERVICE_ID}"]
+        let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail CliError { message: "Could not restart the startup service", exit_code: 1 } }
+        match output.status { .Code { code } => if code == 0 { return true }, _ => {} }
+        fail CliError { message: "Could not restart the startup service", exit_code: 1 }
+    }
+    if platform == "linux" {
+        let cmd = std.sys.command("systemctl")
+        cmd.args = ["--user", "restart", "openchamber.service"]
+        let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail CliError { message: "Could not restart the startup service", exit_code: 1 } }
+        match output.status { .Code { code } => if code == 0 { return true }, _ => {} }
+        let detail = if !output.stderr.trim().is_empty() { output.stderr.trim().clone() } else { output.stdout.trim().clone() }
+        let suffix = if detail.is_empty() { "" } else { ": ${detail}" }
+        fail CliError { message: "systemctl --user restart openchamber.service failed${suffix}", exit_code: 1 }
+    }
+    let _ = instance
+    fail CliError { message: "Startup service restart is not supported on ${platform}.".clone(), exit_code: 1 }
+}
+
+priv fn update_json_pretty(current_version: str, latest_version: str, updated: bool, restarted_count: Option<u64>) -> str {
+    let obj = std.json.object()
+    obj.push("status", .Str("ok"))
+    obj.push("currentVersion", .Str(current_version.clone()))
+    obj.push("latestVersion", .Str(latest_version.clone()))
+    obj.push("updated", .Bool { value: updated })
+    match restarted_count {
+        .Some(count) => { let number = std.json.Value.parse("${count}") catch { std.json.Bad { .. } => std.json.Value.Null }; obj.push("restartedCount", number) },
+        .None => {}
+    }
+    json_pretty(obj.finish(), 0)
+}
+
+priv fn outro_failed(show_output: bool, out: Output) needs { std.sys.Stdio } {
+    if show_output { outro(out, "update failed") }
+}
+
+struct ReleaseHolder {
+    release: Option<RetainedRelease>,
+}
+
+struct UpdatePreparation {
+    service_instance: Option<Instance>,
+    held_release: Option<RetainedRelease>,
+    release_ready: bool,
+}
+
+priv fn release_holder_release(holder: ReleaseHolder) needs { std.sys.Fs } {
+    match holder.release.clone() {
+        .Some(value) => release_release_lock(mut value),
+        .None => {}
+    }
+}
+
+priv fn is_process_running(pid: Option<i64>) -> bool needs { std.sys.Process } {
+    let value = match pid {
+        .Some(number) => number,
+        .None => return false,
+    }
+    if value <= 0 { return false }
+    std.sys.Process.kill(value.to_u64(), 0) catch { std.os.Errno { .. } => return false }
+    true
+}
+
+priv fn start_cli_instances(cli_instances: [Instance]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
+    for instance in cli_instances.clone() {
+        let started = start_stopped_instance(instance.clone())?
+        let _ = started
+    }
+}
+
+priv fn start_cli_instances_again(cli_instances: [Instance]) -> Vec<u64> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let not_started: Vec<u64> = []
+    for instance in cli_instances.clone() {
+        let started = start_stopped_instance(instance.clone()) catch { CliError { .. } => false }
+        if !started { not_started.push(instance.port) }
+    }
+    not_started
+}
+
+priv fn require_idle_service(service: Instance, options: Options) -> () needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    let shells = read_service_shells(service, true, options)?
+    if shells.state == "idle" { return }
+    let name = match shells.unit.clone() {
+        .Some(value) => if value.is_empty() { "openchamber.service" } else { value },
+        .None => "openchamber.service",
+    }
+    if shells.state == "busy" {
+        fail CliError { message: "Update installed. A shell command is running in ${name}. Once it finishes, run `openchamber update` again to restart the service.", exit_code: 1 }
+    }
+    fail CliError { message: "Update installed. Could not check ${name} for running shell commands. Run `openchamber update` again to restart the service.", exit_code: 1 }
+}
+
+priv fn prepare_update_release(running: [Instance], pm: str, options: Options, target_version: str) -> UpdatePreparation needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { CliError } {
+    let service_instance = find_startup_service_instance(running.clone())
+    if service_instance.is_none() && is_linux_service_unanswered() {
+        return fail CliError { message: "The OpenChamber service is running from this installation, but its shell commands could not be checked. Retry the update in a moment. If the service uses another OPENCHAMBER_DATA_DIR, run the update with the same value.", exit_code: 1 }
+    }
+    for instance in running.clone() {
+        let is_service = match service_instance.clone() {
+            .Some(service) => instance.port == service.port,
+            .None => false,
+        }
+        if !is_service && instance.launch_mode != "foreground" { continue }
+        let shells = read_service_shells(instance.clone(), is_service, options.clone())?
+        match shell_update_error(shells.state) {
+            .Some(message) => return fail CliError { message, exit_code: 1 },
+            .None => {}
+        }
+    }
+    let held: Option<RetainedRelease> = .None
+    let release_ready = false
+    if platform_name() == "linux" {
+        let installed = open_retained_release(evaluate_current_package_root(), pm)
+        if !release_lock_acquire(mut installed.lock) {
+            return fail CliError { message: "An update is already running.", exit_code: 1 }
+        }
+        if service_instance.is_some() {
+            release_discard_stale_previous(installed.clone())
+            release_ready = release_is_ready(installed.clone(), target_version)
+            if !release_ready && !release_retain(installed.clone()) {
+                let held_lock = installed.lock.clone()
+                let _ = release_lock_release(mut held_lock)
+                return fail CliError { message: "Could not keep a copy of the running version. Check the free disk space and retry the update.", exit_code: 1 }
+            }
+        }
+        held = .Some(installed)
+    }
+    UpdatePreparation { service_instance, held_release: held, release_ready }
+}
+
+priv fn finish_update(options: Options, out: Output, current_version: str, info: UpdateInfo, running: [Instance], service_instance: Option<Instance>, release_ready: bool, holder: ReleaseHolder) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { CliError } {
+    let show_output = !options.json && !options.quiet
+    let pm = detect_package_manager()
+    let target_version = info.version.clone()
+    let active_release: Option<RetainedRelease> = if service_instance.is_some() { holder.release.clone() } else { .None }
+    let cli_instances: Vec<Instance> = []
+    for instance in running.clone() {
+        let is_service = match service_instance.clone() {
+            .Some(service) => instance.port == service.port,
+            .None => false,
+        }
+        if !is_service { cli_instances.push(instance.clone()) }
+    }
+    if cli_instances.len() > 0 {
+        for instance in cli_instances.clone() { stop_cli_instance(instance) }
+    }
+
+    let install_success = true
+    let install_exit_code: Option<i32> = .None
+    let install_error: Option<str> = .None
+    if !release_ready {
+        let result = execute_update(pm.clone(), if info.version.is_empty() { .None } else { .Some(info.version.clone()) }, options.json || options.quiet) catch {
+            CliError { message, exit_code } => {
+                return fail CliError { message, exit_code }
+            }
+        }
+        if result.success {
+            install_exit_code = result.exit_code
+            match active_release.clone() {
+                .Some(release) => {
+                    if !release_stash(release, target_version.clone()) {
+                        install_success = false
+                        install_error = .Some("Could not set the new version aside for the restart".clone())
+                    }
+                }
+                .None => {}
+            }
+        } else {
+            match active_release.clone() {
+                .Some(release) => { let _ = release_restore(release) }
+                .None => {}
+            }
+            install_success = false
+            install_exit_code = result.exit_code
+            install_error = result.error.clone()
+        }
+    } else {
+        install_exit_code = .Some(0)
+    }
+
+    if !install_success {
+        let not_started = start_cli_instances_again(cli_instances.clone())
+        outro_failed(show_output, out)
+        let reason = match install_error.clone() {
+            .Some(value) => value,
+            .None => {
+                let code_text = match install_exit_code {
+                    .Some(code) => "${code}",
+                    .None => "null",
+                }
+                "Update failed with exit code ${code_text}".clone()
+            }
+        }
+        if not_started.len() > 0 {
+            let ports: Vec<str> = []
+            for port in not_started { ports.push("${port}") }
+            let joined = std.text.join(ports, ", ")
+            return fail CliError { message: "${reason}. OpenChamber ${current_version} is still installed, but did not start again on port ${joined}. Run openchamber serve to start it.", exit_code: 1 }
+        }
+        if running.len() > 0 {
+            return fail CliError { message: "${reason}. OpenChamber ${current_version} is still running.", exit_code: 1 }
+        }
+        return fail CliError { message: "${reason}. OpenChamber ${current_version} is still installed.", exit_code: 1 }
+    }
+
+    match service_instance.clone() {
+        .None => {
+            start_cli_instances(cli_instances.clone())?
+        }
+        .Some(service) => {
+            let activated = false
+            let attempt: Result<(), CliError> = try {
+                require_idle_service(service.clone(), options.clone())?
+                match active_release.clone() {
+                    .Some(release) => {
+                        if !release_activate(release, target_version.clone()) {
+                            fail CliError { message: "Could not activate the new version", exit_code: 1 }
+                        }
+                    }
+                    .None => {}
+                }
+                activated = true
+                start_cli_instances(cli_instances.clone())?
+                if cli_instances.len() > 0 {
+                    require_idle_service(service.clone(), options.clone())?
+                }
+                let _ = restart_startup_service(service.clone())?
+            }
+            match attempt {
+                .Ok(_) => {}
+                .Err(error) => {
+                    if active_release.is_some() && (!activated || is_process_running(service.pid)) {
+                        if activated {
+                            let ports: Vec<u64> = []
+                            for instance in cli_instances.clone() {
+                                if !ports.contains(instance.port) { ports.push(instance.port) }
+                            }
+                            let to_stop: Vec<Instance> = []
+                            if ports.len() > 0 {
+                                let live_instances = discover_running_instances(.None, false)
+                                for instance in live_instances {
+                                    if ports.contains(instance.port) { to_stop.push(instance.clone()) }
+                                }
+                            }
+                            for instance in to_stop { stop_cli_instance(instance) }
+                            match active_release.clone() {
+                                .Some(release) => { let _ = release_deactivate(release, target_version.clone()) }
+                                .None => {}
+                            }
+                        }
+                        let _ = start_cli_instances_again(cli_instances.clone())
+                    }
+                    outro_failed(show_output, out)
+                    return fail CliError { message: error.message.clone(), exit_code: error.exit_code }
+                }
+            }
+            let version_wanted: Option<str> = if info.version.is_empty() { .None } else { .Some(info.version.clone()) }
+            if !wait_for_server_version(service.clone(), version_wanted, 30000) {
+                outro_failed(show_output, out)
+                let wanted = if info.version.is_empty() { "the new version" } else { info.version.clone() }
+                return fail CliError { message: "The startup service is not running ${wanted}. Run `openchamber startup enable` to point it at the new install.", exit_code: 1 }
+            }
+            match active_release.clone() {
+                .Some(release) => { let _ = release_discard_previous(release) }
+                .None => {}
+            }
+        }
+    }
+
+    let latest = if info.version.is_empty() { "latest" } else { info.version.clone() }
+    if options.json {
+        write_out("${update_json_pretty(current_version, latest, true, .Some(running.len()))}\n")
+        return 0
+    }
+    if show_output {
+        log_status(out, .Success, "updated to ${latest}", .None)
+        outro(out, "update complete")
+    } else if options.quiet {
+        write_out("updated ${latest}\n")
+    }
+    0
+}
+
+pub fn update_command(options: Options, out: Output) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { CliError } {
+    let show_output = !options.json && !options.quiet
+    let current_version = version()
+    let running = discover_running_instances(.None, false)
+    if show_output { intro(out, "OpenChamber Update") }
+    if show_output { log_status(out, .Info, "current version: ${current_version}", .None) }
+    let info = check_for_updates(current_version.clone())
+    match info.error.clone() {
+        .Some(message) => {
+            outro_failed(show_output, out)
+            return fail CliError { message, exit_code: 1 }
+        }
+        .None => {}
+    }
+    if !info.available {
+        let latest = if info.version.is_empty() { current_version.clone() } else { info.version.clone() }
+        if options.json {
+            write_out("${update_json_pretty(current_version, latest, false, .None)}\n")
+            return 0
+        }
+        if show_output { log_status(out, .Success, "you are running the latest version", .None) }
+        if show_output {
+            outro(out, "no update needed")
+        } else if options.quiet {
+            write_out("up-to-date ${current_version}\n")
+        }
+        return 0
+    }
+    let pm = detect_package_manager()
+    match get_npm_permission_error(pm.clone()) {
+        .Some(message) => {
+            outro_failed(show_output, out)
+            return fail CliError { message, exit_code: 1 }
+        }
+        .None => {}
+    }
+    if show_output {
+        let from_version = if info.current_version.is_empty() { current_version.clone() } else { info.current_version.clone() }
+        let to_version = if info.version.is_empty() { "latest" } else { info.version.clone() }
+        log_status(out, .Info, "updating ${from_version} -> ${to_version}", .None)
+    }
+    let target_version = info.version.clone()
+    let prepared = prepare_update_release(running.clone(), pm.clone(), options.clone(), target_version) catch {
+        CliError { message, exit_code } => {
+            outro_failed(show_output, out)
+            return fail CliError { message, exit_code }
+        }
+    }
+    let holder = ReleaseHolder { release: prepared.held_release }
+    let outcome = finish_update(options, out, current_version, info, running, prepared.service_instance, prepared.release_ready, holder) catch {
+        CliError { message, exit_code } => {
+            release_holder_release(holder)
+            return fail CliError { message, exit_code }
+        }
+    }
+    release_holder_release(holder)
+    outcome
+}
