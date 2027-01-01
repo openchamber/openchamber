@@ -2,6 +2,7 @@
 // could be recycled between the last identity check and kill().
 #pragma once
 #include <pthread.h>
+#include <libproc.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <errno.h>
@@ -72,11 +73,13 @@ static void *oc_control_loop(void *unused) {
 __attribute__((constructor)) static void oc_control_init(void) {
     if (!getenv("OPENCHAMBER_CLI_CONTROL")) return;
     unsetenv("OPENCHAMBER_CLI_CONTROL");
-    int listening = 0;
-    socklen_t len = sizeof listening;
+    // Darwin exposes SO_ACCEPTCONN in the socket info, not via getsockopt.
+    struct socket_fdinfo listener;
     char ready = 'Y';
-    if (getsockopt(oc_listener, SOL_SOCKET, SO_ACCEPTCONN, &listening, &len) ||
-        !listening || fcntl(oc_listener, F_SETFD, FD_CLOEXEC) || !oc_bounded(oc_input) ||
+    if (proc_pidfdinfo(getpid(), oc_listener, PROC_PIDFDSOCKETINFO, &listener, sizeof listener) != sizeof listener ||
+        listener.psi.soi_family != AF_UNIX || listener.psi.soi_type != SOCK_STREAM ||
+        !(listener.psi.soi_options & SO_ACCEPTCONN) ||
+        fcntl(oc_listener, F_SETFD, FD_CLOEXEC) || !oc_bounded(oc_input) ||
         !oc_transfer(oc_input, &ready, 1, 1) ||
         !oc_transfer(oc_input, &oc_box_size, sizeof oc_box_size, 0) || oc_box_size > oc_box_limit ||
         (oc_box_size && (!(oc_box = malloc(oc_box_size)) || !oc_transfer(oc_input, oc_box, oc_box_size, 0))))
