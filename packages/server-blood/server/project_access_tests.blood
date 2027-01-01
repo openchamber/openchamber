@@ -170,9 +170,6 @@ test "a browser directory and its encoded query choose the same confirmed folder
             std.os.symlink(second, "$path/chats/2026-12-31")?
             let rows = "{\"data\":[{\"id\":\"ses_chat\",\"location\":{\"directory\":\"$leaf\"}},{\"id\":\"ses_project\",\"location\":{\"directory\":\"$root\"}},{\"id\":\"ses_link\",\"location\":{\"directory\":\"$day/session-link\"}}],\"cursor\":{}}"
             let places = ChatPlaces {}
-            let list = ChatList { root: "$path/chats" }
-            let .Done(filtered) = chat_page(mut places, mut list, config, [root.clone()], rows, 0) else { assert false; return }
-            assert filtered.contains("ses_chat") && !filtered.contains("ses_project") && !filtered.contains("ses_link")
             assert managed_chat_create(config, "$path/chats")
             assert project_for_folder(config, "$path/chats").root == root
             for other in [path.clone(), day.clone(), "$day/session-link", "$day/session-first/nested",
@@ -304,61 +301,6 @@ test "a closed project never falls back to the launch folder" {
             assert http.call_req(http.TestReq.get(path).header("x-opencode-directory", "%2Fcaf%C3%A9%252F")).status == 403
             assert http.call_req(http.TestReq.get("$path?directory=%2Fa")).status == 200
         }
-    }
-}
-
-priv fn page(ids: Vec<str>, next: str) -> str {
-    let rows: Vec<str> = []
-    for id in ids { rows.push("{\"id\":\"$id\",\"location\":{\"directory\":\"/${id[4..5]}\"}}") }
-    let marks = if next.is_empty() { "{}" } else { "{\"previous\":\"p$next\",\"next\":\"$next\"}" }
-    "{\"data\":[${std.text.join(rows, ",")}],\"cursor\":$marks,\"x\":1}"
-}
-
-priv fn turn(mut places: ChatPlaces, mut list: ChatList, raw: str) -> str needs { std.sys.Fs, std.os.Libc } {
-    let config = Access { port: 0, token: "", root: "/a", upstream: 0 }
-    match chat_page(mut places, mut list, config, ["/a", "/b"], raw, 0) {
-        .Done(out) => out,
-        .More(query) => query,
-        .Later => "later",
-        .Failed => "failed",
-    }
-}
-
-test "the running chats wait for a folder that is not known, and leave out closed ones" {
-    provide { std.sys.Host, std.os.Libc } {
-        let places = placed([("ses_a", ChatPlace { directory: "/a" }), ("ses_z", ChatPlace { directory: "/z" })])
-        let config = Access { port: 0, token: "", root: "/a", upstream: 0 }
-        let raw = "{\"data\":{\"ses_a\":1,\"ses_z\":2,\"ses_new\":3}}"
-        assert chat_rows(mut places, config, ["/a"], "", raw, 0) is .Later
-        assert places.wanted.contains("ses_new")
-        places.known.insert("ses_new", ChatPlace { directory: "/a" })
-        assert chat_rows(mut places, config, ["/a"], "", raw, 0) is .Done(out) && out == "{\"data\":{\"ses_a\":1,\"ses_new\":3}}"
-    }
-}
-
-test "a list is read on until it is as long as asked, with the cursor right after its last row" {
-    provide { std.sys.Host, std.os.Libc } {
-        let places = ChatPlaces {}
-        let whole = page(["ses_a1", "ses_b1"], "n1")
-        assert turn(mut places, mut ChatList { wanted: 2, query: "search=x" }, whole) == whole
-        let list = ChatList { wanted: 3, query: "search=x" }
-        assert turn(mut places, mut list, page(["ses_a1", "ses_z1", "ses_z2"], "n/1")) == "search=x&limit=500&cursor=n%2F1"
-        // Room for two, the second one is the third row.
-        let long = page(["ses_b2", "ses_z3", "ses_a3", "ses_z4", "ses_a4"], "n2")
-        assert turn(mut places, mut list, long) == "search=x&limit=3&cursor=n%2F1"
-        assert turn(mut places, mut list, page(["ses_b2", "ses_z3", "ses_a3"], "n3")) ==
-            "{\"data\":[{\"id\":\"ses_a1\",\"location\":{\"directory\":\"/a\"}},{\"id\":\"ses_b2\",\"location\":{\"directory\":\"/b\"}},{\"id\":\"ses_a3\",\"location\":{\"directory\":\"/a\"}}],\"cursor\":{\"previous\":\"pn/1\",\"next\":\"n3\"},\"x\":1}"
-        let none = ChatList { wanted: 5, root: "/a" }
-        assert turn(mut places, mut none, page(["ses_b1", "ses_z1"], "n1")) == "limit=500&cursor=n1"
-        assert turn(mut places, mut none, page([], "")) == "{\"data\":[],\"cursor\":{\"previous\":\"pn1\"},\"x\":1}"
-        let back = ChatList { wanted: 2, back: true }
-        assert turn(mut places, mut back, page(["ses_z1", "ses_a1"], "n1")) == "limit=500&cursor=pn1"
-        assert turn(mut places, mut back, page(["ses_a5", "ses_a6", "ses_z2"], "n2")) == "limit=2&cursor=pn1"
-        assert turn(mut places, mut back, page(["ses_a6", "ses_z2"], "n3")) ==
-            "{\"data\":[{\"id\":\"ses_a6\",\"location\":{\"directory\":\"/a\"}},{\"id\":\"ses_a1\",\"location\":{\"directory\":\"/a\"}}],\"cursor\":{\"next\":\"n1\",\"previous\":\"pn3\"},\"x\":1}"
-        let round = ChatList { wanted: 5 }
-        assert turn(mut places, mut round, page(["ses_z1"], "n1")) == "limit=500&cursor=n1"
-        assert turn(mut places, mut round, page(["ses_z1"], "n1")) == "failed"
     }
 }
 

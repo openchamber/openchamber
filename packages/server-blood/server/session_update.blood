@@ -1,52 +1,9 @@
 namespace server
 
-// PATCH /api/session/{id} reaches Core with a new title, or with the
-// permissions a taken-over subsession keeps. Core would accept any metadata,
-// archive state and permission list here.
-
-priv enum SessionEdit {
-    Title(str),
-    Permissions(std.json.Value),
-}
-
-priv fn session_edit(doc: std.json.Value) -> Option<SessionEdit> {
-    if !doc.is_object() || doc.len() != 1 { return .None }
-    if doc.get_view("title") is .Some(title) { return .Some(.Title((title.as_str()?).clone())) }
-    let rules = doc.get("permissions") ?? return .None
-    if !rules.is_array() { return .None }
-    .Some(.Permissions(rules))
-}
-
 priv fn operator_child(row: std.json.Value) -> bool {
     let oc = (row.get("metadata") ?? .Null).get("openchamber") ?? .Null
     field_text(oc,"kind") == "operator-child" &&
         (!field_text(oc,"parentID").is_empty() || !field_text(oc.get("remoteOwner") ?? .Null,"sessionId").is_empty())
-}
-
-// Only the rules OpenChamber gave the subsession may go, and all of them. The
-// answer is built from Core's own list, so nothing else can be slipped in.
-priv fn released_permissions(row: std.json.Value, wanted: std.json.Value) -> Option<std.json.Value> {
-    if !operator_child(row) { return .None }
-    let kept = fork_rules(row.get("permissions") ?? .Null)?
-    if wanted.len() != kept.len() { return .None }
-    for i in 0..kept.len() {
-        let own = kept.at_view(i)?
-        let asked = wanted.at_view(i)?
-        if asked.len() != own.len() { return .None }
-        for key in ["action","resource","effect"] {
-            if field_text(asked,key) != field_text(own,key) { return .None }
-        }
-    }
-    .Some(move kept)
-}
-
-priv fn session_edit_body(edit: SessionEdit, row: std.json.Value) -> Option<str> {
-    let out = std.json.object()
-    match edit {
-        .Title(title) => out.push("title",.Str(title.clone())),
-        .Permissions(rules) => out.push("permissions",released_permissions(row,rules)?),
-    }
-    .Some(out.finish().encode())
 }
 
 // The metadata half of a takeover: every link to the lead goes at once and the

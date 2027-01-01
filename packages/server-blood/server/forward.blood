@@ -1,0 +1,1188 @@
+namespace server
+
+pub const FORWARD: u32 = 2700
+pub const FORWARD_OPTIONS: u32 = 2701
+priv const FORWARD_WORKERS: u64 = 48
+priv const FORWARD_WAITERS: u64 = 32
+
+priv fn forward_route(id: u32) -> bool {
+    id == FORWARD || id == FORWARD_OPTIONS
+}
+
+// Addresses that once had their own handler here and still forward to another
+// machine when the folder is under /nodes/. Everywhere else the common proxy
+// answers them.
+priv fn forward_copy(id: u32) -> bool {
+    match id {
+        31 | 60 | 287 | 1665 | 2202 | 2208 | 2209 | 2211 | 2212 | 2214 | 2215 | 2220 | 2221 | 2224 => true,
+        _ => (id >= 1790 && id <= 1794) || (id >= 2250 && id <= 2262),
+    }
+}
+
+// Routes that end in `forward` and may wait there for OpenCode or a checkout.
+priv fn forward_slow(id: u32) -> bool {
+    forward_proxy(id) || (id >= 19 && id <= 22) || (id >= 33 && id <= 35)
+}
+
+// Routes whose local (non-machine) requests use the common proxy rules.
+pub fn forward_proxy(id: u32) -> bool {
+    forward_route(id) || forward_copy(id) || (id >= 27 && id <= 32)
+}
+
+pub fn forward_copy_plan() -> http.BodyPlan {
+    http.BodyPlan.Worker { max_bytes: .Some(536870912) }
+}
+
+priv fn forward_plan() -> http.RoutePolicy {
+    http.RoutePolicy { max_body: .Some(536870912), body_plan: .Worker { max_bytes: .Some(536870912) } }
+}
+
+priv fn forward_add(
+    mut b: http.RouterBuilder,
+    method: http.Method,
+    path: str,
+    id: u32,
+    plan: http.RoutePolicy,
+) fails { http.RouteConflict } {
+    b.add(method, path, id, plan)?
+}
+
+priv fn forward_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let plan = forward_plan()
+    forward_add(mut b, http.Method.Get, "/api/*path", FORWARD, plan)?
+    forward_add(mut b, http.Method.Post, "/api/*path", FORWARD, plan)?
+    forward_add(mut b, http.Method.Put, "/api/*path", FORWARD, plan)?
+    forward_add(mut b, http.Method.Patch, "/api/*path", FORWARD, plan)?
+    forward_add(mut b, http.Method.Delete, "/api/*path", FORWARD, plan)?
+    forward_add(mut b, http.Method.Get, "/api", FORWARD, plan)?
+    forward_add(mut b, http.Method.Post, "/api", FORWARD, plan)?
+    forward_add(mut b, http.Method.Put, "/api", FORWARD, plan)?
+    forward_add(mut b, http.Method.Patch, "/api", FORWARD, plan)?
+    forward_add(mut b, http.Method.Delete, "/api", FORWARD, plan)?
+    forward_add(mut b, http.Method.Options, "/api/*path", FORWARD_OPTIONS, plan)?
+    forward_add(mut b, http.Method.Options, "/api", FORWARD_OPTIONS, plan)?
+    b.take_the_rest(FORWARD)
+    b.take_the_rest(FORWARD_OPTIONS)
+}
+
+// The event streams keep their own route id; both remain forwarded.
+priv fn forward_events(mut b: http.RouterBuilder, _tag: u8) fails { http.RouteConflict } {
+    b.add(http.Method.Get, "/api/event", 2)?
+    b.add(http.Method.Get, "/api/global/event", 2)?
+    b.take_the_rest(2)
+}
+
+priv fn forward_query(raw: str) -> Vec<(str, str)> {
+    request_query(raw) ?? http.Form.parse(raw)
+}
+
+priv fn forward_folder_names(req: http.Request) -> Vec<str> {
+    let folders: Vec<str> = []
+    if directory_present(req) {
+        let folder = request_folder(req)
+        if !folder.is_empty() { folders.push(folder) }
+    }
+    let query = std.text.from_utf8_slice(req.query()) ?? ""
+    let pairs = forward_query(query)
+    for (name, value) in pairs {
+        if (name == "directory" || name == "location[directory]") {
+            if !value.is_empty() { folders.push(value.clone()) }
+        }
+    }
+    move folders
+}
+
+priv fn forward_another_upstream(folder: str) -> bool {
+    let normalized = folder.replace("\\", "/")
+    normalized == "/nodes" || normalized.starts_with("/nodes/") ||
+        normalized == "/spaces" || normalized.starts_with("/spaces/")
+}
+
+priv fn forward_admission(
+    req: http.Request,
+    fields: http.ClientHeaders,
+    config: Access,
+    session: BrowserSession,
+) -> http.ExchangeHeadVerdict needs { std.sys.Clock, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc } {
+    if !config.move_session.is_empty() && req.method() != http.Method.Get && req.method() != http.Method.Head {
+        return .Reply(problem(403, "Exclusive move launcher"))
+    }
+    let path = forward_path(req)
+    if req.route_id == FORWARD_OPTIONS {
+        let origin = fields.get("origin") ?? ""
+        if origin == "openchamber-ui://app" {
+            return desktop_chat_preflight(FORWARD_OPTIONS, fields, path)
+        }
+        if origin != ANDROID_ORIGIN { return .Proceed }
+    }
+    if authorized(fields, config.token) || browser_authorized(fields, session, false) { return .Proceed }
+    if fields.get("cookie").is_some() &&
+        browser_authorized(forward_without_authorization(fields), session, false) { return .Proceed }
+    if hub(req, config).is_some() {
+        if path.starts_with("/api/spaces/") { return .Reply(transit()) }
+        for folder in forward_folder_names(req) {
+            if forward_another_upstream(folder) { return .Reply(transit()) }
+        }
+        if (req.method() == http.Method.Get || req.method() == http.Method.Head) {
+            // The list holds every stored key, and no client of a paired machine reads it.
+            if forward_hub_config_read(path) || forward_address(path) == "/api/credential" {
+                return .Reply(http.Response.text(403, "Forbidden"))
+            }
+        }
+        return .Proceed
+    }
+    .Reply(json(401, r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
+}
+
+priv struct ForwardFolder {
+    folder: str,
+    at: u64,
+}
+
+priv struct ForwardConn {
+    flight: u64,
+    minor: u8,
+    prompt: bool,
+}
+
+priv struct ForwardFolderStatus {
+    status: str,
+    phase: str,
+    error: str,
+}
+
+priv fn forward_decode_directory(header: str, marker: Option<str>) -> str {
+    if marker == .Some("uri") || header.contains("%") {
+        let decoded = ""
+        std.enc.push_percent_decode(mut decoded, header) ?? return header.clone()
+        return decoded
+    }
+    header.clone()
+}
+
+priv fn forward_all_ascii(value: str) -> bool {
+    for c in value.chars() { if c > 127 { return false } }
+    true
+}
+
+priv fn forward_hub_config_read(path: str) -> bool {
+    if forward_route_segments(path) is .Some(parts) {
+        return parts.len() == 2 && std.text.ascii_lower_str(parts[0].clone()) == "api" &&
+            std.text.ascii_lower_str(parts[1].clone()) == "config"
+    }
+    let lower = std.text.ascii_lower_str(path)
+    let at = 0
+    while at < lower.len() && (lower.byte(at) == 47 || lower.byte(at) == 92) { at += 1 }
+    let rest = lower[at..lower.len()].clone()
+    rest.starts_with("api") && (rest.len() == 3 ||
+        (rest.len() > 3 && (rest.byte(3) == 47 || rest.byte(3) == 92 || rest.byte(3) == 63 || rest.byte(3) == 35 || rest.byte(3) == 59)))
+}
+
+priv fn forward_settings_route(path: str) -> bool {
+    if !path.starts_with("/api/") { return false }
+    let p = path[5..path.len()].clone()
+    if p == "agent" || p == "agent/" || p == "command" || p == "command/" || p == "skill" || p == "skill/" ||
+        p == "plugin" || p == "plugin/" || p == "config" || p == "config/" || p == "mcp" || p == "mcp/" {
+        return true
+    }
+    if p == "model" || p == "model/" || p == "model/default" || p == "model/default/" { return true }
+    if p == "websearch/provider" || p == "websearch/provider/" { return true }
+    if p == "provider" || p == "provider/" { return true }
+    if p.starts_with("provider/") {
+        let rest = p[9..p.len()].clone()
+        if rest.ends_with("/") { rest = rest[0..rest.len() - 1].clone() }
+        return !rest.is_empty() && !rest.contains("/")
+    }
+    if p.starts_with("experimental/mcp/") {
+        let rest = p[17..p.len()].clone()
+        if rest.ends_with("/") { rest = rest[0..rest.len() - 1].clone() }
+        let parts = rest.split("/")
+        return parts.len() == 2 && !parts[0].is_empty() && (parts[1] == "connect" || parts[1] == "disconnect")
+    }
+    if p == "integration" || p == "integration/" { return true }
+    if p.starts_with("integration/") {
+        let rest = p[12..p.len()].clone()
+        let trailing = rest.ends_with("/")
+        let body = if trailing { rest[0..rest.len() - 1].clone() } else { rest }
+        if body.is_empty() { return false }
+        let parts = body.split("/")
+        if parts.len() == 1 { return trailing || !body.contains("/") }
+        if parts.len() == 2 && parts[1] == "connect" { return trailing }
+        return parts.len() >= 3 && parts[1] == "connect" && !parts[0].is_empty()
+    }
+    if p.starts_with("credential/") {
+        let rest = p[11..p.len()].clone()
+        let body = if rest.ends_with("/") { rest[0..rest.len() - 1].clone() } else { rest }
+        let parts = body.split("/")
+        if parts.len() == 1 { return !parts[0].is_empty() }
+        return parts.len() == 2 && !parts[0].is_empty() && parts[1] == "activate"
+    }
+    if p == "openchamber/settings/config-view" || p == "openchamber/settings/config-view/" { return true }
+    if p.starts_with("openchamber/settings/catalog/") {
+        let rest = p[29..p.len()].clone()
+        let body = if rest.ends_with("/") { rest[0..rest.len() - 1].clone() } else { rest }
+        if body == "provider" || body == "model" || body == "model/default" { return true }
+        if body.starts_with("provider/") {
+            let id = body[9..body.len()].clone()
+            return !id.is_empty() && !id.contains("/")
+        }
+    }
+    false
+}
+
+priv fn forward_method_upper(method: http.Method) -> str {
+    match method {
+        http.Method.Get => "GET",
+        http.Method.Head => "HEAD",
+        http.Method.Post => "POST",
+        http.Method.Put => "PUT",
+        http.Method.Delete => "DELETE",
+        http.Method.Patch => "PATCH",
+        http.Method.Options => "OPTIONS",
+        http.Method.Connect => "CONNECT",
+        http.Method.Trace => "TRACE",
+        http.Method.Query => "QUERY",
+    }
+}
+
+priv fn forward_prompt_request(method: http.Method, path: str) -> bool {
+    if method != http.Method.Post || !path.starts_with("/api/session/") { return false }
+    let rest = path[13..path.len()].clone()
+    if !rest.ends_with("/prompt") { return false }
+    let id = rest[0..rest.len() - 7].clone()
+    !id.is_empty() && !id.contains("/")
+}
+
+priv fn forward_is_prompt_url(method: http.Method, url: str) -> bool {
+    if method != http.Method.Post { return false }
+    let marker = "://"
+    let start = url.find(marker) ?? return false
+    let slash = url.find_from("/", start + 3) ?? return false
+    let rest = url[slash..url.len()].clone()
+    let path = rest.split("?")[0]
+    forward_prompt_request(method, path.clone())
+}
+
+priv fn forward_session_move(method: http.Method, path: str) -> Option<str> {
+    if method != http.Method.Post || !path.starts_with("/api/session/") || !path.ends_with("/move") { return .None }
+    let id = path[13..path.len() - 5].clone()
+    if id.is_empty() || id.contains("/") { return .None }
+    let decoded = ""
+    std.enc.push_percent_decode(mut decoded, id.clone()) ?? return .Some(id)
+    .Some(decoded)
+}
+
+priv fn forward_session_scoped(path: str) -> Option<str> {
+    if path.starts_with("/api/session/") {
+        let rest = path[13..path.len()].clone()
+        let slash = rest.find("/") ?? return .None
+        if slash == 0 || slash + 1 >= rest.len() { return .None }
+        return .Some(rest[0..slash].clone())
+    }
+    if path.starts_with("/api/experimental/session/") {
+        let rest = path[26..path.len()].clone()
+        let slash = rest.find("/") ?? return .None
+        if slash == 0 || slash + 1 >= rest.len() { return .None }
+        return .Some(rest[0..slash].clone())
+    }
+    .None
+}
+
+priv fn forward_global_read(method: http.Method, path: str) -> bool {
+    if method != http.Method.Get && method != http.Method.Head { return false }
+    if path == "/api/session" || path == "/api/session/active" || path == "/api/experimental/session/stats" ||
+        path == "/api/event" || path == "/api/global/event" { return true }
+    if path == "/api/credential" || path.starts_with("/api/credential/") { return true }
+    if path.starts_with("/api/session/") {
+        let rest = path[13..path.len()].clone()
+        let parts = rest.split("/")
+        if parts.len() == 1 { return !parts[0].is_empty() }
+        if parts.len() == 2 { return !parts[0].is_empty() && parts[1] == "message" }
+        if parts.len() == 3 { return !parts[0].is_empty() && parts[1] == "message" && !parts[2].is_empty() }
+    }
+    false
+}
+
+priv fn forward_global_route(method: http.Method, path: str) -> bool {
+    if forward_global_read(method, path) { return true }
+    if method == http.Method.Delete && path.starts_with("/api/session/") {
+        let rest = path[13..path.len()].clone()
+        let parts = rest.split("/")
+        if parts.len() == 1 && !parts[0].is_empty() { return true }
+    }
+    if method == http.Method.Post {
+        let suffix = "/view"
+        if path.ends_with(suffix) && path.starts_with("/api/session/") {
+            let rest = path[13..path.len() - 4].clone()
+            if !rest.is_empty() && !rest.contains("/") { return true }
+        }
+    }
+    if method == http.Method.Delete && path == "/api/debug/location" { return true }
+    false
+}
+
+priv fn forward_mcp_connect(method: http.Method, path: str) -> Option<str> {
+    if method != http.Method.Post { return .None }
+    let lower = std.text.ascii_lower_str(path)
+    let prefix = "/api/experimental/mcp/"
+    let suffix = "/connect"
+    if !lower.starts_with(prefix) { return .None }
+    let raw = path[prefix.len()..path.len()].clone()
+    let lower_rest = lower[prefix.len()..lower.len()].clone()
+    let body_lower = if lower_rest.ends_with("/") { lower_rest[0..lower_rest.len() - 1].clone() } else { lower_rest }
+    if !body_lower.ends_with(suffix) { return .None }
+    let raw_body = if raw.ends_with("/") { raw[0..raw.len() - 1].clone() } else { raw }
+    if raw_body.len() < suffix.len() { return .None }
+    let server = raw_body[0..raw_body.len() - suffix.len()].clone()
+    if server.is_empty() || server.contains("/") { return .None }
+    let decoded = ""
+    std.enc.push_percent_decode(mut decoded, server.clone()) ?? return .Some(server)
+    .Some(decoded)
+}
+
+priv fn forward_realpath(path: str) -> str needs { std.sys.Fs } {
+    if !ocdirlock.rooted(path) { return path.clone() }
+    std.sys.Fs.resolve(path) ?? path.clone()
+}
+
+priv fn forward_lookup_session(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, fresh: bool) -> Option<Option<str>>
+    needs { http.Client, std.sys.Clock } {
+    let now = std.sys.Clock.now() / 1000000
+    if !fresh {
+        let cached: Option<str> = pages.with_mutex { mut p =>
+            if p.session_folders.get_view(id) is .Some(entry) && now < entry.at + 60000 {
+                return .Some(entry.folder.clone())
+            }
+            .None
+        }
+        if cached is .Some(folder) { return .Some(.Some(folder)) }
+    }
+    let here = opencode_here(config, pages)
+    if here.upstream == 0 { return .None }
+    let encoded = ""
+    std.enc.push_percent(mut encoded, id, .Component)
+    let url = "http://127.0.0.1:${here.upstream}/api/session/$encoded"
+    let req = http.ClientRequest.get(url).with_header("Accept", "application/json") ?? return .None
+    req = req.with_header("accept-encoding", "gzip, deflate") ?? return .None
+    req = req.with_header("accept-language", "*") ?? return .None
+    req = req.with_header("sec-fetch-mode", "cors") ?? return .None
+    if !here.upstream_auth.is_empty() {
+        let signed: Option<http.ClientRequest> = try req.with_header("Authorization", here.upstream_auth)
+        let .Some(found) = signed else { return .None }
+        req = move found
+    }
+    let timeout = http.ClientTimeout { connect_ms: 15000, headers_ms: 15000, idle_ms: 15000, total_ms: 15000 }
+    let reply = opencode_execute(req.with_timeout(timeout).with_max_response_bytes(16777216)) ?? return .None
+    if reply.status == 404 { return .Some(.None) }
+    if reply.status != 200 { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    let found: Option<str> = .None
+    let data = doc.get("data") ?? .Null
+    if data.is_object() {
+        let location = data.get("location") ?? .Null
+        if location.is_object() {
+            if (location.get("directory") ?? .Null).as_str() is .Some(folder) { found = .Some(folder.clone()) }
+        }
+    }
+    if found.is_none() && doc.is_object() {
+        let location = doc.get("location") ?? .Null
+        if location.is_object() {
+            if (location.get("directory") ?? .Null).as_str() is .Some(folder) { found = .Some(folder.clone()) }
+        }
+    }
+    let .Some(folder) = found else { return .None }
+    pages.with_mutex { mut p =>
+        let _ = p.session_folders.remove(id)
+        p.session_folders.insert(id.clone(), ForwardFolder { folder: folder.clone(), at: now })
+        while p.session_folders.len() > 500 {
+            let keys = p.session_folders.keys_view()
+            if keys.is_empty() { break }
+            let oldest = keys[0].clone()
+            let _ = p.session_folders.remove(oldest)
+        }
+    }
+    .Some(.Some(folder))
+}
+
+priv fn forward_ready(prompt: bool, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> Option<http.Outcome> needs { std.sys.Clock } {
+    let deadline = std.sys.Clock.now() + 6000000000
+    loop {
+        let waiting = pages.with_mutex { mut p => (config.managed && p.opencode.port == 0) || config.upstream == 0 }
+        if !waiting { return .None }
+        if meta.cancelled || !call_live(pages, meta) { return .Some(.Abort) }
+        let now = std.sys.Clock.now()
+        if now >= deadline {
+            let answer = json(503, r#"{"error":"OpenCode is restarting","restarting":true}"#)
+            if prompt { return .Some(.Reply(answer.with_header("x-openchamber-error", "opencode-unreachable"))) }
+            return .Some(.Reply(move answer))
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 75000000 })
+    }
+}
+
+// A waiting request holds its worker. Some workers always stay free for folders that are ready.
+priv fn forward_wait(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
+    pages.with_mutex { mut p =>
+        if p.forward_waiting >= FORWARD_WAITERS { return false }
+        p.forward_waiting += 1
+        true
+    }
+}
+
+priv fn forward_rest(pages: std.sync.Shared<std.sync.Mutex<Pages>>) {
+    pages.with_mutex { mut p => p.forward_waiting -= 1 }
+}
+
+// The same waits as in `forward`, for a caller that takes a lock before it forwards.
+priv fn forward_hold(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> Option<http.Outcome> needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    let path = forward_path(req)
+    let folders = forward_folder_names(req)
+    if forward_ready(forward_prompt_request(req.method(), path.clone()), meta, config, pages) is .Some(outcome) { return .Some(move outcome) }
+    if forward_wait_tree(folders.view_of(), meta, pages) is .Some(outcome) { return .Some(move outcome) }
+    forward_wait_worktrees(folders.view_of(), meta, config, pages, forward_global_read(req.method(), path.clone()))
+}
+
+priv fn forward_wait_tree(folders: [str], meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> Option<http.Outcome> needs { std.sys.Clock } {
+    if folders.len() == 0 { return .None }
+    let counted = false
+    defer { if counted { forward_rest(pages) } }
+    let deadline = std.sys.Clock.now() + 60000000000
+    loop {
+        let releasing = pages.with_mutex { mut p => p.tree_releasing }
+        if !releasing { return .None }
+        if meta.cancelled || !call_live(pages, meta) { return .Some(.Abort) }
+        if std.sys.Clock.now() >= deadline { return .None }
+        if !counted {
+            if !forward_wait(pages) { return .Some(.Reply(problem(503, "Timed out waiting for worktree checkout"))) }
+            counted = true
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+    }
+}
+
+priv fn forward_move_destination(body: [u8], source: Option<str>, home: str) -> Option<Option<str>> {
+    let doc = std.json.Value.parse_bytes(body) ?? return .None
+    if !doc.is_object() { return .None }
+    let .Some(raw) = (doc.get("directory") ?? .Null).as_str() else { return .None }
+    let value = raw.trim().clone()
+    let expanded = if value == "~" { home.clone() }
+        else if value.starts_with("~/") { std.path.normalize("$home/${value[2..value.len()]}") }
+        else { value.clone() }
+    if ocdirlock.rooted(expanded) { return .Some(.Some(std.path.normalize(expanded))) }
+    if source is .Some(folder) { return .Some(.Some(std.path.normalize("$folder/$expanded"))) }
+    .Some(.None)
+}
+
+priv fn forward_tree_writing(common_dir: str) -> bool needs { std.os.Libc } {
+    if common_dir.is_empty() { return false }
+    let dir = std.os.DirFd.open_dir(common_dir) ?? return false
+    defer dir.close_quiet()
+    let fd = ocdirlock.lock_target(dir) ?? return false
+    let busy = try {
+        let _ = std.os.flock(fd, .ExclusiveNonBlocking)?
+        false
+    } catch {
+        std.os.Errno { .. } => true,
+    }
+    ocdirlock.release(move fd)
+    busy
+}
+
+priv fn forward_bootstrap_status(config: Access, folder: str) -> ForwardFolderStatus
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    let ready = ForwardFolderStatus { status: "ready", phase: "setup-ready", error: "" }
+    if config.profile.path.is_empty() { return ready }
+    let canonical = forward_realpath(folder)
+    let common_dir = ""
+    if repo_bind(canonical) is .Some(co) && !co.common_dir.is_empty() { common_dir = co.common_dir.clone() }
+    else if repo_bind(config.root) is .Some(origin) { common_dir = origin.common_dir.clone() }
+    if common_dir.is_empty() { return ready }
+    let key = std.enc.hex_32(std.crypto.sha256(common_dir.clone()))
+    let journal = "${config.profile.path}/worktrees-$key.json"
+    let raw = std.sys.Fs.read_text(journal) ?? return ready
+    let doc = std.json.Value.parse_bytes(std.bytes.of_str(raw)) ?? return ready
+    let entries = doc.get("entries") ?? return ready
+    if !entries.is_array() { return ready }
+    for i in 0..entries.len() {
+        let row = entries.at(i) ?? continue
+        let path = field_text(row, "path")
+        if path == folder || path == canonical || forward_realpath(path) == canonical {
+            let status = field_text(row, "status")
+            let phase = field_text(row, "phase")
+            let error = field_text(row, "error")
+            if status == "pending" {
+                if forward_tree_writing(common_dir.clone()) {
+                    return ForwardFolderStatus { status: "pending", phase, error: "" }
+                }
+                return ForwardFolderStatus {
+                    status: "failed", phase,
+                    error: octree.setup_error("OUTCOME_UNKNOWN"),
+                }
+            }
+            if status == "failed" {
+                let code = field_text(row, "code")
+                let message = if !error.is_empty() { error.clone() }
+                    else if code.is_empty() { "" }
+                    else { octree.setup_error(code) }
+                return ForwardFolderStatus { status: "failed", phase, error: message }
+            }
+            return ForwardFolderStatus { status, phase, error }
+        }
+    }
+    ready
+}
+
+priv fn forward_wait_worktrees(folders: [str], meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, global_read: bool)
+    -> Option<http.Outcome> needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    if folders.len() == 0 { return .None }
+    let counted = false
+    defer { if counted { forward_rest(pages) } }
+    let deadline = std.sys.Clock.now() + 300000000000
+    loop {
+        let failed = false
+        let failure_error = ""
+        let all_ready = true
+        for folder in folders {
+            let state = forward_bootstrap_status(config, folder)
+            if state.status == "failed" && !failed {
+                failed = true
+                failure_error = state.error
+            }
+            if !(state.status == "ready" || state.phase == "git-ready" || state.phase == "setup-ready") {
+                all_ready = false
+            }
+        }
+        if failed {
+            if global_read { return .None }
+            return .Some(.Reply(problem(503, if failure_error.is_empty() { "Worktree bootstrap failed" } else { failure_error })))
+        }
+        if all_ready { return .None }
+        if meta.cancelled || !call_live(pages, meta) { return .Some(.Abort) }
+        if std.sys.Clock.now() >= deadline { return .Some(.Reply(problem(503, "Timed out waiting for worktree checkout"))) }
+        if !counted {
+            if !forward_wait(pages) { return .Some(.Reply(problem(503, "Timed out waiting for worktree checkout"))) }
+            counted = true
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 75000000 })
+    }
+}
+
+priv fn forward_inside(directory: str, root: str) -> bool {
+    if root.is_empty() { return false }
+    let r = std.path.normalize(root)
+    let p = std.path.normalize(directory)
+    if r == "/" { return p.starts_with("/") }
+    p == r || p.starts_with("$r/")
+}
+
+priv fn forward_auto_model(model: std.json.Value) -> bool {
+    if !model.is_object() { return false }
+    field_text(model, "providerID") == "openchamber" &&
+        (field_text(model, "id") == "auto" || field_text(model, "modelID") == "auto")
+}
+
+priv fn forward_create_body(body: [u8], config: Access) -> Result<Option<str>, http.Response> needs { std.sys.Fs } {
+    if body.len > 65536 { return .Err(problem(413, "Session create body is too large")) }
+    if body.len == 0 { return .Ok(.None) }
+    let doc = std.json.Value.parse_bytes(body) ?? return .Err(problem(400, "Session create body is not valid JSON"))
+    if !doc.is_object() && !doc.is_array() { return .Err(problem(400, "Session create body is not valid JSON")) }
+    let next = doc.clone()
+    if doc.is_object() {
+        let model = doc.get("model") ?? .Null
+        if forward_auto_model(model) { next = push_change(next, "model", .Null) }
+        let location = doc.get("location") ?? .Null
+        if location.is_object() {
+            if (location.get("directory") ?? .Null).as_str() is .Some(directory) {
+                if !forward_inside(directory, chats_root(config)) {
+                    let canonical = forward_realpath(directory)
+                    if canonical != directory {
+                        let changed_location = fork_replace(location, "directory", .Str(canonical))
+                        next = fork_replace(next, "location", changed_location)
+                    }
+                }
+            }
+        }
+    }
+    .Ok(.Some(next.clone().encode()))
+}
+
+priv fn forward_hex_char(value: u8) -> u8 {
+    if value < 10 { 48u8 + value } else { 55u8 + value }
+}
+
+priv fn forward_form_encode(value: str) -> str {
+    let out = ""
+    for c in value.chars() {
+        let code = c
+        if (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57) ||
+            code == 42 || code == 45 || code == 46 || code == 95 {
+            std.text.push_char(mut out, c)
+        } else if code == 32 {
+            out.push("+")
+        } else {
+            let tmp = ""
+            std.text.push_char(mut tmp, c)
+            let bytes: [u8] = tmp
+            for i in 0..bytes.len() {
+                let b: u8 = bytes[i]
+                out.push("%")
+                std.text.push_char(mut out, std.text.Char(forward_hex_char(b >> 4).to_u32()))
+                std.text.push_char(mut out, std.text.Char(forward_hex_char(b & 15).to_u32()))
+            }
+        }
+    }
+    out
+}
+
+priv fn forward_query_piece(mut out: str, name: str, value: str) {
+    if !out.is_empty() { out.push("&") }
+    out.push(forward_form_encode(name))
+    out.push("=")
+    out.push(forward_form_encode(value))
+}
+
+priv fn forward_canonical_query(raw: str) -> str needs { std.sys.Fs } {
+    if !raw.contains("directory=") { return raw.clone() }
+    let pairs = forward_query(raw)
+    let directory = ""
+    let found = false
+    for (name, value) in pairs {
+        if name == "directory" && !found {
+            directory = value.clone()
+            found = true
+        }
+    }
+    if !found || directory.is_empty() { return raw.clone() }
+    let canonical = forward_realpath(directory)
+    if canonical == directory { return raw.clone() }
+    let out = ""
+    let wrote = false
+    for (name, value) in pairs {
+        if name == "directory" {
+            if wrote { continue }
+            wrote = true
+            forward_query_piece(mut out, name, canonical)
+        } else {
+            forward_query_piece(mut out, name, value)
+        }
+    }
+    out
+}
+
+priv fn forward_route_segments(path: str) -> Option<Vec<str>> {
+    let stop = path.len()
+    let q = path.find("?") ?? stop
+    if q < stop { stop = q }
+    let h = path.find("#") ?? stop
+    if h < stop { stop = h }
+    let s = path.find(";") ?? stop
+    if s < stop { stop = s }
+    let path_only = path[0..stop].clone()
+    let segments: Vec<str> = []
+    for raw in path_only.replace("\\", "/").split("/") {
+        if raw.is_empty() { continue }
+        let decoded = ""
+        std.enc.push_percent_decode(mut decoded, raw.clone()) ?? return .None
+        if decoded == "." || decoded == ".." { return .None }
+        segments.push(move decoded)
+    }
+    .Some(move segments)
+}
+
+priv fn forward_mcp_signin(integration: str, rest: [str]) -> bool {
+    if !integration.starts_with("mcp_") || !ph_hex(integration[4..integration.len()], 16) { return false }
+    if rest.is_empty() { return false }
+    if std.text.ascii_lower_str(rest[0].clone()) != "oauth" { return false }
+    if rest.len() == 1 { return true }
+    if rest.len() != 3 || std.text.ascii_lower_str(rest[2].clone()) != "complete" { return false }
+    let attempt = rest[1]
+    if attempt.is_empty() { return false }
+    for c in attempt.chars() {
+        let code = c
+        if !((code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || code == 95 || code == 45) { return false }
+    }
+    true
+}
+
+priv fn forward_credential_list(method: http.Method, path: str) -> bool {
+    if method != http.Method.Get && method != http.Method.Head { return false }
+    if forward_route_segments(path) is .None {
+        let lower = std.text.ascii_lower_str(path)
+        let at = 0
+        while at < lower.len() && (lower.byte(at) == 47 || lower.byte(at) == 92) { at += 1 }
+        let rest = lower[at..lower.len()].clone()
+        if !rest.starts_with("api") { return false }
+        return rest.len() == 3 || ((rest.len() > 3) && (rest.byte(3) == 47 || rest.byte(3) == 92 || rest.byte(3) == 63 || rest.byte(3) == 35 || rest.byte(3) == 59))
+    }
+    let .Some(segments) = forward_route_segments(path) else { return false }
+    if segments.len() != 2 { return false }
+    std.text.ascii_lower_str(segments[0].clone()) == "api" && std.text.ascii_lower_str(segments[1].clone()) == "credential"
+}
+
+priv fn forward_enterprise(req: http.Request, config: Access, path: str) -> Option<http.Response>
+    needs { occapabilities.Idna, std.sys.Fs } {
+    if forward_credential_list(req.method(), path) {
+        return .Some(json(403, r#"{"error":"OpenChamber does not hand stored provider keys to clients.","code":"credential_list_refused"}"#))
+    }
+    if req.method() != http.Method.Post { return .None }
+    let segments = forward_route_segments(path)
+    let provider_connect = true
+    let integration = ""
+    if segments is .Some(parts) {
+        provider_connect = false
+        if parts.len() >= 1 && std.text.ascii_lower_str(parts[0].clone()) == "api" {
+            if parts.len() >= 2 {
+                let group = std.text.ascii_lower_str(parts[1].clone())
+                if group == "credential" {
+                    provider_connect = parts.len() == 2
+                } else if group == "experimental" {
+                    if parts.len() >= 4 {
+                        provider_connect = std.text.ascii_lower_str(parts[2].clone()) == "integration" &&
+                            std.text.ascii_lower_str(parts[3].clone()) == "wellknown"
+                    }
+                } else if group == "integration" {
+                    if parts.len() >= 4 && std.text.ascii_lower_str(parts[3].clone()) == "connect" {
+                        integration = parts[2].clone()
+                        let rest: Vec<str> = []
+                        for i in 4..parts.len() { rest.push(parts[i].clone()) }
+                        provider_connect = !forward_mcp_signin(integration, rest.view_of())
+                    }
+                }
+            }
+        }
+    }
+    if !provider_connect { return .None }
+    connection_policy(config, integration, false)
+}
+
+priv fn forward_home(config: Access, home: str) -> str {
+    if !home.is_empty() { return home.clone() }
+    if !config.durable.home.is_empty() { return config.durable.home.clone() }
+    config.options.home.clone()
+}
+
+priv fn forward_guest_plugin_secrets(config: Access) -> Map<str, Set<str>> needs { std.sys.Fs, std.os.Libc } {
+    let secrets = Map.new<str, Set<str>>()
+    if config.profile.path.is_empty() { return secrets }
+    let raw = std.sys.Fs.read_text("${config.profile.path}/guest-plugin-options.json") ?? return secrets
+    let doc = std.json.Value.parse_bytes(std.bytes.of_str(raw)) ?? return secrets
+    let .Some(by_guest) = doc.get_view("secrets") else { return secrets }
+    if !by_guest.is_object() { return secrets }
+    let ext_raw = std.sys.Fs.read_text("${config.profile.path}/extensions.json") ?? return secrets
+    let ext = std.json.Value.parse_bytes(std.bytes.of_str(ext_raw)) ?? return secrets
+    let .Some(paths_value) = ext.get_view("paths") else { return secrets }
+    let .List { items: paths } = paths_value else { return secrets }
+    let .Some(ids_value) = ext.get_view("installedIds") else { return secrets }
+    if !ids_value.is_object() { return secrets }
+    let disabled = ext.get("disabledGuests") ?? .Null
+    let grants = ext.get("capabilityGrants") ?? .Null
+    for i in 0..paths.len() {
+        let root = paths.get(i).as_str() ?? continue
+        let id = field_text(ids_value, root)
+        if id.is_empty() || by_guest.get_view(id) is .None { continue }
+        if disabled.get_view(id) is .Some(_) { continue }
+        let allowed = false
+        if grants.get_view(id) is .Some(list) {
+            if list is .List { items } {
+                for j in 0..items.len() {
+                    if (items.get(j).as_str() ?? "") == "opencodePlugin" { allowed = true }
+                }
+            }
+        }
+        if !allowed { continue }
+        let entry = by_guest.get(id) ?? .Null
+        let fields = entry.get("fields") ?? .Null
+        let keys: Set<str> = Set.new()
+        if fields is .Object { keys: names, .. } {
+            for j in 0..names.len() { let _ = keys.insert(names.get(j).clone()) }
+        }
+        if keys.len() == 0 { continue }
+        let plain = "$root/plugin"
+        let real = forward_realpath(plain.clone())
+        let packages = [plain.clone(), real]
+        for k in 0..packages.len() {
+            let package = packages[k].clone()
+            if package.is_empty() { continue }
+            if secrets.lookup(package) is .Some(old) {
+                for key in keys.items_view() { let _ = old.insert(key.clone()) }
+            } else {
+                let copy: Set<str> = Set.new()
+                for key in keys.items_view() { let _ = copy.insert(key.clone()) }
+                secrets.insert(move package, move copy)
+            }
+        }
+    }
+    secrets
+}
+
+// The address OpenCode serves for `path`, whatever escapes, case or slashes spell it. An encoded
+// slash stays inside its segment. Empty when it cannot be told.
+priv fn forward_address(path: str) -> str {
+    let .Some(parts) = forward_route_segments(path) else { return "" }
+    let kept: Vec<str> = []
+    for part in parts { kept.push(part.replace("/", "%2f")) }
+    std.text.ascii_lower_str("/${std.text.join(kept, "/")}")
+}
+
+priv fn forward_config_path(path: str) -> bool {
+    forward_address(path) == "/api/config"
+}
+
+priv fn forward_config_plugin(plugin: std.json.Value, secrets: Map<str, Set<str>>) -> std.json.Value {
+    let .Object { keys, values } = plugin else { return plugin.clone() }
+    let .Some(package_field) = plugin.get_view("package") else { return plugin.clone() }
+    let package = package_field.as_str() ?? return plugin.clone()
+    let .Some(hidden) = secrets.lookup(package) else { return plugin.clone() }
+    let options = plugin.get("options") ?? .Null
+    if !options.is_object() { return plugin.clone() }
+    let next = std.json.object()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if key == "options" {
+            let kept = std.json.object()
+            if options is .Object { keys: ok, values: ov } {
+                for j in 0..ok.len() {
+                    if !hidden.contains(ok.get(j)) { kept.push(ok.get(j).clone(), ov.get(j).clone()) }
+                }
+            }
+            next.push(key.clone(), kept.finish())
+        } else {
+            next.push(key.clone(), values.get(i).clone())
+        }
+    }
+    next.finish()
+}
+
+priv fn forward_config_entry(entry: std.json.Value, secrets: Map<str, Set<str>>) -> Option<std.json.Value> {
+    let .Object { keys, values } = entry else { return .None }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        let value = values.get(i)
+        if key == "info" && value.is_object() {
+            let .Object { keys: ik, values: iv } = value else { return .None }
+            let info = std.json.object()
+            for j in 0..ik.len() {
+                let field = ik.get(j)
+                let item = iv.get(j)
+                if field == "plugins" && item.is_array() {
+                    let .List { items } = item else { return .None }
+                    let shown: buf<std.json.Value> = std.buf.new()
+                    for k in 0..items.len() {
+                        shown.push(forward_config_plugin(items.get(k), secrets))
+                    }
+                    info.push(field.clone(), .List { items: shown })
+                } else {
+                    info.push(field.clone(), item.clone())
+                }
+            }
+            out.push(key.clone(), info.finish())
+        } else {
+            out.push(key.clone(), value.clone())
+        }
+    }
+    .Some(out.finish())
+}
+
+priv fn forward_config_filter(body: [u8], secrets: Map<str, Set<str>>) -> Option<Vec<u8>> {
+    let root = std.json.Value.parse_bytes(body) ?? return .None
+    let .List { items } = root else { return .None }
+    let rows: buf<std.json.Value> = std.buf.new()
+    for i in 0..items.len() {
+        let entry = forward_config_entry(items.get(i), secrets) ?? return .None
+        rows.push(move entry)
+    }
+    let encoded = std.json.Value.List { items: rows }.encode()
+    .Some(std.bytes.of_str(encoded))
+}
+
+priv fn forward_hub_catalog(method: http.Method, path: str) -> Option<occatalog.View> {
+    if method != http.Method.Get && method != http.Method.Head { return .None }
+    let key = forward_address(path)
+    if key == "/api/provider" { return .Some(occatalog.View.Providers) }
+    if key == "/api/model" { return .Some(occatalog.View.Models) }
+    if key == "/api/model/default" { return .Some(occatalog.View.Default) }
+    let prefix = "/api/provider/"
+    if key.starts_with(prefix) && key.len() > prefix.len() && !key[prefix.len()..key.len()].contains("/") &&
+        key != "/api/provider/disabled" {
+        return .Some(occatalog.View.Provider)
+    }
+    .None
+}
+
+priv fn forward_collapse_path(path: str) -> str {
+    // Dot segments resolve here as a URL parser would, so that every check sees the address that is sent.
+    let kept: Vec<str> = []
+    let folder = false
+    for raw in path.split("/") {
+        folder = true
+        if raw.is_empty() { continue }
+        let dots = std.text.ascii_lower_str(raw.clone()).replace("%2e", ".")
+        if dots == "." { continue }
+        if dots == ".." {
+            if kept.len() > 1 { let _ = kept.pop() ?? "" }
+            continue
+        }
+        folder = false
+        kept.push(raw.clone())
+    }
+    let out = "/${std.text.join(kept, "/")}"
+    if folder && !kept.is_empty() { out.push("/") }
+    out
+}
+
+priv fn forward_path(req: http.Request) -> str {
+    let path = forward_collapse_path(std.text.from_utf8_slice(req.path()) ?? "")
+    if path == "/api/" { return "/api" }
+    path
+}
+
+priv fn forward_without_authorization(fields: http.ClientHeaders) -> http.ClientHeaders {
+    let out = http.ClientHeaders.new()
+    for entry in fields.entries() {
+        if std.text.ascii_lower_str(entry.name.clone()) == "authorization" { continue }
+        out.append_bytes(entry.name.clone(), entry.value.view_of()) ?? ()
+    }
+    out
+}
+
+priv fn forward_strip_header(lower: str) -> bool {
+    lower == "authorization" || lower == "cookie" || lower == "host" || lower == "connection" ||
+        lower == "content-length" || lower == "transfer-encoding" || lower == "keep-alive" ||
+        lower == "te" || lower == "trailer" || lower == "upgrade" || lower == "expect" ||
+        lower == "accept-encoding" || lower.starts_with("sec-fetch-")
+}
+
+priv fn forward(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, home: str = "") -> http.Outcome
+    needs { http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native } {
+    if meta.cancelled { return .Abort }
+    let method = req.method()
+    let _ = std.text.from_utf8_slice(req.path()) ?? return .Reply(problem(400, "Invalid path"))
+    let path = forward_path(req)
+    let raw_query = std.text.from_utf8_slice(req.query()) ?? ""
+    let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
+    let pairs = forward_query(raw_query)
+    let header_folder = if directory_present(req) { request_folder(req) } else { "" }
+    let query_folders: Vec<str> = []
+    for (name, value) in pairs {
+        if name == "directory" && !value.is_empty() { query_folders.push(value.clone()) }
+    }
+    for (name, value) in pairs {
+        if name == "location[directory]" && !value.is_empty() { query_folders.push(value.clone()) }
+    }
+    let folders = query_folders.clone()
+    if !header_folder.is_empty() { folders.push(header_folder.clone()) }
+    for folder in folders {
+        let normalized = folder.replace("\\", "/")
+        if normalized == "/nodes" || normalized.starts_with("/nodes/") {
+            return .Reply(problem(403, "Directory not authorized"))
+        }
+    }
+    let machine_only = req.header("x-openchamber-settings-global") == .Some("1")
+    if !machine_only {
+        for (name, value) in pairs {
+            if name == "machineOnly" && value == "1" { machine_only = true }
+        }
+    }
+    let override_header = false
+    let header_value = header_folder.clone()
+    if machine_only && forward_settings_route(path.clone()) {
+        let dirs = config.options.global_dirs
+        if !dirs.is_empty() {
+            header_value = if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() }
+            override_header = true
+        }
+    }
+    let named: Vec<str> = query_folders.clone()
+    if !header_value.is_empty() { named.push(header_value.clone()) }
+    let prompt_req = forward_prompt_request(method, path.clone())
+    if forward_ready(prompt_req, meta, config, pages) is .Some(outcome) { return move outcome }
+    if forward_wait_tree(named.view_of(), meta, pages) is .Some(outcome) { return move outcome }
+    let body_override: Option<Vec<u8>> = .None
+    let move_source: Option<str> = .None
+    let move_destination: Option<str> = .None
+    let move_id = forward_session_move(method, path.clone())
+    if move_id is .Some(id) {
+        let source: Option<str> = .None
+        let lookup = forward_lookup_session(config, pages, id.clone(), true)
+        let .Some(result) = lookup else { return .Reply(problem(503, "Could not read the folder of the session being moved")) }
+        if result is .Some(folder) {
+            if !folder.is_empty() { source = .Some(folder.clone()) }
+        }
+        move_source = source.clone()
+        let parsed = forward_move_destination(req.body_bytes(), source, forward_home(config, home))
+        let .Some(destination_opt) = parsed else {
+            return .Reply(problem(400, "A session move needs a JSON body naming its directory"))
+        }
+        if destination_opt is .Some(destination) {
+            let real = forward_realpath(destination)
+            move_destination = .Some(real.clone())
+            let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Reply(problem(400, "A session move needs a JSON body naming its directory"))
+            let changed = fork_replace(doc, "directory", .Str(real))
+            body_override = .Some(std.bytes.of_str(changed.encode()))
+        }
+    }
+    if meta.route_id == 22 {
+        match forward_create_body(req.body_bytes(), config) {
+            .Err(answer) => return .Reply(answer),
+            .Ok(override) => if override is .Some(text) { body_override = .Some(std.bytes.of_str(text)) },
+        }
+    }
+    let work_folders = named.clone()
+    if move_destination is .Some(destination) { work_folders.push(destination.clone()) }
+    if move_source is .Some(source) { work_folders.push(source.clone()) }
+    let is_global_read = forward_global_read(method, path.clone())
+    if forward_wait_worktrees(work_folders.view_of(), meta, config, pages, is_global_read) is .Some(outcome) { return move outcome }
+    if !forward_global_route(method, path.clone()) {
+        let trust_dirs: Vec<str> = []
+        for (name, value) in pairs {
+            if name == "directory" && !value.is_empty() { trust_dirs.push(value.clone()) }
+        }
+        for (name, value) in pairs {
+            if name == "location[directory]" && !value.is_empty() { trust_dirs.push(value.clone()) }
+        }
+        if !header_value.is_empty() { trust_dirs.push(header_value.clone()) }
+        let trust_source: Option<str> = .None
+        if forward_session_scoped(path.clone()) is .Some(session_raw) {
+            if session_raw != "global" {
+                let session_id = ""
+                std.enc.push_percent_decode(mut session_id, session_raw.clone()) ?? return .Reply(problem(503, "Could not check whether this session's folder is trusted"))
+                let lookup = forward_lookup_session(config, pages, session_id, move_id.is_some())
+                let .Some(result) = lookup else {
+                    return .Reply(problem(503, "Could not check whether this session's folder is trusted"))
+                }
+                if result is .Some(folder) {
+                    if !folder.is_empty() {
+                        trust_source = .Some(folder.clone())
+                        trust_dirs.push(folder.clone())
+                    }
+                }
+            }
+        }
+        if move_id.is_some() {
+            let body_bytes: [u8] = if body_override is .Some(override) { override.view_of() } else { req.body_bytes() }
+            let parsed = forward_move_destination(body_bytes, trust_source, forward_home(config, home))
+            let .Some(destination_opt) = parsed else {
+                return .Reply(problem(400, "A session move needs a JSON body naming its directory"))
+            }
+            if destination_opt is .Some(destination) {
+                let with_dest: Vec<str> = [destination.clone()]
+                for dir in trust_dirs { with_dest.push(dir.clone()) }
+                trust_dirs = with_dest
+            }
+        }
+        let unique: Vec<str> = []
+        for dir in trust_dirs {
+            if !unique.contains(dir) { unique.push(dir.clone()) }
+        }
+        let server_opt = forward_mcp_connect(method, path.clone())
+        let activation = server_opt.is_some()
+        let server_name = server_opt ?? ""
+        for dir in unique {
+            if folder_trust(config, dir, activation, server_name) is .Some(answer) { return .Reply(answer) }
+        }
+    }
+    let query = forward_canonical_query(raw_query)
+    if forward_enterprise(req, config, path.clone()) is .Some(answer) { return .Reply(answer) }
+    let url = "http://127.0.0.1:${config.upstream}$path"
+    if !query.is_empty() {
+        url.push("?")
+        url.push(query)
+    }
+    let upstream = http.ClientRequest.new(method, url)
+    let marker = fields.get("x-opencode-directory-encoding")
+    let raw_header_directory = fields.get("x-opencode-directory")
+    let replace_directory = false
+    let send_directory = ""
+    if override_header {
+        replace_directory = true
+        send_directory = header_value.clone()
+    } else if marker == .Some("uri") && raw_header_directory is .Some(raw) {
+        let decoded = forward_decode_directory(raw, marker)
+        if forward_all_ascii(decoded) && http.is_valid_header("x-opencode-directory", decoded) {
+            replace_directory = true
+            send_directory = decoded
+        }
+    }
+    for entry in fields.entries() {
+        let lower = std.text.ascii_lower_str(entry.name.clone())
+        if forward_strip_header(lower) { continue }
+        if replace_directory && (lower == "x-opencode-directory" || lower == "x-opencode-directory-encoding") { continue }
+        let value = std.text.from_utf8_slice(entry.value.view_of()) ?? continue
+        let next: Option<http.ClientRequest> = try upstream.with_added_header(entry.name.clone(), value)
+        let .Some(ready) = next else { return .Reply(problem(400, "Invalid header")) }
+        upstream = move ready
+    }
+    if replace_directory {
+        if forward_all_ascii(send_directory) {
+            let next: Option<http.ClientRequest> = try upstream.with_header("x-opencode-directory", send_directory)
+            let .Some(ready) = next else { return .Reply(problem(400, "Invalid header")) }
+            upstream = move ready
+        } else {
+            let encoded = ""
+            std.enc.push_percent(mut encoded, send_directory, .Component)
+            let next: Option<http.ClientRequest> = try upstream.with_header("x-opencode-directory", encoded)
+            let .Some(ready) = next else { return .Reply(problem(400, "Invalid header")) }
+            upstream = move ready
+            let marked: Option<http.ClientRequest> = try upstream.with_header("x-opencode-directory-encoding", "uri")
+            let .Some(ready) = marked else { return .Reply(problem(400, "Invalid header")) }
+            upstream = move ready
+        }
+    }
+    let identity: Option<http.ClientRequest> = try upstream.with_header("accept-encoding", "identity")
+    let .Some(ready) = identity else { return .Reply(problem(400, "Invalid header")) }
+    upstream = move ready
+    if !config.upstream_auth.is_empty() {
+        let signed: Option<http.ClientRequest> = try upstream.with_header("Authorization", config.upstream_auth)
+        let .Some(ready) = signed else { return .Reply(problem(400, "Invalid header")) }
+        upstream = move ready
+    }
+    let data: Vec<u8> = []
+    if body_override is .Some(override) {
+        data = override
+    } else {
+        data.push_bytes(req.body_bytes())
+    }
+    if data.len() > 0 { upstream = upstream.with_bytes_body(move data) }
+    let timeout = http.ClientTimeout { connect_ms: 240000, headers_ms: 240000, idle_ms: 240000, total_ms: 0 }
+    upstream = upstream.with_timeout(timeout).with_max_response_bytes(std.u64.MAX)
+    if method == http.Method.Get && forward_config_path(path.clone()) {
+        let secrets = forward_guest_plugin_secrets(config)
+        if secrets.len() > 0 {
+            let reply = http.Client.execute(upstream.with_max_response_bytes(16777216))
+                ?? return .Reply(problem(502, "Bad Gateway"))
+            let kind = reply.headers.get("content-type") ?? "application/json; charset=utf-8"
+            if reply.status < 200 || reply.status > 299 {
+                return .Reply(http.Response { status: reply.status, content_type: kind,
+                    headers: "", body: .Bytes(reply.body) })
+            }
+            let .Some(body) = forward_config_filter(reply.body, secrets) else {
+                return .Reply(problem(502, "Bad Gateway"))
+            }
+            return .Reply(http.Response { status: reply.status, content_type: kind, headers: "",
+                body: .Bytes(move body) })
+        }
+    }
+    let catalog = forward_hub_catalog(method, path.clone())
+    if catalog is .Some(view) && hub(req, config).is_some() {
+        let reply = http.Client.execute(upstream.with_max_response_bytes(33554432))
+            ?? return .Reply(problem(503, "OpenCode service unavailable"))
+        let kind = reply.headers.get("content-type") ?? "application/json; charset=utf-8"
+        if reply.status < 200 || reply.status > 299 {
+            return .Reply(http.Response { status: reply.status, content_type: kind,
+                headers: "", body: .Bytes([]) })
+        }
+        if method == http.Method.Head {
+            return .Reply(http.Response { status: reply.status, content_type: kind, headers: "", body: .Bytes([]) })
+        }
+        let .Some(body) = occatalog.project(view, reply.body) else {
+            return .Reply(problem(503, "OpenCode service unavailable"))
+        }
+        return .Reply(http.Response { status: reply.status, content_type: kind, headers: "",
+            body: .Bytes(std.bytes.Bytes.into_vec(move body)) })
+    }
+    .Pipe { upstream, flight: http.FlightId.new(1) }
+}

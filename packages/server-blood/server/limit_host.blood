@@ -165,7 +165,13 @@ priv layer LimitLane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
 }
 
 priv fn limit_active(config: Access, id: str) -> Option<str> needs { http.Client } {
-    let reply = execute(config,"/api/credential",.None) ?? return .None
+    let url = "http://127.0.0.1:${config.upstream}/api/credential"
+    let ask = http.ClientRequest.get(url).with_max_response_bytes(16777216)
+    let headers = [("accept", "*/*"), ("accept-encoding", "gzip, deflate"), ("accept-language", "*"), ("sec-fetch-mode", "cors")]
+    let call = ask
+    for (name, value) in headers { call = call.with_header(name, value) ?? return .None }
+    if !config.upstream_auth.is_empty() { call = call.with_header("Authorization", config.upstream_auth) ?? return .None }
+    let reply = opencode_execute(call) ?? return .None
     if reply.status != 200 { return .None }
     let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
     let list = doc.get("data") ?? return .None
@@ -183,7 +189,6 @@ priv fn limit_activate(req: http.Request, meta: http.RequestMeta, config: Access
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client } {
     let id = req.param(0) ?? ""
-    if !safe_id(id) || req.query().len > 0 { return problem(400,"Invalid credential") }
     let slot = pages.with_mutex { mut p => p.limits.runtime.enqueue(limit_clock()) }
     defer pages.with_mutex { mut p => p.limits.runtime.cancel(slot) }
     let deadline = std.sys.Clock.now() + 15000000000
@@ -193,8 +198,6 @@ priv fn limit_activate(req: http.Request, meta: http.RequestMeta, config: Access
         if pages.with_mutex({ mut p => p.limits.runtime.write_allowed(slot,limit_clock()) }) { break }
         std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
     }
-    if !valid_profile(config) { return problem(403,"Profile unavailable") }
-    if refusal(config,config.root,false) is .Some(denied) { return denied }
     let before = limit_active(config,id) ?? return problem(502,"OpenCode could not switch the account")
     if before == "missing" { return problem(404,"The account is no longer stored") }
     if before == "active" { return http.Response.status(204) }

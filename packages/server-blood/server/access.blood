@@ -239,5 +239,6 @@ priv fn json(code: u16, move body: str) -> http.Response {
 }
 
 priv fn problem(code: u16, message: str) -> http.Response {
-    http.Response.json(code, Failure { error: message.clone() })
+    let body = std.json.encode(Failure { error: message.clone() })
+    http.Response { status: code, content_type: "application/json; charset=utf-8", headers: "", body: .Text(body) }
 }

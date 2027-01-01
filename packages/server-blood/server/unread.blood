@@ -65,19 +65,6 @@ priv fn mark_unread(req: http.Request, config: Access) -> http.Outcome needs { h
     .Reply(json(200, move payload))
 }
 
-priv fn mark_viewed(req: http.Request, config: Access) -> http.Outcome {
-    let id = req.param(0) ?? ""
-    let body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null)
-    let idle = (body.get("idle") ?? .Null).as_u64() ?? 0
-    if !safe_id(id) || req.query().len > 0 || body.len() != 1 || idle == 0 || idle > 9007199254740991 {
-        return .Reply(problem(400, "Invalid session view"))
-    }
-    let .Some(signed) = signed_request(config, "/api/session/$id/view", .Some("{\"idle\":$idle}")) else {
-        return .Reply(problem(503, "OpenCode unavailable"))
-    }
-    .Pipe { upstream: signed, flight: http.FlightId.new(1) }
-}
-
 priv fn unread_records(data: std.json.Value, since: u64) -> std.json.Value {
     let .List { items } = data else { return ocunread.overlay(data, .Some(since)) }
     let result: buf<std.json.Value> = std.buf.new()

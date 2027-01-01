@@ -7,20 +7,23 @@ test "a waiting steer reaches Core with the same message ID and delivery mode" {
     assert plan.body == body
 }
 
-test "desktop can request background work for the session by POST only" {
+test "desktop can preflight background work through the common proxy" {
     let routes = http.RouterBuilder.new()
     routes.add(http.Method.Get, "/api/config/agents/{name}", 230, http.RoutePolicy { encoding: .Encoded })?
     desktop_chat_routes(mut routes)?
+    forward_routes(mut routes)?
+    routes.add_with_plan(http.Method.Post, "/api/session/{id}/background", 2224, forward_copy_plan())?
     let router = routes.compile()?
     let path = "/api/session/ses_one/background"
-    assert router.route_pattern(2225) == .Some("/api/session/{id}/background")
-    assert desktop_chat_options(2225) && desktop_chat(2224, path)
+    assert router.route_pattern(2224) == .Some("/api/session/{id}/background")
+    assert desktop_chat(2224, path) && desktop_chat_options(FORWARD_OPTIONS)
     let fields = http.ClientHeaders.new()
     fields.set("origin", "openchamber-ui://app")?
     fields.set("access-control-request-headers", "authorization,x-opencode-directory")?
-    for method in ["POST", "GET", "DELETE"] {
+    for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
         fields.set("access-control-request-method", method)?
-        let .Reply(answer) = desktop_chat_preflight(2225, fields, path) else { assert false; return }
-        assert answer.status == (if method == "POST" { 200 } else { 403 })
+        let .Reply(answer) = desktop_chat_preflight(FORWARD_OPTIONS, fields, path) else { assert false; return }
+        let expected = method.clone()
+        assert answer.status == 200 && answer.header("access-control-allow-methods") == .Some(expected)
     }
 }

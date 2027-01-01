@@ -1,13 +1,10 @@
 namespace server
 
-// 1870 removes a stored provider account, 1871 renames it and 1872 renews its
-// sign-in. OpenCode owns the accounts, so removal and rename are its answers.
+// 1872 renews a stored provider account's sign-in. OpenCode owns the accounts.
 // A key or token never appears in a reply here, not even in an error.
 priv fn provider_account_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-    let short = http.BodyPlan.Worker { max_bytes: .Some(16384) }
-    b.add_with_plan(http.Method.Delete, "/api/credential/{id}", 1870, short)?
-    b.add_with_plan(http.Method.Patch, "/api/credential/{id}", 1871, short)?
-    b.add_with_plan(http.Method.Post, "/api/provider/accounts/{id}/renew", 1872, short)?
+    b.add(http.Method.Post, "/api/provider/accounts/{id}/renew", 1872, http.RoutePolicy {
+        max_body: .Some(16384), body_plan: http.BodyPlan.Worker { max_bytes: .Some(16384) }, encoding: .Encoded })?
 }
 
 priv fn provider_account_route(id: u32) -> bool { id >= 1870 && id <= 1872 }
@@ -46,7 +43,14 @@ priv fn renewal_status(status: str, method: str = "") -> str {
 }
 
 priv fn stored_login(config: Access, id: str) -> Result<Option<std.json.Value>, ()> needs { http.Client } {
-    let reply = execute(config, "/api/credential", .None) ?? return .Err(())
+    let url = "http://127.0.0.1:${config.upstream}/api/credential"
+    let ask = http.ClientRequest.get(url).with_max_response_bytes(16777216)
+    let call = ask
+    for (name, value) in [("accept", "*/*"), ("accept-encoding", "gzip, deflate"), ("accept-language", "*"), ("sec-fetch-mode", "cors")] {
+        call = call.with_header(name, value) ?? return .Err(())
+    }
+    if !config.upstream_auth.is_empty() { call = call.with_header("Authorization", config.upstream_auth) ?? return .Err(()) }
+    let reply = opencode_execute(call) ?? return .Err(())
     if reply.status != 200 { return .Err(()) }
     let doc = std.json.Value.parse_bytes(reply.body) ?? return .Err(())
     let rows = if doc.is_array() { doc.clone() } else { doc.get("data") ?? .Null }

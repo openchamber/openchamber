@@ -5,8 +5,8 @@ priv fn provider_config_routes(mut b: http.RouterBuilder) fails { http.RouteConf
     let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
     b.add_with_plan(http.Method.Put, "/api/provider", 1660, write)?
     // A remote list needs a worker to request the peer's catalog projection.
-    b.add_with_plan(http.Method.Get, "/api/provider", 1665, read)?
-    b.add_with_plan(http.Method.Get, "/api/websearch/provider", 2214, read)?
+    b.add_with_plan(http.Method.Get, "/api/provider", 1665, forward_copy_plan())?
+    b.add_with_plan(http.Method.Get, "/api/websearch/provider", 2214, forward_copy_plan())?
     b.add_with_plan(http.Method.Put, "/api/provider/{provider}/disabled", 1661, .Worker { max_bytes: .Some(16384) })?
     b.add_with_plan(http.Method.Get, "/api/provider/{provider}/source", 1662, read)?
     b.add_with_plan(http.Method.Get, "/api/provider/{provider}/removal-check", 1663, read)?

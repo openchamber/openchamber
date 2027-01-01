@@ -1,6 +1,8 @@
 // The one stand-in for OpenCode. Every server under test gets its own port, so
 // a request in the log always names the server that sent it.
-const json = (value: unknown, status = 200) => Response.json(value, { status });
+import { createHash } from 'node:crypto';
+
+const json = (value: unknown, status = 200, headers?: HeadersInit) => Response.json(value, { status, headers });
 const location = { directory: '/p/project', project: { id: 'project', directory: '/p/project' } };
 const model = { id: 'alpha', modelID: 'alpha', providerID: 'stub', name: 'Alpha', enabled: true, status: 'active', package: '@ai-sdk/openai-compatible',
   cost: [{ input: 1, output: 2, cache: { read: 0, write: 0 } }], limit: { context: 1000, output: 100 }, settings: { apiKey: 'not-a-key' },
@@ -19,7 +21,34 @@ const answers: Record<string, unknown> = {
   '/api/provider/stub': { location, data: provider },
 };
 
-export type Sent = { at: number; method: string; path: string; body: string };
+const SESSION_ANSWERS: Record<string, { status: number; body: unknown }> = {
+  '/api/session/ses_parity': { status: 200, body: { id: 'ses_parity', title: 'Parity', location: { directory: '/p/project', project: { id: 'project', directory: '/p/project' } }, time: { created: 1700000000000, updated: 1700000000000 } } },
+  '/api/session/ses_other': { status: 200, body: { id: 'ses_other', title: 'Other', location: { directory: '/p/other', project: { id: 'other', directory: '/p/other' } }, time: { created: 1700000000000, updated: 1700000000000 } } },
+  '/api/session/ses_gone': { status: 404, body: { error: 'Session not found', sessionID: 'ses_gone' } },
+  '/api/session/ses_broken': { status: 500, body: { error: 'Session storage failed', sessionID: 'ses_broken' } },
+};
+
+// Prefixes of OpenCode addresses whose writes are echoed instead of a 404.
+// Reads already had an answer before this list existed and keep it.
+const WRITE_ECHO_PREFIXES = [
+  '/api/session/', '/api/experimental/', '/api/integration/', '/api/mcp', '/api/credential', '/api/permission',
+  '/api/form', '/api/shell', '/api/vcs', '/api/pty', '/api/fs/find', '/api/project', '/api/plugin', '/api/skill', '/api/reference',
+];
+
+const rawTargetOf = (request: Request) => {
+  const value = request.url;
+  const scheme = value.indexOf('://');
+  if (scheme < 0) return value;
+  const slash = value.indexOf('/', scheme + 3);
+  return slash < 0 ? '/' : value.slice(slash);
+};
+
+const sha256Of = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+export type Sent = {
+  at: number; method: string; path: string; query: string; body: string;
+  headers: Record<string, string>; sha256: string; length: number; cancelled?: boolean;
+};
 
 export function startStub() {
   const log: Sent[] = [];
@@ -27,16 +56,113 @@ export function startStub() {
     hostname: '127.0.0.1', port: 0, idleTimeout: 0,
     async fetch(request) {
       const url = new URL(request.url);
-      const body = request.method === 'GET' ? '' : await request.text();
-      log.push({ at: Date.now(), method: request.method, path: url.pathname + url.search, body });
-      if (request.headers.get('accept')?.includes('text/event-stream')) {
-        return new Response(new ReadableStream({ start: (c) => c.enqueue('data: {"type":"server.connected","data":{}}\n\n') }),
-          { headers: { 'content-type': 'text/event-stream' } });
+      const raw = rawTargetOf(request);
+      const question = raw.indexOf('?');
+      const rawPath = question >= 0 ? raw.slice(0, question) : raw;
+      const rawQuery = question >= 0 ? raw.slice(question + 1) : '';
+      const bytes = request.method === 'GET' ? new Uint8Array() : new Uint8Array(await request.arrayBuffer().catch(() => new ArrayBuffer(0)));
+      const body = request.method === 'GET' ? '' : new TextDecoder().decode(bytes);
+      const headers = Object.fromEntries(request.headers.entries());
+      const digest = sha256Of(bytes);
+      log.push({ at: Date.now(), method: request.method, path: raw, query: rawQuery, body, headers, sha256: digest, length: bytes.length });
+
+      let completed = false;
+      let cancelLogged = false;
+      const recordCancel = () => {
+        if (completed || cancelLogged) return;
+        cancelLogged = true;
+        log.push({ at: Date.now(), method: request.method, path: raw, query: rawQuery, body: '', headers, sha256: sha256Of(new Uint8Array()), length: 0, cancelled: true });
+      };
+      request.signal.addEventListener('abort', recordCancel);
+      const finish = <T extends Response>(response: T): T => {
+        completed = true;
+        return response;
+      };
+
+      if (rawPath.startsWith('/api/echo-status/')) {
+        const requested = Number(rawPath.slice('/api/echo-status/'.length));
+        const status = Number.isInteger(requested) && requested >= 100 && requested <= 599 ? requested : 200;
+        const headersOut: Record<string, string> = {
+          'content-type': 'application/json; charset=utf-8',
+          'set-cookie': 'echo_status=1; Path=/; HttpOnly',
+          'www-authenticate': 'Bearer realm="echo"',
+          'x-next-cursor': 'next-page-2',
+          'location': '/api/echo/next',
+        };
+        const bodyText = status === 204 || status === 205 || status === 304 ? null : JSON.stringify({ status });
+        return finish(new Response(bodyText, { status, headers: headersOut }));
       }
+
+      if (rawPath === '/api/echo-stream' || rawPath === '/api/echo-drop') {
+        const encoder = new TextEncoder();
+        const drop = rawPath === '/api/echo-drop';
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            if (drop) {
+              controller.enqueue(encoder.encode('data: drop-piece\n\n'));
+              await Bun.sleep(30);
+              completed = true;
+              try { controller.error(new Error('echo-drop')); } catch { /* connection already gone */ }
+              return;
+            }
+            const pieces = Array.from({ length: 5 }, (_, i) => `data: piece-${i + 1}\n\n`);
+            try {
+              for (let i = 0; i < pieces.length; i += 1) {
+                if (i > 0) await Bun.sleep(100);
+                if (completed) return;
+                if (request.signal.aborted) { recordCancel(); return; }
+                controller.enqueue(encoder.encode(pieces[i] as string));
+              }
+              completed = true;
+              controller.close();
+            } catch {
+              recordCancel();
+            }
+          },
+          cancel() {
+            if (!completed) recordCancel();
+          },
+        });
+        return new Response(stream, { headers: { 'content-type': drop ? 'text/plain; charset=utf-8' : 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' } });
+      }
+
+      if (rawPath === '/api/echo-hang') {
+        await Bun.sleep(2000);
+        if (request.signal.aborted) {
+          completed = true;
+          return new Response(null, { status: 204 });
+        }
+        return finish(json({ hung: true }));
+      }
+
+      if (rawPath === '/api/echo' || rawPath.startsWith('/api/echo/')) {
+        if (request.method === 'HEAD') {
+          return finish(new Response(null, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } }));
+        }
+        return finish(json({ method: request.method, path: rawPath, query: rawQuery, headers, sha256: digest, length: bytes.length }));
+      }
+
+      if (request.method === 'GET' && Object.hasOwn(SESSION_ANSWERS, rawPath)) {
+        const answer = SESSION_ANSWERS[rawPath] as { status: number; body: unknown };
+        return finish(json(answer.body, answer.status));
+      }
+
+      if (request.headers.get('accept')?.includes('text/event-stream')) {
+        const connected = new ReadableStream({
+          start: (controller) => controller.enqueue(new TextEncoder().encode('data: {"type":"server.connected","data":{}}\n\n')),
+          cancel: () => { if (!completed) recordCancel(); },
+        });
+        return new Response(connected, { headers: { 'content-type': 'text/event-stream' } });
+      }
+
       const answer = answers[url.pathname];
-      if (answer !== undefined && request.method === 'GET') return json(answer);
-      if (request.method === 'GET') return json({ location, data: [] });
-      return json({ error: 'The stand-in takes no writes' }, 404);
+      if (answer !== undefined && request.method === 'GET') return finish(json(answer));
+      if (request.method === 'GET') return finish(json({ location, data: [] }));
+
+      if (request.method !== 'HEAD' && (rawPath === '/api/session' || WRITE_ECHO_PREFIXES.some((prefix) => rawPath.startsWith(prefix)))) {
+        return finish(json({ method: request.method, path: rawPath, query: rawQuery, body }));
+      }
+      return finish(json({ error: 'The stand-in takes no writes' }, 404));
     },
   });
   return { port: server.port, log, stop: () => server.stop(true) };

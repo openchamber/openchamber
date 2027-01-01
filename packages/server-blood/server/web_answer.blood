@@ -161,7 +161,7 @@ priv fn web_sign_in(rules: WebRules, ask: WebAsk, move res: http.Response) -> ht
     let out = if ask.accept.contains("application/json") {
         http.Response { status: 401, content_type: "application/json; charset=utf-8", headers: "",
             body: .Text(r#"{"error":"UI authentication required","locked":true}"#) }
-    } else { http.Response.text(401, "Authentication required") }
+    } else { http.Response.text(401, "Authentication required").with_content_type("text/plain; charset=utf-8") }
     // Routes.on_send drops every cookie it does not know, web_head puts this one back.
     if rules.ended.is_empty() { out } else { out.with_header("X-Oc-Signed-Out", "1") }
 }
@@ -241,25 +241,31 @@ priv fn web_wanted(value: str) -> Option<str> {
     .Some(std.text.join(out, ", "))
 }
 
-priv fn web_cors(rules: WebRules, ask: WebAsk, mut headers: http.ClientHeaders) {
+priv fn web_cors(rules: WebRules, ask: WebAsk, forwarded: bool, mut headers: http.ClientHeaders) {
     if !web_origin(ask.origin, rules.dev) {
         // Sandboxed pages have the origin "null" and keep their own answer.
-        if headers.get("access-control-allow-origin") != .Some("null") { headers.remove("access-control-allow-origin") }
+        // A forwarded answer keeps the CORS headers OpenCode sent.
+        if !forwarded && headers.get("access-control-allow-origin") != .Some("null") { headers.remove("access-control-allow-origin") }
         return
     }
     let names = WEB_CORS_HEADERS.clone()
     if ask.origin == "openchamber-ui://app" && !ask.wanted.is_empty() { if web_wanted(ask.wanted) is .Some(list) { names = list.clone() } }
-    headers.set("access-control-allow-origin", ask.origin) ?? ()
-    headers.set("access-control-allow-credentials", "true") ?? ()
-    headers.set("access-control-allow-methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS") ?? ()
-    headers.set("access-control-allow-headers", names) ?? ()
-    headers.set("access-control-expose-headers", "content-length,content-encoding,x-next-cursor,x-openchamber-error,x-file-encoding,x-openchamber-file-type") ?? ()
-    headers.set("access-control-max-age", "7200") ?? ()
+    for (name, value) in [
+        ("access-control-allow-origin", ask.origin.clone()),
+        ("access-control-allow-credentials", "true"),
+        ("access-control-allow-methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS"),
+        ("access-control-allow-headers", names.clone()),
+        ("access-control-expose-headers", "content-length,content-encoding,x-next-cursor,x-openchamber-error,x-file-encoding,x-openchamber-file-type"),
+        ("access-control-max-age", "7200"),
+    ] {
+        if forwarded && headers.get(name).is_some() { continue }
+        headers.set(name, value) ?? ()
+    }
     web_vary(mut headers, "Origin")
     web_vary(mut headers, "Access-Control-Request-Headers")
 }
 
-priv fn web_head(rules: WebRules, ask: WebAsk, mut head: http.ResponseHead) {
+priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.ResponseHead) {
     head.headers.set("x-robots-tag", "noindex, nofollow") ?? ()
     if !ask.path.starts_with("/api/preview/proxy/") {
         // A handler that set its own value meant it.
@@ -267,7 +273,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, mut head: http.ResponseHead) {
             if head.headers.get(name).is_none() { head.headers.set(name, value) ?? () }
         }
     }
-    web_cors(rules, ask, mut head.headers)
+    web_cors(rules, ask, forwarded, mut head.headers)
     if head.status == 401 && !rules.ended.is_empty() && ask.path.starts_with("/api/") && head.headers.get("x-oc-signed-out").is_some() {
         head.headers.set("set-cookie", rules.ended) ?? ()
     }
@@ -375,8 +381,11 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange } {
     fn intercepting() -> bool { http.Exchange.intercepting() }
     fn intercept(meta: http.RequestMeta, req: http.Request) -> http.Intercept {
         let ask = web_ask(meta, req)
-        asks.with { mut list => list.insert(meta.conn_id.slot, ask) }
-        http.Exchange.intercept(meta, req)
+        asks.with { mut list => list.insert(meta.conn_id.slot, ask.clone()) }
+        match move http.Exchange.intercept(meta, req) {
+            .Reply(answer) => .Reply(web_reply(rules, ask, move answer, WEB_INLINE_GZIP)),
+            other => other,
+        }
     }
     fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         let ask = web_ask(meta, req)
@@ -403,7 +412,7 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange } {
     fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
         http.Exchange.on_send(meta, mut head)
         let ask = asks.with { mut list => list.lookup(meta.conn_id.slot) ?? WebAsk {} }
-        web_head(rules, if ask.id == meta.request_id { ask } else { WebAsk {} }, mut head)
+        web_head(rules, if ask.id == meta.request_id { ask } else { WebAsk {} }, forward_proxy(meta.route_id), mut head)
     }
     fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
         asks.with { mut list =>

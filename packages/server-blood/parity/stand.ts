@@ -59,7 +59,7 @@ async function start(name: string, binary: string): Promise<Server> {
     command = [path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, {
       LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1',
-      OPENCHAMBER_LOCAL_SERVER_ID: 'parity-server', OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: password,
+      OPENCHAMBER_LOCAL_SERVER_ID: 'parity-server-blood', OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: password,
       OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist`,
     });
   } else {

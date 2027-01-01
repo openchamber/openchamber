@@ -41,20 +41,6 @@ priv fn proxy(req: http.Request, config: Access, path: str, buffered: bool = fal
     let .Some(plan) = planned else {
         return .Reply(problem(400, "Invalid OpenCode request"))
     }
-    if !writing && path.contains("/message/") && path.contains("_published_") && valid_profile(config) {
-        let parts = path.split("/")
-        if parts.len() == 6 && parts[4] == "message" {
-            let result = ocorchestrator.inspect(config.profile.path) { db =>
-                try published_message(db,parts[3],parts[5])
-            } ?? return .Reply(problem(503,"Lead history unavailable"))
-            let message = result ?? .Null
-            if !message.is_null() {
-                let body = std.json.object()
-                body.push("data",message)
-                return .Reply(http.Response.json(200,body.finish()).with_header("Cache-Control","no-store"))
-            }
-        }
-    }
     let upstream = if writing { http.ClientRequest.post(plan.url) } else { http.ClientRequest.get(plan.url) }
     if !plan.body.is_empty() { upstream = upstream.with_json_body(plan.body) }
     for h in plan.headers {
@@ -71,6 +57,24 @@ priv fn proxy(req: http.Request, config: Access, path: str, buffered: bool = fal
             .with_timeout(page_timeout())
     }
     .Pipe { upstream: move upstream, flight: http.FlightId.new(1) }
+}
+
+// A message only OpenChamber stores. OpenCode would not know it.
+priv fn published_read(req: http.Request, config: Access) -> Option<http.Outcome>
+    needs { std.sys.Fs, std.os.Libc, ocorchestrator.Native } {
+    if req.method() != http.Method.Get { return .None }
+    let path = forward_path(req)
+    if !path.contains("/message/") || !path.contains("_published_") || !valid_profile(config) { return .None }
+    let parts = path.split("/")
+    if parts.len() != 6 || parts[2] != "session" || parts[4] != "message" { return .None }
+    let result = ocorchestrator.inspect(config.profile.path) { db =>
+        try published_message(db,parts[3],parts[5])
+    } ?? return .Some(.Reply(problem(503,"Lead history unavailable")))
+    let message = result ?? .Null
+    if message.is_null() { return .None }
+    let body = std.json.object()
+    body.push("data",message)
+    .Some(.Reply(http.Response.json(200,body.finish()).with_header("Cache-Control","no-store")))
 }
 
 priv fn published_message(db: ocorchestrator.Db, owner: str, id: str) -> std.json.Value
@@ -90,9 +94,11 @@ priv fn published_page(config: Access, owner: str, query: str, raw: str) -> Opti
     ocorchestrator.inspect(config.profile.path) { db => try oclead.chat_page(db,owner,raw,order,cursor) } ?? .None
 }
 
-priv fn projected_read(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64) -> http.Outcome
-    needs { std.sys.Fs, std.os.Libc, ocorchestrator.Native, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
-    let path = std.text.from_utf8_slice(req.path()) ?? ""
+priv fn projected_read(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64, home: str) -> http.Outcome
+    needs { std.sys.Fs, std.os.Libc, ocorchestrator.Native, occapabilities.Idna, ocpairing.Native, std.sys.Clock,
+        http.Client, ocrepo.Native } {
+    let path = forward_path(req)
     let shells = req.header("x-openchamber-part-shells") ?? ""
     let data_dir = if valid_profile(config) { config.profile.path.clone() } else { "" }
     let owner = req.param(0) ?? ""
@@ -103,12 +109,12 @@ priv fn projected_read(req: http.Request, config: Access, pages: std.sync.Shared
                 ?? return .Reply(problem(503,"Lead history unavailable"))
             replies = found == .Some(true)
         }
-        if !replies && !shell_projection(shells) { return proxy(req, config, path) }
+        if !replies && !shell_projection(shells) { return forward(req, meta, config, pages, home) }
     }
     let plain = req.route_id == 20 && path != "/api/session/active" &&
         !ocproxy.archived_override(data_dir, req.param(0) ?? "")
-    if plain && data_dir.is_empty() { return proxy(req, config, path) }
-    let planned = proxy(req, config, path, !plain)
+    if plain && data_dir.is_empty() { return forward(req, meta, config, pages, home) }
+    let planned = forward(req, meta, config, pages, home)
     if planned is .Pipe { .. } {
         let query = std.text.from_utf8_slice(req.query()) ?? ""
         let roots_only = req.header("x-openchamber-roots-only") == .Some("1")

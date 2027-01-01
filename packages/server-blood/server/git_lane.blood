@@ -17,9 +17,12 @@ priv enum GitPart {
     GitHub,
     // Not Git, but it too waits for another server, for minutes at worst.
     Speech,
+    // OpenCode or a worktree checkout can wait for minutes.
+    Forward,
 }
 
 priv fn git_part(id: u32) -> Option<GitPart> {
+    if forward_slow(id) { return .Some(.Forward) }
     if hub_route(id) { return .Some(.GitHub) }
     if id == 399 { return .Some(.Cancel) }
     if voice_speech_slow(id) || id == 1714 || id == 443 { return .Some(.Speech) }

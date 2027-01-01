@@ -30,6 +30,9 @@ priv struct Pages {
     priv label_key: Vec<u8> = [],
     priv notice_window: NoticeWindow = NoticeWindow {},
     priv tree_releasing: bool = false,
+    priv session_folders: Map<str, ForwardFolder> = Map.new(),
+    priv forward_waiting: u64 = 0,
+    priv forward_conns: Map<u64, ForwardConn> = Map.new(),
     priv device_flows: Map<str,ScmDeviceFlow> = Map.new(),
     priv device_polls: Set<str> = Set.new(),
     priv space_jobs: Vec<SpaceJob> = [],
@@ -134,40 +137,22 @@ priv fn pages_new(root: str = "") -> Pages {
         buffers: ocproxy.Buffers.new(), heads: Map.new(), deliveries: Map.new(), ready: Map.new() }
 }
 
-priv fn compact(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64) -> http.Outcome
-    needs { std.sys.Fs, std.sys.Clock } {
-    if directory(config.root).is_empty() { return .Reply(problem(403, "Directory not authorized")) }
+priv fn compact_mark(req: http.Request, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Clock } {
     let session = req.param(0) ?? ""
-    let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
-    if !safe_id(session) || req.query().len > 0 || body.trim() != "{}" {
-        return .Reply(problem(400, "Invalid compact request"))
-    }
-    let .Some(upstream) = signed_request(config, "/api/session/$session/compact", .Some("{}")) else {
-        return .Reply(problem(503, "OpenCode unavailable"))
-    }
     let now = std.sys.Clock.now() / 1000000
     pages.with_mutex { mut p =>
         if p.quiet.begin(session) is .Some(read) {
             // Without the unread store, never synthesize a viewed baseline.
             let _ = p.quiet.mark(move read, .None, now)
         }
-        p.compacting.insert(id, session.clone())
+        p.compacting.insert(meta.conn_id.raw(), session.clone())
     }
-    .Pipe { upstream, flight: http.FlightId.new(1) }
 }
 
-// The same request sent by a worker, which also closes what the pipe closes for the reactor.
-priv fn compact_here(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64) -> http.Outcome
-    needs { std.sys.Fs, std.sys.Clock, http.Client } {
-    let plan = compact(req, config, pages, id)
-    let .Pipe { upstream, .. } = move plan else { return .Reply(problem(400, "Invalid compact request")) }
-    let result: Option<http.ClientResponse> = try http.Client.execute(upstream)
-    let status: u16 = if result is .Some(reply) { reply.status } else { 0 }
+priv fn compact_unmark(meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, finished: bool, status: u16) {
     pages.with_mutex { mut p =>
-        if p.compacting.remove(id) is .Some(session) { p.quiet.close(session, status != 0, status) }
+        if p.compacting.remove(meta.conn_id.raw()) is .Some(session) { p.quiet.close(session, finished, status) }
     }
-    let .Some(reply) = move result else { return .Reply(problem(502, "OpenCode did not answer")) }
-    upstream_response(move reply)
 }
 
 priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO, SherpaCancellation } {
@@ -199,6 +184,7 @@ priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO, SherpaCancella
 }
 
 priv fn Pages.clear(mut p: Pages, id: u64) {
+    let _ = p.forward_conns.remove(id)
     let _ = p.node_marks.remove(id)
     let _ = p.published.remove(id)
     let _ = p.streams.remove(id)
@@ -211,8 +197,6 @@ priv fn Pages.clear(mut p: Pages, id: u64) {
     let _ = p.heads.remove(id)
     let _ = p.deliveries.remove(id)
     let _ = p.ready.remove(id)
-    let _ = p.places.gates.remove(id)
-    let _ = p.places.lists.remove(id)
     let _ = p.places.streams.remove(id)
 }
 
@@ -234,7 +218,6 @@ priv fn Pages.pass_on(mut p: Pages, id: u64) {
     let _ = p.node_marks.remove(id)
     let _ = p.published.remove(id)
     p.buffers.cancel(id)
-    let _ = p.places.lists.remove(id)
     let _ = p.profiled.remove(id)
     if p.active.remove(id) is .Some(read) { let _ = p.activity.finish(read, .None) }
 }
@@ -244,6 +227,7 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
     match move action {
         .OpenedHead { conn, meta, status, headers, head_only, minor, has_body } => {
             let id = conn.raw()
+            let _ = p.forward_conns.remove(id)
             if p.compacting.remove(id) is .Some(session) { p.quiet.close(session, true, status) }
             let kind = headers.get("content-type") ?? ""
             if !kind.starts_with("text/event-stream") { let _ = p.places.streams.remove(id) }
@@ -294,41 +278,6 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
             if ok && p.published.remove(id) is .Some((owner,query)) {
                 ok = p.buffers.transform(id) { raw => published_page(config,owner,query,raw) }
             }
-            if ok && p.places.lists.remove(id) is .Some(list) {
-                let places = std.mem.replace(mut p.places, ChatPlaces {})
-                let more = ""
-                let later: Option<str> = .None
-                ok = p.buffers.transform(id) { raw =>
-                    let roots = project_roots(config)
-                    let answer = if list.paged { chat_page(mut places, mut list, config, roots, raw, now * 1000000) }
-                        else { chat_rows(mut places, config, roots, list.root, raw, now * 1000000) }
-                    match answer {
-                        .Done(page) => .Some(page),
-                        .Later => {
-                            later = .Some(raw.clone())
-                            .Some("")
-                        }
-                        .More(query) => {
-                            more = query.clone()
-                            .Some("")
-                        }
-                        .Failed => .None,
-                    }
-                }
-                p.places = move places
-                if ok && later is .Some(raw) {
-                    p.buffers.cancel(id)
-                    if list.until == 0 { list.until = now * 1000000 + CHAT_WAIT }
-                    list.held = .Some(.Chunk { conn, meta, flight, chunk: std.bytes.of_str(raw), done, minor })
-                    p.places.lists.insert(id, move list)
-                    return .None
-                }
-                if ok && !more.is_empty() {
-                    if profiled { let _ = p.profiled.insert(id) }
-                    if chat_more(mut p, id, move list, more, config, conn, flight, minor) { return .None }
-                    ok = false
-                }
-            }
             if ok && p.node_marks.remove(id) is .Some(marks) {
                 ok = p.buffers.transform(id) { raw =>
                     let doc = std.json.Value.parse(raw) ?? return .None
@@ -360,83 +309,25 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
             out.push(.Abort { conn })
         }
         .OpenFailed { conn, meta, status, head_only } => {
+            let forwarded = p.forward_conns.remove(conn.raw())
             p.clear(conn.raw())
+            if forwarded is .Some(info) {
+                let timed_out = status == 504
+                let answer_status: u16 = if timed_out { 504 } else { 503 }
+                let body = if timed_out { r#"{"error":"OpenCode upstream timed out"}"# } else { r#"{"error":"OpenCode service unavailable"}"# }
+                let headers = http.ClientHeaders.new()
+                headers.set("content-type", "application/json; charset=utf-8") ?? ()
+                if info.prompt && status == 503 {
+                    headers.set("x-openchamber-error", "opencode-unreachable") ?? ()
+                }
+                out.push(.OpenedHead { conn, meta, status: answer_status, headers, head_only, minor: info.minor, has_body: true })
+                out.push(.Chunk { conn, meta, flight: http.FlightId.new(info.flight), chunk: std.bytes.of_str(body), done: true, minor: info.minor })
+                return .None
+            }
             out.push(.OpenFailed { conn, meta, status, head_only })
         }
     }
     .None
-}
-
-// Lets the answers go whose chat is placed now. Returns connections to end.
-priv fn chat_release(mut p: Pages, mut out: Vec<http.PipeAction>, now: u64, config: Access) -> Vec<http.ConnId>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
-    let stops: Vec<http.ConnId> = []
-    let fresh = p.places.fresh
-    p.places.fresh = false
-    let lists: Vec<u64> = []
-    for id in p.places.lists.keys_view() { lists.push(id) }
-    for id in lists {
-        let .Some(list) = p.places.lists.remove(id) else { continue }
-        let held: Option<http.PipeAction> = .None
-        if fresh || now >= list.until { held = std.mem.replace(mut list.held, .None) }
-        let late = now >= list.until
-        let meta = list.meta
-        p.places.lists.insert(id, move list)
-        let .Some(action) = move held else { continue }
-        // Without the folder the answer would lack a chat that runs, which looks like a finished one.
-        if !late && p.buffers.begin(id, ocproxy.Projection { path: "/api/session/active" }) {
-            if p.filter(move action, mut out, now / 1000000, config) is .Some(conn) { stops.push(conn) }
-        } else if action is .Chunk { conn, .. } {
-            p.clear(id)
-            out.push(.OpenFailed { conn, meta, status: 503, head_only: false })
-        }
-    }
-    if p.places.gates.len() > 0 {
-        let roots = project_roots(config)
-        let ids: Vec<u64> = []
-        for id in p.places.gates.keys_view() { ids.push(id) }
-        for id in ids {
-            let .Some(gate) = p.places.gates.remove(id) else { continue }
-            let home = chat_home(p.places, config, roots, gate.id, now, gate.root)
-            if home == .Unknown && !gate.full && now < gate.until {
-                // An answer that did not come is asked for again.
-                chat_want(mut p.places, gate.id)
-                p.places.gates.insert(id, move gate)
-                continue
-            }
-            let open = !gate.full && (home == .Absent || (if home is .In(root) { gate.root.is_empty() || gate.root == root } else { false }))
-            if !open {
-                p.clear(id)
-                out.push(.OpenFailed { conn: gate.conn, meta: gate.meta, status: if gate.full { 502 } else if home == .Unknown { 503 } else { 403 }, head_only: gate.head_only })
-                stops.push(gate.conn)
-                continue
-            }
-            if std.mem.replace(mut gate.send, .None) is .Some(send) {
-                // OpenCode says itself that there is no such chat.
-                if chat_forward(move send, config, gate.root, home) is .Some(ready) { p.places.sends.push(move ready) }
-                else {
-                    p.clear(id)
-                    out.push(.OpenFailed { conn: gate.conn, meta: gate.meta, status: 403, head_only: gate.head_only })
-                    stops.push(gate.conn)
-                }
-                continue
-            }
-            for action in gate.held { if p.filter(action.clone(), mut out, now / 1000000, config) is .Some(conn) { stops.push(conn) } }
-        }
-    }
-    let streams: Vec<u64> = []
-    for id in p.places.streams.keys_view() { streams.push(id) }
-    for id in streams {
-        let .Some(filter) = p.places.streams.remove(id) else { continue }
-        if !filter.held.is_empty() {
-            for block in event_released(mut p.places, mut filter.held, config, now) {
-                if event_pass(mut p.places, mut filter.held, config, block, now) == .Now { stream_put(mut p.places, mut filter, config, block, now) }
-            }
-        }
-        // They go out once the reader has room, see refill.
-        p.places.streams.insert(id, move filter)
-    }
-    stops
 }
 
 // Sends the next piece of an event stream. Returns the connection when the stream has to end.
@@ -474,22 +365,24 @@ priv layer Projected(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Acce
         http.PipeLane.release_reactor(r, mut poll)
     }
     fn next_deadline_ns(r: u64) -> Option<u64> {
-        if pages.with_mutex({ mut p => p.ready.len() > 0 || p.revoked.len() > 0 || stream_due(p.places) || chat_due(p.places, std.sys.Clock.now()) }) { return .Some(0) }
+        if pages.with_mutex({ mut p => p.ready.len() > 0 || p.revoked.len() > 0 || stream_due(p.places) }) { return .Some(0) }
         let next = http.PipeLane.next_deadline_ns(r)
         let .Some(look) = pages.with_mutex({ mut p => stream_look(p.places) }) else { return next }
         if next is .Some(own) { .Some(std.num.min(own, look)) } else { .Some(look) }
     }
     fn enqueue(r: u64, conn: http.ConnId, meta: http.RequestMeta, move upstream: http.ClientRequest,
         flight: http.FlightId, head_only: bool, minor: u8) -> bool {
-        let request: Option<http.ClientRequest> = .Some(move upstream)
-        let parked = pages.with_mutex { mut p =>
+        let prompt = forward_is_prompt_url(upstream.method, upstream.url.clone())
+        let remembered = forward_slow(meta.route_id) || prompt
+        pages.with_mutex { mut p =>
+            if remembered {
+                p.forward_conns.insert(conn.raw(), ForwardConn { flight: flight.raw(), minor, prompt })
+            }
             if p.calls.lookup(conn.slot) is .Some(ticket) && ticket.id == meta.request_id && ticket.browser != 0 {
                 p.streams.insert(conn.raw(), BrowserPipe { browser: ticket.browser, conn })
             }
-            chat_park(mut p.places, mut request, conn, meta, flight, head_only, minor)
         }
-        if parked { return true }
-        let ok = if move request is .Some(first) && opencode_send(config, pages, move first) is .Some(next) {
+        let ok = if opencode_send(config, pages, move upstream) is .Some(next) {
             http.PipeLane.enqueue(r, conn, meta, move next, flight, head_only, minor)
         } else { false }
         if !ok { pages.with_mutex { mut p => p.clear(conn.raw()) } }
@@ -503,7 +396,6 @@ priv layer Projected(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Acce
         let actions: Vec<http.PipeAction> = []
         let more = http.PipeLane.step(r, mut poll, ready, now, mut actions)
         let stops: Vec<http.ConnId> = []
-        let sends: Vec<ChatSend> = []
         pages.with_mutex { mut p =>
             p.emit(mut out)
             let revoked = std.mem.replace(mut p.revoked, Map.new())
@@ -517,20 +409,7 @@ priv layer Projected(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Acce
             for action in move actions {
                 if action is .Chunk { conn, .. } && revoked.contains(conn.raw()) { continue }
                 if action is .OpenedHead { conn, .. } && revoked.contains(conn.raw()) { continue }
-                if chat_hold(mut p.places, action) { continue }
                 if p.filter(move action, mut out, now / 1000000, config) is .Some(conn) { stops.push(conn) }
-            }
-            for conn in chat_release(mut p, mut out, now, config) { stops.push(conn) }
-            sends = std.mem.replace(mut p.places.sends, [])
-        }
-        for send in move sends {
-            let ChatSend { conn, meta, upstream, flight, head_only, minor } = move send
-            let ok = if opencode_send(config, pages, move upstream) is .Some(next) {
-                http.PipeLane.enqueue(r, conn, meta, move next, flight, head_only, minor)
-            } else { false }
-            if !ok {
-                pages.with_mutex { mut p => p.clear(conn.raw()) }
-                out.push(.OpenFailed { conn, meta, status: 503, head_only })
             }
         }
         for conn in stops { http.PipeLane.finish_conn(r, mut poll, conn, true, now) }

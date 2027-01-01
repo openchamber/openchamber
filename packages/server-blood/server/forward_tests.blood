@@ -1,0 +1,575 @@
+namespace server
+
+priv fn forward_test_config(root: str) -> Access {
+    Access {
+        root: root.clone(), port: 4321, token: "owner", upstream: 4099, upstream_auth: "Bearer core",
+        profile: Profile {}, options: octrust.Options { home: root.clone(), global_dirs: [] },
+    }
+}
+
+priv fn forward_test_req(method: str, target: str, headers: str = "", body: str = "", route: u32 = FORWARD) -> http.Request
+    fails { std.NotFound } {
+    let content = if body.is_empty() { "" } else { "Content-Length: ${body.len}\r\n" }
+    let raw = "$method $target HTTP/1.1\r\nHost: localhost:4321\r\n$content$headers\r\n$body"
+    let rx = std.bytes.Bytes.new()
+    rx.push_str(raw)
+    let scan: u64 = 0
+    let parsed = http.next_request(rx.view_of(), mut scan, 1048576)
+    let .Whole { req: wire } = parsed else { fail std.NotFound {} }
+    let req = http.Request.from_wire(wire, rx)
+    req.route_id = route
+    req.pattern = "/api/*path"
+    req.match_status = 200
+    req
+}
+
+priv fn forward_test_meta(route: u32 = FORWARD, request_id: u64 = 1) -> http.RequestMeta {
+    http.RequestMeta { request_id, conn_id: http.ConnId { slot: request_id.to_u32(), gen: 1 }, route_id: route }
+}
+
+priv fn forward_test_body(req: http.ClientRequest) -> str {
+    match req.body {
+        .Empty => "",
+        .Bytes { data } => std.text.from_utf8_lossy(data.view_of()),
+        .Text { data } => data.clone(),
+        .Json { data } => data.clone(),
+    }
+}
+
+priv fn forward_stub_config() -> http.ClientStubConfig {
+    let headers = http.ClientHeaders.new()
+    http.ClientStubConfig { default_reply: .Some(.Ok { status: 200, headers, body: std.bytes.of_str("ok") }) }
+}
+
+priv fn forward_pipe(move outcome: http.Outcome) -> Option<http.ClientRequest> {
+    match outcome {
+        .Pipe { upstream, .. } => .Some(move upstream),
+        _ => .None,
+    }
+}
+
+test "every method, body and allowed header reaches the fake OpenCode, and the path is canonical" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+        let config = forward_test_config("/")
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let methods: Vec<(str, http.Method)> = [("GET", .Get), ("POST", .Post), ("PUT", .Put), ("PATCH", .Patch), ("DELETE", .Delete), ("OPTIONS", .Options)]
+        let bodies: Vec<str> = ["", "{\"n\":1}", "put-body", "patch-body", "delete-body", "options-body"]
+        for i in 0..methods.len() {
+            let (name, method) = methods[i]
+            let body = bodies[i]
+            let route = if method is .Options { FORWARD_OPTIONS } else { FORWARD }
+            let req = forward_test_req(name, "/api/echo//blank///segments/?x=http://a//b&y=1", 
+                "X-Custom: yes\r\nX-Repeat: one\r\nX-Repeat: two\r\nContent-Type: application/json\r\nAuthorization: Bearer client\r\nCookie: a=1\r\nSec-Fetch-Site: same-origin\r\nAccept-Encoding: gzip, br\r\n", body, route)?
+            let meta = forward_test_meta(route, i + 1)
+            let upstream = forward_pipe(move forward(req, meta, config, pages)) ?? { assert false; return }
+            let reply = http.Client.execute(upstream) ?? { assert false; return }
+            assert reply.status == 200
+            let sent = http.ClientStubCtrl.requests()
+            let last = sent[sent.len() - 1]
+            assert last.method == method
+            assert last.url == "http://127.0.0.1:4099/api/echo/blank/segments/?x=http://a//b&y=1"
+            assert last.headers.get("x-custom") == .Some("yes")
+            let repeats = last.headers.get_all("x-repeat")
+            assert repeats.len() == 2 && repeats[0] == "one" && repeats[1] == "two"
+            assert last.headers.get("content-type") == .Some("application/json")
+            assert last.headers.get("authorization") == .Some("Bearer core")
+            assert last.headers.get("cookie").is_none() && last.headers.get("sec-fetch-site").is_none()
+            assert last.headers.get("accept-encoding") == .Some("identity")
+            assert last.headers.get("host").is_none() && last.headers.get("connection").is_none()
+            assert forward_test_body(last) == body
+            http.ClientStubCtrl.clear_requests()
+        }
+        // Encoded slash and query stay byte for byte, and /api/ becomes /api.
+        let req = forward_test_req("GET", "/api/echo/a%2Fb?x=a%2Fb", "", "", FORWARD)?
+        let upstream = forward_pipe(move forward(req, forward_test_meta(), config, pages)) ?? { assert false; return }
+        let _ = http.Client.execute(upstream) ?? { assert false; return }
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[sent.len() - 1].url == "http://127.0.0.1:4099/api/echo/a%2Fb?x=a%2Fb"
+        http.ClientStubCtrl.clear_requests()
+        let req = forward_test_req("GET", "/api/", "", "", FORWARD)?
+        let upstream = forward_pipe(move forward(req, forward_test_meta(), config, pages)) ?? { assert false; return }
+        let _ = http.Client.execute(upstream) ?? { assert false; return }
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[sent.len() - 1].url == "http://127.0.0.1:4099/api"
+    }
+}
+
+priv struct TestPipeState {
+    actions: Vec<Vec<http.PipeAction>> = [],
+    enqueued: Vec<str> = [],
+    cancels: Vec<u64> = [],
+    finished: Vec<u64> = [],
+}
+
+priv layer TestPipe(state: std.sync.Shared<std.sync.Mutex<TestPipeState>>): http.PipeLane {
+    fn is_active() -> bool { true }
+    fn claim_reactor(_r: u64) -> bool { true }
+    fn release_reactor(_r: u64, mut _poll: std.sys.Poller) {}
+    fn next_deadline_ns(_r: u64) -> Option<u64> { .None }
+    fn enqueue(_r: u64, _conn: http.ConnId, _meta: http.RequestMeta, move upstream: http.ClientRequest,
+        _flight: http.FlightId, _head_only: bool, _minor: u8) -> bool {
+        state.with_mutex { mut s => s.enqueued.push(upstream.url.clone()) }
+        true
+    }
+    fn cancel(_r: u64, conn: http.ConnId) {
+        state.with_mutex { mut s => s.cancels.push(conn.raw()) }
+    }
+    fn step(_r: u64, mut _poll: std.sys.Poller, _ready: [std.sys.PollEvent], _now_ns: u64, mut out: Vec<http.PipeAction>) -> bool {
+        state.with_mutex { mut s =>
+            for batch in move std.mem.take(mut s.actions) {
+                for action in move batch { out.push(action) }
+            }
+        }
+        false
+    }
+    fn refill(_r: u64, mut _poll: std.sys.Poller, _ready: [http.ConnId], _now_ns: u64, mut _aborts: Vec<http.ConnId>) -> bool { false }
+    fn finish_conn(_r: u64, mut _poll: std.sys.Poller, conn: http.ConnId, _abort: bool, _now_ns: u64) {
+        state.with_mutex { mut s => s.finished.push(conn.raw()) }
+    }
+}
+
+priv fn pipe_head(conn: http.ConnId, meta: http.RequestMeta, status: u16, kind: str) -> http.PipeAction {
+    let headers = http.ClientHeaders.new()
+    headers.set("content-type", kind) ?? ()
+    .OpenedHead { conn, meta, status, headers, head_only: false, minor: 1, has_body: true }
+}
+
+priv fn pipe_chunk(conn: http.ConnId, meta: http.RequestMeta, text: str, done: bool) -> http.PipeAction {
+    .Chunk { conn, meta, flight: http.FlightId.new(1), chunk: std.bytes.of_str(text), done, minor: 1 }
+}
+
+test "a streamed answer passes through piece by piece and leaving cancels the upstream" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+        let config = forward_test_config("/")
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let state = std.sync.Shared.new_mutex(TestPipeState {})
+        defer state.release_mutex()
+        provide { TestPipe(state) } {
+            provide { Projected(pages, config) } {
+                let req = forward_test_req("GET", "/api/echo-stream", "", "", FORWARD)?
+                let meta = forward_test_meta()
+                let upstream = forward_pipe(move forward(req, meta, config, pages)) ?? { assert false; return }
+                let conn = meta.conn_id
+                assert http.PipeLane.claim_reactor(1)
+                assert http.PipeLane.enqueue(1, conn, meta, move upstream, http.FlightId.new(1), false, 1)
+                let poll = std.sys.Poll.open() ?? { assert false; return }
+                // First the head, then each piece as its own upstream event, then the end.
+                state.with_mutex { mut s => s.actions.push([pipe_head(conn, meta, 200, "text/event-stream")]) }
+                let out: Vec<http.PipeAction> = []
+                let _ = http.PipeLane.step(1, mut poll, [], 1, mut out)
+                assert out.len() == 1 && out[0] is .OpenedHead { status: 200, .. }
+                state.with_mutex { mut s => s.actions.push([pipe_chunk(conn, meta, "data: one\n\n", false)]) }
+                let first: Vec<http.PipeAction> = []
+                let _ = http.PipeLane.step(1, mut poll, [], 2, mut first)
+                assert first.len() == 1 && first[0] is .Chunk { done: false, .. }
+                state.with_mutex { mut s => s.actions.push([pipe_chunk(conn, meta, "data: two\n\n", false)]) }
+                let second: Vec<http.PipeAction> = []
+                let _ = http.PipeLane.step(1, mut poll, [], 3, mut second)
+                assert second.len() == 1 && second[0] is .Chunk { done: false, .. }
+                state.with_mutex { mut s => s.actions.push([pipe_chunk(conn, meta, "", true)]) }
+                let last: Vec<http.PipeAction> = []
+                let _ = http.PipeLane.step(1, mut poll, [], 4, mut last)
+                assert last.len() == 1 && last[0] is .Chunk { done: true, .. }
+                // The client leaving cancels the remembered upstream and clears its state.
+                let req2 = forward_test_req("GET", "/api/echo-hang", "", "", FORWARD)?
+                let meta2 = forward_test_meta(FORWARD, 2)
+                let upstream2 = forward_pipe(move forward(req2, meta2, config, pages)) ?? { assert false; return }
+                let conn2 = meta2.conn_id
+                assert http.PipeLane.enqueue(1, conn2, meta2, move upstream2, http.FlightId.new(1), false, 1)
+                assert pages.with_mutex { mut p => p.forward_conns.get_view(conn2.raw()).is_some() }
+                http.PipeLane.cancel(1, conn2)
+                assert state.with_mutex { mut s => s.cancels.contains(conn2.raw()) }
+                assert !pages.with_mutex { mut p => p.forward_conns.get_view(conn2.raw()).is_some() }
+            }
+        }
+    }
+}
+
+test "failed forwarded opens answer JSON 503 and 504, and mark a refused prompt" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+        let config = forward_test_config("/")
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let state = std.sync.Shared.new_mutex(TestPipeState {})
+        defer state.release_mutex()
+        provide { TestPipe(state) } {
+            provide { Projected(pages, config) } {
+                let poll = std.sys.Poll.open() ?? { assert false; return }
+                assert http.PipeLane.claim_reactor(1)
+                for (status, answer, body) in [(503u16, 503u16, r#"{"error":"OpenCode service unavailable"}"#),
+                    (504u16, 504u16, r#"{"error":"OpenCode upstream timed out"}"#)] {
+                    let req = forward_test_req("GET", "/api/echo", "", "", FORWARD)?
+                    let meta = forward_test_meta(FORWARD, status.to_u64())
+                    let upstream = forward_pipe(move forward(req, meta, config, pages)) ?? { assert false; return }
+                    let conn = meta.conn_id
+                    assert http.PipeLane.enqueue(1, conn, meta, move upstream, http.FlightId.new(1), false, 1)
+                    state.with_mutex { mut s => s.actions.push([.OpenFailed { conn, meta, status, head_only: false }]) }
+                    let out: Vec<http.PipeAction> = []
+                    let _ = http.PipeLane.step(1, mut poll, [], 1, mut out)
+                    assert out.len() == 2
+                    let .OpenedHead { status: got, headers, has_body, .. } = out[0] else { assert false; return }
+                    assert got == answer && has_body && headers.get("content-type") == .Some("application/json; charset=utf-8") &&
+                        headers.get("x-openchamber-error").is_none()
+                    let .Chunk { chunk, done, .. } = out[1] else { assert false; return }
+                    assert done && std.text.from_utf8_lossy(chunk.view_of()) == body
+                }
+                // A refused prompt carries the marker on 503.
+                let req = forward_test_req("POST", "/api/session/global/prompt", "Content-Type: application/json\r\n", "{}", FORWARD)?
+                let meta = forward_test_meta(FORWARD, 9)
+                let upstream = forward_pipe(move forward(req, meta, config, pages)) ?? { assert false; return }
+                let conn = meta.conn_id
+                assert http.PipeLane.enqueue(1, conn, meta, move upstream, http.FlightId.new(1), false, 1)
+                state.with_mutex { mut s => s.actions.push([.OpenFailed { conn, meta, status: 503, head_only: false }]) }
+                let out: Vec<http.PipeAction> = []
+                let _ = http.PipeLane.step(1, mut poll, [], 2, mut out)
+                let .OpenedHead { headers, .. } = out[0] else { assert false; return }
+                assert headers.get("x-openchamber-error") == .Some("opencode-unreachable")
+            }
+        }
+    }
+}
+
+test "forwarded addresses require login, keep hubs off nodes and config, and let a cookie beat a bad bearer" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        let home_dir = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("forward-auth")? }
+        defer home_dir.close_quiet()
+        let profile_dir = "${temporary_prefix()}oc-profile-${std.path.file_name(home_dir.path())?}"
+        std.sys.Fs.rename(home_dir.path(), profile_dir)?
+        defer { let _ = try std.sys.Fs.rename(profile_dir, home_dir.path()) }
+        let profile_fd = std.os.DirFd.open_dir(profile_dir)?
+        defer profile_fd.close_quiet()
+        std.os.fchmod(profile_fd.raw_fd(), 0o700)?
+        let root_dir = std.r#test.TempDir.with_prefix("forward-root")?
+        defer root_dir.close_quiet()
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        let config = Access {
+            root: root.clone(), port: 4321, token: "owner", upstream: 4099, managed: false,
+            server_id: "server-peer-b-identity", profile: profile(profile_dir, root),
+            policy: .Some(occapabilities.PolicyEnv.capture()),
+            options: octrust.Options { home: profile_dir.clone(), global_dirs: [] },
+        }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let none = http.ClientHeaders.new()
+        let req = forward_test_req("GET", "/api/echo", "", "", FORWARD)?
+        let fields = request_headers(req) ?? { assert false; return }
+        let .Reply(denied) = forward_admission(req, fields, config.clone(), BrowserSession {}) else { assert false; return }
+        assert denied.status == 401 && std.text.from_utf8_lossy(denied.body.as_bytes()).contains("Client authentication required")
+        // A paired hub still reaches ordinary own-machine paths, but not /nodes/ or the config reads.
+        let store = device_store(config.clone()) ?? { assert false; return }
+        let invite = store.issue(ocpairing.Options { uses_relay: true }) ?? { assert false; return }
+        let hub = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(),
+            clientKind: "hub", hubServerId: "server-hub-a-identity" })?.clientToken.clone()
+        for (target, status, text) in [
+            ("/api/echo", 0u16, ""),
+            ("/api/echo/hub-nodes?directory=/nodes/abcdef012345/work", 400u16, "no_transit"),
+            ("/api/config", 403u16, "Forbidden"),
+            ("/api//config", 403u16, "Forbidden"),
+            ("/api/credential", 403u16, "Forbidden"),
+            ("/api//%63redential/", 403u16, "Forbidden"),
+            ("/api/x/../credential", 403u16, "Forbidden"),
+            ("/api/session/%2E%2e/credential", 403u16, "Forbidden"),
+            ("/api/provider", 0u16, ""),
+            ("/api//provider", 0u16, ""),
+            ("/api/model", 0u16, ""),
+            ("/api/model/default", 0u16, ""),
+        ] {
+            let req = forward_test_req("GET", target, "Authorization: Bearer $hub\r\n", "", FORWARD)?
+            let fields = request_headers(req) ?? { assert false; return }
+            let verdict = forward_admission(req, fields, config.clone(), BrowserSession {})
+            if status == 0 {
+                assert verdict is .Proceed
+            } else {
+                let .Reply(answer) = verdict else { assert false; return }
+                assert answer.status == status && std.text.from_utf8_lossy(answer.body.as_bytes()).contains(text)
+            }
+        }
+        // A valid browser cookie is accepted even beside an invalid Authorization header.
+        let session = BrowserSession { active: [BrowserGrant { id: 1, cookie: "oc_ui_session_4321=live", until: std.u64.MAX }] }
+        let req = forward_test_req("GET", "/api/echo", "Cookie: oc_ui_session_4321=live\r\nAuthorization: Bearer oc_client_invented\r\nSec-Fetch-Site: same-origin\r\n", "", FORWARD)?
+        let fields = request_headers(req) ?? { assert false; return }
+        assert forward_admission(req, fields, config, session) is .Proceed
+    }
+}
+
+test "forward refuses an untrusted folder and passes an unconfirmed trusted one" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        let fixture = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("forward-trust")? }
+        defer fixture.close_quiet()
+        let base = std.sys.Fs.resolve(fixture.path())?
+        let untrusted = "$base/untrusted"
+        let trusted = "$base/trusted"
+        let home = "$base/home"
+        for dir in [untrusted.clone(), trusted.clone(), home.clone()] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("$untrusted/opencode.json", r#"{"plugin":["./plugin.js"]}"#)?
+        std.sys.write_text("$untrusted/plugin.js", "export const x = () => ({})\n")?
+        let config = Access { root: untrusted.clone(), port: 4321, token: "owner", upstream: 4099,
+            profile: Profile {}, options: octrust.Options { home: home.clone(), global_dirs: [] } }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let req = forward_test_req("GET", "/api/echo?directory=$untrusted", "", "", FORWARD)?
+        match forward(req, forward_test_meta(), config.clone(), pages) {
+            .Reply(answer) => {
+                let body = std.text.from_utf8_lossy(answer.body.as_bytes())
+                assert answer.status == 403 && body.contains("opencode_trust_required") && body.contains("$untrusted")
+            },
+            _ => assert false,
+        }
+        http.ClientStubCtrl.on(http.Method.Get, .Exact { path: "/api/session/ses_untrusted" }, 200,
+            "{\"location\":{\"directory\":\"$untrusted\"}}")
+        let req = forward_test_req("POST", "/api/session//ses_untrusted/prompt", "Content-Type: application/json\r\n", "{}", FORWARD)?
+        match forward(req, forward_test_meta(), config.clone(), pages) {
+            .Reply(answer) => {
+                let body = std.text.from_utf8_lossy(answer.body.as_bytes())
+                assert answer.status == 403 && body.contains("opencode_trust_required") && body.contains("$untrusted")
+            },
+            _ => assert false,
+        }
+        let req = forward_test_req("GET", "/api/echo?directory=$trusted", "", "", FORWARD)?
+        assert forward_pipe(move forward(req, forward_test_meta(), config, pages)).is_some()
+    }
+}
+
+test "a hub sees only the shown provider and model fields with no invented secret" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        let home_dir = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("forward-catalog")? }
+        defer home_dir.close_quiet()
+        let profile_dir = "${temporary_prefix()}oc-profile-${std.path.file_name(home_dir.path())?}"
+        std.sys.Fs.rename(home_dir.path(), profile_dir)?
+        defer { let _ = try std.sys.Fs.rename(profile_dir, home_dir.path()) }
+        let profile_fd = std.os.DirFd.open_dir(profile_dir)?
+        defer profile_fd.close_quiet()
+        std.os.fchmod(profile_fd.raw_fd(), 0o700)?
+        let root_dir = std.r#test.TempDir.with_prefix("forward-catalog-root")?
+        defer root_dir.close_quiet()
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        let config = Access {
+            root: root.clone(), port: 4321, token: "owner", upstream: 4099, managed: false,
+            server_id: "server-peer-b-identity", profile: profile(profile_dir, root),
+            policy: .Some(occapabilities.PolicyEnv.capture()),
+            options: octrust.Options { home: profile_dir.clone(), global_dirs: [] },
+        }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let store = device_store(config.clone()) ?? { assert false; return }
+        let invite = store.issue(ocpairing.Options { uses_relay: true }) ?? { assert false; return }
+        let hub = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(),
+            clientKind: "hub", hubServerId: "server-hub-a-identity" })?.clientToken.clone()
+        let provider = r#"{"id":"p","name":"P","activation":"auto","package":"https://user:SECRET_PACKAGE@host/p","settings":{"apiKey":"SECRET_PROVIDER_KEY"},"headers":{"x":"SECRET_PROVIDER_HEADER"}}"#
+        let model = r#"{"id":"m","modelID":"api-m","providerID":"p","name":"M","package":"@ai-sdk/openai","settings":{"apiKey":"SECRET_MODEL_KEY"},"headers":{"authorization":"SECRET_MODEL_HEADER"},"status":"active","enabled":true,"time":{"released":1},"limit":{"context":1000,"output":10},"capabilities":{"tools":true,"input":["text"],"output":["text"],"other":"SECRET_CAP"},"variants":[{"id":"high","settings":{"k":"SECRET_VARIANT"}}],"cost":[{"tier":{"type":"context","size":200000},"input":1.5,"output":2,"cache":{"read":0,"write":0}}],"experimental":{"speed":{"base":"m","id":"m-fast","faster":true},"x":"SECRET_EXPERIMENT"}}"#
+        http.ClientStubCtrl.on_get("/api/provider", 200, "{\"location\":{\"directory\":\"/p\",\"project\":{\"id\":\"SECRET_LOCATION\"}},\"data\":[$provider]}")
+        http.ClientStubCtrl.on_get("/api/%70rovider", 200, "{\"location\":{\"directory\":\"/p\"},\"data\":[$provider]}")
+        http.ClientStubCtrl.on_get("/api/provider/a%2Fb", 200, "{\"location\":{\"directory\":\"/p\"},\"data\":$provider}")
+        http.ClientStubCtrl.on_get("/api/provider/p", 200, "{\"location\":{\"directory\":\"/p\"},\"data\":$provider}")
+        http.ClientStubCtrl.on_get("/api/model", 200, "{\"location\":{\"directory\":\"/p\"},\"data\":[$model]}")
+        http.ClientStubCtrl.on_get("/api/model/default", 200, "{\"location\":{\"directory\":\"/p\"},\"data\":$model}")
+        http.ClientStubCtrl.on_head("/api/provider/p", 200)
+        for (target, marker) in [("/api/provider", "\"activation\":\"auto\""), ("/api/%70rovider", "\"activation\":\"auto\""), ("/api/provider/p", "\"id\":\"p\""), ("/api/provider/a%2Fb", "\"id\":\"p\""),
+            ("/api/model", "\"modelID\":\"api-m\""), ("/api/model/default", "\"limit\":{\"context\":1000,\"output\":10}")] {
+            let req = forward_test_req("GET", target, "Authorization: Bearer $hub\r\n", "", FORWARD)?
+            match forward(req, forward_test_meta(), config.clone(), pages) {
+                .Reply(answer) => {
+                    let body = std.text.from_utf8_lossy(answer.body.as_bytes())
+                    assert answer.status == 200 && body.contains(marker) && body.contains("\"location\":{\"directory\":\"/p\"}")
+                    assert !body.contains("SECRET") && !body.contains("settings") && !body.contains("headers")
+                },
+                _ => assert false,
+            }
+        }
+        let head = forward_test_req("HEAD", "/api/provider/p", "Authorization: Bearer $hub\r\n", "", FORWARD)?
+        match forward(head, forward_test_meta(), config.clone(), pages) {
+            .Reply(answer) => assert answer.status == 200 && answer.body.as_bytes().len() == 0,
+            _ => assert false,
+        }
+        let denied = forward_test_req("GET", "/api/config", "Authorization: Bearer $hub\r\n", "", FORWARD)?
+        let fields = request_headers(denied) ?? { assert false; return }
+        let .Reply(blocked) = forward_admission(denied, fields, config, BrowserSession {}) else { assert false; return }
+        assert blocked.status == 403 && std.text.from_utf8_lossy(blocked.body.as_bytes()).contains("Forbidden")
+    }
+}
+
+priv struct TcpProbe {
+    port: u16 = 0,
+    request_seen: bool = false,
+    closed: bool = false,
+    failed: bool = false,
+}
+
+priv fn tcp_accept_probe(listener: std.os.Fd) -> Option<std.os.Fd> needs { std.sys.Net, std.sys.Clock } {
+    let until = std.sys.Clock.now() + 5000000000
+    loop {
+        let step: Option<std.os.Fd> = try {
+            let fd = std.sys.Net.accept_nonblocking(listener)?
+            .Some(move fd)
+        } catch { std.sys.IoError { .. } => .None }
+        match move step {
+            .Some(fd) => return .Some(move fd),
+            .None => {},
+        }
+        if std.sys.Clock.now() >= until { return .None }
+        std.sys.Clock.sleep(std.time.Duration { ns: 5000000 })
+    }
+}
+
+priv fn tcp_probe_server(probe: std.sync.Shared<std.sync.Mutex<TcpProbe>>)
+    needs { std.sys.Net, std.sys.Clock } {
+
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 }) ?? {
+            probe.with_mutex { mut p => p.failed = true }
+            return
+        }
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener) ?? 0
+        probe.with_mutex { mut p => p.port = port }
+        let .Some(fd) = tcp_accept_probe(listener) else {
+            probe.with_mutex { mut p => p.failed = true }
+            return
+        }
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.set_nonblocking(fd, true) catch { std.sys.IoError { .. } => {} }
+        let raw = std.bytes.Bytes.new()
+        let until = std.sys.Clock.now() + 5000000000
+        let seen = false
+        while std.sys.Clock.now() < until {
+            let before = raw.len()
+            let got = std.sys.Net.recv_upto(fd, mut raw, 4096) catch {
+                std.sys.IoError { kind, .. } => {
+                    if kind == std.sys.IoKind.WouldBlock {
+                        std.sys.Clock.sleep(std.time.Duration { ns: 5000000 })
+                        1
+                    } else { 0 }
+                },
+            }
+            if got == 0 {
+                if seen { probe.with_mutex { mut p => p.closed = true } }
+                break
+            }
+            if raw.len() > before && !seen && std.text.from_utf8_lossy(raw.view_of()).contains("\r\n\r\n") {
+                seen = true
+                probe.with_mutex { mut p => p.request_seen = true }
+            }
+        }
+}
+
+test "a real TCP upstream is closed when the client leaves" {
+    if !(std.os.target() is .Linux) { return }
+    provide { tls.Unaudited, http.LiteralLookup, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks,
+        occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+        scope {
+        let probe = std.sync.Shared.new_mutex(TcpProbe {})
+        defer probe.release_mutex()
+        let server = fork { tcp_probe_server(probe) }
+        defer std.tasks.Task.join_ok<()>(move server)
+        let until = std.sys.Clock.now() + 2000000000
+        while probe.with_mutex({ mut p => p.port == 0 && !p.failed }) && std.sys.Clock.now() < until {
+            std.sys.Clock.sleep(std.time.Duration { ns: 5000000 })
+        }
+        let port = probe.with_mutex { mut p => p.port }
+        assert port != 0 && !probe.with_mutex({ mut p => p.failed })
+        let base = forward_test_config("/")
+        let config = Access { upstream: port, ..base }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let client = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+        provide { http.PipeLane.Live(http.PipeConfig { client }) } {
+            provide { Projected(pages, config) } {
+                let req = forward_test_req("GET", "/api/echo-hang", "", "", FORWARD)?
+                let meta = forward_test_meta()
+                let upstream = forward_pipe(move forward(req, meta, config, pages)) ?? { assert false; return }
+                let conn = meta.conn_id
+                assert http.PipeLane.claim_reactor(1)
+                assert http.PipeLane.enqueue(1, conn, meta, move upstream, http.FlightId.new(1), false, 1)
+                let poll = std.sys.Poll.open() ?? { assert false; return }
+                let ready = Vec.with_capacity<std.sys.PollEvent>(64)
+                let out: Vec<http.PipeAction> = []
+                let drive_until = std.sys.Clock.now() + 2000000000
+                while !probe.with_mutex({ mut p => p.request_seen }) && std.sys.Clock.now() < drive_until {
+                    ready.clear()
+                    let _ = std.sys.Poll.wait(mut poll, mut ready, .Some(10000000)) catch { std.sys.IoError { .. } => 0 }
+                    let _ = http.PipeLane.step(1, mut poll, ready.view_of(), std.sys.Clock.now(), mut out)
+                    out.clear()
+                }
+                assert probe.with_mutex({ mut p => p.request_seen })
+                assert pages.with_mutex { mut p => p.forward_conns.get_view(conn.raw()).is_some() }
+                // The client leaving goes through Projected.cancel and closes the real upstream socket.
+                http.PipeLane.cancel(1, conn)
+                assert !pages.with_mutex { mut p => p.forward_conns.get_view(conn.raw()).is_some() }
+                let close_until = std.sys.Clock.now() + 2000000000
+                while !probe.with_mutex({ mut p => p.closed }) && std.sys.Clock.now() < close_until {
+                    ready.clear()
+                    let _ = std.sys.Poll.wait(mut poll, mut ready, .Some(10000000)) catch { std.sys.IoError { .. } => 0 }
+                    let _ = http.PipeLane.step(1, mut poll, ready.view_of(), std.sys.Clock.now(), mut out)
+                    out.clear()
+                }
+                assert probe.with_mutex({ mut p => p.closed })
+                http.PipeLane.release_reactor(1, mut poll)
+            }
+        }
+        }
+    }
+}
+
+test "guest plugin secret options are cut only from the plugin package that stores them" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        let home_dir = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-forward-guest")? }
+        defer home_dir.close_quiet()
+        let profile_dir = "${temporary_prefix()}oc-profile-${std.path.file_name(home_dir.path())?}"
+        std.sys.Fs.rename(home_dir.path(), profile_dir)?
+        defer { let _ = try std.sys.Fs.rename(profile_dir, home_dir.path()) }
+        let fixture = std.r#test.TempDir.with_prefix("forward-guest")?
+        defer fixture.close_quiet()
+        let base = std.sys.Fs.resolve(fixture.path())?
+        let one = "$base/guest-one"
+        let two = "$base/guest-two"
+        for dir in ["$one/plugin", "$two/plugin"] { std.sys.Fs.make_dir_all(dir)? }
+        let fd = std.os.DirFd.open_dir(profile_dir.clone())?
+        defer fd.close_quiet()
+        std.os.fchmod(fd.raw_fd(), 0o700)?
+        let extensions = "{\"version\":1,\"paths\":[\"$one\",\"$two\"],\"installedIds\":{\"$one\":\"one\",\"$two\":\"two\"},\"disabledGuests\":{},\"capabilityGrants\":{\"one\":[\"service\",\"opencodePlugin\"],\"two\":[\"service\",\"opencodePlugin\"]}}"
+        let options = "{\"guests\":{},\"secrets\":{\"one\":{\"installationId\":\"inst-1\",\"fields\":{\"apiKey\":\"v1\"}}}}"
+        std.sys.write_text("$profile_dir/extensions.json", extensions)?
+        std.sys.write_text("$profile_dir/guest-plugin-options.json", options)?
+        let config = Access { root: base.clone(), port: 4321, token: "owner", upstream: 4099,
+            profile: profile(profile_dir, base.clone()), options: octrust.Options { home: base.clone(), global_dirs: [] } }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let first_package = std.sys.Fs.resolve("$one/plugin")?
+        let second_package = std.sys.Fs.resolve("$two/plugin")?
+        let body = "[{\"info\":{\"plugins\":[{\"package\":${std.json.encode(first_package)},\"options\":{\"apiKey\":\"SECRET_KEY\",\"enabled\":true}},{\"package\":${std.json.encode(second_package)},\"options\":{\"apiKey\":\"KEEP_KEY\"}}]}}]"
+        http.ClientStubCtrl.on_get("/api/config", 200, body)
+        let req = forward_test_req("GET", "/api/config", "", "", FORWARD)?
+        match forward(req, forward_test_meta(), config, pages) {
+            .Reply(answer) => {
+                let text = std.text.from_utf8_lossy(answer.body.as_bytes())
+                assert answer.status == 200 && !text.contains("SECRET_KEY") && text.contains("KEEP_KEY") && text.contains("\"enabled\":true")
+            },
+            _ => assert false,
+        }
+    }
+}
+
+test "waiting for a checkout never takes every forwarding worker" {
+    let pages = std.sync.Shared.new_mutex(pages_new())
+    defer pages.release_mutex()
+    for _ in 0..FORWARD_WAITERS { assert forward_wait(pages) }
+    assert !forward_wait(pages) && FORWARD_WAITERS < FORWARD_WORKERS
+    forward_rest(pages)
+    assert forward_wait(pages)
+    for id in [2u32, 19, 20, 21, 22, 27, 28, 33, 34, FORWARD] {
+        assert (git_part(id) == .Some(.Forward)) == (id != 2)
+    }
+}

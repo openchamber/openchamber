@@ -1,0 +1,289 @@
+namespace server
+
+priv layer ForwardNoWatch: WatchStore {
+    fn replace_child(_owner: str, _previous: str, _next: str) -> bool { false }
+    fn apply(_ctx: ocwatch.Context, _op: ocwatch.Op, _input: std.json.Value) -> Option<ocwatch.Reply> { .None }
+    fn accept(_ctx: ocwatch.Context, _post: ocdispatch.Post, _wake: bool, _verified: std.json.Value) -> Option<ocwatch.Admission> { .None }
+    fn due(_now: u64) -> Option<Vec<ocwatch.Due>> { .None }
+    fn advance(_ctx: ocwatch.Context, _ticket: ocwatch.Due) -> bool { false }
+    fn deliveries(_ctx: ocwatch.Context) -> Option<Vec<std.json.Value>> { .None }
+    fn ready_alarm(_ctx: ocwatch.Context) -> Option<std.json.Value> { .None }
+    fn stopped(_ctx: ocwatch.Context) -> bool { true }
+    fn ack(_owner: str, _id: str, _status: u16) -> bool { false }
+    fn arm(_deadline: Option<u64>) -> Option<u64> { .None }
+}
+
+priv fn forward_worker_access(name: str) -> Access
+    needs { std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Env, occapabilities.Idna }
+    fails { std.sys.IoError, std.os.Errno, std.NotFound } {
+    let root = run_path("$name-root")?
+    let dir = run_path("oc-profile-$name")?
+    std.sys.Fs.make_dir_all("/tmp/opencode")?
+    let parent = std.os.DirFd.open_dir("/tmp/opencode")?
+    defer parent.close_quiet()
+    for path in [root.clone(), dir.clone()] {
+        parent.mkdir_at_bytes(std.bytes.of_str(std.path.file_name(path)?), 0o700)?
+    }
+    Access { root: root.clone(), port: 4321, token: "owner", upstream: 4099, upstream_auth: "Bearer core",
+        profile: profile(dir, root), options: octrust.Options { home: dir.clone(), global_dirs: [] },
+        policy: .Some(occapabilities.PolicyEnv.capture()) }
+}
+
+priv fn forward_worker_cleanup(config: Access) needs { std.sys.Fs } {
+    cleanup_path(config.root.clone())
+    cleanup_path(config.profile.path.clone())
+}
+
+priv fn forward_worker_req(method: str, target: str, param: str, route: u32,
+    headers: str = "", body: str = "") -> http.Request fails { std.NotFound } {
+    let req = forward_test_req(method, target, headers, body, route)?
+    let at = method.len() + 1 + target.find(param)?
+    req.params[0] = std.bytes.Span { off: at.to_u32(), len: param.len.to_u32() }
+    req.param_count = 1
+    req
+}
+
+priv fn forward_worker_pipe(move outcome: http.Outcome) -> bool {
+    outcome is .Pipe { .. }
+}
+
+priv fn forward_worker_case(mode: str, config: Access,
+    walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>, reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>,
+    review_wake: std.sync.Channel<u8>, drafts: std.sync.Channel<DraftJob>, checks: std.sync.Channel<DraftCheck>,
+    refreshes: std.sync.Channel<u8>, account_turn: std.sync.Mutex<u64>, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, skills: std.sync.Shared<std.sync.Mutex<Skills>>,
+    search: std.sync.Shared<std.sync.Mutex<SearchOwner>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
+    links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>) -> bool
+    needs { std.test.Asserts, AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO, PreviewIO,
+        octhemes.Transport, ocdiagnostics.Native, LaunchImage, ProjectFiles, FileClone, ocskills.Names, ModelCollation,
+        std.sys.Process, LoginIO, SyncIO, Sherpa, KokoroPcm, VoiceProcs, AutomationVM, ocgitdiff.Native, ocgitlog.Native,
+        ocgitrange.Native, ocgitlive.Native, std.tasks.Tasks, PushDisk, MoveWriters, ImageData, TunnelIO, BranchRead,
+        FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, occapabilities.Idna, occlassify.Resolver,
+        ocpairing.Native, ocpasskey.Native, ocuisecret.Native, ocsatellite.Native, ocsearch.Native, ocusage.Native,
+        std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns }
+    fails { std.sys.IoError, std.os.Errno, std.NotFound } {
+    let second = if mode == "route27" { "" } else { run_path("$mode-second")? }
+    if !second.is_empty() { std.sys.Fs.make_dir_all(second)? }
+    defer { if !second.is_empty() { cleanup_path(second.clone()) } }
+    let routes: Vec<http.StubRoute> = []
+    if mode == "route27" {
+        routes.push(http.StubRoute.text(.Get, .Exact { path: "/api/session/ses_auto" }, 200,
+            "{\"data\":{\"id\":\"ses_auto\",\"location\":{\"directory\":${std.json.encode(config.root)}}}}"))
+    } else if mode == "route31" {
+        routes.push(http.StubRoute.text(.Get, .Exact { path: "/api/session/ses_agent" }, 200,
+            "{\"data\":{\"id\":\"ses_agent\",\"location\":{\"directory\":${std.json.encode(second)}}}}"))
+        routes.push(http.StubRoute.text(.Get, .Exact { path: "/api/experimental/session/ses_agent/instructions/entries" }, 200,
+            r#"{"data":[{"key":"openchamber.extensions","value":"old"}]}"#))
+        routes.push(http.StubRoute.text(.Delete, .Exact { path: "/api/experimental/session/ses_agent/instructions/entries/openchamber.extensions" }, 200, ""))
+    } else {
+        routes.push(http.StubRoute.text(.Get, .Exact { path: "/api/integration/mcp_demo" }, 404, "missing"))
+    }
+    let stub = http.ClientStubConfig { routes }
+    provide { tls.Unaudited, ForwardNoWatch, http.SseHub.Memory(http.SseHubConfig {}), http.Client.Stub(move stub),
+        ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, account_turn, config, "/tmp", todos, queue,
+            skills, search, theme_change, links, output, pages, reports, "", std.sys.EnvMap.empty()) } {
+        if mode == "route27" {
+            let auto = forward_worker_req("POST", "/api/session/ses_auto/model", "ses_auto", 27,
+                "Content-Type: application/json\r\n", r#"{"model":{"providerID":"openchamber","id":"auto"}}"#)?
+            let auto_out = http.WorkerHandler.handle(forward_test_meta(27, 1), mut auto, http.CompletedBody.Empty)
+            assert match auto_out { .Reply(answer) => answer.status == 204, _ => false }
+            let manual = forward_worker_req("POST", "/api/session/ses_auto/model", "ses_auto", 27,
+                "Content-Type: application/json\r\n", r#"{"model":{"providerID":"p","id":"m"}}"#)?
+            let manual_out = http.WorkerHandler.handle(forward_test_meta(27, 2), mut manual, http.CompletedBody.Empty)
+            assert forward_worker_pipe(move manual_out)
+            let prompt = forward_worker_req("POST", "/api/session/ses_auto/prompt", "ses_auto", 28,
+                "Content-Type: application/json\r\n", r#"{"text":"hi"}"#)?
+            let prompt_out = http.WorkerHandler.handle(forward_test_meta(28, 3), mut prompt, http.CompletedBody.Empty)
+            assert forward_worker_pipe(move prompt_out)
+            true
+        } else if mode == "route31" {
+            let meta = forward_test_meta(31, 1)
+            pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot, CallTicket { id: meta.request_id, browser: 0, until: 0 }) }
+            let req = forward_worker_req("POST", "/api/session/ses_agent/agent", "ses_agent", 31,
+                "Content-Type: application/json\r\nx-opencode-directory: $second\r\n", r#"{"agent":"plan"}"#)?
+            let _ = http.WorkerHandler.handle(meta, mut req, http.CompletedBody.Empty)
+            let second_config = config.clone()
+            second_config.root = second.clone()
+            let expected = encoded_root(second_config)
+            let found = false
+            for call in http.ClientStubCtrl.requests() {
+                if call.method == .Delete && call.url.ends_with("/instructions/entries/openchamber.extensions") {
+                    found = true
+                    assert call.headers.get("x-opencode-directory") == .Some(expected.clone())
+                }
+            }
+            assert found
+            true
+        } else {
+            let second_config = config.clone()
+            second_config.root = second.clone()
+            let expected = encoded_root(second_config)
+            let req = forward_worker_req("POST", "/api/integration/mcp_demo/connect/oauth", "mcp_demo", 33,
+                "Authorization: Bearer owner\r\nContent-Type: application/json\r\nx-opencode-directory: $second\r\n", "{}")?
+            let out = http.WorkerHandler.handle(forward_test_meta(33, 1), mut req, http.CompletedBody.Empty)
+            assert match out { .Reply(answer) => answer.status == 404, _ => false }
+            let found = false
+            for call in http.ClientStubCtrl.requests() {
+                if call.url.ends_with("/api/integration/mcp_demo") {
+                    found = true
+                    assert call.headers.get("x-opencode-directory") == .Some(expected.clone())
+                }
+            }
+            assert found
+            true
+        }
+    }
+}
+
+priv fn forward_worker_state_case(mode: str, config: Access) -> bool
+    needs { std.test.Asserts, std.sys.Env, AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO,
+        PreviewIO, octhemes.Transport, ocdiagnostics.Native, LaunchImage, ProjectFiles, FileClone, ocskills.Names,
+        ModelCollation, std.sys.Process, LoginIO, SyncIO, Sherpa, KokoroPcm, VoiceProcs, AutomationVM, ocgitdiff.Native,
+        ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, std.tasks.Tasks, PushDisk, MoveWriters, ImageData, TunnelIO,
+        BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, occapabilities.Idna, occlassify.Resolver,
+        ocpairing.Native, ocpasskey.Native, ocuisecret.Native, ocsatellite.Native, ocsearch.Native, ocusage.Native,
+        std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns }
+    fails { std.sys.IoError, std.os.Errno, std.NotFound } {
+    let pages = std.sync.Shared.new_mutex(pages_new(config.root.clone()))
+    defer pages.release_mutex()
+    let todos = std.sync.Shared.new_mutex(todos_init(config))
+    defer todos.release_mutex()
+    let queue = std.sync.Shared.new_mutex(queue_init(config))
+    defer queue.release_mutex()
+    let skills = std.sync.Shared.new_mutex(Skills { reader: ocskills.Reader.new() })
+    defer skills.release_mutex()
+    let search = std.sync.Shared.new_mutex(search_init(config))
+    defer search.release_mutex()
+    let theme_change = std.sync.Shared.new_mutex(false)
+    defer theme_change.release_mutex()
+    let links = std.sync.Shared.new_mutex(children_init(config))
+    defer links.release_mutex()
+    let output = std.sync.Shared.new_mutex(GitOutput {})
+    defer output.release_mutex()
+    let reviews = std.sync.Shared.new_mutex(ReviewOwner {})
+    defer reviews.release_mutex()
+    let reports = std.sync.Shared.new_mutex(reports_new(config))
+    defer reports.release_mutex()
+    let walks = walk_owner(config)
+    defer { let _ = walks.into_inner() }
+    let pending = std.sync.Channel.new<u64>(2)
+    defer pending.release()
+    let review_wake = std.sync.Channel.new<u8>(1)
+    defer review_wake.release()
+    let drafts = std.sync.Channel.new<DraftJob>(8)
+    defer drafts.release()
+    let checks = std.sync.Channel.new<DraftCheck>(8)
+    defer checks.release()
+    let refreshes = std.sync.Channel.new<u8>(1)
+    defer refreshes.release()
+    let account_turn: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    defer { let _ = account_turn.into_inner() }
+    forward_worker_case(mode, config, walks, pending, reviews, review_wake, drafts, checks, refreshes, account_turn,
+        todos, queue, skills, search, theme_change, links, output, pages, reports)?
+}
+
+test "published_read serves an OpenChamber message from its database and ignores an unknown id" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocorchestrator.Native } {
+        let config = forward_worker_access("published")?
+        defer forward_worker_cleanup(config.clone())
+        let db = ocorchestrator.open(config.profile.path)?
+        defer db.close()
+        db.run("CREATE TABLE lead_chat_replies(owner TEXT NOT NULL,anchor TEXT NOT NULL,id TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(owner,id))", [])?
+        let message = r#"{"id":"msg_x_published_y","type":"assistant","finish":"stop","time":{"created":1,"completed":2},"content":[{"type":"text","text":"saved answer"}]}"#
+        db.run("INSERT INTO lead_chat_replies(owner,anchor,id,body) VALUES(?,?,?,?)",
+            [.Text("ses_a"), .Text("msg_anchor"), .Text("msg_x_published_y"), .Text(message)])?
+        let req = forward_test_req("GET", "/api/session/ses_a/message/msg_x_published_y", "Authorization: Bearer owner\r\n", "", FORWARD)?
+        match published_read(req, config) {
+            .Some(.Reply(answer)) => {
+                assert answer.status == 200
+                let doc = std.json.Value.parse_bytes(answer.body.as_bytes())?
+                assert field_text(doc.get("data") ?? .Null, "id") == "msg_x_published_y"
+            },
+            _ => assert false,
+        }
+        let unknown = forward_test_req("GET", "/api/session/ses_a/message/msg_missing_published_z", "", "", FORWARD)?
+        assert published_read(unknown, config).is_none()
+    }
+}
+
+test "chat_watch includes paired machines only without a folder or query, and only for the owner" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        let config = Access { root: "/work", port: 4321, token: "owner", upstream: 0, managed: true,
+            server_id: "server-this-identity", policy: .Some(occapabilities.PolicyEnv.capture()) }
+        let pages = std.sync.Shared.new_mutex(pages_new("/work"))
+        defer pages.release_mutex()
+        let bare = forward_test_req("GET", "/api/event", "Authorization: Bearer owner\r\n", "", 2)?
+        let meta = forward_test_meta(2, 1)
+        chat_watch(bare, meta, "/api/event", config.clone(), pages, "")
+        let shown = pages.with_mutex { mut p =>
+            let .Some(filter) = p.places.streams.get_view(meta.conn_id.raw()) else { return false }
+            filter.nodes
+        }
+        assert shown
+        let named = forward_test_req("GET", "/api/event", "Authorization: Bearer owner\r\nx-opencode-directory: /other\r\n", "", 2)?
+        let meta2 = forward_test_meta(2, 2)
+        chat_watch(named, meta2, "/api/event", config.clone(), pages, "")
+        let hidden = pages.with_mutex { mut p =>
+            let .Some(filter) = p.places.streams.get_view(meta2.conn_id.raw()) else { return true }
+            filter.nodes
+        }
+        assert !hidden
+        let queried = forward_test_req("GET", "/api/event?origin=own", "Authorization: Bearer owner\r\n", "", 2)?
+        let meta3 = forward_test_meta(2, 3)
+        chat_watch(queried, meta3, "/api/event", config, pages, "")
+        let no_query = pages.with_mutex { mut p =>
+            let .Some(filter) = p.places.streams.get_view(meta3.conn_id.raw()) else { return true }
+            filter.nodes
+        }
+        assert !no_query
+    }
+}
+
+test "route 27 clears automatic routing on an ordinary model and still forwards" {
+    provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys,
+        octerminal.ProcessTable, VoiceProcesses } {
+        let config = forward_worker_access("worker-route27")?
+        defer forward_worker_cleanup(config.clone())
+        assert(forward_worker_state_case("route27", config)?)
+    }
+}
+
+test "route 31 syncs agent instructions for the confirmed folder in the directory header" {
+    provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys,
+        octerminal.ProcessTable, VoiceProcesses } {
+        let config = forward_worker_access("worker-route31")?
+        defer forward_worker_cleanup(config.clone())
+        assert(forward_worker_state_case("route31", config)?)
+    }
+}
+
+test "oauth_forwarded forwards plain owner routes, keeps MCP and hubs local, and signs in MCP in its header folder" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+        let config = forward_worker_access("oauth-forwarded")?
+        defer forward_worker_cleanup(config.clone())
+        config.server_id = "server-this-identity"
+        let owner33 = forward_worker_req("POST", "/api/integration/github/connect/oauth", "github", 33,
+            "Authorization: Bearer owner\r\n", "{}")?
+        assert oauth_forwarded(owner33, config)
+        let owner34 = forward_worker_req("DELETE", "/api/integration/github/connect/oauth/attempt-1", "github", 34,
+            "Authorization: Bearer owner\r\n")?
+        assert oauth_forwarded(owner34, config)
+        let mcp33 = forward_worker_req("POST", "/api/integration/mcp_docs/connect/oauth", "mcp_docs", 33,
+            "Authorization: Bearer owner\r\n", "{}")?
+        assert !oauth_forwarded(mcp33, config)
+        let store = device_store(config.clone()) ?? { assert false; return }
+        let invite = store.issue(ocpairing.Options { uses_relay: true }) ?? { assert false; return }
+        let hub = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(),
+            clientKind: "hub", hubServerId: "server-hub-a-identity" })?.clientToken.clone()
+        let hub33 = forward_worker_req("POST", "/api/integration/github/connect/oauth", "github", 33,
+            "Authorization: Bearer $hub\r\n", "{}")?
+        assert !oauth_forwarded(hub33, config)
+    }
+    provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys,
+        octerminal.ProcessTable, VoiceProcesses } {
+        let worker_config = forward_worker_access("worker-route33")?
+        defer forward_worker_cleanup(worker_config.clone())
+        assert(forward_worker_state_case("route33", worker_config)?)
+    }
+}

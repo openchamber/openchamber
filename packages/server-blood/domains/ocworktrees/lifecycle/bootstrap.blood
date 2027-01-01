@@ -72,10 +72,8 @@ priv fn ready(book: Book, co: ocrepo.Checkout) -> bool {
     s.admin == co.git_dir && s.status == "ready"
 }
 
-priv fn setup_json(s: Setup) -> str {
-    let base = "{\"status\":${q(s.status)},\"phase\":${q(s.phase)},\"updatedAt\":${s.updated}"
-    if s.code.is_empty() { return "$base,\"error\":null}" }
-    let message = match s.code {
+pub fn setup_error(code: str) -> str {
+    match code {
         code if code == FORK_RECOVERY => "Could not confirm contributor provenance. Inspect the worktree before using it.",
         "OUTCOME_UNKNOWN" => "Worktree bootstrap completion is unknown. Inspect the checkout and repair setup before use.",
         "CANCELLED" => "Worktree checkout hydration was cancelled",
@@ -89,6 +87,12 @@ priv fn setup_json(s: Setup) -> str {
         "TRANSPORT_FAILED" => "Checkout content could not be downloaded.",
         _ => "Worktree setup failed. Git's message is in the server log.",
     }
+}
+
+priv fn setup_json(s: Setup) -> str {
+    let base = "{\"status\":${q(s.status)},\"phase\":${q(s.phase)},\"updatedAt\":${s.updated}"
+    if s.code.is_empty() { return "$base,\"error\":null}" }
+    let message = setup_error(s.code.clone())
     if s.status == "failed" && !s.hydration.is_empty() {
         let detail = std.json.Value.parse(s.hydration) ?? .Null
         if detail.is_object() { base.push(",\"hydration\":${detail.encode()}") }
