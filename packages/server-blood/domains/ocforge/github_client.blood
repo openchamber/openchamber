@@ -22,7 +22,7 @@ pub struct Reply {
     pub link: str = ""
 }
 
-priv const HUB_AGENT: str = "octokit-rest.js/22.0.1 octokit-core.js/7.0.8 Node.js/24"
+pub const HUB_AGENT: str = "octokit-rest.js/22.0.1 octokit-core.js/7.0.8 Node.js/24"
 pub fn hub_of(session: Session) -> Hub { Hub { host: session.instance.clone(), token: session.token.clone(), account: session.account.clone(), revision: session.revision, login: t(session.user, "login") } }
 pub fn hub_cloud(host: str) -> str {
     let name = if host.ends_with(".ghe.com") { cut(host, 0, host.len() - 8) } else { "" }

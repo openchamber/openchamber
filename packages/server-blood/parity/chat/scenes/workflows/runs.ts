@@ -1,0 +1,87 @@
+// Workflows: proposed, approved, run, stopped, resumed, and started by events.
+import type { Json } from '../../../model.ts';
+import type { Ask, Scene, Step } from '../../play.ts';
+import { CLOCK, S, T, at, chat, end, roles, sent, tool, wait } from './kit.ts';
+
+const project = '%2Fp%2Fproject';
+const base = '/api/openchamber/workflows';
+const code = (name: string, body: string, meta = '') => `export const meta = { name: '${name}', description: 'One sentence', phases: ['Work']${meta} }\n${body}\n`;
+const ONE = code('one', "return await agent('Say one', { label: 'First' })");
+const TWO = code('two', "const a = await agent('Say one', { id: 'a' })\nconst b = await agent('Say two after ' + a, { id: 'b' })\nreturn { a, b }");
+const BOTH = code('both', "return await parallel([() => agent('Left'), () => agent('Right')])");
+const PLAIN = code('plain', "log('Started')\nphase('Work')\nconst n = step('add', () => 1 + 1)\nreturn { n, args }");
+const ASKS = code('asks', "const answer = await ask('Which way?', { choices: ['Left', 'Right'] })\nreturn answer");
+const SHAPE = code('shape', "return await agent('Count', { schema: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'] } })");
+const THROWS = code('throws', "log('Before')\nthrow new Error('No luck')");
+const A1 = 'ses_stub00000001';
+const A2 = 'ses_stub00000002';
+const run = (script: string, more: Record<string, Json> = {}): Ask => tool('workflow.run', { script, ...more }, { keep: { run: 'data.runId' } });
+const act = (action: string, more: Partial<Ask> = {}): Ask => ({ method: 'POST', path: `${base}/{{run}}/${action}`, body: {}, ...more });
+const detail: Ask = { path: `${base}/{{run}}` };
+const agentOf = (key: string): Ask => ({ path: `${base}/{{run}}/agents/${key}` });
+const listed: Ask = { path: `${base}?sessionId=${S}` };
+const status = tool('workflow.status', { runId: '{{run}}' });
+const result = tool('workflow.result', { runId: '{{run}}' });
+const post = (path: string, body: Json, more: Partial<Ask> = {}): Ask => ({ method: 'POST', path: `${base}${path}`, body, ...more });
+const saved: Ask = { path: `${base}/saved?directory=${project}` };
+const file = (name: string) => `project/.openchamber/workflows/${name}.js`;
+const go = (script: string, more: Record<string, Json> = {}): Step[] => [run(script, more), act('approve')];
+const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `run-${id}`, bundled: true, clock: CLOCK, chats: [chat()], steps, ...more, settings: { agentWorkflowToolEnabled: true, ...more.settings } });
+const allow = (name: string, enabled = true): Ask => post('/saved/triggers', { directory: '/p/project', name, enabled });
+const hooked: Ask = { ...saved, keep: { hook: 'workflows.0.webhook.directPath', secret: 'workflows.0.webhook.secret' } };
+const hook = (body: Json, sign?: Ask['sign'], headers: Record<string, string> = {}): Ask => ({ method: 'POST', path: '{{hook}}', as: 'none', body, headers, ...(sign ? { sign } : {}) });
+const onHook = (provider: string, more = '') => code('hooked', 'return args.trigger', `, triggers: [{ webhook: '${provider}'${more} }]`);
+const github: Ask['sign'] = ({ secret, body, hmac }) => ({ 'x-hub-signature-256': `sha256=${hmac(secret('secret'), body)}` });
+const pushed = (delivery: string, event = 'pull_request', more: Record<string, string> = {}) => ({ 'x-github-event': event, 'x-github-delivery': delivery, ...more });
+const secretOf = (value: string) => post('/saved/webhook/secret', { directory: '/p/project', name: 'hooked', secret: value });
+const seconds = (now: number) => String(Math.floor(now / 1000));
+// What each service sends, signed as it signs: right, with a wrong key, without a signature, and with an old time.
+const service = (provider: string, key: string, body: Json | ((now: number) => Json), sign: NonNullable<Ask['sign']>, headers: Record<string, string> = {}): Scene =>
+  scene(`hook-${provider}`, [allow('hooked'), hooked, ...(key ? [hook(body as Json, sign, headers), secretOf(key)] : []), hook(body as Json, sign, headers), wait(800), hook(body as Json, sign, headers), hook(body as Json, undefined, headers),
+    hook(body as Json, (given) => Object.fromEntries(Object.entries(sign(given)).map(([name, value]) => [name, value.replace(/.$/, (last) => (last === '0' ? '1' : '0'))])), headers),
+    hook(body as Json, (given) => sign({ ...given, now: given.now - 600_000 }), headers), listed, saved, { path: `${base}?directory=${project}` }], { files: { [file('hooked')]: onHook(provider) } });
+
+export const scenes: Scene[] = [
+  scene('checks', [...[ONE, '', 'x', code('bad name!', 'return 1'), 'return 1', code('one', 'return ('), code('one', "import fs from 'fs'"), code('one', 'return missing()'), code('one', 'return 1', ", args: { prs: { type: 'array', items: 'number', required: true } }"), code('one', 'return 1', ', strange: 1'), code('one', 'const x: number = 1\nreturn x'), code('one', 'return Date.now()'), code('one', 'return 1', ", triggers: [{ cron: 'soon' }]"), code('one', 'return 1', ", triggers: [{ cron: '0 9 * * 1-5', timezone: 'Europe/Kyiv' }], concurrency: 2")].map((script) => tool('workflow.check', { script })),
+    tool('workflow.check', {}), tool('workflow.check', { name: 'missing' }), tool('workflow.check', { name: 'saved' }), tool('workflow.check', { name: 'saved', script: ONE })], { files: { [file('saved')]: code('saved', 'return 1') } }),
+  scene('callers', [run(ONE), ...roles.flatMap((as): Ask[] => [{ ...listed, as }, { ...saved, as }, { ...detail, as }, { ...act('missing'), as }, { ...post('/start', {}), as }, { ...post('/saved/webhook/github', {}), as }, { method: 'POST', path: '/api/hooks/missing', body: {}, as }]), act('approve', { as: 'device' }), act('stop', { as: 'device' })]),
+  scene('refuses', [{ path: base }, { path: `${base}?sessionId=missing` }, { path: `${base}?directory=/p/missing` }, { path: `${base}/saved` }, { path: `${base}/saved?directory=/p/missing` }, { path: `${base}/missing` }, { path: `${base}/wf_missing0000` }, { path: `${base}/wf_missing0000/agents/a` }, { method: 'DELETE', path: `${base}/wf_missing0000` },
+    ...['approve', 'decline', 'stop', 'resume', 'strange'].map((action) => post(`/wf_missing0000/${action}`, {})), post('/wf_missing0000/answer', {}), post('/wf_missing0000/answer', { key: 'a', choice: 'b' }), post('/wf_missing0000/rerun', {}), post('/wf_missing0000/rerun', { scriptDirectory: 4 }),
+    ...([{}, { directory: '/p/project' }, { directory: '/p/project', name: 'missing' }, { directory: ' ', name: 'x' }, { directory: '/p/project', name: '../x' }] as Json[]).flatMap((body) => [post('/start', body), post('/saved/triggers', body), post('/saved/webhook/rotate', body), post('/saved/webhook/secret', body), post('/saved/webhook/github', body)]),
+    { method: 'POST', path: `${base}/start`, raw: '{' }, post('/saved/webhook/secret', { directory: '/p/project', name: 'x', secret: 'short' }), tool('workflow.status', {}), tool('workflow.status', { runId: 'x' }), tool('workflow.result', { runId: 'wf_missing0000' }), tool('workflow.advance', { runId: 'wf_missing0000' }), tool('workflow.run', {}), tool('workflow.list')]),
+  scene('approved', [run(ONE), listed, detail, status, result, act('resume'), act('approve'), sent('/prompt'), detail, status, act('approve'), { method: 'DELETE', path: `${base}/{{run}}` }, end('One.', A1), sent(`${S}/prompt`), wait(500), detail, agentOf('1'), agentOf(A1), status, result, tool('workflow.result', { runId: '{{run}}', agent: A1 }), tool('workflow.result', { runId: '{{run}}', agent: 'x' }), tool('workflow.status', { runId: '{{run}}' }, { from: T }), act('resume'), act('stop'), { method: 'DELETE', path: `${base}/{{run}}` }, detail, listed]),
+  scene('declined', [run(ONE), act('decline'), wait(500), detail, act('approve'), act('decline'), act('resume'), { method: 'POST', path: `${base}/{{run}}/rerun`, body: {}, keep: { run: 'runId' } }, detail, listed]),
+  scene('plain', [...go(PLAIN, { args: { a: 1 } }), wait(1500), detail, result, ...go(PLAIN, { args: '{"b":2}' }), wait(1000), result, run(PLAIN, { args: 'soon' }), run(PLAIN, { args: [1] }), listed]),
+  scene('two-in-turn', [...go(TWO), sent('/prompt'), end('One.', A1), { until: { sent: '/prompt', times: 2 } }, detail, end('Two.', A2), sent(`${S}/prompt`), wait(500), detail, result]),
+  scene('two-at-once', [...go(BOTH), { until: { sent: '/prompt', times: 2 } }, wait(500), end('Second.', A2), wait(800), detail, end('First.', A1), sent(`${S}/prompt`), wait(500), detail, result]),
+  scene('schema', [...go(SHAPE), sent('/prompt'), tool('workflow.answer', { answer: { n: 'x' } }, { from: A1 }), tool('workflow.answer', {}, { from: A1 }), tool('workflow.answer', { answer: { n: 4 } }, { from: A1 }), tool('workflow.answer', { answer: { n: 4 } }), end('Told.', A1), sent(`${S}/prompt`), wait(500), result]),
+  scene('agent-fails', [...go(ONE), sent('/prompt'), { opencode: { do: 'end', id: A1, outcome: 'failed', reason: 'The model is gone' } }, sent(`${S}/prompt`), wait(500), detail, result, act('resume'), wait(2000), detail]),
+  scene('script-throws', [...go(THROWS), sent(`${S}/prompt`), wait(500), detail, result, act('resume'), wait(1500), detail]),
+  scene('stopped-and-resumed', [...go(TWO), sent('/prompt'), end('One.', A1), { until: { sent: '/prompt', times: 2 } }, act('stop'), wait(1000), detail, act('stop'), act('resume'), wait(2000), detail, act('resume'), end('Two.', 'ses_stub00000003'), wait(1500), detail, result]),
+  scene('stopped-by-the-agent', [run(ONE), tool('workflow.stop', { runId: '{{run}}' }), run(ONE), act('approve'), sent('/prompt'), tool('workflow.stop', { runId: '{{run}}' }), wait(1000), detail, tool('workflow.resume', { runId: '{{run}}' }), wait(1500), detail]),
+  scene('asks', [...go(ASKS), wait(1500), detail, listed, post('/{{run}}/answer', { key: 'nope', choice: 'Left' }), post('/{{run}}/answer', { key: 'ask-1', choice: 'Up' }), { ...detail, keep: { key: 'questions.0.key' } }, post('/{{run}}/answer', { key: '{{key}}', choice: 'Up' }), post('/{{run}}/answer', { key: '{{key}}', choice: 'Left', note: 'Go' }), sent(`${S}/prompt`), wait(500), detail, post('/{{run}}/answer', { key: '{{key}}', choice: 'Right' }), result]),
+  scene('asks-across-a-restart', [...go(ASKS), wait(1500), { restart: 'kill' }, wait(1500), { ...detail, keep: { key: 'questions.0.key' } }, post('/{{run}}/answer', { key: '{{key}}', note: 'Neither' }), sent(`${S}/prompt`), wait(500), detail, result]),
+  scene('awaits-across-a-restart', [run(ONE), { restart: 'stop' }, listed, detail, act('approve'), sent('/prompt'), end('One.', A1), sent(`${S}/prompt`), wait(500), detail]),
+  scene('killed-in-the-middle', [...go(TWO), sent('/prompt'), end('One.', A1), { until: { sent: '/prompt', times: 2 } }, { restart: 'kill' }, wait(2500), detail, end('Two.', A2), sent(`${S}/prompt`), wait(500), detail, result]),
+  scene('ended-while-stopped', [...go(ONE), sent('/prompt'), { restart: 'stop' }, wait(1500), detail, end('One.', A1), sent(`${S}/prompt`), wait(500), detail, result, { restart: 'stop' }, wait(1500), detail]),
+  scene('saves', [tool('workflow.save', { script: PLAIN }), { look: file('plain') }, tool('workflow.save', { script: PLAIN }), tool('workflow.save', { script: PLAIN, overwrite: true }), tool('workflow.save', {}), tool('workflow.list'), saved, tool('workflow.run', { name: 'plain', args: { a: 1 } }, { keep: { run: 'data.runId' } }), act('approve'), wait(1500), detail, post('/start', { directory: '/p/project', name: 'plain', args: { z: 1 } }, { keep: { run: 'runId' } }), wait(1500), detail,
+    post('/start', { directory: '/p/project', name: 'plain', sessionId: S }, { keep: { run: 'runId' } }), wait(1500), detail, post('/{{run}}/rerun', { args: { again: true } }, { keep: { run: 'runId' } }), wait(1500), detail, { path: `${base}?directory=${project}` }, { path: `${base}?directory=${project}&directory=%2Fp%2Fother` }]),
+  scene('turned-off', [run(ONE), { method: 'PUT', path: '/api/config/settings', body: { agentWorkflowToolEnabled: false }, aside: true }, run(ONE), act('approve'), saved, listed]),
+  scene('without-approval', [run(PLAIN), wait(1500), detail], { settings: { agentWorkflowAutoApprove: true } }),
+  scene('by-the-clock', [saved, allow('tick', true), saved, at('2026-03-02T10:04:50Z'), wait(14_000), saved, { path: `${base}?directory=${project}` }, { restart: 'stop', clock: '2026-03-02T10:09:50Z' }, wait(14_000), { path: `${base}?directory=${project}` }, { restart: 'stop', clock: '2026-03-02T10:31:00Z' }, wait(2500), { path: `${base}?directory=${project}` }, allow('tick', false), at('2026-03-02T10:34:55Z'), wait(8000), saved, { path: `${base}?directory=${project}` }], { files: { [file('tick')]: code('tick', 'return args.trigger', ", triggers: [{ cron: '*/5 * * * *' }]") } }),
+  scene('clock-and-a-changed-file', [allow('tick'), { put: file('tick'), text: code('tick', 'return 5', ", triggers: [{ cron: '*/5 * * * *' }]") }, saved, at('2026-03-02T10:04:55Z'), wait(8000), saved, { path: `${base}?directory=${project}` }, { put: file('tick'), text: null }, saved, allow('tick')], { files: { [file('tick')]: code('tick', 'return 4', ", triggers: [{ cron: '*/5 * * * *' }]") } }),
+  scene('clock-busy', [allow('tick'), at('2026-03-02T10:04:55Z'), sent('/prompt', 20_000), at('2026-03-02T10:09:55Z'), wait(8000), saved, { path: `${base}?directory=${project}` }, end('One.', A1), wait(1500), { path: `${base}?directory=${project}` }], { files: { [file('tick')]: code('tick', "return await agent('Work')", ", triggers: [{ cron: '*/5 * * * *' }]") } }),
+  scene('hook-github', [hooked, allow('hooked'), hooked, hook({ action: 'opened', number: 4 }, github, pushed('d1')), wait(800), hook({ action: 'opened', number: 4 }, github, pushed('d1')), hook({ action: 'closed' }, github, pushed('d2')), hook({ action: 'opened' }, github, pushed('d3', 'issues')), hook({ zen: 'Hi' }, github, pushed('d4', 'ping')), hook({ action: 'opened' }, undefined, pushed('d5')),
+    hook({ action: 'opened' }, () => ({ 'x-hub-signature-256': 'sha256=00' }), pushed('d6')), { ...hook({ action: 'opened', number: 9 }, github, { ...pushed('d7'), authorization: 'Bearer x', 'x-api-key': 'hidden', 'x-plain': 'seen' }) }, wait(800), { method: 'POST', path: '{{hook}}', as: 'none', raw: 'payload=%7B%22action%22%3A%22opened%22%7D', type: 'application/x-www-form-urlencoded', sign: github, headers: pushed('d8') }, { method: 'GET', path: '{{hook}}', as: 'none' }, wait(800), saved, { path: `${base}?directory=${project}` }, { restart: 'kill' }, wait(1500), hook({ action: 'opened', number: 4 }, github, pushed('d1')),
+    post('/saved/webhook/github', { directory: '/p/project', name: 'hooked' }), { method: 'POST', path: `${base}/saved/webhook/rotate`, body: { directory: '/p/project', name: 'hooked' } }, hook({ action: 'opened' }, github, pushed('d9')), hooked, hook({ action: 'opened' }, github, pushed('d9')), allow('hooked', false), hook({ action: 'opened' }, github, pushed('d10')), saved], { files: { [file('hooked')]: onHook('github', ", events: ['pull_request.opened']") } }),
+  scene('hook-and-a-changed-file', [allow('hooked'), hooked, { put: file('hooked'), text: onHook('github', ', readOnly: true') }, hook({ action: 'opened' }, github, pushed('d1')), saved, allow('hooked'), hook({ action: 'opened' }, github, pushed('d2')), wait(800), saved], { files: { [file('hooked')]: onHook('github') } }),
+  scene('hook-busy', [allow('hooked'), hooked, ...['d1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8'].map((id) => hook({ action: id }, github, pushed(id))), saved, { restart: 'kill' }, wait(2000), saved, end('One.', A1), wait(2500), saved, { path: `${base}?directory=${project}` }], { files: { [file('hooked')]: code('hooked', "return await agent('Work')", ", triggers: [{ webhook: 'github' }]") } }),
+  scene('hook-too-large', [allow('hooked'), hooked, { ...hook('x'.repeat(1_100_000), github, pushed('d1')) }, saved], { files: { [file('hooked')]: onHook('github') } }),
+  scene('hook-too-many', [allow('hooked'), hooked, ...Array.from({ length: 64 }, (_, n) => hook({ n }, github, pushed(`d${n}`, 'ping'))), saved], { files: { [file('hooked')]: onHook('github') } }),
+  service('gitlab', '', { object_kind: 'merge_request', object_attributes: { action: 'open' } }, ({ secret }) => ({ 'x-gitlab-token': secret('secret') }), { 'x-gitlab-event-uuid': 'u1' }),
+  service('sentry', 'sentry-secret', { action: 'created' }, ({ body, now, hmac }) => ({ 'sentry-hook-signature': hmac('sentry-secret', body), 'sentry-hook-timestamp': seconds(now) }), { 'sentry-hook-resource': 'issue', 'request-id': 'r1' }),
+  service('stripe', 'whsec_stripe', { id: 'evt_1', type: 'invoice.paid' }, ({ body, now, hmac }) => ({ 'stripe-signature': `t=${seconds(now)},v1=${hmac('whsec_stripe', `${seconds(now)}.${body}`)}` })),
+  service('standard', 'whsec_c3RhbmRhcmQta2V5', { type: 'thing.made' }, ({ body, now, hmac }) => ({ 'webhook-timestamp': seconds(now), 'webhook-signature': `v1,${hmac(Buffer.from('c3RhbmRhcmQta2V5', 'base64'), `m1.${seconds(now)}.${body}`, 'base64')}` }), { 'webhook-id': 'm1' }),
+  service('linear', 'linear-secret', { type: 'Issue', action: 'create', webhookTimestamp: 1772445620000 }, ({ body, hmac }) => ({ 'linear-signature': hmac('linear-secret', body) }), { 'linear-delivery': 'l1' }),
+  service('generic', '', { any: 'thing' }, () => ({})),
+];

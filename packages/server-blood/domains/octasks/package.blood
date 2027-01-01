@@ -1,0 +1,1 @@
+Package { name: "octasks", deps: [Dep { name: "ocschedule" }, Dep { name: "occonfig" }] }

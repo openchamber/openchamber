@@ -1,0 +1,193 @@
+namespace octasks
+
+// One loop file and where it was found.
+pub struct LoopFile {
+    pub path: str,
+    pub personal: bool,
+    // The file's text, or nothing when it could not be read.
+    pub markdown: Option<str>,
+    // Brought by account sync. `held` means this machine has not approved it.
+    pub imported: bool = false,
+    pub held: bool = false,
+}
+
+pub struct LoopEntry {
+    pub path: str,
+    pub personal: bool,
+    pub definition: std.json.Value,
+    pub fingerprint: str = "",
+    pub account_id: str = "",
+    pub held: bool = false,
+}
+
+/// The task a loop file describes, or null when the file is not a valid loop.
+pub fn loop_definition(markdown: str) -> std.json.Value {
+    let file = occonfig.read_markdown(markdown)
+    let head = file.fields
+    let name = text(head, "name")
+    let cron = text(head, "schedule")
+    let prompt = trim(file.body)
+    let given = text(head, "model")
+    if name.is_empty() || units(name) > MAX_NAME || cron.is_empty() || prompt.is_empty() { return .Null }
+    let slash = given.find("/") ?? return .Null
+    if slash == 0 || slash + 1 == given.len() { return .Null }
+    let raw = get(head, "check")
+    if !raw.is_null() && !raw.is_str() { return .Null }
+    let check = text(head, "check")
+    if units(check) > MAX_CHECK { return .Null }
+    let plan = std.json.object()
+    plan.push("kind", .Str("cron"))
+    plan.push("cron", .Str(cron))
+    if !text(head, "timezone").is_empty() { plan.push("timezone", .Str(text(head, "timezone"))) }
+    let work = std.json.object()
+    work.push("prompt", .Str(prompt))
+    work.push("providerID", .Str(trim(given[0..slash].clone())))
+    work.push("modelID", .Str(trim(given[slash + 1..given.len()].clone())))
+    if !text(head, "agent").is_empty() { work.push("agent", .Str(text(head, "agent"))) }
+    if !check.is_empty() { work.push("check", .Str(check)) }
+    fields([("name", .Str(name)), ("enabled", .Bool(yes(head, "enabled"))), ("schedule", plan.finish()), ("execution", work.finish())])
+}
+
+pub fn loop_fingerprint(definition: std.json.Value) -> str {
+    let shown = fields([("name", get(definition, "name")), ("schedule", get(definition, "schedule")), ("execution", get(definition, "execution"))])
+    std.enc.hex_32(std.crypto.sha256(shown.encode()))
+}
+
+/// The same file with another `enabled`, or nothing when it is not a loop.
+pub fn loop_enabled(markdown: str, enabled: bool) -> Option<str> {
+    if loop_definition(markdown).is_null() { return .None }
+    let file = occonfig.read_markdown(markdown)
+    let head = file.fields
+    set(mut head, "enabled", .Bool(enabled))
+    .Some(occonfig.write_markdown(head, file.body))
+}
+
+/// The loops of these files, in reading order. Personal files come first, and
+/// a project loop replaces a personal one with the same name.
+pub fn loops_of(files: Vec<LoopFile>) -> Vec<LoopEntry> {
+    let out: Vec<LoopEntry> = []
+    let named: Vec<LoopEntry> = []
+    for file in files {
+        let definition: std.json.Value = if file.markdown is .Some(raw) { loop_definition(raw) } else { .Null }
+        if definition.is_null() {
+            out.push(LoopEntry { path: file.path.clone(), personal: file.personal, definition, held: file.imported && file.held })
+            continue
+        }
+        if file.imported && file.held { set(mut definition, "enabled", .Bool(false)) }
+        let entry = LoopEntry { path: file.path.clone(), personal: file.personal, fingerprint: loop_fingerprint(definition), definition: definition.clone() }
+        if file.imported {
+            let leaf = file.path.split("/")
+            entry.account_id = "loop:account:${std.enc.hex_32(std.crypto.sha256(leaf[leaf.len() - 1]))}"
+            out.push(entry)
+            continue
+        }
+        let at = named.len()
+        for i in 0..named.len() { if get(named[i].definition, "name") == get(definition, "name") { at = i } }
+        if at == named.len() { named.push(entry) }
+        else if named[at].personal && !file.personal { named[at] = entry }
+    }
+    for entry in named { out.push(entry.clone()) }
+    out
+}
+
+pub struct Adopted {
+    pub tasks: Vec<std.json.Value>,
+    pub replaced: Vec<str>,
+    // Loop files with a check or task this machine has not approved.
+    pub held: Map<str, str>,
+}
+
+priv fn busy(task: std.json.Value) -> bool { status(task) == "running" || status(task) == "queued" }
+
+priv fn group(entry: LoopEntry) -> str {
+    if !entry.account_id.is_empty() { return entry.account_id.clone() }
+    "name:${text(entry.definition, "name")}"
+}
+
+priv fn grouped(found: Vec<LoopEntry>, pending: Vec<u64>, key: str) -> Option<u64> {
+    for i in pending { if group(found[i]) == key { return .Some(i) } }
+    .None
+}
+
+/// Gives every loop its task and drops the tasks of files that are gone.
+/// `ids` holds one unused ID for every loop.
+pub fn adopt(tasks: Vec<std.json.Value>, given: Vec<LoopEntry>, approvals: std.json.Value, devices: Devices,
+    zone: str, now: u64, ids: Vec<str>) -> Adopted {
+    let out = Adopted { tasks: [], replaced: [], held: Map.new() }
+    let found: Vec<LoopEntry> = []
+    for entry in given {
+        let next = entry.clone()
+        if !next.personal && yes(next.definition, "enabled") && get(approvals, next.path) != .Str(next.fingerprint.clone()) {
+            let seen = get(approvals, next.path)
+            out.held.insert(next.path.clone(), if seen.is_null() || seen == .Str("") || seen == .Bool(false) { "required" } else { "outdated" })
+            set(mut next.definition, "enabled", .Bool(false))
+        }
+        found.push(next)
+    }
+    let active: Vec<str> = []
+    let held: Vec<str> = []
+    // A Map in the old server: a later entry of the same group replaces the
+    // earlier one in place.
+    let pending: Vec<u64> = []
+    let by_path: Map<str, u64> = Map.new()
+    for i in 0..found.len() {
+        active.push(found[i].path.clone())
+        if found[i].held { held.push(found[i].path.clone()) }
+        if found[i].definition.is_null() { continue }
+        let at = pending.len()
+        for j in 0..pending.len() { if group(found[pending[j]]) == group(found[i]) { at = j } }
+        if at == pending.len() { pending.push(i) } else { pending[at] = i }
+        by_path.insert(found[i].path.clone(), i)
+    }
+    let running: Vec<str> = []
+    for task in tasks { if !text(task, "loopFile").is_empty() && busy(task) { running.push(text(task, "loopFile")) } }
+    let consumed: Vec<str> = []
+    for task in tasks {
+        let file = text(task, "loopFile")
+        let foreign = devices.foreign_loop(task)
+        if !file.is_empty() && (!active.contains(file) || foreign && by_path.contains(file)) { continue }
+        if yes(task, "takenOver") && file.is_empty() { out.tasks.push(task.clone()); continue }
+        let match_at = if file.is_empty() { grouped(found, pending, "name:${text(task, "name")}") } else { by_path.lookup(file) }
+        if match_at is .Some(i) && (!file.is_empty() || devices.owns(task) && !running.contains(found[i].path)) {
+            let entry = found[i].clone()
+            let work = patch(get(task, "execution"), get(entry.definition, "execution"))
+            set(mut work, "check", get(get(entry.definition, "execution"), "check"))
+            let next = patch(task, entry.definition)
+            set(mut next, "execution", work)
+            set(mut next, "loopFile", .Str(entry.path.clone()))
+            if devices.owns(task) { set(mut next, "runsOn", .Null); set(mut next, "syncEnabled", .Null) }
+            if (try normalize(next, task, Rules { zone: zone.clone(), now, id: "", create: false, touch: false })) is .Ok(row) {
+                out.replaced.push(text(row, "id"))
+                out.tasks.push(row)
+                let key = group(entry)
+                pending.retain { j => group(found[j]) != key }
+                consumed.push(entry.path.clone())
+                let _ = by_path.remove(entry.path)
+            } else { out.tasks.push(task.clone()) }
+            continue
+        }
+        if !file.is_empty() && consumed.contains(file) { continue }
+        if yes(task, "enabled") && !file.is_empty() && (foreign || held.contains(file)) {
+            out.replaced.push(text(task, "id"))
+            let off = task.clone()
+            set(mut off, "enabled", .Bool(false))
+            out.tasks.push(off)
+        } else { out.tasks.push(task.clone()) }
+    }
+    let taken: Vec<str> = []
+    for task in out.tasks { taken.push(text(task, "id")) }
+    for i in pending {
+        let entry = found[i].clone()
+        let id = if entry.account_id.is_empty() { "loop:${if entry.personal { "user" } else { "project" }}:${text(entry.definition, "name")}" } else { entry.account_id.clone() }
+        let draft = entry.definition.clone()
+        if !taken.contains(id) { set(mut draft, "id", .Str(id)) }
+        set(mut draft, "loopFile", .Str(entry.path.clone()))
+        let row = try normalize(draft, .Null, Rules { zone: zone.clone(), now, id: ids.get_cloned(i) ?? "", touch: false })
+        if row is .Ok(task) {
+            taken.push(text(task, "id"))
+            out.replaced.push(text(task, "id"))
+            out.tasks.push(task)
+        }
+    }
+    out
+}

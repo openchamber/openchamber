@@ -60,9 +60,10 @@ priv fn local_share_announce(config:Access,queue:std.sync.Shared<std.sync.Mutex<
         for (answer,_) in batch.replies {
             if active.contains(answer.message) { eligible.push(answer.clone()) }
         }
-        let .Some((frame,_job)) = page_answer_notice(eligible,snapshot,config.root,notice_visible(q,now)) else { return }
+        let .Some((frame,job)) = page_answer_notice(eligible,snapshot,config.root,notice_visible(q,now)) else { return }
         // notice_broadcast adds the LF only on the private window channel.
         if q.agent.frames.len() < 128 { q.agent.frames.push(frame.trim()) }
+        if job.notice is .Some(notice) { ext_channel_note(mut q,"share-answer",notice.title,notice.body,notice.tag,notice.session,notice.name,config.root,field_text(snapshot,"notificationMode") != "always",now) }
     }
 }
 

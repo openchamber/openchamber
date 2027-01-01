@@ -1,0 +1,189 @@
+namespace server
+
+priv fn mfield(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? .Null }
+
+priv fn mread(path: str) -> std.json.Value needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(path) catch { _ => return .Null }
+    std.json.Value.parse(raw) ?? .Null
+}
+
+priv fn migration_case() needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocsettings-migrate")?
+    defer temp.close_quiet()
+    let root = temp.path()
+    let profile = "$root/profile"
+    let home = "$root/home"
+    let project = "$root/myproject"
+    std.sys.Fs.create_dir_mode(profile, 0o700)?
+    std.sys.Fs.make_dir_all(home)?
+    std.sys.Fs.make_dir_all(project)?
+    let settings_text = "{\"lastDirectory\":\"$project\",\"themeId\":\"night\",\"themeVariant\":\"dark\",\"collapsedProjects\":[\"oldid\"],\"namedTunnelHostname\":\"https://Example.COM/path\",\"namedTunnelToken\":\"tok\",\"approvedDirectories\":[\"/tmp/x\"],\"agentControlToolEnabled\":false,\"gitChangesViewMode\":\"flat\",\"notifyOnError\":false,\"projects\":[{\"id\":\"oldid\",\"path\":\"$project\",\"label\":\" Proj \",\"iconBackground\":\"#ABCDEF\",\"addedAt\":10,\"lastOpenedAt\":20}],\"activeProjectId\":\"oldid\",\"pinnedDirectories\":[\"~/pinned/\",\"~/pinned\"],\"homeDirectory\":\"~/\"}"
+    std.sys.write_text("$profile/settings.json", settings_text)?
+    let id = ocsettings.project_id_from_path(project)
+    let hash = std.enc.hex_str(std.crypto.sha1("oldid"))
+    std.sys.Fs.make_dir_all("$profile/projects/oldid")?
+    std.sys.Fs.make_dir_all("$profile/project-icons")?
+    std.sys.write_text("$profile/projects/oldid/context.json", r#"{"version":2,"notes":[{"id":"n1","body":"storage","createdAt":1,"updatedAt":2,"source":"manual","pinned":false}],"todos":[],"plans":[]}"#)?
+    std.sys.write_text("$profile/projects/oldid.json", "{\"projectNotes\":\"storage notes\",\"projectPath\":\"$project\"}")?
+    std.sys.write_text("$profile/project-icons/project-$hash.png", "png")?
+    std.sys.Fs.make_dir_all("$profile/projects/orphanproj")?
+    std.sys.write_text("$profile/projects/orphanproj.json", "{\"projectNotes\":\"orphan notes\",\"projectActions\":[{\"id\":\"a1\",\"name\":\"run\",\"command\":\"echo myproject\"}]}")?
+    let st = std.sys.Fs.lstat(profile)?
+    let options = ocsettings.Options { home: home.clone(), cwd: root.clone(), chats_root: "$root/chats" }
+    let reader = ocsettings.Reader.new(profile)
+    assert(reader.migrate_old_values(st.dev, st.inode, options, 1000, { _ => true }))
+    let settings = mread("$profile/settings.json")
+    assert(field_text(settings, "activeProjectId") == id)
+    let projects = mfield(settings, "projects")
+    assert(projects.is_array() && projects.len() == 1)
+    let .Some(row) = projects.at_view(0) else { assert false; return }
+    assert(field_text(row, "id") == id && field_text(row, "label") == "Proj" && field_text(row, "iconBackground") == "#abcdef")
+    assert(mfield(row, "sidebarCollapsed") == .Bool(true))
+    assert(mfield(settings, "approvedDirectories").is_null() && mfield(settings, "collapsedProjects").is_null())
+    assert(mfield(settings, "namedTunnelHostname").is_null() && mfield(settings, "namedTunnelToken").is_null())
+    assert(!mfield(settings, "managedRemoteTunnelHostname").is_null())
+    assert(mfield(settings, "agentScheduleToolEnabled") == .Bool(false))
+    assert(mfield(settings, "lightThemeId") == .Str { value: "openchamber-light" } && mfield(settings, "darkThemeId") == .Str { value: "night" })
+    assert(mfield(settings, "notifyOnError") == .Bool(false) && mfield(settings, "notifyOnCompletion") == .Bool(true))
+    let pinned = mfield(settings, "pinnedDirectories")
+    assert(pinned.is_array() && pinned.len() == 2)
+    let .Some(first) = pinned.at_view(0) else { assert false; return }
+    let .Some(second) = pinned.at_view(1) else { assert false; return }
+    assert((first.as_str() ?? "") == "$home/pinned/" && (second.as_str() ?? "") == "$home/pinned")
+    let prefs = mread("$profile/preferences.json")
+    assert(mfield(prefs, "version").as_f64() == .Some(1.0))
+    assert(mfield(mfield(prefs, "fields"), "themeId").is_object())
+    let new_stem = id
+    let config = mread("$profile/projects/$new_stem.json")
+    assert(field_text(config, "projectNotes") == "storage notes")
+    assert(field_text(config, "projectPath") == project)
+    assert(!mfield(config, "projectActions").is_null())
+    assert(std.sys.Fs.exists("$profile/projects/$new_stem/context.json") ?? false)
+    assert(!(std.sys.Fs.exists("$profile/projects/oldid.json") ?? true))
+    let new_hash = std.enc.hex_str(std.crypto.sha1(id))
+    assert((std.sys.Fs.read_text("$profile/project-icons/project-$new_hash.png") ?? "") == "png")
+    assert(!(std.sys.Fs.exists("$profile/project-icons/project-$hash.png") ?? true))
+}
+
+test "old saved settings and project files migrate and publish once" {
+    provide { std.sys.Host, std.os.Libc } { let ok = try { migration_case()?; true } catch { std.sys.IoError { .. } => false }; assert(ok) }
+}
+
+priv fn temp_cleanup_case() needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocsettings-temps")?
+    defer temp.close_quiet()
+    let root = temp.path()
+    let dead = "settings.json.tmp-999999-1-11111111-1111-4111-8111-111111111111"
+    let alive = "settings.json.tmp-1-1-11111111-1111-4111-8111-111111111111"
+    let recent_name = "settings.json.tmp-999998-9999999999999-11111111-1111-4111-8111-111111111111"
+    let recent_mtime = "settings.json.tmp-999997-1-11111111-1111-4111-8111-111111111111"
+    let prefs_dead = "preferences.json.tmp-999996-1-11111111-1111-4111-8111-111111111111"
+    let old_time = std.sys.FileTime.At { value: std.time.Timestamp { ns: 1 } }
+    let recent_time = std.sys.FileTime.At { value: std.time.Timestamp { ns: 1000000000000 } }
+    for name in [dead.clone(), alive.clone(), recent_name.clone(), recent_mtime.clone(), prefs_dead.clone()] {
+        std.sys.write_text("$root/$name", "{}")?
+        std.sys.Fs.set_times("$root/$name", old_time, old_time)?
+    }
+    std.sys.Fs.set_times("$root/$recent_mtime", recent_time, recent_time)?
+    ocsettings.cleanup_migrated_temps(root, 1000000)
+    assert(!(std.sys.Fs.exists("$root/$dead") ?? true))
+    assert(!(std.sys.Fs.exists("$root/$prefs_dead") ?? true))
+    assert(std.sys.Fs.exists("$root/$alive") ?? false)
+    assert(std.sys.Fs.exists("$root/$recent_name") ?? false)
+    assert(std.sys.Fs.exists("$root/$recent_mtime") ?? false)
+}
+
+test "only abandoned old settings temp files are cleaned" {
+    provide { std.sys.Host } { let ok = try { temp_cleanup_case()?; true } catch { std.sys.IoError { .. } => false }; assert(ok) }
+}
+
+priv fn migration_preserves_case() needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocsettings-preserve")?
+    defer temp.close_quiet()
+    let root = temp.path()
+    let profile = "$root/profile"
+    let project = "$root/myproject"
+    std.sys.Fs.create_dir_mode(profile, 0o700)?
+    std.sys.Fs.make_dir_all("$project/scripts")?
+    std.sys.write_text("$project/scripts/setup.sh", "#!/bin/sh\n")?
+    std.sys.Fs.make_dir_all("$profile/projects")?
+    let id = ocsettings.project_id_from_path(project)
+    std.sys.write_text("$profile/projects/orphan.json", "{\"projectNotes\":\"orphan\",\"projectActions\":[{\"id\":\"a\",\"name\":\"run\",\"command\":\"\\u0024ROOT_PROJECT_PATH/scripts/setup.sh\"}]}")?
+    let settings_text = "{\"fontSize\":17,\"queueModeEnabled\":false,\"futureKey\":\"keep me\",\"mobileKeyboardMode\":\"native\",\"lastDirectory\":\"$project\",\"projects\":[{\"id\":\"oldid\",\"path\":\"$project\"}],\"activeProjectId\":\"oldid\"}"
+    std.sys.write_text("$profile/settings.json", settings_text)?
+    std.sys.write_text("$profile/preferences.json", "{\"version\":1,\"fields\":{}}")?
+    std.sys.write_text("$profile/settings.legacy-profile.json", "{\"fontSize\":99}")?
+    let st = std.sys.Fs.lstat(profile)?
+    let options = ocsettings.Options { home: "$root/home", cwd: root.clone(), chats_root: "$root/chats" }
+    let reader = ocsettings.Reader.new(profile)
+    assert(reader.migrate_old_values(st.dev, st.inode, options, 1000, occomposer.profile_key))
+    let settings = mread("$profile/settings.json")
+    assert(field_text(settings, "futureKey") == "keep me")
+    assert(field_text(settings, "mobileKeyboardMode") == "native")
+    assert(mfield(settings, "fontSize").is_null() && mfield(settings, "queueModeEnabled").is_null())
+    let backup = mread("$profile/settings.legacy-profile.json")
+    assert(mfield(backup, "fontSize").as_f64() == .Some(99.0))
+    assert(mfield(backup, "queueModeEnabled") == .Bool(false))
+    assert(mfield(backup, "futureKey").is_null() && mfield(backup, "mobileKeyboardMode").is_null() && mfield(backup, "projects").is_null())
+    let orphan_plan = mread("$profile/projects/$id.json")
+    assert(mfield(orphan_plan, "projectActions").is_array())
+    let prefs = mread("$profile/preferences.json")
+    assert(mfield(mfield(prefs, "fields"), "fontSize").is_null() && mfield(mfield(prefs, "fields"), "queueModeEnabled").is_null())
+}
+
+test "migration preserves unknown and device keys and backs up hidden profile values" {
+    provide { std.sys.Host, std.os.Libc } {
+        let ok = try { migration_preserves_case()?; true } catch { std.sys.IoError { .. } => false }
+        assert(ok)
+    }
+}
+
+priv fn symlink_copy_case() needs { std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.os.Errno } {
+    let temp = std.r#test.TempDir.with_prefix("ocsettings-links")?
+    defer temp.close_quiet()
+    let root = temp.path()
+    let profile = "$root/data"
+    let legacy = "$root/legacy"
+    std.sys.Fs.make_dir_all("$root/dot/themes")?
+    std.sys.write_text("$root/dot/themes/theme.json", "{}")?
+    std.sys.Fs.make_dir_all(legacy)?
+    std.sys.Fs.create_dir_mode(profile, 0o700)?
+    std.os.symlink("../dot/themes", "$legacy/themes")?
+    data_copy_legacy(profile, legacy)
+    let target = std.sys.Fs.read_link("$profile/themes")?
+    assert(target == "$root/dot/themes")
+    assert(std.sys.Fs.exists("$profile/themes/theme.json") ?? false)
+}
+
+test "legacy directories copy keeps relative symlinks working" {
+    provide { std.sys.Host, std.os.Libc } {
+        let ok = try { symlink_copy_case()?; true } catch { std.sys.IoError { .. } => false, std.os.Errno { .. } => false }
+        assert(ok)
+    }
+}
+
+priv fn attachment_seed_case() needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocsettings-attach")?
+    defer temp.close_quiet()
+    let root = temp.path()
+    let profile = "$root/profile"
+    std.sys.Fs.create_dir_mode(profile, 0o700)?
+    std.sys.write_text("$profile/settings.json", "{\"savePastedImagesAsFiles\":true}")?
+    let st = std.sys.Fs.lstat(profile)?
+    let options = ocsettings.Options { home: "$root/home", cwd: root.clone(), chats_root: "$root/chats" }
+    let reader = ocsettings.Reader.new(profile)
+    assert(reader.migrate_old_values(st.dev, st.inode, options, 1000, occomposer.profile_key))
+    let prefs = mread("$profile/preferences.json")
+    let fields = mfield(prefs, "fields")
+    assert(field_text(mfield(fields, "attachmentSaveMode"), "value") == "pasted-images")
+    assert(mfield(mfield(fields, "savePastedImagesAsFiles"), "value") == .Bool(true))
+    let settings = mread("$profile/settings.json")
+    assert(mfield(settings, "savePastedImagesAsFiles") == .Bool(true))
+}
+
+test "seeding preferences keeps the legacy pasted-images attachment choice" {
+    provide { std.sys.Host, std.os.Libc } {
+        let ok = try { attachment_seed_case()?; true } catch { std.sys.IoError { .. } => false }
+        assert(ok)
+    }
+}

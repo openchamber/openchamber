@@ -1,0 +1,1276 @@
+namespace ocextevents
+
+pub const SESSION_EVENT_FAILURE_BACKOFF_MS: u64 = 30_000
+pub const SESSION_EVENT_IDLE_DEDUPE_MS: u64 = 5_000
+pub const SESSION_EVENT_PERMISSION_DEBOUNCE_MS: u64 = 500
+pub const SESSION_EVENT_ARCHIVE_DEDUPE_MS: u64 = 5_000
+pub const SESSION_EVENTS_PATH: str = "/session-events"
+pub const SESSION_EVENTS_WIRE_VERSION: u64 = 1
+pub const SESSION_EVENT_TIMEOUT_MS: u64 = 10_000
+pub const SESSION_EVENTS_IDLE_MS: u64 = 600_000
+pub const SESSION_EVENT_REPLY_MAX: u64 = 64_000
+pub const SESSION_EVENT_PENDING_MAX: u64 = 200
+pub const SESSION_EVENT_ERROR_MAX: u64 = 2_000
+
+priv const SESSION_PARENT_CACHE_MS: u64 = 60_000
+priv const TRACKED_SESSIONS_MAX: u64 = 2_000
+priv const DELIVERED_PERMISSIONS_MAX: u64 = 2_000
+priv const RESULT_MAX: u64 = 4_096
+
+pub shareable service World {
+    fn opencode(method: str, path: str, directory: str) -> Option<(u16, std.json.Value)>;
+    fn last_reply(session_id: str, directory: str) -> str;
+    fn metadata(session_id: str, directory: str) -> std.json.Value;
+    fn in_review(session_id: str) -> bool;
+    fn new_id() -> str;
+    fn warn(text: str);
+    fn guests() -> Option<Vec<std.json.Value>>;
+}
+
+pub struct Delivery {
+    pub guest: std.json.Value
+    pub body: std.json.Value
+    pub timeout_ms: u64
+    pub idle_ms: u64
+    pub max_bytes: u64
+    pub path: str
+}
+
+// The old result schema only carries ok/error. Failure and backoff are applied already.
+pub struct Reply {
+    pub ok: bool
+    pub error: str
+}
+
+priv struct ParentEntry {
+    at: u64
+    parent_id: Option<str> = .None
+    directory: Option<str> = .None
+}
+
+priv struct PermissionTimer {
+    key: str
+    session_id: str
+    request_id: str
+    ask_key: str
+    payload: std.json.Value
+    directory: str
+    due_at: u64
+}
+
+priv struct QueueItem {
+    type: str
+    body: std.json.Value
+}
+
+priv struct Queue {
+    id: str
+    guest: std.json.Value
+    items: Vec<QueueItem> = []
+    running: bool = false
+    backoff_until: u64 = 0
+    warned_full: bool = false
+    warned_no_service: bool = false
+    current_type: str = ""
+}
+
+pub struct Events {
+    priv open_asks: Vec<(str, Vec<str>)> = []
+    priv permission_timers: Vec<PermissionTimer> = []
+    priv delivered_permissions: Vec<str> = []
+    priv last_terminal: Vec<(str, Option<u64>)> = []
+    priv parent_cache: Vec<(str, ParentEntry)> = []
+    priv busy_sessions: Vec<str> = []
+    priv archived_sessions: Vec<(str, u64)> = []
+    priv queues: Vec<Queue> = []
+    priv stopped: bool = false
+}
+
+priv struct WalkLink {
+    id: Option<str>
+    via_workflow: bool
+}
+
+pub fn Events.new() -> Events { Events {} }
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value { occonfig.field(v, key) }
+priv fn text(v: std.json.Value, key: str) -> str { occonfig.text(v, key) }
+
+priv fn nonempty(v: std.json.Value) -> Option<str> {
+    if v.as_str() is .Some(s) {
+        if !s.is_empty() { return .Some(s.clone()) }
+    }
+    .None
+}
+
+priv fn value_of_str(v: Option<str>) -> std.json.Value {
+    match v {
+        .Some(s) => .Str(s.clone()),
+        .None => .Null,
+    }
+}
+
+priv fn js_slice_prefix(value: str, max_units: u64) -> str {
+    let units: u64 = 0
+    let offset: u64 = 0
+    for c in value.chars() {
+        let size: u64 = if c > 65535 { 2 } else { 1 }
+        if units + size > max_units { return value[0..offset].clone() }
+        units += size
+        offset += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    value.clone()
+}
+
+priv fn encode_uri_component(value: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let digits = "0123456789ABCDEF"
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let plain = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+            || c == 45 || c == 95 || c == 46 || c == 33 || c == 126 || c == 42 || c == 39 || c == 40 || c == 41
+        if plain { out.push_byte(c) }
+        else {
+            out.push_byte(37)
+            out.push_byte(digits.byte(c.to_u64() / 16))
+            out.push_byte(digits.byte(c.to_u64() % 16))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn session_key(id: Option<str>) -> str {
+    match id {
+        .Some(s) => "s:$s",
+        .None => "null".clone(),
+    }
+}
+
+pub fn is_session_event_subscriber(guest: std.json.Value) -> bool {
+    if !guest.is_object() { return false }
+    if !ocext.enabled(guest.clone()) { return false }
+    if !ocext.granted(guest.clone()).contains("service") { return false }
+    if !field(field(guest.clone(), "sessionEvents"), "events").is_array() { return false }
+    ocext.approved(guest)
+}
+
+pub fn subscriber(guest: std.json.Value) -> bool { is_session_event_subscriber(guest) }
+
+priv fn holds_transcript(guest: std.json.Value) -> bool {
+    field(field(guest.clone(), "sessionEvents"), "content").as_bool() == .Some(true)
+        && ocext.granted(guest).contains("transcript")
+}
+
+priv fn subscribes_to(guest: std.json.Value, kind: str) -> bool {
+    for item in ocext.items(field(field(guest, "sessionEvents"), "events")) {
+        if item.as_str() == .Some(kind.clone()) { return true }
+    }
+    false
+}
+
+priv fn subscribers_for(guests: Vec<std.json.Value>, kind: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for guest in guests {
+        if is_session_event_subscriber(guest.clone()) && subscribes_to(guest.clone(), kind.clone()) {
+            out.push(guest.clone())
+        }
+    }
+    out
+}
+
+priv fn session_id_of(payload: std.json.Value) -> Option<str> {
+    nonempty(field(field(payload, "properties"), "sessionID"))
+}
+
+priv fn directory_of(payload: std.json.Value, directory: str) -> Option<str> {
+    match nonempty(field(field(payload, "properties"), "directory")) {
+        .Some(own) => .Some(own),
+        .None => if !directory.is_empty() && directory != "global" { .Some(directory.clone()) } else { .None },
+    }
+}
+
+priv fn title_of(record: Option<std.json.Value>) -> Option<str> {
+    match record {
+        .Some(value) => nonempty(field(value, "title")),
+        .None => .None,
+    }
+}
+
+priv fn record_directory_of(record: std.json.Value) -> Option<str> {
+    nonempty(field(field(record, "location"), "directory"))
+}
+
+priv fn linked_items(metadata: std.json.Value) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    let entries = field(field(metadata, "openchamber"), "linked_issues")
+    if !entries.is_array() { return ocext.list(items) }
+    for entry in ocext.items(entries) {
+        let id = nonempty(field(entry.clone(), "id")) ?? continue
+        let kind = nonempty(field(entry.clone(), "kind")) ?? continue
+        let url = nonempty(field(entry.clone(), "url")) ?? continue
+        let item = std.json.object()
+        item.push("id", .Str(id))
+        item.push("kind", .Str(kind))
+        item.push("url", .Str(url))
+        if nonempty(field(entry.clone(), "provider")) is .Some(provider) { item.push("provider", .Str(provider)) }
+        if nonempty(field(entry.clone(), "identifier")) is .Some(identifier) { item.push("identifier", .Str(identifier)) }
+        let number = field(entry, "number")
+        if number.is_number() {
+            if number.as_f64() is .Some(n) {
+                if n >= -9007199254740991.0 && n <= 9007199254740991.0 && std.f64.floor(n) == n {
+                    item.push("number", number.clone())
+                }
+            }
+        }
+        items.push(item.finish())
+    }
+    ocext.list(items)
+}
+
+priv fn form_type_ok(kind: str) -> bool {
+    kind == "string" || kind == "number" || kind == "integer" || kind == "boolean" || kind == "multiselect" || kind == "external"
+}
+
+priv fn form_field_of(value: std.json.Value) -> Option<std.json.Value> {
+    let key = nonempty(field(value.clone(), "key")) ?? return .None
+    let kind = field(value.clone(), "type").as_str() ?? return .None
+    if !form_type_ok(kind.clone()) { return .None }
+    if field(value.clone(), "hidden").as_bool() == .Some(true) { return .None }
+    let options: Vec<std.json.Value> = []
+    for option in ocext.items(field(value.clone(), "options")) {
+        let opt_value = nonempty(field(option.clone(), "value")) ?? continue
+        let label = if field(option.clone(), "label").as_str() is .Some(s) { s.clone() } else { opt_value.clone() }
+        let row = std.json.object()
+        row.push("value", .Str(opt_value))
+        row.push("label", .Str(label))
+        options.push(row.finish())
+    }
+    let clauses: Vec<std.json.Value> = []
+    for clause in ocext.items(field(value.clone(), "when")) {
+        let clause_key = nonempty(field(clause.clone(), "key")) ?? continue
+        let op_value = field(clause.clone(), "op")
+        let op = op_value.as_str() ?? continue
+        if op != "eq" && op != "neq" { continue }
+        let condition = field(clause, "value")
+        if !(condition.is_str() || condition.is_number() || condition.as_bool().is_some()) { continue }
+        let row = std.json.object()
+        row.push("key", .Str(clause_key))
+        row.push("op", op_value.clone())
+        row.push("value", condition.clone())
+        clauses.push(row.finish())
+    }
+    let row = std.json.object()
+    row.push("key", .Str(key))
+    row.push("type", .Str(kind.clone()))
+    let title_value = if field(value.clone(), "title").as_str() is .Some(s) { s.clone() } else { "" }
+    row.push("title", .Str(title_value))
+    if field(value.clone(), "description").as_str() is .Some(s) { row.push("description", .Str(s.clone())) }
+    else { row.push("description", .Null) }
+    row.push("required", .Bool(field(value.clone(), "required").as_bool() == .Some(true)))
+    if !options.is_empty() { row.push("options", ocext.list(options)) }
+    if kind == "multiselect" && field(value.clone(), "custom").as_bool() == .Some(true) { row.push("custom", .Bool(true)) }
+    if !clauses.is_empty() { row.push("when", ocext.list(clauses)) }
+    .Some(row.finish())
+}
+
+priv fn has_form_id(value: std.json.Value) -> bool {
+    nonempty(field(value, "id")).is_some()
+}
+
+priv fn form_ask_of(form: std.json.Value) -> std.json.Value {
+    let id = nonempty(field(form.clone(), "id")) ?? ""
+    let title_value = if field(form.clone(), "title").as_str() is .Some(s) { s.clone() } else { "" }
+    let fields: Vec<std.json.Value> = []
+    for value in ocext.items(field(form, "fields")) {
+        match form_field_of(value) {
+            .Some(row) => fields.push(row),
+            .None => {},
+        }
+    }
+    let ask = std.json.object()
+    ask.push("kind", .Str("form".clone()))
+    ask.push("id", .Str(id))
+    ask.push("title", .Str(title_value))
+    ask.push("fields", ocext.list(fields))
+    ask.finish()
+}
+
+priv fn unwrap_open_code(body: std.json.Value) -> std.json.Value {
+    if body.is_object() && occonfig.has(body.clone(), "data") && !occonfig.has(body.clone(), "cursor") {
+        return field(body, "data")
+    }
+    body.clone()
+}
+
+priv fn fetch_session_record(session_id: Option<str>, directory: str) -> Option<std.json.Value> needs { World } {
+    let raw_id = match session_id {
+        .Some(s) => s,
+        .None => "null".clone(),
+    }
+    let .Some((status, body)) = World.opencode("GET".clone(), "/api/session/${encode_uri_component(raw_id)}".clone(), directory) else { return .None }
+    if status < 200 || status >= 300 { return .None }
+    let session = unwrap_open_code(body)
+    if session.is_object() || session.is_array() { return .Some(session) }
+    .None
+}
+
+priv fn fetch_active_statuses(directory: str) -> Option<std.json.Value> needs { World } {
+    let .Some((status, body)) = World.opencode("GET".clone(), "/api/session/active".clone(), directory) else { return .None }
+    if status < 200 || status >= 300 { return .None }
+    let statuses = unwrap_open_code(body)
+    if statuses.is_object() { return .Some(statuses) }
+    .None
+}
+
+priv fn read_metadata(session_id: Option<str>, directory: str) -> std.json.Value needs { World } {
+    match session_id {
+        .Some(id) => World.metadata(id, directory),
+        .None => .Null,
+    }
+}
+
+priv fn valid_remote_owner(value: std.json.Value) -> bool {
+    if !value.is_object() { return false }
+    if nonempty(field(value.clone(), "hub")).is_none() { return false }
+    if field(value.clone(), "hubLabel").as_str().is_none() { return false }
+    if nonempty(field(value.clone(), "sessionId")).is_none() { return false }
+    if occonfig.has(value.clone(), "chosenByAuto") && field(value.clone(), "chosenByAuto").as_bool() != .Some(true) { return false }
+    true
+}
+
+priv fn operator_child_remote(openchamber: std.json.Value) -> bool {
+    if !openchamber.is_object() { return false }
+    if !occonfig.has(openchamber.clone(), "remoteOwner") { return false }
+    valid_remote_owner(field(openchamber, "remoteOwner"))
+}
+
+priv fn session_parent_id(record: std.json.Value) -> Option<str> {
+    if !record.is_object() { return .None }
+    if field(record.clone(), "parentID").as_str() is .Some(parent) {
+        if !parent.is_empty() { return .Some(parent.clone()) }
+    }
+    let metadata = field(record.clone(), "metadata")
+    if !metadata.is_object() { return .None }
+    let openchamber = field(metadata, "openchamber")
+    if !openchamber.is_object() { return .None }
+    let kind = field(openchamber.clone(), "kind").as_str() ?? return .None
+    if kind != "workflow-agent" && kind != "operator-child" { return .None }
+    if kind == "operator-child" && operator_child_remote(openchamber.clone()) { return .None }
+    nonempty(field(openchamber, "parentID"))
+}
+
+priv fn session_walk_parent_id(record: std.json.Value) -> Option<str> {
+    if record.is_object() {
+        let metadata = field(record.clone(), "metadata")
+        if metadata.is_object() {
+            let openchamber = field(metadata, "openchamber")
+            if openchamber.is_object()
+                && field(openchamber.clone(), "kind").as_str() == .Some("workflow-agent".clone())
+                && field(openchamber, "parentKind").as_str() == .Some("run".clone()) {
+                return .None
+            }
+        }
+    }
+    session_parent_id(record)
+}
+
+priv fn session_walk_link(record: std.json.Value, session_id: str) -> Option<WalkLink> {
+    if !record.is_object() { return .None }
+    let id = nonempty(field(record.clone(), "id")) ?? return .None
+    let parent_value = field(record.clone(), "parentID")
+    let parent: Option<str> = .None
+    if parent_value.is_null() { parent = .None }
+    else if parent_value.as_str() is .Some(raw) {
+        if raw.is_empty() { return .None }
+        parent = .Some(raw.clone())
+    } else { return .None }
+    if id != session_id { return .None }
+    let walk_parent = session_walk_parent_id(record)
+    .Some(WalkLink { id: walk_parent.clone(), via_workflow: parent.is_none() && walk_parent.is_some() })
+}
+
+priv fn walk_record(session_id: str, directory: str) -> std.json.Value needs { World } {
+    let path = "/api/session/${encode_uri_component(session_id)}".clone()
+    let .Some((status, body)) = World.opencode("GET".clone(), path, directory) else { return .Null }
+    if status < 200 || status >= 300 { return .Null }
+    unwrap_open_code(body)
+}
+
+priv fn has_working_children(session_id: str, directory: str) -> bool needs { World } {
+    let .Some(statuses) = fetch_active_statuses(directory.clone()) else { return false }
+    let parents: Vec<(str, Option<WalkLink>)> = []
+    for active_id in occonfig.names(statuses) {
+        if active_id == session_id { continue }
+        let current: Option<str> = .Some(active_id.clone())
+        let visited: Vec<str> = []
+        let depth: u64 = 0
+        while depth < 8 {
+            let .Some(cur) = current.clone() else { break }
+            if cur.is_empty() { break }
+            if visited.contains(cur.clone()) { break }
+            visited.push(cur.clone())
+            let found: Option<Option<WalkLink>> = .None
+            for i in 0..parents.len() {
+                if parents[i].0 == cur.clone() {
+                    found = .Some(parents[i].1.clone())
+                    break
+                }
+            }
+            let link = match found {
+                .Some(value) => value,
+                .None => {
+                    let computed = session_walk_link(walk_record(cur.clone(), directory.clone()), cur.clone())
+                    parents.push((cur.clone(), computed.clone()))
+                    computed
+                },
+            }
+            let .Some(walk) = link else { break }
+            if walk.id == .Some(session_id.clone()) {
+                if depth == 0 || walk.via_workflow { return true }
+                break
+            }
+            current = walk.id.clone()
+            depth += 1
+        }
+    }
+    false
+}
+
+priv fn has_active_goal(session_id: Option<str>, directory: str) -> bool needs { World } {
+    let metadata = read_metadata(session_id, directory)
+    let goal = field(field(metadata, "openchamber"), "goal")
+    (goal.is_object() || goal.is_array()) && field(goal, "status").as_str() == .Some("active".clone())
+}
+
+priv fn add_ask(mut e: Events, session_id: str, key: str) {
+    for i in 0..e.open_asks.len() {
+        if e.open_asks[i].0 == session_id {
+            if !e.open_asks[i].1.contains(key.clone()) { e.open_asks[i].1.push(key.clone()) }
+            return
+        }
+    }
+    if e.open_asks.len() >= TRACKED_SESSIONS_MAX {
+        let rest: Vec<(str, Vec<str>)> = []
+        for i in 1..e.open_asks.len() { rest.push(e.open_asks[i].clone()) }
+        e.open_asks = rest
+    }
+    let keys: Vec<str> = []
+    keys.push(key.clone())
+    e.open_asks.push((session_id.clone(), keys))
+}
+
+priv fn remove_ask(mut e: Events, session_id: str, key: str) {
+    let idx: i64 = -1
+    for i in 0..e.open_asks.len() {
+        if e.open_asks[i].0 == session_id { idx = i.to_i64(); break }
+    }
+    if idx < 0 { return }
+    let i = idx.to_u64()
+    let kept: Vec<str> = []
+    for item in e.open_asks[i].1.clone() {
+        if item != key { kept.push(item.clone()) }
+    }
+    if kept.is_empty() {
+        let out: Vec<(str, Vec<str>)> = []
+        for j in 0..e.open_asks.len() {
+            if j != i { out.push(e.open_asks[j].clone()) }
+        }
+        e.open_asks = out
+    } else { e.open_asks[i].1 = kept }
+}
+
+priv fn delete_asks(mut e: Events, session_id: str) {
+    let out: Vec<(str, Vec<str>)> = []
+    for pair in e.open_asks.clone() {
+        if pair.0 != session_id { out.push(pair.clone()) }
+    }
+    e.open_asks = out
+}
+
+priv fn has_ask(e: Events, session_id: str, key: str) -> bool {
+    for pair in e.open_asks.clone() {
+        if pair.0 == session_id { return pair.1.contains(key) }
+    }
+    false
+}
+
+priv fn has_any_ask(e: Events, session_id: str) -> bool {
+    for pair in e.open_asks.clone() {
+        if pair.0 == session_id { return true }
+    }
+    false
+}
+
+priv fn cancel_permission_timer(mut e: Events, key: str) {
+    let out: Vec<PermissionTimer> = []
+    for timer in e.permission_timers.clone() {
+        if timer.key != key { out.push(timer.clone()) }
+    }
+    e.permission_timers = out
+}
+
+priv fn has_permission_timer(e: Events, key: str) -> bool {
+    for timer in e.permission_timers.clone() {
+        if timer.key == key { return true }
+    }
+    false
+}
+
+priv fn clear_permission_asks(mut e: Events, session_id: str) {
+    let out_asks: Vec<(str, Vec<str>)> = []
+    for pair in e.open_asks.clone() {
+        if pair.0 != session_id { out_asks.push(pair.clone()); continue }
+        let left: Vec<str> = []
+        for key in pair.1.clone() {
+            if !key.starts_with("permission:") { left.push(key.clone()) }
+        }
+        if !left.is_empty() { out_asks.push((pair.0.clone(), left)) }
+    }
+    e.open_asks = out_asks
+    let prefix = "${session_id}:"
+    let timers: Vec<PermissionTimer> = []
+    for timer in e.permission_timers.clone() {
+        if !timer.key.starts_with(prefix.clone()) { timers.push(timer.clone()) }
+    }
+    e.permission_timers = timers
+}
+
+priv fn permission_delivered(e: Events, key: str) -> bool {
+    e.delivered_permissions.contains(key)
+}
+
+priv fn mark_permission_delivered(mut e: Events, key: str) {
+    if e.delivered_permissions.len() >= DELIVERED_PERMISSIONS_MAX {
+        let rest: Vec<str> = []
+        for i in 1..e.delivered_permissions.len() { rest.push(e.delivered_permissions[i].clone()) }
+        e.delivered_permissions = rest
+    }
+    e.delivered_permissions.push(key.clone())
+}
+
+priv fn parent_index(cache: Vec<(str, ParentEntry)>, key: str) -> i64 {
+    for i in 0..cache.len() {
+        if cache[i].0 == key { return i.to_i64() }
+    }
+    -1
+}
+
+priv fn parent_delete(mut e: Events, key: str) {
+    let out: Vec<(str, ParentEntry)> = []
+    for pair in e.parent_cache.clone() {
+        if pair.0 != key { out.push(pair.clone()) }
+    }
+    e.parent_cache = out
+}
+
+priv fn parent_bound(mut e: Events) {
+    if e.parent_cache.len() >= TRACKED_SESSIONS_MAX {
+        let rest: Vec<(str, ParentEntry)> = []
+        for i in 1..e.parent_cache.len() { rest.push(e.parent_cache[i].clone()) }
+        e.parent_cache = rest
+    }
+}
+
+priv fn parent_set(mut e: Events, key: str, entry: ParentEntry) {
+    let idx = parent_index(e.parent_cache.clone(), key.clone())
+    if idx >= 0 { e.parent_cache[idx.to_u64()].1 = entry.clone() }
+    else { e.parent_cache.push((key.clone(), entry.clone())) }
+}
+
+priv fn parent_get(e: Events, key: str) -> Option<ParentEntry> {
+    let idx = parent_index(e.parent_cache, key)
+    if idx < 0 { return .None }
+    .Some(e.parent_cache[idx.to_u64()].1.clone())
+}
+
+priv fn last_terminal_delete(mut e: Events, session_id: str) {
+    let out: Vec<(str, Option<u64>)> = []
+    for pair in e.last_terminal.clone() {
+        if pair.0 != session_id { out.push(pair.clone()) }
+    }
+    e.last_terminal = out
+}
+
+priv fn last_terminal_set(mut e: Events, session_id: str, value: Option<u64>) {
+    for i in 0..e.last_terminal.len() {
+        if e.last_terminal[i].0 == session_id {
+            e.last_terminal[i].1 = value
+            return
+        }
+    }
+    if e.last_terminal.len() >= TRACKED_SESSIONS_MAX {
+        let rest: Vec<(str, Option<u64>)> = []
+        for i in 1..e.last_terminal.len() { rest.push(e.last_terminal[i].clone()) }
+        e.last_terminal = rest
+    }
+    e.last_terminal.push((session_id.clone(), value))
+}
+
+priv fn last_terminal_at(e: Events, session_id: str) -> Option<Option<u64>> {
+    for pair in e.last_terminal.clone() {
+        if pair.0 == session_id { return .Some(pair.1.clone()) }
+    }
+    .None
+}
+
+priv fn busy_has(e: Events, session_id: str) -> bool { e.busy_sessions.contains(session_id) }
+priv fn busy_delete(mut e: Events, session_id: Option<str>) {
+    let .Some(id) = session_id else { return }
+    let out: Vec<str> = []
+    for item in e.busy_sessions.clone() { if item != id { out.push(item.clone()) } }
+    e.busy_sessions = out
+}
+priv fn busy_add(mut e: Events, session_id: str) {
+    if e.busy_sessions.len() >= TRACKED_SESSIONS_MAX {
+        let out: Vec<str> = []
+        for i in 1..e.busy_sessions.len() { out.push(e.busy_sessions[i].clone()) }
+        e.busy_sessions = out
+    }
+    e.busy_sessions.push(session_id.clone())
+}
+
+priv fn archived_get(e: Events, session_id: str) -> Option<u64> {
+    for pair in e.archived_sessions.clone() {
+        if pair.0 == session_id { return .Some(pair.1) }
+    }
+    .None
+}
+priv fn archived_delete(mut e: Events, session_id: Option<str>) {
+    let .Some(id) = session_id else { return }
+    let out: Vec<(str, u64)> = []
+    for pair in e.archived_sessions.clone() { if pair.0 != id { out.push(pair.clone()) } }
+    e.archived_sessions = out
+}
+priv fn archived_set(mut e: Events, session_id: str, at: u64) {
+    if e.archived_sessions.len() >= TRACKED_SESSIONS_MAX {
+        let out: Vec<(str, u64)> = []
+        for i in 1..e.archived_sessions.len() { out.push(e.archived_sessions[i].clone()) }
+        e.archived_sessions = out
+    }
+    for i in 0..e.archived_sessions.len() {
+        if e.archived_sessions[i].0 == session_id {
+            e.archived_sessions[i].1 = at
+            return
+        }
+    }
+    e.archived_sessions.push((session_id.clone(), at))
+}
+
+priv fn queue_index(queues: Vec<Queue>, guest_id: str) -> i64 {
+    for i in 0..queues.len() {
+        if queues[i].id == guest_id { return i.to_i64() }
+    }
+    -1
+}
+
+priv fn start_queue_delivery(mut e: Events, qidx: u64, mut out: Vec<Delivery>) {
+    if e.queues[qidx].running || e.queues[qidx].items.is_empty() { return }
+    e.queues[qidx].running = true
+    let item = e.queues[qidx].items[0].clone()
+    let rest: Vec<QueueItem> = []
+    for i in 1..e.queues[qidx].items.len() { rest.push(e.queues[qidx].items[i].clone()) }
+    e.queues[qidx].items = rest
+    e.queues[qidx].current_type = item.type
+    out.push(Delivery {
+        guest: e.queues[qidx].guest.clone(),
+        body: item.body,
+        timeout_ms: SESSION_EVENT_TIMEOUT_MS,
+        idle_ms: SESSION_EVENTS_IDLE_MS,
+        max_bytes: RESULT_MAX,
+        path: SESSION_EVENTS_PATH.clone(),
+    })
+}
+
+priv fn pump_ready(mut e: Events, mut out: Vec<Delivery>) {
+    let n = e.queues.len()
+    for i in 0..n {
+        if !e.queues[i].running && !e.queues[i].items.is_empty() {
+            start_queue_delivery(mut e, i, mut out)
+        }
+    }
+}
+
+priv fn enqueue(mut e: Events, guest: std.json.Value, kind: str, body: std.json.Value, now_ms: u64, mut out: Vec<Delivery>) needs { World } {
+    if e.stopped { return }
+    let gid = text(guest.clone(), "id")
+    let qi = queue_index(e.queues.clone(), gid.clone())
+    if qi < 0 {
+        e.queues.push(Queue { id: gid.clone(), guest: guest.clone() })
+        qi = e.queues.len().to_i64() - 1
+    }
+    let idx = qi.to_u64()
+    e.queues[idx].guest = guest.clone()
+    if e.queues[idx].backoff_until > now_ms { return }
+    if e.queues[idx].items.len() >= SESSION_EVENT_PENDING_MAX {
+        if !e.queues[idx].warned_full {
+            e.queues[idx].warned_full = true
+            World.warn("[session-events] ${gid}: more than ${SESSION_EVENT_PENDING_MAX} events are waiting for its service; newer ones are dropped until it catches up")
+        }
+        return
+    }
+    e.queues[idx].items.push(QueueItem { type: kind.clone(), body: body.clone() })
+    if !e.queues[idx].running {
+        start_queue_delivery(mut e, idx, mut out)
+    }
+}
+
+priv fn announce(
+    mut e: Events,
+    kind: str,
+    payload: std.json.Value,
+    directory: str,
+    subscribers: Vec<std.json.Value>,
+    permission: Option<std.json.Value>,
+    question: Option<std.json.Value>,
+    ask: Option<std.json.Value>,
+    now_ms: u64,
+    mut out: Vec<Delivery>,
+) needs { World } {
+    let session_id = session_id_of(payload.clone())
+    let wants_content = false
+    for guest in subscribers.clone() {
+        if holds_transcript(guest) { wants_content = true }
+    }
+    let key = session_key(session_id.clone())
+    let cached = parent_get(e.clone(), key.clone())
+    let needs_fetch = wants_content || cached.is_none()
+    if cached is .Some(entry) && !needs_fetch {
+        if now_ms > entry.at && now_ms - entry.at > SESSION_PARENT_CACHE_MS { needs_fetch = true }
+    }
+    let record: Option<std.json.Value> = .None
+    if needs_fetch {
+        parent_bound(mut e)
+        match fetch_session_record(session_id.clone(), directory.clone()) {
+            .Some(found) => {
+                record = .Some(found.clone())
+                parent_set(mut e, key.clone(), ParentEntry {
+                    at: now_ms,
+                    parent_id: session_parent_id(found.clone()),
+                    directory: record_directory_of(found),
+                })
+            },
+            .None => {
+                parent_delete(mut e, key.clone())
+                record = .None
+            },
+        }
+    }
+    let cached_now = parent_get(e.clone(), key.clone())
+    let parent_id: Option<str> = match record.clone() {
+        .Some(found) => session_parent_id(found),
+        .None => match cached_now.clone() {
+            .Some(entry) => entry.parent_id.clone(),
+            .None => .None,
+        },
+    }
+    let linked = linked_items(read_metadata(session_id.clone(), directory.clone()))
+    let event_directory = directory_of(payload.clone(), directory.clone())
+    let record_dir: Option<str> = match record.clone() {
+        .Some(found) => record_directory_of(found),
+        .None => .None,
+    }
+    let cache_dir: Option<str> = match cached_now {
+        .Some(entry) => entry.directory,
+        .None => .None,
+    }
+    let project_directory: Option<str> = match event_directory {
+        .Some(value) => .Some(value),
+        .None => match record_dir {
+            .Some(value) => .Some(value),
+            .None => cache_dir,
+        },
+    }
+    let event_id = match nonempty(field(payload.clone(), "id")) {
+        .Some(found) => found,
+        .None => "oc-${World.new_id()}",
+    }
+    let created = field(payload.clone(), "created")
+    let at = if created.is_number() { created } else { std.json.Value.from_u64(now_ms) }
+    let event = std.json.object()
+    event.push("id", .Str(event_id))
+    event.push("type", .Str(kind.clone()))
+    event.push("at", at)
+    let session = std.json.object()
+    session.push("id", value_of_str(session_id.clone()))
+    session.push("parentId", value_of_str(parent_id))
+    event.push("session", session.finish())
+    let project = std.json.object()
+    project.push("directory", value_of_str(project_directory))
+    event.push("project", project.finish())
+    event.push("linked", linked)
+    if permission is .Some(value) { event.push("permission", value) }
+    if question is .Some(value) { event.push("question", value) }
+    let event_value = event.finish()
+    let content: Option<std.json.Value> = if !wants_content { .None } else {
+        let body = std.json.object()
+        if kind == "turn-finished" {
+            let reply_text = World.last_reply(session_id.clone() ?? "", directory.clone())
+            let truncated = occonfig.js_length(reply_text.clone()) > SESSION_EVENT_REPLY_MAX
+            let reply = if truncated { js_slice_prefix(reply_text, SESSION_EVENT_REPLY_MAX) } else { reply_text }
+            body.push("type", .Str("turn-finished".clone()))
+            body.push("sessionTitle", value_of_str(title_of(record.clone())))
+            body.push("reply", .Str(reply))
+            body.push("replyTruncated", .Bool(truncated))
+        } else if kind == "turn-failed" {
+            let error = field(field(payload.clone(), "properties"), "error")
+            let error_type = match nonempty(field(error.clone(), "type")) {
+                .Some(found) => found,
+                .None => match nonempty(field(error.clone(), "name")) {
+                    .Some(found) => found,
+                    .None => "Error".clone(),
+                },
+            }
+            let message = if field(error, "message").as_str() is .Some(found) { found.clone() } else { "" }
+            let error_row = std.json.object()
+            error_row.push("type", .Str(error_type))
+            error_row.push("message", .Str(message))
+            body.push("type", .Str("turn-failed".clone()))
+            body.push("sessionTitle", value_of_str(title_of(record.clone())))
+            body.push("error", error_row.finish())
+        } else if kind == "permission-asked" {
+            let props = field(payload.clone(), "properties")
+            let action = nonempty(field(props.clone(), "action")) ?? ""
+            let resources: Vec<std.json.Value> = []
+            for item in ocext.items(field(props.clone(), "resources")) {
+                if item.as_str() is .Some(value) { resources.push(.Str(value.clone())) }
+            }
+            let message: std.json.Value = if field(props, "message").as_str() is .Some(value) { .Str(value.clone()) } else { .Null }
+            body.push("type", .Str("permission-asked".clone()))
+            body.push("sessionTitle", value_of_str(title_of(record.clone())))
+            body.push("action", .Str(action))
+            body.push("resources", ocext.list(resources))
+            body.push("message", message)
+        } else if kind == "question-asked" {
+            body.push("type", .Str("question-asked".clone()))
+            body.push("sessionTitle", value_of_str(title_of(record.clone())))
+            body.push("ask", ask.clone() ?? .Null)
+        } else {
+            body.push("type", .Str(kind.clone()))
+            body.push("sessionTitle", value_of_str(title_of(record.clone())))
+        }
+        .Some(body.finish())
+    }
+    for guest in subscribers {
+        let request = std.json.object()
+        request.push("v", std.json.Value.from_u64(SESSION_EVENTS_WIRE_VERSION))
+        request.push("requestId", .Str(World.new_id()))
+        request.push("event", event_value.clone())
+        if content is .Some(value) && holds_transcript(guest.clone()) { request.push("content", value.clone()) }
+        enqueue(mut e, guest.clone(), kind.clone(), request.finish(), now_ms, mut out)
+    }
+}
+
+priv fn on_lifecycle(
+    mut e: Events,
+    guests: Vec<std.json.Value>,
+    kind: str,
+    payload: std.json.Value,
+    directory: str,
+    now_ms: u64,
+    mut out: Vec<Delivery>,
+) needs { World } {
+    let subs = subscribers_for(guests, kind.clone())
+    if subs.is_empty() { return }
+    announce(mut e, kind, payload, directory, subs, .None, .None, .None, now_ms, mut out)
+}
+
+priv fn on_question(
+    mut e: Events,
+    guests: Vec<std.json.Value>,
+    payload: std.json.Value,
+    directory: str,
+    ask_key: str,
+    ask: std.json.Value,
+    now_ms: u64,
+    mut out: Vec<Delivery>,
+) needs { World } {
+    let .Some(session_id) = session_id_of(payload.clone()) else { return }
+    add_ask(mut e, session_id, ask_key)
+    let subs = subscribers_for(guests, "question-asked".clone())
+    if subs.is_empty() { return }
+    let question = std.json.object()
+    question.push("kind", .Str(text(ask.clone(), "kind")))
+    question.push("id", .Str(text(ask.clone(), "id")))
+    announce(mut e, "question-asked".clone(), payload.clone(), directory.clone(), subs, .None, .Some(question.finish()), .Some(ask.clone()), now_ms, mut out)
+}
+
+priv fn on_archived(
+    mut e: Events,
+    guests: Vec<std.json.Value>,
+    payload: std.json.Value,
+    directory: str,
+    now_ms: u64,
+    mut out: Vec<Delivery>,
+) needs { World } {
+    let .Some(session_id) = session_id_of(payload.clone()) else { return }
+    if archived_get(e.clone(), session_id.clone()) is .Some(previous) {
+        if now_ms < previous || now_ms - previous < SESSION_EVENT_ARCHIVE_DEDUPE_MS { return }
+    }
+    archived_set(mut e, session_id, now_ms)
+    on_lifecycle(mut e, guests, "session-archived".clone(), payload, directory, now_ms, mut out)
+}
+
+priv fn on_permission_asked(
+    mut e: Events,
+    payload: std.json.Value,
+    directory: str,
+    now_ms: u64,
+) {
+    let .Some(session_id) = session_id_of(payload.clone()) else { return }
+    let props = field(payload.clone(), "properties")
+    let .Some(request_id) = nonempty(field(props, "id")) else { return }
+    let ask_key = "permission:${request_id}"
+    let key = "${session_id}:${request_id}"
+    add_ask(mut e, session_id.clone(), ask_key.clone())
+    if permission_delivered(e.clone(), key.clone()) || has_permission_timer(e.clone(), key.clone()) { return }
+    e.permission_timers.push(PermissionTimer {
+        key,
+        session_id,
+        request_id,
+        ask_key,
+        payload: payload.clone(),
+        directory: directory.clone(),
+        due_at: now_ms + SESSION_EVENT_PERMISSION_DEBOUNCE_MS,
+    })
+}
+
+priv fn on_permission_replied(mut e: Events, payload: std.json.Value) {
+    let .Some(session_id) = session_id_of(payload.clone()) else { return }
+    match nonempty(field(field(payload, "properties"), "requestID")) {
+        .None => clear_permission_asks(mut e, session_id),
+        .Some(request_id) => {
+            remove_ask(mut e, session_id.clone(), "permission:${request_id}")
+            cancel_permission_timer(mut e, "${session_id}:${request_id}")
+        },
+    }
+}
+
+priv fn on_idle(
+    mut e: Events,
+    guests: Vec<std.json.Value>,
+    payload: std.json.Value,
+    directory: str,
+    now_ms: u64,
+    mut out: Vec<Delivery>,
+) needs { World } {
+    let .Some(session_id) = session_id_of(payload.clone()) else { return }
+    if field(field(payload.clone(), "properties"), "aborted").as_bool() == .Some(true) {
+        delete_asks(mut e, session_id.clone())
+        clear_permission_asks(mut e, session_id)
+        return
+    }
+    if has_any_ask(e.clone(), session_id.clone()) { return }
+    if last_terminal_at(e.clone(), session_id.clone()) is .Some(previous_opt) {
+        if previous_opt is .Some(previous) {
+            if now_ms < previous || now_ms - previous < SESSION_EVENT_IDLE_DEDUPE_MS { return }
+        }
+    }
+    let subs = subscribers_for(guests.clone(), "turn-finished".clone())
+    if subs.is_empty() { last_terminal_set(mut e, session_id, .None); return }
+    if has_working_children(session_id.clone(), directory.clone()) {
+        last_terminal_set(mut e, session_id, .None)
+        return
+    }
+    if has_active_goal(.Some(session_id.clone()), directory.clone()) {
+        last_terminal_set(mut e, session_id, .None)
+        return
+    }
+    if World.in_review(session_id.clone()) {
+        last_terminal_set(mut e, session_id, .None)
+        return
+    }
+    last_terminal_set(mut e, session_id, .Some(now_ms))
+    announce(mut e, "turn-finished".clone(), payload, directory, subs, .None, .None, .None, now_ms, mut out)
+}
+
+priv fn on_error(
+    mut e: Events,
+    guests: Vec<std.json.Value>,
+    payload: std.json.Value,
+    directory: str,
+    now_ms: u64,
+    mut out: Vec<Delivery>,
+) needs { World } {
+    let .Some(session_id) = session_id_of(payload.clone()) else { return }
+    delete_asks(mut e, session_id.clone())
+    clear_permission_asks(mut e, session_id)
+    let subs = subscribers_for(guests, "turn-failed".clone())
+    if subs.is_empty() { return }
+    announce(mut e, "turn-failed".clone(), payload, directory, subs, .None, .None, .None, now_ms, mut out)
+}
+
+priv fn event_info_id(props: std.json.Value) -> Option<str> {
+    let info_id = field(field(props, "info"), "id")
+    let raw = if !info_id.is_null() { info_id } else { field(props, "sessionID") }
+    nonempty(raw)
+}
+
+priv fn handle(
+    mut e: Events,
+    guests: Vec<std.json.Value>,
+    payload: std.json.Value,
+    directory: str,
+    now_ms: u64,
+    mut out: Vec<Delivery>,
+) needs { World } {
+    let kind = field(payload.clone(), "type").as_str() ?? return
+    let props = field(payload.clone(), "properties")
+    match kind {
+        "session.idle" => {
+            busy_delete(mut e, session_id_of(payload.clone()))
+            on_idle(mut e, guests, payload, directory, now_ms, mut out)
+        },
+        "session.error" => {
+            busy_delete(mut e, session_id_of(payload.clone()))
+            on_error(mut e, guests, payload, directory, now_ms, mut out)
+        },
+        "permission.asked" => on_permission_asked(mut e, payload, directory, now_ms),
+        "permission.replied" => on_permission_replied(mut e, payload),
+        "session.status" => {
+            let .Some(session_id) = session_id_of(payload.clone()) else { return }
+            let status_type = field(field(props, "status"), "type").as_str()
+            if status_type == .Some("idle".clone()) { busy_delete(mut e, .Some(session_id.clone())) }
+            if status_type != .Some("busy".clone()) { return }
+            last_terminal_delete(mut e, session_id.clone())
+            if busy_has(e.clone(), session_id.clone()) { return }
+            busy_add(mut e, session_id)
+            on_lifecycle(mut e, guests, "turn-started".clone(), payload, directory, now_ms, mut out)
+        },
+        "session.created" => on_lifecycle(mut e, guests, "session-created".clone(), payload, directory, now_ms, mut out),
+        "session.deleted" => {
+            let id = event_info_id(props)
+            on_lifecycle(mut e, guests, "session-deleted".clone(), payload, directory, now_ms, mut out)
+            if id is .Some(session_id) {
+                parent_delete(mut e, session_key(.Some(session_id.clone())))
+                busy_delete(mut e, .Some(session_id.clone()))
+                archived_delete(mut e, .Some(session_id))
+            }
+        },
+        "session.archived" => on_archived(mut e, guests, payload, directory, now_ms, mut out),
+        "openchamber:session-archived" => {
+            if field(props, "archivedAt").is_number() {
+                on_archived(mut e, guests, payload, directory, now_ms, mut out)
+            } else {
+                archived_delete(mut e, session_id_of(payload))
+            }
+        },
+        "session.unarchived" => archived_delete(mut e, session_id_of(payload)),
+        "session.updated" | "session.patched" => {
+            if event_info_id(props) is .Some(session_id) {
+                parent_delete(mut e, session_key(.Some(session_id)))
+            }
+        },
+        "form.created" => {
+            let form = field(props.clone(), "form")
+            if !has_form_id(form.clone()) || field(props, "sessionID").as_str() == .Some("global".clone()) { return }
+            let form_id = nonempty(field(form.clone(), "id")) ?? return
+            let ask = form_ask_of(form)
+            on_question(mut e, guests, payload, directory, "form:${form_id}".clone(), ask, now_ms, mut out)
+        },
+        "form.settled" => {
+            let .Some(session_id) = session_id_of(payload.clone()) else { return }
+            let .Some(form_id) = nonempty(field(props, "formID")) else { return }
+            remove_ask(mut e, session_id, "form:${form_id}")
+        },
+        "openchamber:page-waiting" => {
+            let page = field(props.clone(), "page")
+            if !has_form_id(page.clone()) { return }
+            let page_id = nonempty(field(page.clone(), "id")) ?? return
+            let title = if field(page, "title").as_str() is .Some(value) { value.clone() } else { "" }
+            let ask = std.json.object()
+            ask.push("kind", .Str("page".clone()))
+            ask.push("id", .Str(page_id.clone()))
+            ask.push("title", .Str(title))
+            on_question(mut e, guests, payload, directory, "page:${page_id}".clone(), ask.finish(), now_ms, mut out)
+        },
+        "openchamber:page-settled" => {
+            let .Some(session_id) = session_id_of(payload.clone()) else { return }
+            let .Some(page_id) = nonempty(field(props, "pageID")) else { return }
+            remove_ask(mut e, session_id, "page:${page_id}")
+        },
+        _ => {},
+    }
+}
+
+pub fn Events.note(
+    mut e: Events,
+    guests: Vec<std.json.Value>,
+    payload: std.json.Value,
+    directory: str,
+    now_ms: u64,
+) -> Vec<Delivery> needs { World } {
+    let out: Vec<Delivery> = []
+    if e.stopped { return out }
+    if !payload.is_object() { return out }
+    pump_ready(mut e, mut out)
+    handle(mut e, guests, payload, directory, now_ms, mut out)
+    out
+}
+
+pub fn Events.due(mut e: Events, guests: Vec<std.json.Value>, now_ms: u64) -> Vec<Delivery> needs { World } {
+    let out: Vec<Delivery> = []
+    if e.stopped { return out }
+    pump_ready(mut e, mut out)
+    let fired: Vec<PermissionTimer> = []
+    loop {
+        let found: i64 = -1
+        for i in 0..e.permission_timers.len() {
+            if e.permission_timers[i].due_at <= now_ms {
+                if found < 0 || e.permission_timers[i].due_at < e.permission_timers[found.to_u64()].due_at {
+                    found = i.to_i64()
+                }
+            }
+        }
+        if found < 0 { break }
+        let idx = found.to_u64()
+        fired.push(e.permission_timers[idx].clone())
+        let rest: Vec<PermissionTimer> = []
+        for i in 0..e.permission_timers.len() {
+            if i != idx { rest.push(e.permission_timers[i].clone()) }
+        }
+        e.permission_timers = rest
+    }
+    for timer in fired {
+        if !has_ask(e.clone(), timer.session_id.clone(), timer.ask_key.clone()) { continue }
+        if permission_delivered(e.clone(), timer.key.clone()) { continue }
+        let subs = subscribers_for(guests.clone(), "permission-asked".clone())
+        mark_permission_delivered(mut e, timer.key.clone())
+        if subs.is_empty() { continue }
+        let permission = std.json.object()
+        permission.push("requestId", .Str(timer.request_id.clone()))
+        announce(mut e, "permission-asked".clone(), timer.payload.clone(), timer.directory.clone(), subs, .Some(permission.finish()), .None, .None, now_ms, mut out)
+    }
+    out
+}
+
+pub fn Events.next_due(e: Events) -> Option<u64> {
+    let earliest: Option<u64> = .None
+    for timer in e.permission_timers.clone() {
+        match earliest {
+            .Some(current) => if timer.due_at < current { earliest = .Some(timer.due_at) },
+            .None => earliest = .Some(timer.due_at),
+        }
+    }
+    earliest
+}
+
+priv fn parse_result_schema(parsed: Option<std.json.Value>) -> Option<(bool, str)> {
+    let .Some(value) = parsed else { return .None }
+    if !value.is_object() { return .None }
+    let keys = occonfig.names(value.clone())
+    let ok_value = field(value.clone(), "ok")
+    if ok_value.as_bool() == .Some(true) {
+        if keys.len() != 1 || keys[0] != "ok" { return .None }
+        return .Some((true, ""))
+    }
+    if ok_value.as_bool() == .Some(false) {
+        if keys.len() != 2 || !keys.contains("ok".clone()) || !keys.contains("error".clone()) { return .None }
+        let error = field(value, "error").as_str() ?? return .None
+        let length = occonfig.js_length(error.clone())
+        if length < 1 || length > SESSION_EVENT_ERROR_MAX { return .None }
+        return .Some((false, error.clone()))
+    }
+    .None
+}
+
+priv fn fail_queue(mut e: Events, idx: u64, kind: str, reason: str, now_ms: u64) needs { World } {
+    let gid = e.queues[idx].id.clone()
+    e.queues[idx].items = []
+    e.queues[idx].backoff_until = now_ms + SESSION_EVENT_FAILURE_BACKOFF_MS
+    e.queues[idx].warned_full = false
+    World.warn("[session-events] ${gid}: delivering ${kind} failed (${reason}); its events are dropped for the next ${SESSION_EVENT_FAILURE_BACKOFF_MS / 1000} s")
+}
+
+priv fn explain_no_service(mut e: Events, idx: u64, message: str) needs { World } {
+    if e.queues[idx].warned_no_service { return }
+    let .Some(guests) = World.guests() else { return }
+    let gid = e.queues[idx].id.clone()
+    let found = false
+    for guest in guests {
+        if text(guest.clone(), "id") == gid && is_session_event_subscriber(guest.clone()) { found = true }
+    }
+    if !found { return }
+    e.queues[idx].warned_no_service = true
+    World.warn("[session-events] ${gid}: its service cannot be started (${message}); no event reaches it until that is fixed")
+}
+
+pub fn Events.delivered(
+    mut e: Events,
+    guest_id: str,
+    delivery: Delivery,
+    answer: Result<(u16, str), (str, str)>,
+    now_ms: u64,
+) -> Option<Reply> needs { World } {
+    if e.stopped { return .None }
+    let idx_i = queue_index(e.queues.clone(), guest_id)
+    if idx_i < 0 { return .None }
+    let idx = idx_i.to_u64()
+    if !e.queues[idx].running { return .None }
+    let kind = if !e.queues[idx].current_type.is_empty() {
+        e.queues[idx].current_type.clone()
+    } else {
+        if field(field(delivery.body, "event"), "type").as_str() is .Some(value) { value.clone() } else { "".clone() }
+    }
+    e.queues[idx].running = false
+    match answer {
+        .Err((code, message)) => {
+            if code == "NO_SERVICE" || code == "DISABLED" || code == "CANCELLED" {
+                e.queues[idx].items = []
+                e.queues[idx].warned_full = false
+                if code == "NO_SERVICE" { explain_no_service(mut e, idx, message) }
+                return .None
+            }
+            let label = if code.is_empty() { "error".clone() } else { code }
+            fail_queue(mut e, idx, kind, "${label}: ${message}", now_ms)
+            return .None
+        },
+        .Ok((status, body_text)) => {
+            let parsed: Option<std.json.Value> = if status == 200 { .Some(std.json.Value.parse(body_text) ?? .Null) } else { .None }
+            match parse_result_schema(parsed) {
+                .Some((true, _)) => {
+                    e.queues[idx].warned_no_service = false
+                    if e.queues[idx].items.is_empty() { e.queues[idx].warned_full = false }
+                    return .Some(Reply { ok: true, error: "" })
+                },
+                .Some((false, error)) => {
+                    fail_queue(mut e, idx, kind, "the service answered \"${error}\"", now_ms)
+                    return .Some(Reply { ok: false, error })
+                },
+                .None => {
+                    fail_queue(mut e, idx, kind, "HTTP ${status} with an unexpected body", now_ms)
+                    return .None
+                },
+            }
+        },
+    }
+}
+
+pub fn Events.reconcile(mut e: Events) needs { World } {
+    let .Some(guests) = World.guests() else { return }
+    let old = e.queues.clone()
+    e.queues = []
+    for queue in old {
+        let found: Option<std.json.Value> = .None
+        for guest in guests.clone() {
+            if is_session_event_subscriber(guest.clone()) && text(guest.clone(), "id") == queue.id {
+                found = .Some(guest.clone())
+                break
+            }
+        }
+        if found is .Some(guest) {
+            let next = queue.clone()
+            next.guest = guest
+            next.backoff_until = 0
+            next.warned_no_service = false
+            e.queues.push(next)
+        }
+    }
+}
+
+pub fn Events.stop(mut e: Events) {
+    e.stopped = true
+    e.permission_timers = []
+    e.queues = []
+    e.parent_cache = []
+    e.open_asks = []
+}

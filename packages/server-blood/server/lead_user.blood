@@ -2,7 +2,7 @@ namespace server
 
 // What the user does with a lead from the app, as session-lead/actions.ts does it.
 
-priv const LEAD_USER: str = "lead.answer lead.avatar lead.readBrief lead.handover lead.boardView lead.readReview lead.overview lead.refreshOverview lead.poolDetails"
+priv const LEAD_USER: str = "lead.answer lead.avatar lead.readBrief lead.handover lead.boardView lead.readReview lead.overview lead.refreshOverview lead.strategy lead.poolDetails"
 priv const LEAD_ONLY: str = "This session is not a lead. Only the user makes an existing session a lead, from its menu."
 priv const LEAD_GONE: str = "The user turned this session back into an ordinary one just now. Nothing was saved."
 priv const LEAD_ANSWER_SHAPE: str = "sessionId is required; add and remove are lists of <id>@<at>"
@@ -245,6 +245,9 @@ priv fn lead_panel_shape(action: str, input: std.json.Value) fails { ServiceStop
     let locale = queue_value(input,"locale")
     let worded = input.get_view("locale").is_none() || (locale.as_str() ?? "x".repeat(65)).len() <= 64
     if action == "lead.refreshOverview" && (!queue_value(input,"sessionId").is_str() || !worded) { fail lead_stop(400,"sessionId is required and locale must be a string") }
+    if action == "lead.strategy" && (!queue_value(input,"sessionId").is_str() || !worded || queue_value(input,"enabled").as_bool().is_none()) {
+        fail lead_stop(400,"A sessionId and enabled boolean are required; locale must be a string")
+    }
     if action == "lead.poolDetails" {
         let named = true
         for key in ["sessionId","poolId"] { if field_text(input,key).is_empty() { named = false } }
@@ -296,10 +299,14 @@ priv fn lead_user_run(call: occaller.Call, config: Access, pages: std.sync.Share
     let id = field_text(input,"sessionId")
     let row = lead_required(config,id)?
     if call.action == "lead.overview" { lead_overview_shape(input)? }
+    if call.action == "lead.strategy" {
+        if !review_switch(config,pages,queue,id,queue_flag(input,"enabled")) { fail lead_stop(500,"Lead unavailable") }
+    }
     let scoped = project_scoped(config,field_text(queue_value(row,"location"),"directory"))
     scoped.watch_owner = id.clone()
     scoped.lead_private = true
-    let reply = lead_panel_read(scoped,call.action,input)
+    if call.action == "lead.overview" || call.action == "lead.strategy" { lead_clock_save(config,pages,queue) }
+    let reply = lead_panel_read(scoped,pages,call.action,input)
     if reply.status != 200 { fail lead_stop(reply.status,reply.body.as_str() ?? "Lead unavailable") }
     reply.body
 }

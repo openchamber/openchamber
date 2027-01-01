@@ -1,0 +1,514 @@
+namespace server
+
+// Waits of the chats: alarms, timers and scripts, as extension-waits/runtime.ts
+// kept them. One list holds every chat of the profile, whatever its folder. It
+// lives inside QueueOwner and is written to `extension-waits.json` at each change.
+
+priv const WAITS_FILE: str = "extension-waits.json"
+priv const WAITS_MAX: u64 = 200
+priv const WAITS_PER_CHAT: u64 = 20
+priv const WAITS_QUIET: u64 = 500
+priv const WAITS_TRIES: u64 = 8
+priv const WAITS_LANES: u64 = 4
+priv const WAITS_GRACE: u64 = 300000
+
+priv struct WaitBoard {
+    // The list changed since the last look at the clock.
+    priv rang: bool = false
+    priv loaded: bool = false
+    priv loading: bool = false
+    // The file could not be read. The next call or a new link to OpenCode tries again.
+    priv stuck: bool = false
+    priv rows: Vec<ocwait.Saved> = []
+    priv revision: u64 = 0
+    // The link to OpenCode as the waits last saw it.
+    priv joined: bool = false
+    // Chats that hear a wake, and when, on the clock that never jumps.
+    priv arms: Map<str, u64> = Map.new()
+    priv delivering: Set<str> = Set.new()
+    priv retries: Map<str, u64> = Map.new()
+    priv failures: Map<str, u64> = Map.new()
+    priv rotated: Set<str> = Set.new()
+    priv checking: Set<str> = Set.new()
+    priv ended: Vec<str> = []
+    priv deleted: Vec<str> = []
+    priv reserved: Map<str, u64> = Map.new()
+    // Automations of scripts that are over, and when to look for lost ones.
+    priv release: Vec<str> = []
+    priv orphans: u64 = 0
+    priv collecting: bool = false
+    priv version: str = ""
+    priv version_at: u64 = 0
+}
+
+priv enum WaitTurn { Nothing, Load, Check(Vec<ocwait.Saved>), Wake(str), Gone(str), Release(str), Orphans }
+
+priv fn waits_url(rows: Vec<ocwait.Saved>, session: str) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for w in rows { if session.is_empty() || w.session == session { out.push(w.shown()) } }
+    octasks.list(out)
+}
+
+priv fn WaitBoard.ready(b: WaitBoard, session: str) -> Option<ocwait.Saved> {
+    for w in b.rows { if w.session == session && w.wake.is_some() && !b.retries.contains(w.id) { return .Some(w.clone()) } }
+    .None
+}
+
+priv fn WaitBoard.current(b: WaitBoard, id: str) -> Option<ocwait.Saved> {
+    for w in b.rows { if w.id == id { return .Some(w.clone()) } }
+    .None
+}
+
+// Each call starts the quiet time again. `idle` leaves a running one alone.
+priv fn WaitBoard.arm(mut b: WaitBoard, session: str, at: u64, idle: bool = false) {
+    if !b.joined || b.ready(session).is_none() || idle && b.arms.contains(session) { return }
+    b.arms.insert(session.clone(), at)
+}
+
+priv fn WaitBoard.event(mut b: WaitBoard, kind: str, session: str) {
+    if kind == "session.deleted" {
+        b.deleted.push(session.clone())
+        if b.deleted.len() > WAITS_MAX { let _ = try b.deleted.remove(0) }
+        b.ended.push("-$session")
+    } else { b.ended.push(session.clone()) }
+}
+
+priv fn waits_event(mut b: WaitBoard, payload: std.json.Value) {
+    let kind = field_text(payload, "type")
+    if b.rows.is_empty() && kind != "session.deleted" { return }
+    let data = queue_value(payload, "data")
+    let idle = kind == "session.idle" || kind == "session.execution.succeeded" || kind == "session.execution.failed" || kind == "session.execution.interrupted" ||
+        kind == "session.status" && field_text(queue_value(data, "status"), "type") == "idle"
+    if !idle && kind != "session.deleted" { return }
+    let id = field_text(data, "sessionID")
+    if id.is_empty() { id = field_text(data, "id") }
+    if !id.is_empty() { b.event(kind, id) }
+}
+
+/// What may start now, and in how many milliseconds something else is due.
+priv fn WaitBoard.due(mut b: WaitBoard, online: bool, wall: u64, clock: u64) -> (bool, u64) {
+    b.rang = false
+    if !b.loaded {
+        if online && !b.joined { b.stuck = false }
+        b.joined = online
+        return (!b.loading && !b.stuck, 1000)
+    }
+    if online && !b.joined {
+        b.joined = true
+        b.failures = Map.new()
+        b.retries = Map.new()
+        b.orphans = std.num.max(clock, 1)
+        for w in mut b.rows { if w.script() && w.wake.is_none() && w.failing.is_some() { w.due = std.num.min(w.due, wall) } }
+        for w in b.rows.clone() { if w.wake.is_some() { b.arm(w.session, clock) } }
+    }
+    b.joined = online
+    for id in std.mem.replace(mut b.ended, []) { if id.starts_with("-") { b.ended.push(id.clone()) } else { b.arm(id, clock + WAITS_QUIET) } }
+    for id in b.retries.keys() {
+        if (b.retries.lookup(id) ?? 0) > clock { continue }
+        let _ = b.retries.remove(id)
+        if b.current(id) is .Some(w) { b.arm(w.session, clock) }
+    }
+    let next: u64 = 1000
+    let now = !b.ended.is_empty() || !b.release.is_empty() || b.orphans != 0 && b.orphans <= clock && !b.collecting
+    for w in b.rows {
+        if w.wake.is_some() || b.checking.contains(w.id) || w.asks() && !online { continue }
+        if w.due <= wall { now = true } else { next = std.num.min(next, w.due - wall) }
+    }
+    for (id, at) in b.arms.entries() {
+        if !online || b.delivering.contains(id) { continue }
+        if at <= clock { now = true } else { next = std.num.min(next, at - clock) }
+    }
+    for (_, at) in b.retries.entries() { next = std.num.min(next, at - clock) }
+    (now, next)
+}
+
+// Something to do that no clock tells about beforehand.
+pub fn WaitBoard.calls(b: WaitBoard, clock: u64) -> bool {
+    if b.rang || !b.ended.is_empty() || !b.release.is_empty() { return true }
+    if b.joined { for (id, at) in b.arms.entries() { if at <= clock && !b.delivering.contains(id) { return true } } }
+    false
+}
+
+priv fn WaitBoard.take(mut b: WaitBoard, online: bool, wall: u64, clock: u64) -> WaitTurn {
+    if !b.loaded {
+        if b.loading || b.stuck { return .Nothing }
+        b.loading = true
+        return .Load
+    }
+    if (try b.ended.remove(0)) is .Ok(id) { return .Gone(id[1..id.len()].clone()) }
+    let due: Vec<ocwait.Saved> = []
+    for w in b.rows {
+        if w.wake.is_none() && w.due <= wall && !b.checking.contains(w.id) && (online || !w.asks()) { due.push(w.clone()) }
+    }
+    // Timers ring together and at once. Each other one takes a lane, so a slow answer holds up no others.
+    let timers: Vec<ocwait.Saved> = []
+    for w in due { if w.rings() { timers.push(w.clone()) } }
+    if !timers.is_empty() { due = timers } else if due.len() > 1 { due = [due[0].clone()] }
+    if !due.is_empty() {
+        for w in due { let _ = b.checking.insert(w.id.clone()) }
+        return .Check(move due)
+    }
+    if online {
+        for (id, at) in b.arms.entries() {
+            if at > clock || b.delivering.contains(id) { continue }
+            let session = id.clone()
+            let _ = b.arms.remove(session)
+            if b.ready(session).is_none() { return b.take(online, wall, clock) }
+            let _ = b.delivering.insert(session.clone())
+            return .Wake(session)
+        }
+    }
+    if (try b.release.remove(0)) is .Ok(id) { return .Release(id) }
+    if b.orphans != 0 && b.orphans <= clock && !b.collecting && online { b.orphans = 0; b.collecting = true; return .Orphans }
+    .Nothing
+}
+
+priv fn waits_tell(mut q: QueueOwner, sessions: Vec<str>) {
+    let told: Set<str> = Set.new()
+    for session in sessions {
+        if !told.insert(session.clone()) { continue }
+        let body = octasks.fields([("revision", .from_u64(q.waits.revision)), ("sessionID", .Str(session.clone())), ("waits", waits_url(q.waits.rows, session))])
+        q.events.push("{\"type\":\"openchamber:extension-waits.updated\",\"properties\":${body.encode()}}")
+    }
+}
+
+priv fn waits_load(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
+    if queue.with_mutex({ mut q => q.waits.loaded }) { return }
+    let file = "${config.profile.path}/$WAITS_FILE"
+    let now = machine_time()
+    let found: (Vec<ocwait.Saved>, u64) = ([], 0)
+    let raw: Option<str> = .Some(std.sys.Fs.read_text(file) catch {
+        std.sys.IoError { kind: .NotFound, .. } => "",
+        _ => {
+            std.sys.Stdio.eprintln("[extension-waits] $WAITS_FILE could not be read")
+            queue.with_mutex { mut q => q.waits.loading = false; q.waits.stuck = true }
+            fail ServiceStop { status: 500, message: "Failed to load waits" }
+        },
+    })
+    if raw is .Some(text) && !(text.is_empty() && !(std.sys.Fs.exists(file) ?? true)) {
+        if ocwait.saved_read(text, now) is .Some(read) { found = read.clone() } else {
+            let backup = "$file.corrupt-$now"
+            std.sys.Fs.rename(file, backup) ?? ()
+            std.sys.Stdio.eprintln("[extension-waits] file was unreadable and moved to $backup")
+        }
+    }
+    queue.with_mutex { mut q =>
+        q.waits.loading = false
+        if q.waits.loaded { return }
+        q.waits.joined = false
+        let (rows, revision) = found
+        q.waits.rows = rows.clone()
+        q.waits.revision = std.num.max(revision, now)
+        q.waits.loaded = true
+    }
+}
+
+// Changes the list and writes it down. A list that cannot be written stays as it was, unless the change
+// already happened to a wait: then memory is right and the next write brings the file up to date.
+priv fn waits_change(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, apply: (Vec<ocwait.Saved>) -> Option<(Vec<ocwait.Saved>, Vec<str>)>, silent: bool = false, keep: bool = false) -> bool
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { ServiceStop } {
+    let (changed, written) = queue.with_mutex { mut q =>
+        let .Some((next, sessions)) = apply(q.waits.rows) else { return (false, true) }
+        let before = std.mem.replace(mut q.waits.rows, next)
+        if !silent { q.waits.revision += 1 }
+        let written = occonfig.write_atomic("${config.profile.path}/$WAITS_FILE", ocwait.saved_text(q.waits.rows, q.waits.revision, machine_time()), true)
+        if !written && !keep { q.waits.rows = before; q.waits.revision += 1 }
+        q.waits.rang = true
+        if !silent { waits_tell(mut q, sessions) }
+        (true, written)
+    }
+    if !written { fail ServiceStop { status: 500, message: "the file could not be written" } }
+    changed
+}
+
+// Takes waits out. The answer names those that were still there.
+priv fn waits_drop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ids: Vec<str>, session: str, pending: bool = false) -> Vec<ocwait.Saved>
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { ServiceStop } {
+    if ids.is_empty() { return [] }
+    let gone: Vec<ocwait.Saved> = []
+    let clock = task_clock()
+    let changed = try waits_change(config, queue, { rows =>
+        let left: Vec<ocwait.Saved> = []
+        gone = []
+        for w in rows { if ids.contains(w.id) && !(pending && w.wake.is_some()) { gone.push(w.clone()) } else { left.push(w.clone()) } }
+        if gone.is_empty() { .None } else { .Some((left, [session.clone()])) }
+    })
+    if changed is .Err(why) {
+        queue.with_mutex { mut q => q.waits.arm(session, clock + WAITS_QUIET, true) }
+        fail why.clone()
+    }
+    if gone.is_empty() { return [] }
+    queue.with_mutex { mut q =>
+        for w in gone {
+            let _ = q.waits.failures.remove(w.id)
+            let _ = q.waits.rotated.remove(w.id)
+            let _ = q.waits.retries.remove(w.id)
+            if !w.automation().is_empty() { q.waits.release.push(w.automation()) }
+        }
+        if q.waits.ready(session).is_none() { let _ = q.waits.arms.remove(session) } else { q.waits.arm(session, clock + WAITS_QUIET, true) }
+    }
+    gone
+}
+
+// A request to OpenCode. Status 0 means that no answer came.
+priv fn waits_ask(config: Access, method: str, path: str, body: Option<str> = .None) -> (u16, std.json.Value, str) needs { http.Client } {
+    let .Some(req) = signed_request(config, path, body, method == "DELETE", false) else { return (0, .Null, "fetch failed") }
+    let reply = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout { connect_ms: 15000, headers_ms: 15000, idle_ms: 15000, total_ms: 15000 })) catch {
+        _ => return (0, .Null, "fetch failed"),
+    }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
+    if reply.status >= 200 && reply.status < 300 { return (reply.status, service_data(doc), "") }
+    let said = std.text.from_utf8_lossy(reply.body)
+    (reply.status, doc, "OpenCode $method $path failed with ${reply.status}${if said.is_empty() { "" } else { ": ${octasks.clip(said, 200)}" }}")
+}
+
+priv fn waits_version(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> str needs { http.Client, std.sys.Clock } {
+    let now = machine_time()
+    let known = queue.with_mutex { mut q => if !q.waits.version.is_empty() && now < q.waits.version_at + 60000 { q.waits.version.clone() } else { "" } }
+    if !known.is_empty() { return known }
+    let (_, doc, _) = waits_ask(config, "GET", "/api/info")
+    let version = field_text(doc, "version")
+    queue.with_mutex { mut q => q.waits.version = version.clone(); q.waits.version_at = now }
+    version
+}
+
+priv enum WaitChat { Active, Archived, Unknown }
+
+priv fn waits_chat(config: Access, session: str) -> WaitChat needs { http.Client, std.sys.Fs, std.sys.Clock } {
+    if archive_kept(config, session) is .Some(at) { return if at.as_f64().is_some() { .Archived } else { .Active } }
+    let (status, doc, _) = waits_ask(config, "GET", "/api/session/${service_part(session)}")
+    if status == 404 && field_text(doc, "_tag") == "SessionNotFoundError" { return .Active }
+    if status < 200 || status >= 300 { return .Unknown }
+    if queue_value(queue_value(doc, "time"), "archived").as_f64().is_some() { .Archived } else { .Active }
+}
+
+// Checks.
+
+priv fn waits_store(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, checked: Vec<ocwait.Saved>, tell: Vec<str>) needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    let _ = try waits_change(config, queue, { rows =>
+        let out: Vec<ocwait.Saved> = []
+        for w in rows {
+            let next = w.clone()
+            for c in checked { if c.id == w.id && w.wake.is_none() { next = c.clone() } }
+            out.push(move next)
+        }
+        .Some((out, tell.clone()))
+    }, tell.is_empty(), true)
+}
+
+priv fn waits_check(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, due: Vec<ocwait.Saved>)
+    needs { std.sys.Stdio, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
+    let rung: Vec<ocwait.Saved> = []
+    let chats: Vec<str> = []
+    let rest: Vec<ocwait.Saved> = []
+    for w in due {
+        if !w.rings() { rest.push(w.clone()); continue }
+        let next = w.clone()
+        let n = queue_value(w.args, "minutes").as_u64() ?? 0
+        next.wake = .Some(ocwait.Wake { ended: false, summary: "${if n == 1 { "1 minute" } else { "$n minutes" }} passed." })
+        chats.push(w.session.clone())
+        rung.push(move next)
+    }
+    if !rung.is_empty() {
+        waits_store(config, queue, rung, chats)
+        let clock = task_clock()
+        queue.with_mutex { mut q => for id in chats { q.waits.arm(id, clock) } }
+    }
+    if !rest.is_empty() {
+        let checked: Vec<ocwait.Saved> = []
+        let tell: Vec<str> = []
+        for w in rest {
+            let chat = waits_chat(config, w.session)
+            if chat is .Archived { let _ = try waits_drop(config, queue, [w.id.clone()], w.session); continue }
+            let next = w.clone()
+            if w.script() {
+                let id = w.automation()
+                let (status, doc, _) = if id.is_empty() { (0u16, std.json.Value.Null, "") } else { waits_ask(config, "GET", "/api/experimental/automation/${service_part(id)}") }
+                if !next.script_checked(status, doc, machine_time()) { std.sys.Stdio.eprintln("[extension-waits] a script wait could not be checked: $status") }
+            } else if w.guest.is_empty() && w.kind == "alarm" {
+                let scope = service_scope(config, w.directory.as_str() ?? config.root)
+                let (members, available) = alarm_observe(scope, w.session, w.alarm_wants())
+                if !next.alarm_checked(machine_time(), members, available) { let _ = try waits_drop(config, queue, [w.id.clone()], w.session); continue }
+            } else { next.due = machine_time() + 60000 }
+            if next.wake.is_some() || next.label != w.label { tell.push(w.session.clone()) }
+            checked.push(move next)
+        }
+        waits_store(config, queue, checked, tell)
+        let clock = task_clock()
+        queue.with_mutex { mut q => for id in tell { q.waits.arm(id, clock, true) } }
+    }
+    queue.with_mutex { mut q => for w in due { let _ = q.waits.checking.remove(w.id) } }
+}
+
+// Wakes.
+
+priv fn waits_retry(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, w: ocwait.Saved, why: str, status: u16 = 0) needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+    let clock = task_clock()
+    let count = queue.with_mutex { mut q =>
+        if q.stopped || !q.online || q.waits.current(w.id).is_none() { return 0 }
+        let count = (q.waits.failures.lookup(w.id) ?? 0) + 1
+        q.waits.failures.insert(w.id.clone(), count)
+        if count < WAITS_TRIES { q.waits.retries.insert(w.id.clone(), clock + std.num.min(2000u64 << (count - 1), 60000)) }
+        count
+    }
+    if count < WAITS_TRIES { return }
+    std.sys.Stdio.eprintln("[extension-waits] giving up waking ${w.session} (waitId=${w.id}${if status == 0 { "" } else { " status=$status" }} reason=delivery-failed): $why")
+    let _ = try waits_drop(config, queue, [w.id.clone()], w.session)
+}
+
+priv fn waits_settle(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, w: ocwait.Saved, ids: Vec<str>) needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+    let done = try waits_drop(config, queue, ids, w.session)
+    if done is .Err(why) { waits_retry(config, queue, w, "the wait could not be removed: ${why.message}") }
+}
+
+// Chooses the ID of the message and writes it down before the message goes out.
+priv fn waits_name(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, w: ocwait.Saved, before: str) -> str
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let next = sleep_message_id(machine_time()) catch { _ => fail ServiceStop { status: 500, message: "no random numbers" } }
+    let named = waits_change(config, queue, { rows =>
+        let out = rows.clone()
+        let found = false
+        for row in mut out {
+            if row.id != w.id { continue }
+            let .Some(k) = row.wake else { return .None }
+            if k.message != before { return .None }
+            row.wake = .Some(ocwait.Wake { ended: k.ended, summary: k.summary.clone(), message: next.clone() })
+            found = true
+        }
+        if found { .Some((out, [])) } else { .None }
+    })?
+    if named { next } else { "" }
+}
+
+priv fn waits_still(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str) -> bool {
+    queue.with_mutex { mut q => !q.stopped && q.waits.current(id).is_some() }
+}
+
+priv fn waits_wake(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: str)
+    needs { std.os.Libc, std.sys.Stdio, http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let found: Option<ocwait.Saved> = queue.with_mutex { mut q => if q.stopped || !q.online { .None } else { q.waits.ready(session) } }
+    let .Some(w) = found else { return }
+    let chat = waits_chat(config, session)
+    if !waits_still(queue, w.id) { return }
+    match chat {
+        .Unknown => { waits_retry(config, queue, w, "could not read the session archive state"); return },
+        .Archived => {
+            let all = queue.with_mutex { mut q => let out: Vec<str> = []; for row in q.waits.rows { if row.session == session { out.push(row.id.clone()) } }; out }
+            waits_settle(config, queue, w, all)
+            return
+        },
+        .Active => {},
+    }
+    let id = if w.wake is .Some(k) { k.message.clone() } else { "" }
+    if id.is_empty() {
+        id = waits_name(config, queue, w, "") catch { ServiceStop { message, .. } => { waits_retry(config, queue, w, "the wake could not be saved: $message"); return } }
+        if id.is_empty() { return }
+    }
+    // A taken ID is asked once more, as the message may be there already, and then replaced.
+    for attempt in 0..3 {
+        let (status, _, why) = waits_ask(config, "POST", "/api/session/${service_part(session)}/synthetic", .Some(w.message(id).encode()))
+        if status >= 200 && status < 300 { break }
+        if status == 404 {
+            std.sys.Stdio.eprintln("[extension-waits] dropping wake (waitId=${w.id} sessionID=$session messageID=$id status=404 reason=session-not-found)")
+            break
+        }
+        if status != 409 || attempt == 2 { waits_retry(config, queue, w, why, status); return }
+        if !waits_still(queue, w.id) { return }
+        if attempt == 0 { continue }
+        if queue.with_mutex({ mut q => q.waits.rotated.contains(w.id) }) { waits_retry(config, queue, w, why, status); return }
+        let next = waits_name(config, queue, w, id) catch { ServiceStop { message, .. } => { waits_retry(config, queue, w, message); return } }
+        if next.is_empty() { return }
+        queue.with_mutex { mut q => let _ = q.waits.rotated.insert(w.id.clone()) }
+        id = next
+    }
+    waits_settle(config, queue, w, [w.id.clone()])
+}
+
+// Automations.
+
+priv fn waits_release(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str) needs { std.sys.Stdio, http.Client, std.sys.Clock } {
+    let (status, _, why) = waits_ask(config, "DELETE", "/api/experimental/automation/${service_part(id)}")
+    if status >= 200 && status < 300 || status == 404 { return }
+    waits_later(queue)
+    std.sys.Stdio.eprintln("[extension-waits] the script automation $id could not be deleted yet: $why")
+}
+
+priv fn waits_later(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Clock } {
+    let at = task_clock() + WAITS_GRACE
+    queue.with_mutex { mut q => if q.waits.orphans == 0 { q.waits.orphans = at } }
+}
+
+// Removes automations of scripts that no wait knows, once they are old enough to not be a start in progress.
+priv fn waits_orphans(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Stdio, http.Client, std.sys.Clock } {
+    let version = waits_version(config, queue)
+    if version.is_empty() { waits_later(queue); return }
+    if !ocwait.scripts_supported(version) { return }
+    let (status, doc, why) = waits_ask(config, "GET", "/api/experimental/automation")
+    if status < 200 || status >= 300 || !doc.is_array() {
+        waits_later(queue)
+        std.sys.Stdio.eprintln("[extension-waits] script automations without a wait could not be cleared: $why")
+        return
+    }
+    let known = queue.with_mutex { mut q => let out: Set<str> = Set.new(); for w in q.waits.rows { let _ = out.insert(w.automation()) }; out }
+    for i in 0..doc.len() {
+        let row = doc.at(i) ?? .Null
+        let id = field_text(row, "id")
+        if id.is_empty() || field_text(row, "name") != ocwait.script_name(script_owner(config)) || known.contains(id) { continue }
+        if machine_time() < (queue_value(queue_value(row, "time"), "created").as_u64() ?? 0) + WAITS_GRACE { waits_later(queue) }
+        else { waits_release(config, queue, id) }
+    }
+}
+
+// Lanes.
+
+/// Tells the workers that something is due. The answer is how long nothing else is.
+priv fn waits_tick(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>) -> u64 needs { std.sys.Clock } {
+    if !task_runs_here(config) { return 1000 }
+    let wall = machine_time()
+    let clock = task_clock()
+    let (now, next) = queue.with_mutex { mut q => q.waits.due(q.online, wall, clock) }
+    if now { let _ = ready.try_send(1) }
+    next
+}
+
+priv fn waits_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
+    needs { std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native } {
+    loop {
+        let _ = ready.recv() ?? break
+        loop {
+            let wall = machine_time()
+            let clock = task_clock()
+            let turn: WaitTurn = queue.with_mutex { mut q => if q.stopped { .Nothing } else { q.waits.take(q.online, wall, clock) } }
+            // Others may take what is left meanwhile.
+            if !(turn is .Nothing) { let _ = ready.try_send(1) }
+            match turn {
+                .Nothing => break,
+                .Load => { let _ = try waits_load(config, queue) },
+                .Check(due) => provide { TimerGate(config, pages) } { waits_check(config, queue, due) },
+                .Wake(session) => {
+                    waits_wake(config, queue, session)
+                    let at = task_clock() + WAITS_QUIET
+                    queue.with_mutex { mut q => let _ = q.waits.delivering.remove(session); q.waits.arm(session, at, true) }
+                },
+                .Gone(session) => {
+                    let ids = queue.with_mutex { mut q => let out: Vec<str> = []; for w in q.waits.rows { if w.session == session { out.push(w.id.clone()) } }; out }
+                    let _ = try waits_drop(config, queue, ids, session)
+                },
+                .Release(id) => waits_release(config, queue, id),
+                .Orphans => {
+                    waits_orphans(config, queue)
+                    queue.with_mutex { mut q => q.waits.collecting = false }
+                },
+            }
+        }
+    }
+}
+
+priv fn waits_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
+    needs { std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, std.tasks.Tasks } {
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..WAITS_LANES { tasks.push_linear(fork { waits_lane(config, pages, queue, ready) }) }
+        tasks.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
+    }
+}

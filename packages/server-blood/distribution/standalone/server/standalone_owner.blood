@@ -3,7 +3,7 @@ namespace server
 priv fn image_serve(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, pool: http.WorkerPool, move listener: http.BoundServer,
     handle: http.ServerHandle, signals: std.sys.SignalWatcher)
-    needs { occrypt.Crypto, tls.Tls, ModelFiles, Transcribe, AsrCancellation, Sherpa, SherpaCancellation, KokoroPcm, VoiceProcs, GuestFiles, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+    needs { occlassify.Resolver, occrypt.Crypto, tls.Tls, Sherpa, KokoroPcm, VoiceProcs, GuestFiles, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
         PushDisk, PushWire, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
     provide { NoManagedZip, NoGuestWait } { owned_run(config, gate, writer, pool, move listener, handle, signals)? }
 }

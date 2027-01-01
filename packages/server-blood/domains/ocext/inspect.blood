@@ -248,5 +248,5 @@ pub fn inspect(root: str, version: str = "", installing: bool = false) -> Inspec
         if plugin_entry(plugin).is_empty() || plugin_folder(root, plugin_entry(plugin)).is_none() { return refused("invalid-opencode-plugin") }
         out.push("opencodePlugin", plugin)
     }
-    .Guest { guest: out.finish() }
+    .Guest { guest: occonfig.plain(out.finish()) }
 }

@@ -3,7 +3,11 @@
 
 // The build supplies only quoted data rows. Empty slots are unavailable.
 static const char *const rows[72] = {
+#if __has_include(<oc_page.inc>)
+#include <oc_page.inc>
+#else
     [7] = "",
+#endif
 #if __has_include(<oc_builtin.inc>)
 #include <oc_builtin.inc>
 #endif

@@ -1,0 +1,354 @@
+namespace ocschedule
+
+// The old server asked the cron-parser package for the next run. This repeats
+// its walk, because its answers on the days a clock changes follow from it: an
+// hourly job runs in both passes of a repeated hour, a job at a fixed hour runs
+// once, and a job in a skipped hour runs in the hour after it.
+
+priv struct CronField {
+    values: Vec<u64>
+    any: bool
+    last: bool = false
+}
+
+priv struct Cron {
+    second: CronField
+    minute: CronField
+    hour: CronField
+    day: CronField
+    month: CronField
+    weekday: CronField
+    // "FRIL" and "MON#2".
+    last_days: Vec<u64> = []
+    nth: u64 = 0
+}
+
+priv struct CronWalk {
+    changes: Vec<ZoneChange>
+    // Seconds since 1970.
+    at: i64
+    skipped: Option<u64> = .None
+    landed: Option<u64> = .None
+    repeated: Option<u64> = .None
+}
+
+priv struct CronDay { year: i64, month: u64, day: u64, weekday: u64 }
+
+priv fn cron_digits(text: str) -> Option<u64> {
+    if text.is_empty() || text.len() > 6 { return .None }
+    for c in text.chars() { if c < 48 || c > 57 { return .None } }
+    try std.num.parse_u64(text)
+}
+
+priv fn cron_letter(c: u8) -> bool { c >= 97 && c <= 122 }
+priv fn cron_digit(c: u8) -> bool { c >= 48 && c <= 57 }
+
+priv fn cron_named(raw: str, names: Vec<str>, start: u64) -> Option<str> {
+    let text = std.text.ascii_lower_str(raw)
+    let out = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if !(i + 3 <= text.len() && cron_letter(c) && cron_letter(text.byte(i + 1)) && cron_letter(text.byte(i + 2))) {
+            out.push(raw[i..i + 1])
+            i += 1
+            continue
+        }
+        let found: Option<u64> = .None
+        for n in 0..names.len() { if text[i..i + 3] == names[n] { found = .Some(n) } }
+        let .Some(n) = found else { return .None }
+        if i > 0 && (cron_letter(text.byte(i - 1)) || cron_digit(text.byte(i - 1)) || text.byte(i - 1) == 47) { return .None }
+        if i + 3 < text.len() {
+            let next = text.byte(i + 3)
+            let ends = raw.byte(i + 3) == 76 && (i + 4 == text.len() || !(cron_letter(text.byte(i + 4)) || cron_digit(text.byte(i + 4))))
+            if (cron_letter(next) || cron_digit(next)) && !ends { return .None }
+        }
+        out.push("${n + start}")
+        i += 3
+    }
+    .Some(out)
+}
+
+priv fn cron_list(text: str, low: u64, high: u64, letters: str, weekday: bool, mut last: Vec<u64>) -> Option<CronField> {
+    for c in text.chars() {
+        if c > 127 { return .None }
+        let one = ""
+        std.text.push_char(mut one, c)
+        if !(c >= 48 && c <= 57) && !"?,*/-$letters".contains(one) { return .None }
+    }
+    let out = CronField { values: [], any: text == "*" || text == "?", last: letters.contains("L") && text.contains("L") }
+    let marked = false
+    for part in text.split(",") {
+        if part.is_empty() { return .None }
+        let pieces = part.split("/")
+        if pieces.len() > 2 { return .None }
+        let range = if pieces[0] == "*" || pieces[0] == "?" { "$low-$high" } else { pieces[0].clone() }
+        if range.contains("*") || range.contains("?") { return .None }
+        if pieces.len() == 1 && range.contains("L") {
+            // Alone it means the last day of the month.
+            if !weekday { if range != "L" { return .None }; marked = true; continue }
+            if range.len() != 2 || !range.ends_with("L") { return .None }
+            let day = cron_digits(range[0..1].clone())?
+            if day > 7 { return .None }
+            last.push(day % 7)
+            continue
+        }
+        let step: u64 = 1
+        if pieces.len() == 2 {
+            step = cron_digits(pieces[1])?
+            if step == 0 { return .None }
+            if !range.contains("-") { range = "$range-$high" }
+        }
+        let ends = range.split("-")
+        if ends.len() > 2 { return .None }
+        let from = cron_digits(ends[0])?
+        let to = if ends.len() == 2 { cron_digits(ends[1])? } else { from }
+        if from < low || to > high || from > to { return .None }
+        if weekday && ends.len() == 2 && to % 7 == 0 && (to - from) % step == 0 && !out.values.contains(0) { out.values.push(0) }
+        let n = from
+        while n <= to {
+            // A list may not name a value twice.
+            let value = if weekday && ends.len() == 1 { n % 7 } else { n }
+            if out.values.contains(value) && !(weekday && ends.len() == 2) { return .None }
+            if !out.values.contains(value) { out.values.push(value) }
+            n += step
+        }
+    }
+    if out.values.is_empty() && last.is_empty() && !marked { return .None }
+    out.values.sort()
+    .Some(out)
+}
+
+priv fn cron_parse(raw: str) -> Option<Cron> {
+    let text = match raw {
+        "@yearly" | "@annually" => "0 0 0 1 1 *",
+        "@monthly" => "0 0 0 1 * *",
+        "@weekly" => "0 0 0 * * 0",
+        "@daily" => "0 0 0 * * *",
+        "@hourly" => "0 0 * * * *",
+        "@minutely" => "0 * * * * *",
+        "@secondly" => "* * * * * *",
+        "@weekdays" => "0 0 0 * * 1-5",
+        "@weekends" => "0 0 0 * * 0,6",
+        _ => raw.clone(),
+    }
+    let given: Vec<str> = []
+    let word = ""
+    for c in text.chars() {
+        if std.text.is_whitespace(c) {
+            if !word.is_empty() { given.push(word.clone()) }
+            word = ""
+        } else { std.text.push_char(mut word, c) }
+    }
+    if !word.is_empty() { given.push(word) }
+    if given.len() > 6 { return .None }
+    let all: Vec<str> = ["0", "*", "*", "*", "*", "*"]
+    for i in 0..given.len() { all[6 - given.len() + i] = given[i].clone() }
+    let none: Vec<u64> = []
+    let second = cron_list(all[0], 0, 59, "", false, mut none)?
+    let minute = cron_list(all[1], 0, 59, "", false, mut none)?
+    let hour = cron_list(all[2], 0, 23, "", false, mut none)?
+    let day = cron_list(all[3], 1, 31, "L", false, mut none)?
+    let names = cron_named(all[4], ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"], 1)?
+    let month = cron_list(names, 1, 12, "", false, mut none)?
+    if month.values.len() == 1 {
+        let most = cron_month_days(2024, month.values[0])
+        let kept: Vec<u64> = []
+        for d in day.values { if d <= most { kept.push(d) } }
+        if !kept.is_empty() { day.values = kept }
+    }
+    let wanted = cron_named(all[5], ["sun","mon","tue","wed","thu","fri","sat"], 0)?
+    let nth: u64 = 0
+    if wanted.contains("#") {
+        let parts = wanted.split("#")
+        if parts.len() != 2 { return .None }
+        for mark in [",", "-", "/", "L"] { if wanted.contains(mark) { return .None } }
+        nth = cron_digits(parts[1])?
+        if nth == 0 || nth > 5 { return .None }
+        wanted = parts[0].clone()
+    }
+    let last_days: Vec<u64> = []
+    let weekday = cron_list(wanted, 0, 7, "L", true, mut last_days)?
+    if nth > 0 { weekday.any = false }
+    .Some(Cron { second, minute, hour, day, month, weekday, last_days, nth })
+}
+
+priv fn cron_month_days(year: i64, month: u64) -> u64 {
+    if month == 2 { return if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 { 29 } else { 28 } }
+    if month == 4 || month == 6 || month == 9 || month == 11 { 30 } else { 31 }
+}
+
+priv fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    if a % b < 0 { q - 1 } else { q }
+}
+
+// The date of a day counted from 1970-01-01.
+priv fn cron_date(days: i64) -> CronDay {
+    let z = days + 719468
+    let era = floor_div(z, 146097)
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let week = (days + 4) % 7
+    CronDay { year: yoe + era * 400 + (if month <= 2 { 1 } else { 0 }), month: month.to_u64(), day: day.to_u64(),
+        weekday: (if week < 0 { week + 7 } else { week }).to_u64() }
+}
+
+priv fn cron_days(year: i64, month: u64, day: u64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = floor_div(y, 400)
+    let yoe = y - era * 400
+    let m = month.to_i64()
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day.to_i64() - 1
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+priv fn CronWalk.offset(w: CronWalk) -> i64 { offset_at(w.changes, w.at * 1000) / 1000 }
+priv fn CronWalk.local(w: CronWalk) -> i64 { w.at + w.offset() }
+priv fn CronWalk.date(w: CronWalk) -> CronDay { cron_date(floor_div(w.local(), 86400)) }
+priv fn CronWalk.clock(w: CronWalk) -> i64 { w.local() - floor_div(w.local(), 86400) * 86400 }
+priv fn CronWalk.hour(w: CronWalk) -> u64 { (w.clock() / 3600).to_u64() }
+priv fn CronWalk.minute(w: CronWalk) -> u64 { (w.clock() / 60 % 60).to_u64() }
+priv fn CronWalk.second(w: CronWalk) -> u64 { (w.clock() % 60).to_u64() }
+
+// Luxon keeps the offset it had when it sets a wall clock time.
+priv fn CronWalk.place(mut w: CronWalk, local: i64) { w.at = instant(w.changes, local * 1000, w.offset() * 1000) / 1000 }
+
+priv fn CronWalk.set_second(mut w: CronWalk, value: u64) {
+    if w.second() != value { w.place(w.local() - w.second().to_i64() + value.to_i64()) }
+}
+priv fn CronWalk.set_minute(mut w: CronWalk, value: u64) {
+    if w.minute() != value { w.place(w.local() + (value.to_i64() - w.minute().to_i64()) * 60) }
+}
+priv fn CronWalk.set_hour(mut w: CronWalk, value: u64) {
+    if w.hour() != value { w.place(w.local() + (value.to_i64() - w.hour().to_i64()) * 3600) }
+}
+
+// The first moment of the day `days` ahead, or of the next month.
+priv fn CronWalk.leave_day(mut w: CronWalk, month: bool, hours: u64) {
+    let date = w.date()
+    let next = if !month { cron_days(date.year, date.month, date.day) + 1 }
+        else if date.month == 12 { cron_days(date.year + 1, 1, 1) } else { cron_days(date.year, date.month + 1, 1) }
+    // The day moves with the time of day kept, and then starts over.
+    w.place(next * 86400 + w.clock())
+    w.place(floor_div(w.local(), 86400) * 86400)
+    w.skipped = .None
+    w.landed = .None
+    if hours != 24 && w.hour() > 0 {
+        w.skipped = .Some(0)
+        w.landed = .Some(w.hour())
+    }
+}
+
+priv fn CronWalk.step(mut w: CronWalk, seconds: i64, hours: u64) {
+    let before = w.hour()
+    let offset = w.offset()
+    w.at += seconds
+    if seconds > 1 { w.place(w.local() - w.clock() % seconds) }
+    let now = w.hour()
+    let advance = (now + 24 - before) % 24
+    if w.offset() > offset && advance >= 2 {
+        if hours != 24 {
+            w.skipped = .Some((before + 1) % 24)
+            w.landed = .Some(now)
+        }
+    } else if advance == 0 && w.minute() == 0 && w.second() == 0 && hours != 24 { w.repeated = .Some(now) }
+}
+
+priv fn CronWalk.changes_today(w: CronWalk) -> bool {
+    let day = w.clone()
+    day.place(floor_div(w.local(), 86400) * 86400)
+    let before = offset_at(w.changes, (day.at - 1) * 1000)
+    day.place(floor_div(w.local(), 86400) * 86400 + 86399)
+    before != day.offset() * 1000
+}
+
+priv fn cron_after(values: Vec<u64>, now: u64) -> Option<u64> {
+    for v in values { if v > now { return .Some(v) } }
+    .None
+}
+
+priv fn Cron.on_day(c: Cron, w: CronWalk) -> bool {
+    let date = w.date()
+    let most = cron_month_days(date.year, date.month)
+    let by_day = c.day.values.contains(date.day) || c.day.last && date.day == most
+    let by_week = c.weekday.values.contains(date.weekday) && (c.nth == 0 || (date.day + 6) / 7 == c.nth) ||
+        c.last_days.contains(date.weekday) && date.day + 7 > most
+    if !c.day.any && !c.weekday.any { return by_day || by_week }
+    if by_day && c.weekday.any { return true }
+    c.day.any && !c.weekday.any && by_week
+}
+
+priv fn Cron.at_hour(c: Cron, mut w: CronWalk) -> bool {
+    let hours = c.hour.values.len()
+    let now = w.hour()
+    if w.skipped is .Some(first) && w.landed == .Some(now) {
+        let hour = first
+        while hour != now {
+            if c.hour.values.contains(hour) { return true }
+            hour = (hour + 1) % 24
+        }
+    }
+    if w.repeated == .Some(now) {
+        w.repeated = .None
+        w.step(3600, hours)
+        return false
+    }
+    if c.hour.values.contains(now) { return true }
+    w.skipped = .None
+    w.landed = .None
+    let .Some(next) = cron_after(c.hour.values, now) else {
+        w.leave_day(false, hours)
+        return false
+    }
+    if w.changes_today() {
+        for _ in now..next {
+            w.step(3600, hours)
+            if w.hour() >= next { break }
+        }
+    } else { w.set_hour(next) }
+    w.set_minute(c.minute.values[0])
+    w.set_second(c.second.values[0])
+    false
+}
+
+// The first run after `now`, in milliseconds.
+priv fn cron_run(expr: str, zone: str, now: u64) -> Option<u64> {
+    let c = cron_parse(expr)?
+    let changes = calendar_changes(zone, now)?
+    let near = (now / 31536000000)
+    let w = CronWalk { changes, at: (now / 1000).to_i64() }
+    let hours = c.hour.values.len()
+    let start = w.at
+    if now % 1000 > 0 { w.step(1, hours); start = w.at - 1 }
+    for _ in 0..9999 {
+        // A rare date needs the clock changes of a later decade.
+        let year = w.at.to_u64() / 31536000
+        if year >= near + 8 {
+            near = year
+            w.changes = calendar_changes(zone, w.at.to_u64() * 1000)?
+        }
+        if w.at > 8800000000 { return .None }
+        if !c.month.values.contains(w.date().month) { w.leave_day(true, hours); continue }
+        if !c.on_day(w) { w.leave_day(false, hours); continue }
+        if !c.at_hour(mut w) { continue }
+        if !c.minute.values.contains(w.minute()) {
+            if cron_after(c.minute.values, w.minute()) is .Some(next) { w.set_minute(next) }
+            else { w.step(3600, hours); w.set_minute(c.minute.values[0]) }
+            w.set_second(c.second.values[0])
+            continue
+        }
+        if !c.second.values.contains(w.second()) {
+            if cron_after(c.second.values, w.second()) is .Some(next) { w.set_second(next) }
+            else { w.step(60, hours); w.set_second(c.second.values[0]) }
+            continue
+        }
+        if now % 1000 == 0 && w.at == start { w.step(1, hours); continue }
+        return .Some(w.at.to_u64() * 1000)
+    }
+    .None
+}

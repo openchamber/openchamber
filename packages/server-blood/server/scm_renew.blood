@@ -42,25 +42,12 @@ priv fn sd_exchange(row: std.json.Value, client: str, instance: str = "https://g
     .Updated { row: service_replace(next,"expiresAt",move expiry) }
 }
 
-priv fn sd_current(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    dir: std.os.DirFd, pin: Profile, file: str, raw: str) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    repo_live(config,meta,pages) && sd_settled(config,dir,pin,file,raw)
-}
-
 priv fn sd_settled(config: Access, dir: std.os.DirFd, pin: Profile, file: str, raw: str) -> bool
     needs { std.sys.Fs, std.os.Libc } {
     writer_dir(config,dir) &&
         writer_stat(dir.fstatat(pin.path,std.os.AT_SYMLINK_NOFOLLOW) ?? return false,pin) &&
         repo_missing("${config.profile.path}/scm-local-account.json") &&
         repo_missing("${config.profile.path}/$file.lock") && result_raw(dir,file) == .Some(raw.clone())
-}
-
-// Hold the same renewal lock as web from the last read through publication.
-// Persist rotation separately from activation so a later failure cannot undo it.
-priv fn sd_renew(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    dir: std.os.DirFd, pin: Profile, mut raw: str, mut state: SdAccounts, index: u64) -> SdRenewal
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
-    sd_rotate(config,dir,pin,mut raw,mut state,index) { repo_live(config,meta,pages) }
 }
 
 priv fn sd_rotate(config: Access, dir: std.os.DirFd, pin: Profile, mut raw: str, mut state: SdAccounts, index: u64,

@@ -1,1 +1,1 @@
-Package { name: "ocwait", deps: [Dep { name: "ocdispatch" }] }
+Package { name: "ocwait", deps: [Dep { name: "ocdispatch" }, Dep { name: "octasks" }] }

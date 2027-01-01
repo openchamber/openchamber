@@ -14,7 +14,7 @@ test "a cut, altered or refused voice download leaves nothing behind" {
         let base = std.sys.Fs.resolve(temp.path())?
         let root = "$base/speech-models"
         let broken: Vec<(http.StubReply, str)> = [
-            (.BodyErr { prefix: std.bytes.of_str("hel"), kind: .Timeout { phase: .Idle } }, "Failed to download $VOICE_TEST_URL"),
+            (.BodyErr { prefix: std.bytes.of_str("hel"), kind: .Timeout { phase: .Idle } }, "terminated"),
             (.Ok { status: 200, body: std.bytes.of_str("hel") }, "part/one.json does not match its checksum"),
             (.Ok { status: 200, body: std.bytes.of_str("hallo") }, "part/one.json does not match its checksum"),
             (.Ok { status: 200, body: std.bytes.of_str("hello, more") }, "part/one.json does not match its checksum"),
@@ -22,7 +22,7 @@ test "a cut, altered or refused voice download leaves nothing behind" {
         ]
         for (reply, wanted) in broken {
             http.ClientStubCtrl.set_default_reply(.Some(reply.clone()))
-            let error = voice_install(root, voice_test_tree(), { _ => {} })
+            let error = voice_install(root, voice_test_tree(), { _done, _total => {} })
             assert error.starts_with(wanted)
             assert std.sys.Fs.list(root)?.is_empty()
             assert http.ClientStubCtrl.open_body_count() == 0
@@ -32,7 +32,7 @@ test "a cut, altered or refused voice download leaves nothing behind" {
         // Another folder reached through a link is never written.
         std.sys.Fs.make_dir_all("$base/other/elsewhere")?
         std.os.symlink("$base/other", "$base/linked")?
-        assert voice_install("$base/linked", voice_test_tree(), { _ => {} }) == "The models folder is not available"
+        assert voice_install("$base/linked", voice_test_tree(), { _done, _total => {} }) == "The models folder is not available"
         assert !voice_clear("$base/linked", "elsewhere")
         assert std.sys.Fs.exists("$base/other/elsewhere")?
     }
@@ -50,8 +50,12 @@ done
 "#
 
 priv fn voice_said(launch: VoiceLaunch, line: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str
-    needs { VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    match voice_speak(launch, line, pages, || true) { .Pcm(pcm) => std.text.from_utf8(pcm) ?? "", .Failed(text) => text, _ => "gone" }
+    needs { std.os.Libc, VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    match voice_ask(launch.id, .Some(launch.clone()), line, pages, 8, 120000000000) {
+        .Line(text) => std.text.from_utf8(std.enc.base64_decode_vec(text, .Standard) ?? []) ?? "",
+        .Failed(text) => text,
+        _ => "gone",
+    }
 }
 
 test "an engine speaks again without a restart and ends with its request" {
@@ -68,15 +72,15 @@ test "an engine speaks again without a restart and ends with its request" {
         let launch = VoiceLaunch { id: HOLOS, dir: temp.path().clone(), python: "python/bin/python3.11", backend: "onnx" }
         let first = voice_said(launch, "one", pages)
         assert first.len() == 8 && voice_said(launch, "two", pages) == first
-        assert voice_said(launch, "no", pages) == VOICE_REFUSED && voice_said(launch, "three", pages) == first
+        assert voice_said(launch, "no", pages).is_empty() && voice_said(launch, "three", pages) == first
 
         // Requests at the same time wait for one process instead of loading more.
         let together = provide { std.tasks.PoolTasks } { std.tasks.par_map([1u64, 2, 3, 4], { _ => voice_said(launch, "same", pages) }) }
         assert together == [first.clone(), first.clone(), first.clone(), first.clone()]
 
         let began = std.sys.Clock.now()
-        let left = voice_speak(launch, "slow", pages, || std.sys.Clock.now() - began < 300000000)
-        assert left is .Gone && std.sys.Clock.now() - began < 5000000000
+        let left = voice_ask(launch.id, .Some(launch.clone()), "slow", pages, 8, 300000000)
+        assert left is .Failed(_) && std.sys.Clock.now() - began < 5000000000
         let pid = std.sys.Fs.read_text("${temp.path()}/pid")?.trim()
         assert !std.sys.Fs.exists("/proc/$pid")?
         let second = voice_said(launch, "four", pages)
