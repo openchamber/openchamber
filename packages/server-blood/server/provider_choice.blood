@@ -7,6 +7,7 @@ priv fn provider_choice_routes(mut b: http.RouterBuilder) fails { http.RouteConf
     b.add_with_plan(http.Method.Put, "/api/config/provider-icon/{provider}", 1773, write)?
     b.add_with_plan(http.Method.Get, "/api/config/provider-account-switch/{provider}", 1774, read)?
     b.add_with_plan(http.Method.Put, "/api/config/provider-account-switch/{provider}", 1775, write)?
+    for id in [1772u32, 1773, 1774, 1775] { b.take_any_tail(id) }
 }
 
 priv fn provider_icon(name: str) -> bool {

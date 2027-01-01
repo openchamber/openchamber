@@ -442,6 +442,7 @@ priv struct BuilderEntry {
 /// route patterns intact and rejecting empty strings, missing leading `/`, or `..` segments.
 pub struct RouterBuilder {
     priv trimmed_tail: Set<u32> = Set.new(),
+    priv any_tail: Set<u32> = Set.new(),
     priv blank_tail: Set<u32> = Set.new(),
     priv rejection_json: Map<u32, str> = Map.new(),
     priv rest: Set<u32> = Set.new(),
@@ -577,12 +578,19 @@ pub fn RouterBuilder.compile(move b: RouterBuilder) -> Router fails { RouteConfl
     router.rejection_json = move b.rejection_json
     router.blank_tail = move b.blank_tail
     router.trimmed_tail = move b.trimmed_tail
+    router.any_tail = move b.any_tail
     router.rest = move b.rest
     move router
 }
 
 pub fn RouterBuilder.trim_encoded_spaces(mut b: RouterBuilder, route: u32) {
     let _ = b.trimmed_tail.insert(route)
+}
+
+/// Gives the last `{param}` of `route` any segment with valid escapes, slashes, dots and spaces
+/// included, as Express does. Only for values that never become a path.
+pub fn RouterBuilder.take_any_tail(mut b: RouterBuilder, route: u32) {
+    let _ = b.any_tail.insert(route)
 }
 
 pub fn RouterBuilder.report_blank_tail(mut b: RouterBuilder, route: u32) {
@@ -634,6 +642,7 @@ pub fn RouterBuilder.invalid_encoded_tail_json(mut b: RouterBuilder, route: u32,
 pub struct Router {
     priv rest: Set<u32> = Set.new(),
     priv trimmed_tail: Set<u32> = Set.new(),
+    priv any_tail: Set<u32> = Set.new(),
     priv blank_tail: Set<u32> = Set.new(),
     priv rejection_json: Map<u32, str> = Map.new(),
     priv route_count: u64,
@@ -2181,6 +2190,13 @@ priv fn match_path_leaf(
                     if end < seg_end { seg_ok = end == pos || takes_segment_bytes(path, pos, end) }
                 }
             }
+            if !seg_ok && seg_end == plen && !r.any_tail.is_empty() {
+                let leaf = r.nodes[node.param_child.to_u64()].leaf_idx
+                if leaf != NO_LEAF && r.any_tail.contains(leaf_route(r, leaf, method)) {
+                    seg_ok = true
+                    seg_has_enc = false
+                }
+            }
             if !seg_ok && seg_has_enc && seg_end == plen && encoded_slots == 0u16 {
                 let leaf = r.nodes[node.param_child.to_u64()].leaf_idx
                 if leaf != NO_LEAF && r.leaves[leaf.to_u64()].allow_encoded_slash { rejected = leaf }
@@ -2276,7 +2292,7 @@ priv fn match_bytes_pct_slow(
     mut spans: [ParamSpan; 16],
 ) -> MatchResult from { r } {
     let pct_state: u8 = if first_pct < plen { scan_percent(path, first_pct, plen) } else { PCT_OK }
-    if pct_state == PCT_MALFORMED || (!r.has_encoded_param && r.rest.is_empty() && pct_state == PCT_ENCODED_SLASH) {
+    if pct_state == PCT_MALFORMED || (!r.has_encoded_param && r.rest.is_empty() && r.any_tail.is_empty() && pct_state == PCT_ENCODED_SLASH) {
         return MatchResult.NotFound
     }
     let ignored = NO_LEAF
@@ -2521,7 +2537,7 @@ priv fn match_checked(r: Router, method: Method, target: [u8], mut spans: [Param
     }
     let first_pct: u64 = std.bytes.find_byte(path, 0, path_len, 37)
     let pct_state: u8 = if first_pct < path_len { scan_percent(path, first_pct, path_len) } else { PCT_OK }
-    if pct_state == PCT_MALFORMED || (!r.has_encoded_param && r.rest.is_empty() && pct_state == PCT_ENCODED_SLASH) {
+    if pct_state == PCT_MALFORMED || (!r.has_encoded_param && r.rest.is_empty() && r.any_tail.is_empty() && pct_state == PCT_ENCODED_SLASH) {
         return TargetMatch.BadTarget
     }
     if r.route_count == 0 {
