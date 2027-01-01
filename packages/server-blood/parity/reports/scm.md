@@ -20,10 +20,10 @@ When a service breaks in the middle of reads sent at the same time, how many of 
 Three things the scenes hid at first, and what was behind them:
 
 - The scenes of extensions compared two refusals, because neither server had taken the extension into use. With the permission given, Git hosts of extensions answered nothing in Blood. Now they do, and eight smaller differences are gone.
-- The log of requests was emptied when a scene changed the answers of the service, so a broken write was compared by its answer only. Every third scene of the five services was played again with the whole log. That found a PUT which became a GET after a redirect.
+- The log of requests was emptied when a scene changed the answers of the service, so a broken write was compared by its answer only. All scenes of the five services were played again with the whole log. That found a PUT which became a GET after a redirect.
 - The stand ran with a closed mask. With the usual one the records of Git work turned out to be readable for other users of the machine. They are closed now.
 
-The full runs of GitHub, Gitea and Gerrit are older than the last fixes. The daily check and the repeated third are newer.
+The full runs of the five services, Linear and the shared addresses were repeated after the last fixes of the server. The runs of followed merges, worktrees and watches are older; the daily check plays recorded scenes of each again.
 
 Deliberate faults (`mutants.tsv`, all in one build): a refused account that stays in use, a closed pull request nobody is told about, an extension that may write during a read, a file of tokens others can read, a wrong kind of authorization for Gitea and a wrong ending of a watch. The daily check catches all six.
 
