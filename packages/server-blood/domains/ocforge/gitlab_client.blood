@@ -1,0 +1,599 @@
+namespace ocforge
+
+// Requests to GitLab and GitLab OAuth, as gitlab/client.ts, verify.ts,
+// network.ts, glab-credential.ts and device-flow.ts make them.
+pub struct LabApi {
+    pub provider: str = "gitlab"
+    pub origin: str
+    pub token: str
+    // Bearer for OAuth and glab, private-token for PAT.
+    pub bearer: bool = true
+    pub account: str = ""
+    pub revision: u64 = 0
+    pub persisted: bool = false
+}
+pub struct LabCall {
+    pub method: str = "GET"
+    pub path: str
+    pub query: Vec<(str, str)> = []
+    pub body: std.json.Value = .Null
+    pub sends: bool = false
+    // "auto" parses like the old client: json, text or blob.
+    pub wants: str = "auto"
+    pub ms: u64 = 300000
+    pub redirect: str = "error"
+}
+pub struct LabGot {
+    pub value: std.json.Value = .Null
+    pub heard: Heard
+    // json, text or blob.
+    pub kind: str = "json"
+}
+pub struct LabArray {
+    pub is_array: bool = false
+    pub value: std.json.Value = .Null
+    pub items: Vec<std.json.Value> = []
+    pub has_more: bool = false
+}
+pub struct LabRemoteProject {
+    pub path: str
+    pub url: str
+    pub remote: Option<str> = .None
+}
+pub struct LabResolved {
+    pub branch: str = ""
+    pub tracking: str = ""
+    pub projects: Vec<LabRemoteProject> = []
+}
+pub struct LabGlab {
+    pub token: str = ""
+    pub gone: bool = false
+    pub unknown: bool = false
+    pub reason: str = ""
+}
+pub struct LabRefresh {
+    pub access: str
+    pub refresh: Option<str> = .None
+    pub expires_in: Option<f64> = .None
+}
+
+pub fn lab_provider_error(message: str, status: u16 = 0) -> Fail { Fail { message: message.clone(), status, kind: "provider-error" } }
+pub fn lab_plain(message: str) -> Fail { Fail { message: message.clone(), kind: "provider-error" } }
+pub fn lab_status_error(message: str, status: u16) -> Fail { Fail { message: message.clone(), status, kind: "provider-error" } }
+pub fn lab_bad_request(body: std.json.Value) -> Fail {
+    Fail { message: t(body, "error"), status: 400, body: obj([("status", n(400)), ("body", body.clone())]) }
+}
+pub fn lab_response_error(status: u16, body: std.json.Value) -> Fail {
+    Fail { message: t(body, "error"), status, body: obj([("status", n(status.to_u64())), ("body", body.clone())]) }
+}
+
+pub fn lab_api(session: Session) -> LabApi {
+    LabApi {
+        provider: session.provider.clone(), origin: session.instance.clone(), token: session.token.clone(),
+        bearer: session.kind != "pat", account: session.account.clone(), revision: session.revision,
+        persisted: session.persisted,
+    }
+}
+
+// decamelizeKeys of client.ts.
+pub fn lab_decamel(key: str) -> str {
+    let out = ""
+    for i in 0..key.len() {
+        let c = key.byte(i)
+        if c >= 'A' && c <= 'Z' {
+            if i > 0 {
+                let prev = key.byte(i - 1)
+                if prev >= 'a' && prev <= 'z' || prev >= '0' && prev <= '9' { out.push_byte('_') }
+            }
+            out.push_byte(c + 32)
+        } else { out.push_byte(c) }
+    }
+    out
+}
+pub fn lab_clean_body(v: std.json.Value) -> std.json.Value {
+    if v.is_array() {
+        let items: Vec<std.json.Value> = []
+        for x in arr(v) { items.push(lab_clean_body(x)) }
+        return list(items)
+    }
+    if !v.is_object() { return if is_undef(v) { .Null } else { v.clone() } }
+    let out = std.json.object()
+    for key in names(v) {
+        let value = g(v, key)
+        if !is_undef(value) { out.push(lab_decamel(key), lab_clean_body(value)) }
+    }
+    out.finish()
+}
+pub fn lab_body_text(v: std.json.Value) -> str { dump(lab_clean_body(v)) }
+
+// formatQuery of client.ts: encodeURIComponent pairs in object order.
+pub fn lab_query_text(rows: Vec<(str, str)>) -> str {
+    let parts: Vec<str> = []
+    for (key, value) in rows {
+        if !key.is_empty() { parts.push("${component(key)}=${component(value)}") }
+    }
+    std.text.join(parts, "&")
+}
+pub fn lab_form_text(rows: Vec<(str, str)>) -> str {
+    let kept: Vec<(str, str)> = []
+    for (key, value) in rows { if !value.is_empty() { kept.push((key.clone(), value.clone())) } }
+    if kept.is_empty() { return "" }
+    query(kept)
+}
+pub fn lab_url(origin: str, path: str, query: Vec<(str, str)>) -> str {
+    let base = if path.starts_with("../") { "api/${tail(path, 3)}" } else { "api/v4/$path" }
+    let url = "${origin}/$base"
+    let q = lab_query_text(query)
+    if q.is_empty() { url } else { "$url?$q" }
+}
+
+// The custom requester of client.ts does not set Accept and never follows redirects.
+priv fn lab_ask(api: LabApi, call: LabCall) -> Ask {
+    let headers: Vec<(str, str)> = []
+    let body: Option<Vec<u8>> = .None
+    if call.sends {
+        headers.push(("content-type", "application/json"))
+        body = .Some(std.bytes.of_str(lab_body_text(call.body)))
+    }
+    if api.bearer { headers.push(("authorization", "Bearer ${api.token}")) }
+    else { headers.push(("private-token", api.token.clone())) }
+    Ask { url: lab_url(api.origin, call.path, call.query), method: call.method.clone(), headers, body, ms: call.ms, redirect: call.redirect.clone() }
+}
+pub fn lab_net_fail(h: Heard) -> Fail {
+    if h.error == "timeout" { return Fail { message: "This operation was aborted", kind: "unreachable" } }
+    if h.error == "blocked" || h.error == "redirect" || h.error == "large" { return Fail { message: "fetch failed", kind: "provider-error" } }
+    Fail { message: "fetch failed", kind: "unreachable" }
+}
+// Error text and status requestError() builds from a refused response.
+priv fn lab_http_refuse(h: Heard) -> Fail {
+    let content = h.text()
+    let description = content.clone()
+    let raw_type = h.clone().header("content-type")
+    if raw_type.contains("application/json") {
+        let parsed = std.json.Value.parse(content) catch { std.json.Bad { .. } => s("\u{0}bad") }
+        if text(parsed) != "\u{0}bad" {
+            let first = if truthy(parsed) { g(parsed, "error") } else { undef() }
+            let second = if truthy(parsed) { g(parsed, "message") } else { undef() }
+            let detail = if truthy(first) { first } else if truthy(second) { second } else { s("") }
+            if is_text(detail) { description = text(detail) }
+            else { description = dump(clean(detail)) }
+        }
+    }
+    let message = if description.is_empty() { "GitLab request failed with status ${h.status}" } else { description }
+    lab_provider_error(message, h.status)
+}
+priv fn lab_parse_body(call: LabCall, h: Heard) -> LabGot fails { Fail } {
+    if h.status == 204 { return LabGot { value: .Null, heard: h.clone(), kind: "json" } }
+    let header = h.clone().header("content-type")
+    let parts = header.split(";")
+    let kind_type = if parts.is_empty() { "" } else { trim(parts[0]) }
+    if kind_type == "application/json" {
+        let raw = h.text()
+        let parsed = std.json.Value.parse(raw) ?? fail lab_provider_error(json_fault(raw))
+        let value = if truthy(parsed) { parsed } else { obj([]) }
+        return LabGot { value, heard: h.clone(), kind: "json" }
+    }
+    if kind_type.starts_with("text/") {
+        return LabGot { value: s(h.text()), heard: h.clone(), kind: "text" }
+    }
+    LabGot { value: .Null, heard: h.clone(), kind: "blob" }
+}
+
+// One client request with the old retries: three GET attempts after 429 or 502.
+pub fn lab_send(api: LabApi, call: LabCall) -> LabGot needs { Host } fails { Fail } {
+    let ask = lab_ask(api, call.clone())
+    let attempts: u64 = if call.method == "GET" { 3 } else { 1 }
+    let attempt: u64 = 1
+    while attempt <= attempts {
+        let h = Host.send(ask.clone())
+        if !h.error.is_empty() { fail lab_net_fail(h) }
+        if h.ok() { return lab_parse_body(call, h)? }
+        if attempt < attempts && (h.status == 429 || h.status == 502) {
+            Host.sleep((1u64 << attempt) * 250)
+            attempt += 1
+            continue
+        }
+        let why = lab_http_refuse(h)
+        // An OAuth account gets one forced renewal; shared routes invalidate only when it fails.
+        if why.status == 401 && api.bearer && api.persisted && !api.account.is_empty() {
+            if lab_renew_forced(api) {
+                return fail Fail { message: why.message, status: why.status, kind: "account-unavailable" }
+            }
+        }
+        fail why
+    }
+    fail lab_provider_error("fetch failed")
+}
+pub fn lab_send_body(api: LabApi, method: str, path: str, body: std.json.Value, query: Vec<(str, str)> = [], ms: u64 = 300000) -> LabGot needs { Host } fails { Fail } {
+    lab_send(api, LabCall { method: method.clone(), path: path.clone(), query: query.clone(), body: body.clone(), sends: true, ms })?
+}
+pub fn lab_get(api: LabApi, path: str, query: Vec<(str, str)> = []) -> LabGot needs { Host } fails { Fail } {
+    lab_send(api, LabCall { path: path.clone(), query: query.clone() })?
+}
+pub fn lab_get_text(api: LabApi, path: str, query: Vec<(str, str)> = []) -> str needs { Host } fails { Fail } {
+    lab_send(api, LabCall { path: path.clone(), query: query.clone() })?.heard.text()
+}
+
+// Link parsing of @gitbeaker getManyMore.
+priv fn lab_link_next(link: str) -> str {
+    let rest = link.clone()
+    let out = ""
+    while !rest.is_empty() {
+        let .Some(start) = spot(rest, "<") else { break }
+        let .Some(end) = spot(tail(rest, start + 1), ">") else { break }
+        let url = cut(rest, start + 1, start + 1 + end)
+        let after = tail(rest, start + 1 + end + 1)
+        let rel = ""
+        if after.starts_with("; rel=\"") {
+            let tailed = tail(after, 7)
+            if spot(tailed, "\"") is .Some(done) { rel = cut(tailed, 0, done) }
+        }
+        if rel == "next" { out = url }
+        let step = start + 1 + end + 1
+        rest = tail(rest, step)
+    }
+    out
+}
+priv fn lab_x_next(h: Heard) -> bool {
+    let raw = trim(h.header("x-next-page"))
+    if raw.is_empty() { return false }
+    let negative = raw.starts_with("-")
+    let digits = if negative { tail(raw, 1) } else { raw.clone() }
+    if !all_digits(digits) { return false }
+    let value = std.num.parse_u64(digits) ?? return false
+    !negative && value > 0
+}
+priv fn lab_within(items: u64, per_page: u64, max_pages: u64) -> bool {
+    if max_pages == 0 || per_page == 0 { return true }
+    items.to_f64() / per_page.to_f64() < max_pages.to_f64()
+}
+// GET through RequestHelper.get, with its Link-following and expanded page shape.
+pub fn lab_get_array(api: LabApi, path: str, query: Vec<(str, str)>, per_page: u64, max_pages: u64, expanded: bool) -> LabArray needs { Host } fails { Fail } {
+    let got = lab_send(api.clone(), LabCall { path: path.clone(), query: query.clone() })?
+    lab_get_array_after(api, path, query, per_page, max_pages, expanded, got)?
+}
+pub fn lab_get_array_after(api: LabApi, path: str, query: Vec<(str, str)>, per_page: u64, max_pages: u64, expanded: bool, got: LabGot) -> LabArray needs { Host } fails { Fail } {
+    let has_page = false
+    for (key, _) in query { if key == "page" { has_page = true } }
+    if !got.value.is_array() {
+        return LabArray { is_array: false, value: got.value.clone(), items: [], has_more: false }
+    }
+    let items = arr(got.value)
+    let last = got.heard.clone()
+    let follow = !has_page
+    loop {
+        if !follow { break }
+        if !lab_within(items.len(), per_page, max_pages) { break }
+        let next = lab_link_next(last.clone().header("link"))
+        if next.is_empty() { break }
+        let link_query = ""
+        if spot(next, "?") is .Some(i) { link_query = tail(next, i) }
+        let next_rows = query_pairs(link_query)
+        let next_got = lab_send(api.clone(), LabCall { path: path.clone(), query: next_rows })?
+        if !next_got.value.is_array() { fail lab_provider_error("fetch failed") }
+        for x in arr(next_got.value) { items.push(x.clone()) }
+        last = next_got.heard.clone()
+    }
+    LabArray { is_array: true, value: list(items.clone()), items, has_more: if expanded { lab_x_next(last.clone()) } else { false } }
+}
+// The same parse/judge and retry rules as lab_send, for batched asks.
+pub fn lab_judge_heard(api: LabApi, call: LabCall, h: Heard) -> LabGot needs { Host } fails { Fail } {
+    if !h.error.is_empty() { fail lab_net_fail(h) }
+    if h.ok() { return lab_parse_body(call, h)? }
+    let why = lab_http_refuse(h)
+    if why.status == 401 && api.bearer && api.persisted && !api.account.is_empty() {
+        if lab_renew_forced(api.clone()) {
+            return fail Fail { message: why.message, status: why.status, kind: "account-unavailable" }
+        }
+    }
+    fail why
+}
+fn lab_retry_get(api: LabApi, call: LabCall) -> Result<LabGot, Fail> needs { Host } {
+    let ask = lab_ask(api.clone(), call.clone())
+    let attempt: u64 = 2
+    while attempt <= 3 {
+        Host.sleep((1u64 << (attempt - 1)) * 250)
+        let h = Host.send(ask.clone())
+        match try lab_judge_heard(api.clone(), call.clone(), h) {
+            .Ok(got) => return .Ok(got),
+            .Err(why) => {
+                if attempt < 3 && (why.status == 429 || why.status == 502) { attempt += 1; continue }
+                return .Err(why)
+            },
+        }
+    }
+    .Err(lab_provider_error("fetch failed"))
+}
+pub fn lab_many(api: LabApi, calls: Vec<LabCall>, width: u64) -> Vec<Result<LabGot, Fail>> needs { Host } {
+    let out: Vec<Result<LabGot, Fail>> = []
+    let batch = if width == 0 { 1 } else { width }
+    let from: u64 = 0
+    while from < calls.len() {
+        let to = std.num.min(calls.len(), from + batch)
+        let asks: Vec<Ask> = []
+        for i in from..to { asks.push(lab_ask(api.clone(), calls[i].clone())) }
+        let heard = Host.send_all(asks)
+        for i in from..to {
+            let call = calls[i].clone()
+            let h = heard[i - from].clone()
+            if !h.error.is_empty() { out.push(.Err(lab_net_fail(h))); continue }
+            if !h.ok() && (h.status == 429 || h.status == 502) && call.method == "GET" {
+                out.push(lab_retry_get(api.clone(), call))
+                continue
+            }
+            match try lab_judge_heard(api.clone(), call, h) {
+                .Ok(got) => out.push(.Ok(got)),
+                .Err(why) => out.push(.Err(why)),
+            }
+        }
+        from = to
+    }
+    out
+}
+// One GraphQL body, posted from the REST base as ../graphql.
+pub fn lab_graphql(api: LabApi, body: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    lab_send(api, LabCall { method: "POST", path: "../graphql", body: body.clone(), sends: true, ms: 0 })?.value
+}
+
+pub fn lab_parse_user(payload: std.json.Value) -> std.json.Value fails { Fail } {
+    if !payload.is_object() { fail lab_plain("Invalid GitLab user response") }
+    let id = g(payload, "id")
+    let raw_name = g(payload, "username")
+    let username = if is_text(raw_name) { trim(text(raw_name)) } else { "" }
+    if !safe_int(id, 0) || username.is_empty() { fail lab_plain("Invalid GitLab user response") }
+    let out = obj([("id", id), ("login", s(username))])
+    for (key, name) in [("avatar_url", "avatarUrl"), ("name", "name"), ("email", "email")] {
+        let value = g(payload, key)
+        if is_text(value) { out = with(out, name, s(text(value))) }
+    }
+    out
+}
+pub fn lab_verify_impl(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } {
+    let _ = username
+    let ask = Ask {
+        url: "${instance}/api/v4/user", method: "GET",
+        headers: [("Accept", "application/json"), ("Authorization", "Bearer $token")],
+        ms: 10000, redirect: "error",
+    }
+    let h = Host.send(ask)
+    if !h.error.is_empty() {
+        let message = if h.error == "timeout" { "This operation was aborted" } else { "GitLab instance is unreachable" }
+        fail Fail { message, kind: "unreachable" }
+    }
+    if h.status == 401 { fail Fail { message: "GitLab token is invalid", status: 401, kind: "invalid-token" } }
+    if h.status == 403 { fail Fail { message: "GitLab token verification is forbidden", status: 403, kind: "unavailable" } }
+    if h.status == 429 || h.status >= 500 { fail Fail { message: "GitLab is temporarily unavailable", status: h.status, kind: "temporarily-unavailable" } }
+    if !h.ok() { fail Fail { message: "Failed to verify GitLab token", status: h.status, kind: "provider-error" } }
+    let raw = h.text()
+    let parsed = std.json.Value.parse(raw) ?? fail lab_provider_error(json_fault(raw))
+    let _ = provider
+    lab_parse_user(parsed)?
+}
+
+// glab, the GitLab command-line tool.
+pub fn lab_glab_result(origin: str) -> LabGlab needs { Host } {
+    let u = parse_url(origin) ?? return LabGlab { unknown: true, reason: "unknown" }
+    let hostname = u.host()
+    let stored = Host.cli("glab", ["config", "get", "token", "--host", hostname.clone()], [], 5000)
+    if stored.code == -1 && stored.err.contains("spawn glab ENOENT") { return LabGlab { unknown: true, reason: "missing" } }
+    if stored.code == 0 {
+        let token = trim(stored.out)
+        if !token.is_empty() && !has_space(token) { return LabGlab { token } }
+    }
+    let status = Host.cli("glab", ["auth", "status", "--hostname", hostname.clone(), "--show-token"], [], 5000)
+    let output = "${status.out}\n${status.err}"
+    if status.code == -1 && status.err.contains("spawn glab ENOENT") { return LabGlab { unknown: true, reason: "missing" } }
+    let token = lab_glab_token_line(output.clone())
+    if !token.is_empty() && !lab_all_stars(token.clone()) { return LabGlab { token } }
+    if status.code == -1 {
+        Host.log("[gitlab] glab credential lookup failed (timeout)")
+        return LabGlab { unknown: true, reason: "timeout" }
+    }
+    let no_login = output.contains("authenticated with glab")
+    if status.code != 0 && no_login { return LabGlab { gone: true } }
+    lab_glab_unrecognized(status.code, output)
+}
+priv fn lab_all_stars(x: str) -> bool {
+    if x.is_empty() { return false }
+    for i in 0..x.len() { if x.byte(i) != '*' { return false } }
+    true
+}
+priv fn lab_glab_unrecognized(code: i32, output: str) -> LabGlab {
+    let _ = code
+    let _ = output
+    LabGlab { unknown: true, reason: "unrecognized" }
+}
+// The Token: line of glab auth status.
+priv fn lab_glab_token_line(output: str) -> str {
+    for raw in output.split("\n") {
+        let line = trim(raw)
+        if line.is_empty() { continue }
+        let at: u64 = 0
+        if !line.starts_with("Token") {
+            // One optional non-word marker, such as a check symbol, then whitespace.
+            let first = line.byte(0)
+            let word = first >= 'a' && first <= 'z' || first >= 'A' && first <= 'Z' || first >= '0' && first <= '9' || first == '_'
+            if word { continue }
+            let mut_step: u64 = 1
+            if first >= 128 {
+                if first >= 0xf0 { mut_step = 4 } else if first >= 0xe0 { mut_step = 3 } else if first >= 0xc0 { mut_step = 2 }
+            }
+            if mut_step > line.len() { continue }
+            at = mut_step
+            while at < line.len() && (line.byte(at) == ' ' || line.byte(at) == '\t') { at += 1 }
+        }
+        if !line[at..].starts_with("Token") { continue }
+        let rest = tail(line, at + 5)
+        let after = if rest.starts_with(":") { tail(rest, 1) }
+            else if rest.starts_with(" found") {
+                let found = tail(rest, 6)
+                if spot(found, ":") is .Some(i) { tail(found, i + 1) } else { continue }
+            } else { continue }
+        let token = trim(after)
+        if token.is_empty() || has_space(token) { continue }
+        return token
+    }
+    ""
+}
+pub fn lab_cli_token_impl(provider: str, instance: str) -> CliToken needs { Host } {
+    let _ = provider
+    let found = lab_glab_result(instance)
+    if found.gone { return CliToken { gone: true } }
+    if !found.token.is_empty() { return CliToken { token: found.token } }
+    CliToken {}
+}
+
+// Device flow and OAuth token renewal.
+pub const LAB_HOSTED: str = "https://gitlab.com"
+pub const LAB_CLIENT: str = "b5db9852a2368e2fd232a9945d94123fb61cf4af67e7eca680418929f93bcf59"
+pub fn lab_client_id(origin: str) -> str needs { Host } {
+    let env_value = trim(Host.env("OPENCHAMBER_GITLAB_CLIENT_ID"))
+    if !env_value.is_empty() { return env_value }
+    let settings = Host.settings()
+    let stored = trim(t(settings, "gitlabClientId"))
+    if !stored.is_empty() && is_text(g(settings, "gitlabClientId")) { return stored }
+    if origin == LAB_HOSTED { LAB_CLIENT.clone() } else { "" }
+}
+
+priv struct LabJsonReply { status: u16, payload: std.json.Value, ok: bool, error: str, headers: Vec<(str, str)> }
+priv fn lab_direct(ask: Ask) -> LabJsonReply needs { Host } {
+    let h = Host.send(ask)
+    let payload = h.json() ?? .Null
+    LabJsonReply { status: h.status, payload, ok: h.ok(), error: h.error.clone(), headers: h.headers.clone() }
+}
+priv fn lab_direct_fail(r: LabJsonReply, message: str) -> Fail {
+    let why = if r.error == "timeout" { "This operation was aborted" } else if !r.error.is_empty() { message.clone() } else { message.clone() }
+    Fail { message: why, kind: "unreachable" }
+}
+pub fn lab_confirm_instance(origin: str) -> bool needs { Host } fails { Fail } {
+    let r = lab_direct(Ask { url: "${origin}/api/v4/version", method: "GET", headers: [("Accept", "application/json")], ms: 10000, redirect: "error" })
+    if !r.error.is_empty() { fail lab_direct_fail(r, "GitLab instance is unreachable") }
+    if r.status == 429 || r.status >= 500 { fail Fail { message: "GitLab instance is temporarily unavailable", status: r.status, kind: "temporarily-unavailable" } }
+    let needs_auth = r.status == 401 || r.status == 403
+    let marker = false
+    for (key, _) in r.headers { if key.eq_ignore_ascii_case("x-gitlab-meta") { marker = true } }
+    let ok_version = r.ok && truthy(r.payload) && is_text(g(r.payload, "version"))
+    ok_version || needs_auth && marker
+}
+pub fn lab_probe_auth(origin: str, client_id: str, no_device: bool) -> std.json.Value needs { Host } fails { Fail } {
+    if !lab_confirm_instance(origin)? {
+        return obj([("confirmed", b(false)), ("device", obj([("available", b(false)), ("reason", s("not-gitlab"))])),
+            ("pat", obj([("available", b(false)), ("reason", s("not-gitlab"))])), ("cli", obj([("available", b(false)), ("reason", s("not-gitlab"))]))])
+    }
+    let cli = obj([("available", b(false)), ("reason", s("cli-unavailable"))])
+    if client_id.is_empty() {
+        return obj([("confirmed", b(true)), ("device", obj([("available", b(false)), ("reason", s("invalid-client"))])), ("pat", obj([("available", b(true))])), ("cli", cli)])
+    }
+    if no_device {
+        return obj([("confirmed", b(true)), ("device", obj([("available", b(false)), ("reason", s("not-checked"))])), ("pat", obj([("available", b(true))])), ("cli", cli)])
+    }
+    let form = lab_form_text([("client_id", client_id.clone()), ("scope", "api".clone())])
+    let r = lab_direct(Ask { url: "${origin}/oauth/authorize_device", method: "POST",
+        headers: [("Accept", "application/json"), ("Content-Type", "application/x-www-form-urlencoded")],
+        body: .Some(std.bytes.of_str(form)), ms: 10000, redirect: "error" })
+    if !r.error.is_empty() { fail lab_direct_fail(r, "GitLab instance is unreachable") }
+    if r.ok {
+        return obj([("confirmed", b(true)), ("device", obj([("available", b(true))])), ("pat", obj([("available", b(true))])), ("cli", cli)])
+    }
+    if r.status == 404 || r.status == 405 {
+        return obj([("confirmed", b(true)), ("device", obj([("available", b(false)), ("reason", s("unsupported"))])), ("pat", obj([("available", b(true))])), ("cli", cli)])
+    }
+    if truthy(g(r.payload, "error")) && same(g(r.payload, "error"), s("invalid_client")) {
+        return obj([("confirmed", b(true)), ("device", obj([("available", b(false)), ("reason", s("invalid-client"))])), ("pat", obj([("available", b(true))])), ("cli", cli)])
+    }
+    if r.status == 429 || r.status >= 500 { fail Fail { message: "GitLab authentication is temporarily unavailable", status: r.status, kind: "temporarily-unavailable" } }
+    obj([("confirmed", b(true)), ("device", obj([("available", b(false)), ("reason", s("provider-error"))])), ("pat", obj([("available", b(true))])), ("cli", cli)])
+}
+
+pub struct LabDevice { pub device_code: str, pub user_code: str, pub verification_uri: str, pub verification_complete: Option<str> = .None, pub expires_in: std.json.Value, pub interval: std.json.Value }
+pub fn lab_start_device(origin: str, client_id: str) -> LabDevice needs { Host } fails { Fail } {
+    let form = lab_form_text([("client_id", client_id.clone()), ("scope", "api".clone())])
+    let r = lab_direct(Ask { url: "${origin}/oauth/authorize_device", method: "POST",
+        headers: [("Accept", "application/json"), ("Content-Type", "application/x-www-form-urlencoded")],
+        body: .Some(std.bytes.of_str(form)), ms: 10000, redirect: "error" })
+    if !r.error.is_empty() { fail lab_fail_send(r) }
+    if !r.ok {
+        let kind = if r.status == 429 || r.status >= 500 { "temporarily-unavailable" } else { "provider-error" }
+        let first = if truthy(g(r.payload, "error_description")) { g(r.payload, "error_description") }
+            else if truthy(g(r.payload, "error")) { g(r.payload, "error") } else { s("Failed to start GitLab device flow") }
+        fail Fail { message: if is_text(first) { text(first) } else { show(first) }, status: r.status, kind }
+    }
+    let payload = r.payload
+    let sound = is_text(g(payload, "device_code")) && is_text(g(payload, "user_code")) && is_text(g(payload, "verification_uri"))
+        && g(payload, "expires_in").as_f64().is_some() && g(payload, "interval").as_f64().is_some()
+    if !sound { fail lab_provider_error("Invalid GitLab device flow response") }
+    let complete: Option<str> = if is_text(g(payload, "verification_uri_complete")) { .Some(text(g(payload, "verification_uri_complete"))) } else { .None }
+    LabDevice { device_code: text(g(payload, "device_code")), user_code: text(g(payload, "user_code")),
+        verification_uri: text(g(payload, "verification_uri")), verification_complete: complete,
+        expires_in: g(payload, "expires_in"), interval: g(payload, "interval") }
+}
+priv fn lab_fail_send(r: LabJsonReply) -> Fail {
+    if r.error == "timeout" { return Fail { message: "This operation was aborted", kind: "unreachable" } }
+    Fail { message: "fetch failed", kind: "provider-error" }
+}
+pub struct LabExchange { pub state: str, pub access: str = "", pub scope: str = "", pub refresh: Option<str> = .None, pub expires_in: Option<f64> = .None, pub error: str = "", pub message: str = "" }
+pub fn lab_exchange_device(origin: str, client_id: str, device_code: str) -> LabExchange needs { Host } fails { Fail } {
+    let form = lab_form_text([("client_id", client_id.clone()), ("device_code", device_code.clone()), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code".clone())])
+    let r = lab_direct(Ask { url: "${origin}/oauth/token", method: "POST",
+        headers: [("Accept", "application/json"), ("Content-Type", "application/x-www-form-urlencoded")],
+        body: .Some(std.bytes.of_str(form)), ms: 10000, redirect: "error" })
+    if !r.error.is_empty() { fail lab_fail_send(r) }
+    let err = if truthy(g(r.payload, "error")) { text(g(r.payload, "error")) } else { "" }
+    if err == "authorization_pending" || err == "slow_down" { return LabExchange { state: err } }
+    if !r.ok {
+        let code = if err.is_empty() { "provider_error".clone() } else { err }
+        let desc = if truthy(g(r.payload, "error_description")) { text(g(r.payload, "error_description")) } else { "GitLab authentication failed".clone() }
+        return LabExchange { state: "error", error: code, message: desc }
+    }
+    let access = g(r.payload, "access_token")
+    if !is_text(access) || text(access).is_empty() { fail lab_provider_error("Missing access_token from GitLab") }
+    LabExchange { state: "connected", access: text(access), scope: if is_text(g(r.payload, "scope")) { text(g(r.payload, "scope")) } else { "" },
+        refresh: lab_renewal_refresh(r.payload), expires_in: lab_renewal_expires(r.payload) }
+}
+priv fn lab_renewal_refresh(payload: std.json.Value) -> Option<str> {
+    let value = g(payload, "refresh_token")
+    if is_text(value) && !text(value).is_empty() { .Some(text(value)) } else { .None }
+}
+priv fn lab_renewal_expires(payload: std.json.Value) -> Option<f64> {
+    let value = g(payload, "expires_in").as_f64() ?? 0.0
+    if g(payload, "expires_in").as_f64().is_some() && value > 0.0 { .Some(value) } else { .None }
+}
+pub fn lab_refresh(origin: str, client_id: str, refresh_token: str) -> LabRefresh needs { Host } fails { Fail } {
+    let form = lab_form_text([("client_id", client_id.clone()), ("refresh_token", refresh_token.clone()), ("grant_type", "refresh_token".clone())])
+    let r = lab_direct(Ask { url: "${origin}/oauth/token", method: "POST",
+        headers: [("Accept", "application/json"), ("Content-Type", "application/x-www-form-urlencoded")],
+        body: .Some(std.bytes.of_str(form)), ms: 10000, redirect: "error" })
+    if !r.error.is_empty() { fail lab_fail_send(r) }
+    if !r.ok {
+        let rejected = r.status == 400 || r.status == 401
+        let first = if truthy(g(r.payload, "error_description")) { text(g(r.payload, "error_description")) }
+            else if truthy(g(r.payload, "error")) { text(g(r.payload, "error")) } else { "GitLab token refresh failed".clone() }
+        fail Fail { message: first, status: r.status, kind: if rejected { "invalid-token" } else { "temporarily-unavailable" } }
+    }
+    let access = g(r.payload, "access_token")
+    if !is_text(access) || text(access).is_empty() { fail lab_provider_error("Missing access_token from GitLab") }
+    LabRefresh { access: text(access), refresh: lab_renewal_refresh(r.payload), expires_in: lab_renewal_expires(r.payload) }
+}
+
+// The upload downloader of client.ts follows one storage redirect without the token.
+pub fn lab_download(api: LabApi, api_path: str, range: str) -> Heard needs { Host } fails { Fail } {
+    let url = "${api.origin}/api/v4/$api_path"
+    let headers: Vec<(str, str)> = []
+    if !range.is_empty() { headers.push(("range", range.clone())) }
+    if api.bearer { headers.push(("authorization", "Bearer ${api.token}")) }
+    else { headers.push(("private-token", api.token.clone())) }
+    let first = Host.send(Ask { url: url.clone(), method: "GET", headers, ms: 0, redirect: "manual" })
+    if first.error.is_empty() && (first.status < 300 || first.status >= 400) { return first }
+    if !first.error.is_empty() { fail lab_net_fail(first) }
+    let location = first.clone().header("location")
+    let base = parse_url(url) ?? fail lab_provider_error("Invalid URL")
+    if location.is_empty() { fail lab_provider_error("GitLab redirected the file to an address it may not be read from") }
+    let next = resolve_url(base, location) ?? fail lab_provider_error("GitLab redirected the file to an address it may not be read from")
+    let leaves = next.origin() != base.origin()
+    if leaves && (next.protocol != "https:" || insecure(base.origin())) {
+        fail lab_provider_error("GitLab redirected the file to an address it may not be read from")
+    }
+    let again: Vec<(str, str)> = []
+    if !range.is_empty() { again.push(("range", range.clone())) }
+    Host.send(Ask { url: next.href(), method: "GET", headers: again, ms: 0, redirect: "error" })
+}

@@ -1,0 +1,381 @@
+namespace ocforge
+
+// Repository, issue and branch reads of gitlab/resources.ts.
+pub fn lab_strong_text(value: std.json.Value) -> str {
+    if is_text(value) && !text(value).is_empty() { text(value) } else { "" }
+}
+pub fn lab_string_or_empty(value: std.json.Value) -> str {
+    if gone(value) { "" } else { lab_js_string(value) }
+}
+pub fn lab_paged(items: Vec<std.json.Value>, page: u64, more: bool) -> std.json.Value {
+    obj([("items", list(items)), ("page", n(page)), ("hasMore", b(more))])
+}
+pub fn lab_status_impl(session: Session, context: Context, branch: str, force: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let _ = force
+    let api = lab_api(session.clone())
+    let repos = lab_directory_repos(api, context.directory, context.remote, session.ssh.clone())?
+    let targets = lab_expand_targets(api, repos.clone(), true)?
+    let source_ids: Vec<std.json.Value> = []
+    for item in repos.clone() { source_ids.push(g(item.raw, "id")) }
+    let selected_target = LabRepo { raw: .Null, project: .Null }
+    let selected_raw = undef()
+    let has_selected = false
+    for target in targets.clone() {
+        let filter = LabFilter { state: "opened".clone(), scope: "all".clone() }
+        let got = lab_list_project_mrs(api, g(target.project, "id"), filter, 1, 100, .None, false, .Some(branch.clone()))?
+        let requests = lab_merge_request_list(api, got, target.project.clone())?
+        for value in requests {
+            if !value.is_object() { continue }
+            let src = g(value, "source_project_id")
+            let known = false
+            for id in source_ids.clone() { if lab_js_equal(id, src.clone()) { known = true } }
+            if known && lab_js_equal(g(value, "target_project_id"), g(target.raw, "id")) {
+                selected_target = target.clone()
+                selected_raw = value.clone()
+                has_selected = true
+                break
+            }
+        }
+        if has_selected { break }
+    }
+    if !has_selected {
+        let first_source = repos[0].clone()
+        let parent = g(first_source.raw, "forked_from_project")
+        let parent_id = if parent.is_object() { g(parent, "id") } else { undef() }
+        let history_id = if gone(parent_id) { g(first_source.raw, "id") } else { parent_id.clone() }
+        let history_target = first_source.clone()
+        let found_target = false
+        for item in targets.clone() {
+            if !found_target && lab_js_equal(g(item.raw, "id"), history_id.clone()) { history_target = item.clone(); found_target = true }
+        }
+        let filter = LabFilter { state: "all".clone(), scope: "all".clone() }
+        let got = lab_list_project_mrs(api, g(history_target.project, "id"), filter, 1, 100, .None, false, .Some(branch.clone()))?
+        let history = lab_merge_request_list(api, got, history_target.project.clone())?
+        for value in history {
+            if !value.is_object() { continue }
+            let state = g(value, "state")
+            if (is_text(state) && one_of(text(state), ["merged", "closed"])) &&
+                lab_js_equal(g(value, "source_project_id"), g(first_source.raw, "id")) {
+                selected_target = history_target.clone()
+                selected_raw = value.clone()
+                has_selected = true
+                break
+            }
+        }
+    }
+    let first = repos[0].clone()
+    if !has_selected {
+        return obj([("identity", lab_identity(api)), ("project", first.project.clone()), ("branch", s(branch)),
+            ("changeRequest", .Null), ("resolvedRemoteName", nul(g(first.project, "remoteName"))),
+            ("defaultBranch", nul(g(first.project, "defaultBranch")))])
+    }
+    let request = lab_require_merge_request(api, selected_raw.clone(), selected_target.project.clone(), false)?
+    let ci = lab_load_ci(api, g(selected_target.project, "id"), selected_raw.clone(), false)
+    let can_merge = g(g(selected_raw, "user"), "can_merge").as_bool() == .Some(true) || g(request, "mergeable").as_bool() == .Some(true)
+    obj([("identity", lab_identity(api)), ("project", selected_target.project.clone()), ("branch", s(branch)),
+        ("changeRequest", request), ("ci", ci), ("canMerge", b(can_merge)),
+        ("resolvedRemoteName", nul(g(first.project, "remoteName"))),
+        ("defaultBranch", nul(g(selected_target.project, "defaultBranch")))])
+}
+pub fn lab_pulls_impl(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } {
+    let api = lab_api(session.clone())
+    let filter = lab_filter(api, ask.state, ask.people, ask.labels, "pull")?
+    let repos = lab_directory_repos(api, context.directory, context.remote, session.ssh)?
+    let targets = lab_expand_targets(api, [repos[0].clone()], true)?
+    let target = targets[targets.len() - 1].clone()
+    let search: Option<str> = if ask.query.is_empty() { .None } else { .Some(ask.query.clone()) }
+    let got = lab_list_project_mrs(api, g(target.project, "id"), filter, ask.page, 20, search, true, .None)?
+    let raw_items = lab_merge_request_list(api, got.clone(), target.project.clone())?
+    let items: Vec<std.json.Value> = []
+    for item in raw_items { items.push(lab_require_merge_request(api, item, target.project.clone(), false)?) }
+    lab_paged(items, ask.page, got.has_more)
+}
+pub fn lab_issues_impl(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } {
+    let api = lab_api(session.clone())
+    let filter = lab_filter(api, ask.state, ask.people, ask.labels, "issue")?
+    let repos = lab_directory_repos(api, context.directory, context.remote, session.ssh)?
+    let target = repos[0].clone()
+    let search: Option<str> = if ask.query.is_empty() { .None } else { .Some(ask.query.clone()) }
+    let got = lab_list_issues_raw(api, g(target.project, "id"), filter, ask.page, 20, search)?
+    if !got.is_array { fail lab_plain("GitLab returned an invalid issue list") }
+    let items: Vec<std.json.Value> = []
+    for value in got.items {
+        let raw: std.json.Value = if value.is_object() { value.clone() } else { .Null }
+        let kind = g(raw, "issue_type")
+        if is_text(kind) && one_of(text(kind), ["incident", "test_case"]) { continue }
+        items.push(lab_require_issue(api, value.clone(), target.project.clone())?)
+    }
+    lab_paged(items, ask.page, got.has_more)
+}
+pub fn lab_issue_impl(session: Session, context: Context, number: u64, project: std.json.Value, links: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let api = lab_api(session.clone())
+    let selector: std.json.Value = if project.is_object() { project.clone() } else { .Null }
+    let net = lab_network(api, context.directory, selector, context.remote, session.ssh, false, context.linked)?
+    let target = net.target.clone()
+    let raw = lab_get(api, lab_issue_base(g(target.project, "id"), n(number)), [])?.value
+    let issue = lab_require_issue(api, raw.clone(), target.project.clone())?
+    let flagged = lab_item_flags(issue, target.raw.clone())
+    if !links { return flagged }
+    let web = if raw.is_object() { lab_string_or_empty(g(raw, "web_url")) } else { "" }
+    let refs = lab_issue_references(api, target.project.clone(), number, web)
+    if refs.is_empty() { flagged } else { with(flagged, "references", list(refs)) }
+}
+pub fn lab_issue_comments_impl(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let api = lab_api(session.clone())
+    let selector: std.json.Value = if project.is_object() { project.clone() } else { .Null }
+    let net = lab_network(api, context.directory, selector, context.remote, session.ssh, false, context.linked)?
+    let target = net.target.clone()
+    let raw = lab_get(api, lab_issue_base(g(target.project, "id"), n(number)), [])?.value
+    let issue = lab_require_issue(api, raw, target.project.clone())?
+    let notes_path = "${lab_issue_base(g(target.project, "id"), n(number))}/notes"
+    let notes = lab_collection(api, notes_path, [("per_page", "100".clone())], 100, "GitLab issue has more comments than OpenChamber reads")?
+    let some_notes = notes ?? fail lab_plain("GitLab returned an invalid issue note list")
+    let out: Vec<std.json.Value> = []
+    for note in some_notes {
+        if note.is_object() && g(note, "system").as_bool() == .Some(true) { continue }
+        let row = lab_require_issue_note(api, note.clone(), s(t(issue, "url")))? 
+        let caps = lab_note_capabilities(session.clone(), note.clone())
+        row = with(row, "canUpdate", g(caps, "canUpdate"))
+        row = with(row, "canDelete", g(caps, "canDelete"))
+        out.push(row)
+    }
+    list(out)
+}
+pub fn lab_upstream_impl(session: Session, context: Context) -> std.json.Value needs { Host } fails { Fail } {
+    let api = lab_api(session.clone())
+    let repos = lab_directory_repos(api, context.directory, context.remote, session.ssh)?
+    let source = repos[0].clone()
+    let parent = g(g(source.raw, "forked_from_project"), "id")
+    if !lab_int_nonneg(parent) {
+        return obj([("identity", lab_identity(api)), ("isFork", b(false)), ("upstream", .Null)])
+    }
+    let upstream = lab_show_project(api, lab_js_string(parent), .None)?
+    obj([("identity", lab_identity(api)), ("isFork", b(true)), ("upstream", upstream.project)])
+}
+pub fn lab_branches_impl(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let api = lab_api(session.clone())
+    let selector: std.json.Value = if project.is_object() { project.clone() } else { .Null }
+    let target = lab_constrained(api, context.directory, selector, context.remote, session.ssh, false, true)?
+    let path = "${lab_project_path(g(target.project, "id"))}/repository/branches"
+    let rows: Vec<(str, str)> = [("per_page", "100".clone())]
+    let payload = lab_collection(api, path, rows, 100, "GitLab project has more branches than OpenChamber reads")?
+    let branches = payload ?? fail lab_plain("GitLab returned an invalid branch list")
+    let out: Vec<str> = []
+    for branch in branches {
+        let name = if branch.is_object() { g(branch, "name") } else { undef() }
+        if is_text(name) && !trim(text(name)).is_empty() { out.push(text(name)) }
+        else { fail lab_plain("GitLab returned an invalid branch") }
+    }
+    texts(out)
+}
+pub fn lab_labels_impl(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let api = lab_api(session.clone())
+    let selector: std.json.Value = if project.is_object() { project.clone() } else { .Null }
+    let target = lab_constrained(api, context.directory, selector, context.remote, session.ssh, false, false)?
+    let path = "${lab_project_path(g(target.project, "id"))}/labels"
+    let got = lab_list_flat(api, path, [("per_page", "100".clone())], 100, 1)?
+    if !got.is_array { fail lab_plain("GitLab returned an invalid label list") }
+    let out: Vec<std.json.Value> = []
+    for label in got.items {
+        if !label.is_object() { continue }
+        let name = g(label, "name")
+        if !is_text(name) || text(name).is_empty() { continue }
+        let row = obj([("name", name.clone())])
+        let color = g(label, "color")
+        if is_text(color) && !text(color).is_empty() {
+            let value = text(color)
+            if value.starts_with("#") { value = tail(value, 1) }
+            out.push(with(row, "color", s(value)))
+        } else { out.push(row) }
+    }
+    list(out)
+}
+pub fn lab_people_impl(session: Session, context: Context, project: std.json.Value, role: str) -> std.json.Value needs { Host } fails { Fail } {
+    let api = lab_api(session.clone())
+    let selector: std.json.Value = if project.is_object() { project.clone() } else { .Null }
+    let target = lab_constrained(api, context.directory, selector, context.remote, session.ssh, false, false)?
+    let assignee = role == "assignee"
+    let path = "${lab_project_path(g(target.project, "id"))}/members/all"
+    let rows: Vec<(str, str)> = [("per_page", "100".clone())]
+    let got = lab_list_flat(api, path, rows, 100, if assignee { 0 } else { 1 })?
+    if !got.is_array { fail lab_plain("GitLab returned an invalid member list") }
+    let out: Vec<std.json.Value> = []
+    for value in got.items {
+        if !value.is_object() { continue }
+        let state = g(value, "state")
+        if !(is_text(state) && text(state) == "active") { continue }
+        let user = lab_map_user(api, value.clone())
+        if is_undef(user) { continue }
+        let base = obj([("id", g(user, "id")), ("login", g(user, "username"))])
+        let avatar = g(user, "avatarUrl")
+        if is_text(avatar) && !text(avatar).is_empty() { out.push(with(base, "avatarUrl", avatar)) }
+        else { out.push(base) }
+    }
+    list(out)
+}
+pub fn lab_git_patch_for_diff(file: std.json.Value) -> str {
+    let old_path = if !lab_strong_text(g(file, "old_path")).is_empty() { lab_strong_text(g(file, "old_path")) }
+        else { lab_js_string(g(file, "new_path")) }
+    let new_path = if !lab_strong_text(g(file, "new_path")).is_empty() { lab_strong_text(g(file, "new_path")) }
+        else { lab_js_string(g(file, "old_path")) }
+    let new_file = g(file, "new_file").as_bool() == .Some(true)
+    let deleted_file = g(file, "deleted_file").as_bool() == .Some(true)
+    let renamed_file = g(file, "renamed_file").as_bool() == .Some(true)
+    let a_mode = lab_strong_text(g(file, "a_mode"))
+    let b_mode = lab_strong_text(g(file, "b_mode"))
+    let lines: Vec<str> = ["diff --git a/$old_path b/$new_path".clone()]
+    if new_file { lines.push("new file mode ${if b_mode.is_empty() { "100644".clone() } else { b_mode.clone() }}") }
+    else if deleted_file { lines.push("deleted file mode ${if a_mode.is_empty() { "100644".clone() } else { a_mode.clone() }}") }
+    else if !a_mode.is_empty() && !b_mode.is_empty() && a_mode != b_mode {
+        lines.push("old mode $a_mode")
+        lines.push("new mode $b_mode")
+    }
+    if renamed_file {
+        lines.push("rename from $old_path")
+        lines.push("rename to $new_path")
+    }
+    let body = if is_text(g(file, "diff")) { text(g(file, "diff")) } else { "" }
+    if body.starts_with("@@") {
+        lines.push("--- ${if new_file { "/dev/null" } else { "a/$old_path" }}")
+        lines.push("+++ ${if deleted_file { "/dev/null" } else { "b/$new_path" }}")
+    }
+    let header = "${std.text.join(lines, "\n")}\n"
+    if body.is_empty() { return header }
+    if body.ends_with("\n") { "$header$body" } else { "$header$body\n" }
+}
+pub fn lab_patch_impl(session: Session, context: Context, number: u64, project: std.json.Value, revision: str) -> std.json.Value needs { Host } fails { Fail } {
+    let _ = revision
+    let api = lab_api(session.clone())
+    let selector: std.json.Value = if project.is_object() { project.clone() } else { .Null }
+    let found = lab_find_pull(api, context.directory, number, selector, context.remote, session.ssh, context.linked, true, true)?
+    let path = "${lab_mr_base(g(found.target.project, "id"), n(number))}/diffs"
+    let rows: Vec<(str, str)> = [("per_page", "30".clone())]
+    let diffs = lab_collection(api, path, rows, 30, "GitLab merge request has more changed files than OpenChamber reads")?
+    let items = diffs ?? fail lab_plain("GitLab returned an invalid merge request diff list")
+    let files: Vec<std.json.Value> = []
+    for value in items.clone() {
+        if !value.is_object() { fail lab_plain("GitLab returned an invalid merge request diff") }
+        let new_path = g(value, "new_path")
+        let old_path = g(value, "old_path")
+        let has_new = is_text(new_path) && !text(new_path).is_empty()
+        let has_old = is_text(old_path) && !text(old_path).is_empty()
+        if !has_new && !has_old { fail lab_plain("GitLab returned an invalid merge request diff") }
+        files.push(value.clone())
+    }
+    if files.len() != items.len() { fail lab_plain("GitLab returned an invalid merge request diff") }
+    let patch = ""
+    for file in files { patch.push(lab_git_patch_for_diff(file)) }
+    obj([("patch", s(patch)), ("meta", obj([("owner", g(found.target.project, "owner")), ("repo", g(found.target.project, "name")), ("number", n(number))]))])
+}
+fn lab_commit_sha_ok(value: std.json.Value) -> bool {
+    let x = lab_js_string(value)
+    x.len() == 40 && all_hex(x)
+}
+pub fn lab_file_impl(session: Session, context: Context, ask: FileAsk) -> std.json.Value needs { Host } fails { Fail } {
+    let api = lab_api(session.clone())
+    let selector: std.json.Value = if ask.project.is_object() { ask.project.clone() } else { .Null }
+    let found = lab_find_pull(api, context.directory, ask.number, selector, context.remote, session.ssh, context.linked, true, true)?
+    let refs_value = g(found.raw, "diff_refs")
+    let refs: std.json.Value = if refs_value.is_object() { refs_value } else { .Null }
+    let base = g(refs, "base_sha")
+    let head = g(refs, "head_sha")
+    if !lab_commit_sha_ok(base.clone()) || !lab_commit_sha_ok(head.clone()) {
+        fail lab_plain("GitLab returned invalid merge request refs")
+    }
+    let calls: Vec<LabCall> = []
+    let kinds: Vec<u64> = []
+    if ask.status != "A" {
+        let previous = if ask.previous.is_empty() { ask.path.clone() } else { ask.previous.clone() }
+        calls.push(lab_raw_file_call(g(found.target.project, "id"), previous, base))
+        kinds.push(1)
+    }
+    if ask.status != "D" {
+        calls.push(lab_raw_file_call(g(found.target.project, "id"), ask.path.clone(), head))
+        kinds.push(2)
+    }
+    let original = ""
+    let modified = ""
+    if calls.len() == 2 {
+        let results = lab_many(api.clone(), calls.clone(), 2)
+        match results[0].clone() {
+            .Ok(got) => original = lab_raw_from_got(got, ask.binary)?,
+            .Err(why) => fail why,
+        }
+        match results[1].clone() {
+            .Ok(got) => modified = lab_raw_from_got(got, ask.binary)?,
+            .Err(why) => fail why,
+        }
+    } else if calls.len() == 1 {
+        let got = lab_send(api, calls[0].clone())?
+        let value = lab_raw_from_got(got, ask.binary)?
+        if kinds[0] == 1 { original = value } else { modified = value }
+    }
+    obj([("original", s(original)), ("modified", s(modified))])
+}
+fn lab_raw_file_call(project_id: std.json.Value, file_path: str, reference: std.json.Value) -> LabCall {
+    lab_call_raw("${lab_project_path(project_id)}/repository/files/${component(file_path)}/raw", lab_js_string(reference))
+}
+fn lab_call_raw(path: str, value: str) -> LabCall {
+    LabCall { path: path.clone(), query: [("ref", value.clone())] }
+}
+fn lab_raw_from_got(got: LabGot, binary: bool) -> str fails { Fail } {
+    if binary {
+        if got.kind != "blob" { fail lab_plain("GitLab returned invalid file contents") }
+        return data_url(got.heard.body)?
+    }
+    let value = if got.kind == "blob" || got.kind == "text" { got.heard.text() }
+        else if got.kind == "json" && is_text(got.value) { text(got.value) }
+        else { fail lab_plain("GitLab returned invalid file contents") }
+    full_text(value)?
+}
+pub fn lab_head_impl(session: Session, context: Context, number: u64) -> std.json.Value needs { Host } fails { Fail } {
+    let result = lab_pull_impl(session, context.clone(), ContextAsk { number })?
+    let request = g(result, "changeRequest")
+    let project = g(request, "project")
+    let raw_sha = g(request, "headSha")
+    let head_sha = if truthy(raw_sha) { lower(lab_js_string(raw_sha)) } else { "".clone() }
+    let head_branch = g(request, "head")
+    if !project.is_object() || !truthy(head_branch) || head_sha.len() != 40 || !all_hex(head_sha) {
+        fail err("GitLab returned an invalid merge request head", "MALFORMED_PROVIDER_RESPONSE")
+    }
+    let fork = g(request, "headProject")
+    let owner_source = if fork.is_object() { fork } else { project }
+    obj([("project", obj([("id", g(project, "id")), ("owner", g(project, "owner")), ("name", g(project, "name"))])),
+        ("headSha", s(head_sha)), ("headBranch", head_branch), ("headOwner", g(owner_source, "owner"))])
+}
+pub fn lab_source_impl(session: Session, context: Context, number: u64, project: std.json.Value, expected: str, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    let result = lab_pull_impl(session.clone(), context.clone(), ContextAsk { number, project: project.clone() })?
+    let request = g(result, "changeRequest")
+    let req_project = g(request, "project")
+    let raw_sha = g(request, "headSha")
+    let sha = if truthy(raw_sha) { lower(lab_js_string(raw_sha)) } else { "".clone() }
+    if !lab_js_equal(g(req_project, "id"), g(project, "id")) || sha != lower(expected) {
+        fail err("Change request head changed", "SOURCE_CONTROL_CHANGE_REQUEST_STALE", 409)
+    }
+    let fork = g(request, "headProject")
+    let head_project = if fork.is_object() { fork } else { req_project }
+    let endpoint_raw = g(head_project, "cloneUrl")
+    let endpoint = lab_js_string(endpoint_raw)
+    let origin_url = parse_url(context.instance.clone()) ?? fail err("GitLab returned an invalid head project endpoint", "MALFORMED_PROVIDER_RESPONSE")
+    let parsed = parse_url(endpoint.clone()) ?? fail lab_plain("Invalid URL")
+    let path_decoded = unescape(parsed.path) ?? ""
+    let path_trimmed = if path_decoded.starts_with("/") { tail(path_decoded, 1) } else { path_decoded }
+    let path_stripped = if path_trimmed.ends_with(".git") { cut(path_trimmed, 0, path_trimmed.len() - 4) } else { path_trimmed }
+    let expected_path = "${t(head_project, "owner")}/${t(head_project, "name")}"
+    if parsed.origin() != origin_url.origin() || path_stripped != expected_path {
+        fail err("GitLab returned an invalid head project endpoint", "MALFORMED_PROVIDER_RESPONSE")
+    }
+    let from_id = g(head_project, "id")
+    let home_id = g(req_project, "id")
+    obj([("context", context.json()), ("sourceProject", obj([("id", from_id.clone()), ("owner", g(head_project, "owner")), ("name", g(head_project, "name"))])),
+        ("targetProject", obj([("id", home_id.clone()), ("owner", g(req_project, "owner")), ("name", g(req_project, "name"))])),
+        ("classification", s(if lab_js_equal(from_id, home_id) { "same-repository" } else { "contributor-fork" })),
+        ("headSha", s(sha)), ("headRef", s("refs/heads/${t(request, "head")}")), ("endpoint", s(endpoint)), ("requestedRemoteName", s(remote))])
+}
+pub fn lab_upload_impl(session: Session, context: Context, project: std.json.Value, secret: str, filename: str, range: str) -> Heard needs { Host } fails { Fail } {
+    let api = lab_api(session.clone())
+    let selector: std.json.Value = if project.is_object() { project.clone() } else { .Null }
+    let target = lab_constrained(api, context.directory, selector, context.remote, session.ssh, context.linked, false)?
+    let path = "projects/${lab_js_string(g(target.project, "id"))}/uploads/$secret/${component(filename)}"
+    lab_download(api, path, range)?
+}

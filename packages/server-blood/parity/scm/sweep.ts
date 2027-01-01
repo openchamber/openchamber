@@ -11,6 +11,15 @@ const broken: Record<string, Answer> = {
   '422': { status: 422, text: 'not JSON' }, '500': { status: 500, json: { message: 'broken' } }, '302': { status: 302, headers: { location: 'https://else.example/' } },
   'an empty object': ok({}), 'an empty list': ok([]), 'no JSON': { text: '<html>' }, 'no answer': { drop: true },
 };
+// What GraphQL says when something is wrong.
+const odd: Record<string, Answer> = { ...broken, 'errors': ok({ data: null, errors: [{ type: 'FORBIDDEN', message: 'not for you' }] }), 'errors with data': ok({ data: { repository: null, node: null }, errors: [{ type: 'NOT_FOUND', message: 'nothing there', path: ['repository'] }] }), 'limited': ok({ data: null, errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }] }) };
+// An address, or one question of an address that answers by what was asked.
+const spots = (all: World, touch?: RegExp): { name: string; faults: Record<string, Answer>; set: (answer: Answer) => World }[] => touch === undefined ? [] : Object.entries(all).flatMap(([address, answer]) => {
+  const name = address.replace(/^(\w+) https:\/\/[^/]+/, '$1 ');
+  const cases = Array.isArray(answer) ? undefined : answer.cases;
+  return cases === undefined ? (touch.test(address) ? [{ name, faults: broken, set: (bad: Answer) => ({ ...all, [address]: bad }) }] : [])
+    : cases.filter((item) => touch.test(item.has)).map((item) => ({ name: item.has, faults: odd, set: (bad: Answer) => ({ ...all, [address]: { cases: cases.map((old) => (old === item ? { ...bad, has: item.has } : old)) } }) }));
+});
 const first = (answer: World[string] | undefined) => (Array.isArray(answer) ? answer[0] : answer);
 
 export function sweep(service: Service): Scene[] {
@@ -25,15 +34,19 @@ export function sweep(service: Service): Scene[] {
     const all = { ...world, ...item.world };
     wide(`${item.name}`, (one) => [read(provider, one, item.path, item.ask), read(provider, one, item.path, { ...item.ask, linked: '1' })], all);
     // A refused token ends the account, so every fault has a scene with its own account.
-    for (const address of Object.keys(all).filter((key) => !calm && item.touch?.test(key))) for (const [fault, answer] of Object.entries(service.faults ?? broken))
-      wide(`${item.name}, ${address.replace(/^(\w+) https:\/\/[^/]+/, '$1 ')}: ${fault}`, (one) => [read(provider, one, item.path, item.ask)], { ...all, [address]: answer });
+    for (const spot of calm ? [] : spots(all, item.touch)) for (const [fault, answer] of Object.entries(service.faults ?? spot.faults))
+      wide(`${item.name}, ${spot.name}: ${fault}`, (one) => [read(provider, one, item.path, item.ask)], spot.set(answer));
   }
   for (const item of writes) {
     const all = { ...world, ...item.world };
     const send = (one: Account, key: string, more: Record<string, Json> = {}, step: Partial<Step> = {}) => write(provider, one, item.path, key, item.target ?? {}, { ...item.input, ...more }, {}, step);
     wide(`${item.name}`, (one) => [send(one, 'first'), send(one, 'first'), send(one, 'first', { body: 'else', title: 'else' }), send(one, 'second')], all);
-    for (const address of Object.keys(all).filter((key) => !calm && item.touch?.test(key))) for (const [fault, answer] of Object.entries(service.writeFaults ?? broken))
-      wide(`${item.name}, ${address.replace(/^(\w+) https:\/\/[^/]+/, '$1 ')}: ${fault}`, (one) => [send(one, 'first'), send(one, 'first', {}, { world: all }), send(one, 'first', {}, { world: all })], { ...all, [address]: Array.isArray(all[address]) ? [answer, ...(all[address] as Answer[])] : [answer, first(all[address]) as Answer] });
+    for (const spot of calm ? [] : spots(all, item.touch)) for (const [fault, answer] of Object.entries(service.writeFaults ?? spot.faults)) {
+      const bad = spot.set(answer);
+      // An address is broken once and then well again, so the check after a lost answer sees the service at work.
+      for (const key of Object.keys(all)) if (bad[key] !== all[key] && bad[key] === answer) bad[key] = [answer, ...(Array.isArray(all[key]) ? all[key] as Answer[] : [first(all[key]) as Answer])];
+      wide(`${item.name}, ${spot.name}: ${fault}`, (one) => [send(one, 'first'), send(one, 'first', {}, { world: all }), send(one, 'first', {}, { world: all })], bad);
+    }
   }
   return out;
 }

@@ -1,0 +1,109 @@
+namespace ocforge
+
+// Gerrit projects named by Git remotes, as gerrit/repo.ts resolves them.
+pub struct GerritRemote {
+    pub owner: str
+    pub name: str
+    pub project: str
+    pub repo_path: str
+    pub url: str
+    pub remote_name: str = ""
+}
+priv fn segment_ok(x: str) -> bool {
+    if x.is_empty() { return false }
+    for i in 0..x.len() {
+        let c = x.byte(i)
+        let word = c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+        if !word && c != '_' && c != '.' && c != '-' { return false }
+    }
+    true
+}
+priv fn gerrit_project_of_path(value: str) -> Option<(str, str, str)> {
+    let path = value.clone()
+    while path.starts_with("/") { path = tail(path, 1) }
+    while path.ends_with("/") { path = cut(path, 0, path.len() - 1) }
+    if path.len() >= 4 && lower(tail(path, path.len() - 4)) == ".git" { path = cut(path, 0, path.len() - 4) }
+    let segments: Vec<str> = []
+    for part in path.split("/") { if !part.is_empty() { segments.push(part.clone()) } }
+    if segments.is_empty() { return .None }
+    for part in segments.clone() {
+        if part == "." || part == ".." || !segment_ok(part.clone()) { return .None }
+    }
+    let project = std.text.join(segments, "/")
+    let (owner, name) = split_path(project.clone())
+    .Some((owner, name, project))
+}
+priv fn gerrit_scp_remote(value: str) -> Option<(str, str)> {
+    if value.contains("://") { return .None }
+    let (_, host, path) = scp_parts(value) ?? return .None
+    if path.is_empty() || path.starts_with("/") || path.contains("\n") || path.contains("\r") { return .None }
+    .Some((host, path))
+}
+// One remote address as the Gerrit project it names, or None.
+pub fn gerrit_parse_remote(raw: str, instance: str) -> Option<GerritRemote> {
+    let value = trim(raw)
+    if value.is_empty() { return .None }
+    let origin = normalize("gerrit", instance) catch { Fail { .. } => return .None }
+    let origin_url = parse_url(origin.clone()) ?? return .None
+    let scp = gerrit_scp_remote(value.clone())
+    if scp is .Some(found) {
+        let (host, path) = found
+        if lower(host) != lower(origin_url.hostname) { return .None }
+        let (owner, name, project) = gerrit_project_of_path(path) ?? return .None
+        return .Some(GerritRemote { owner, name, project: project.clone(), repo_path: project.clone(), url: "${origin}/admin/repos/$project" })
+    }
+    let u = parse_url(value.clone()) ?? return .None
+    let loopback_http = u.protocol == "http:" && origin_url.protocol == "http:"
+    if !loopback_http && !one_of(u.protocol, ["https:", "ssh:", "git+ssh:"]) { return .None }
+    let web = u.protocol == "http:" || u.protocol == "https:"
+    let host_matches = if web { lower(u.host()) == lower(origin_url.host()) } else { lower(u.hostname) == lower(origin_url.hostname) }
+    if !host_matches || web && (!u.username.is_empty() || !u.password.is_empty()) || !u.search.is_empty() || !u.hash.is_empty() { return .None }
+    let path = unescape(u.path) ?? return .None
+    let path = if web && path.starts_with("/a/") { "/${tail(path, 3)}" } else { path }
+    let (owner, name, project) = gerrit_project_of_path(path) ?? return .None
+    .Some(GerritRemote { owner, name, project: project.clone(), repo_path: project.clone(), url: "${origin}/admin/repos/$project" })
+}
+priv fn tracking_remote(tracking: str) -> str {
+    if spot(tracking, "/") is .Some(i) { if i > 0 { return cut(tracking, 0, i) } }
+    ""
+}
+priv fn remote_parsed(remote: std.json.Value, instance: str) -> Option<GerritRemote> {
+    let push = t(remote, "pushUrl")
+    let fetch = t(remote, "fetchUrl")
+    let raw = if push.is_empty() { fetch.clone() } else { push.clone() }
+    match gerrit_parse_remote(raw, instance) {
+        .Some(x) => .Some(x),
+        .None => if push.is_empty() { .None } else { gerrit_parse_remote(fetch, instance) },
+    }
+}
+// Projects of the repository remotes, in the order the old server ranks them.
+pub fn gerrit_resolve_projects(directory: str, instance: str, explicit_remote: str) -> Vec<GerritRemote> needs { Host } fails { Fail } {
+    let remotes = arr(Host.remotes(directory)?)
+    if !explicit_remote.is_empty() {
+        for remote in remotes {
+            if t(remote, "name") != explicit_remote { continue }
+            let parsed = remote_parsed(remote, instance) ?? return []
+            return [GerritRemote { owner: parsed.owner, name: parsed.name, project: parsed.project, repo_path: parsed.repo_path, url: parsed.url, remote_name: explicit_remote.clone() }]
+        }
+        return []
+    }
+    let ranked: Vec<str> = []
+    let candidates: Vec<str> = [tracking_remote(Host.tracking(directory)), "origin".clone(), "upstream".clone()]
+    for name in candidates { if !name.is_empty() && !ranked.contains(name) { ranked.push(name.clone()) } }
+    for remote in remotes {
+        let name = t(remote, "name")
+        if !name.is_empty() && !ranked.contains(name) { ranked.push(name) }
+    }
+    let out: Vec<GerritRemote> = []
+    for name in ranked {
+        let remote = undef()
+        for candidate in remotes.clone() { if is_undef(remote) && t(candidate, "name") == name { remote = candidate.clone() } }
+        if is_undef(remote) { continue }
+        let parsed = remote_parsed(remote, instance) ?? continue
+        let known = false
+        for x in out.clone() { if x.project == parsed.project { known = true } }
+        if known { continue }
+        out.push(GerritRemote { owner: parsed.owner, name: parsed.name, project: parsed.project, repo_path: parsed.repo_path, url: parsed.url, remote_name: name.clone() })
+    }
+    out
+}

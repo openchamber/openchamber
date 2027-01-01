@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unsafe"
 )
@@ -1409,6 +1410,33 @@ type forgeReply struct {
 	URL     string      `json:"url"`
 	// timeout, network, redirect, blocked or large.
 	Error string `json:"error"`
+	// What Node says about a network failure.
+	Why string `json:"why"`
+}
+
+func forgeWhy(err error) string {
+	var name *net.DNSError
+	if errors.As(err, &name) {
+		if name.IsNotFound {
+			return "getaddrinfo ENOTFOUND " + name.Name
+		}
+		return "getaddrinfo EAI_AGAIN " + name.Name
+	}
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" && op.Addr != nil {
+		for _, known := range []struct {
+			code syscall.Errno
+			name string
+		}{{syscall.ECONNREFUSED, "ECONNREFUSED"}, {syscall.EHOSTUNREACH, "EHOSTUNREACH"}, {syscall.ENETUNREACH, "ENETUNREACH"}} {
+			if errors.Is(err, known.code) {
+				return "connect " + known.name + " " + op.Addr.String()
+			}
+		}
+	}
+	if errors.Is(err, syscall.ECONNRESET) {
+		return "read ECONNRESET"
+	}
+	return ""
 }
 
 // Trusts the extra certificates Node took from NODE_EXTRA_CA_CERTS: servers of
@@ -1517,6 +1545,7 @@ func forgeFetch(q forgeRequest) forgeReply {
 		if ctx.Err() != nil || os.IsTimeout(err) && q.MS > 0 {
 			return forgeReply{Error: "timeout"}
 		}
+		failed.Why = forgeWhy(err)
 		return failed
 	}
 	defer res.Body.Close()

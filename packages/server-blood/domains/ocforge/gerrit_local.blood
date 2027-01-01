@@ -1,0 +1,98 @@
+namespace ocforge
+
+// The local branch tip and its Change-Id, as gerrit/local-revision.ts and change-id.ts read them.
+pub struct GerritLocal {
+    pub sha: Option<str> = .None
+    pub change_id: Option<str> = .None
+}
+priv struct BranchTip { sha: str, change_id: Option<str> = .None }
+
+priv fn valid_sha40(x: str) -> bool { x.len() == 40 && all_hex(x) }
+priv fn valid_commit_sha(x: str) -> bool { (x.len() == 40 || x.len() == 64) && all_hex(x) }
+priv fn valid_change_id(x: str) -> bool { x.len() == 41 && x.starts_with("I") && all_hex(tail(x, 1)) }
+priv fn invalid_git(message: str) -> Fail { Fail { message: message.clone(), code: "INVALID_GIT_REF", status: 400 } }
+priv fn git_refused(ran: Ran) -> Fail {
+    let what = if trim(ran.err).is_empty() { "git failed" } else { trim(ran.err) }
+    Fail { message: what, kind: "provider-error" }
+}
+priv fn gerrit_ref_argument(value: str) -> str fails { Fail } {
+    let text = trim(value)
+    if text.is_empty() || text.starts_with("-") || text.contains("..") || units(text) > 1024 { fail invalid_git("branch is invalid") }
+    for c in text.chars() {
+        if c <= 32 || c == 127 || c == '~' || c == '^' || c == ':' || c == '?' || c == '*' || c == '[' || c == '\\' || c == '{' || c == '}' {
+            fail invalid_git("branch is invalid")
+        }
+    }
+    text
+}
+priv fn gerrit_ref_exists(directory: str, wanted: str) -> bool needs { Host } fails { Fail } {
+    let ran = Host.git(directory, ["rev-parse", "-q", "--verify", "--end-of-options", wanted.clone()], "", [])
+    if ran.code == 0 { return true }
+    if ran.code == 1 { return false }
+    fail git_refused(ran)
+}
+priv fn gerrit_change_id_of_message(directory: str, message: str) -> Option<str> needs { Host } fails { Fail } {
+    let ran = Host.git(directory, ["interpret-trailers", "--parse", "--no-divider"], message, [])
+    if ran.code != 0 { fail git_refused(ran) }
+    let found: Option<str> = .None
+    for raw_line in ran.out.split("\n") {
+        let line = if raw_line.ends_with("\r") { cut(raw_line, 0, raw_line.len() - 1) } else { raw_line.clone() }
+        if line.len() < 11 || lower(cut(line, 0, 10)) != "change-id:" { continue }
+        let rest = tail(line, 10)
+        let token = ""
+        let started = false
+        let after = false
+        let broken = false
+        for c in rest.chars() {
+            let space = c == 0xfeff || c == 0x85 || std.text.is_whitespace(c)
+            if space { if started { after = true } }
+            else {
+                if after { broken = true; break }
+                token.push_char(c)
+                started = true
+            }
+        }
+        if !broken && started && valid_change_id(token.clone()) { found = .Some(token) }
+    }
+    found
+}
+priv fn gerrit_branch_tip(directory: str, branch: str) -> BranchTip needs { Host } fails { Fail } {
+    let name = gerrit_ref_argument(branch)?
+    let branch_ref = "refs/heads/$name"
+    if !gerrit_ref_exists(directory, "${branch_ref}^{commit}")? {
+        fail Fail { message: "Branch $branch does not exist", code: "GIT_BRANCH_NOT_FOUND", status: 404 }
+    }
+    let ran = Host.git(directory, ["rev-parse", "--verify", "--end-of-options", "${branch_ref}^{commit}"], "", [])
+    if ran.code != 0 { fail git_refused(ran) }
+    let sha = trim(ran.out)
+    if !valid_commit_sha(sha.clone()) { fail invalid_git("branch does not name a commit") }
+    let logged = Host.git(directory, ["log", "-1", "--format=%B", sha.clone()], "", [])
+    if logged.code != 0 { fail git_refused(logged) }
+    let change = gerrit_change_id_of_message(directory, logged.out)?
+    BranchTip { sha, change_id: change }
+}
+pub fn gerrit_read_local_revision(directory: str, branch: str) -> GerritLocal needs { Host } fails { Fail } {
+    let tip = gerrit_branch_tip(directory, branch)?
+    GerritLocal { sha: if valid_sha40(tip.sha.clone()) { .Some(tip.sha.clone()) } else { .None }, change_id: tip.change_id.clone() }
+}
+priv fn valid_branch_name(branch: str) -> bool {
+    if branch.is_empty() || branch.starts_with("-") || branch.contains("..") { return false }
+    for c in branch.chars() {
+        if c <= 32 || c == 127 || c == '~' || c == '^' || c == ':' || c == '?' || c == '*' || c == '[' || c == '\\' || c == '{' || c == '}' { return false }
+    }
+    true
+}
+// The branch the local branch tracks, when that is on the primary remote.
+pub fn gerrit_read_upstream(directory: str, branch: str, primary_remote: str) -> Option<str> needs { Host } {
+    if !valid_branch_name(branch) || primary_remote.is_empty() { return .None }
+    let configured = Host.git(directory, ["config", "--get", "branch.$branch.remote"], "", [])
+    let remote = if configured.code == 0 { trim(configured.out) } else { "" }
+    if remote != primary_remote { return .None }
+    let ran = Host.git(directory, ["rev-parse", "--symbolic-full-name", "$branch@{upstream}"], "", [])
+    if ran.code != 0 { return .None }
+    let tracking = trim(ran.out)
+    let prefix = "refs/remotes/$primary_remote/"
+    if !tracking.starts_with(prefix) { return .None }
+    let rest = tail(tracking, prefix.len())
+    if rest.is_empty() { .None } else { .Some(rest) }
+}

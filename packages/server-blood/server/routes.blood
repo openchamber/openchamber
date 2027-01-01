@@ -726,9 +726,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         // The socket frames also carry what plugins and the agent's tool sent.
         let shown = pages.with_mutex { mut p =>
-            for (frame,require_hidden) in merges {
-                if !require_hidden || !visible { notice_broadcast(mut p,frame,std.sys.Clock.now()) }
-            }
+            for merge in merges { follow_deliver(mut p,queue,merge,visible,std.sys.Clock.now()) }
             for frame in agent { notice_broadcast(mut p,frame,std.sys.Clock.now()) }
             std.mem.take(mut p.notice_frames)
         }

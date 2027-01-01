@@ -63,7 +63,7 @@ priv fn hub_says(data: std.json.Value) -> str {
     if g(data, "errors").is_array() { "$first: ${std.text.join([dump(x) for x in arr(g(data, "errors"))], ", ")}$more" } else { "$first$more" }
 }
 priv fn hub_unheard(heard: Heard) -> Fail {
-    err(match heard.error { "timeout" => "The operation was aborted due to timeout", "redirect" => "unexpected redirect", "blocked" => "bad port", _ => "other side closed" }, "", 500)
+    err(match heard.error { "timeout" => "The operation was aborted due to timeout", "redirect" => "unexpected redirect", "blocked" => "bad port", _ => if heard.why.is_empty() { "other side closed" } else { heard.why.clone() } }, "", 500)
 }
 priv fn hub_judged(h: Hub, want: Want, heard: Heard, held: std.json.Value, name: str) -> Reply needs { Host } fails { Fail } {
     if !heard.error.is_empty() { fail hub_unheard(heard) }

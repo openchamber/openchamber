@@ -1,0 +1,521 @@
+namespace ocforge
+
+// Answers of Gerrit in the app's own shape, as gerrit/mappers.ts maps them.
+priv fn gerrit_field(v: std.json.Value, key: str) -> std.json.Value {
+    if v.is_object() { g(v, key) } else { undef() }
+}
+pub fn gerrit_place(provider: str, origin: str) -> Vec<(str, std.json.Value)> { [("provider", s(provider)), ("instance", s(origin))] }
+pub fn gerrit_identity(provider: str, origin: str) -> std.json.Value { obj(gerrit_place(provider, origin)) }
+priv fn gerrit_positive_int(v: std.json.Value) -> Option<u64> {
+    if int(v) is .Some(x) { if x >= 0 { return .Some(x.to_u64()) } }
+    .None
+}
+pub fn gerrit_js_string(v: std.json.Value) -> str {
+    if is_undef(v) { return "undefined" }
+    if v.is_null() { return "null" }
+    if is_text(v) { return text(v) }
+    if v.as_bool() is .Some(flag_value) { return if flag_value { "true" } else { "false" } }
+    if v.is_array() {
+        let parts: Vec<str> = []
+        for x in arr(v) { parts.push(gerrit_js_string(x)) }
+        return std.text.join(parts, ",")
+    }
+    if v.is_object() { return "[object Object]" }
+    if int(v) is .Some(value) { return "$value" }
+    show(v)
+}
+pub fn gerrit_js_number(v: std.json.Value) -> Option<f64> {
+    if is_undef(v) { return .None }
+    if v.is_null() { return .Some(0.0) }
+    if v.as_f64() is .Some(x) { return .Some(x) }
+    if v.as_bool() is .Some(flag_value) { return .Some(if flag_value { 1.0 } else { 0.0 }) }
+    if is_text(v) {
+        let raw = trim(text(v))
+        if raw.is_empty() { return .Some(0.0) }
+        return (try std.num.parse_f64(raw)).ok()
+    }
+    .None
+}
+pub fn gerrit_valid_sha40(x: str) -> bool { x.len() == 40 && all_hex(x) }
+pub fn gerrit_patchset_ref(number: u64, patchset: u64) -> str {
+    let suffix = number % 100
+    let prefix = if suffix < 10 { "0$suffix" } else { "$suffix" }
+    "refs/changes/$prefix/$number/$patchset"
+}
+pub fn gerrit_change_path(project: str, number: u64) -> str { "/changes/${component(project)}~$number" }
+pub fn gerrit_change_url(origin: str, project: str, number: u64) -> str { "${origin}/c/${project}/+/$number" }
+fn digit(x: str, i: u64) -> bool { i < x.len() && x.byte(i) >= '0' && x.byte(i) <= '9' }
+
+pub fn gerrit_timestamp(value: std.json.Value) -> Option<str> {
+    let raw = text(value)
+    if raw.len() < 19 { return .None }
+    if !digit(raw, 0) || !digit(raw, 1) || !digit(raw, 2) || !digit(raw, 3) || raw.byte(4) != '-' ||
+        !digit(raw, 5) || !digit(raw, 6) || raw.byte(7) != '-' || !digit(raw, 8) || !digit(raw, 9) ||
+        raw.byte(10) != ' ' || !digit(raw, 11) || !digit(raw, 12) || raw.byte(13) != ':' ||
+        !digit(raw, 14) || !digit(raw, 15) || raw.byte(16) != ':' || !digit(raw, 17) || !digit(raw, 18) { return .None }
+    let frac = ""
+    if raw.len() > 19 {
+        if raw.byte(19) != '.' || raw.len() > 29 || raw.len() < 21 { return .None }
+        let tail_raw = tail(raw, 20)
+        if tail_raw.len() > 9 { return .None }
+        for i in 0..tail_raw.len() { if !digit(tail_raw, i) { return .None } }
+        frac = tail_raw
+    }
+    let ms = if frac.is_empty() { "000".clone() } else if frac.len() >= 3 { cut(frac, 0, 3) }
+        else { "${frac}${"0".repeat(3 - frac.len())}" }
+    .Some("${cut(raw, 0, 10)}T${cut(raw, 11, 19)}.${ms}Z")
+}
+pub fn gerrit_map_user(value: std.json.Value, provider: str, origin: str) -> std.json.Value {
+    if !value.is_object() { return undef() }
+    let account = g(value, "_account_id")
+    let id = gerrit_positive_int(account) ?? return undef()
+    let _ = id
+    let username = t(value, "username")
+    if username.is_empty() { username = t(value, "name") }
+    if username.is_empty() { username = show(account) }
+    let rows = gerrit_place(provider, origin)
+    rows.push(("id", s(show(account))))
+    rows.push(("username", s(username)))
+    let avatars = g(value, "avatars")
+    if avatars.is_array() {
+        for entry in arr(avatars) {
+            let url = gerrit_field(entry, "url")
+            if is_text(url) && !text(url).is_empty() { rows.push(("avatarUrl", s(text(url)))); break }
+        }
+    }
+    let name = g(value, "name")
+    if is_text(name) && !text(name).is_empty() { rows.push(("name", s(text(name)))) }
+    let email = g(value, "email")
+    if is_text(email) && !text(email).is_empty() { rows.push(("email", s(text(email)))) }
+    obj(rows)
+}
+pub fn gerrit_map_project(name: str, provider: str, origin: str, default_branch: Option<str>, remote_name: Option<str>) -> std.json.Value {
+    if name.is_empty() || name.starts_with("/") || name.ends_with("/") { return undef() }
+    let (owner, leaf) = split_path(name.clone())
+    let rows = gerrit_place(provider, origin)
+    rows.push(("id", s(name.clone())))
+    rows.push(("owner", s(owner)))
+    rows.push(("name", s(leaf)))
+    rows.push(("url", s("${origin}/admin/repos/${name}")))
+    rows.push(("cloneUrl", s("${origin}/a/${name}")))
+    if default_branch is .Some(branch) { if !branch.is_empty() { rows.push(("defaultBranch", s(branch))) } }
+    if remote_name is .Some(remote) { rows.push(("remoteName", s(remote))) }
+    obj(rows)
+}
+pub fn gerrit_change_state(status: std.json.Value) -> Option<str> {
+    if !is_text(status) { return .None }
+    match text(status) { "NEW" => .Some("open"), "MERGED" => .Some("merged"), "ABANDONED" => .Some("closed"), _ => .None }
+}
+priv struct GerritRevisionNow { sha: Option<str> = .None, number: Option<u64> = .None, ref: str = "" }
+priv fn gerrit_current_revision(raw: std.json.Value, change_number: u64) -> GerritRevisionNow {
+    let sha = text(g(raw, "current_revision"))
+    let revisions = g(raw, "revisions")
+    let revision = if !sha.is_empty() && revisions.is_object() { g(revisions, sha.clone()) } else { undef() }
+    let number_opt: Option<u64> = if revision.is_object() { gerrit_positive_int(g(revision, "_number")) } else { .None }
+    let number = if number_opt is .Some(_) { number_opt } else { gerrit_positive_int(g(raw, "current_revision_number")) }
+    let raw_ref = if revision.is_object() { text(g(revision, "ref")) } else { "" }
+    let reference = if !raw_ref.is_empty() { raw_ref.clone() } else if number is .Some(n) && n > 0 { gerrit_patchset_ref(change_number, n) } else { "" }
+    GerritRevisionNow { sha: if gerrit_valid_sha40(sha.clone()) { .Some(sha) } else { .None }, number, ref: reference }
+}
+priv fn gerrit_description(raw: std.json.Value, sha: str) -> Option<str> {
+    let revisions = g(raw, "revisions")
+    if !revisions.is_object() { return .None }
+    let revision = g(revisions, sha.clone())
+    if !revision.is_object() { return .None }
+    let commit = g(revision, "commit")
+    if !commit.is_object() { return .None }
+    let message = text(g(commit, "message"))
+    if message.is_empty() { return .None }
+    let parts = message.split("\n")
+    let rest: Vec<str> = []
+    for i in 1..parts.len() { rest.push(parts[i].clone()) }
+    .Some(trim(std.text.join(rest, "\n")))
+}
+pub fn gerrit_map_change(raw: std.json.Value, provider: str, origin: str, project: std.json.Value) -> std.json.Value {
+    if !raw.is_object() { return undef() }
+    let subject = g(raw, "subject")
+    let branch = g(raw, "branch")
+    if !is_text(subject) || text(subject).is_empty() || !is_text(branch) || text(branch).is_empty() { return undef() }
+    let number = gerrit_positive_int(g(raw, "_number")) ?? return undef()
+    let state = gerrit_change_state(g(raw, "status")) ?? return undef()
+    let raw_project = g(raw, "project")
+    let project_id = t(project, "id")
+    if !is_text(raw_project) || text(raw_project) != project_id { return undef() }
+    let revision = gerrit_current_revision(raw, number)
+    let rows = gerrit_place(provider, origin)
+    rows.push(("id", s("${project_id}#$number")))
+    rows.push(("number", n(number)))
+    rows.push(("project", project.clone()))
+    rows.push(("title", s(text(subject))))
+    rows.push(("url", s(gerrit_change_url(origin, project_id.clone(), number))))
+    rows.push(("state", s(state.clone())))
+    rows.push(("draft", b(flag(raw, "work_in_progress"))))
+    rows.push(("base", s(text(branch))))
+    rows.push(("head", s(if revision.ref.is_empty() { gerrit_patchset_ref(number, 1) } else { revision.ref.clone() })))
+    let labels: Vec<std.json.Value> = []
+    let tags = g(raw, "hashtags")
+    if tags.is_array() {
+        for tag in arr(tags) {
+            let name = text(tag)
+            if !name.is_empty() { labels.push(obj([("name", s(name))])) }
+        }
+    }
+    rows.push(("labels", list(labels)))
+    if revision.sha is .Some(sha) {
+        if gerrit_description(raw, sha.clone()) is .Some(body) { rows.push(("body", s(body))) }
+        rows.push(("headSha", s(sha)))
+    }
+    if revision.number is .Some(num) {
+        if num > 0 {
+            rows.push(("revisionNumber", n(num)))
+            rows.push(("headLabel", s("Patchset $num")))
+        }
+    }
+    let author = gerrit_map_user(g(raw, "owner"), provider, origin)
+    if !is_undef(author) { rows.push(("author", author)) }
+    if gerrit_timestamp(g(raw, "created")) is .Some(created) { rows.push(("createdAt", s(created))) }
+    if gerrit_timestamp(g(raw, "updated")) is .Some(updated) { rows.push(("updatedAt", s(updated))) }
+    if flag(raw, "is_private") { rows.push(("private", b(true))) }
+    let topic = g(raw, "topic")
+    if is_text(topic) && !text(topic).is_empty() { rows.push(("topic", s(text(topic)))) }
+    if state == "open" {
+        if g(raw, "submittable").as_bool() is .Some(yes) {
+            rows.push(("mergeable", b(yes)))
+            rows.push(("mergeableState", s(if yes { "clean" } else { "blocked" })))
+        }
+    }
+    obj(rows)
+}
+priv fn gerrit_vote_value(key: str) -> Option<i64> {
+    let x = trim(key)
+    if x.is_empty() { return .None }
+    let sign = 1i64
+    let digits = x.clone()
+    if digits.starts_with("+") { digits = tail(digits, 1) }
+    else if digits.starts_with("-") { sign = -1; digits = tail(digits, 1) }
+    if digits.len() == 0 || digits.len() > 2 { return .None }
+    for i in 0..digits.len() { if !digit(digits, i) { return .None } }
+    let value = std.num.parse_u64(digits) ?? return .None
+    .Some(sign * value.to_i64())
+}
+pub fn gerrit_map_reviewer_states(raw: std.json.Value, provider: str, origin: str) -> Option<std.json.Value> {
+    let labels = gerrit_field(raw, "labels")
+    let label = gerrit_field(labels, "Code-Review")
+    if !label.is_object() { return .None }
+    let pending_raw = gerrit_field(raw, "pending_reviewers")
+    let pending: Vec<std.json.Value> = if pending_raw.is_array() { arr(pending_raw) } else {
+        let list_raw = gerrit_field(pending_raw, "REVIEWER")
+        if list_raw.is_array() { arr(list_raw) } else { [] }
+    }
+    let owner = gerrit_map_user(gerrit_field(raw, "owner"), provider, origin)
+    let owner_id: Option<str> = if !is_undef(owner) && is_text(g(owner, "id")) { .Some(text(g(owner, "id"))) } else { .None }
+    let scale: Vec<i64> = []
+    let values = gerrit_field(label, "values")
+    if values.is_object() {
+        for key in names(values) {
+            if gerrit_vote_value(key) is .Some(v) { if v > 0 { scale.push(v) } }
+        }
+    }
+    let top: i64 = if scale.is_empty() { 2 } else {
+        let best = scale[0]
+        for v in scale { if v > best { best = v } }
+        best
+    }
+    let states: Vec<(str, std.json.Value)> = []
+    let votes = gerrit_field(label, "all")
+    if votes.is_array() {
+        for approval in arr(votes) {
+            let user = gerrit_map_user(approval, provider, origin)
+            let value = gerrit_field(approval, "value")
+            let state_opt: Option<str> = if is_undef(value) { .Some("pending") }
+                else if int(value) is .Some(0) { .Some("pending") }
+                else if int(value) is .Some(x) { .Some(if x >= top { "approved" } else if x > 0 { "commented" } else { "changes_requested" }) }
+                else { .None }
+            if is_undef(user) || state_opt is .None { continue }
+            let uid = text(g(user, "id"))
+            if owner_id is .Some(owner_value) && uid == owner_value { continue }
+            let .Some(state) = state_opt else { continue }
+            let entry = obj([("user", user), ("state", s(state))])
+            let found = false
+            for i in 0..states.len() {
+                if states[i].0 == uid { states[i].1 = entry.clone(); found = true }
+            }
+            if !found { states.push((uid.clone(), entry.clone())) }
+        }
+    }
+    let roster = gerrit_field(gerrit_field(raw, "reviewers"), "REVIEWER")
+    let all_extra: Vec<std.json.Value> = []
+    for account in pending.clone() { all_extra.push(account.clone()) }
+    if roster.is_array() { for account in arr(roster) { all_extra.push(account.clone()) } }
+    for account in all_extra {
+        let user = gerrit_map_user(account, provider, origin)
+        if is_undef(user) { continue }
+        let uid = text(g(user, "id"))
+        if owner_id is .Some(owner_value) && uid == owner_value { continue }
+        let known = false
+        for x in states.clone() { if x.0 == uid { known = true } }
+        if known { continue }
+        let entry = obj([("user", user), ("state", s("pending"))])
+        states.push((uid.clone(), entry.clone()))
+    }
+    let out: Vec<std.json.Value> = []
+    for x in states { out.push(x.1.clone()) }
+    .Some(list(out))
+}
+pub fn gerrit_map_vote_labels(raw: std.json.Value, provider: str, origin: str) -> Vec<std.json.Value> {
+    let labels = gerrit_field(raw, "labels")
+    if !labels.is_object() { return [] }
+    let permitted_raw = gerrit_field(raw, "permitted_labels")
+    let permitted = if permitted_raw.is_object() { permitted_raw } else { obj([]) }
+    let out: Vec<std.json.Value> = []
+    for name in names(labels) {
+        let label = g(labels, name.clone())
+        if !label.is_object() { continue }
+        let keyed: Vec<(i64, u64, str)> = []
+        let raw_values = gerrit_field(label, "values")
+        if raw_values.is_object() {
+            let idx: u64 = 0
+            for key in names(raw_values) {
+                let value = gerrit_vote_value(key)
+                if value is .Some(v) { keyed.push((v, idx, text(g(raw_values, key.clone())))) }
+                idx += 1
+            }
+        }
+        keyed.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+        let values: Vec<std.json.Value> = []
+        for (v, _, description) in keyed { values.push(obj([("value", std.json.Value.from_i64(v)), ("description", s(description))])) }
+        let raw_permitted = gerrit_field(permitted, name.clone())
+        let allowed_raw: Vec<i64> = []
+        if raw_permitted.is_array() {
+            for entry in arr(raw_permitted) { if gerrit_vote_value(text(entry)) is .Some(v) { allowed_raw.push(v) } }
+        }
+        allowed_raw.sort()
+        let allowed: Vec<std.json.Value> = []
+        for v in allowed_raw { allowed.push(std.json.Value.from_i64(v)) }
+        let votes: Vec<std.json.Value> = []
+        let all = gerrit_field(label, "all")
+        if all.is_array() {
+            for approval in arr(all) {
+                let value = gerrit_field(approval, "value")
+                if int(value) is .None { continue }
+                if int(value) is .Some(0) { continue }
+                let user = gerrit_map_user(approval, provider, origin)
+                if is_undef(user) { continue }
+                votes.push(obj([("user", user), ("value", value.clone())]))
+            }
+        }
+        let status = "neutral"
+        for key in ["rejected", "approved", "disliked", "recommended"] {
+            if gerrit_field(label, key.clone()).is_object() { status = key.clone(); break }
+        }
+        let default_value = if int(gerrit_field(label, "default_value")) is .Some(_) { gerrit_field(label, "default_value") } else { n(0) }
+        let blocking = flag(label, "blocking")
+        out.push(obj([("name", s(name)), ("values", list(values)), ("defaultValue", default_value), ("permitted", list(allowed)),
+            ("blocking", b(blocking)), ("status", s(status)), ("votes", list(votes))]))
+    }
+    out
+}
+pub fn gerrit_map_submit_requirements(raw: std.json.Value) -> Vec<std.json.Value> {
+    let requirements = gerrit_field(raw, "submit_requirements")
+    if !requirements.is_array() { return [] }
+    let out: Vec<std.json.Value> = []
+    for requirement in arr(requirements) {
+        let status_key = text(gerrit_field(requirement, "status"))
+        let status = match status_key {
+            "SATISFIED" => "satisfied", "UNSATISFIED" => "unsatisfied", "OVERRIDDEN" => "overridden",
+            "NOT_APPLICABLE" => "not-applicable", "ERROR" => "error", "FORCED" => "forced", "TIMEOUT" => "error", _ => ""
+        }
+        let name = gerrit_field(requirement, "name")
+        if status.is_empty() || !is_text(name) || text(name).is_empty() { continue }
+        let row: Vec<(str, std.json.Value)> = [("name", s(text(name))), ("status", s(status))]
+        let description = gerrit_field(requirement, "description")
+        if is_text(description) && !text(description).is_empty() { row.push(("description", s(text(description)))) }
+        out.push(obj(row))
+    }
+    out
+}
+priv fn gerrit_patchset_prefix(change_number: std.json.Value) -> str {
+    if int(change_number) is .Some(value) {
+        let rem = value % 100
+        let shown = if rem < 0 { -rem } else { rem }
+        return if shown < 10 { "0$shown" } else { "$shown" }
+    }
+    if is_undef(change_number) { return "NaN" }
+    if change_number.is_null() { return "00" }
+    if is_text(change_number) {
+        let parsed = (try std.num.parse_f64(trim(text(change_number)))).ok()
+        if parsed is .Some(number) { return gerrit_patchset_prefix(std.json.Value.from_f64(number)) }
+    }
+    "NaN"
+}
+priv fn gerrit_change_number_text(value: std.json.Value) -> str {
+    if is_text(value) { return text(value) }
+    if is_undef(value) { return "undefined" }
+    if value.is_null() { return "null" }
+    show(value)
+}
+pub fn gerrit_map_revisions(raw: std.json.Value, provider: str, origin: str) -> Vec<std.json.Value> {
+    let revisions = gerrit_field(raw, "revisions")
+    if !revisions.is_object() { return [] }
+    let change_number = gerrit_field(raw, "_number")
+    let keyed: Vec<(u64, u64, std.json.Value)> = []
+    let index: u64 = 0
+    for sha in names(revisions) {
+        let revision = g(revisions, sha.clone())
+        let number: Option<u64> = if revision.is_object() { gerrit_positive_int(gerrit_field(revision, "_number")) } else { .None }
+        if !gerrit_valid_sha40(sha.clone()) || number is .None { index += 1; continue }
+        let .Some(num) = number else { index += 1; continue }
+        if num == 0 { index += 1; continue }
+        let rows: Vec<(str, std.json.Value)> = []
+        rows.push(("number", n(num)))
+        rows.push(("sha", s(sha.clone())))
+        let created = gerrit_timestamp(gerrit_field(revision, "created"))
+        rows.push(("createdAt", if created is .Some(at) { s(at) } else { .Null }))
+        let raw_ref = text(gerrit_field(revision, "ref"))
+        let reference = if !raw_ref.is_empty() { raw_ref }
+            else { "refs/changes/${gerrit_patchset_prefix(change_number.clone())}/${gerrit_change_number_text(change_number.clone())}/$num" }
+        rows.push(("ref", s(reference)))
+        let uploader = gerrit_map_user(gerrit_field(revision, "uploader"), provider, origin)
+        if !is_undef(uploader) { rows.push(("uploader", uploader)) }
+        let kind_key = text(gerrit_field(revision, "kind"))
+        let kind = match kind_key {
+            "REWORK" => "rework", "TRIVIAL_REBASE" => "trivial-rebase", "TRIVIAL_REBASE_WITH_MESSAGE_UPDATE" => "trivial-rebase",
+            "MERGE_FIRST_PARENT_UPDATE" => "merge-first-parent-update", "NO_CODE_CHANGE" => "no-code-change", "NO_CHANGE" => "no-change", _ => ""
+        }
+        if !kind.is_empty() { rows.push(("kind", s(kind))) }
+        keyed.push((num, index, obj(rows)))
+        index += 1
+    }
+    keyed.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+    let out: Vec<std.json.Value> = []
+    for x in keyed { out.push(x.2.clone()) }
+    out
+}
+pub fn gerrit_map_message(value: std.json.Value, provider: str, origin: str, url: str) -> std.json.Value {
+    if !value.is_object() { return undef() }
+    let id = gerrit_field(value, "id")
+    let message = gerrit_field(value, "message")
+    if !is_text(id) || text(id).is_empty() || !is_text(message) { return undef() }
+    let rows = gerrit_place(provider, origin)
+    rows.push(("id", s(text(id))))
+    rows.push(("url", s(url)))
+    rows.push(("body", s(text(message))))
+    rows.push(("canUpdate", b(false)))
+    rows.push(("canDelete", b(false)))
+    let author = gerrit_map_user(gerrit_field(value, "author"), provider, origin)
+    if !is_undef(author) { rows.push(("author", author)) }
+    if gerrit_timestamp(gerrit_field(value, "date")) is .Some(date) { rows.push(("createdAt", s(date))) }
+    if gerrit_positive_int(gerrit_field(value, "_revision_number")) is .Some(revision) {
+        if revision > 0 { rows.push(("revision", n(revision))) }
+    }
+    obj(rows)
+}
+pub fn gerrit_map_inline(path: str, value: std.json.Value, provider: str, origin: str, url: str) -> std.json.Value {
+    if path.is_empty() || !value.is_object() { return undef() }
+    let id = gerrit_field(value, "id")
+    let message = gerrit_field(value, "message")
+    if !is_text(id) || text(id).is_empty() || !is_text(message) { return undef() }
+    let rows = gerrit_place(provider, origin)
+    rows.push(("id", s(text(id))))
+    rows.push(("url", s(url)))
+    rows.push(("body", s(text(message))))
+    rows.push(("path", s(path)))
+    rows.push(("canUpdate", b(false)))
+    rows.push(("canDelete", b(false)))
+    if gerrit_positive_int(gerrit_field(value, "line")) is .Some(line) {
+        if line > 0 { rows.push(("line", n(line))) }
+    }
+    let author = gerrit_map_user(gerrit_field(value, "author"), provider, origin)
+    if !is_undef(author) { rows.push(("author", author)) }
+    if gerrit_timestamp(gerrit_field(value, "updated")) is .Some(date) { rows.push(("createdAt", s(date))) }
+    if gerrit_positive_int(gerrit_field(value, "patch_set")) is .Some(revision) {
+        if revision > 0 { rows.push(("revision", n(revision))) }
+    }
+    obj(rows)
+}
+pub fn gerrit_map_files(files: std.json.Value) -> std.json.Value {
+    if !files.is_object() { return undef() }
+    let out: Vec<std.json.Value> = []
+    for path in names(files) {
+        if one_of(path.clone(), ["/COMMIT_MSG", "/MERGE_LIST", "/PATCHSET_LEVEL"]) { continue }
+        let info = g(files, path.clone())
+        if !info.is_object() { continue }
+        let status = match text(gerrit_field(info, "status")) {
+            "A" => "added", "D" => "removed", "R" => "renamed", "C" => "added", "W" => "modified", _ => "modified"
+        }
+        let rows: Vec<(str, std.json.Value)> = [("path", s(path.clone())), ("status", s(status))]
+        let old_path = gerrit_field(info, "old_path")
+        if is_text(old_path) && !text(old_path).is_empty() { rows.push(("previousPath", s(text(old_path)))) }
+        let additions = gerrit_positive_int(gerrit_field(info, "lines_inserted")) ?? 0
+        let deletions = gerrit_positive_int(gerrit_field(info, "lines_deleted")) ?? 0
+        rows.push(("additions", n(additions)))
+        rows.push(("deletions", n(deletions)))
+        rows.push(("changes", n(additions + deletions)))
+        out.push(obj(rows))
+    }
+    list(out)
+}
+pub fn gerrit_diff_of_patch(patch: str) -> str {
+    let start: Option<u64> = if patch.starts_with("diff --git ") { .Some(0) }
+        else if spot(patch, "\ndiff --git ") is .Some(i) { .Some(i + 1) } else { .None }
+    let .Some(at) = start else { return "" }
+    let body = tail(patch, at)
+    let marker = "\n-- \n"
+    let from: u64 = 0
+    loop {
+        let hit = body.find_from(marker.clone(), from) ?? return body
+        let end = hit + marker.len()
+        let rest = tail(body, end)
+        let line_end = rest.find_from("\n", 0) ?? rest.len()
+        let trailing = if line_end < rest.len() {
+            let after = tail(rest, line_end + 1)
+            let only_newlines = true
+            for c in after.chars() { if c != '\n' { only_newlines = false; break } }
+            only_newlines
+        } else { true }
+        if trailing { return "${cut(body, 0, hit)}\n" }
+        from = end
+    }
+}
+pub fn gerrit_split_diff(diff: str) -> Vec<(str, str)> { patches_by_file(diff) }
+pub fn gerrit_map_related_stack(related: std.json.Value, origin: str, project: str, base: str) -> std.json.Value {
+    let candidates = gerrit_field(related, "changes")
+    let changes: Vec<std.json.Value> = if candidates.is_array() { arr(candidates) } else { [] }
+    let layers: Vec<std.json.Value> = []
+    for entry in changes {
+        let number = gerrit_positive_int(gerrit_field(entry, "_change_number"))
+        let current = gerrit_positive_int(gerrit_field(entry, "_current_revision_number"))
+        let revision = if current is .Some(_) { current } else { gerrit_positive_int(gerrit_field(entry, "_revision_number")) }
+        let state = gerrit_change_state(gerrit_field(entry, "status"))
+        let entry_project = gerrit_field(entry, "project")
+        let project_ok = is_undef(entry_project) || is_text(entry_project) && text(entry_project) == project
+        if number is .None || revision is .None || state is .None || !project_ok { continue }
+        let .Some(num) = number else { continue }
+        let .Some(patchset) = revision else { continue }
+        let .Some(word) = state else { continue }
+        if num == 0 || patchset == 0 { continue }
+        let commit = gerrit_field(entry, "commit")
+        let title = text(gerrit_field(commit, "subject"))
+        layers.push(obj([("number", n(num)), ("title", s(title)), ("url", s(gerrit_change_url(origin, project.clone(), num))),
+            ("state", s(word)), ("draft", b(false)), ("head", s(gerrit_patchset_ref(num, patchset)))]))
+    }
+    layers.reverse()
+    if layers.len() > 1 { obj([("number", .Null), ("base", s(base)), ("layers", list(layers))]) } else { .Null }
+}
+pub fn gerrit_live_summary(ref: std.json.Value, raw: std.json.Value) -> std.json.Value {
+    if !raw.is_object() { return undef() }
+    let number = gerrit_positive_int(g(raw, "_number")) ?? return undef()
+    let state = gerrit_change_state(g(raw, "status")) ?? "closed"
+    let open = state == "open"
+    let submittable = g(raw, "submittable").as_bool()
+    let mergeable: std.json.Value = if open && submittable is .Some(_) { b(submittable == .Some(true)) } else { .Null }
+    let mergeable_state: std.json.Value = if open && submittable == .Some(true) { s("clean") }
+        else if open && submittable == .Some(false) { s("blocked") } else { .Null }
+    let rows: Vec<(str, std.json.Value)> = [("owner", g(ref, "owner")), ("repo", g(ref, "repo")), ("number", n(number)), ("state", s(state)),
+        ("draft", b(flag(raw, "work_in_progress"))), ("title", s(t(raw, "subject"))), ("mergeable", mergeable), ("mergeableState", mergeable_state), ("checks", .Null)]
+    let current = g(raw, "current_revision")
+    if is_text(current) && gerrit_valid_sha40(text(current)) { rows.push(("headSha", s(text(current)))) }
+    let branch = g(raw, "branch")
+    if is_text(branch) && !text(branch).is_empty() { rows.push(("base", s(text(branch)))) }
+    obj(rows)
+}

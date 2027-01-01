@@ -1,0 +1,277 @@
+namespace ocforge
+
+// Change request context and review state reads of gitlab/resources.ts.
+pub fn lab_pull_impl(session: Session, context: Context, ask: ContextAsk) -> std.json.Value needs { Host } fails { Fail } {
+    let api = lab_api(session.clone())
+    let selector: std.json.Value = if ask.project.is_object() { ask.project.clone() } else { .Null }
+    let found = lab_find_pull(api, context.directory, ask.number, selector, context.remote, session.ssh.clone(), context.linked, false, true)?
+    let target = found.target.clone()
+    let reply = found.raw.clone()
+    let raw: std.json.Value = if reply.is_object() { reply.clone() } else { .Null }
+    let base = "${lab_project_path(g(target.project, "id"))}/merge_requests/${lab_js_string(n(ask.number))}"
+    let note_source: Option<Vec<std.json.Value>> = if ask.timeline {
+        lab_collection(api, "$base/discussions", [("per_page", "100".clone())], 100, "GitLab merge request has more threads than OpenChamber reads")?
+    } else {
+        lab_collection(api, "$base/notes", [("per_page", "100".clone())], 100, "GitLab merge request has more notes than OpenChamber reads")?
+    }
+    let diffs: Option<Vec<std.json.Value>> = if ask.diff {
+        lab_collection(api, "$base/diffs", [("per_page", "30".clone())], 30, "GitLab merge request has more changed files than OpenChamber reads")?
+    } else { .Some([]) }
+    let ci = lab_load_ci(api, g(target.project, "id"), reply.clone(), ask.checks)
+    let reviews: Option<Vec<std.json.Value>> = if ask.timeline { lab_review_summaries(api, target.project.clone(), ask.number) } else { .None }
+    let source_id = g(raw, "source_project_id")
+    let head_project: Option<std.json.Value> = if lab_int_nonneg(source_id) && !lab_js_equal(source_id.clone(), g(target.raw, "id")) {
+        .Some(lab_show_project(api, lab_js_string(source_id), .None)?.project)
+    } else { .None }
+    let commits: LabArray = if ask.timeline { lab_list_page(api, "$base/commits", [("per_page", "50".clone())], 50)? } else { LabArray {} }
+    let stats: Option<Vec<LabStat>> = if ask.diff { lab_diff_stats(api, target.project.clone(), ask.number) } else { .None }
+    let permissions: Option<LabPermissions> = if ask.timeline { lab_thread_permissions(api, target.project.clone(), ask.number) } else { .None }
+    let reviewer_states: Option<Vec<std.json.Value>> = if ask.timeline { lab_reviewer_states(api, g(target.project, "id"), ask.number, raw.clone()) } else { .None }
+    let default_branch: Option<str> = if is_text(g(target.raw, "default_branch")) { .Some(text(g(target.raw, "default_branch"))) } else { .None }
+    let chain = lab_chain_result(api, reply.clone(), default_branch)
+    let refs_value = g(raw, "diff_refs")
+    let refs_head = if refs_value.is_object() { g(refs_value, "head_sha") } else { undef() }
+    let context_head: Option<str> = if is_text(refs_head) { .Some(text(refs_head)) }
+        else if is_text(g(raw, "sha")) { .Some(text(g(raw, "sha"))) } else { .None }
+    let notes: Vec<std.json.Value> = if ask.timeline {
+        let discussions = note_source ?? fail lab_plain("GitLab returned an invalid merge request note list")
+        lab_notes_of_discussions(discussions, permissions.clone(), context_head)
+    } else {
+        note_source ?? fail lab_plain("GitLab returned an invalid merge request note list")
+    }
+    let diffs_value = diffs ?? fail lab_plain("GitLab returned an invalid merge request diff list")
+    let fallback = if raw.is_object() { g(raw, "web_url") } else { undef() }
+    let mapped_notes: Vec<std.json.Value> = []
+    for value in notes.clone() {
+        let note: std.json.Value = if value.is_object() { value.clone() } else { .Null }
+        let mapped = lab_map_note(api, note.clone(), fallback.clone())
+        if !is_undef(mapped) {
+            let author = g(note, "author")
+            if !gone(author) && (!author.is_object() || int(g(author, "id")).is_none() ||
+                !is_text(g(author, "username")) || trim(text(g(author, "username"))).is_empty()) {
+                fail lab_plain("GitLab returned an invalid merge request note")
+            }
+            let position = g(note, "position")
+            if !gone(position) && (!position.is_object() ||
+                (!is_text(g(position, "new_path")) && !is_text(g(position, "old_path")))) {
+                fail lab_plain("GitLab returned an invalid merge request note")
+            }
+            let caps = lab_note_capabilities(session.clone(), note.clone())
+            let row = with(with(mapped, "canUpdate", g(caps, "canUpdate")), "canDelete", g(caps, "canDelete"))
+            mapped_notes.push(row)
+        } else if note.is_object() && g(note, "system").as_bool() == .Some(true) {
+            continue
+        } else {
+            fail lab_plain("GitLab returned an invalid merge request note")
+        }
+    }
+    let files: Vec<std.json.Value> = []
+    for value in diffs_value {
+        let diff: std.json.Value = if value.is_object() { value.clone() } else { .Null }
+        let mapped = lab_map_diff(diff)
+        if is_undef(mapped) { fail lab_plain("GitLab returned an invalid merge request diff") }
+        let path_value = g(mapped, "path")
+        let out = mapped.clone()
+        if is_text(path_value) && stats is .Some(list_stats) {
+            let stat = lab_stat_for(list_stats, text(path_value))
+            if stat is .Some(found_stat) {
+                out = with(out, "additions", found_stat.additions.clone())
+                out = with(out, "deletions", found_stat.deletions.clone())
+            }
+        }
+        files.push(out)
+    }
+    let diff_parts: Vec<str> = []
+    for file in files.clone() {
+        let patch = g(file, "patch")
+        if is_text(patch) && !text(patch).is_empty() { diff_parts.push(text(patch)) }
+    }
+    let diff_text = std.text.join(diff_parts, "\n")
+    let mut_request = lab_require_merge_request(api, reply.clone(), target.project.clone(), false)?
+    if head_project is .Some(hp) { mut_request = with(mut_request, "headProject", hp) }
+    let issue_comments: Vec<std.json.Value> = []
+    let review_comments: Vec<std.json.Value> = []
+    for note in mapped_notes.clone() {
+        if has(note, "path") { review_comments.push(note.clone()) } else { issue_comments.push(note.clone()) }
+    }
+    let reviewers: Vec<std.json.Value> = []
+    let raw_reviewers = g(raw, "reviewers")
+    if raw_reviewers.is_array() {
+        for user in arr(raw_reviewers) {
+            let mapped = lab_map_user(api, user)
+            if !is_undef(mapped) { reviewers.push(mapped) }
+        }
+    }
+    let verdicts: Vec<std.json.Value> = []
+    for note in notes.clone() {
+        let note_obj: std.json.Value = if note.is_object() { note.clone() } else { .Null }
+        let verdict = lab_map_verdict(api, note_obj, fallback.clone())
+        if !is_undef(verdict) { verdicts.push(verdict) }
+    }
+    let out = obj([("identity", lab_identity(api)), ("project", target.project.clone()), ("changeRequest", mut_request.clone()),
+        ("issueComments", list(issue_comments)), ("reviewComments", list(review_comments)), ("files", list(files)),
+        ("diff", s(diff_text)), ("ci", ci)])
+    if reviews is .Some(review_rows) { out = with(out, "reviews", list(review_rows)) }
+    out = with(out, "canDismissReviews", b(t(mut_request, "state") == "open"))
+    out = with(out, "reviewers", list(reviewers))
+    out = with(out, "verdicts", list(verdicts))
+    out = lab_branch_flags(out, target.raw.clone())
+    if reviewer_states is .Some(rows) { out = with(out, "reviewerStates", list(rows)) }
+    if !chain.failed { out = with(out, "stack", chain.value) }
+    if !ask.timeline { return out }
+    if ask.references {
+        let web_url = if raw.is_object() { lab_string_or_empty(g(raw, "web_url")) } else { "" }
+        let own_path = "${t(target.project, "owner")}/${t(target.project, "name")}"
+        let refs = lab_system_references(notes, web_url, own_path)
+        if !refs.is_empty() { out = with(out, "references", list(refs)) }
+    }
+    if !commits.is_array { fail lab_plain("GitLab returned an invalid merge request commit list") }
+    let commit_rows: Vec<std.json.Value> = []
+    for commit in commits.items.clone() {
+        let row = lab_map_commit(if commit.is_object() { commit } else { .Null })
+        if !is_undef(row) { commit_rows.push(row) }
+    }
+    commit_rows.reverse()
+    with(with(out, "commits", list(commit_rows)), "commitsComplete", b(!commits.has_more))
+}
+
+pub fn lab_discussion_resolved(raw: std.json.Value) -> Option<bool> {
+    if !raw.is_object() { return .None }
+    let notes_value = g(raw, "notes")
+    if !notes_value.is_array() { return .None }
+    let resolvable: Vec<std.json.Value> = []
+    for note in arr(notes_value) {
+        if note.is_object() && g(note, "resolvable").as_bool() == .Some(true) { resolvable.push(note.clone()) }
+    }
+    if resolvable.is_empty() { return .Some(false) }
+    let all = true
+    for note in resolvable { if g(note, "resolved").as_bool() != .Some(true) { all = false } }
+    .Some(all)
+}
+pub fn lab_position_of_note(value: std.json.Value) -> std.json.Value {
+    let position: std.json.Value = if value.is_object() { value.clone() } else { .Null }
+    let np = if position.is_object() { g(position, "new_path") } else { undef() }
+    let op = if position.is_object() { g(position, "old_path") } else { undef() }
+    let path: std.json.Value = if gone(np) { if gone(op) { s("") } else { op.clone() } } else { np.clone() }
+    if position.is_object() && is_text(g(position, "position_type")) && text(g(position, "position_type")) == "file" {
+        return obj([("path", path), ("side", s("new")), ("line", .Null), ("startLine", .Null)])
+    }
+    let side = if position.is_object() && int(g(position, "new_line")).is_some() { "new" } else { "old" }
+    let key = if side == "new" { "new_line" } else { "old_line" }
+    let line_raw = if position.is_object() { g(position, key) } else { undef() }
+    let line: std.json.Value = if gone(line_raw) { .Null } else { line_raw.clone() }
+    let line_range = if position.is_object() { g(position, "line_range") } else { undef() }
+    let start: std.json.Value = if position.is_object() && line_range.is_object() {
+        let first = g(line_range, "start")
+        if first.is_object() { g(first, key) } else { undef() }
+    } else { undef() }
+    let start_line: std.json.Value = if lab_int_nonneg(start.clone()) && !lab_js_equal(start.clone(), line_raw) { start } else { .Null }
+    obj([("path", path), ("side", s(side)), ("line", line), ("startLine", start_line)])
+}
+pub fn lab_to_review_person(value: std.json.Value) -> std.json.Value {
+    if !value.is_object() { return .Null }
+    let username = g(value, "username")
+    if !is_text(username) { return .Null }
+    let avatar = g(value, "avatar_url")
+    let out = obj([("login", username.clone())])
+    if is_text(avatar) { with(out, "avatarUrl", avatar.clone()) } else { out }
+}
+pub fn lab_review_state_impl(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let api = lab_api(session.clone())
+    let selector: std.json.Value = if project.is_object() { project.clone() } else { .Null }
+    let found = lab_find_pull(api, context.directory, number, selector, context.remote, session.ssh, false, false, true)?
+    let target = found.target.clone()
+    let request = lab_require_mutation_mr(api, found.raw.clone(), target.project.clone())?
+    let refs: std.json.Value = if found.raw.is_object() { g(found.raw, "diff_refs") } else { .Null }
+    let refs_head = if refs.is_object() { g(refs, "head_sha") } else { undef() }
+    let head_sha: std.json.Value = if !gone(refs_head) { refs_head.clone() } else { g(request, "headSha") }
+    let base = lab_mr_base(g(target.project, "id"), n(number))
+    let drafts_value = lab_get(api, "$base/draft_notes", [])?.value
+    let valid_drafts = drafts_value.is_array()
+    let drafts: Vec<std.json.Value> = if drafts_value.is_array() {
+        for note in arr(drafts_value.clone()) {
+            if !note.is_object() || !lab_int_nonneg(g(note, "id")) || !is_text(g(note, "note")) {
+                fail lab_plain("GitLab returned invalid draft notes")
+            }
+        }
+        arr(drafts_value)
+    } else { fail lab_plain("GitLab returned invalid draft notes") }
+    let _ = valid_drafts
+    let discussions_opt = lab_collection(api, "$base/discussions", [("per_page", "100".clone())], 100, "GitLab merge request has more threads than OpenChamber reads")?
+    let discussions = discussions_opt ?? fail lab_plain("Missing GitLab discussion list")
+    let viewer = lab_get(api, "user", [])?.value
+    let permissions = lab_thread_permissions(api, target.project.clone(), number)
+    let me = lab_to_review_person(viewer)
+    let draft_out: std.json.Value = if drafts.is_empty() { .Null } else {
+        let comments: Vec<std.json.Value> = []
+        for note in drafts.clone() {
+            let row = lab_position_of_note(g(note, "position"))
+            row = with(row, "id", s(lab_js_string(g(note, "id"))))
+            row = with(row, "body", g(note, "note"))
+            row = with(row, "author", me.clone())
+            comments.push(row)
+        }
+        obj([("id", s("$number")), ("body", s("")), ("comments", list(comments))])
+    }
+    let threads: Vec<std.json.Value> = []
+    for value in discussions {
+        if !value.is_object() { continue }
+        let notes_value = g(value, "notes")
+        if !notes_value.is_array() { continue }
+        let notes: Vec<std.json.Value> = []
+        for note in arr(notes_value) {
+            if note.is_object() && g(note, "system").as_bool() != .Some(true) { notes.push(note.clone()) }
+        }
+        if notes.is_empty() { continue }
+        let first = notes[0].clone()
+        let first_type = g(first, "type")
+        let position = g(first, "position")
+        if !(is_text(first_type) && text(first_type) == "DiffNote") || !position.is_object() { continue }
+        let pos_type = g(position, "position_type")
+        let pos_head = g(position, "head_sha")
+        let is_head_string = is_text(head_sha)
+        let outdated = !(is_text(pos_type) && text(pos_type) == "file") && is_text(pos_head) &&
+            is_head_string && text(pos_head) != text(head_sha)
+        let thread = lab_position_of_note(position)
+        if outdated {
+            thread = with(thread, "line", .Null)
+            thread = with(thread, "startLine", .Null)
+        }
+        let discussion_id = g(value, "id")
+        thread = with(thread, "id", discussion_id.clone())
+        let resolved_now = lab_discussion_resolved(value) == .Some(true)
+        thread = with(thread, "resolved", b(resolved_now))
+        thread = with(thread, "outdated", b(outdated))
+        let can_reply = lies_permission(permissions.clone(), discussion_id.clone(), outdated)
+        thread = with(thread, "canReply", b(can_reply))
+        let can_resolve = lies_resolve_permission(permissions.clone(), discussion_id.clone())
+        thread = with(thread, "canResolve", b(can_resolve))
+        let comments: Vec<std.json.Value> = []
+        for note in notes.clone() {
+            let note_id = g(note, "id")
+            comments.push(obj([("id", s(lab_js_string(note_id.clone()))), ("body", g(note, "body")),
+                ("createdAt", g(note, "created_at")), ("url", s("${t(request, "url")}#note_${lab_js_string(note_id)}")),
+                ("author", lab_to_review_person(g(note, "author")))]))
+        }
+        thread = with(thread, "comments", list(comments))
+        threads.push(thread)
+    }
+    let raw_author = if found.raw.is_object() { g(found.raw, "author") } else { undef() }
+    let raw_name = if raw_author.is_object() { g(raw_author, "username") } else { undef() }
+    let viewer_name = if viewer.is_object() { g(viewer, "username") } else { undef() }
+    let out = obj([("connected", b(true)), ("viewerIsAuthor", b(lab_js_equal(raw_name, viewer_name))),
+        ("headSha", if gone(head_sha) { undef() } else { head_sha.clone() }), ("draft", draft_out),
+        ("threads", list(threads)), ("truncated", b(false))])
+    out
+}
+priv fn lies_permission(permissions: Option<LabPermissions>, discussion_id: std.json.Value, outdated: bool) -> bool {
+    let _ = discussion_id
+    if outdated { return false }
+    if permissions is .Some(perms) { perms.reply } else { false }
+}
+priv fn lies_resolve_permission(permissions: Option<LabPermissions>, discussion_id: std.json.Value) -> bool {
+    if permissions is .Some(perms) {
+        for (key, bit) in perms.resolve { if key == text(discussion_id) { return bit } }
+    }
+    false
+}

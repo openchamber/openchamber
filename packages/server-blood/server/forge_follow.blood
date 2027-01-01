@@ -1,0 +1,115 @@
+namespace server
+
+// Pull requests somebody asked GitHub to merge later. Their rules are in ocforge, the states come
+// from the cards, and this file keeps the list and tells the person what happened.
+priv const FOLLOW_FILE: str = "github-merge-follow.json"
+
+// The forge routes and the cards both change the file.
+priv fn follow_turn(pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Clock } {
+    while !pages.with_mutex({ mut p => p.forge.busy.insert(FOLLOW_FILE.clone()) }) { std.sys.Clock.sleep(FORGE_TICK) }
+}
+priv fn follow_release(pages: std.sync.Shared<std.sync.Mutex<Pages>>) { pages.with_mutex { mut p => let _ = p.forge.busy.remove(FOLLOW_FILE) } }
+
+priv fn follow_read(config: Access) -> Vec<std.json.Value> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let path = "${config.profile.path}/$FOLLOW_FILE"
+    if repo_missing(path) { return [] }
+    let raw = std.sys.Fs.read_text(path) ?? return []
+    ocforge.follow_list(raw) ?? {
+        let aside = "$path.corrupt-${machine_time()}"
+        let _ = try std.sys.Fs.rename(path, aside)
+
+        []
+    }
+}
+priv fn follow_items(entries: Vec<std.json.Value>) -> Vec<std.json.Value> { [x.get("item") ?? std.json.Value.Null for x in entries] }
+
+priv fn follow_cancelling(pages: std.sync.Shared<std.sync.Mutex<Pages>>, notice: std.json.Value, starts: bool) {
+    let item = ocforge.follow_item(notice)
+    if item.is_null() || !ocforge.follow_cancels(notice) { return }
+    let key = ocforge.dump(item)
+    pages.with_mutex { mut p =>
+        if starts { p.forge.cancelling.push(key.clone()); return }
+        for i in 0..p.forge.cancelling.len() { if p.forge.cancelling[i] == key { let _ = p.forge.cancelling.remove(i) ?? ""; break } }
+    }
+}
+priv fn follow_written(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, notice: std.json.Value)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Env, ocrepo.Native } fails { ocforge.Fail } {
+    let item = ocforge.follow_item(notice)
+    if item.is_null() || change_field(notice, "replayed") == .Bool(true) { return }
+    let folder = field_text(notice.get("context") ?? .Null, "directory").trim()
+    let home = if folder.is_empty() || !ocforge.follow_waits(notice) { "" } else {
+        if repo_bind(folder) is .Some(held) { ocworktrees.primary_root(held.common_dir, folder) ?? folder.clone() } else { folder.clone() }
+    }
+    follow_turn(pages)
+    defer follow_release(pages)
+    let step = ocforge.follow_after(follow_read(config), notice, item, home, machine_time())?
+    if !step.changed { return }
+    if !forge_save(config, FOLLOW_FILE, ocforge.follow_text(step.entries)) { fail ocforge.err("The followed pull requests were not saved") }
+    let items = follow_items(step.entries)
+    pages.with_mutex { mut p => p.forge.follows = .Some(items.clone()) }
+}
+
+// Fresh states of followed pull requests.
+priv fn follow_heard(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, heard: Vec<octracked.Heard>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    follow_turn(pages)
+    defer follow_release(pages)
+    let entries = follow_read(config)
+    let changed = false
+    let news: Vec<ocforge.FollowNews> = []
+    for one in heard {
+        let cancelling = pages.with_mutex { mut p => [x.clone() for x in p.forge.cancelling] }
+        let held = cancelling.any { x => follow_about(x, one.item) }
+        let (step, more) = ocforge.follow_seen(entries, one.item, one.state, one.asked, held)
+        if !step.changed { continue }
+        changed = true
+        entries = [x.clone() for x in step.entries]
+        for x in more { news.push(ocforge.FollowNews { item: x.item.clone(), event: x.event.clone(), directory: x.directory.clone() }) }
+    }
+    if !changed || !forge_save(config, FOLLOW_FILE, ocforge.follow_text(entries)) { return }
+    let items = follow_items(entries)
+    pages.with_mutex { mut p => p.forge.follows = .Some(items.clone()) }
+    for one in news { follow_tell(config, pages, one) }
+}
+priv fn follow_about(key: str, item: std.json.Value) -> bool {
+    let held = std.json.Value.parse(key) ?? return false
+    for name in ["instance", "owner", "repo"] { if !field_text(held, name).eq_ignore_ascii_case(field_text(item, name)) { return false } }
+    field_text(held, "accountId") == field_text(item, "accountId") && change_field(held, "number") == change_field(item, "number")
+}
+priv fn follow_tell(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, news: ocforge.FollowNews) needs { std.sys.Fs, std.os.Libc } {
+    let settings = assist_settings(config) ?? return
+    if change_field(settings, "notifyOnPullRequests") == .Bool(false) { return }
+    let hidden = field_text(settings, "notificationMode") != "always"
+    let (owner, repo) = (field_text(news.item, "owner"), field_text(news.item, "repo"))
+    let host = field_text(news.item, "instance")
+    if host.is_empty() { host = "github.com" }
+    let number = (news.item.get("number") ?? .Null).encode()
+    let body = "$owner/$repo#$number"
+    let digest = std.enc.hex_32(std.crypto.sha256("$host\n$body"))
+    let payload = std.json.object()
+    hub_put(mut payload, "title", hub_notice_title(field_text(settings, "locale"), news.event))
+    hub_put(mut payload, "body", body)
+    hub_put(mut payload, "tag", "pull-request-${digest[0..16]}-${news.event}")
+    hub_put(mut payload, "kind", "pull-request")
+    payload.push("requireHidden", .Bool(hidden))
+    hub_put(mut payload, "itemUrl", "https://$host/$owner/$repo/pull/$number")
+    if !news.directory.is_empty() { hub_put(mut payload, "directory", news.directory) }
+    let notice = MergeNotice { payload: payload.finish(), hidden, shown: change_field(settings, "nativeNotificationsEnabled") == .Bool(true) }
+    pages.with_mutex { mut p => if !p.admission.closed && p.merge_notices.len() < 64 { p.merge_notices.push(notice.clone()) } }
+}
+priv struct MergeNotice {
+    payload: std.json.Value
+    // Only for a person who is not looking at the app.
+    hidden: bool
+    // Windows show it. Phones get it either way.
+    shown: bool
+}
+priv fn follow_deliver(mut p: Pages, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, notice: MergeNotice, visible: bool, now: u64) needs { http.SseHub } {
+    if notice.hidden && visible { return }
+    if notice.shown { notice_broadcast(mut p, "{\"type\":\"openchamber:notification\",\"properties\":${notice.payload.encode()}}", now) }
+    let (title, body) = (field_text(notice.payload, "title"), field_text(notice.payload, "body"))
+    queue.with_mutex { mut q =>
+        if q.stopped || q.push_jobs.len() >= 128 { return }
+        q.push_jobs.push(PushJob { event: "", session: "", kind: "pull-request", notice: .Some(PushNotice { title: title.clone(), body: body.clone(), tag: field_text(notice.payload, "tag"), phone: "$title: $body", url: "/", link: field_text(notice.payload, "itemUrl") }) })
+    }
+}

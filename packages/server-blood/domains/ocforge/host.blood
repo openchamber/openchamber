@@ -17,6 +17,8 @@ pub struct Heard {
     pub body: Vec<u8> = []
     // timeout, network, redirect, blocked or large. Empty when the host answered.
     pub error: str = ""
+    // What Node says about a network failure, when it is known.
+    pub why: str = ""
     pub url: str = ""
 }
 pub fn Heard.header(h: Heard, name: str) -> str {

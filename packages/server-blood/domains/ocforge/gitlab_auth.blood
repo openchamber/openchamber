@@ -1,0 +1,378 @@
+namespace ocforge
+
+// GitLab sign-in: OAuth renewal, accounts, device flow and status, as
+// gitlab/provider.ts and source-control/auth-storage.ts keep them.
+priv const LAB_MARGIN_MS: i64 = 300000
+priv const LAB_RENEW_LOCK: str = "source-control-auth.json.renew"
+
+pub struct LabCliState {
+    pub status: str
+    pub token: str = ""
+    pub user: std.json.Value = .Null
+}
+
+pub fn lab_placed(user: std.json.Value, provider: str, instance: str) -> std.json.Value {
+    with(with(user.clone(), "provider", s(provider)), "instance", s(instance))
+}
+
+priv fn lab_needs_renewal(row: std.json.Value, now: u64) -> bool {
+    if t(row, "status") != "valid" || t(row, "source") != "oauth" { return false }
+    if t(row, "refreshToken").is_empty() || !has(row, "expiresAt") { return false }
+    let .Some(expires) = int(g(row, "expiresAt")) else { return false }
+    expires - now.to_i64() < LAB_MARGIN_MS
+}
+
+// The old store renews under its own file lock, keeping the credential's id and revision.
+priv fn lab_renew_once(provider: str, origin: str, credential_id: str, mode: str, value: str) -> bool needs { Host } fails { Fail } {
+    Host.lock(LAB_RENEW_LOCK) catch { Fail { message, code, status, kind, .. } => {
+        if code == "SOURCE_CONTROL_LOCK_BUSY" { return false }
+        fail Fail { message, code, status, kind }
+    } }
+    defer Host.unlock(LAB_RENEW_LOCK)
+    let one = auth_instance(provider, origin)?
+    let row = credential_in(one, credential_id)
+    if is_undef(row) || t(row, "status") != "valid" { return false }
+    if mode == "token" && t(row, "token") != value { return true }
+    if mode == "expiry" && t(row, "refreshToken") != value { return true }
+    let spent = if mode == "expiry" { value.clone() } else { t(row, "refreshToken") }
+    if spent.is_empty() { return false }
+    let client_id = lab_client_id(origin)
+    let renewed = lab_refresh(origin, client_id, spent.clone()) catch { Fail { .. } => return false }
+    if renewed.access.is_empty() { return false }
+    let token = renewed.access.clone()
+    let refresh = if renewed.refresh is .Some(x) { x } else { "" }
+    let expires = renewed.expires_in
+    let saved = auth_change(provider, origin) { mut current =>
+        let stored = credential_in(current, credential_id)
+        if is_undef(stored) || t(stored, "refreshToken") != spent { return kept(b(false)) }
+        let next = with(stored, "token", s(token.clone()))
+        if !refresh.is_empty() && valid_text(s(refresh.clone())) { next = with(next, "refreshToken", s(refresh.clone())) }
+        if expires is .Some(seconds) {
+            let millis = (seconds * 1000.0).to_u64()
+            next = with(next, "expiresAt", n(Host.now() + millis))
+        } else { next = without(next, "expiresAt") }
+        let rows: Vec<std.json.Value> = []
+        for x in arr(g(current, "credentials")) {
+            rows.push(if t(x, "credentialId") == credential_id { next.clone() } else { x.clone() })
+        }
+        current = with(current, "credentials", list(rows))
+        changed(b(true))
+    }?
+    saved.as_bool() == .Some(true)
+}
+
+priv fn lab_renew_expiring(provider: str, origin: str, credential_id: str = "") -> () needs { Host } fails { Fail } {
+    let one = auth_instance(provider, origin)?
+    let now = Host.now()
+    let rows = arr(g(one, "credentials"))
+    for row in rows {
+        if !credential_id.is_empty() && t(row, "credentialId") != credential_id { continue }
+        if !lab_needs_renewal(row, now) { continue }
+        let _ = lab_renew_once(provider, origin, t(row, "credentialId"), "expiry", t(row, "refreshToken")) catch {
+            Fail { message, code, status, kind, .. } => {
+                if code == "SOURCE_CONTROL_LOCK_BUSY" { continue }
+                fail Fail { message, code, status, kind }
+            },
+        }
+    }
+    ()
+}
+pub fn lab_read_instance(provider: str, origin: str) -> std.json.Value needs { Host } fails { Fail } {
+    lab_renew_expiring(provider, origin)?
+    auth_instance(provider, origin)?
+}
+priv fn lab_read_account(provider: str, origin: str, credential_id: str) -> std.json.Value needs { Host } fails { Fail } {
+    lab_renew_expiring(provider, origin, credential_id)?
+    let one = auth_instance(provider, origin)?
+    let row = credential_in(one, credential_id)
+    if is_undef(row) || t(row, "status") != "valid" { undef() } else { row }
+}
+// One forced renewal for a request that GitLab refused with 401.
+pub fn lab_renew_forced(api: LabApi) -> bool needs { Host } {
+    if !api.bearer || !api.persisted || api.account.is_empty() { return false }
+    let done = lab_renew_once(api.provider, api.origin, api.account, "token", api.token) catch { Fail { .. } => return false }
+    done
+}
+priv fn lab_renew_account(provider: str, origin: str, credential_id: str) -> bool needs { Host } {
+    let one = auth_instance(provider, origin) catch { Fail { .. } => return false }
+    let row = credential_in(one, credential_id)
+    if is_undef(row) || t(row, "status") != "valid" || t(row, "refreshToken").is_empty() { return false }
+    lab_renew_once(provider, origin, credential_id, "expiry", t(row, "refreshToken")) catch { Fail { .. } => false }
+}
+
+pub fn lab_glab_state(provider: str, origin: str) -> LabCliState needs { Host } fails { Fail } {
+    let one = lab_read_instance(provider, origin)?
+    if flag(one, "cliDisabled") { return LabCliState { status: "disabled" } }
+    let lookup = lab_glab_result(origin)
+    if lookup.gone { return LabCliState { status: "gone" } }
+    if lookup.unknown { return LabCliState { status: "unknown" } }
+    let user = lab_verify_impl(provider, origin, lookup.token, "") catch { Fail { status, kind, .. } => {
+        if kind == "invalid-token" || status == 401 { return LabCliState { status: "gone" } }
+        return LabCliState { status: "unknown" }
+    } }
+    LabCliState { status: "usable", token: lookup.token, user }
+}
+pub fn lab_usable_glab(provider: str, origin: str) -> Option<LabCliState> needs { Host } fails { Fail } {
+    let state = lab_glab_state(provider, origin)?
+    if state.status == "usable" { .Some(state) } else { .None }
+}
+
+priv fn lab_cli_gone(provider: str, origin: str, account: str) needs { Host } fails { Fail } {
+    account_gone(provider, origin, account, false)?
+    status_forget(provider, [("instance", origin.clone()), ("accountId", account.clone())])
+}
+
+pub fn lab_auth_status_impl(provider: str, origin: str) -> std.json.Value needs { Host } fails { Fail } {
+    lab_status_build(provider, origin, false)?
+}
+priv fn lab_status_build(provider: str, origin: str, renewed: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let one = lab_read_instance(provider, origin)?
+    let switched = flag(one, "cliActive")
+    let active_row = undef()
+    if !switched {
+        for row in arr(g(one, "credentials")) {
+            if t(row, "credentialId") == t(one, "activeCredentialId") { active_row = row.clone() }
+        }
+    }
+    let active = if is_undef(active_row) || t(active_row, "status") == "invalid" { undef() } else { active_row }
+    let cli_state = lab_glab_state(provider, origin)?
+    if switched && cli_state.status == "gone" {
+        let _ = auth_cli_active(provider, origin, false)?;
+        return lab_status_build(provider, origin, false)?
+    }
+    let has_cli = cli_state.status == "usable"
+    let cli_current = has_cli && switched
+    let rows = arr(g(one, "credentials"))
+    let accounts: Vec<std.json.Value> = []
+    for row in rows {
+        let current = !is_undef(active) && t(row, "credentialId") == t(active, "credentialId") && !cli_current
+        accounts.push(account_view(provider, origin, row, current, arr(g(one, "credentials"))))
+    }
+    if has_cli { accounts.push(cli_view(provider, origin, cli_state.user, cli_current)) }
+    let head = obj([("provider", s(provider)), ("instance", s(origin))])
+    if is_undef(active) {
+        if has_cli && !cli_current {
+            let block = obj([("available", b(true)), ("disabled", b(flag(one, "cliDisabled"))), ("active", b(false)),
+                ("user", lab_placed(cli_state.user, provider, origin))])
+            let out = with(with(with(head, "status", s("disconnected")), "connected", b(false)), "accounts", list(accounts))
+            return with(out, "cli", block)
+        }
+        if !has_cli {
+            if flag(one, "cliDisabled") || flag(one, "cliActive") {
+                let block = obj([("available", b(false)), ("disabled", b(flag(one, "cliDisabled"))), ("active", b(flag(one, "cliActive")))])
+                let out = with(with(with(head, "status", s("disconnected")), "connected", b(false)), "accounts", list(accounts))
+                return with(out, "cli", block)
+            }
+            if !lab_confirm_instance(origin)? {
+                return obj([("provider", s(provider)), ("instance", s(origin)), ("status", s("unsupported")), ("connected", b(false)),
+                    ("reason", s("no-supported-auth-method")), ("accounts", list(accounts))])
+            }
+            let block = obj([("available", b(false)), ("disabled", b(flag(one, "cliDisabled"))), ("active", b(false))])
+            let out = with(with(with(head, "status", s("disconnected")), "connected", b(false)), "accounts", list(accounts))
+            return with(out, "cli", block)
+        }
+        let who = lab_placed(cli_state.user, provider, origin)
+        let block = obj([("available", b(true)), ("disabled", b(flag(one, "cliDisabled"))), ("active", b(cli_current)), ("user", who.clone())])
+        let out = with(with(with(with(head, "status", s("connected")), "connected", b(true)), "user", who), "accounts", list(accounts))
+        return with(out, "cli", block)
+    }
+    let user = lab_verify_impl(provider, origin, t(active, "token"), "") catch {
+        Fail { message, status, kind, .. } => {
+            let word = if kind.is_empty() { "provider-error".clone() } else { kind.clone() }
+            if word == "invalid-token" {
+                let renewed_now = if !renewed { lab_renew_account(provider, origin, t(active, "credentialId")) } else { false }
+                if !renewed_now { invalidate_account(provider, origin, t(active, "credentialId"), true)? }
+                return lab_status_build(provider, origin, renewed_now)?
+            }
+            let _ = status
+            return obj([("provider", s(provider)), ("instance", s(origin)), ("status", s(word)), ("connected", b(false)),
+                ("message", s(message)), ("accounts", list(accounts))])
+        },
+    }
+    let block = obj([("available", b(has_cli)), ("disabled", b(flag(one, "cliDisabled"))), ("active", b(false))])
+    if has_cli { block = with(block, "user", lab_placed(cli_state.user, provider, origin)) }
+    obj([("provider", s(provider)), ("instance", s(origin)), ("status", s("connected")), ("connected", b(true)),
+        ("user", lab_placed(user, provider, origin)), ("scope", g(active, "scope")), ("accounts", list(accounts)), ("cli", block)])
+}
+
+pub fn lab_session_impl(provider: str, origin: str, requested: str) -> Session needs { Host } fails { Fail } {
+    let one = lab_read_instance(provider, origin)?
+    let active = undef()
+    let token = ""
+    let account_id = requested.clone()
+    let persisted = false
+    let revision: u64 = 0
+    let provider_user_id = ""
+    let secret_kind = "oauth"
+    let user = std.json.Value.Null
+    let login = ""
+    if requested.starts_with("$origin#cli:") {
+        let found = if !flag(one, "cliDisabled") { lab_glab_token(origin) } else { "" }
+        let cli_token = found
+        let cli_user = std.json.Value.Null
+        if !cli_token.is_empty() {
+            let who = lab_verify_impl(provider, origin, cli_token.clone(), "") catch {
+                Fail { message, code, status, kind, .. } => {
+                    if kind == "invalid-token" || status == 401 { lab_cli_gone(provider, origin, requested.clone())? }
+                    fail Fail { message, code, status, kind }
+                },
+            }
+            if requested != "$origin#cli:${show(g(who, "id"))}" {
+                lab_cli_gone(provider, origin, requested.clone())?
+            } else {
+                cli_user = who
+                return lab_cli_session(provider, origin, requested.clone(), cli_token, cli_user, t(one, "sshUrl"))
+            }
+        }
+        fail not_connected(provider, origin, requested)
+    }
+    if !requested.is_empty() {
+        let row = lab_read_account(provider, origin, requested.clone())?
+        if !is_undef(row) && !t(row, "token").is_empty() {
+            let kind = if t(row, "source") == "pat" { "pat".clone() } else { "oauth".clone() }
+            return Session { provider: provider.clone(), instance: origin.clone(), account: requested.clone(),
+                revision: count(row, "revision"), user_id: t(row, "providerUserId"), kind,
+                persisted: true, token: t(row, "token"), login: t(g(row, "user"), "login"), ssh: t(one, "sshUrl"), user: g(row, "user") }
+        }
+        fail not_connected(provider, origin, requested)
+    }
+    // No account asked: the current persisted account, or the glab login when switched to it.
+    if !flag(one, "cliActive") {
+        for row in arr(g(one, "credentials")) {
+            if t(row, "credentialId") == t(one, "activeCredentialId") && t(row, "status") != "invalid" { active = row.clone() }
+        }
+    }
+    let chosen = ""
+    if !is_undef(active) && !t(active, "token").is_empty() { chosen = t(active, "token") }
+    else if flag(one, "cliActive") && !flag(one, "cliDisabled") { chosen = lab_glab_token(origin) }
+    let _ = token
+    let _ = account_id
+    let _ = persisted
+    let _ = revision
+    let _ = provider_user_id
+    let _ = secret_kind
+    let _ = login
+    let _ = user
+    if chosen.is_empty() { fail not_connected(provider, origin, "") }
+    if is_undef(active) {
+        return Session { provider: provider.clone(), instance: origin.clone(), account: "", revision: 0, user_id: "",
+            kind: "cli", persisted: false, token: chosen, login: "", ssh: t(one, "sshUrl"), user: .Null }
+    }
+    let kind = if t(active, "source") == "pat" { "pat".clone() } else { "oauth".clone() }
+    Session { provider: provider.clone(), instance: origin.clone(), account: t(active, "credentialId"),
+        revision: count(active, "revision"), user_id: t(active, "providerUserId"), kind, persisted: true,
+        token: chosen, login: t(g(active, "user"), "login"), ssh: t(one, "sshUrl"), user: g(active, "user") }
+}
+priv fn lab_cli_session(provider: str, origin: str, account: str, token: str, user: std.json.Value, ssh: str) -> Session {
+    Session { provider: provider.clone(), instance: origin.clone(), account: account.clone(), revision: 1,
+        user_id: "$origin#${show(g(user, "id"))}", kind: "cli", persisted: false, token: token.clone(), login: t(user, "login"), ssh: ssh.clone(), user: user.clone() }
+}
+priv fn lab_glab_token(origin: str) -> str needs { Host } {
+    let found = lab_glab_result(origin)
+    found.token
+}
+
+pub fn lab_accounts_impl(provider: str, origin: str) -> std.json.Value needs { Host } fails { Fail } {
+    let _ = lab_read_instance(provider, origin)?
+    pat_accounts(provider, origin)?
+}
+pub fn lab_connect_impl(provider: str, origin: str, token: str) -> std.json.Value needs { Host } fails { Fail } {
+    let user = lab_verify_impl(provider, origin, token.clone(), "")?
+    let row = auth_add(provider, origin, Login { token: token.clone(), user: user.clone(), source: "pat" })?
+    announce(provider, origin, row, user.clone())
+    obj([("connected", b(true)), ("user", user)])
+}
+pub fn lab_activate_impl(provider: str, origin: str, account: str) -> std.json.Value needs { Host } fails { Fail } {
+    if account.starts_with("$origin#cli:") {
+        let .Some(state) = lab_usable_glab(provider, origin)? else {
+            fail lab_response_error(404, obj([("error", s("GitLab CLI account not found"))]))
+        }
+        if account != "$origin#cli:${show(g(state.user, "id"))}" {
+            fail lab_response_error(404, obj([("error", s("GitLab CLI account not found"))]))
+        }
+        let _ = auth_cli_active(provider, origin, true)?;
+        return lab_auth_status_impl(provider, origin)?
+    }
+    if account.is_empty() || !auth_activate(provider, origin, account)? {
+        fail lab_response_error(404, obj([("error", s("GitLab account not found"))]))
+    }
+    lab_auth_status_impl(provider, origin)?
+}
+pub fn lab_cli_switch_impl(provider: str, origin: str, disabled: bool) -> std.json.Value needs { Host } fails { Fail } {
+    pat_cli_switch(provider, origin, disabled)?
+}
+pub fn lab_remove_impl(provider: str, origin: str, account: str) -> std.json.Value needs { Host } fails { Fail } {
+    let _ = lab_read_instance(provider, origin)?
+    pat_remove(provider, origin, account)?
+}
+pub fn lab_current_impl(provider: str, origin: str) -> str needs { Host } fails { Fail } {
+    let _ = lab_read_instance(provider, origin)?
+    pat_current(provider, origin)?
+}
+pub fn lab_capabilities_impl(provider: str, origin: str, no_device: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let client_id = lab_client_id(origin)
+    let probe = lab_probe_auth(origin, client_id, no_device)?
+    let usable = false
+    if flag(probe, "confirmed") {
+        usable = lab_usable_glab(provider, origin)?.is_some()
+    }
+    let cli = if usable { obj([("available", b(true))]) }
+        else { obj([("available", b(false)), ("reason", s("cli-unavailable"))]) }
+    let device = g(probe, "device")
+    let pat = g(probe, "pat")
+    let authentication = flag(probe, "confirmed") && (flag(device, "available") || flag(pat, "available") || usable)
+    obj([("authentication", b(authentication)), ("authenticationMethods", obj([("device", device), ("pat", pat), ("cli", cli)]))])
+}
+pub fn lab_device_start_impl(provider: str, origin: str) -> Device needs { Host } fails { Fail } {
+    let _ = provider
+    let client_id = lab_client_id(origin)
+    if client_id.is_empty() {
+        fail lab_response_error(400, obj([("error", s("GitLab OAuth client is not configured")), ("status", s("invalid-client"))]))
+    }
+    let flow = lab_start_device(origin, client_id.clone())?
+    let result = obj([("userCode", s(flow.user_code)), ("verificationUri", s(flow.verification_uri)),
+        ("expiresIn", flow.expires_in.clone()), ("interval", flow.interval),
+        ("verificationUriComplete", if flow.verification_complete is .Some(x) { s(x) } else { undef() })])
+    Device { device: flow.device_code, client: client_id, expires: flow.expires_in.clone(), result }
+}
+pub fn lab_device_complete_impl(provider: str, origin: str, flow: std.json.Value, id: str) -> Signed needs { Host } fails { Fail } {
+    let device_code = t(flow, "deviceCode")
+    let client_id = t(flow, "clientId")
+    let outcome = lab_exchange_device(origin, client_id, device_code)?
+    if outcome.state == "authorization_pending" || outcome.state == "slow_down" {
+        return Signed { pending: true, body: obj([("connected", b(false)), ("status", s(outcome.state))]) }
+    }
+    flow_consume(id)
+    if outcome.state != "connected" {
+        return Signed { pending: false, body: obj([("connected", b(false)), ("status", s(outcome.error)), ("error", s(outcome.message))]) }
+    }
+    let user = lab_verify_impl(provider, origin, outcome.access.clone(), "")?
+    let expires = outcome.expires_in ?? 0.0
+    let refresh = if outcome.refresh is .Some(x) { x } else { "" }
+    let row = auth_add(provider, origin, Login { token: outcome.access.clone(), user: user.clone(), source: "oauth",
+        scope: outcome.scope.clone(), refresh, expires_in: expires })?
+    announce(provider, origin, row, user.clone())
+    Signed { pending: false, body: obj([("connected", b(true)), ("user", user), ("scope", s(outcome.scope))]) }
+}
+pub fn lab_probe_impl(provider: str, origin: str, token: str, username: str) -> Probe needs { Host } fails { Fail } {
+    let _ = provider
+    let _ = token
+    let _ = username
+    let ask = Ask { url: "${origin}/api/v4/version", method: "GET", headers: [("Accept", "application/json")], ms: 10000, redirect: "error" }
+    let h = Host.send(ask)
+    if !h.error.is_empty() {
+        let message = if h.error == "timeout" { "This operation was aborted" } else { "GitLab instance is unreachable" }
+        fail Fail { message, kind: "unreachable" }
+    }
+    if h.status == 429 || h.status >= 500 { fail Fail { message: "GitLab instance is temporarily unavailable", status: h.status, kind: "temporarily-unavailable" } }
+    if h.ok() {
+        let payload = h.json() ?? .Null
+        let version = if is_text(g(payload, "version")) { text(g(payload, "version")) } else { "" }
+        if version.is_empty() { return Probe { supported: false, message: "The instance did not answer as GitLab" } }
+        return Probe { version, supported: true, edition: "gitlab" }
+    }
+    let marker = false
+    for (key, _) in h.headers { if key.eq_ignore_ascii_case("x-gitlab-meta") { marker = true } }
+    if (h.status == 401 || h.status == 403) && marker { return Probe { supported: true, edition: "gitlab" } }
+    Probe { supported: false, message: "The instance did not answer as GitLab" }
+}

@@ -197,7 +197,10 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const ours = (text: string) => !scene.mine || !text.includes('ses_') || text.includes(scene.mine);
   const files: Record<string, Json> = {};
   const after = walk(data);
-  for (const [name, mark] of Object.entries(after)) if (before[name] !== mark && !skip?.test(name)) files[name] = { mode: mark.split(':')[3] ?? '', content: calm(parse(readFileSync(path.join(data, name), 'utf8')).value, server) };
+  for (const [name, mark] of Object.entries(after)) if (before[name] !== mark && !skip?.test(name)) {
+    // A lock may be gone by the time it is read.
+    try { files[name] = { mode: mark.split(':')[3] ?? '', content: calm(parse(readFileSync(path.join(data, name), 'utf8')).value, server) }; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  }
   for (const name of Object.keys(before)) if (!(name in after)) files[name] = 'removed';
   for (const name of scene.look ?? []) files[name] = existsSync(path.join(server.dir, name)) ? calm(parse(readFileSync(path.join(server.dir, name), 'utf8')).value, server) : 'missing';
   // The session of the browser is a secret of each server. Push registrations go by its hash.

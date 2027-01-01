@@ -82,9 +82,7 @@ pub fn Service.plan(mut s: Service, now: u64) -> Vec<Work> {
     let watched_keys = watched(s,false)
     for key in watched_keys.items_view() {
         let .Some(e) = s.entries.get_view(key) else { continue }
-        let live = e.state.is_null() || text(e.state,"state") == "open" ||
-            (e.item.kind == "work-item" && interval(e) == 120000)
-        if !e.force && !(turn && live) && e.checked > 0 && (now < e.checked || now - e.checked < interval(e)) { continue }
+        if !e.force && !(turn && live(e)) && e.checked > 0 && (now < e.checked || now - e.checked < interval(e)) { continue }
         let group = e.item.group.clone()
         if s.retries.get_view(group) is .Some(r) && r.until > now { continue }
         let batch = groups.remove(group) ?? []
@@ -126,6 +124,7 @@ pub fn Service.settle(mut s: Service, done: Vec<Work>, now: u64) -> Vec<Event> {
                         e.requested = w.asked
                         let state = rows.lookup("${e.item.kind}:${e.item.ref_key}") ?? .Null
                         if !state.is_null() { e.fetched = now }
+                        if s.held.contains(key) && !state.is_null() { s.heard.push(Heard { item: e.item.value.clone(), state: state.clone(), asked: w.asked }) }
                         if e.state.encode() != state.encode() {
                             e.state = move state
                             changed.push(key.clone())

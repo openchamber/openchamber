@@ -1,0 +1,598 @@
+namespace ocforge
+
+// Writes of gitlab/resources.ts, item-writes.ts, change-request-writes.ts and review-dismiss.ts.
+pub fn lab_done() -> std.json.Value { obj([]) }
+pub fn lab_expected_check(expected: std.json.Value, actual: std.json.Value) fails { Fail } {
+    for key in ["number", "head", "base", "headSha"] {
+        if has(expected, key) && !lab_js_equal(g(expected, key), g(actual, key)) {
+            fail err("GitLab merge request $key changed", "SOURCE_CONTROL_MUTATION_TARGET_MISMATCH", 409)
+        }
+    }
+}
+fn lab_js_number_of(v: std.json.Value) -> Option<f64> {
+    if v.as_f64() is .Some(x) { return .Some(x) }
+    if is_text(v) {
+        let raw = trim(text(v))
+        if raw.is_empty() { return .Some(0.0) }
+        let parsed = (try std.num.parse_f64(raw)).ok() ?? return .None
+        return .Some(parsed)
+    }
+    .None
+}
+pub fn lab_require_mutation_response(api: LabApi, raw: std.json.Value, target_project: std.json.Value, provider_target: std.json.Value, expected: Option<std.json.Value>) -> std.json.Value fails { Fail } {
+    let request = lab_require_mutation_mr(api, raw.clone(), target_project)?
+    let value = lab_record(raw)?
+    let raw_target_id = g(value, "target_project_id")
+    let pt = g(provider_target, "targetProjectId")
+    let chosen = if gone(pt) { g(provider_target, "projectId") } else { pt }
+    let wanted_target = lab_js_number_of(chosen)
+    let actual_target = raw_target_id.as_f64()
+    let mut_ok = wanted_target is .Some(w) && actual_target is .Some(a) && w == a
+    let source_id = g(provider_target, "sourceProjectId")
+    if !gone(source_id) {
+        let wanted_source = lab_js_number_of(source_id)
+        let actual_source = g(value, "source_project_id").as_f64()
+        if !(wanted_source is .Some(w) && actual_source is .Some(a) && w == a) { mut_ok = false }
+    }
+    if !mut_ok { fail lab_plain("GitLab returned a merge request outside the resolved mutation target") }
+    if expected is .Some(exp) { lab_expected_check(exp, request.clone())? }
+    request
+}
+pub fn lab_resolved_target(context: Context, project: std.json.Value, request: std.json.Value) -> std.json.Value {
+    let out = obj([("repositoryId", s(context.repository)), ("bindingRevision", n(context.revision)), ("primaryRemote", s(context.remote)),
+        ("project", obj([("id", g(project, "id")), ("owner", g(project, "owner")), ("name", g(project, "name"))]))])
+    for key in ["number", "head", "base", "headSha"] {
+        let value = g(request, key)
+        if !is_undef(value) { out = with(out, key, value.clone()) }
+    }
+    out
+}
+pub fn lab_resolve_impl(work: Work) -> Resolved needs { Host } fails { Fail } {
+    let api = lab_api(work.session.clone())
+    let kind = work.intent.kind.clone()
+    if kind == "change-request-create" {
+        return lab_resolve_create(api, work.session.clone(), work.context.clone(), work.intent.input.clone())?
+    }
+    if work.replay && !gone(work.resolved.target) {
+        let held = work.resolved.target.clone()
+        return Resolved { at: obj([("projectId", g(g(held, "project"), "id")), ("number", g(held, "number"))]), target: held }
+    }
+    if kind.starts_with("issue-") { return lab_resolve_issue(api, work.session.clone(), work.context.clone())? }
+    lab_resolve_mr(api, work.session.clone(), work.context.clone())?
+}
+fn lab_resolve_create(api: LabApi, session: Session, context: Context, input: std.json.Value) -> Resolved needs { Host } fails { Fail } {
+    if has(input, "remote") && t(input, "remote") != context.remote {
+        fail err("GitLab mutation remote does not match the bound primary remote", "SOURCE_CONTROL_MUTATION_REMOTE_MISMATCH", 409)
+    }
+    let head_remote = if has(input, "headRemote") { t(input, "headRemote") } else { context.remote.clone() }
+    let net = lab_network(api, context.directory, g(context.target, "project"), context.remote.clone(), session.ssh.clone(), true, false)?
+    let source = net.primary.clone()
+    let mut_source = source.clone()
+    if head_remote != context.remote {
+        let repos = lab_directory_repos_mode(api, context.directory, head_remote, session.ssh.clone(), true)?
+        mut_source = repos[0].clone()
+        let inside = false
+        for item in net.targets.clone() { if lab_repo_same(item.clone(), mut_source.clone()) { inside = true } }
+        if !inside {
+            fail err("GitLab mutation head remote is outside the bound repository network", "SOURCE_CONTROL_MUTATION_REMOTE_MISMATCH", 409)
+        }
+    }
+    let request = obj([("head", g(context.target, "head")), ("base", g(context.target, "base"))])
+    Resolved { at: obj([("sourceProjectId", g(mut_source.project, "id")), ("targetProjectId", g(net.target.project, "id"))]),
+        target: lab_resolved_target(context, net.target.project.clone(), request) }
+}
+fn lab_resolve_issue(api: LabApi, session: Session, context: Context) -> Resolved needs { Host } fails { Fail } {
+    let expected = context.target.clone()
+    if has(expected, "head") || has(expected, "base") || has(expected, "headSha") {
+        fail mutation_err("GitLab issue target is invalid")
+    }
+    let selector: std.json.Value = if g(expected, "project").is_object() { g(expected, "project") } else { .Null }
+    let target = lab_constrained(api, context.directory, selector, context.remote.clone(), session.ssh.clone(), false, false)?
+    let number = count(expected, "number")
+    let raw = lab_get(api, lab_issue_base(g(target.project, "id"), n(number)), [])?.value
+    let issue = lab_require_issue(api, raw, target.project.clone())?
+    if !lab_js_equal(g(issue, "number"), n(number)) { fail lab_plain("GitLab returned an invalid issue") }
+    let request = obj([("number", g(issue, "number"))])
+    Resolved { at: obj([("projectId", g(target.project, "id")), ("number", g(issue, "number"))]),
+        target: lab_resolved_target(context, target.project.clone(), request) }
+}
+fn lab_resolve_mr(api: LabApi, session: Session, context: Context) -> Resolved needs { Host } fails { Fail } {
+    let expected = context.target.clone()
+    let selector: std.json.Value = if g(expected, "project").is_object() { g(expected, "project") } else { .Null }
+    let number = count(expected, "number")
+    let found = lab_find_pull(api, context.directory, number, selector, context.remote.clone(), session.ssh.clone(), false, true, true)?
+    let request = lab_require_mutation_mr(api, found.raw.clone(), found.target.project.clone())?
+    lab_expected_check(expected, request.clone())?
+    Resolved { at: obj([("projectId", g(found.target.project, "id")), ("number", g(request, "number"))]),
+        target: lab_resolved_target(context, found.target.project.clone(), request) }
+}
+
+fn lab_draft_prefix_end(title: str) -> Option<u64> {
+    let at: u64 = 0
+    while at < title.len() && title.byte(at) <= 32 { at += 1 }
+    let rest = tail(title, at)
+    let lower_rest = lower(rest)
+    let mark: u64 = if lower_rest.starts_with("[draft]") { 7 } else if lower_rest.starts_with("(draft)") { 7 }
+        else if lower_rest.starts_with("draft:") { 6 } else { 0 }
+    if mark == 0 { return .None }
+    let mut_end = at + mark
+    while mut_end < title.len() && title.byte(mut_end) <= 32 { mut_end += 1 }
+    .Some(mut_end)
+}
+fn lab_as_draft_title(title: str) -> str {
+    if lab_draft_prefix_end(title.clone()).is_some() { title } else { "Draft: $title" }
+}
+fn lab_as_ready_title(title: str) -> str {
+    if lab_draft_prefix_end(title.clone()) is .Some(end) { tail(title, end) } else { title.clone() }
+}
+fn lab_sha1_hex(value: str) -> str {
+    let digest = std.crypto.sha1(value)
+    let out = ""
+    let alphabet = "0123456789abcdef"
+    for i in 0..20 {
+        let b = digest[i].to_u64()
+        out.push_byte(alphabet.byte(b / 16))
+        out.push_byte(alphabet.byte(b % 16))
+    }
+    out
+}
+struct LabPair { old: Option<u64>, new: Option<u64> }
+fn lab_parse_uint_at(x: str, from: u64) -> Option<(u64, u64)> {
+    if from >= x.len() || x.byte(from) < '0' || x.byte(from) > '9' { return .None }
+    let at = from
+    let value: u64 = 0
+    while at < x.len() && x.byte(at) >= '0' && x.byte(at) <= '9' {
+        value = value * 10 + (x.byte(at) - 48).to_u64()
+        at += 1
+    }
+    .Some((value, at))
+}
+fn lab_paired_line(patch: str, side: str, line: u64) -> Option<LabPair> {
+    let old_line: u64 = 0
+    let new_line: u64 = 0
+    for row in patch.split("\n") {
+        if row.starts_with("@@ -") {
+            let .Some((old_start, after_old)) = lab_parse_uint_at(row.clone(), 4) else { continue }
+            let i = after_old
+            let after_old_count = if i < row.len() && row.byte(i) == ',' {
+                let .Some((_, next)) = lab_parse_uint_at(row.clone(), i + 1) else { continue }
+                next
+            } else { i }
+            if after_old_count + 2 >= row.len() || row.byte(after_old_count) != ' ' || row.byte(after_old_count + 1) != '+' { continue }
+            let .Some((new_start, after_new)) = lab_parse_uint_at(row.clone(), after_old_count + 2) else { continue }
+            let j = after_new
+            let after_new_count = if j < row.len() && row.byte(j) == ',' {
+                let .Some((_, next)) = lab_parse_uint_at(row.clone(), j + 1) else { continue }
+                next
+            } else { j }
+            if !row[after_new_count..].starts_with(" @@") { continue }
+            old_line = old_start
+            new_line = new_start
+            continue
+        }
+        if old_line == 0 && new_line == 0 { continue }
+        if row.starts_with("\\") { continue }
+        let mut_pair: Option<(Option<u64>, Option<u64>)> = .None
+        if row.starts_with("+") {
+            mut_pair = .Some((.None, .Some(new_line)))
+            new_line += 1
+        } else if row.starts_with("-") {
+            mut_pair = .Some((.Some(old_line), .None))
+            old_line += 1
+        } else if row.starts_with(" ") {
+            mut_pair = .Some((.Some(old_line), .Some(new_line)))
+            old_line += 1
+            new_line += 1
+        }
+        if mut_pair is .Some(pair) {
+            let hit = if side == "old" { pair.0 == .Some(line) } else { pair.1 == .Some(line) }
+            if hit { return .Some(LabPair { old: pair.0, new: pair.1 }) }
+        }
+    }
+    .None
+}
+fn lab_line_range_end(path: str, pair: LabPair) -> std.json.Value {
+    let old_value: u64 = if pair.old is .Some(x) { x } else { pair.new ?? 0 }
+    let new_value: u64 = if pair.new is .Some(x) { x } else { pair.old ?? 0 }
+    let code = "${lab_sha1_hex(path)}_${old_value}_${new_value}"
+    let out = obj([("lineCode", s(code)), ("type", s(if pair.new.is_none() { "old" } else { "new" }))])
+    if pair.old is .Some(x) { out = with(out, "oldLine", n(x)) }
+    if pair.new is .Some(x) { out = with(out, "newLine", n(x)) }
+    out
+}
+fn lab_diff_text(diff: std.json.Value) -> str {
+    let raw = g(diff, "diff")
+    if gone(raw) { "".clone() } else { lab_js_string(raw) }
+}
+fn lab_draft_position(position: std.json.Value, diff: std.json.Value, refs: std.json.Value) -> std.json.Value fails { Fail } {
+    let base = obj([("baseSha", g(refs, "base_sha")), ("startSha", g(refs, "start_sha")), ("headSha", g(refs, "head_sha")),
+        ("oldPath", g(diff, "old_path")), ("newPath", g(diff, "new_path"))])
+    let line_value = g(position, "line")
+    if is_undef(line_value) { return with(base, "positionType", s("file")) }
+    let side = if t(position, "side") == "old" { "old" } else { "new" }
+    let line_num = int(line_value) ?? 0
+    let patch = lab_diff_text(diff.clone())
+    let .Some(end_pair) = lab_paired_line(patch.clone(), side.clone(), line_num.to_u64()) else {
+        fail err("This line is not in the merge request", "", 422)
+    }
+    let out = with(base, "positionType", s("text"))
+    if end_pair.old is .Some(x) { out = with(out, "oldLine", n(x)) }
+    if end_pair.new is .Some(x) { out = with(out, "newLine", n(x)) }
+    let start_line_value = g(position, "startLine")
+    if !is_undef(start_line_value) {
+        if !is_text(g(diff, "new_path")) { fail lab_plain("Invalid diff path") }
+        let start_num = int(start_line_value) ?? 0
+        let .Some(start_pair) = lab_paired_line(patch, side, start_num.to_u64()) else {
+            fail err("This line is not in the merge request", "", 422)
+        }
+        let path = text(g(diff, "new_path"))
+        let range = obj([("start", lab_line_range_end(path.clone(), start_pair)), ("end", lab_line_range_end(path, end_pair))])
+        out = with(out, "lineRange", range)
+    }
+    out
+}
+fn lab_draft_notes_read(api: LabApi, project_id: std.json.Value, number: u64) -> Vec<std.json.Value> needs { Host } fails { Fail } {
+    let path = "${lab_mr_base(project_id, n(number))}/draft_notes"
+    let value = lab_get(api, path, [])?.value
+    if !value.is_array() { fail lab_plain("GitLab returned invalid draft notes") }
+    for note in arr(value.clone()) {
+        if !note.is_object() || !lab_int_nonneg(g(note, "id")) || !is_text(g(note, "note")) {
+            fail lab_plain("GitLab returned invalid draft notes")
+        }
+    }
+    arr(value)
+}
+fn lab_note_target_check(raw: std.json.Value, number: u64, noteable_type: str) fails { Fail } {
+    if !raw.is_object() || int(g(raw, "id")).is_none() { fail lab_plain("GitLab returned an invalid note") }
+    if has(raw, "noteable_iid") && lab_js_string(g(raw, "noteable_iid")) != lab_js_string(n(number)) {
+        fail err("GitLab note is outside the resolved mutation target", "SOURCE_CONTROL_MUTATION_TARGET_INVALID", 409)
+    }
+    if has(raw, "noteable_type") {
+        let kind = g(raw, "noteable_type")
+        if !(is_text(kind) && text(kind) == noteable_type) {
+            fail err("GitLab note is outside the resolved mutation target", "SOURCE_CONTROL_MUTATION_TARGET_INVALID", 409)
+        }
+    }
+}
+fn lab_note_number(comment_id: str) -> u64 {
+    let .Some(value) = (try std.num.parse_u64(comment_id)).ok() else { return 0 }
+    value
+}
+fn lab_number_field_text(raw: str) -> str {
+    let value = trim(raw)
+    if value.is_empty() { return "0".clone() }
+    let negative = value.starts_with("-")
+    let digits = if negative { tail(value, 1) } else { value }
+    if !all_digits(digits.clone()) { return "NaN".clone() }
+    let start: u64 = 0
+    while start < digits.len() && digits.byte(start) == '0' { start += 1 }
+    let rest = tail(digits, start)
+    let number = if rest.is_empty() { "0".clone() } else { rest }
+    if negative && number != "0" { "-$number" } else { number }
+}
+fn lab_request_changes(api: LabApi, project: std.json.Value, number: u64) needs { Host } fails { Fail } {
+    let variables = obj([("path", s("${t(project, "owner")}/${t(project, "name")}")), ("iid", s("$number"))])
+    let body = obj([("query", s(LAB_REQUEST_CHANGES.clone())), ("variables", variables)])
+    let response = lab_graphql(api, body)?
+    let data: std.json.Value = if response.is_object() { g(response, "data") } else { .Null }
+    let result: std.json.Value = if data.is_object() { g(data, "mergeRequestRequestChanges") } else { undef() }
+    let errors_vec: Vec<str> = []
+    if response.is_object() && g(response, "errors").is_array() {
+        for entry in arr(g(response, "errors")) {
+            let message = if entry.is_object() { g(entry, "message") } else { undef() }
+            if is_text(message) && !trim(text(message)).is_empty() { errors_vec.push(text(message)) }
+        }
+    }
+    if result.is_object() && g(result, "errors").is_array() {
+        for entry in arr(g(result, "errors")) {
+            if is_text(entry) && !trim(text(entry)).is_empty() { errors_vec.push(text(entry)) }
+        }
+    }
+    if !errors_vec.is_empty() { fail err(std.text.join(errors_vec, "; "), "", 422) }
+    if !result.is_object() || !g(result, "mergeRequest").is_object() {
+        fail lab_plain("GitLab returned an invalid request-changes result")
+    }
+    ()
+}
+
+pub fn lab_perform_impl(work: Work) -> std.json.Value needs { Host } fails { Fail } {
+    let api = lab_api(work.session.clone())
+    let input = work.intent.input.clone()
+    let spot = work.resolved.at.clone()
+    let wanted = work.resolved.target.clone()
+    let target_project = g(wanted, "project")
+    let project_id = g(spot, "projectId")
+    let number = count(spot, "number")
+    let mr_base = lab_mr_base(project_id.clone(), n(number))
+    let issue_base = lab_issue_base(project_id.clone(), n(number))
+    match work.route {
+        "/pr/create" => {
+            let source_id = g(spot, "sourceProjectId")
+            let target_id = g(spot, "targetProjectId")
+            let title_in = t(input, "title")
+            let draft = flag(input, "draft")
+            let title = if draft { lab_as_draft_title(title_in) } else { title_in }
+            let body = obj([("sourceBranch", s(t(wanted, "head"))), ("targetBranch", s(t(wanted, "base"))),
+                ("title", s(title)), ("description", g(input, "body")), ("targetProjectId", target_id.clone())])
+            let got = lab_send_body(api, "POST", "${lab_project_path(source_id)}/merge_requests", body)?
+            let _ = lab_require_mutation_response(api, got.value, target_project, spot.clone(), .Some(wanted.clone()))?
+            lab_done()
+        },
+        "/pr/update" => {
+            let body = obj([("title", g(input, "title")), ("description", g(input, "body"))])
+            let got = lab_send_body(api, "PUT", mr_base, body)?
+            let _ = lab_require_mutation_response(api, got.value, target_project, spot.clone(), .Some(wanted.clone()))?
+            lab_done()
+        },
+        "/pr/merge" => {
+            let method = t(input, "method")
+            if method == "rebase" { fail err("GitLab does not support rebase as an atomic merge method", "", 400) }
+            let expected_sha = g(wanted, "headSha")
+            let body = obj([("squash", b(method == "squash")), ("sha", if truthy(expected_sha.clone()) { expected_sha.clone() } else { undef() })])
+            let got = lab_send_body(api, "PUT", "$mr_base/merge", body) catch {
+                Fail { message, code, status, upstream, kind, extra, body, unapplied } => {
+                    let answered = if upstream > 0 { upstream } else { status }
+                    if truthy(expected_sha.clone()) && (answered == 409 || status == 409) {
+                        fail err("GitLab merge request headSha changed", "SOURCE_CONTROL_MUTATION_TARGET_MISMATCH", 409)
+                    }
+                    fail Fail { message, code, status, upstream, kind, extra, body, unapplied }
+                },
+            }
+            let request = lab_require_mutation_response(api, got.value.clone(), target_project, spot.clone(), .Some(wanted.clone()))?
+            let raw_error = if got.value.is_object() { g(got.value, "merge_error") } else { undef() }
+            obj([("merged", b(t(request, "state") == "merged")), ("message", if truthy(raw_error) { raw_error } else { undef() })])
+        },
+        "/pr/ready" => {
+            let current_raw = lab_get(api, mr_base.clone(), [])?.value
+            let current = lab_require_mutation_response(api, current_raw, target_project.clone(), spot.clone(), .Some(wanted.clone()))?
+            if !flag(current, "draft") { return obj([("ready", b(true))]) }
+            let body = obj([("title", s(lab_as_ready_title(t(current, "title"))))])
+            let got = lab_send_body(api, "PUT", mr_base.clone(), body)?
+            let request = lab_require_mutation_response(api, got.value, target_project, spot.clone(), .Some(wanted.clone()))?
+            obj([("ready", b(!flag(request, "draft")))])
+        },
+        "/pr/draft" => {
+            let current_raw = lab_get(api, mr_base.clone(), [])?.value
+            let current = lab_require_mutation_response(api, current_raw, target_project.clone(), spot.clone(), .Some(wanted.clone()))?
+            if flag(current, "draft") { return obj([("draft", b(true))]) }
+            let body = obj([("title", s(lab_as_draft_title(t(current, "title"))))])
+            let got = lab_send_body(api, "PUT", mr_base.clone(), body)?
+            let request = lab_require_mutation_response(api, got.value, target_project, spot.clone(), .Some(wanted.clone()))?
+            obj([("draft", b(flag(request, "draft")))])
+        },
+        "/pr/state" => {
+            let state = t(input, "state")
+            let body = obj([("stateEvent", s(if state == "closed" { "close" } else { "reopen" }))])
+            let got = lab_send_body(api, "PUT", mr_base.clone(), body)?
+            let request = lab_require_mutation_response(api, got.value, target_project, spot.clone(), .Some(wanted.clone()))?
+            if t(request, "state") != state { fail lab_plain("GitLab returned an unexpected merge request state") }
+            obj([("state", g(request, "state"))])
+        },
+        "/issues/state" => {
+            let state = t(input, "state")
+            let body = obj([("stateEvent", s(if state == "closed" { "close" } else { "reopen" }))])
+            let got = lab_send_body(api, "PUT", issue_base.clone(), body)?
+            let issue = lab_require_issue(api, got.value, target_project)?
+            if !lab_js_equal(g(issue, "number"), n(number)) || t(issue, "state") != state {
+                fail lab_plain("GitLab returned an unexpected issue state")
+            }
+            obj([("state", g(issue, "state"))])
+        },
+        "/issues/update" => {
+            let body = obj([("title", g(input, "title")), ("description", g(input, "body"))])
+            let got = lab_send_body(api, "PUT", issue_base.clone(), body)?
+            let issue = lab_require_issue(api, got.value, target_project)?
+            let body_ok = !has(input, "body") || t(issue, "body") == t(input, "body")
+            if !lab_js_equal(g(issue, "number"), n(number)) || t(issue, "title") != t(input, "title") || !body_ok {
+                fail lab_plain("GitLab returned an unexpected issue")
+            }
+            lab_done()
+        },
+        "/pr/review/comment" => {
+            let raw = lab_get(api, mr_base.clone(), [])?.value
+            let refs: std.json.Value = if raw.is_object() { g(raw, "diff_refs") } else { .Null }
+            if !refs.is_object() || !is_text(g(refs, "base_sha")) || !is_text(g(refs, "start_sha")) || !is_text(g(refs, "head_sha")) {
+                fail lab_plain("GitLab returned an invalid merge request")
+            }
+            let diffs = lab_collection(api, "$mr_base/diffs", [("per_page", "30".clone())], 30, "GitLab merge request has more changed files than OpenChamber reads")?
+            let diff_list = diffs ?? fail lab_plain("Missing GitLab diff list")
+            let position = g(input, "position")
+            let path_value = g(position, "path")
+            let found_diff = undef()
+            for entry in diff_list {
+                if entry.is_object() && (lab_js_equal(g(entry, "new_path"), path_value.clone()) ||
+                    lab_js_equal(g(entry, "old_path"), path_value.clone())) {
+                    found_diff = entry.clone()
+                    break
+                }
+            }
+            if is_undef(found_diff) { fail err("This file is not in the merge request", "", 422) }
+            let draft_pos = lab_draft_position(position, found_diff, refs)?
+            let body = obj([("position", draft_pos), ("note", g(input, "body"))])
+            let got = lab_send_body(api, "POST", "$mr_base/draft_notes", body)?
+            if !got.value.is_object() || int(g(got.value, "id")).is_none() { fail lab_plain("GitLab returned an invalid draft note") }
+            lab_done()
+        },
+        "/pr/review/comment/update" => {
+            let id_text = lab_number_field_text(t(input, "commentId"))
+            let path = "projects/${component(lab_js_string(project_id.clone()))}/merge_requests/$number/draft_notes/$id_text"
+            let got = lab_send_body(api, "PUT", path, obj([("note", g(input, "body"))]), [], 0)?
+            if !got.value.is_object() || int(g(got.value, "id")).is_none() { fail lab_plain("GitLab returned an invalid draft note") }
+            lab_done()
+        },
+        "/pr/review/comment/delete" => {
+            let id_text = lab_number_field_text(t(input, "commentId"))
+            let path = "projects/${component(lab_js_string(project_id.clone()))}/merge_requests/$number/draft_notes/$id_text"
+            let _ = lab_send_body(api, "DELETE", path, obj([]))?
+            lab_done()
+        },
+        "/pr/review/discard" => {
+            let drafts = lab_draft_notes_read(api, project_id.clone(), number)?
+            for note in drafts {
+                let path = "$mr_base/draft_notes/${lab_js_string(g(note, "id"))}"
+                let _ = lab_send_body(api, "DELETE", path, obj([]))?
+            }
+            lab_done()
+        },
+        "/pr/review/dismiss" => {
+            let _ = lab_send_body(api, "POST", "$mr_base/unapprove", obj([]))?
+            let confirmed = lab_get(api, "$mr_base/approvals", []) catch { Fail { .. } => LabGot { value: .Null, heard: Heard {} } }
+            let ok = confirmed.value.is_object() && g(confirmed.value, "user_has_approved").as_bool() == .Some(false)
+            if !ok { fail lab_plain("GitLab did not confirm that the approval was withdrawn") }
+            lab_done()
+        },
+        "/pr/review" => {
+            let drafts = lab_draft_notes_read(api, project_id.clone(), number)?
+            let verdict = t(input, "verdict")
+            let has_body = has(input, "body")
+            if verdict == "comment" && drafts.is_empty() && !has_body {
+                fail err("A review with no comments needs text", "", 422)
+            }
+            if !drafts.is_empty() { let _ = lab_send_body(api, "POST", "$mr_base/draft_notes/bulk_publish", obj([]))? }
+            if verdict == "approve" {
+                let body = obj([("sha", g(wanted, "headSha"))])
+                let got = lab_send_body(api, "POST", "$mr_base/approve", body) catch {
+                    Fail { message, code, status, upstream, kind, extra, body, unapplied } => {
+                        let answered = if upstream > 0 { upstream } else { status }
+                        if answered == 409 || status == 409 {
+                            fail err("GitLab merge request headSha changed", "SOURCE_CONTROL_MUTATION_TARGET_MISMATCH", 409)
+                        }
+                        if answered == 401 || status == 401 { fail err("GitLab did not allow this approval", "", 403) }
+                        fail Fail { message, code, status, upstream, kind, extra, body, unapplied }
+                    },
+                }
+                let _ = got
+            } else if verdict == "request-changes" {
+                lab_request_changes(api, target_project, number)?
+            }
+            if !has_body { return obj([("commented", b(false))]) }
+            let posted = lab_send_body(api, "POST", "$mr_base/notes", obj([("body", g(input, "body"))])) catch {
+                Fail { .. } => return obj([("commented", b(false))]),
+            }
+            if !posted.value.is_object() || int(g(posted.value, "id")).is_none() { return obj([("commented", b(false))]) }
+            obj([("commented", b(true))])
+        },
+        "/pr/base" => {
+            let base = t(input, "base")
+            let got = lab_send_body(api, "PUT", mr_base, obj([("targetBranch", s(base.clone()))]))?
+            let expected = without(wanted.clone(), "base")
+            let request = lab_require_mutation_response(api, got.value, target_project, spot.clone(), .Some(expected))?
+            if t(request, "base") != base { fail lab_plain("GitLab returned an unexpected merge request base") }
+            lab_done()
+        },
+        "/pr/rebase" => {
+            let expected = t(input, "expectedHeadSha")
+            let actual = g(wanted, "headSha")
+            if !is_text(actual) || text(actual) != expected { fail err("GitLab merge request head changed", "", 409) }
+            let _ = lab_send_body(api, "PUT", "$mr_base/rebase", obj([]))?
+            lab_done()
+        },
+        "/issues/assignees" => {
+            let name_values = arr(g(input, "names"))
+            let wanted_ids: Vec<f64> = []
+            let id_json: Vec<std.json.Value> = []
+            for name in name_values {
+                let id = std.num.parse_u64(text(name)) ?? 0
+                wanted_ids.push(id.to_f64())
+                id_json.push(n(id))
+            }
+            let got = lab_send_body(api, "PUT", issue_base.clone(), obj([("assigneeIds", list(id_json))]))?
+            let issue = lab_require_issue(api, got.value, target_project)?
+            if !lab_js_equal(g(issue, "number"), n(number)) { fail lab_plain("GitLab returned an unexpected issue") }
+            let answered: Vec<f64> = []
+            for user in arr(g(issue, "assignees")) {
+                let id_text = lab_js_string(g(user, "id"))
+                let id = lab_js_number_of(s(id_text)) ?? -1.0
+                answered.push(id)
+            }
+            let same_set = answered.len() == wanted_ids.len()
+            if same_set { for id in answered { if !wanted_ids.contains(id) { fail lab_plain("GitLab returned an unexpected assignee set") } } }
+            if !same_set { fail lab_plain("GitLab returned an unexpected assignee set") }
+            lab_done()
+        },
+        "/pr/reviewers" => {
+            let name_values = arr(g(input, "names"))
+            let id_json: Vec<std.json.Value> = []
+            for name in name_values {
+                let id = std.num.parse_u64(text(name)) ?? 0
+                id_json.push(n(id))
+            }
+            let got = lab_send_body(api, "PUT", mr_base, obj([("reviewerIds", list(id_json))]))?
+            let _ = lab_require_mutation_response(api, got.value, target_project, spot.clone(), .Some(wanted.clone()))?
+            lab_done()
+        },
+        "/pr/labels" => {
+            let name_values = arr(g(input, "names"))
+            let names: Vec<str> = []
+            for name in name_values { names.push(text(name)) }
+            let got = lab_send_body(api, "PUT", mr_base, obj([("labels", s(std.text.join(names, ",")))]))?
+            if !got.value.is_object() || int(g(got.value, "iid")).is_none() || (int(g(got.value, "iid")) ?? -1) != number.to_i64() {
+                fail lab_plain("GitLab returned an invalid edit result")
+            }
+            lab_done()
+        },
+        "/issues/labels" => {
+            let name_values = arr(g(input, "names"))
+            let names: Vec<str> = []
+            for name in name_values { names.push(text(name)) }
+            let got = lab_send_body(api, "PUT", issue_base.clone(), obj([("labels", s(std.text.join(names, ",")))]))?
+            if !got.value.is_object() || int(g(got.value, "iid")).is_none() || (int(g(got.value, "iid")) ?? -1) != number.to_i64() {
+                fail lab_plain("GitLab returned an invalid edit result")
+            }
+            lab_done()
+        },
+        "/pr/comment" => {
+            let got = lab_send_body(api, "POST", "$mr_base/notes", obj([("body", g(input, "body"))]))?
+            if !got.value.is_object() || int(g(got.value, "id")).is_none() { fail lab_plain("GitLab returned an invalid note") }
+            lab_done()
+        },
+        "/issues/comment" => {
+            let got = lab_send_body(api, "POST", "${issue_base}/notes", obj([("body", g(input, "body"))]))?
+            if !got.value.is_object() || int(g(got.value, "id")).is_none() { fail lab_plain("GitLab returned an invalid note") }
+            lab_done()
+        },
+        "/pr/thread/start" => {
+            let got = lab_send_body(api, "POST", "$mr_base/discussions", obj([("body", g(input, "body"))]))?
+            let id = if got.value.is_object() { g(got.value, "id") } else { undef() }
+            if !is_text(id) || text(id).is_empty() { fail lab_plain("GitLab returned an invalid thread") }
+            lab_done()
+        },
+        "/pr/thread/reply" => {
+            let path = "$mr_base/discussions/${component(t(input, "threadId"))}/notes"
+            let got = lab_send_body(api, "POST", path, obj([("body", g(input, "body"))]))?
+            if !got.value.is_object() || int(g(got.value, "id")).is_none() { fail lab_plain("GitLab returned an invalid note") }
+            lab_done()
+        },
+        "/pr/thread/resolve" => {
+            let thread = t(input, "threadId")
+            let resolved = g(input, "resolved").as_bool() == .Some(true)
+            let path = "$mr_base/discussions/${component(thread.clone())}"
+            let query: Vec<(str, str)> = [("resolved", if resolved { "true".clone() } else { "false".clone() })]
+            let got = lab_send_body(api, "PUT", path, obj([]), query)?
+            if !got.value.is_object() || !lab_js_equal(g(got.value, "id"), s(thread)) ||
+                lab_discussion_resolved(got.value) != .Some(resolved) {
+                fail lab_plain("GitLab returned an invalid thread")
+            }
+            lab_done()
+        },
+        _ => {
+            let comment_id = t(input, "commentId")
+            let noteable_type = if work.route.starts_with("/issues/") { "Issue".clone() } else { "MergeRequest".clone() }
+            let base = if work.route.starts_with("/issues/") { issue_base.clone() } else { mr_base.clone() }
+            let numeric_id = lab_note_number(comment_id.clone())
+            let note_path = "${base}/notes/$numeric_id"
+            let raw = lab_get(api, note_path.clone(), [])?.value
+            lab_note_target_check(raw, number, noteable_type)?
+            if work.route.ends_with("/update") {
+                let got = lab_send_body(api, "PUT", note_path, obj([("body", g(input, "body"))]))?
+                let ok = got.value.is_object() && lab_js_string(g(got.value, "id")) == comment_id &&
+                    t(got.value, "body") == t(input, "body")
+                if !ok { fail lab_plain("GitLab returned an unexpected note") }
+                lab_done()
+            } else {
+                let _ = lab_send_body(api, "DELETE", note_path, obj([]))?
+                lab_done()
+            }
+        },
+    }
+}

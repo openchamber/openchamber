@@ -466,6 +466,7 @@ pub fn provider_answer(provider: str, route: str, req: Req) -> Option<Answer> ne
     }
     if req.method == "DELETE" { return if route == "/auth" { .Some(auth_answer(hit)) } else { .None } }
     if req.method != "POST" { return .None }
+    if provider == "github" && route == "/auth/gh-cli" { let other = hit.clone(); other.route = "/auth/cli"; return .Some(auth_answer(other)) }
     if one_of(route, ["/auth/start", "/auth/complete", "/auth/token", "/auth/ssh-url", "/auth/activate", "/auth/cli"]) { return .Some(auth_answer(hit)) }
     if route == "/references/across" {
         if !truthy(cap(provider, "referencePicker")) { return .Some(unsupported()) }

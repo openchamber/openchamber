@@ -1,0 +1,127 @@
+namespace ocforge
+
+// Answers of services kept for a moment, as provider-read-cache/index.ts keeps them. Linear and other
+// trackers use it too.
+priv const READ_MS: [(str, u64); 10] = [("/references", 30000), ("/references/detail", 15000), ("/references/status", 30000), ("/issues/list", 30000), ("/issues/get", 15000), ("/issues/comments", 15000),
+    ("/pulls/list", 30000), ("/pulls/context", 15000), ("/items/list", 30000), ("/items/get", 15000)]
+priv fn is_list(path: str) -> bool { one_of(path, ["/references", "/references/status", "/issues/list", "/pulls/list", "/items/list"]) }
+priv fn cache_ms(path: str) -> u64 { for (name, ms) in READ_MS { if name == path { return ms } }; 0 }
+priv fn cache_age(provider: str) -> u64 needs { Host } { std.num.parse_u64(Host.recall("read-age:$provider") ?? "0") ?? 0 }
+priv fn cache_key(provider: str, prefix: str, path: str, query: std.json.Value) -> str {
+    let names = occonfig.names(query)
+    names.sort()
+    "read:$provider|${dump(list([s(prefix), s(path), obj([(x.clone(), g(query, x)) for x in names])]))}"
+}
+priv fn first_of(query: std.json.Value, key: str) -> str { let v = g(query, key); text(if v.is_array() { at(v, 0) } else { v }) }
+// The answer kept for this read, or the lane that lets one caller ask and the rest wait.
+pub struct ReadLane { pub key: str = "", pub age: u64 = 0, pub ms: u64 = 0 }
+pub fn cache_open(provider: str, prefix: str, path: str, query: std.json.Value) -> ReadLane needs { Host } {
+    let ms = cache_ms(path)
+    if ms == 0 { return ReadLane {} }
+    let key = cache_key(provider, prefix, path, query)
+    Host.enter(key)
+    ReadLane { key, age: cache_age(provider), ms }
+}
+pub fn cache_hit(lane: ReadLane) -> Option<std.json.Value> needs { Host } {
+    if lane.key.is_empty() { return .None }
+    let held = (try std.json.Value.parse(Host.recall(lane.key)?)).ok()?
+    if count(held, "until") > Host.now() { .Some(g(held, "body")) } else { .None }
+}
+pub fn cache_close(lane: ReadLane, provider: str, status: u16, body: std.json.Value) needs { Host } {
+    if lane.key.is_empty() { return }
+    if status == 200 && !(body.is_object() && g(body, "connected").as_bool() == .Some(false)) && cache_age(provider) == lane.age {
+        if dump(body).len() <= 2097152 { remember("reads", lane.key, dump(obj([("until", n(Host.now() + lane.ms)), ("body", body.clone())])), 300) }
+    }
+    Host.leave(lane.key)
+}
+// What a refresh is about: everything, the lists, or one item.
+pub fn cache_clear(provider: str, scope: str, item: std.json.Value) needs { Host } {
+    Host.enter("read-age")
+    Host.keep("read-age:$provider", .Some("${cache_age(provider) + 1}"))
+    Host.leave("read-age")
+    for x in arr(std.json.Value.parse(Host.recall("kept:reads") ?? "[]") ?? std.json.Value.Null) {
+        let key = text(x)
+        if !key.starts_with("read:$provider|") { continue }
+        let parts = std.json.Value.parse(tail(key, 6 + provider.len())) ?? continue
+        let hit = match scope { "" => true, "lists" => is_list(text(at(parts, 1))), _ => cache_about(text(at(parts, 1)), at(parts, 2), item, key) }
+        if hit { Host.keep(key, .None) }
+    }
+}
+priv fn cache_about(path: str, query: std.json.Value, item: std.json.Value, key: str) -> bool needs { Host } {
+    if has(item, "identifier") {
+        let wanted = t(item, "identifier")
+        if path == "/items/get" || path == "/issues/get" {
+            let body = g(std.json.Value.parse(Host.recall(key) ?? "{}") ?? std.json.Value.Null, "body")
+            return show(or(gg(or(g(body, "item"), g(body, "issue")), "identifier"), s(""))).upper() == wanted
+        }
+        return is_list(path) && trim(lower(first_of(query, "query"))) == lower(wanted)
+    }
+    let (owner, repo, number) = (lower(t(item, "owner")), lower(t(item, "repo")), count(item, "number"))
+    if path == "/references/status" { return lower(first_of(query, "pulls")).split(",").any { x => x == "$owner/$repo#$number" } }
+    if path == "/references" {
+        let words = trim(lower(first_of(query, "query")))
+        if words.is_empty() { return false }
+        return words == "#$number" || words == "$number" || cache_link(words, owner, repo, number)
+    }
+    let (at_owner, at_repo) = (lower(first_of(query, "owner")), lower(first_of(query, "repo")))
+    first_of(query, "number") == "$number" && (at_owner.is_empty() || at_repo.is_empty() || owner.is_empty() || at_owner == owner && at_repo == repo)
+}
+priv fn cache_link(words: str, owner: str, repo: str, number: u64) -> bool {
+    let parts = [x.clone() for x in words.split("/")]
+    for i in 3..parts.len() {
+        let digits = ""
+        for c in parts[i].chars() { if c < '0' || c > '9' { break }; digits.push_char(c) }
+        if digits.is_empty() || !one_of(parts[i - 1], ["pull", "pulls", "issues", "merge_requests", "discussions"]) { continue }
+        let skip: u64 = if parts[i - 2] == "-" { 3 } else { 2 }
+        if i < skip + 2 || parts[i - skip].is_empty() || parts[i - skip - 1].is_empty() { continue }
+        return digits == "$number" && (owner.is_empty() || parts[i - skip - 1] == owner && parts[i - skip] == repo)
+    }
+    false
+}
+// POST /read-cache/refresh of one service. `tracker` names its items by identifier.
+pub fn cache_refresh(provider: str, query: std.json.Value, tracker: bool) -> Answer needs { Host } {
+    let scope = first_of(query, "scope")
+    let done = ok(obj([("ok", b(true))]))
+    if scope == "item" {
+        let item = if tracker {
+            let id = trim(first_of(query, "identifier")).upper()
+            if id.is_empty() { return bad("identifier is required to refresh one item") }
+            obj([("identifier", s(id))])
+        } else {
+            let number = std.num.parse_u64(trim(first_of(query, "number"))) ?? 0
+            if number == 0 || number > 9007199254740991 { return bad("number is required to refresh one item") }
+            obj([("owner", s(first_of(query, "owner"))), ("repo", s(first_of(query, "repo"))), ("number", n(number))])
+        }
+        cache_clear(provider, "item", item)
+        let _ = try Host.event("item-refreshed", with(item, "provider", s(provider)))
+        return done
+    }
+    if scope == "lists" { cache_clear(provider, "lists", .Null); return done }
+    cache_changed(provider)
+    done
+}
+// Something at this service changed: nothing kept is true any more.
+pub fn cache_changed(provider: str) needs { Host } {
+    cache_clear(provider, "", .Null)
+    let _ = try Host.event("provider-changed", obj([("provider", s(provider))]))
+}
+// The routes of the services behind their cache.
+pub fn answer_kept(req: Req) -> Answer needs { Host } {
+    for provider in PROVIDERS {
+        if !req.path.starts_with("/$provider/") { continue }
+        let path = tail(req.path, provider.len() + 1)
+        if req.method == "POST" && path == "/read-cache/refresh" { return cache_refresh(provider, req.query, false) }
+        if req.method == "POST" && path == "/references/across" { return answer(req) }
+        if req.method != "GET" {
+            let out = answer(req)
+            if out.status < 400 { cache_changed(provider) }
+            return out
+        }
+        let lane = cache_open(provider, provider, path, req.query)
+        if cache_hit(lane) is .Some(body) { Host.leave(lane.key); return ok(body) }
+        let out = answer(req)
+        cache_close(lane, provider, out.status, out.body)
+        return out
+    }
+    answer(req)
+}

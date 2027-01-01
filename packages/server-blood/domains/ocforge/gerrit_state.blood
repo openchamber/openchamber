@@ -1,0 +1,176 @@
+namespace ocforge
+
+// The review view of a change and the thread helpers it shares with replies.
+priv struct GerritThread { root: std.json.Value, comments: Vec<std.json.Value> }
+pub fn gerrit_review_person(account: std.json.Value, api: GerritApi) -> std.json.Value {
+    let user = gerrit_map_user(account, api.provider.clone(), api.origin.clone())
+    if is_undef(user) { return .Null }
+    let rows: Vec<(str, std.json.Value)> = [("login", g(user, "username"))]
+    let avatar = g(user, "avatarUrl")
+    if is_text(avatar) && !text(avatar).is_empty() { rows.push(("avatarUrl", s(text(avatar)))) }
+    obj(rows)
+}
+pub fn gerrit_review_rows(comment: std.json.Value, blank: bool) -> Vec<(str, std.json.Value)> {
+    let rows: Vec<(str, std.json.Value)> = []
+    rows.push(("path", g(comment, "file")))
+    rows.push(("side", s(if g(comment, "side") == .Str("PARENT") { "old" } else { "new" })))
+    let line_value = gerrit_field(comment, "line")
+    let line_json: std.json.Value = if !blank && int(line_value) is .Some(_) { line_value.clone() } else { .Null }
+    rows.push(("line", line_json))
+    let start_value = gerrit_field(gerrit_field(comment, "range"), "start_line")
+    let start_json: std.json.Value = if !blank && int(start_value) is .Some(start) {
+        let end_number = gerrit_js_number(line_value)
+        if end_number is .Some(end) && start.to_f64() < end { start_value.clone() } else { .Null }
+    } else { .Null }
+    rows.push(("startLine", start_json))
+    rows
+}
+pub fn gerrit_review_at(comment: std.json.Value, blank: bool) -> std.json.Value { obj(gerrit_review_rows(comment, blank)) }
+pub fn gerrit_comments_of(map: std.json.Value, skip_magic: bool) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if !map.is_object() { return out }
+    for file in names(map) {
+        if skip_magic && one_of(file.clone(), ["/COMMIT_MSG", "/MERGE_LIST", "/PATCHSET_LEVEL"]) { continue }
+        let comments = g(map, file.clone())
+        if !comments.is_array() { continue }
+        for raw in arr(comments) {
+            let copy = if raw.is_object() { raw.clone() } else if raw.is_array() {
+                let rows = obj([])
+                for i in 0..raw.len() { rows = with(rows, "$i", at(raw, i)) }
+                rows
+            } else { obj([]) }
+            out.push(with(copy, "file", s(file.clone())))
+        }
+    }
+    out
+}
+fn gerrit_map_get(entries: Vec<(std.json.Value, std.json.Value)>, key: std.json.Value) -> std.json.Value {
+    for (k, v) in entries { if same(k, key) { return v.clone() } }
+    undef()
+}
+fn gerrit_thread_root(comment: std.json.Value, by_id: Vec<(std.json.Value, std.json.Value)>) -> std.json.Value {
+    let current = comment.clone()
+    let guard: u64 = 0
+    while truthy(g(current, "in_reply_to")) && guard < 10000 {
+        let parent = gerrit_map_get(by_id.clone(), g(current, "in_reply_to"))
+        if is_undef(parent) { break }
+        current = parent
+        guard += 1
+    }
+    current
+}
+pub fn gerrit_review_state(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let api = gerrit_api_of(session.clone())
+    let options: Vec<str> = ["CURRENT_REVISION", "LABELS", "DETAILED_ACCOUNTS"]
+    let found = gerrit_find_change(session, context.directory.clone(), number, project, context.remote.clone(), options, false)?
+    let raw = found.raw.clone()
+    let path = gerrit_change_path(found.primary.project.clone(), number)
+    let calls: Vec<GerritCall> = [
+        GerritCall { path: "$path/drafts" },
+        GerritCall { path: "$path/comments" },
+        GerritCall { path: "/accounts/self" },
+    ]
+    let results = gerrit_many(api.clone(), calls)
+    let drafts = match results[0].clone() { .Ok(got) => got.value, .Err(why) => fail why }
+    if !drafts.is_object() { fail gerrit_malformed("Gerrit returned invalid draft comments") }
+    let published = match results[1].clone() { .Ok(got) => got.value, .Err(why) => fail why }
+    let self_account = match results[2].clone() { .Ok(got) => got.value, .Err(why) => fail why }
+    let current_text = gerrit_js_string(g(raw, "current_revision"))
+    let current_patchset = gerrit_field(gerrit_field(raw, "revisions"), current_text)
+    let current_patchset = gerrit_field(current_patchset, "_number")
+    let me = gerrit_review_person(self_account.clone(), api.clone())
+    let draft_comments = gerrit_comments_of(drafts.clone(), true)
+    let published_comments = gerrit_comments_of(published.clone(), true)
+    let draft_json: std.json.Value = if draft_comments.is_empty() { .Null } else {
+        let rows_list: Vec<std.json.Value> = []
+        for comment in draft_comments.clone() {
+            let current = same(gerrit_field(comment, "patch_set"), current_patchset.clone())
+            let rows = gerrit_review_rows(comment.clone(), !current)
+            rows.push(("id", g(comment, "id")))
+            rows.push(("body", g(comment, "message")))
+            rows.push(("author", me.clone()))
+            rows_list.push(obj(rows))
+        }
+        obj([("id", s("$number")), ("body", s("")), ("comments", list(rows_list))])
+    }
+    let by_id: Vec<(std.json.Value, std.json.Value)> = []
+    for comment in published_comments.clone() {
+        let key = g(comment, "id")
+        let replaced = false
+        for i in 0..by_id.len() {
+            if same(by_id[i].0, key.clone()) { by_id[i].1 = comment.clone(); replaced = true; break }
+        }
+        if !replaced { by_id.push((key.clone(), comment.clone())) }
+    }
+    let threads: Vec<GerritThread> = []
+    for (_, comment) in by_id.clone() {
+        let root = gerrit_thread_root(comment.clone(), by_id.clone())
+        let found = false
+        for i in 0..threads.len() {
+            if same(g(threads[i].root, "id"), g(root, "id")) { threads[i].comments.push(comment.clone()); found = true; break }
+        }
+        if !found { threads.push(GerritThread { root, comments: [comment.clone()] }) }
+    }
+    let desc = describe(api.provider.clone())
+    let threads_cap = gg(desc, "capabilities.reviewThreads")
+    let reply_allowed = g(threads_cap, "reply").as_bool() == .Some(true)
+    let resolve_allowed = g(threads_cap, "resolve").as_bool() == .Some(true)
+    let thread_rows: Vec<std.json.Value> = []
+    for thread in threads.clone() {
+        let root = thread.root.clone()
+        let outdated = !same(gerrit_field(root, "patch_set"), current_patchset.clone())
+        let rows = gerrit_review_rows(root.clone(), outdated)
+        rows.push(("id", s(gerrit_js_string(gerrit_field(root, "id")))))
+        let ordered: Vec<(str, u64, std.json.Value)> = []
+        let idx: u64 = 0
+        for comment in thread.comments.clone() {
+            ordered.push((gerrit_js_string(g(comment, "updated")), idx, comment.clone()))
+            idx += 1
+        }
+        ordered.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+        let resolved = false
+        if !ordered.is_empty() { resolved = g(ordered[ordered.len() - 1].2, "unresolved").as_bool() == .Some(false) }
+        rows.push(("resolved", b(resolved)))
+        rows.push(("canReply", b(!outdated && reply_allowed)))
+        rows.push(("canResolve", b(resolve_allowed)))
+        let comment_rows: Vec<std.json.Value> = []
+        for (_, _, comment) in ordered.clone() {
+            let body = g(comment, "message")
+            let body_json: std.json.Value = if is_text(body) { body.clone() } else { s("") }
+            let created = gerrit_timestamp(g(comment, "updated"))
+            let url = "${api.origin}/c/${found.primary.project}/+/$number/comment/${gerrit_js_string(g(comment, "id"))}"
+            comment_rows.push(obj([("id", s(gerrit_js_string(g(comment, "id")))), ("body", body_json),
+                ("createdAt", s(if created is .Some(when) { when } else { "" })), ("url", s(url)),
+                ("author", gerrit_review_person(gerrit_field(comment, "author"), api.clone()))]))
+        }
+        rows.push(("comments", list(comment_rows)))
+        if outdated { rows.push(("outdated", b(true))) }
+        thread_rows.push(obj(rows))
+    }
+    let owner_account = gerrit_field(gerrit_field(raw, "owner"), "_account_id")
+    let self_id = gerrit_field(self_account, "_account_id")
+    let viewer_is_author = same(owner_account, self_id)
+    let rows: Vec<(str, std.json.Value)> = [
+        ("connected", b(true)),
+        ("viewerIsAuthor", b(viewer_is_author)),
+        ("headSha", g(raw, "current_revision")),
+        ("draft", draft_json),
+        ("threads", list(thread_rows)),
+        ("truncated", b(false)),
+    ]
+    obj(rows)
+}
+pub fn gerrit_published_comments(api: GerritApi, path: str) -> Vec<std.json.Value> needs { Host } fails { Fail } {
+    let published = gerrit_get(api, "$path/comments")?
+    if !published.is_object() { fail gerrit_malformed("Gerrit returned invalid review comments") }
+    let out: Vec<std.json.Value> = []
+    for file in names(published) {
+        let comments = g(published, file.clone())
+        if !comments.is_array() { continue }
+        for comment in arr(comments) {
+            if !comment.is_object() { continue }
+            out.push(with(comment.clone(), "file", s(file.clone())))
+        }
+    }
+    out
+}

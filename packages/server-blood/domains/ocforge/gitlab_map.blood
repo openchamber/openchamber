@@ -1,0 +1,361 @@
+namespace ocforge
+
+// GitLab payloads in the app's own shape, as gitlab/mappers.ts maps them.
+pub fn lab_identity(api: LabApi) -> std.json.Value { obj([("provider", s(api.provider)), ("instance", s(api.origin))]) }
+pub fn lab_field_text(v: std.json.Value, key: str) -> str {
+    let x = g(v, key)
+    if is_text(x) { text(x) } else { "" }
+}
+pub fn lab_js_string(v: std.json.Value) -> str {
+    if is_undef(v) { return "undefined".clone() }
+    if v.is_null() { return "null".clone() }
+    if is_text(v) { return text(v) }
+    if v.as_bool() is .Some(bit) { return if bit { "true".clone() } else { "false".clone() } }
+    if int(v) is .Some(num) { return "$num" }
+    if v.as_f64().is_some() { return show(v) }
+    if v.is_array() {
+        let parts: Vec<str> = []
+        for x in arr(v) { parts.push(lab_js_string(x)) }
+        return std.text.join(parts, ",")
+    }
+    if v.is_object() { return "[object Object]".clone() }
+    show(v)
+}
+fn lab_int_ok(v: std.json.Value, least: i64) -> bool { int(v) is .Some(x) && x >= least }
+pub fn lab_map_user(api: LabApi, v: std.json.Value) -> std.json.Value {
+    if !v.is_object() { return undef() }
+    let id = g(v, "id")
+    let username = g(v, "username")
+    if !lab_int_ok(id, 0) || !is_text(username) || text(username).is_empty() { return undef() }
+    let rows = router_lab_rows(api)
+    rows.push(("id", s(lab_js_string(id))))
+    rows.push(("username", g(v, "username")))
+    let avatar = g(v, "avatar_url")
+    if is_text(avatar) && !text(avatar).is_empty() { rows.push(("avatarUrl", avatar.clone())) }
+    let name = g(v, "name")
+    if is_text(name) && !text(name).is_empty() { rows.push(("name", name.clone())) }
+    let public_email = g(v, "public_email")
+    let email_raw = if truthy(public_email) { public_email } else { g(v, "email") }
+    if is_text(email_raw) && !text(email_raw).is_empty() { rows.push(("email", email_raw.clone())) }
+    obj(rows)
+}
+priv fn router_lab_rows(api: LabApi) -> Vec<(str, std.json.Value)> {
+    [("provider", s(api.provider.clone())), ("instance", s(api.origin.clone()))]
+}
+pub fn lab_map_labels(v: std.json.Value) -> std.json.Value {
+    if !v.is_array() { return list([]) }
+    let out: Vec<std.json.Value> = []
+    for label in arr(v) {
+        if is_text(label) {
+            if !text(label).is_empty() { out.push(obj([("name", label.clone())])) }
+            continue
+        }
+        if !label.is_object() { continue }
+        let name = g(label, "name")
+        if !is_text(name) || text(name).is_empty() { continue }
+        let row = obj([("name", name.clone())])
+        let color = g(label, "color")
+        if is_text(color) && !text(color).is_empty() {
+            let value = text(color)
+            if value.starts_with("#") { value = tail(value, 1) }
+            row = with(row, "color", s(value))
+        }
+        out.push(row)
+    }
+    list(out)
+}
+pub fn lab_map_project(api: LabApi, v: std.json.Value, remote: Option<str> = .None) -> std.json.Value {
+    if !v.is_object() { return undef() }
+    let id = g(v, "id")
+    let path = g(v, "path_with_namespace")
+    let web = g(v, "web_url")
+    if !lab_int_ok(id, 0) || !is_text(path) || text(path).is_empty() || !is_text(web) || text(web).is_empty() { return undef() }
+    let segments: Vec<str> = []
+    for x in text(path).split("/") { if !x.is_empty() { segments.push(x.clone()) } }
+    if segments.len() < 2 { return undef() }
+    let name = segments[segments.len() - 1].clone()
+    let owner = std.text.join([segments[i].clone() for i in 0..segments.len() - 1], "/")
+    let expected = lower(std.text.join(segments, "/"))
+    let url = lab_upgrade_url(text(web), api.origin.clone())
+    let raw_http = g(v, "http_url_to_repo")
+    let clone_url: Option<str> = if is_text(raw_http) { .Some(lab_upgrade_url(text(raw_http), api.origin.clone())) } else { .None }
+    if !lab_remote_on_path(url.clone(), api.origin.clone(), expected.clone()) { return undef() }
+    if !gone(raw_http) {
+        let ok = clone_url is .Some(c) && lab_remote_on_path(c, api.origin.clone(), expected.clone())
+        if !ok { return undef() }
+    }
+    let raw_ssh = g(v, "ssh_url_to_repo")
+    if !gone(raw_ssh) {
+        let ssh_text = if is_text(raw_ssh) { text(raw_ssh) } else { "" }
+        let parsed = lab_parse_ssh_path(ssh_text) ?? return undef()
+        if lower(parsed) != expected { return undef() }
+    }
+    let rows = router_lab_rows(api)
+    rows.push(("id", s(lab_js_string(id))))
+    rows.push(("owner", s(owner)))
+    rows.push(("name", s(name)))
+    rows.push(("url", s(url)))
+    if clone_url is .Some(c) { rows.push(("cloneUrl", s(c))) }
+    if is_text(raw_ssh) && !text(g(v, "ssh_url_to_repo")).is_empty() { rows.push(("sshUrl", raw_ssh.clone())) }
+    let branch = g(v, "default_branch")
+    if is_text(branch) && !text(branch).is_empty() { rows.push(("defaultBranch", branch.clone())) }
+    if remote is .Some(r) { rows.push(("remoteName", s(r))) }
+    obj(rows)
+}
+priv fn lab_remote_on_path(candidate: str, origin: str, expected: str) -> bool {
+    let hit = lab_parse_remote(candidate, origin, "", []) ?? return false
+    lower(hit.0) == expected
+}
+fn lab_upgrade_url(raw: str, instance: str) -> str {
+    let u = parse_url(raw) ?? return raw.clone()
+    if u.protocol != "http:" { return raw.clone() }
+    let origin = normalize("gitlab", instance) catch { Fail { .. } => return raw.clone() }
+    let home = parse_url(origin) ?? return raw.clone()
+    if home.protocol != "https:" || lower(u.host()) != lower(home.host()) { return raw.clone() }
+    let next = u.clone()
+    next.protocol = "https:".clone()
+    next.href()
+}
+fn lab_map_state(v: std.json.Value) -> Option<str> {
+    if !is_text(v) { return .None }
+    match text(v) {
+        "opened" => .Some("open".clone()), "open" => .Some("open".clone()), "locked" => .Some("open".clone()),
+        "merged" => .Some("merged".clone()), "closed" => .Some("closed".clone()), _ => .None,
+    }
+}
+pub fn lab_map_pull(api: LabApi, v: std.json.Value, project: std.json.Value) -> std.json.Value {
+    if !v.is_object() { return undef() }
+    let iid = g(v, "iid")
+    let title = g(v, "title")
+    let web = g(v, "web_url")
+    if !lab_int_ok(iid, 0) || !is_text(title) || text(title).is_empty() || !is_text(web) || text(web).is_empty() { return undef() }
+    let state = lab_map_state(g(v, "state")) ?? return undef()
+    let source = g(v, "source_branch")
+    let target = g(v, "target_branch")
+    if !is_text(source) || text(source).is_empty() || !is_text(target) || text(target).is_empty() { return undef() }
+    let rows = router_lab_rows(api)
+    rows.push(("id", s("${t(project, "id")}#${lab_js_string(iid)}")))
+    rows.push(("number", iid.clone()))
+    rows.push(("project", project.clone()))
+    rows.push(("title", title.clone()))
+    rows.push(("url", web.clone()))
+    rows.push(("state", s(state)))
+    rows.push(("draft", b(flag(v, "draft") || flag(v, "work_in_progress"))))
+    rows.push(("base", target.clone()))
+    rows.push(("head", source.clone()))
+    let mut_out = obj(rows)
+    let description = g(v, "description")
+    if is_text(description) { mut_out = with(mut_out, "body", description.clone()) }
+    let sha = g(v, "sha")
+    if is_text(sha) && !text(sha).is_empty() { mut_out = with(mut_out, "headSha", sha.clone()) }
+    else {
+        let refs = g(v, "diff_refs")
+        let head = g(refs, "head_sha")
+        if is_text(head) && !text(head).is_empty() { mut_out = with(mut_out, "headSha", head.clone()) }
+    }
+    let author_value = g(v, "author")
+    let author = lab_map_user(api, author_value)
+    if !is_undef(author) { mut_out = with(mut_out, "author", author) }
+    let created = g(v, "created_at")
+    if is_text(created) && !text(created).is_empty() { mut_out = with(mut_out, "createdAt", created.clone()) }
+    let updated = g(v, "updated_at")
+    if is_text(updated) && !text(updated).is_empty() { mut_out = with(mut_out, "updatedAt", updated.clone()) }
+    let links = g(v, "references")
+    let full = g(links, "full")
+    if is_text(full) && !text(full).is_empty() { mut_out = with(mut_out, "headLabel", full.clone()) }
+    mut_out = with(mut_out, "labels", lab_map_labels(g(v, "labels")))
+    let detailed = g(v, "detailed_merge_status")
+    let raw_merge = if truthy(detailed) { detailed } else { g(v, "merge_status") }
+    let merge_state = if is_text(raw_merge) { text(raw_merge) } else { "" }
+    if !merge_state.is_empty() {
+        mut_out = with(mut_out, "mergeableState", s(merge_state.clone()))
+        mut_out = with(mut_out, "mergeable", b(one_of(merge_state, ["mergeable", "can_be_merged"])))
+    }
+    mut_out
+}
+pub fn lab_map_issue(api: LabApi, v: std.json.Value, project: std.json.Value) -> std.json.Value {
+    if !v.is_object() { return undef() }
+    let iid = g(v, "iid")
+    let title = g(v, "title")
+    let web = g(v, "web_url")
+    if !lab_int_ok(iid, 0) || !is_text(title) || text(title).is_empty() || !is_text(web) || text(web).is_empty() { return undef() }
+    let issue_type = g(v, "issue_type")
+    if is_text(issue_type) && one_of(text(issue_type), ["incident", "test_case"]) { return undef() }
+    let state = lab_map_state(g(v, "state")) ?? return undef()
+    if state != "open" && state != "closed" { return undef() }
+    let rows = router_lab_rows(api)
+    rows.push(("id", s("${t(project, "id")}#${lab_js_string(iid)}")))
+    rows.push(("number", iid.clone()))
+    rows.push(("project", project.clone()))
+    rows.push(("title", title.clone()))
+    rows.push(("url", web.clone()))
+    rows.push(("state", s(state)))
+    let mut_out = obj(rows)
+    let description = g(v, "description")
+    if is_text(description) { mut_out = with(mut_out, "body", description.clone()) }
+    let author = lab_map_user(api, g(v, "author"))
+    if !is_undef(author) { mut_out = with(mut_out, "author", author) }
+    let assignees = g(v, "assignees")
+    if assignees.is_array() {
+        let users: Vec<std.json.Value> = []
+        for user in arr(assignees) {
+            let mapped = lab_map_user(api, user)
+            if !is_undef(mapped) { users.push(mapped) }
+        }
+        mut_out = with(mut_out, "assignees", list(users))
+    }
+    mut_out = with(mut_out, "labels", lab_map_labels(g(v, "labels")))
+    let created = g(v, "created_at")
+    if is_text(created) && !text(created).is_empty() { mut_out = with(mut_out, "createdAt", created.clone()) }
+    let updated = g(v, "updated_at")
+    if is_text(updated) && !text(updated).is_empty() { mut_out = with(mut_out, "updatedAt", updated.clone()) }
+    mut_out
+}
+pub fn lab_map_note(api: LabApi, v: std.json.Value, fallback: std.json.Value) -> std.json.Value {
+    if !v.is_object() { return undef() }
+    let id = g(v, "id")
+    let body = g(v, "body")
+    if !lab_int_ok(id, 0) || !is_text(body) || g(v, "system").as_bool() == .Some(true) { return undef() }
+    let rows = router_lab_rows(api)
+    rows.push(("id", s(lab_js_string(id))))
+    let web = lab_field_text(v, "web_url")
+    rows.push(("url", if web.is_empty() { fallback } else { s(web) }))
+    rows.push(("body", body.clone()))
+    let author = lab_map_user(api, g(v, "author"))
+    if !is_undef(author) { rows.push(("author", author)) }
+    let created = g(v, "created_at")
+    if is_text(created) && !text(created).is_empty() { rows.push(("createdAt", created.clone())) }
+    let updated = g(v, "updated_at")
+    if is_text(updated) && !text(updated).is_empty() { rows.push(("updatedAt", updated.clone())) }
+    let mut_out = obj(rows)
+    let thread = g(v, "discussionThread")
+    let thread_id = g(thread, "id")
+    if thread.is_object() && is_text(thread_id) && !text(thread_id).is_empty() {
+        let state = obj([("id", thread_id.clone()), ("resolved", b(flag(thread, "resolved"))),
+            ("resolvable", b(flag(thread, "resolvable"))), ("first", b(flag(thread, "first")))])
+        if g(thread, "outdated").as_bool() == .Some(true) { state = with(state, "outdated", b(true)) }
+        if g(thread, "canResolve").as_bool() is .Some(bit) { state = with(state, "canResolve", b(bit)) }
+        if g(thread, "canReply").as_bool() is .Some(bit) { state = with(state, "canReply", b(bit)) }
+        mut_out = with(mut_out, "thread", state)
+    }
+    let position = g(v, "position")
+    if position.is_object() {
+        let new_path = g(position, "new_path")
+        let chosen = if truthy(new_path) { new_path } else { g(position, "old_path") }
+        if is_text(chosen) && !text(chosen).is_empty() {
+            mut_out = with(mut_out, "path", chosen.clone())
+            let new_line = g(position, "new_line")
+            let old_line = g(position, "old_line")
+            if lab_int_ok(new_line, 0) { mut_out = with(mut_out, "line", new_line.clone()) }
+            else if lab_int_ok(old_line, 0) { mut_out = with(mut_out, "line", old_line.clone()) }
+        }
+    }
+    mut_out
+}
+pub fn lab_map_verdict(api: LabApi, v: std.json.Value, fallback: std.json.Value) -> std.json.Value {
+    if !v.is_object() || g(v, "system").as_bool() != .Some(true) { return undef() }
+    let body = g(v, "body")
+    if !is_text(body) { return undef() }
+    let word = lower(trim(text(body)))
+    let state = match word { "approved this merge request" => "approved", "requested changes" => "changes_requested", _ => return undef() }
+    let web = lab_field_text(v, "web_url")
+    let created = g(v, "created_at")
+    let out = obj([("state", s(state.clone())), ("url", if web.is_empty() { fallback } else { s(web) }),
+        ("createdAt", if is_text(created) && !text(created).is_empty() { created.clone() } else { .Null })])
+    let author = lab_map_user(api, g(v, "author"))
+    if !is_undef(author) { with(out, "author", author) } else { out }
+}
+pub fn lab_map_commit(v: std.json.Value) -> std.json.Value {
+    if !v.is_object() { return undef() }
+    let id = g(v, "id")
+    if !is_text(id) || text(id).is_empty() { return undef() }
+    let committed = lab_field_text(v, "committed_date")
+    if committed.is_empty() { committed = lab_field_text(v, "created_at") }
+    obj([("sha", id.clone()), ("headline", s(lab_field_text(v, "title"))), ("authorName", text_or_null(lab_field_text(v, "author_name"))),
+        ("committedAt", text_or_null(committed)), ("url", text_or_null(lab_field_text(v, "web_url")))])
+}
+pub fn lab_map_diff(v: std.json.Value) -> std.json.Value {
+    if !v.is_object() { return undef() }
+    let new_path = g(v, "new_path")
+    let old_path = g(v, "old_path")
+    let has_new = is_text(new_path) && !text(new_path).is_empty()
+    let has_old = is_text(old_path) && !text(old_path).is_empty()
+    if !has_new && !has_old { return undef() }
+    let path = if truthy(new_path) { new_path.clone() } else { old_path.clone() }
+    let status = if truthy(g(v, "new_file")) { "added" } else if truthy(g(v, "deleted_file")) { "removed" }
+        else if truthy(g(v, "renamed_file")) { "renamed" } else { "modified" }
+    let out = obj([("path", path), ("status", s(status))])
+    let diff = g(v, "diff")
+    if is_text(diff) {
+        let plus: u64 = 0
+        let minus: u64 = 0
+        for line in text(diff).split("\n") {
+            if line.starts_with("+") { plus += 1 } else if line.starts_with("-") { minus += 1 }
+        }
+        return with(with(with(out, "patch", diff.clone()), "additions", n(plus)), "deletions", n(minus))
+    }
+    out
+}
+fn lab_job_status(job: std.json.Value, status: str) -> bool {
+    is_text(g(job, "status")) && text(g(job, "status")) == status
+}
+fn lab_status_in(job: std.json.Value, rows: Vec<str>) -> bool {
+    let value = g(job, "status")
+    is_text(value) && rows.contains(text(value))
+}
+pub fn lab_map_ci(api: LabApi, pipeline: std.json.Value, jobs: std.json.Value) -> std.json.Value {
+    if !pipeline.is_object() || !lab_int_ok(g(pipeline, "id"), 0) { return undef() }
+    let job_list: Vec<std.json.Value> = []
+    if jobs.is_array() { for x in arr(jobs) { if x.is_object() { job_list.push(x.clone()) } } }
+    let success_set: Vec<str> = ["success".clone(), "skipped".clone()]
+    let failure_set: Vec<str> = ["failed".clone(), "canceled".clone()]
+    let pending_set: Vec<str> = ["created".clone(), "waiting_for_resource".clone(), "preparing".clone(), "pending".clone(), "running".clone(), "manual".clone(), "scheduled".clone()]
+    let success: u64 = 0
+    let failure: u64 = 0
+    let pending: u64 = 0
+    for job in job_list.clone() {
+        let optional_failure = g(job, "allow_failure").as_bool() == .Some(true)
+        let optional_manual = text(g(job, "status")) == "manual" && optional_failure
+        if lab_status_in(job, success_set.clone()) || optional_failure && lab_status_in(job, failure_set.clone()) || optional_manual { success += 1 }
+        else if lab_status_in(job, failure_set.clone()) { failure += 1 }
+        else if lab_status_in(job, pending_set.clone()) { pending += 1 }
+    }
+    let pipeline_status = lab_field_text(pipeline, "status")
+    let state = if failure > 0 || failure_set.contains(pipeline_status.clone()) { "failure" }
+        else if pending > 0 || pending_set.contains(pipeline_status.clone()) { "pending" }
+        else if success > 0 || success_set.contains(pipeline_status) { "success" } else { "unknown" }
+    let summary = obj([("state", s(state)), ("total", n(job_list.len())), ("success", n(success)), ("failure", n(failure)), ("pending", n(pending))])
+    let started = g(pipeline, "started_at")
+    let summary_out = if is_text(started) && !text(started).is_empty() { with(summary.clone(), "startedAt", started.clone()) } else { summary.clone() }
+    let runs: Vec<std.json.Value> = []
+    for job in job_list {
+        let raw_id = g(job, "id")
+        let id_text = if !gone(raw_id) { lab_js_string(raw_id) } else {
+            let name = g(job, "name")
+            let fallback_name = if !gone(name) { lab_js_string(name) } else { "job".clone() }
+            "${lab_js_string(g(pipeline, "id"))}:$fallback_name"
+        }
+        let status_word = text(g(job, "status"))
+        let status: std.json.Value = if status_word == "manual" { s("manual") }
+            else if status_word == "running" { s("in_progress") }
+            else if pending_set.contains(status_word.clone()) { s("queued") }
+            else if success_set.contains(status_word.clone()) || failure_set.contains(status_word.clone()) { s("completed") }
+            else { undef() }
+        let conclusion: std.json.Value = if lab_status_in(job, success_set.clone()) { s("success") }
+            else if lab_status_in(job, failure_set.clone()) { s("failure") } else { .Null }
+        let rows = router_lab_rows(api)
+        rows.push(("id", s(id_text)))
+        let name_field = lab_field_text(job, "name")
+        rows.push(("name", s(if name_field.is_empty() { "CI job".clone() } else { name_field })))
+        rows.push(("status", status))
+        rows.push(("conclusion", conclusion))
+        let web = g(job, "web_url")
+        if is_text(web) && !text(web).is_empty() { rows.push(("detailsUrl", web.clone())) }
+        let job_started = g(job, "started_at")
+        if is_text(job_started) && !text(job_started).is_empty() { rows.push(("startedAt", job_started.clone())) }
+        let job_finished = g(job, "finished_at")
+        if is_text(job_finished) && !text(job_finished).is_empty() { rows.push(("completedAt", job_finished.clone())) }
+        runs.push(obj(rows))
+    }
+    obj([("summary", summary_out), ("runs", list(runs))])
+}

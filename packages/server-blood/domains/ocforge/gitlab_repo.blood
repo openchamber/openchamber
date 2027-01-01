@@ -1,0 +1,151 @@
+namespace ocforge
+
+// Remote addresses, remotes ranking and project resolution, as gitlab/repo.ts does it.
+pub fn lab_normalize_project_path(value: str) -> Option<str> {
+    let path = value.clone()
+    while path.starts_with("/") { path = tail(path, 1) }
+    while path.ends_with("/") { path = cut(path, 0, path.len() - 1) }
+    if path.len() >= 4 && lower(tail(path, path.len() - 4)) == ".git" { path = cut(path, 0, path.len() - 4) }
+    let parts: Vec<str> = []
+    for x in path.split("/") { if !x.is_empty() { parts.push(x.clone()) } }
+    if parts.len() < 2 { return .None }
+    for x in parts { if x == "." || x == ".." { return .None } }
+    .Some(std.text.join(parts, "/"))
+}
+fn lab_ssh_matches(ssh_url: str, host: str, port: u64) -> bool {
+    if ssh_url.is_empty() { return false }
+    let (name, at_port) = ssh_address(ssh_url) ?? return false
+    name == lower(host) && at_port == port
+}
+fn lab_scp_remote(value: str) -> Option<(str, str)> {
+    if value.contains("://") { return .None }
+    let (_, host, path) = scp_parts(value) ?? return .None
+    if path.starts_with("/") || host.is_empty() { return .None }
+    .Some((lower(host), path))
+}
+pub fn lab_parse_remote(raw: str, instance: str, ssh_url: str, aliases: Vec<str>) -> Option<(str, str)> {
+    let value = trim(raw)
+    if value.is_empty() { return .None }
+    let origin = normalize("gitlab", instance) catch { Fail { .. } => return .None }
+    let home = parse_url(origin.clone()) ?? return .None
+    let expected_host = lower(home.host())
+    let expected_name = lower(home.hostname)
+    let trimmed_raw = value.clone()
+    let jab = lab_scp_remote(value.clone())
+    if jab is .Some(scp) {
+        let (host, path) = scp
+        let matches = host == expected_name || lab_ssh_matches(ssh_url.clone(), host.clone(), 22) || aliases.contains(trimmed_raw)
+        if !matches { return .None }
+        let project = lab_normalize_project_path(path) ?? return .None
+        return .Some((project.clone(), "$origin/$project"))
+    }
+    let u = parse_url(value.clone()) ?? return .None
+    let web = u.protocol == "http:" || u.protocol == "https:"
+    let allow_http = u.protocol == "http:" && home.protocol == "http:"
+    if !allow_http && !one_of(u.protocol, ["https:", "ssh:", "git+ssh:"]) { return .None }
+    let port = if u.port.is_empty() { 22u64 } else { std.num.parse_u64(u.port) ?? 0 }
+    let host_ok = if web { lower(u.host()) == expected_host } else {
+        let name = lower(u.hostname)
+        name == expected_name || lab_ssh_matches(ssh_url.clone(), name, port) || aliases.contains(trimmed_raw)
+    }
+    if !host_ok || web && (!u.username.is_empty() || !u.password.is_empty()) { return .None }
+    if !u.search.is_empty() || !u.hash.is_empty() { return .None }
+    let project = lab_normalize_project_path(u.path) ?? return .None
+    .Some((project.clone(), "$origin/$project"))
+}
+pub fn lab_parse_ssh_path(raw: str) -> Option<str> {
+    let value = trim(raw)
+    if value.is_empty() { return .None }
+    let scp = lab_scp_remote(value.clone())
+    if scp is .Some(parts) { return lab_normalize_project_path(parts.1) }
+    let u = parse_url(value) ?? return .None
+    if !one_of(u.protocol, ["ssh:", "git+ssh:"]) || u.hostname.is_empty() || !u.search.is_empty() || !u.hash.is_empty() { return .None }
+    lab_normalize_project_path(u.path)
+}
+pub fn lab_tracking_name(tracking: str) -> str {
+    if spot(tracking, "/") is .Some(i) && i > 0 { cut(tracking, 0, i) } else { "" }
+}
+pub fn lab_rank_remotes(remotes: Vec<std.json.Value>, explicit: str, tracking: str) -> Vec<str> {
+    let ranked: Vec<str> = []
+    for raw_name in [explicit.clone(), lab_tracking_name(tracking.clone()), "origin".clone(), "upstream".clone()] {
+        let name = trim(raw_name)
+        if !name.is_empty() && !ranked.contains(name.clone()) { ranked.push(name) }
+    }
+    for remote in remotes {
+        let value = g(remote, "name")
+        if !is_text(value) { continue }
+        let name = trim(text(value))
+        if name.is_empty() || ranked.contains(name) { continue }
+        ranked.push(name)
+    }
+    ranked
+}
+fn lab_alias_reaches(raw: str, hostname: str) -> bool needs { Host } {
+    let value = trim(raw)
+    if value.is_empty() { return false }
+    if !value.contains("://") {
+        let (user, host, path) = scp_parts(value) ?? return false
+        if path.starts_with("/") || lower(host) == hostname { return false }
+        return reaches(lower(host), hostname, .Some(user))
+    }
+    let u = parse_url(value) ?? return false
+    if u.protocol != "ssh:" && u.protocol != "git+ssh:" { return false }
+    let host = lower(u.hostname)
+    if host.is_empty() || host == hostname { return false }
+    let user = unescape(u.username) ?? return false
+    reaches(host, hostname, .Some(user))
+}
+fn lab_aliases(remotes: Vec<std.json.Value>, hostname: str) -> Vec<str> needs { Host } {
+    let out: Vec<str> = []
+    for remote in remotes {
+        for key in ["pushUrl", "fetchUrl"] {
+            let raw = trim(t(remote, key))
+            if raw.is_empty() || out.contains(raw) { continue }
+            if lab_alias_reaches(raw.clone(), hostname) { out.push(raw) }
+        }
+    }
+    out
+}
+fn lab_remote_address(remote: std.json.Value) -> str {
+    let push = t(remote, "pushUrl")
+    if !push.is_empty() { push } else { t(remote, "fetchUrl") }
+}
+pub fn lab_resolve_projects(directory: str, origin: str, explicit: str, exact: bool, ssh_url: str) -> LabResolved needs { Host } fails { Fail } {
+    let home = parse_url(origin.clone()) ?? fail lab_plain("Invalid GitLab instance URL")
+    let hostname = lower(home.hostname)
+    let remotes = arr(Host.remotes(directory)?)
+    if exact {
+        let found = undef()
+        for remote in remotes.clone() { if t(remote, "name") == explicit { found = remote.clone() } }
+        if is_undef(found) { return LabResolved {} }
+        let one: Vec<std.json.Value> = [found.clone()]
+        let aliases = lab_aliases(one, hostname)
+        let push = lab_remote_address(found.clone())
+        let fetch = t(found, "fetchUrl")
+        let parsed: Option<(str, str)> = if !push.is_empty() { lab_parse_remote(push, origin.clone(), ssh_url.clone(), aliases.clone()) } else { .None }
+        let hit: Option<(str, str)> = if parsed.is_some() { parsed } else { lab_parse_remote(fetch, origin.clone(), ssh_url.clone(), aliases) }
+        if hit is .Some(entry) {
+            return LabResolved { projects: [LabRemoteProject { path: entry.0, url: entry.1, remote: .Some(explicit.clone()) }] }
+        }
+        return LabResolved {}
+    }
+    let tracking = Host.tracking(directory)
+    let ranked = lab_rank_remotes(remotes.clone(), explicit, tracking.clone())
+    let aliases = lab_aliases(remotes.clone(), hostname)
+    let projects: Vec<LabRemoteProject> = []
+    for name in ranked {
+        let remote = undef()
+        for x in remotes.clone() { if t(x, "name") == name { remote = x.clone() } }
+        if is_undef(remote) { continue }
+        let push = lab_remote_address(remote.clone())
+        let fetch = t(remote, "fetchUrl")
+        let parsed: Option<(str, str)> = if !push.is_empty() { lab_parse_remote(push, origin.clone(), ssh_url.clone(), aliases.clone()) } else { .None }
+        let hit: Option<(str, str)> = if parsed.is_some() { parsed } else { lab_parse_remote(fetch, origin.clone(), ssh_url.clone(), aliases.clone()) }
+        if hit is .Some(entry) {
+            let known = false
+            for item in projects { if lower(item.path.clone()) == lower(entry.0.clone()) { known = true } }
+            if !known { projects.push(LabRemoteProject { path: entry.0, url: entry.1, remote: .Some(name.clone()) }) }
+        }
+    }
+    LabResolved { branch: "", tracking, projects }
+}

@@ -1,0 +1,189 @@
+namespace ocforge
+
+// Restart reconciliation of gitlab's writes: reads only, never a repeated write.
+pub fn lab_not_applied() -> Settled {
+    Settled { state: "failed".clone(), result: obj([("failureStatus", n(409)), ("failureCode", s("SOURCE_CONTROL_MUTATION_NOT_APPLIED"))]) }
+}
+fn lab_settled(ok: bool, result: std.json.Value) -> Settled {
+    if ok { Settled { state: "succeeded".clone(), result: result.clone() } } else { Settled { state: "outcome-unknown".clone() } }
+}
+fn lab_unknown() -> Settled { Settled { state: "outcome-unknown".clone() } }
+pub fn lab_reconcile_impl(work: Work) -> Settled needs { Host } fails { Fail } {
+    let api = lab_api(work.session.clone())
+    let input = work.intent.input.clone()
+    if work.route == "/pr/create" {
+        let resolved = lab_resolve_create(api, work.session.clone(), work.context.clone(), input)?
+        return lab_reconcile_create(api, resolved.at.clone(), resolved.target.clone())?
+    }
+    let held = work.resolved.target.clone()
+    let at = work.resolved.at.clone()
+    let project_id: std.json.Value = if !gone(at) && has(at, "projectId") { g(at, "projectId") } else { g(g(held, "project"), "id") }
+    let number: u64 = if !gone(at) && has(at, "number") { count(at, "number") } else { count(held, "number") }
+    let provider_target = obj([("projectId", project_id.clone()), ("number", n(number))])
+    let target_project = g(held, "project")
+    let mr_base = lab_mr_base(project_id.clone(), n(number))
+    let issue_base = lab_issue_base(project_id.clone(), n(number))
+    let kind = work.intent.kind.clone()
+    match work.route {
+        "/pr/merge" | "/pr/ready" | "/pr/draft" | "/pr/update" => {
+            lab_reconcile_mr_mutation(api, provider_target, kind)?
+        },
+        "/pr/state" => lab_reconcile_state(api, provider_target, "change-request-state", t(input, "state"), target_project)?,
+        "/issues/state" => lab_reconcile_state(api, provider_target, "issue-state", t(input, "state"), target_project)?,
+        "/pr/labels" | "/issues/labels" | "/pr/reviewers" => {
+            let names: Vec<str> = []
+            for name in arr(g(input, "names")) { names.push(text(name)) }
+            lab_reconcile_set(api, provider_target, kind, names, mr_base, issue_base)?
+        },
+        "/issues/assignees" => {
+            let names: Vec<str> = []
+            for name in arr(g(input, "names")) { names.push(text(name)) }
+            lab_reconcile_assignees(api, project_id.clone(), issue_base, names)?
+        },
+        "/issues/update" => {
+            let project = lab_show_project(api, lab_js_string(project_id.clone()), .None)?.project
+            let issue = lab_require_issue(api, lab_get(api, issue_base, [])?.value, project)?
+            let ok = t(issue, "title") == t(input, "title") && (!has(input, "body") || t(issue, "body") == t(input, "body"))
+            lab_settled(ok, obj([]))
+        },
+        "/pr/base" => {
+            let project = lab_show_project(api, lab_js_string(project_id.clone()), .None)?.project
+            let request = lab_require_mutation_mr(api, lab_get(api, mr_base, [])?.value, project)?
+            lab_settled(t(request, "base") == t(input, "base"), obj([]))
+        },
+        "/pr/rebase" => {
+            let project = lab_show_project(api, lab_js_string(project_id.clone()), .None)?.project
+            let _ = lab_require_mutation_mr(api, lab_get(api, mr_base, [])?.value, project)?
+            lab_unknown()
+        },
+        "/pr/thread/resolve" => {
+            let thread = t(input, "threadId")
+            let path = "$mr_base/discussions/${component(thread.clone())}"
+            let raw = lab_get(api, path, [])?.value
+            let current = lab_discussion_resolved(raw)
+            let resolved = g(input, "resolved").as_bool() == .Some(true)
+            lab_settled(current == .Some(resolved), obj([]))
+        },
+        "/pr/review/dismiss" => {
+            let got = lab_get(api, "$mr_base/approvals", []) catch { Fail { .. } => return lab_unknown() }
+            let ok = got.value.is_object() && g(got.value, "user_has_approved").as_bool() == .Some(false)
+            lab_settled(ok, obj([]))
+        },
+        "/pr/review/discard" => lab_unknown(),
+        "/pr/review" | "/pr/review/comment" | "/pr/review/comment/update" | "/pr/review/comment/delete" => lab_unknown(),
+        "/pr/comment" | "/issues/comment" | "/pr/thread/start" | "/pr/thread/reply" => lab_unknown(),
+        _ => {
+            let is_issue = work.route.starts_with("/issues/");
+            let base = if is_issue { issue_base } else { mr_base };
+            let comment_id = t(input, "commentId")
+            let numeric_id = lab_note_number(comment_id)
+            let action = if work.route.ends_with("/update") { "update".clone() } else { "delete".clone() }
+            let got = lab_get(api, "${base}/notes/$numeric_id", []) catch {
+                Fail { status, upstream, .. } => {
+                    let answered = if upstream > 0 { upstream } else { status }
+                    if action == "delete" && answered == 404 { return lab_settled(true, obj([])) }
+                    return lab_unknown()
+                },
+            }
+            if action == "delete" { return lab_unknown() }
+            let ok = got.value.is_object() && lab_js_equal(g(got.value, "body"), g(input, "body"))
+            lab_settled(ok, obj([]))
+        },
+    }
+}
+fn lab_reconcile_create(api: LabApi, provider_target: std.json.Value, target: std.json.Value) -> Settled needs { Host } fails { Fail } {
+    let target_project_id = g(provider_target, "targetProjectId")
+    let source_project_id = g(provider_target, "sourceProjectId")
+    let filter = LabFilter { state: "all".clone(), scope: "all".clone() }
+    let got = lab_list_project_mrs(api, target_project_id.clone(), filter, 1, 100, .None, false, .Some(t(target, "head")))?
+    let payload = lab_merge_request_list(api, got, g(target, "project"))?
+    let source_num = lab_js_number_of(source_project_id)
+    let target_num = lab_js_number_of(target_project_id)
+    let matches: Vec<std.json.Value> = []
+    for raw in payload {
+        if !raw.is_object() { continue }
+        let s = g(raw, "source_project_id").as_f64()
+        let t_id = g(raw, "target_project_id").as_f64()
+        let base = t(raw, "target_branch")
+        let hit = source_num is .Some(want_s) && s is .Some(got_s) && want_s == got_s &&
+            target_num is .Some(want_t) && t_id is .Some(got_t) && want_t == got_t && base == t(target, "base")
+        if hit { matches.push(lab_require_mutation_mr(api, raw.clone(), g(target, "project"))?) }
+    }
+    lab_settled(matches.len() == 1, obj([]))
+}
+fn lab_reconcile_mr_mutation(api: LabApi, provider_target: std.json.Value, kind: str) -> Settled needs { Host } fails { Fail } {
+    let project_id = g(provider_target, "projectId")
+    let number = count(provider_target, "number")
+    let raw = lab_get(api, lab_mr_base(project_id.clone(), n(number)), [])?.value
+    let project = lab_show_project(api, lab_js_string(project_id), .None)?
+    let request = lab_require_mutation_mr(api, raw, project.project)?
+    if kind == "change-request-update" { return lab_unknown() }
+    if kind == "change-request-merge" {
+        if t(request, "state") == "merged" { return lab_settled(true, obj([("merged", b(true))])) }
+        if t(request, "state") == "open" || t(request, "state") == "closed" { return lab_not_applied() }
+    }
+    if kind == "change-request-ready" {
+        if !flag(request, "draft") { return lab_settled(true, obj([("ready", b(true))])) }
+        return lab_not_applied()
+    }
+    if kind == "change-request-draft" {
+        if flag(request, "draft") { return lab_settled(true, obj([("draft", b(true))])) }
+        return lab_not_applied()
+    }
+    lab_unknown()
+}
+fn lab_reconcile_state(api: LabApi, provider_target: std.json.Value, kind: str, state: str, target_project: std.json.Value) -> Settled needs { Host } fails { Fail } {
+    let _ = target_project
+    let project_id = g(provider_target, "projectId")
+    let number = count(provider_target, "number")
+    let project = lab_show_project(api, lab_js_string(project_id.clone()), .None)?.project
+    let current = if kind == "issue-state" {
+        t(lab_require_issue(api, lab_get(api, lab_issue_base(project_id, n(number)), [])?.value, project)?, "state")
+    } else {
+        t(lab_require_mutation_mr(api, lab_get(api, lab_mr_base(project_id, n(number)), [])?.value, project)?, "state")
+    }
+    if current == state { return lab_settled(true, obj([("state", s(state))])) }
+    if current == "open" || current == "closed" { return lab_not_applied() }
+    lab_unknown()
+}
+fn lab_reconcile_set(api: LabApi, provider_target: std.json.Value, kind: str, names: Vec<str>, mr_base: str, issue_base: str) -> Settled needs { Host } fails { Fail } {
+    let project_id = g(provider_target, "projectId")
+    let number = count(provider_target, "number")
+    let raw = if kind == "issue-labels" {
+        lab_get(api, issue_base, [])?.value
+    } else {
+        lab_get(api, mr_base, [])?.value
+    }
+    let fields: std.json.Value = if raw.is_object() { raw } else { .Null }
+    let wanted = names.clone()
+    if kind == "change-request-reviewers" {
+        let reviewers = g(fields, "reviewers")
+        if !reviewers.is_array() { return lab_unknown() }
+        let current: Vec<str> = []
+        for user in arr(reviewers) { current.push(lab_js_string(g(user, "id"))) }
+        if current.len() != wanted.len() { return lab_unknown() }
+        for entry in current { if !wanted.contains(entry) { return lab_unknown() } }
+        return lab_settled(true, obj([]))
+    }
+    let labels = g(fields, "labels")
+    if !labels.is_array() { return lab_unknown() }
+    let current: Vec<str> = []
+    for label in arr(labels) {
+        if is_text(label) { current.push(text(label)) }
+        else { current.push(lab_js_string(g(label, "name"))) }
+    }
+    if current.len() != wanted.len() { return lab_unknown() }
+    for entry in current { if !wanted.contains(entry) { return lab_unknown() } }
+    lab_settled(true, obj([]))
+}
+fn lab_reconcile_assignees(api: LabApi, project_id: std.json.Value, issue_base: str, names: Vec<str>) -> Settled needs { Host } fails { Fail } {
+    let project = lab_show_project(api, lab_js_string(project_id), .None)?.project
+    let issue = lab_require_issue(api, lab_get(api, issue_base, [])?.value, project)?
+    let current: Vec<str> = []
+    for user in arr(g(issue, "assignees")) {
+        if !gone(user) { current.push(t(user, "id")) }
+    }
+    if current.len() != names.len() { return lab_unknown() }
+    for id in current { if !names.contains(id) { return lab_unknown() } }
+    lab_settled(true, obj([]))
+}

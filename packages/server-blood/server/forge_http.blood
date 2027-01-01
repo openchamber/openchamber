@@ -53,11 +53,18 @@ priv fn forge_http(req: http.Request, config: Access, home: str, pages: std.sync
     needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    // The old router did not look at the case of an address, only of what it names.
+    let low = std.text.ascii_lower_str(path)
+    let cut: Option<u64> = (try low.find("/uploads/")).ok()
+    path = if cut is .Some(i) { "${low[0..i]}${path[i..path.len()]}" } else { low }
     let base = if path.starts_with("/api/github") { "/api/github" } else { "/api/source-control" }
     if path.len() < base.len() { return problem(404, "Not found") }
     let turn = std.sync.Shared.new_mutex(ForgeTurn {})
     defer turn.release_mutex()
     let call = ocforge.Req { method: http.method_name(req.method()), path: path[base.len()..].clone(), query: forge_query(req),
         body: std.json.Value.parse_bytes(req.body_bytes()) ?? .Null, range: req.header("range") ?? "" }
-    provide { ForgeHost(config, home, pages, turn) } { forge_reply(if base == "/api/github" { ocforge.github_answer(call.path, call) ?? ocforge.answer(call) } else { ocforge.answer(call) }) }
+    provide { ForgeHost(config, home, pages, turn) } {
+        if base == "/api/github" { return forge_reply(ocforge.github_answer(call.path, call) ?? ocforge.answer(call)) }
+        forge_reply(ocforge.answer_kept(call))
+    }
 }

@@ -1,0 +1,482 @@
+namespace ocforge
+
+// GraphQL extras, review summaries, references and change request chains of gitlab/*.ts.
+const LAB_DIFF_STATS: str = r##"query($path: ID!, $iid: String!) {
+  project(fullPath: $path) {
+    mergeRequest(iid: $iid) { diffStats { path additions deletions } }
+  }
+}"##
+const LAB_THREAD_PERMISSIONS: str = r##"query($path: ID!, $iid: String!) {
+  project(fullPath: $path) {
+    mergeRequest(iid: $iid) {
+      discussionLocked
+      userPermissions { createNote }
+      discussions(first: 100) { nodes { id notes(first: 1) { nodes { userPermissions { resolveNote } } } } }
+    }
+  }
+}"##
+const LAB_REQUEST_CHANGES: str = r##"mutation($path: ID!, $iid: String!) {
+  mergeRequestRequestChanges(input: { projectPath: $path, iid: $iid }) {
+    mergeRequest { iid }
+    errors
+  }
+}"##
+const LAB_REF_NOTE: str = "mentioned in "
+
+pub fn lab_diff_stats(api: LabApi, project: std.json.Value, number: u64) -> Option<Vec<LabStat>> needs { Host } {
+    lab_diff_stats_inner(api, project, number) catch { Fail { .. } => .None }
+}
+fn lab_diff_stats_inner(api: LabApi, project: std.json.Value, number: u64) -> Option<Vec<LabStat>> needs { Host } fails { Fail } {
+    let variables = obj([("path", s("${t(project, "owner")}/${t(project, "name")}")), ("iid", s("$number"))])
+    let body = obj([("query", s(LAB_DIFF_STATS.clone())), ("variables", variables)])
+    let response = lab_graphql(api, body)?
+    let data: std.json.Value = if response.is_object() { g(response, "data") } else { .Null }
+    let project_node: std.json.Value = if data.is_object() { g(data, "project") } else { .Null }
+    let merge_request: std.json.Value = if project_node.is_object() { g(project_node, "mergeRequest") } else { .Null }
+    let stats: std.json.Value = if merge_request.is_object() { g(merge_request, "diffStats") } else { .Null }
+    if !stats.is_array() { return .None }
+    let out: Vec<LabStat> = []
+    for entry in arr(stats) {
+        if !entry.is_object() { return .None }
+        let path = g(entry, "path")
+        let adds = g(entry, "additions")
+        let dels = g(entry, "deletions")
+        if !is_text(path) || !lab_int_nonneg(adds) || !lab_int_nonneg(dels) { return .None }
+        out.push(LabStat { path: text(path), additions: adds.clone(), deletions: dels.clone() })
+    }
+    .Some(out)
+}
+pub fn lab_stat_for(stats: Vec<LabStat>, path: str) -> Option<LabStat> {
+    let found: Option<LabStat> = .None
+    for item in stats { if item.path == path { found = .Some(item.clone()) } }
+    found
+}
+pub fn lab_review_summaries(api: LabApi, project: std.json.Value, number: u64) -> Option<Vec<std.json.Value>> needs { Host } {
+    lab_review_summaries_inner(api, project, number) catch { Fail { .. } => .None }
+}
+fn lab_review_summaries_inner(api: LabApi, project: std.json.Value, number: u64) -> Option<Vec<std.json.Value>> needs { Host } fails { Fail } {
+    let got = lab_get(api, "projects/${component(lab_js_string(g(project, "id")))}/merge_requests/$number/approvals", [])?
+    let approvals = got.value
+    let approved: std.json.Value = if approvals.is_object() { g(approvals, "approved_by") } else { .Null }
+    if !approved.is_array() { return .None }
+    let entries = arr(approved)
+    let summaries: Vec<std.json.Value> = []
+    let seen: Vec<str> = []
+    for entry in entries.clone() {
+        let user: std.json.Value = if entry.is_object() { g(entry, "user") } else { .Null }
+        let username = if user.is_object() { g(user, "username") } else { undef() }
+        if !is_text(username) || text(username).is_empty() { continue }
+        let id = "approval:${text(username)}"
+        if seen.contains(id.clone()) { continue }
+        seen.push(id.clone())
+        let snake = if user.is_object() { g(user, "avatar_url") } else { undef() }
+        let camel = if user.is_object() { g(user, "avatarUrl") } else { undef() }
+        let avatar: Option<str> = if is_text(snake) { .Some(text(snake)) } else if is_text(camel) { .Some(text(camel)) } else { .None }
+        let author = obj([("login", s(text(username)))])
+        let author_out = if avatar is .Some(value) { with(author, "avatarUrl", s(value)) } else { author }
+        let approved_at = if entry.is_object() { g(entry, "approved_at") } else { undef() }
+        let submitted: std.json.Value = if is_text(approved_at) { approved_at.clone() } else { .Null }
+        summaries.push(obj([("id", s(id)), ("state", s("approved")), ("author", author_out), ("submittedAt", submitted)]))
+    }
+    if summaries.is_empty() && entries.len() > 0 { return .None }
+    .Some(summaries)
+}
+pub fn lab_reviewer_states(api: LabApi, project_id: std.json.Value, number: u64, raw_mr: std.json.Value) -> Option<Vec<std.json.Value>> needs { Host } {
+    lab_reviewer_states_inner(api, project_id, number, raw_mr) catch { Fail { .. } => .None }
+}
+fn lab_reviewer_states_inner(api: LabApi, project_id: std.json.Value, number: u64, raw_mr: std.json.Value) -> Option<Vec<std.json.Value>> needs { Host } fails { Fail } {
+    let got = lab_get(api, "projects/${component(lab_js_string(project_id))}/merge_requests/$number/reviewers", [])?
+    let reviewers = got.value
+    if !reviewers.is_array() { return .None }
+    let ids: Vec<str> = []
+    let users: Vec<std.json.Value> = []
+    let states: Vec<str> = []
+    for entry in arr(reviewers.clone()) {
+        if !entry.is_object() { continue }
+        let user = lab_map_user(api, g(entry, "user"))
+        if is_undef(user) { continue }
+        let raw_state = g(entry, "state")
+        if !is_text(raw_state) { continue }
+        let state = match text(raw_state) {
+            "unreviewed" => "pending", "reviewed" => "commented", "approved" => "approved",
+            "requested_changes" => "changes_requested", "review_started" => "pending", "unapproved" => "pending", _ => "",
+        }
+        if state.is_empty() { continue }
+        let uid = t(user, "id")
+        if ids.contains(uid.clone()) { continue }
+        ids.push(uid)
+        users.push(user)
+        states.push(state.clone())
+    }
+    if ids.is_empty() {
+        let approvals = g(raw_mr, "approvals")
+        let approved: std.json.Value = if approvals.is_object() { g(approvals, "approved_by") } else { .Null }
+        if approved.is_array() {
+            for value in arr(approved) {
+                let mapped = lab_map_user(api, value)
+                if is_undef(mapped) { continue }
+                let uid = t(mapped, "id")
+                let at = ids.len()
+                for i in 0..ids.len() { if ids[i] == uid { at = i } }
+                if at == ids.len() { ids.push(uid); users.push(mapped); states.push("approved".clone()) }
+                else { users[at] = mapped; states[at] = "approved".clone() }
+            }
+        }
+    }
+    if ids.is_empty() && arr(reviewers).len() > 0 { return .None }
+    let out: Vec<std.json.Value> = []
+    for i in 0..ids.len() { out.push(obj([("user", users[i].clone()), ("state", s(states[i].clone()))])) }
+    .Some(out)
+}
+pub fn lab_thread_permissions(api: LabApi, project: std.json.Value, number: u64) -> Option<LabPermissions> needs { Host } {
+    lab_thread_permissions_inner(api, project, number) catch { Fail { .. } => .None }
+}
+fn lab_thread_permissions_inner(api: LabApi, project: std.json.Value, number: u64) -> Option<LabPermissions> needs { Host } fails { Fail } {
+    let variables = obj([("path", s("${t(project, "owner")}/${t(project, "name")}")), ("iid", s("$number"))])
+    let body = obj([("query", s(LAB_THREAD_PERMISSIONS.clone())), ("variables", variables)])
+    let response = lab_graphql(api, body)?
+    let data: std.json.Value = if response.is_object() { g(response, "data") } else { .Null }
+    let project_node: std.json.Value = if data.is_object() { g(data, "project") } else { .Null }
+    let request: std.json.Value = if project_node.is_object() { g(project_node, "mergeRequest") } else { .Null }
+    let discussions: std.json.Value = if request.is_object() { g(request, "discussions") } else { .Null }
+    let nodes: std.json.Value = if discussions.is_object() { g(discussions, "nodes") } else { .Null }
+    if !request.is_object() || !nodes.is_array() { return .None }
+    let resolve: Vec<(str, bool)> = []
+    for value in arr(nodes) {
+        if !value.is_object() { continue }
+        let raw_id = g(value, "id")
+        let id = if is_text(raw_id) {
+            let full = text(raw_id)
+            if (try full.rfind("/")).ok() is .Some(index) { tail(full, index + 1) } else { full.clone() }
+        } else { "".clone() }
+        let notes = g(value, "notes")
+        let node_list: std.json.Value = if notes.is_object() { g(notes, "nodes") } else { .Null }
+        let first: std.json.Value = if node_list.is_array() && node_list.len() > 0 { at(node_list, 0) } else { .Null }
+        let allowed: std.json.Value = if first.is_object() { g(g(first, "userPermissions"), "resolveNote") } else { undef() }
+        if !id.is_empty() && allowed.as_bool() is .Some(bit) {
+            let found = false
+            for i in 0..resolve.len() { if resolve[i].0 == id { resolve[i].1 = bit; found = true } }
+            if !found { resolve.push((id, bit)) }
+        }
+    }
+    let locked = g(request, "discussionLocked").as_bool() == .Some(true)
+    let create_note = g(g(request, "userPermissions"), "createNote")
+    let reply = !locked && create_note.as_bool() != .Some(false)
+    .Some(LabPermissions { reply, resolve })
+}
+
+fn lab_note_object(v: std.json.Value) -> std.json.Value { if v.is_object() { v } else { undef() } }
+fn lab_is_system(note: std.json.Value) -> bool { g(note, "system").as_bool() == .Some(true) }
+pub fn lab_notes_of_discussions(discussions: Vec<std.json.Value>, permissions: Option<LabPermissions>, head: Option<str>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for value in discussions {
+        if !value.is_object() { out.push(value.clone()); continue }
+        let notes_value = g(value, "notes")
+        if !notes_value.is_array() { out.push(value.clone()); continue }
+        let discussion_id = g(value, "id")
+        let individual = g(value, "individual_note").as_bool() == .Some(true)
+        if individual || !is_text(discussion_id) || text(discussion_id).is_empty() {
+            for note in arr(notes_value) { out.push(note.clone()) }
+            continue
+        }
+        let notes = arr(notes_value)
+        let opener_index: i64 = -1
+        let i: u64 = 0
+        while i < notes.len() {
+            if notes[i].is_object() && !lab_is_system(notes[i]) { opener_index = i.to_i64(); i = notes.len(); continue }
+            i += 1
+        }
+        let resolvable: Vec<std.json.Value> = []
+        for note in notes.clone() {
+            if note.is_object() && g(note, "resolvable").as_bool() == .Some(true) { resolvable.push(note.clone()) }
+        }
+        let mut_resolved = resolvable.len() > 0
+        for note in resolvable.clone() { if g(note, "resolved").as_bool() != .Some(true) { mut_resolved = false } }
+        let position: std.json.Value = if opener_index >= 0 && notes[opener_index.to_u64()].is_object() &&
+            g(notes[opener_index.to_u64()], "position").is_object() { g(notes[opener_index.to_u64()], "position") } else { .Null }
+        let outdated = head is .Some(sha) && position.is_object() &&
+            g(position, "position_type").as_str() != .Some("file") &&
+            is_text(g(position, "head_sha")) && text(g(position, "head_sha")) != sha
+        let state = obj([("id", discussion_id.clone()), ("resolvable", b(resolvable.len() > 0)), ("resolved", b(mut_resolved))])
+        if outdated { state = with(state, "outdated", b(true)) }
+        if permissions is .Some(perms) {
+            let can_resolve: Option<bool> = .None
+            for (key, bit) in perms.resolve { if key == text(discussion_id) { can_resolve = .Some(bit) } }
+            if can_resolve is .Some(bit) { state = with(state, "canResolve", b(bit)) }
+            state = with(state, "canReply", b(perms.reply))
+        }
+        for k in 0..notes.len() {
+            let note = notes[k].clone()
+            if note.is_object() && !lab_is_system(note) {
+                let thread = with(state.clone(), "first", b(k.to_i64() == opener_index))
+                out.push(with(note, "discussionThread", thread))
+            } else { out.push(note) }
+        }
+    }
+    out
+}
+
+// True when the two optional values compare as JavaScript strings.
+fn lab_same_text(a: std.json.Value, b: std.json.Value) -> bool { lab_js_string(a) == lab_js_string(b) }
+
+fn lab_ref_number(digits: str) -> Option<u64> {
+    let start: u64 = 0
+    while start < digits.len() && digits.byte(start) == '0' { start += 1 }
+    let rest = tail(digits, start)
+    if rest.len() > 16 { return .None }
+    let value: u64 = if rest.is_empty() { 0 } else { std.num.parse_u64(rest) ?? return .None }
+    if value < 1 || value > 9007199254740991 { return .None }
+    .Some(value)
+}
+fn lab_ref_allowed(text_body: str, start: u64, len: u64) -> str {
+    let out = ""
+    for i in start..start + len { out.push_byte(text_body.byte(i)) }
+    out
+}
+fn lab_path_ok(path: str) -> bool {
+    if path.is_empty() { return true }
+    if path.starts_with("/") || path.ends_with("/") || path.contains("//") { return false }
+    for part in path.split("/") {
+        if part.is_empty() { return false }
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            let word = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-'
+            if !word { return false }
+        }
+    }
+    true
+}
+fn lab_body_starts(body: str, at: u64, lit: str) -> bool {
+    if at + lit.len() > body.len() { return false }
+    for k in 0..lit.len() { if body.byte(at + k) != lit.byte(k) { return false } }
+    true
+}
+pub fn lab_system_references(notes: Vec<std.json.Value>, web_url: str, own_path: str) -> Vec<std.json.Value> {
+    let base_url = parse_url(web_url) ?? return []
+    let base = base_url.origin()
+    if own_path.is_empty() { return [] }
+    let refs: Vec<std.json.Value> = []
+    for raw in notes {
+        if !raw.is_object() || !lab_is_system(raw) { continue }
+        let body_value = g(raw, "body")
+        if !is_text(body_value) || !text(body_value).starts_with(LAB_REF_NOTE.clone()) { continue }
+        let body = text(body_value)
+        let created = g(raw, "created_at")
+        let created_value: std.json.Value = if is_text(created) && !text(created).is_empty() { created.clone() } else { .Null }
+        let author = std.json.Value.Null
+        let note_author = g(raw, "author")
+        if note_author.is_object() {
+            let username = g(note_author, "username")
+            if is_text(username) && !text(username).is_empty() {
+                author = obj([("login", username.clone())])
+                let avatar = g(note_author, "avatar_url")
+                if is_text(avatar) && !text(avatar).is_empty() { author = with(author, "avatarUrl", avatar.clone()) }
+            }
+        }
+        let i: u64 = 0
+        while i < body.len() {
+            let lit_len: u64 = if lab_body_starts(body.clone(), i, "issue") { 5 } else if lab_body_starts(body.clone(), i, "merge request") { 13 } else { 0 }
+            if lit_len == 0 { i += 1; continue }
+            let after_lit = i + lit_len
+            if after_lit >= body.len() || body.byte(after_lit) > 32 { i += 1; continue }
+            let mut_j = after_lit
+            while mut_j < body.len() && body.byte(mut_j) <= 32 { mut_j += 1 }
+            let path_start = mut_j
+            let marker: i64 = -1
+            if mut_j < body.len() && (body.byte(mut_j) == '#' || body.byte(mut_j) == '!') {
+                marker = mut_j.to_i64()
+            } else {
+                let scan = mut_j
+                while mut_j < body.len() {
+                    let c = body.byte(mut_j)
+                    let ok = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-' || c == '/'
+                    if !ok { break }
+                    mut_j += 1
+                }
+                if mut_j > scan && mut_j < body.len() && (body.byte(mut_j) == '#' || body.byte(mut_j) == '!') {
+                    let candidate = cut(body, path_start, mut_j)
+                    if lab_path_ok(candidate) { marker = mut_j.to_i64() }
+                }
+            }
+            if marker < 0 { i += 1; continue }
+            let marker_at = marker.to_u64()
+            let digits_start = marker_at + 1
+            let digits_end = digits_start
+            while digits_end < body.len() && body.byte(digits_end) >= '0' && body.byte(digits_end) <= '9' { digits_end += 1 }
+            if digits_end == digits_start { i += 1; continue }
+            let digits = cut(body, digits_start, digits_end)
+            let path = if marker_at > path_start { cut(body, path_start, marker_at) } else { "" }
+            let parsed = lab_ref_number(digits)
+            if parsed is .Some(number) {
+                let repo = if path.is_empty() { own_path.clone() }
+                    else if path.contains("/") { path.clone() }
+                    else {
+                        let slash = (try own_path.rfind("/")).ok() ?? 0
+                        if slash > 0 { "${cut(own_path, 0, slash)}/$path" } else { path.clone() }
+                    }
+                let merge_request = body.byte(marker_at) == '!'
+                let url = "$base/$repo/-/${if merge_request { "merge_requests" } else { "issues" }}/$number"
+                refs.push(obj([("kind", s(if merge_request { "pull" } else { "issue" })), ("number", n(number)), ("url", s(url)),
+                    ("repo", s(repo)), ("createdAt", created_value.clone()), ("author", author.clone())]))
+            }
+            i = digits_end
+        }
+    }
+    let keyed: Vec<(str, u64)> = []
+    for i in 0..refs.len() {
+        let stamp = g(refs[i], "createdAt")
+        keyed.push((if is_text(stamp) { text(stamp) } else { "".clone() }, i))
+    }
+    keyed.sort_by { a, c => if a.0 == c.0 { a.1.cmp(c.1) } else { a.0.cmp(c.0) } }
+    let sorted: Vec<std.json.Value> = []
+    for item in keyed { sorted.push(refs[item.1].clone()) }
+    sorted
+}
+pub fn lab_issue_references(api: LabApi, project: std.json.Value, number: u64, web_url: str) -> Vec<std.json.Value> needs { Host } {
+    let rows: Vec<(str, str)> = [("sort", "desc".clone()), ("order_by", "created_at".clone()), ("per_page", "100".clone())]
+    let path = "projects/${component(lab_js_string(g(project, "id")))}/issues/$number/notes"
+    let got = lab_get_array(api, path, rows, 100, 1, false) catch { Fail { .. } => return [] }
+    if !got.is_array { return [] }
+    lab_system_references(got.items, web_url, "${t(project, "owner")}/${t(project, "name")}")
+}
+pub fn lab_merge_request_details(api: LabApi, path: str, raw_mr: std.json.Value) -> std.json.Value needs { Host } {
+    let raw: std.json.Value = if raw_mr.is_object() { raw_mr } else { .Null }
+    let pipeline = g(raw, "head_pipeline")
+    let want_jobs = is_text(g(raw, "state")) && text(g(raw, "state")) == "opened" && pipeline.is_object() &&
+        lab_int_nonneg(g(pipeline, "id")) && is_text(g(pipeline, "status")) && text(g(pipeline, "status")) == "failed"
+    let calls: Vec<LabCall> = []
+    let jobs_path = ""
+    let jobs_rows: Vec<(str, str)> = [("scope", "failed".clone()), ("per_page", "100".clone())]
+    if want_jobs {
+        let project_id = if lab_int_nonneg(g(pipeline, "project_id")) { lab_js_string(g(pipeline, "project_id")) } else { path.clone() }
+        jobs_path = "projects/${component(project_id)}/pipelines/${component(lab_js_string(g(pipeline, "id")))}/jobs"
+        calls.push(LabCall { path: jobs_path.clone(), query: jobs_rows.clone() })
+    }
+    let notes_rows: Vec<(str, str)> = [("sort", "desc".clone()), ("order_by", "created_at".clone()), ("per_page", "30".clone())]
+    let iid = lab_js_string(g(raw, "iid"))
+    let note_path = "projects/${component(path)}/merge_requests/${component(iid)}/notes"
+    calls.push(LabCall { path: note_path.clone(), query: notes_rows.clone() })
+    let results: Vec<Result<LabGot, Fail>> = if calls.len() > 1 {
+        lab_many(api.clone(), calls.clone(), 2)
+    } else {
+        match try lab_send(api.clone(), calls[0].clone()) { .Ok(got) => [.Ok(got)], .Err(why) => [.Err(why)] }
+    }
+    let jobs_value: std.json.Value = .Null
+    let notes_value: std.json.Value = .Null
+    let note_index = calls.len() - 1
+    if want_jobs {
+        match results[0] {
+            .Ok(got) => {
+                let page = lab_get_array_after(api.clone(), jobs_path, jobs_rows, 100, 1, false, got.clone()) catch { Fail { .. } => LabArray {} }
+                if page.is_array { jobs_value = list(page.items) }
+            },
+            .Err(_) => { let _ = jobs_path; () },
+        }
+    }
+    match results[note_index].clone() {
+        .Ok(got) => {
+            let page = lab_get_array_after(api.clone(), note_path, notes_rows, 30, 1, false, got) catch { Fail { .. } => LabArray {} }
+            if page.is_array { notes_value = list(page.items) }
+        },
+        .Err(_) => (),
+    }
+    let failed: Vec<std.json.Value> = []
+    for job in arr(jobs_value) {
+        let name = g(job, "name")
+        if is_text(name) && !text(name).is_empty() { failed.push(s(text(name))) }
+    }
+    let activity: Vec<std.json.Value> = []
+    for value in arr(notes_value) {
+        if activity.len() >= 10 { break }
+        if !value.is_object() || lab_is_system(value) { continue }
+        let author = g(g(value, "author"), "username")
+        let when = g(value, "created_at")
+        if is_text(author) && !text(author).is_empty() && is_text(when) && !text(when).is_empty() {
+            activity.push(obj([("author", author.clone()), ("at", when.clone())]))
+        }
+    }
+    obj([("failedChecks", list(failed)), ("recentActivity", list(activity))])
+}
+
+pub struct LabChain { pub failed: bool = false, pub value: std.json.Value = .Null }
+pub fn lab_chain_result(api: LabApi, raw: std.json.Value, default_branch: Option<str>) -> LabChain needs { Host } {
+    let got = lab_read_chain(api, raw, default_branch) catch { Fail { .. } => return LabChain { failed: true } }
+    LabChain { value: got }
+}
+fn lab_chain_link(raw: std.json.Value, project_id: std.json.Value) -> bool {
+    if !raw.is_object() || int(g(raw, "iid")).is_none() { return false }
+    let source = g(raw, "source_branch")
+    let target = g(raw, "target_branch")
+    let web = g(raw, "web_url")
+    if !is_text(source) || !is_text(target) || !is_text(web) { return false }
+    if text(source) == text(target) { return false }
+    lab_js_string(g(raw, "source_project_id")) == lab_js_string(project_id) &&
+        lab_js_string(g(raw, "target_project_id")) == lab_js_string(project_id)
+}
+fn lab_chain_layer(raw: std.json.Value) -> std.json.Value {
+    let state_raw = g(raw, "state")
+    let state = if is_text(state_raw) && text(state_raw) == "opened" { "open" }
+        else if is_text(state_raw) && text(state_raw) == "merged" { "merged" } else { "closed" }
+    let title = g(raw, "title")
+    let web = g(raw, "web_url")
+    obj([("number", g(raw, "iid")), ("title", if is_text(title) { s(text(title)) } else { s("") }),
+        ("url", if is_text(web) { s(text(web)) } else { s("") }), ("state", s(state)),
+        ("draft", b(flag(raw, "draft") || flag(raw, "work_in_progress"))), ("head", g(raw, "source_branch"))])
+}
+fn lab_open_mr_on(api: LabApi, project_id: std.json.Value, branch: str, by_source: bool) -> Option<std.json.Value> needs { Host } fails { Fail } {
+    let rows: Vec<(str, str)> = [("state", "opened".clone()), ("per_page", "2".clone()),
+        (if by_source { "source_branch".clone() } else { "target_branch".clone() }, branch.clone())]
+    let got = lab_get_array(api, "projects/${component(lab_js_string(project_id))}/merge_requests", rows, 2, 1, true)?
+    let items = if got.is_array { got.items } else { [] }
+    if items.len() == 1 && lab_chain_link(items[0].clone(), project_id.clone()) { return .Some(items[0].clone()) }
+    .None
+}
+fn lab_read_chain(api: LabApi, raw: std.json.Value, default_branch: Option<str>) -> std.json.Value needs { Host } fails { Fail } {
+    let fields: std.json.Value = if raw.is_object() { raw.clone() } else { .Null }
+    let state = g(fields, "state")
+    let project_id = g(fields, "target_project_id")
+    if !is_text(state) || text(state) != "opened" || !lab_int_nonneg(project_id) || !lab_chain_link(raw.clone(), project_id) {
+        return .Null
+    }
+    let seen: Vec<i64> = []
+    let raw_iid = int(g(raw, "iid")) ?? 0
+    seen.push(raw_iid)
+    let below: Vec<std.json.Value> = []
+    let mut_base = text(g(raw, "target_branch"))
+    let steps: u64 = 0
+    while steps < 10 {
+        if default_branch is .Some(branch) && mut_base == branch { break }
+        let maybe = lab_open_mr_on(api, project_id.clone(), mut_base.clone(), true)?
+        if maybe.is_none() { break }
+        let next = maybe ?? .Null
+        let iid = int(g(next, "iid")) ?? 0
+        if seen.contains(iid) { break }
+        seen.push(iid)
+        let added: Vec<std.json.Value> = [lab_chain_layer(next.clone())]
+        for x in below.clone() { added.push(x.clone()) }
+        below = added
+        mut_base = text(g(next, "target_branch"))
+        steps += 1
+    }
+    let above: Vec<std.json.Value> = []
+    let mut_head = text(g(raw, "source_branch"))
+    let up_steps: u64 = 0
+    while up_steps < 10 {
+        if default_branch is .Some(branch) && mut_head == branch { break }
+        let maybe = lab_open_mr_on(api, project_id.clone(), mut_head.clone(), false)?
+        if maybe.is_none() { break }
+        let next = maybe ?? .Null
+        let iid = int(g(next, "iid")) ?? 0
+        if seen.contains(iid) { break }
+        seen.push(iid)
+        above.push(lab_chain_layer(next.clone()))
+        mut_head = text(g(next, "source_branch"))
+        up_steps += 1
+    }
+    if below.is_empty() && above.is_empty() { return .Null }
+    let layers: Vec<std.json.Value> = []
+    for x in below { layers.push(x.clone()) }
+    layers.push(lab_chain_layer(raw.clone()))
+    for x in above { layers.push(x.clone()) }
+    obj([("number", .Null), ("base", s(mut_base)), ("layers", list(layers))])
+}

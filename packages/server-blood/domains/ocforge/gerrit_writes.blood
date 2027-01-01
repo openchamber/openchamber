@@ -1,0 +1,344 @@
+namespace ocforge
+
+// Mutations on Gerrit, as gerrit/resources.ts and gerrit/provider.ts write them.
+priv fn gerrit_cannot() -> Fail { err("This source control provider does not support this operation", "SOURCE_CONTROL_CAPABILITY_UNSUPPORTED", 501) }
+pub fn gerrit_intent(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+    let allowed: Vec<str> = ["/pr/merge", "/pr/ready", "/pr/draft", "/pr/review", "/pr/review/comment",
+        "/pr/review/comment/update", "/pr/review/comment/delete", "/pr/review/discard", "/pr/comment", "/pr/thread/reply", "/pr/state", "/pr/reviewers"]
+    if !allowed.contains(route.clone()) { fail gerrit_cannot() }
+    standard_intent(provider, route, input, context)?
+}
+priv fn gerrit_mismatch(key: str) -> Fail {
+    Fail { message: "Gerrit change $key changed", code: "SOURCE_CONTROL_MUTATION_TARGET_MISMATCH", status: 409, kind: "provider-error" }
+}
+priv fn gerrit_target_invalid(message: str) -> Fail {
+    Fail { message: message.clone(), code: "SOURCE_CONTROL_MUTATION_TARGET_INVALID", status: 409, kind: "provider-error" }
+}
+priv fn gerrit_mutation_options() -> Vec<str> {
+    let options: Vec<str> = ["CURRENT_REVISION", "LABELS", "DETAILED_ACCOUNTS"]
+    options
+}
+pub fn gerrit_mutation_target(context: Context, project: std.json.Value, request: std.json.Value) -> std.json.Value {
+    let rows: Vec<(str, std.json.Value)> = [("repositoryId", s(context.repository)), ("bindingRevision", n(context.revision)),
+        ("primaryRemote", s(context.remote)), ("project", gerrit_compact_project(project))]
+    for key in ["number", "head", "base", "headSha"] {
+        let value = g(request, key.clone())
+        if !is_undef(value) { rows.push((key.clone(), value.clone())) }
+    }
+    obj(rows)
+}
+priv fn gerrit_require_expected(expected: std.json.Value, actual: std.json.Value) fails { Fail } {
+    for key in ["number", "head", "base", "headSha"] {
+        if has(expected, key.clone()) {
+            let wanted = g(expected, key.clone())
+            if !is_undef(wanted) && !same(wanted, g(actual, key.clone())) { fail gerrit_mismatch(key) }
+        }
+    }
+}
+pub fn gerrit_resolve(work: Work) -> Resolved needs { Host } fails { Fail } {
+    if work.replay {
+        let held = work.resolved.target.clone()
+        let project = join_path(t(g(held, "project"), "owner"), t(g(held, "project"), "name"))
+        return Resolved { at: obj([("project", s(project)), ("number", g(held, "number"))]), target: held }
+    }
+    let expected = work.context.target.clone()
+    let number = count(expected, "number")
+    let selector = gerrit_field(expected, "project")
+    let found = gerrit_find_change(work.session.clone(), work.context.directory.clone(), number, selector, work.context.remote.clone(), gerrit_mutation_options(), false)?
+    gerrit_require_expected(expected, found.request.clone())?
+    let target = gerrit_mutation_target(work.context.clone(), found.project.clone(), found.request.clone())
+    Resolved { at: obj([("project", s(found.primary.project)), ("number", g(found.request, "number"))]), target }
+}
+priv fn gerrit_work_at(work: Work) -> (str, u64) {
+    let at = work.resolved.at.clone()
+    let target = work.resolved.target.clone()
+    let project = ""
+    if at.is_object() && is_text(g(at, "project")) && !text(g(at, "project")).is_empty() { project = text(g(at, "project")) }
+    else { project = join_path(t(g(target, "project"), "owner"), t(g(target, "project"), "name")) }
+    let number: u64 = 0
+    if at.is_object() && int(g(at, "number")) is .Some(_) { number = count(at, "number") }
+    if number == 0 { number = count(target, "number") }
+    (project, number)
+}
+priv fn gerrit_read_target(api: GerritApi, project: str, number: u64) -> std.json.Value needs { Host } fails { Fail } {
+    gerrit_read_change(api, project, number, gerrit_mutation_options())?
+}
+priv fn gerrit_require_current(raw: std.json.Value, head_sha: std.json.Value) fails { Fail } {
+    if !same(g(raw, "current_revision"), head_sha) { fail gerrit_mismatch("headSha") }
+}
+priv fn gerrit_read_drafts(api: GerritApi, path: str) -> std.json.Value needs { Host } fails { Fail } {
+    let drafts = gerrit_get(api, "$path/drafts")?
+    if !drafts.is_object() { fail gerrit_malformed("Gerrit returned invalid draft comments") }
+    drafts
+}
+priv fn gerrit_has_drafts(drafts: std.json.Value) -> bool {
+    if !drafts.is_object() { return false }
+    for name in names(drafts) { let value = g(drafts, name.clone()); if value.is_array() && value.len() > 0 { return true } }
+    false
+}
+priv fn gerrit_flat_drafts(drafts: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if !drafts.is_object() { return out }
+    for name in names(drafts) {
+        let value = g(drafts, name.clone())
+        if value.is_array() { for x in arr(value) { out.push(x.clone()) } } else { out.push(value.clone()) }
+    }
+    out
+}
+priv fn gerrit_require_draft(api: GerritApi, path: str, comment_id: str) -> std.json.Value needs { Host } fails { Fail } {
+    let drafts = gerrit_read_drafts(api, path.clone())?
+    for draft in gerrit_flat_drafts(drafts) {
+        let id = gerrit_field(draft, "id")
+        if is_text(id) && text(id) == comment_id { return draft.clone() }
+    }
+    fail gerrit_target_invalid("Review comment is not a draft of yours on this change")
+}
+priv fn gerrit_reviewer_ids(raw: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let reviewers = gerrit_field(gerrit_field(raw, "reviewers"), "REVIEWER")
+    if reviewers.is_array() {
+        for account in arr(reviewers) {
+            let value = gerrit_field(account, "_account_id")
+            if int(value).is_some() { out.push(gerrit_js_string(value)) }
+        }
+    }
+    out
+}
+priv fn gerrit_check_result(result: std.json.Value, message: str, check_error: bool) fails { Fail } {
+    if !result.is_object() { fail gerrit_malformed(message) }
+    if check_error {
+        let error = gerrit_field(result, "error")
+        if is_text(error) && !text(error).is_empty() {
+            fail Fail { message: text(error), status: 400, kind: "provider-error" }
+        }
+    }
+}
+priv fn gerrit_perform_review(work: Work, api: GerritApi, project: str, number: u64, path: str) -> std.json.Value needs { Host } fails { Fail } {
+    let input = work.intent.input.clone()
+    let target = work.resolved.target.clone()
+    let raw = gerrit_read_target(api.clone(), project.clone(), number)?
+    gerrit_require_current(raw, g(target, "headSha"))?
+    let votes = g(input, "votes")
+    let count_votes = if votes.is_object() { names(votes).len() } else { 0 }
+    let body = g(input, "body")
+    if count_votes == 0 && is_undef(body) {
+        let drafts = gerrit_read_drafts(api.clone(), path.clone())?
+        if !gerrit_has_drafts(drafts) { fail Fail { message: "A review with no comments needs text", status: 422, kind: "provider-error" } }
+    }
+    let rows: Vec<(str, std.json.Value)> = [("labels", if votes.is_object() { votes.clone() } else { obj([]) }), ("drafts", s("PUBLISH_ALL_REVISIONS"))]
+    if !is_undef(body) { rows.push(("message", body.clone())) }
+    let result = gerrit_post(api, "${path}/revisions/${gerrit_js_string(g(target, "headSha"))}/review", obj(rows))?
+    gerrit_check_result(result, "Gerrit returned an invalid review result", true)?
+    obj([("commented", b(!is_undef(body)))])
+}
+priv fn gerrit_perform_reply(work: Work, api: GerritApi, project: str, number: u64, path: str) -> std.json.Value needs { Host } fails { Fail } {
+    let input = work.intent.input.clone()
+    let target = work.resolved.target.clone()
+    let current = gerrit_read_target(api.clone(), project, number)?
+    gerrit_require_current(current.clone(), g(target, "headSha"))?
+    let thread_id = t(input, "threadId")
+    let comments = gerrit_published_comments(api.clone(), path.clone())?
+    let root = undef()
+    for comment in comments.clone() {
+        let id = gerrit_field(comment, "id")
+        if is_text(id) && text(id) == thread_id { root = comment.clone() }
+    }
+    if is_undef(root) || truthy(g(root, "in_reply_to")) { fail gerrit_target_invalid("Review thread is not on this change") }
+    let current_text = gerrit_js_string(g(current, "current_revision"))
+    let current_patchset = gerrit_field(gerrit_field(gerrit_field(current, "revisions"), current_text), "_number")
+    if !same(gerrit_field(root, "patch_set"), current_patchset) { fail gerrit_target_invalid("Review thread is on an older patchset") }
+    let members: Vec<(str, u64, std.json.Value)> = []
+    let idx: u64 = 0
+    for comment in comments.clone() {
+        let hit = gerrit_thread_member(comment.clone(), root.clone(), comments.clone())
+        if hit { members.push((gerrit_js_string(g(comment, "updated")), idx, comment.clone())) }
+        idx += 1
+    }
+    members.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+    let latest = if members.is_empty() { undef() } else { members[members.len() - 1].2.clone() }
+    let unresolved = if !is_undef(latest) && g(latest, "unresolved").as_bool() == .Some(false) { false } else { true }
+    let value_rows: Vec<(str, std.json.Value)> = []
+    value_rows.push(("message", g(input, "body")))
+    let root_id = gerrit_field(root, "id")
+    value_rows.push(("in_reply_to", if gone(root_id) { .Null } else { root_id.clone() }))
+    value_rows.push(("unresolved", b(unresolved)))
+    let line = gerrit_field(root, "line")
+    if int(line).is_some() { value_rows.push(("line", line.clone())) }
+    if same(gerrit_field(root, "side"), s("PARENT")) { value_rows.push(("side", s("PARENT"))) }
+    let file = t(root, "file")
+    let payload = obj([("comments", obj([(file, list([obj(value_rows)]))]))])
+    let result = gerrit_post(api.clone(), "${path}/revisions/${gerrit_js_string(g(target, "headSha"))}/review", payload)?
+    gerrit_check_result(result, "Gerrit returned an invalid review result", true)?
+    obj([])
+}
+pub fn gerrit_thread_member(comment: std.json.Value, root: std.json.Value, comments: Vec<std.json.Value>) -> bool {
+    let current = comment.clone()
+    let guard: u64 = 0
+    while guard < comments.len() + 2 {
+        if same(gerrit_field(current, "id"), gerrit_field(root, "id")) { return true }
+        let parent_id = gerrit_field(current, "in_reply_to")
+        if !truthy(parent_id) { return false }
+        let parent = undef()
+        for candidate in comments.clone() {
+            if same(gerrit_field(candidate, "id"), parent_id) { parent = candidate.clone() }
+        }
+        if is_undef(parent) { return false }
+        current = parent
+        guard += 1
+    }
+    false
+}
+pub fn gerrit_perform(work: Work) -> std.json.Value needs { Host } fails { Fail } {
+    let api = gerrit_api_of(work.session.clone())
+    let (project, number) = gerrit_work_at(work.clone())
+    let input = work.intent.input.clone()
+    let target = work.resolved.target.clone()
+    let path = gerrit_change_path(project.clone(), number)
+    match work.route {
+        "/pr/merge" => {
+            let raw = gerrit_read_target(api.clone(), project, number)?
+            gerrit_require_current(raw, g(target, "headSha"))?
+            let result = gerrit_post(api, "$path/submit", obj([]))?
+            obj([("merged", b(same(gerrit_field(result, "status"), s("MERGED"))))])
+        },
+        "/pr/ready" => {
+            let raw = gerrit_read_target(api.clone(), project, number)?
+            if !same(gerrit_field(raw, "work_in_progress"), .Bool(true)) { return obj([("ready", b(true))]) }
+            let _ = gerrit_post(api, "$path/ready", obj([]))?
+            obj([("ready", b(true))])
+        },
+        "/pr/draft" => {
+            let raw = gerrit_read_target(api.clone(), project, number)?
+            if same(gerrit_field(raw, "work_in_progress"), .Bool(true)) { return obj([("draft", b(true))]) }
+            let _ = gerrit_post(api, "$path/wip", obj([]))?
+            obj([("draft", b(true))])
+        },
+        "/pr/review" => gerrit_perform_review(work.clone(), api, project, number, path)?,
+        "/pr/comment" => {
+            let result = gerrit_post(api, "${path}/revisions/current/review", obj([("message", g(input, "body"))]))?
+            gerrit_check_result(result, "Gerrit returned an invalid review result", false)?
+            obj([])
+        },
+        "/pr/review/comment" => {
+            let raw = gerrit_read_target(api.clone(), project, number)?
+            gerrit_require_current(raw, g(target, "headSha"))?
+            let position = g(input, "position")
+            let draft: Vec<(str, std.json.Value)> = [("path", g(position, "path")), ("message", g(input, "body"))]
+            if t(position, "side") == "old" { draft.push(("side", s("PARENT"))) }
+            let line = gerrit_field(position, "line")
+            if !is_undef(line) {
+                draft.push(("line", line.clone()))
+                let start = gerrit_field(position, "startLine")
+                if !is_undef(start) {
+                    let end_line = (int(line) ?? 0) + 1
+                    let range: Vec<(str, std.json.Value)> = [("start_line", start.clone()), ("start_character", n(0)),
+                        ("end_line", std.json.Value.from_i64(end_line)), ("end_character", n(0))]
+                    draft.push(("range", obj(range)))
+                }
+            }
+            let result = gerrit_put(api, "${path}/revisions/${gerrit_js_string(g(target, "headSha"))}/drafts", obj(draft))?
+            if !result.is_object() || !is_text(gerrit_field(result, "id")) { fail gerrit_malformed("Gerrit returned an invalid draft comment") }
+            obj([])
+        },
+        "/pr/review/comment/update" => {
+            let comment_id = t(input, "commentId")
+            let draft = gerrit_require_draft(api.clone(), path.clone(), comment_id.clone())?
+            let patch = gerrit_js_string(gerrit_field(draft, "patch_set"))
+            let _ = gerrit_put(api, "${path}/revisions/${patch}/drafts/${component(comment_id)}", obj([("message", g(input, "body"))]))?
+            obj([])
+        },
+        "/pr/review/comment/delete" => {
+            let comment_id = t(input, "commentId")
+            let draft = gerrit_require_draft(api.clone(), path.clone(), comment_id.clone())?
+            let patch = gerrit_js_string(gerrit_field(draft, "patch_set"))
+            let _ = gerrit_delete(api, "${path}/revisions/${patch}/drafts/${component(comment_id)}")?
+            obj([])
+        },
+        "/pr/review/discard" => {
+            let drafts = gerrit_read_drafts(api.clone(), path.clone())?
+            for draft in gerrit_flat_drafts(drafts) {
+                if draft.is_null() { fail Fail { message: "Cannot read properties of null (reading 'patch_set')", kind: "provider-error" } }
+                let patch = gerrit_js_string(gerrit_field(draft, "patch_set"))
+                let id = gerrit_js_string(gerrit_field(draft, "id"))
+                let _ = gerrit_delete(api.clone(), "${path}/revisions/${patch}/drafts/${component(id)}")?
+            }
+            obj([])
+        },
+        "/pr/thread/reply" => gerrit_perform_reply(work.clone(), api, project, number, path)?,
+        "/pr/state" => {
+            let state = t(input, "state")
+            let action = if state == "closed" { "abandon" } else { "restore" }
+            let raw = gerrit_post(api, "$path/$action", obj([]))?
+            let good = raw.is_object() && same(gerrit_field(raw, "_number"), std.json.Value.from_u64(number))
+                && gerrit_change_state(gerrit_field(raw, "status")) is .Some(word) && word == state
+            if !good { fail gerrit_malformed("Gerrit returned an unexpected change state") }
+            obj([("state", s(state))])
+        },
+        "/pr/reviewers" => {
+            let raw = gerrit_read_target(api.clone(), project, number)?
+            let current = gerrit_reviewer_ids(raw)
+            let wanted: Vec<str> = []
+            for entry in arr(g(input, "names")) { wanted.push(text(entry)) }
+            for id in wanted.clone() {
+                if current.contains(id.clone()) { continue }
+                let result = gerrit_post(api.clone(), "$path/reviewers", obj([("reviewer", s(id.clone()))]))?
+                let error = gerrit_field(result, "error")
+                if is_text(error) && !text(error).is_empty() { fail Fail { message: text(error), status: 400, kind: "provider-error" } }
+            }
+            for id in current {
+                if wanted.contains(id.clone()) { continue }
+                let _ = gerrit_post(api.clone(), "$path/reviewers/${component(id)}/delete", obj([]))?
+            }
+            obj([])
+        },
+        _ => fail gerrit_cannot(),
+    }
+}
+priv fn gerrit_not_applied() -> Settled {
+    Settled { state: "failed", result: obj([("failureStatus", n(409)), ("failureCode", s("SOURCE_CONTROL_MUTATION_NOT_APPLIED"))]) }
+}
+priv fn gerrit_settled(result: std.json.Value) -> Settled { Settled { state: "succeeded", result: result.clone() } }
+pub fn gerrit_reconcile(work: Work) -> Settled needs { Host } fails { Fail } {
+    let api = gerrit_api_of(work.session.clone())
+    let (project, number) = gerrit_work_at(work.clone())
+    let path = gerrit_change_path(project.clone(), number)
+    match work.route {
+        "/pr/merge" => {
+            let raw = gerrit_read_target(api, project, number)?
+            if same(gerrit_field(raw, "status"), s("MERGED")) { gerrit_settled(obj([("merged", b(true))])) } else { gerrit_not_applied() }
+        },
+        "/pr/ready" => {
+            let raw = gerrit_read_target(api, project, number)?
+            if !same(gerrit_field(raw, "work_in_progress"), .Bool(true)) { gerrit_settled(obj([("ready", b(true))])) } else { gerrit_not_applied() }
+        },
+        "/pr/draft" => {
+            let raw = gerrit_read_target(api, project, number)?
+            if same(gerrit_field(raw, "work_in_progress"), .Bool(true)) { gerrit_settled(obj([("draft", b(true))])) } else { gerrit_not_applied() }
+        },
+        "/pr/state" => {
+            let state = t(work.intent.input, "state")
+            let raw = gerrit_read_target(api, project, number)?
+            let current = gerrit_change_state(gerrit_field(raw, "status"))
+            if current is .Some(word) && word == state { gerrit_settled(obj([("state", s(state))])) }
+            else if current is .Some(_) { gerrit_not_applied() }
+            else { Settled { state: "outcome-unknown" } }
+        },
+        "/pr/reviewers" => {
+            let raw = gerrit_read_target(api, project, number)?
+            let current = gerrit_reviewer_ids(raw)
+            let wanted: Vec<str> = []
+            for entry in arr(g(work.intent.input, "names")) { wanted.push(text(entry)) }
+            let match_all = current.len() == wanted.len()
+            if match_all { for id in current.clone() { if !wanted.contains(id.clone()) { match_all = false } } }
+            if match_all { gerrit_settled(obj([])) } else { Settled { state: "outcome-unknown" } }
+        },
+        "/pr/review" => Settled { state: "outcome-unknown" },
+        "/pr/review/comment" => Settled { state: "outcome-unknown" },
+        "/pr/review/comment/update" => Settled { state: "outcome-unknown" },
+        "/pr/review/comment/delete" => Settled { state: "outcome-unknown" },
+        "/pr/review/discard" => Settled { state: "outcome-unknown" },
+        "/pr/comment" => Settled { state: "outcome-unknown" },
+        "/pr/thread/reply" => Settled { state: "outcome-unknown" },
+        _ => { let _ = path; Settled { state: "outcome-unknown" } },
+    }
+}

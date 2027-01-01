@@ -285,7 +285,7 @@ priv fn web_uncached(route: u32) -> bool {
 
 priv fn web_private(path: str) -> bool {
     for prefix in ["/api/openchamber-account", "/api/openchamber/nodes", "/api/openchamber/node/", "/api/client-auth/", "/api/quota/",
-        "/api/fs/directory-stat", "/api/fs/search", "/api/fs/find-in-files", "/api/fs/raw", "/api/fs/preview/", "/api/git/", "/api/source-control/", "/api/guests", "/api/guest-files/", "/api/browser-control/", "/api/desktop/",
+        "/api/fs/directory-stat", "/api/fs/search", "/api/fs/find-in-files", "/api/fs/raw", "/api/fs/preview/", "/api/git/", "/api/source-control/", "/api/github/", "/api/guests", "/api/guest-files/", "/api/browser-control/", "/api/desktop/",
         "/api/config/themes/", "/api/integration/", "/api/mcp/", "/api/session-drafts/", "/api/preview/",
         "/api/secrets"] {
         if path.starts_with(prefix) { return path != "/api/openchamber/node/agent-action" }

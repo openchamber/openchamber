@@ -15,6 +15,11 @@ priv struct ForgeTurn {
 priv struct ForgeMemory {
     priv kept: Map<str, str> = Map.new(),
     priv busy: Set<str> = Set.new(),
+    // For the cards: what to read again, and the pull requests to follow when that list changed.
+    priv touched: Vec<std.json.Value> = [],
+    priv follows: Option<Vec<std.json.Value>> = .None,
+    // Merges being cancelled right now.
+    priv cancelling: Vec<str> = [],
 }
 
 priv fn forge_text(key: str, value: str) -> (str, std.json.Value) { (key.clone(), .Str(value.clone())) }
@@ -36,7 +41,7 @@ priv fn forge_heard(row: std.json.Value) -> ocforge.Heard {
     }
     let text = field_text(row, "body")
     let body: Vec<u8> = if text.is_empty() { [] } else { std.enc.base64_decode_vec(text, .Standard) ?? [] }
-    ocforge.Heard { status: ((row.get("status") ?? .Null).as_u64() ?? 0).to_u16(), headers, body, error: field_text(row, "error"), url: field_text(row, "url") }
+    ocforge.Heard { status: ((row.get("status") ?? .Null).as_u64() ?? 0).to_u16(), headers, body, error: field_text(row, "error"), why: field_text(row, "why"), url: field_text(row, "url") }
 }
 
 priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64) -> Vec<ocforge.Heard>
@@ -244,12 +249,12 @@ priv fn forge_ssh_name(alias: str, user: str, pages: std.sync.Shared<std.sync.Mu
 }
 
 // The fork a worktree was made from, or null.
-priv fn forge_contributor(config: Access, directory: str) -> std.json.Value needs { FetchNative, std.sys.Fs, std.os.Libc } {
+priv fn forge_contributor(config: Access, directory: str) -> std.json.Value needs { FetchNative, ocrepo.Native, std.sys.Fs, std.os.Libc } {
     let checkout = repo_bind(directory) ?? return .Null
     let index = contributor_read(config) ?? return .Null
     let pin = contributor_pin(config, index, checkout.common_dir, checkout.git_dir) ?? return .Null
     if pin.revision == 0 { return .Null }
-    for (_, row) in index.records { if fetch_digest(std.json.encode(row)) == pin.digest { return row.get("provenance") ?? std.json.Value.Null } }
+    for (_, row) in index.records.entries() { if fetch_digest(std.json.encode(row)) == pin.digest { return row.get("provenance") ?? std.json.Value.Null } }
     .Null
 }
 priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Shared<std.sync.Mutex<ForgeTurn>>): ocforge.Host
@@ -309,7 +314,12 @@ priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.
         while !pages.with_mutex({ mut p => p.forge.busy.insert(name.clone()) }) { std.sys.Clock.sleep(FORGE_TICK) }
     }
     fn leave(name: str) { pages.with_mutex { mut p => let _ = p.forge.busy.remove(name) } }
-    fn settings() -> std.json.Value { service_settings(config) }
+    // The file as it is: the shared reader drops keys it does not know.
+    fn settings() -> std.json.Value {
+        let raw = std.sys.Fs.read_text("${config.profile.path}/settings.json") ?? return ocforge.obj([])
+        let held = std.json.Value.parse(if raw.starts_with("\u{feff}") { raw[3..raw.len()].clone() } else { raw }) ?? return ocforge.obj([])
+        if held.is_object() { held } else { ocforge.obj([]) }
+    }
     fn remotes(directory: str) -> std.json.Value fails { ocforge.Fail } {
         let listed = tree_call(directory, ["remote"])
         if listed.code != 0 { fail ocforge.err(listed.err) }
@@ -353,6 +363,12 @@ priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.
     fn log(text: str) { pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(), text, 0, "") } }
     fn until(ms: u64) { turn.with_mutex { mut t => t.end = if ms == 0 { 0 } else { diagnostic_clock() + ms } } }
     fn event(name: str, detail: std.json.Value) fails { ocforge.Fail } {
-        if name == "transport-changed" { forge_transport(config, field_text(detail, "directory"), detail.get("read") ?? .Null)? }
+        match name {
+            "transport-changed" => forge_transport(config, field_text(detail, "directory"), detail.get("read") ?? .Null)?,
+            "provider-changed" | "item-refreshed" => pages.with_mutex { mut p => if p.forge.touched.len() < 256 { p.forge.touched.push(detail.clone()) } },
+            "write-starting" | "write-settled" => follow_cancelling(pages, detail, name == "write-starting"),
+            "write-done" => follow_written(config, pages, detail)?,
+            _ => (),
+        }
     }
 }

@@ -1,28 +1,12 @@
 namespace ocforge
 
 // Gerrit, as gerrit/*.ts of the old server reads and writes it.
-pub fn gerrit_intent(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } { fail cannot() }
-pub fn gerrit_resolve(work: Work) -> Resolved needs { Host } fails { Fail } { fail cannot() }
-pub fn gerrit_perform(work: Work) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn gerrit_reconcile(work: Work) -> Settled needs { Host } fails { Fail } { fail cannot() }
 pub fn gerrit_after_write(work: Work, target: std.json.Value) needs { Host } { () }
-pub fn gerrit_status(session: Session, context: Context, branch: str, force: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn gerrit_pulls(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn gerrit_issues(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn gerrit_pull(session: Session, context: Context, ask: ContextAsk) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn gerrit_issue(session: Session, context: Context, number: u64, project: std.json.Value, links: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn gerrit_issue_comments(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn gerrit_upstream(session: Session, context: Context) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn gerrit_branches(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn gerrit_labels(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn gerrit_people(session: Session, context: Context, project: std.json.Value, role: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn gerrit_review_state(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn gerrit_across(provider: str, body: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn gerrit_patch(session: Session, context: Context, number: u64, project: std.json.Value, revision: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn gerrit_file(session: Session, context: Context, ask: FileAsk) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn gerrit_head(session: Session, context: Context, number: u64) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn gerrit_source(session: Session, context: Context, number: u64, project: std.json.Value, expected: str, remote: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn gerrit_live(session: Session, refs: Vec<std.json.Value>, issues: Vec<std.json.Value>, discussions: Vec<std.json.Value>, details: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn gerrit_search(session: Session, context: Context, ask: Search) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn gerrit_detail(session: Session, context: Context, number: u64, project: std.json.Value, host: str, kind: str, links: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn gerrit_states(context: Context, pulls: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
@@ -30,6 +14,4 @@ pub fn gerrit_upload(session: Session, context: Context, project: std.json.Value
 pub fn gerrit_device_start(provider: str, instance: str) -> Device needs { Host } fails { Fail } { fail cannot() }
 pub fn gerrit_device_complete(provider: str, instance: str, flow: std.json.Value, id: str) -> Signed needs { Host } fails { Fail } { fail cannot() }
 pub fn gerrit_write_error(provider: str, why: Fail) -> Option<Answer> { .None }
-pub fn gerrit_verify(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn gerrit_probe(provider: str, instance: str, token: str, username: str) -> Probe needs { Host } fails { Fail } { fail cannot() }
 pub fn gerrit_cli_token(provider: str, instance: str) -> CliToken needs { Host } { CliToken {} }

@@ -97,7 +97,7 @@ priv struct Pages {
     priv tool_streams: Map<u64, ToolStream> = Map.new(),
     priv notice_streams: Map<u64, NoticeStream> = Map.new(),
     // Merge frames wait for the reactor to check window visibility before delivery.
-    priv merge_notices: Vec<(str,bool)> = [],
+    priv merge_notices: Vec<MergeNotice> = [],
     // For the event WebSocket, where windows read notices.
     priv notice_frames: Vec<str> = [],
     priv admission: HostAdmission = HostAdmission {},

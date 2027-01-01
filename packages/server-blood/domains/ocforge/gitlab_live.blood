@@ -1,0 +1,140 @@
+namespace ocforge
+
+// Short tracked-item summaries and details of gitlab/live-summaries.ts.
+fn lab_live_mr_summary(api: LabApi, ref: std.json.Value, raw: std.json.Value, source_path: Option<str>) -> std.json.Value {
+    let _ = api
+    if !raw.is_object() || int(g(raw, "iid")).is_none() { return .Null }
+    let raw_state = g(raw, "state")
+    let state = if is_text(raw_state) && text(raw_state) == "opened" { "open" }
+        else if is_text(raw_state) && text(raw_state) == "merged" { "merged" } else { "closed" }
+    let conflicts = g(raw, "has_conflicts").as_bool() == .Some(true)
+    let detailed = g(raw, "detailed_merge_status")
+    let ready = is_text(detailed) && text(detailed) == "mergeable"
+    let hp = g(raw, "head_pipeline")
+    let pipeline = if hp.is_object() && lab_strong_text(g(hp, "status")) != "" { text(g(hp, "status")) } else { "" }
+    let checks: std.json.Value = .Null
+    if state == "open" && !pipeline.is_empty() {
+        let pending_set: Vec<str> = ["created".clone(), "waiting_for_resource".clone(), "preparing".clone(), "pending".clone(), "running".clone(), "manual".clone(), "scheduled".clone()]
+        let outcome = if one_of(pipeline.clone(), ["success".clone(), "skipped".clone()]) { "success" }
+            else if one_of(pipeline.clone(), ["failed".clone(), "canceled".clone()]) { "failure" }
+            else if pending_set.contains(pipeline.clone()) { "pending" } else { "unknown" }
+        checks = obj([("state", s(outcome)), ("total", n(1)), ("success", n(if outcome == "success" { 1 } else { 0 })),
+            ("failure", n(if outcome == "failure" { 1 } else { 0 })), ("pending", n(if outcome == "pending" { 1 } else { 0 }))])
+    }
+    let mergeable: std.json.Value = if conflicts { b(false) } else if ready { b(true) } else { .Null }
+    let merge_state: std.json.Value = if conflicts { s("dirty") } else if ready { s("clean") } else { .Null }
+    let title = g(raw, "title")
+    let out = obj([("owner", g(ref, "owner")), ("repo", g(ref, "repo")), ("number", g(raw, "iid")), ("state", s(state)),
+        ("draft", b(flag(raw, "draft") || flag(raw, "work_in_progress"))),
+        ("title", if is_text(title) { s(text(title)) } else { s("") }),
+        ("mergeable", mergeable), ("mergeableState", merge_state), ("checks", checks)])
+    let sha = g(raw, "sha")
+    if is_text(sha) && !text(sha).is_empty() { out = with(out, "headSha", sha.clone()) }
+    let source_branch = g(raw, "source_branch")
+    if is_text(source_branch) && !text(source_branch).is_empty() { out = with(out, "head", source_branch.clone()) }
+    let source_id = g(raw, "source_project_id")
+    let target_id = g(raw, "target_project_id")
+    if int(source_id.clone()).is_some() && lab_js_equal(source_id, target_id) {
+        let owner = lab_js_string(g(ref, "owner"))
+        let repo = lab_js_string(g(ref, "repo"))
+        out = with(out, "headRepository", s("$owner/$repo"))
+    } else if source_path is .Some(path) { out = with(out, "headRepository", s(path)) }
+    let target_branch = g(raw, "target_branch")
+    if is_text(target_branch) && !text(target_branch).is_empty() { out = with(out, "base", target_branch.clone()) }
+    let notes = g(raw, "user_notes_count")
+    if int(notes).is_some() { out = with(out, "activity", notes.clone()) }
+    out
+}
+fn lab_live_issue_summary(ref: std.json.Value, raw: std.json.Value) -> std.json.Value {
+    if !raw.is_object() || int(g(raw, "iid")).is_none() { return .Null }
+    let title = g(raw, "title")
+    let state_raw = g(raw, "state")
+    obj([("owner", g(ref, "owner")), ("repo", g(ref, "repo")), ("number", g(raw, "iid")),
+        ("title", if is_text(title) { s(text(title)) } else { s("") }),
+        ("state", s(if is_text(state_raw) && text(state_raw) == "opened" { "open" } else { "completed" }))])
+}
+fn lab_fork_source_path(api: LabApi, raw: std.json.Value) -> Option<str> needs { Host } fails { Fail } {
+    if !raw.is_object() { return .None }
+    let state = g(raw, "state")
+    let source_id = g(raw, "source_project_id")
+    let target_id = g(raw, "target_project_id")
+    if !(is_text(state) && text(state) == "merged") || !lab_int_nonneg(source_id) || lab_js_equal(source_id, target_id) {
+        return .None
+    }
+    let got = lab_get(api, lab_project_path(source_id), []) catch {
+        Fail { message, code, status, upstream, kind, extra, body, unapplied } => {
+            if status == 401 || upstream == 401 { fail Fail { message, code, status, upstream, kind, extra, body, unapplied } }
+            return .None
+        },
+    }
+    let path = lab_strong_text(g(got.value, "path_with_namespace"))
+    if path.is_empty() { .None } else { .Some(path) }
+}
+pub fn lab_live_impl(session: Session, refs: Vec<std.json.Value>, issues: Vec<std.json.Value>, discussions: Vec<std.json.Value>, details: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let _ = discussions
+    let api = lab_api(session)
+    let valid_refs: Vec<std.json.Value> = []
+    for ref in refs { if truthy(ref) { valid_refs.push(ref.clone()) } }
+    let mr_calls: Vec<LabCall> = []
+    for ref in valid_refs.clone() {
+        let owner = lab_js_string(g(ref, "owner"))
+        let repo = lab_js_string(g(ref, "repo"))
+        let number = lab_js_string(g(ref, "number"))
+        mr_calls.push(LabCall { path: "projects/${component("$owner/$repo")}/merge_requests/${component(number)}" })
+    }
+    let mr_heard = lab_many(api.clone(), mr_calls, 4)
+    let summaries: Vec<std.json.Value> = []
+    for i in 0..valid_refs.len() {
+        let ref = valid_refs[i].clone()
+        let got = match mr_heard[i].clone() {
+            .Ok(x) => x,
+            .Err(why) => {
+                if why.status == 401 || why.upstream == 401 { fail why }
+                continue
+            },
+        }
+        let result = lab_live_one_mr_from(api.clone(), ref, got.value, details) catch {
+            Fail { message, code, status, upstream, kind, extra, body, unapplied } => {
+                if status == 401 || upstream == 401 { fail Fail { message, code, status, upstream, kind, extra, body, unapplied } }
+                continue
+            },
+        }
+        if !gone(result) { summaries.push(result) }
+    }
+    let valid_issues: Vec<std.json.Value> = []
+    for ref in issues { if truthy(ref) { valid_issues.push(ref.clone()) } }
+    let issue_calls: Vec<LabCall> = []
+    for ref in valid_issues.clone() {
+        let owner = lab_js_string(g(ref, "owner"))
+        let repo = lab_js_string(g(ref, "repo"))
+        let number = lab_js_string(g(ref, "number"))
+        issue_calls.push(LabCall { path: "projects/${component("$owner/$repo")}/issues/${component(number)}" })
+    }
+    let issue_heard = lab_many(api.clone(), issue_calls, 4)
+    let issue_summaries: Vec<std.json.Value> = []
+    for i in 0..valid_issues.len() {
+        let got = match issue_heard[i].clone() {
+            .Ok(x) => x,
+            .Err(why) => {
+                if why.status == 401 || why.upstream == 401 { fail why }
+                continue
+            },
+        }
+        let result = lab_live_issue_summary(valid_issues[i].clone(), got.value)
+        if !gone(result) { issue_summaries.push(result) }
+    }
+    obj([("summaries", list(summaries)), ("issueSummaries", list(issue_summaries))])
+}
+fn lab_live_one_mr_from(api: LabApi, ref: std.json.Value, raw: std.json.Value, details: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let owner = lab_js_string(g(ref, "owner"))
+    let repo = lab_js_string(g(ref, "repo"))
+    let path = "$owner/$repo"
+    let source_path = lab_fork_source_path(api.clone(), raw.clone())?
+    let summary = lab_live_mr_summary(api, ref, raw.clone(), source_path)
+    if gone(summary) { return .Null }
+    if details {
+        let detail = lab_merge_request_details(api, path, raw)
+        let out = with(summary, "failedChecks", g(detail, "failedChecks"))
+        with(out, "recentActivity", g(detail, "recentActivity"))
+    } else { summary }
+}
