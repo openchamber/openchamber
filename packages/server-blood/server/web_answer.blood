@@ -283,6 +283,13 @@ priv fn web_uncached(route: u32) -> bool {
     route == 47 || (route >= 201 && route <= 205) || route == 167 || route == 1901
 }
 
+// The request named no machine or extension, or its body never became one.
+priv fn web_guest_unnamed(path: str, kind: str) -> bool {
+    let parts = path["/api/openchamber/nodes/".len()..path.len()].clone().split("/")
+    if kind.starts_with("text/html") || parts.is_empty() || parts[0].len() != 12 || !ph_hex(parts[0], 12) { return true }
+    parts.len() > 3 && !node_guest_id(parts[2])
+}
+
 priv fn web_private(path: str) -> bool {
     for prefix in ["/api/openchamber-account", "/api/openchamber/nodes", "/api/openchamber/node/", "/api/client-auth/", "/api/quota/",
         "/api/fs/directory-stat", "/api/fs/search", "/api/fs/find-in-files", "/api/fs/raw", "/api/fs/preview/", "/api/git/", "/api/source-control/", "/api/github/", "/api/guests", "/api/guest-files/", "/api/browser-control/", "/api/desktop/",
@@ -393,7 +400,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
     // Calls to an extension of another machine, and a folder another computer adds here.
     let passed = ask.path == "/api/openchamber/node/projects/register" ||
         ask.path == "/api/openchamber/node/session-move/v3" && head.status == 403 ||
-        ask.path.starts_with("/api/openchamber/nodes/") && ask.path.contains("/guests") && (!ask.read || head.status == 400)
+        ask.path.starts_with("/api/openchamber/nodes/") && ask.path.contains("/guests") && head.status == 400 && web_guest_unnamed(ask.path, head.headers.get("content-type") ?? "")
     if head.headers.get("cache-control") == .Some("no-store") && (passed || !web_private(ask.path) || git_public || batch_refused || (ask.path == "/api/permission-auto-accept" && head.status != 200) || (rules.open && head.status == 401 && ask.route != 1901 && ask.path.starts_with("/api/"))) { head.headers.remove("cache-control") }
     if web_squeezes(rules, ask, head.headers.get("content-type") ?? "", head.headers.get("cache-control") ?? "",
         head.headers.get("content-range").is_some()) && (ask.path != "/robots.txt" || !ask.read) &&

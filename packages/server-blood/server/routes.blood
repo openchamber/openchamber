@@ -59,7 +59,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
     theme_change: std.sync.Shared<std.sync.Mutex<bool>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
     output: std.sync.Shared<std.sync.Mutex<GitOutput>>, voice: std.sync.Shared<std.sync.Mutex<VoiceHost>>,
     uploads: std.sync.Channel<UploadJob>, bells: std.sync.Shared<Bells>, skills: std.sync.Shared<std.sync.Mutex<Skills>>): http.Exchange, http.Ticker
-    needs { occrypt.Crypto, std.sys.Stdio, AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.os.Libc, pty.PtySys, octerminal.ProcessTable, tls.Tls } {
+    needs { occrypt.Crypto, MoveWriters, std.sys.Stdio, AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.os.Libc, pty.PtySys, octerminal.ProcessTable, tls.Tls } {
     let peers: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new(Vec.new_linear<Peer>())
     let previews: std.sync.Mutex<PreviewTunnels> = std.sync.Mutex.new(PreviewTunnels { live: Vec.new_linear<PreviewBridge>() })
     defer preview_shutdown(move previews)
@@ -783,7 +783,6 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         if flush || context_pending || !notices.is_empty() || !scheduled.is_empty() {
             pages.with_mutex { mut p => control_tick(mut p, notices, scheduled, config.root) }
         }
-        if flush { pages.with_mutex { mut p => notice_tick(mut p) } }
         // A restored queue needs the same live evidence even before a browser connects.
         let wanted = links.with_mutex { mut owner => children_needed(owner) }
         let indexing = pages.with_mutex { mut p => p.indexing.generation != 0 && !p.connected }
@@ -1035,10 +1034,11 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
 
     fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
         if flight.raw() != meta.request_id || !call_live(pages, meta) { return .Abort }
-        // A waiting body is asked again on every turn. Desktop work comes from the feed.
-        if meta.route_id != 1597 && meta.route_id != 181 { pace_hot(pace,std.sys.Clock.now() / 1000000) }
+        // A waiting body is asked again on every turn. Desktop work and notices come from the feed.
+        if meta.route_id != 1597 && meta.route_id != 1760 && meta.route_id != 181 { pace_hot(pace,std.sys.Clock.now() / 1000000) }
         if meta.route_id == 18 || meta.route_id == 1783 { return chat_pull(pages, meta.request_id, mut out) }
         if meta.route_id == 2 || meta.route_id == 407 { return node_event_pull(meta,config,pages,mut out) }
+        if meta.route_id == 1760 { return pages.with_mutex { mut p => notice_pull(mut p,meta.request_id,std.sys.Clock.now(),mut out) } }
         if meta.route_id == 181 { return pages.with_mutex { mut p => ask_pull(mut p.agent_asks, meta.request_id, std.sys.Clock.now(), mut out) } }
         if meta.route_id == 410 { return tool_pull(meta, config, pages, mut out) }
         if meta.route_id == 1597 {
@@ -1295,6 +1295,9 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         }
         if proxy_route(req, path) {
             if trust_guard(req, config) is .Some(answer) { return .Reply(answer) }
+            let gate = move_writer_enter(config, req)
+            move_writer_leave(gate)
+            if move_writer_denied(gate) is .Some(answer) { return .Reply(answer) }
         }
         if ocgit.owns(path) {
             return .Reply(problem(503, "Git worker unavailable"))

@@ -38,7 +38,7 @@ priv fn notice_plain(payload: str) -> str {
 }
 
 // `nodes`: this caller also sees paired machines. `paired`: the caller is a
-// machine itself and gets only the sessions its event stream carries.
+// machine itself and gets everything of this one, in whatever folder.
 priv fn status_snapshot(mut p: Pages, req: http.Request, config: Access, nodes: bool = false, paired: bool = false) -> http.Response needs { std.sys.Clock } {
     let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
     p.activity.cleanup(now)

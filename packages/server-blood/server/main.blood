@@ -364,6 +364,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let cleaning = fork { chat_cleanup_loop(config, pages, queue, bells) }
             let recovery_loops = fork { recovery_loop(config, pages, queue, bells) }
             let trees = fork { provide { std.sys.Env.Fixed(tree_env.clone()) } { tree_setup_lanes(config, pages, queue, bells) } }
+            let moves = fork { provide { std.sys.Env.Fixed(tree_env.clone()) } { move_loop(config, pages, queue, bells) } }
             let renames = fork { rename_loop(config, tree_env.clone(), pages, queue, bells) }
             let inside = fork { space_inside_loop(config, pages, queue, handle, bells) }
             defer {
@@ -460,6 +461,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move recovery_loops)
                 std.tasks.Task.join_ok<()>(move trees)
                 std.tasks.Task.join_ok<()>(move inside)
+                std.tasks.Task.join_ok<()>(move moves)
                 std.tasks.Task.join_ok<()>(move renames)
                 std.tasks.Task.join_ok<()>(move scheduled)
                 std.tasks.Task.join_ok<()>(move waits)
@@ -900,7 +902,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                         automation_clock_restore(config,pages,children,report_zone(reports))
                     }
                 }
-                provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages, http.next_client_issuer()), MoveClient(config) } {
+                provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages, http.next_client_issuer()), MoveBook(config), MoveClient(config) } {
                     let walks = walk_owner(config)
                     defer { let _ = walks.into_inner() }
                     let pending = std.sync.Channel.new<u64>(64)
@@ -1068,7 +1070,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                 std.tasks.Task.join_ok<()>(move third)
                 std.tasks.Task.join_ok<()>(move fourth)
             }
-            if config.local_guests || local_answer_listener(config) {
+            if config.local_guests || local_share_listener(config) {
                 let access = config.clone()
                 let writer = writer_open(mut access,"wait.lock") ?? return false
                 defer writer_close(move writer)

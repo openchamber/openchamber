@@ -9,7 +9,6 @@ priv shareable extern service LaunchImage {
     fn account_event(event:[u8]) = "oclaunch_account_event"
     fn store(profile:[u8], mut out:[u8]) -> u64 = "oclaunch_store"
     fn update_attach() -> i32 = "oclaunch_update_attach"
-    fn update_tag(canary:i32, mut out:[u8]) -> u64 = "oclaunch_update_tag"
     fn update_submit(target:[u8]) -> i32 = "oclaunch_update_submit"
     fn delivery_attach() -> i32 = "oclaunch_delivery_attach"
     fn delivery(request:[u8]) -> i32 = "oclaunch_delivery"

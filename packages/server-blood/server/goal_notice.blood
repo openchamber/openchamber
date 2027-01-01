@@ -46,6 +46,6 @@ priv fn goal_notice(config: Access, event: NoticeEvent, settings: std.json.Value
     if push_get(settings,"notifyOnSubtasks") == .Bool(false) && !notice_owner(session).is_empty() { return }
     let title = goal_title(notice_locale(push_text(settings,"locale")),event.header)
     let phone = if event.text.is_empty() { title.clone() } else { notice_phone(title,event.text) }
-    notice_send(event,settings,PushNotice { title: title.clone(), scenario: title, body: event.text.clone(), phone, session: event.session.clone(),
+    notice_send(event,settings,PushNotice { title: title.clone(), scenario: title, body: event.text.clone(), phone, session: event.session.clone(), name: push_text(session,"title").trim(),
         tag: "goal-${event.session}", url: "/?session=${event.session}" },queue)
 }

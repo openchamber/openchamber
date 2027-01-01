@@ -236,9 +236,8 @@ priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO } {
         if p.browser_commands.beats.remove(ticket.id) is .Some(beat) {
             p.revoked.insert(beat.conn.raw(), beat.conn)
         }
-        if p.notice_streams.remove(ticket.id) is .Some(stream) {
-            p.revoked.insert(stream.conn.raw(), stream.conn)
-        }
+        // Its next pull finds nothing and closes the connection.
+        let _ = p.notice_streams.remove(ticket.id)
     }
     let kept: Vec<u64> = []
     p.archiving.for_each { conn, ticket => if ticket.browser == browser { kept.push(conn) } }
