@@ -19,8 +19,9 @@ export type Control =
   | { do: 'set'; path: string; body: Json }
   // What a script automation has come to. `null` deletes it.
   | { do: 'automation'; id: string; change: Json }
-  // Background work OpenCode lists. A shell nobody lists is gone.
+  // An instruction entry a chat already has.
   | { do: 'entry'; id: string; key: string; value: string }
+  // Background work OpenCode lists. A shell nobody lists is gone.
   | { do: 'jobs'; jobs: { id: string; kind: string; sessionID: string; status?: string; command?: string; title?: string; childSessionID?: string }[] }
   | { do: 'stream'; open: boolean };
 
