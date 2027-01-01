@@ -41,7 +41,7 @@ const files: Record<string, Json> = {
 const roles: Role[] = ['owner', 'none', 'wrong cookie', 'foreign origin', 'no origin', 'device', 'hub', 'revoked'];
 const ask = ([method, path, body]: Row, as: Role): Ask => ({ method, path, as, ...(body === undefined ? {} : { body }) });
 const broken = ([method, path]: Row, as: Role): Ask => ({ method, path, as, raw: '{"a"', type: 'application/json' });
-const scene = (id: string, steps: Step[]): Scene => ({ id: `access-${id}`, steps, files, settings: { agentMemoryToolEnabled: true }, watch: ['^projects/', 'memory'] });
+const scene = (id: string, steps: Step[]): Scene => ({ id: `access-${id}`, steps, files, settings: { agentMemoryToolEnabled: true }, watch: ['^projects/', '^memory'] });
 
 export const scenes: Scene[] = roles.flatMap((role) => {
   const name = role.replace(' ', '-');

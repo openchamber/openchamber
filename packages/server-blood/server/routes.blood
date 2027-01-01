@@ -394,15 +394,15 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, named_body(WEB_WIRE))?
         b.add(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, named_body(WEB_WIRE))?
         b.add(http.Method.Patch, "/api/project-context/{projectId}/todos/{item}", 1253, named_body(WEB_WIRE))?
-        b.add(http.Method.Delete, "/api/project-context/{projectId}/todos/{item}", 1254, named_read(read))?
+        b.add(http.Method.Delete, "/api/project-context/{projectId}/todos/{item}", 1254, named_body(WEB_WIRE))?
         b.add(http.Method.Post, "/api/project-context/{projectId}/notes", 1255, named_body(WEB_WIRE))?
         b.add(http.Method.Patch, "/api/project-context/{projectId}/notes/{item}", 1256, named_body(WEB_WIRE))?
-        b.add(http.Method.Delete, "/api/project-context/{projectId}/notes/{item}", 1257, named_read(read))?
+        b.add(http.Method.Delete, "/api/project-context/{projectId}/notes/{item}", 1257, named_body(WEB_WIRE))?
         b.add(http.Method.Post, "/api/project-context/{projectId}/plans", 1258, named_body(WEB_WIRE))?
         b.add(http.Method.Get, "/api/project-context/{projectId}/plans/{item}", 1259, named_read(read))?
         b.add(http.Method.Put, "/api/project-context/{projectId}/plans/{item}", 1260, named_body(WEB_WIRE))?
         b.add(http.Method.Patch, "/api/project-context/{projectId}/plans/{item}", 1261, named_body(WEB_WIRE))?
-        b.add(http.Method.Delete, "/api/project-context/{projectId}/plans/{item}", 1262, named_read(read))?
+        b.add(http.Method.Delete, "/api/project-context/{projectId}/plans/{item}", 1262, named_body(WEB_WIRE))?
         b.add(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/share", 1263, named_body(WEB_WIRE))?
         b.add(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/unshare", 1264, named_body(WEB_WIRE))?
         b.add(http.Method.Put, "/api/project-context/{projectId}/plans/{item}/session", 1265, named_body(WEB_WIRE))?

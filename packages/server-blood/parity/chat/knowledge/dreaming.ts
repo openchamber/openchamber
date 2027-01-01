@@ -15,7 +15,7 @@ const end = (text: string, outcome: 'succeeded' | 'failed' = 'succeeded', reason
 // A pass that changed nothing tells nobody, so only the record is there to wait for.
 const written: Step = { sleep: 4000 };
 const seen: Step[] = [{ path: `/api/agent-memory/all?projectId=${P}` }, { path: '/api/session/active' }, { path: '/api/session?limit=50' }, { look: 'after' }];
-const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `memory-dreaming-${id}`, steps, watch: ['^projects/', 'memory'], ...more });
+const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `memory-dreaming-${id}`, steps, watch: ['^projects/', '^memory'], ...more });
 
 export const scenes: Scene[] = [
   // Both memories are due. The chosen model and its variant are used.

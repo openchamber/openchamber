@@ -54,7 +54,7 @@ priv fn dream_call(config: Access, method: str, path: str, folder: str, body: Op
     needs { http.Client } fails { DreamStop } {
     let here = config.clone()
     here.root = folder.clone()
-    let req = signed_request(here, path, body, method == "DELETE") ?? fail DreamStop.Failed("fetch failed")
+    let req = signed_request(here, path, body, method == "DELETE", false, method == "POST") ?? fail DreamStop.Failed("fetch failed")
     let reply = opencode_execute(req.with_max_response_bytes(67108864).with_timeout(http.ClientTimeout {
         connect_ms: ms, headers_ms: ms, idle_ms: ms, total_ms: ms
     })) catch {
@@ -209,7 +209,7 @@ priv fn dream_prompt(turn: DreamTurn, pass: ocmemory.Pass) -> str {
     if turn.project { out.push("\n$DREAM_DOCS") }
     out.push("\n\n$DREAM_END")
     if pass.lines("project", dream_day) is .Some(rows) { out.push("\n\n## Project memory (scope \"project\", project at ${turn.place.folder})\n\n$rows") }
-    if pass.lines("global", dream_day) is .Some(rows) { out.push("\n\n## The user's memory (scope \"global\")\n\n$rows") }
+    if pass.lines("global", dream_day) is .Some(rows) { out.push("${if turn.project { "" } else { "\n" }}\n## The user's memory (scope \"global\")\n\n$rows") }
     out
 }
 

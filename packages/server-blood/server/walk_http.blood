@@ -17,6 +17,7 @@ priv struct WalkOwner {
     pub engine: ocwalkthrough.Engine
     pub queued: Map<u64,WalkJob> = Map.new()
     pub stopped: bool = false
+    pub pruned: bool = false
 }
 
 priv fn walk_owner(config: Access) -> std.sync.Mutex<WalkOwner> {
@@ -131,6 +132,8 @@ priv fn walk_begin(mut owner: WalkOwner, auth: ocwalkthrough.Authority, method: 
     meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     pending: std.sync.Channel<u64>) -> ocwalkthrough.Step needs { std.sys.Fs } {
     let step = owner.engine.begin(auth,method,path,input)
+    // The first request clears what is kept for folders that are gone.
+    if !owner.pruned { owner.pruned = true; let _ = owner.engine.prune() }
     let id = match step {
         .Join(n) => n,
         .Collect(t) => if t.operation == "generate" { t.id } else { 0u64 },
