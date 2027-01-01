@@ -93,7 +93,7 @@ priv fn rewrite(file: Loop, enabled: bool) -> str {
 priv fn belongs(t: std.json.Value, ctx: Context) -> bool {
     let device = text(t,"runsOn")
     // Web stores the account device ID here, which is not the machine ID.
-    if device.is_empty() || device == (if ctx.sync_device.is_empty() { ctx.machine } else { ctx.sync_device }) || ctx.devices.contains(device) { return true }
+    if device.is_empty() || device == (if ctx.sync_device.is_empty() { ctx.machine } else { ctx.sync_device }) { return true }
     // Import never enables a task here, so an enabled one was turned on here.
     ctx.signed_out && text(t,"loopFile").is_empty() && (yes(t,"enabled") || yes(t,"takenOver"))
 }
@@ -111,12 +111,6 @@ priv fn synced(t: std.json.Value) -> bool {
 // Web's toggleWithoutDevice: remember that this device took the task over,
 // so the next account sync can claim it.
 priv fn take_over(mut task: std.json.Value, old: std.json.Value, ctx: Context) {
-    if ctx.signed_out && !ctx.device.is_empty() {
-        let runs = if old.is_null() || yes(task,"enabled") && !yes(old,"enabled") || claimed(old,ctx) { ctx.device.clone() } else { text(old,"runsOn") }
-        put(mut task,"runsOn",if runs.is_empty() { .Null } else { .Str(runs.clone()) })
-        put(mut task,"syncEnabled",.Bool(if runs == ctx.device { yes(task,"enabled") } else { yes(old,"syncEnabled") }))
-        return
-    }
     if !ctx.signed_out || !synced(old) || yes(task,"enabled") == yes(old,"enabled") { return }
     if yes(task,"enabled") {
         put(mut task,"takenOver",.Bool(true))
@@ -127,18 +121,11 @@ priv fn take_over(mut task: std.json.Value, old: std.json.Value, ctx: Context) {
     put(mut task,"syncEnabled",.Bool(false))
 }
 
-// Web's belongsHere.
-priv fn claimed(t: std.json.Value, ctx: Context) -> bool {
-    if yes(t,"enabled") || yes(t,"takenOver") { return true }
-    let device = text(t,"runsOn")
-    if device.is_empty() { get(t,"syncEnabled") != .Bool(false) } else { ctx.devices.contains(device) }
-}
-
 priv fn binding(list: Vec<std.json.Value>, file: Loop, name: str, ctx: Context) -> u64 {
     for i in 0..list.len() { if text(list[i],"loopFile") == file.path { return i } }
     for i in 0..list.len() {
         let t = list[i]
-        if !file.synced && !name.is_empty() && text(t,"name") == name && text(t,"loopFile").is_empty() && !yes(t,"takenOver") && belongs(t,ctx) { return i }
+        if !name.is_empty() && text(t,"name") == name && text(t,"loopFile").is_empty() && !yes(t,"takenOver") && belongs(t,ctx) { return i }
     }
     list.len()
 }
@@ -152,22 +139,18 @@ priv fn reconcile(mut p: Project, ctx: Context, now: u64) -> bool {
     }
     for t in tasks(p) {
         let path = text(t,"loopFile")
-        // The binding of another device is made anew, or waits without its file.
-        let foreign = ctx.signed_out && !ctx.device.is_empty() && !path.is_empty() && !belongs(t,ctx)
-        if path.is_empty() || seen.contains(path) && !foreign { list.push(t.clone()) }
+        if path.is_empty() || seen.contains(path) { list.push(t.clone()) }
     }
     for f in ctx.loops {
         let draft = parse_loop(f) ?? .Null
         let name = text(draft,"name")
         let i = binding(list,f,name,ctx)
         let old = list.get(i) ?? .Null
-        let own = belongs(old,ctx)
-        if !own && !ctx.signed_out { return false }
+        if !belongs(old,ctx) { return false }
         let scope = if f.personal { "user" } else { "project" }
-        let id = if old.is_null() && f.synced { "loop:account:${std.enc.hex_32(std.crypto.sha256(f.path[(f.path.rfind("/") ?? 0) + 1..]))}" }
-            else if old.is_null() { "loop:${scope}:$name" } else { text(old,"id") }
+        let id = if old.is_null() { "loop:${scope}:$name" } else { text(old,"id") }
         let approval = text(get(p.config,"loopApprovals"),f.path)
-        let approved = f.personal && !f.held || !f.personal && (!f.fingerprint.is_empty() && approval == f.fingerprint)
+        let approved = f.personal || (!f.fingerprint.is_empty() && approval == f.fingerprint)
         let updated = definition(old,id,draft,true,ctx.timezone,now)
         if !draft.is_null() && updated is .Ok(t) {
             let row = t.clone()
@@ -179,10 +162,8 @@ priv fn reconcile(mut p: Project, ctx: Context, now: u64) -> bool {
             }
             put(mut row,"loopFile",.Str(f.path.clone()))
             put(mut row,"enabled",.Bool(approved && yes(draft,"enabled")))
-            if own {
-                put(mut row,"runsOn",.Null)
-                put(mut row,"syncEnabled",.Null)
-            }
+            put(mut row,"runsOn",.Null)
+            put(mut row,"syncEnabled",.Null)
             if i == list.len() {
                 if find(list,id) < list.len() { return false }
                 list.push(row)
@@ -253,10 +234,6 @@ priv fn change_loop(mut p: Project, s: Scope, ctx: Context, op: str, task: std.j
         if enabled && op == "schedule.toggle" && !f.personal {
             return error(409,"\"${text(task,"name")}\" comes from this repository. Enable it in Scheduled tasks.")
         }
-        if enabled && op == "schedule.toggle" && s.access.caller == .Hub && f.synced && f.held {
-            let why = "\"${text(task,"name")}\" came from another device and needs this machine's approval. Enable it in Scheduled tasks on this machine."
-            return result(409,"{\"error\":${std.json.encode(why)},\"code\":\"approve_on_machine\"}")
-        }
         if enabled && !f.personal && f.fingerprint.is_empty() { return error(503,"Loop approval unavailable") }
         let updated = ctx.clone()
         updated.loops = []
@@ -266,7 +243,6 @@ priv fn change_loop(mut p: Project, s: Scope, ctx: Context, op: str, task: std.j
             else if !remove {
                 let changed = item.clone()
                 changed.markdown = replacement.clone()
-                if enabled { changed.held = false }
                 updated.loops.push(changed)
             }
         }

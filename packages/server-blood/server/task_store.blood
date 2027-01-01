@@ -26,7 +26,25 @@ priv fn task_fault(message: str) -> ServiceStop { ServiceStop { status: 0, messa
 
 priv fn task_chats(config: Access) -> str { ocknowledge.project_id(chats_root(config)) }
 
-priv fn task_devices(_config: Access) -> octasks.Devices { octasks.Devices {} }
+/// The account device of this process and the ones it was before. Account sync
+/// writes the file, and what another process left there says nothing.
+priv fn task_devices(config: Access) -> octasks.Devices needs { std.sys.Fs } {
+    let file = "${config.profile.path}/projects/.account-sync/this-device.json"
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(file, 65536) else { return octasks.Devices {} }
+    let value = std.json.Value.parse(bytes.to_str() ?? "") ?? return octasks.Devices {}
+    if octasks.text(value, "process") != "${own_pid()}" { return octasks.Devices {} }
+    octasks.Devices { own: octasks.text(value, "device"), known: std.json.decode<Vec<str>>(octasks.get(value, "devices").encode()) ?? [] }
+}
+
+/// What another device calls a project: the repository when that is known.
+priv fn task_scope_name(config: Access, project: str) -> str needs { std.sys.Fs } { ocknowledge.storage(config.profile.path, project).id }
+
+/// A task of another device as this one keeps it. What its runs left stays.
+priv fn task_synced(config: Access, old: std.json.Value, id: str, given: std.json.Value) -> std.json.Value needs { std.sys.Fs, std.sys.Clock } {
+    let task = octasks.normalize(given, old, task_rules(config, id, false)) catch { octasks.Invalid { .. } => return .Null }
+    if !old.is_null() { octasks.set(mut task, "state", octasks.get(old, "state")) }
+    task
+}
 
 priv fn task_name_fits(id: str) -> bool {
     for c in id.chars() {
@@ -225,11 +243,12 @@ priv fn task_gone_row(cells: Vec<str>) -> std.json.Value {
 priv fn task_gone_begin(config: Access, project: str, ids: Vec<str>)
     needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
     if ids.is_empty() { return }
+    let scope = task_scope_name(config, project)
     task_gone_change(config, { doc =>
         let next = doc.clone()
-        let pending = task_gone_without(octasks.get(doc, "pending"), project, ids)
-        for id in ids { pending.push(task_gone_row([project.clone(), project.clone(), id.clone()])) }
-        octasks.set(mut next, "deleted", octasks.list(task_gone_without(octasks.get(doc, "deleted"), project, ids)))
+        let pending = task_gone_without(octasks.get(doc, "pending"), scope, ids)
+        for id in ids { pending.push(task_gone_row([project.clone(), scope.clone(), id.clone()])) }
+        octasks.set(mut next, "deleted", octasks.list(task_gone_without(octasks.get(doc, "deleted"), scope, ids)))
         octasks.set(mut next, "pending", octasks.list(pending))
         next
     })?
@@ -237,12 +256,13 @@ priv fn task_gone_begin(config: Access, project: str, ids: Vec<str>)
 
 priv fn task_gone_end(config: Access, project: str, ids: Vec<str>) needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if ids.is_empty() { return }
+    let scope = task_scope_name(config, project)
     let _ = try task_gone_change(config, { doc =>
         let next = doc.clone()
-        let deleted = task_gone_without(octasks.get(doc, "deleted"), project, ids)
-        for id in ids { deleted.push(task_gone_row([project.clone(), id.clone()])) }
+        let deleted = task_gone_without(octasks.get(doc, "deleted"), scope, ids)
+        for id in ids { deleted.push(task_gone_row([scope.clone(), id.clone()])) }
         octasks.set(mut next, "deleted", octasks.list(deleted))
-        octasks.set(mut next, "pending", octasks.list(task_gone_without(octasks.get(doc, "pending"), project, ids)))
+        octasks.set(mut next, "pending", octasks.list(task_gone_without(octasks.get(doc, "pending"), scope, ids)))
         next
     })
 }
@@ -250,9 +270,10 @@ priv fn task_gone_end(config: Access, project: str, ids: Vec<str>) needs { std.s
 // A task saved again is no longer deleted.
 priv fn task_forget_gone(config: Access, project: str, id: str) needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !(std.sys.Fs.exists(task_gone_file(config)) ?? false) { return }
+    let scope = task_scope_name(config, project)
     let _ = try task_gone_change(config, { doc =>
-        let deleted = task_gone_without(octasks.get(doc, "deleted"), project, [id.clone()])
-        let pending = task_gone_without(octasks.get(doc, "pending"), project, [id.clone()])
+        let deleted = task_gone_without(octasks.get(doc, "deleted"), scope, [id.clone()])
+        let pending = task_gone_without(octasks.get(doc, "pending"), scope, [id.clone()])
         if deleted.len() == octasks.get(doc, "deleted").len() && pending.len() == octasks.get(doc, "pending").len() { return .Null }
         let next = doc.clone()
         octasks.set(mut next, "deleted", octasks.list(deleted))
@@ -405,7 +426,7 @@ priv fn task_cleanups(config: Access) -> Vec<std.json.Value> needs { std.sys.Fs 
         let doc = (task_document("$folder/${entry.name}") catch { ServiceStop { .. } => .None }) ?? continue
         for row in octasks.rows(octasks.get(doc, "scheduledWorktreeCleanups")) {
             if !task_cleanup_fits(row) { continue }
-            let own = task_path(config, octasks.text(row, "projectID")) ?? ""
+            let .Ok(own) = try task_path(config, octasks.text(row, "projectID")) else { continue }
             if own == "$folder/${entry.name}" { out.push(row.clone()) }
         }
     }

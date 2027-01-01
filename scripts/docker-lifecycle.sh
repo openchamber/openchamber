@@ -77,7 +77,7 @@ const phase = process.argv[2];
 const historical = process.argv[3] === 'true' && phase !== 'recreate';
 const health = await request(historical ? '/api/system/info' : '/health');
 assert.equal(health.runtime, 'web');
-const launch = historical ? health.containerInstanceId : health.serverId;
+const launch = (await request('/api/system/info')).containerInstanceId;
 assert.ok(launch);
 if (historical) {
   // The old image's healthcheck only waits for the UI listener.
