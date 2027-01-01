@@ -674,7 +674,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if !valid { return .Reply(problem(401, "Authentication required")) }
         return .Proceed
     }
-    if (req.route_id >= 710 && req.route_id <= 718) || req.route_id == 881 || req.route_id == 882 || req.route_id == 655 || voice_read_route(req.route_id) || voice_speech_route(req.route_id) || (req.route_id >= 530 && req.route_id <= 549) {
+    if req.route_id == 881 || req.route_id == 882 || req.route_id == 655 || voice_read_route(req.route_id) || voice_speech_route(req.route_id) {
         if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
             return .Reply(problem(404, "Not found"))
         }
@@ -686,7 +686,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             return .Proceed
         }
         if !valid { return .Reply(problem(401, "Authentication required")) }
-        if (req.route_id == 714 || req.route_id == 882 || req.route_id == 1714 || (req.route_id >= 538 && req.route_id <= 655)) && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        if (req.route_id == 882 || req.route_id == 1714 || (req.route_id >= 538 && req.route_id <= 655)) && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
             return .Reply(problem(415, "Expected application/json"))
         }
         return .Proceed
@@ -766,20 +766,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         return .Proceed
     }
-    if req.route_id >= 680 && req.route_id <= 699 {
-        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
-            return .Reply(problem(404, "Not found"))
-        }
-        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-            return .Reply(problem(400, "Ambiguous credentials"))
-        }
-        if !valid { return .Reply(problem(401, "Authentication required")) }
-        if req.route_id >= 688 && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return .Reply(problem(415, "Expected application/json"))
-        }
-        return .Proceed
-    }
-    if (req.route_id >= 450 && req.route_id <= 453) || (req.route_id >= 500 && req.route_id <= 505) || forge_route(req.route_id) {
+    if req.route_id == 453 {
         if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
             return .Reply(problem(404, "Not found"))
         }
@@ -797,19 +784,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) }
     }
     if space_route(req.route_id) { return space_admit(req,fields,config,valid) }
-    if (req.route_id >= 740 && req.route_id <= 763) || hub_route(req.route_id) {
-        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
-            return .Reply(problem(404, "Not found"))
-        }
-        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-            return .Reply(problem(400, "Ambiguous credentials"))
-        }
-        if !valid { return .Reply(problem(401, "Authentication required")) }
-        if !hub_status_route(req.route_id) && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return .Reply(problem(415, "Expected application/json"))
-        }
-        return .Proceed
-    }
     if local_timer_route(req.route_id) {
         if !(config.managed || (schedule_core(config) && (schedule_route(req.route_id) || pull_watch_route(req.route_id)))) || config.supervised.is_some() ||
             !config.satellite.is_empty() || !config.move_session.is_empty() {

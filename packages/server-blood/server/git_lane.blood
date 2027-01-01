@@ -16,8 +16,6 @@ priv enum GitPart {
     // Plans, states, sign-ins for Git and cancels: a transfer may be waiting
     // for them, so they never wait for one.
     Cancel,
-    // Not Git: see github_desk.blood.
-    GitHub,
     // Not Git, but it too waits for another server, for minutes at worst.
     Speech,
     // OpenCode or a worktree checkout can wait for minutes.
@@ -37,7 +35,6 @@ priv fn git_part(id: u32) -> Option<GitPart> {
     if (id >= 181 && id <= 183) || (id >= 2181 && id <= 2184) { return .Some(.Control) }
     if ext_slow(id) { return .Some(.Extension) }
     if forward_slow(id) || id == 1299 { return .Some(.Forward) }
-    if hub_route(id) { return .Some(.GitHub) }
     if forge_wide(id) || tracker_route(id) { return .Some(.Control) }
     if id != 394 && git_net_route(id) && git_net_route_id(id) != 400 && id != 403 { return .Some(.Cancel) }
     // A phone's sign-up waits for the push relay.
@@ -45,8 +42,7 @@ priv fn git_part(id: u32) -> Option<GitPart> {
     if quota_slow(id) || quota_credential_slow(id) || id == 1872 { return .Some(.Usage) }
     if id != 394 && git_net_route(id) || sb_route(id) { return .Some(.Network) }
     if id == 280 || id == 282 || (id >= 284 && id <= 286) { return .Some(.Worktree) }
-    if id == 4 || id == 394 || id == 1709 || repo_route(id) || forge_route(id) || (id >= 450 && id <= 452) || (id >= 500 && id <= 505) ||
-        (id >= 530 && id <= 549) || (id >= 680 && id <= 699) || (id >= 710 && id <= 718) || (id >= 740 && id <= 763) {
+    if id == 4 || id == 394 || id == 1709 || repo_route(id) {
         return .Some(.Repository)
     }
     .None

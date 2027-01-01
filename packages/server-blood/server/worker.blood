@@ -310,19 +310,8 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             }
             return .Reply(move response)
         }
-        if meta.route_id == 710 || meta.route_id == 711 || meta.route_id == 716 || (meta.route_id >= 530 && meta.route_id <= 549) ||
-            ((meta.route_id == 450 || meta.route_id == 451) && req.param(0) == .Some("gitlab")) {
-            provide { std.sys.Env.Fixed(scm_env.clone()) } {
-                return repo.with { mut _state => http.Outcome.Reply(gl_http(req, meta, config, pages)) }
-            }
-        }
         if custom_icon_route(meta.route_id) {
             return .Reply(custom_icon_http(req, meta, config, reader, pages))
-        }
-        if meta.route_id >= 740 && meta.route_id <= 763 {
-            provide { std.sys.Env.Fixed(scm_env.clone()) } {
-                return repo.with { mut _state => http.Outcome.Reply(change_http(req,meta,config,pages)) }
-            }
         }
         if meta.route_id == 289 { return .Reply(watch_http(req, config, meta, pages)) }
         if meta.route_id == 61 || (meta.route_id >= 300 && meta.route_id <= 308) {
@@ -340,28 +329,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 }
             }
         }
-        if meta.route_id >= 680 && meta.route_id <= 699 {
-            // Reserve a poll before the repository mutex queues a second
-            // request for the same flow behind the first token exchange.
-            if meta.route_id == 690 && sd_enabled(req,config) && owner_request(req,config) && repo_live(config,meta,pages) {
-                let id = field_text(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null,"flowId").trim()
-                let provider = req.param(0) ?? ""
-                if id.len() == 49 && id.starts_with("oauth_") && (provider == "github" || provider == "gitlab") {
-                    let key = "$provider:$id"
-                    let acquired = pages.with_mutex { mut p => p.device_polls.insert(key.clone()) }
-                    if !acquired {
-                        return .Reply(json(409,r#"{"error":"OAuth flow is busy","code":"SOURCE_CONTROL_OAUTH_FLOW_BUSY"}"#))
-                    }
-                    defer { pages.with_mutex { mut p => let _ = p.device_polls.remove(key) } }
-                    provide { std.sys.Env.Fixed(scm_env.clone()) } {
-                        return repo.with { mut _state => http.Outcome.Reply(sa_http(req, meta, config, pages)) }
-                    }
-                }
-            }
-            provide { std.sys.Env.Fixed(scm_env.clone()) } {
-                return repo.with { mut _state => http.Outcome.Reply(sa_http(req, meta, config, pages)) }
-            }
-        }
         if tracker_route(meta.route_id) {
             provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(tracker_entry(req, config, home, linear_config, pages, scm_env)) }
         }
@@ -369,13 +336,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(forge_http(req, config, home, pages, scm_env)) }
         }
         if meta.route_id == 453 { return .Reply(project_identity_request(req, meta, config, pages)) }
-        if (meta.route_id >= 450 && meta.route_id <= 452) || forge_route(meta.route_id) ||
-            (meta.route_id >= 712 && meta.route_id <= 715) || (meta.route_id >= 500 && meta.route_id <= 505) ||
-            meta.route_id == 717 || meta.route_id == 718 {
-            provide { std.sys.Env.Fixed(scm_env.clone()) } {
-                return repo.with { mut _state => http.Outcome.Reply(scm_http(req, meta, config, pages)) }
-            }
-        }
         if meta.route_id == 394 {
             return repo.with { mut state =>
                 repo_select(mut state, config.root)

@@ -42,10 +42,6 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     defer calls.release()
     let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 24, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 24 } })?
     defer helpers.release()
-    let desk = std.sync.Shared.new_mutex(HubDesk {})
-    defer desk.release_mutex()
-    let hub_ready = std.sync.Channel.unbounded<u64>()
-    defer hub_ready.release()
     let cron_ready = std.sync.Channel.new<u8>(1)
     defer cron_ready.release()
     let pull_ready = std.sync.Channel.new<u8>(1)
@@ -149,12 +145,6 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
             let git_repositories = fork { repositories.run() }
             let git_checkouts = fork { checkouts.run() }
             let git_cancels = fork { cancels.run() }
-            let github_env = so_cli_env()
-            let github = fork {
-                provide { std.sys.Env.Fixed(github_env.clone()) } {
-                    hub_host(config,pages,desk,hub_ready,line,handle,queue,bells)
-                }
-            }
             let services = fork { if ext_open(config) { ext_supervise(config, pages, bells) } }
             let environments = fork { environment_loop(config, pages, bells) }
             let restarts = fork { opencode_loop(config, pages, children, handle, bells) }
@@ -442,7 +432,6 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 std.tasks.Task.join_ok<()>(move forward_workers)
                 std.tasks.Task.join_ok<()>(move call_workers)
                 std.tasks.Task.join_ok<()>(move helper_workers)
-                std.tasks.Task.join_ok<()>(move github)
                 std.tasks.Task.join_ok<()>(move environments)
                 std.tasks.Task.join_ok<()>(move services)
                 pages.with_mutex { mut p => warming_stop(mut p.warming, config) }
@@ -450,7 +439,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
             provide { GitLane(helpers,.Extension) } { provide { GitLane(calls,.Control) } { provide { GitLane(forwards,.Forward) } { provide { GitLane(voices,.Speech) } { provide { GitLane(transfers,.Network) } {
                 provide { GitLane(repositories,.Repository) } { provide { GitLane(checkouts,.Worktree) } {
                     provide { GitLane(cancels,.Cancel) } { provide { GitLane(usage,.Usage) } {
-                        provide { HubLane(desk,hub_ready,bells) } { provide { WaitLane(line,handle), WaitHead(line) } {
+                        provide { WaitLane(line,handle), WaitHead(line) } {
                             provide { BrowserLane(config,pages) } {
                                 provide { WalkLane(pages,wake) } {
                                     provide { LimitLane(config,pages) } {
@@ -468,7 +457,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                                     }
                                 }
                             }
-                        } }
+                        }
                     } }
                 } }
             } } } } }
