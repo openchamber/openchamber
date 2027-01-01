@@ -93,7 +93,8 @@ priv fn model_install(config: Access, model: SpeechModel, seen: (u64, u64) -> ()
             let stage = ".staging-${model.dir}-${std.sys.Clock.wall().ns / 1000000}"
             let error = if !voice_private(root, stage) { "The models folder is not available" } else { archive_install(root, "$root/$stage", path, name, sha256, model) }
             let _ = voice_clear(root, stage)
-            let _ = std.sys.Fs.remove(path) ?? ()
+            // A stop in the middle of unpacking leaves the finished download for the next start.
+            if !std.tasks.scope_cancelled() { let _ = std.sys.Fs.remove(path) ?? () }
             if error.is_empty() { model_replaced(config, root, model) }
             error
         },

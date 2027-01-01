@@ -124,7 +124,7 @@ priv fn ext_session_fault(status: u16, message: str) -> ExtSaid {
 }
 
 // Counts one use when the limit leaves room for it.
-priv fn ExtState.spend(mut s: ExtState, key: str, limit: u64, window_ms: u64, now: u64) -> bool {
+fn ExtState.spend(mut s: ExtState, key: str, limit: u64, window_ms: u64, now: u64) -> bool {
     let recent: Vec<u64> = []
     for at in s.spent.lookup(key) ?? [] { if now - at < window_ms { recent.push(at) } }
     let allowed = recent.len() < limit

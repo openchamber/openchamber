@@ -45,7 +45,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 64, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 64 } })?
     defer helpers.release()
     // What services of extensions ask of this server.
-    let callers = git_pool(4)?
+    let callers = git_pool(16)?
     defer callers.release()
     let cron_ready = std.sync.Channel.new<u8>(1)
     defer cron_ready.release()
@@ -162,6 +162,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let panels = fork { if ext_open(config) { ext_workers(config, pages, queue, reports, panel_env, bells) } }
             let duty_zone = report_zone(reports)
             let duties = fork { if ext_open(config) { ext_duties(config, pages, queue, reports, panel_env, duty_zone, bells) } }
+            let events = fork { if ext_open(config) { ext_events(config, pages, queue, panel_env, bells) } }
             let asked = fork { if ext_open(config) { ext_calls_serve(config, pages, queue, asked_env, callers, jobs) } }
             let environments = fork { environment_loop(config, pages, bells) }
             let restarts = fork { opencode_loop(config, pages, children, handle, bells) }
@@ -412,6 +413,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 callers.close()
                 std.tasks.Task.join_ok<()>(move asked)
                 std.tasks.Task.join_ok<()>(move duties)
+                std.tasks.Task.join_ok<()>(move events)
                 std.tasks.Task.join_ok<()>(move panels)
                 std.tasks.Task.join_ok<()>(move restarts)
                 std.tasks.Task.join_ok<()>(move duplex)
