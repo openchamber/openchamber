@@ -204,17 +204,17 @@ priv fn peer_notice(db: ocorchestrator.Db, mut target: std.json.Value, delivery:
 
 priv fn send_peer(db: ocorchestrator.Db, mut p: std.json.Value, key: str, raw: std.json.Value, s: Scope) -> Response
     needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
-    if key != "coordinator" || !has(p,"requests") { return bad("Only the coordinator can message another squad") }
+    if key != "coordinator" || !has(p,"requests") { return bad("Members do not message other squads. Tell your coordinator what you need from that squad; if you cannot go on without it, report state:\"waiting\" with that in the summary.") }
     let ref = text(raw,"peer")
     let body = trimmed(text(raw,"text"))
     if !only(raw,"peer text") || ref == "" || !valid_text(body,4000) { return bad("Invalid message") }
     let rows = peer_matches(db,text(p,"owner"),ref)?
-    if rows.is_empty() { return bad("No other squad of your team is \"$ref\"") }
+    if rows.is_empty() { return bad("No other squad of your team is \"$ref\". Use an ID or exact title from \"Other squads of this team\" in your instructions.") }
     if rows.len() > 1 { return bad("${rows.len()} squads of your team are titled \"$ref\". Use the ID from \"Other squads of this team\" in your instructions.") }
     let target = rows[0]
     let id = text(target,"poolId")
-    if id == text(p,"poolId") { return bad("No other squad of your team is \"$ref\"") }
-    if !has(target,"requests") || task(target,"coordinator").is_null() { return bad("This squad has no coordinator to message") }
+    if id == text(p,"poolId") { return bad("No other squad of your team is \"$ref\". Use an ID or exact title from \"Other squads of this team\" in your instructions.") }
+    if !has(target,"requests") || task(target,"coordinator").is_null() { return bad("\"${get(target,"title").as_str() ?? text(target,"goal")}\" has no coordinator to message. Ask the lead with openchamber_report {state:\"needs-decision\",summary,question}.") }
     let attempt = num(task(p,key),"attempts")
     for m in items(p,"messages") {
         let peer = get(m,"peer")

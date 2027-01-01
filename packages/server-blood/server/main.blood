@@ -303,9 +303,11 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let dispatch = fork {
                 let next = boot
                 let away:Vec<str> = []
+                if config.writer_pin.path == "schedule.lock" { dispatch_import(config) }
                 while !queue.with_mutex({ mut q => q.stopped }) {
                     queue_tick(config, queue,pages)
-                    if config.writer_pin.path == "schedule.lock" && machine_time() >= next {
+                    let hurry = queue.with_mutex { mut q => std.mem.replace(mut q.hurry,false) }
+                    if config.writer_pin.path == "schedule.lock" && (hurry || machine_time() >= next) {
                         if pages.with_mutex({ mut p => !p.cron_timers.is_empty() }) ||
                             (std.sys.Fs.exists("${config.profile.path}/workflow-runs-native") ?? false) {
                             let _ = cron_ready.try_send(1)
@@ -316,6 +318,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                         if queue.with_mutex({ mut q => q.team_due <= machine_time() }) {
                             let _ = quota_ready.try_send(1)
                         }
+                        lead_clock_tick(config,pages,queue)
                         local_team_tick(config,pages,queue)
                         if queue.with_mutex({ mut q => q.squad_due <= machine_time() }) {
                             let _ = squad_ready.try_send(1)
@@ -412,6 +415,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move stopper)
                 std.tasks.Task.join_ok<()>(move refresh)
                 std.tasks.Task.join_ok<()>(move dispatch)
+                lead_clock_stop(config,pages,queue)
                 std.tasks.Task.join_ok<()>(move cron)
                 std.tasks.Task.join_ok<()>(move pulls)
                 std.tasks.Task.join_ok<()>(move subscriptions)

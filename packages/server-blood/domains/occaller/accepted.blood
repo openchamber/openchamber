@@ -1,0 +1,146 @@
+namespace occaller
+
+// What agents write in place of the documented squad input, turned into it.
+
+priv const SQUAD_ROUTING: str = "action squadId squad directory projectId sessionId wakeOnDone"
+priv const SQUAD_ADDRESSES: str = "task tasks agent role group"
+priv const SQUAD_TASK: str = "key brief outcome authority title role worker dependsOn dependencyConditions resources phases acceptance requireAcceptance verifies maxRework followUp"
+priv const SQUAD_BARE: str = "squad.list squad.status squad.pause squad.resume squad.stop squad.close"
+
+priv fn without(value: std.json.Value, name: str) -> std.json.Value {
+    let out = std.json.object()
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() { if keys.get(i) != name { out.push(keys.get(i),values.get(i)) } }
+    }
+    out.finish()
+}
+
+priv fn with(value: std.json.Value, name: str, field: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let put = false
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) == name { out.push(name,field); put = true } else { out.push(keys.get(i),values.get(i)) }
+        }
+    }
+    if !put { out.push(name,field) }
+    out.finish()
+}
+
+priv fn rename(value: std.json.Value, from: str, to: str) -> std.json.Value {
+    if value.get_view(to).is_some() { return value.clone() }
+    let moved = value.get(from) ?? return value.clone()
+    with(without(value,from),to,moved)
+}
+
+priv fn taken(value: std.json.Value, names: str) -> std.json.Value {
+    let out = std.json.object()
+    for name in names.split(" ") { if value.get_view(name) is .Some(field) { out.push(name,field.to_owned()) } }
+    out.finish()
+}
+
+priv fn rest(value: std.json.Value, names: str) -> std.json.Value {
+    let out = value.clone()
+    for name in names.split(" ") { out = without(out,name) }
+    out
+}
+
+priv fn one(value: std.json.Value) -> std.json.Value {
+    let items: Vec<std.json.Value> = [value.clone()]
+    std.json.Value.parse(std.json.encode(items)) ?? .Null
+}
+
+priv fn squad_task(value: std.json.Value) -> std.json.Value {
+    if !value.is_object() { return value.clone() }
+    let task = value.clone()
+    let lines = task.get("acceptance") ?? .Null
+    if lines.is_array() {
+        let all: Vec<str> = []
+        for i in 0..lines.len() { if (lines.at(i) ?? .Null).as_str() is .Some(line) { all.push(line) } }
+        if all.len() == lines.len() { task = with(task,"acceptance",.Str(std.text.join(all,"\n"))) }
+    }
+    let needs = task.get("dependsOn") ?? .Null
+    if needs.is_str() { task = with(task,"dependsOn",one(needs)) }
+    task
+}
+
+priv fn capped(value: std.json.Value, top: u64) -> std.json.Value {
+    if (value.get("limit") ?? .Null).as_f64() is .Some(n) && n > top.to_f64() { return with(value,"limit",std.json.Value.from_u64(top)) }
+    value.clone()
+}
+
+priv fn squad_payload(action: str, given: std.json.Value) -> std.json.Value {
+    let squad = given.clone()
+    if action != "squad.message" { squad = rename(squad,"task",if action == "squad.enqueue" { "tasks" } else { "key" }) }
+    let tasks = squad.get("tasks") ?? .Null
+    if tasks.is_object() { squad = with(squad,"tasks",one(tasks)) }
+    if (action == "squad.enqueue" || action == "squad.configure") && squad.get_view("tasks").is_none() && squad.get_view("key").is_some() {
+        let task = taken(squad,SQUAD_TASK)
+        squad = with(rest(squad,SQUAD_TASK),"tasks",one(task))
+    }
+    if action != "squad.message" && squad.get_view("tasks").is_some() {
+        let list = decoded(squad.get("tasks") ?? .Null)
+        if list.is_array() {
+            let all: Vec<std.json.Value> = []
+            for i in 0..list.len() { all.push(squad_task(list.at(i) ?? .Null)) }
+            squad = with(squad,"tasks",std.json.Value.parse(std.json.encode(all)) ?? .Null)
+        }
+    }
+    if action == "squad.message" {
+        squad = rename(rename(rename(squad,"message","text"),"body","text"),"key","task")
+        let address = taken(squad,SQUAD_ADDRESSES)
+        squad = rest(squad,SQUAD_ADDRESSES)
+        if squad.get_view("to").is_none() && address.len() > 0 { squad = with(squad,"to",address) }
+        let to = squad.get("to") ?? .Null
+        if to.is_str() || to.is_array() {
+            let target = std.json.object()
+            target.push(if to.is_str() { "task" } else { "tasks" },to)
+            squad = with(squad,"to",target.finish())
+        }
+    }
+    if action == "squad.knowledge" {
+        for name in ["text", "fact", "facts", "note"] { squad = rename(squad,name,"knowledge") }
+        let fact = squad.get("knowledge") ?? .Null
+        if fact.is_str() { squad = with(squad,"knowledge",one(fact)) }
+    }
+    if action == "squad.answer" && squad.get_view("decision").is_none() { squad = rename(squad,"text","answer") }
+    if action == "squad.accept" && (squad.get("reason") ?? .Null).is_null() { squad = with(squad,"reason",.Str("Accepted by the owner")) }
+    if action == "squad.knowledge" || action == "squad.messages" { squad = capped(squad,50) }
+    if action == "squad.result" { squad = capped(squad,200) }
+    squad
+}
+
+// Fields written beside `squad` belong inside it, except the address itself.
+priv fn squad_fields(given: std.json.Value, action: str, claim: str) -> std.json.Value {
+    let input = rename(rename(given,"pool","squad"),"poolId","squadId")
+    let claimed = !claim.is_empty() && (input.get("squadId") ?? .Null).is_null()
+    let bare = SQUAD_BARE.split(" ").contains(action)
+    if action == "squad.status" && given is .Object { keys, .. } {
+        bare = input.get_view("all").is_none()
+        if bare {
+            let routed = true
+            for i in 0..keys.len() { if !SQUAD_ROUTING.split(" ").contains(keys.get(i)) { routed = false } }
+            bare = !routed
+        }
+    }
+    let squad = decoded(input.get("squad") ?? .Null)
+    if bare || (input.get_view("squad").is_some() && !squad.is_object()) {
+        return if claimed { with(input,"squadId",.Str(claim.clone())) } else { input }
+    }
+    input = without(input,"directionId")
+    let flat = rest(input,SQUAD_ROUTING)
+    if flat is .Object { keys, .. } { for i in 0..keys.len() { input = without(input,keys.get(i)) } }
+    if squad is .Object { keys, values } { for i in 0..keys.len() { flat = with(flat,keys.get(i),values.get(i)) } }
+    let nested = squad_payload(action,flat)
+    if action == "squad.message" && input.get_view("squadId").is_none() && (nested.get("squadId") ?? .Null).is_str() {
+        input = with(input,"squadId",nested.get("squadId") ?? .Null)
+        nested = without(nested,"squadId")
+        claimed = false
+    }
+    if claimed { input = with(input,"squadId",.Str(claim.clone())) }
+    if nested.len() > 0 { return with(input,"squad",nested) }
+    if (action == "squad.status" || action == "squad.result") && text(input,"squadId").starts_with("squad_") {
+        return with(input,"squad",with(nested,"view",.Str("unit")))
+    }
+    input
+}

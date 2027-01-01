@@ -107,3 +107,6 @@ pub fn suggest_patch(metadata: std.json.Value, now: u64) -> Option<std.json.Valu
 
 /// The whole metadata with a patch on top. Null removes a field.
 pub fn patched(metadata: std.json.Value, patch: std.json.Value) -> std.json.Value { merge(metadata, patch) }
+
+/// The chat that owns this one on this computer, "" for none.
+pub fn owner(row: std.json.Value) -> str { parent(row, field(field(row, "metadata"), "openchamber")) }

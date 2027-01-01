@@ -122,14 +122,16 @@ priv fn squad_checked(conn: ocorchestrator.Db, host: SquadHost, scope: ocsquad.S
     -> ocsquad.Response needs { ocorchestrator.Native, ocsquad.Files } fails { ocorchestrator.Error } {
     let scoped = host.config.managed && host.config.supervised.is_none() && host.config.lead_private &&
         (scope.session == host.owner || scope.fence.is_some()) && host.config.watch_owner == host.owner
-    let predicate = if scoped { "owner IS ? AND" } else { "owner IS NOT ? OR" }
-    let foreign = conn.all("SELECT 1 FROM pools WHERE CASE WHEN json_valid(body) THEN json_type(body,'$.directory')='text' AND ($predicate json_extract(body,'$.directory') IS NOT ?) END LIMIT 1",
-        [.Text(host.owner.clone()), .Text(scope.directory.clone())])?
+    // A chat that moved to another folder keeps the squads it made in the old one.
+    let foreign: Vec<Vec<ocorchestrator.Value>> = if scoped { [] } else { conn.all("SELECT 1 FROM pools WHERE CASE WHEN json_valid(body) THEN json_type(body,'$.directory')='text' AND (owner IS NOT ? OR json_extract(body,'$.directory') IS NOT ?) END LIMIT 1",
+        [.Text(host.owner.clone()), .Text(scope.directory.clone())])? }
     if !foreign.is_empty() { return squad_error(403, "Squad profile mismatch") }
     if scope.scheduler && (action == "session" || action == "admitted") && !squad_permits(conn, host, scope, input)? {
         return ocsquad.Response { status: 200, body: .Bool(false), changes: [] }
     }
-    ocsquad.apply(conn, scope, action, input)?
+    let result = ocsquad.apply(conn, scope, action, input)?
+    if host.lead { for change in result.changes { oclead.pool_changed(conn,field_text(change,"owner"),queue_value(change,"summary"),scope.now)? } }
+    result
 }
 
 priv fn squad_changes(host: SquadHost, result: ocsquad.Response) -> bool needs { LeadAux } {

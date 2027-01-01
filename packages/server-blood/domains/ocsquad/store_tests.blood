@@ -126,12 +126,12 @@ test "each enqueue wakes once and ignores obsolete task choices even across retr
 
 test "lead assignments carry separate authority and reject a brief without it" {
     let input = json(r#"{"squad":{"tasks":[{"key":"read","outcome":"Read","authority":"Choose a source"}]}}"#)
-    let prepared = handoff(input,true,false) ?? .Null
+    let prepared = handoff(input,true,false).ok() ?? .Null
     let task = get(get(prepared,"squad"),"tasks").at(0) ?? .Null
     assert(text(task,"brief") == "Read" && text(task,"authority") == "Choose a source" && !has(task,"outcome"))
     let legacy = json(r#"{"squad":{"tasks":[{"key":"read","brief":"Read"}]}}"#)
-    assert(handoff(legacy,true,false).is_none())
-    assert(handoff(legacy,false,false).is_some())
+    assert(handoff(legacy,true,false).is_err())
+    assert(handoff(legacy,false,false).is_ok())
 }
 
 test "closing a partial result needs a decision and cancels only waiting work" {
