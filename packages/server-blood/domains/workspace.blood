@@ -8,7 +8,7 @@ Workspace {
         "ocdirlock", "ocdispatch", "ocdispatchsource", "ocdrafts", "ocevents", "ocevidencesource",
         "ocextworkflow", "ocfiles", "ocflow", "ocfolders", "ocgitindex", "ocgitlive",
         "ocgitlog", "ocgitnet", "ocgitrange", "ocgitrefs", "ocgoals", "ocguest",
-        "ocguestservice", "ocgueststore", "ochook", "ocinvocation", "ocissuer",
+        "ocext", "ocguestservice", "ocgueststore", "ochook", "ocinvocation", "ocissuer",
         "ocissuer/ocwindowissuer", "ocknowledge", "oclead", "oclimit", "oclivemembers",
         "ocmagic", "ocnodes", "ocnotify", "ocoauth", "ocorchestrator", "ocpairing",
         "ocpasskey", "ocpermissions", "ocplacement", "ocplugins", "ocpolicy",

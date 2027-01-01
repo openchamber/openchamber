@@ -1,0 +1,84 @@
+namespace ocknowledge
+
+// project-identities.json: which repository every listed project is a checkout
+// of. Notes, memory, setup and environment lie in the folder of that identity.
+
+@derive(std.Eq)
+pub struct GitStamp { pub path: str, pub at: str, pub size: u64 }
+
+pub struct IdentityRecord {
+    pub project: str,
+    pub id: str,
+    // The identity as JSON.
+    pub identity: str,
+    pub git: Option<GitStamp> = .None,
+    pub at: str = "0",
+    // Whose folder still has to move here, and how many parts of it have.
+    pub from: str = "",
+    pub step: u64 = 0,
+    pub stepped: bool = false,
+}
+
+// `.Err` is a file to set aside. A missing one has no records.
+pub fn registry_read(raw: str) -> Option<Vec<IdentityRecord>> {
+    let out: Vec<IdentityRecord> = []
+    if raw.is_empty() { return .Some(out) }
+    let doc = std.json.Value.parse(raw) ?? return .None
+    let projects = get_field(doc, "projects")
+    if get_field(doc, "version").as_u64() != .Some(1) { return .None }
+    let .Object { keys, values } = projects else { return .None }
+    for i in 0..keys.len() {
+        let value = values.get(i).clone()
+        let row = identity_row(value) ?? continue
+        let record = IdentityRecord { project: keys.get(i).clone(), id: row.id.clone(), identity: row.json.clone(),
+            at: get_field(value, "resolvedAt").encode(), from: text(value, "pendingFrom") }
+        let git = get_field(value, "gitConfig")
+        if !git.is_null() {
+            record.git = .Some(GitStamp { path: text(git, "path"), at: get_field(git, "mtimeMs").encode(), size: get_field(git, "size").as_u64() ?? 0 })
+        }
+        if get_field(value, "pendingStep").as_u64() is .Some(step) { record.step = step; record.stepped = true }
+        out.push(move record)
+    }
+    .Some(out)
+}
+
+priv fn IdentityRecord.json(r: IdentityRecord) -> str {
+    let out = "{\"identity\":${r.identity},\"gitConfig\":"
+    out.push(match r.git {
+        .Some(git) => "{\"path\":${std.json.encode(git.path)},\"mtimeMs\":${git.at},\"size\":${git.size}}",
+        .None => "null",
+    })
+    out.push(",\"resolvedAt\":${r.at}")
+    if !r.from.is_empty() { out.push(",\"pendingFrom\":${std.json.encode(r.from)}") }
+    if r.stepped { out.push(",\"pendingStep\":${r.step}") }
+    out.push("}")
+    out
+}
+
+// IDs differ in letters mostly. localeCompare puts a small letter before the same capital one.
+priv fn before(a: str, b: str) -> std.Ordering {
+    let (low, high) = (a.lower(), b.lower())
+    if low != high { return low.cmp(high) }
+    b.cmp(a)
+}
+
+pub fn registry_text(records: Vec<IdentityRecord>) -> Option<str> {
+    let sorted = records.clone()
+    sorted.sort_by { a, b => before(a.project, b.project) }
+    let rows: Vec<str> = []
+    for r in sorted { rows.push("${std.json.encode(r.project)}:${r.json()}") }
+    let pretty = std.json.format_pretty("{\"version\":1,\"projects\":{${std.text.join(rows, ",")}}}") ?? return .None
+    .Some("$pretty\n")
+}
+
+pub fn path_identity(id: str) -> str { "{\"kind\":\"path\",\"id\":${std.json.encode(id)}}" }
+
+pub fn git_identity(name: str, url: str, subpath: str, upstream: str) -> str {
+    let out = "{\"kind\":\"git\",\"id\":${std.json.encode(repository_id(url, subpath))}"
+    out.push(",\"remote\":{\"name\":${std.json.encode(name)},\"url\":${std.json.encode(url)}},\"subpath\":${std.json.encode(subpath)}")
+    if !upstream.is_empty() && upstream != url { out.push(",\"upstream\":${std.json.encode(upstream)}") }
+    out.push("}")
+    out
+}
+
+pub fn storage_stem(id: str) -> str { stem(id) }

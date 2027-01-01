@@ -1,0 +1,170 @@
+namespace ocknowledge
+
+// Where `mark` first is, or the length of the text.
+priv fn mark_at(text: str, mark: str) -> u64 { text.find(mark) ?? text.len() }
+
+// The key two checkouts of one repository share, whatever way they name it.
+// Same rules as web/server/lib/project-identity/remote-url.ts.
+
+priv fn insensitive_host(host: str) -> bool {
+    host == "github.com" || host == "gitlab.com" || host == "bitbucket.org" || host == "codeberg.org" || host == "dev.azure.com"
+}
+
+priv fn host_alias(host: str) -> str {
+    match host {
+        "ssh.github.com" => "github.com",
+        "altssh.gitlab.com" => "gitlab.com",
+        "altssh.bitbucket.org" => "bitbucket.org",
+        "ssh.dev.azure.com" | "vs-ssh.visualstudio.com" => "dev.azure.com",
+        _ => host.clone(),
+    }
+}
+
+priv fn known_host(host: str) -> bool { insensitive_host(host) || host_alias(host) != host }
+
+pub struct Remote { pub host: str, pub path: str, pub ssh: bool }
+
+priv fn bare_host(host: str) -> str {
+    if host.len() > 1 && host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1].clone() } else { host.clone() }
+}
+
+priv fn blank(b: u8) -> bool { b == 32 || (b >= 9 && b <= 13) }
+
+priv fn has_blank(text: str) -> bool {
+    for i in 0..text.len() { if blank(text.byte(i)) { return true } }
+    false
+}
+
+priv fn scheme_of(raw: str) -> Option<str> {
+    let end = mark_at(raw, "://")
+    if end == 0 || end == raw.len() { return .None }
+    for i in 0..end {
+        let b = raw.byte(i)
+        let letter = b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+        if !(letter || i > 0 && (b >= '0' && b <= '9' || b == '+' || b == '.' || b == '-')) { return .None }
+    }
+    .Some(raw[..end].lower())
+}
+
+// The path of a parsed URL, its dot segments resolved and its escapes read.
+priv fn url_path(raw: str) -> str {
+    let out: Vec<str> = []
+    for part in raw.split("/") {
+        let dots = part.replace("%2e", ".").replace("%2E", ".")
+        if dots == "." { continue }
+        if dots == ".." { let _ = out.pop() ?? ""; continue }
+        out.push(part.clone())
+    }
+    let joined = std.text.join(out, "/")
+    let text = ""
+    std.enc.push_percent_decode(mut text, joined) ?? return joined
+    text
+}
+
+pub fn remote_of(value: str) -> Option<Remote> {
+    let raw = value.trim()
+    if raw.is_empty() || raw.starts_with("/") || raw.starts_with(".") || raw.starts_with("~") { return .None }
+    let first = raw.byte(0) | 32
+    if raw.len() > 2 && first >= 'a' && first <= 'z' && raw.byte(1) == ':' && (raw.byte(2) == '/' || raw.byte(2) == '\\') { return .None }
+    if scheme_of(raw) is .Some(scheme) {
+        if scheme == "file" { return .None }
+        let rest = raw[scheme.len() + 3..].clone()
+        for mark in ["?", "#"] { rest = rest[..mark_at(rest, mark)].clone() }
+        let special = scheme == "http" || scheme == "https" || scheme == "ws" || scheme == "wss" || scheme == "ftp"
+        if special { rest = rest.replace("\\", "/"); while rest.starts_with("/") { rest = rest[1..].clone() } }
+        let slash = mark_at(rest, "/")
+        let host = rest[..slash].clone()
+        let path = rest[slash..].clone()
+        while host.contains("@") { host = host[mark_at(host, "@") + 1..].clone() }
+        let bracket = host.find("]") ?? 0
+        let at = mark_at(host[bracket..].clone(), ":")
+        if bracket + at < host.len() {
+            let port = host[bracket + at + 1..].clone()
+            for i in 0..port.len() { if port.byte(i) < '0' || port.byte(i) > '9' { return .None } }
+            if port.len() > 0 && (std.num.parse_u64(port) ?? 65536) > 65535 { return .None }
+            host = host[..bracket + at].clone()
+        }
+        if special { host = host.lower() }
+        host = bare_host(host)
+        if host.is_empty() || has_blank(host) { return .None }
+        return .Some(Remote { host, path: url_path(path), ssh: scheme.contains("ssh") })
+    }
+    // git@host:owner/repo
+    let rest = raw.clone()
+    if rest.contains("@") {
+        let at = mark_at(rest, "@")
+        let user = rest[..at].clone()
+        if at > 0 && !user.contains("/") && !user.contains(":") && !has_blank(user) { rest = rest[at + 1..].clone() }
+    }
+    let colon = if rest.starts_with("[") { mark_at(rest, "]:") + 1 } else { mark_at(rest, ":") }
+    if colon >= rest.len() { return .None }
+    let host = rest[..colon].clone()
+    let path = rest[colon + 1..].clone()
+    if host.is_empty() || host == "[]" || path.is_empty() || path.starts_with("//") { return .None }
+    if !host.starts_with("[") && (host.contains("/") || has_blank(host)) { return .None }
+    .Some(Remote { host: bare_host(host), path, ssh: true })
+}
+
+// The name `ssh` may know another host by.
+pub fn remote_alias(value: str) -> Option<str> {
+    let remote = remote_of(value)?
+    if !remote.ssh || known_host(remote.host.lower()) { return .None }
+    .Some(remote.host.clone())
+}
+
+priv fn azure_key(host: str, path: str) -> Option<str> {
+    let parts = path.split("/")
+    if host == "dev.azure.com" {
+        if parts.len() == 4 && parts[0].lower() == "v3" {
+            return .Some("dev.azure.com/${parts[1]}/${parts[2]}/_git/${parts[3]}")
+        }
+        return .Some("dev.azure.com/$path")
+    }
+    if !host.ends_with(".visualstudio.com") { return .None }
+    let org = host[..host.len() - 17].clone()
+    if org.is_empty() || org.contains(".") || parts.len() < 3 || parts[parts.len() - 2].lower() != "_git" { return .None }
+    let middle: Vec<str> = []
+    for i in 0..parts.len() - 2 { middle.push(parts[i].clone()) }
+    .Some("dev.azure.com/$org/${std.text.join(middle, "/")}/_git/${parts[parts.len() - 1]}")
+}
+
+pub fn remote_key(value: str, host_name: str) -> Option<str> {
+    let remote = remote_of(value)?
+    let named = if host_name.is_empty() { remote.host.clone() } else { host_name.clone() }
+    let host = named.trim().lower()
+    if host.ends_with(".") { host = host[..host.len() - 1].clone() }
+    host = host_alias(host)
+    let parts: Vec<str> = []
+    for part in remote.path.replace("\\", "/").split("/") {
+        if !part.is_empty() && part != "." { parts.push(part.clone()) }
+    }
+    let path = std.text.join(parts, "/")
+    if path.lower().ends_with(".git") { path = path[..path.len() - 4].clone() }
+    if host.is_empty() || path.is_empty() { return .None }
+    let key = azure_key(host, path) ?? "$host/$path"
+    let owner = key[..mark_at(key, "/")].clone()
+    .Some(if insensitive_host(owner) { key.lower() } else { key })
+}
+
+// `git remote -v`, the addresses it fetches from.
+pub fn remote_rows(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for line in text.split("\n") {
+        let row = line.replace("\r", "")
+        if !row.ends_with("(fetch)") { continue }
+        let gap: u64 = 0
+        while gap < row.len() && !blank(row.byte(gap)) { gap += 1 }
+        if gap == 0 { continue }
+        let name = row[..gap].clone()
+        let url = row[gap..row.len() - 7].trim()
+        if url.is_empty() || (out.find_index { kept => kept.0 == name }) is .Some(_) { continue }
+        out.push((name, url))
+    }
+    out
+}
+
+pub fn repository_id(url: str, subpath: str) -> str {
+    let pair: Vec<str> = [url.clone(), subpath.clone()]
+    let digest = std.enc.hex_32(std.crypto.sha256(std.json.encode(pair)))
+    "git_${digest[0..32]}"
+}

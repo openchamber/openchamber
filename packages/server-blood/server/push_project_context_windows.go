@@ -1,25 +1,15 @@
 package main
 
-import (
-	"strings"
+import "os"
 
-	"ocplace/plat"
-)
+// pcPlanFile compares the opened file with the one it looked at.
+const pcNoFollow = 0
 
-func pcWithin(profile, path string) bool {
-	base := strings.ToUpper(profile)
-	return strings.EqualFold(path, profile) || strings.HasPrefix(strings.ToUpper(path), base+"/")
-}
-
-func pcShared(fd int, directory bool) bool { return plat.Shared(fd, directory) }
-
-// os.Root supports removing a single hard link on filesystems without
-// FileDispositionInfoEx. plat.Root verifies the reopened directory ID.
-func pcUnlink(fd int, name string) error {
-	root, err := plat.Root(fd)
+func pcAlive(pid int) bool {
+	p, err := os.FindProcess(pid)
 	if err != nil {
-		return err
+		return false
 	}
-	defer root.Close()
-	return root.Remove(name)
+	p.Release()
+	return true
 }

@@ -4,8 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 old=${OLD:-$HOME/openchamber-main}
 mode=$1; shift
+# PARITY_GROUP=knowledge plays the scenes of chat/knowledge.
+group=${PARITY_GROUP:-sessions}
+set -- --group "$group" "$@"
 case $mode in
   twice) exec bun chat/run.ts twice "$old" "$@" ;;
-  record) exec bun chat/run.ts record "$old" cases/sessions.jsonl "$@" ;;
-  check) exec bun chat/run.ts check "$old" cases/sessions.jsonl "${BLOOD:-$(cd ../../.. && bun run --silent build:blood)}" --accepted cases/sessions.accepted.tsv "$@" ;;
+  record) exec bun chat/run.ts record "$old" "cases/$group".jsonl "$@" ;;
+  check) exec bun chat/run.ts check "$old" "cases/$group".jsonl "${BLOOD:-$(cd ../../.. && bun run --silent build:blood)}" --accepted "cases/$group".accepted.tsv "$@" ;;
 esac
