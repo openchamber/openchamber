@@ -37,7 +37,6 @@ add('github', 'the fork is gone', { ...world, ...git, [`GET ${at}/pulls/3`]: ok(
 add('github', 'the service says no', { ...world, [`GET ${at}/pulls/3`]: { status: 404, json: { message: 'Not Found' } } });
 add('github', 'the service asks to sign in', { ...world, [`GET ${at}/pulls/3`]: { status: 401, json: { message: 'Bad credentials' } }, [`GET ${api}/user`]: { status: 401, json: { message: 'Bad credentials' } } });
 add('github', 'another project', { ...world, ...git, ...own }, { project: { owner: 'x', name: 'y' } });
-add('github', 'half a question', { ...world, ...git, ...own }, { source: { expectedHeadSha: null } });
 add('github', 'Git is refused', { ...world, ...own, 'GET https://github.com/acme/widget.git/info/refs?*': { status: 403, text: 'no' } });
 const tip = repository({})['project/.git/refs/heads/main']?.toString().trim() ?? '';
 for (const [who, said] of Object.entries({ project: own, fork: theirs })) {

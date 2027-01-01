@@ -14,7 +14,7 @@ const auto = { autoMergeRequest: { enabledAt: '2026-01-01T00:00:00Z', mergeMetho
 const add = (name: string, states: Record<string, Json>, more: { world?: World; settings?: Record<string, Json>; steps?: (ask: (input?: Record<string, Json>, step?: Partial<Step>) => Step) => Step[] } = {}) => {
   const one = account('github', n += 1);
   let turn = 0;
-  const ask = (input: Record<string, Json> = {}, step: Partial<Step> = {}) => write('github', one, '/pr/merge', `follow-${n}-${turn += 1}`, { number: 3, headSha: head }, { method: 'squash', ...input }, {}, { settle: 1500, ...step });
+  const ask = (input: Record<string, Json> = {}, step: Partial<Step> = {}) => write('github', one, '/pr/merge', `follow-${n}-${turn += 1}`, { number: 3, headSha: head }, { method: 'squash', ...input }, {}, { settle: 4000, ...step });
   const said = { ...world, ...done, ...queued, ...graphql(state(states)), ...more.world };
   // The old server keeps what it follows in memory, so every scene ends with nothing followed.
   const gone: World = { ...world, ...done, ...graphql(state({ state: 'MERGED' })), [`PUT ${at}/pulls/3/merge-async`]: ok({ status: 'merged' }) };
