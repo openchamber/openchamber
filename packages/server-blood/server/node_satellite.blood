@@ -48,7 +48,7 @@ priv fn node_satellite_missing() -> NodeSatelliteFailure {
 priv fn node_satellite_blocked(config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {
     let env = config.policy ?? return true
     let policy = env.policy()
-    policy.policyError.is_some() || !policy.remoteMachines || policy.devicesBlocked
+    policy.policyError.is_some() || !policy.remoteMachines
 }
 
 priv fn node_satellite_files_blocked(config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {

@@ -99,7 +99,7 @@ pub fn Store.account_waiting(store: Store, token: str) -> bool needs { std.os.Li
 priv fn opens(store: Store, row: Map<str, std.json.Value>, at: i64, rows: Vec<Map<str, std.json.Value>>) -> bool needs { Native } {
     if at <= 0 || !admitted_by(row, rows, account_lease(row)) || !issuer_valid(store, rows, row, at) || !absent(row, "revokedAt") ||
         flag(row, "denyHubAccess") || flag(row, "denyAccountAccess") ||
-        (!absent(row, "expiresAt") && timestamp(trim(text(row, "expiresAt"))) <= at) { return false }
+        ended(row, at) { return false }
     let kind = trim(text(row, "clientKind"))
     if store.refuses(kind) { return false }
     if kind != "hub" { return true }
@@ -220,7 +220,7 @@ priv fn admit(rows: Vec<Map<str, std.json.Value>>, key: str, hub: bool, at: i64,
     for source in rows {
         let row = source.clone()
         if !key.is_empty() && text(row, "dedupeKey") == key {
-            out.off = out.off || (if hub { agents_disabled(row)? } else { flag(row, "agentsOff") })
+            out.off = out.off || flag(row, "agentsOff")
             if account_hub(row) == account && !flag(row, "denyAccountAccess") {
                 if out.replaced.is_empty() { out.existing = text(row, "label") }
                 out.replaced.push(text(row, "id"))

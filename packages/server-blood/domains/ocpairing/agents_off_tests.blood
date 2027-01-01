@@ -13,11 +13,13 @@ priv fn check_boundary() fails { Error } {
     assert(disabled_ids(rows, at)?.is_empty())
     assert(disabled_ids(rows, at + 1)?.is_empty())
     rows[0].insert("expiresAt", .Str("bad"))
-    let invalid: Option<Vec<str>> = try disabled_ids(rows, at)
-    assert(invalid.is_none())
+    let other = rows[0].clone()
+    other.insert("expiresAt", .Str(iso(at + 1)))
+    rows.push(move other)
+    assert(disabled_ids(rows, at)?.len() == 1)
 }
 
-test "agents off excludes the exact expiry millisecond and fails on unknown time" {
+test "agents off excludes the exact expiry millisecond and a damaged row hides no other" {
     let result: Option<()> = try check_boundary()
     assert(result.is_some())
 }

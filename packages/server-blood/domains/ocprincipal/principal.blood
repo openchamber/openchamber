@@ -35,10 +35,10 @@ priv struct Window {
 priv fn registry(profile: str) -> Option<str> needs { std.sys.Fs } {
     if !ocdirlock.absolute(profile) { return .None }
     let dir = std.sys.Fs.lstat(profile) ?? return .None
-    if !(dir.kind is .Dir) || !ocdirlock.private_at(profile, dir, 0o777, 0o700) { return .None }
+    if !(dir.kind is .Dir) || !ocdirlock.private_at(profile, dir, 0, 0) { return .None }
     let path = std.path.join(profile, "remote-clients.json")
     let file = std.sys.Fs.lstat(path) ?? return .None
-    if !(file.kind is .File) || !ocdirlock.private_at(path, file, 0o077, 0) || file.len > 16777216 { return .None }
+    if !(file.kind is .File) || !ocdirlock.private_at(path, file, 0, 0) || file.len > 16777216 { return .None }
     .Some(std.sys.Fs.read_text(path) ?? return .None)
 }
 

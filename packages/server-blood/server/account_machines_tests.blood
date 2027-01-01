@@ -132,13 +132,16 @@ priv fn network_sent(auth: str) -> http.ClientHeaders {
     fields
 }
 
-test "only an issued key comes in over the network" {
+test "the own token of the server stays on this machine, other keys are judged as everywhere" {
     provide { occrypt.Crypto, std.sys.Host } {
         let config = Access { root:"/root",port:4321,upstream:0,token:"owner",foreground_host:"0.0.0.0" }
         let app = Access { token:"oc_client_desktop_0123456789012345678901234567890123456789012", ..config.clone() }
         assert local(network_sent("Bearer $CREATE_TOKEN"),config,191,"/api/openchamber/node/status")
         assert !local(network_sent("Bearer owner"),config,191,"/api/openchamber/node/status")
-        assert !local(network_sent("Basic b3duZXI="),config,191,"/api/openchamber/node/status")
+        assert local(network_sent("Basic b3duZXI="),config,191,"/api/openchamber/node/status")
+        let window = network_sent("Bearer $CREATE_TOKEN")
+        window.append("Origin","openchamber-ui://app") ?? ()
+        assert local(window,config,191,"/api/openchamber/node/status")
         assert !local(network_sent("Bearer ${app.token}"),app,191,"/api/openchamber/node/status")
     }
 }

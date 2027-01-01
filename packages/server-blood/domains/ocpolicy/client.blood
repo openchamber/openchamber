@@ -23,10 +23,9 @@ pub fn principal(profile: str) -> Option<Principal> needs { std.sys.Fs, Clients 
     if id.trim().is_empty() || !safe(profile) { return .None }
     let path = std.path.join(profile, "remote-clients.json")
     let info = std.sys.Fs.lstat(path) ?? return .None
-    if !(info.kind is .File) || info.len > 16777216 || !ocdirlock.private_at(path, info, 0o077, 0) { return .None }
+    if !(info.kind is .File) || info.len > 16777216 || !ocdirlock.private_at(path, info, 0, 0) { return .None }
     let raw = std.sys.Fs.read_text(path) ?? return .None
     let root: Map<str, std.json.Value> = std.json.decode(raw) ?? return .None
-    if (root.get("version") ?? .Null).as_u64() != .Some(1) { return .None }
     let entries = root.get("clients") ?? return .None
     let rows: Vec<Map<str, std.json.Value>> = std.json.decode(std.json.encode(entries)) ?? return .None
     let ids: Set<str> = Set.new()
@@ -34,8 +33,8 @@ pub fn principal(profile: str) -> Option<Principal> needs { std.sys.Fs, Clients 
     let device = ""
     for row in rows {
         let key = text(row, "id")
-        if key.is_empty() || !ids.insert(key.clone()) { return .None }
         if key != id { continue }
+        if !ids.insert(key) { return .None }
         let revoked = row.get("revokedAt") ?? return .None
         if text(row, "authMethod") != "account-grant" || !(revoked is .Null) {
             return .None

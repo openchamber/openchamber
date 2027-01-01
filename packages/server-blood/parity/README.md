@@ -146,6 +146,16 @@ bun stand.ts out/door.json "$OLD" --tunnel blood="$BLOOD" & bun doors.ts out/doo
 
 Without a password the Blood server on a stand has no OpenCode: an already running one is taken only together with a password. So `signin-open` leaves out addresses that go on to OpenCode.
 
+## An organization's policy and connected devices
+
+```sh
+PARITY_SERVER="$BLOOD" packages/server-blood/parity/daily.sh devices   # the built server against the recorded old answers
+PARITY_RECORD="$OLD" packages/server-blood/parity/daily.sh devices     # records them again
+bun devices/run.ts "$OLD" "$BLOOD" --only '^policy, relay'             # both servers side by side, some scenes
+```
+
+Every scene of `devices/` starts a server with the command a person types, in a network, a `/etc/openchamber` and a home of its own. It changes the policy file while the server runs, stops the server as a service manager does and starts it again over the same files. `192.168.77.5` is the address other computers use: a card that leads nowhere. `enterprise.ts` walks every policy past every address it governs, `device.ts` takes a device from its link to its end, `relay.ts` does the same with the tunnel of the real app and a relay of our own. Needs `bwrap`, `unshare` and a kernel with bridges. `cases/devices.accepted.tsv` holds the differences somebody decided about, as patterns with the reason. A pattern that finds nothing fails the run.
+
 ## Git
 
 Git answers depend on a repository, so `git` is compared as scenes: a fresh repository, then steps against it. Every scene has its own repository and local remotes in the folder of each server. Nothing leaves the machine.
