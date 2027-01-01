@@ -26,9 +26,9 @@ priv fn session_tree_live(config: Access, meta: http.RequestMeta, pages: std.syn
     call_projects(doc,config.root).len() == 1
 }
 
-// A TREE checkout lives below the profile, which valid_profile refuses as a
-// project root. Check the profile against the pinned source instead, only for
-// a direct child of the managed root. SessionTreeGate proves the checkout.
+// A TREE checkout is no project of its own. Check the profile against the
+// pinned source instead, only for a worktree made here. SessionTreeGate proves
+// the checkout.
 priv fn session_tree_profile(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
     let source = config.session_tree_root.path.clone()
     if source.is_empty() || source == config.root { return valid_profile(config) }

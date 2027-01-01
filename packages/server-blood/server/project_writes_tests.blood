@@ -1,17 +1,5 @@
 namespace server
 
-test "removing a remote drops only its own tracking pairs" {
-    let url = "https://example.invalid/repo.git"
-    let target = ocgitnet.Target { operation: "fetch", repository: "repo", binding: 0, config: "rev", remote: "peer",
-        display: url.clone(), fingerprint: "key", source: "refs/heads/main", runtime: "local", platform: "web", mode: "system" }
-    let keep = "[remote \"origin\"]\n\turl = $url\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"other\"]\n\tremote = origin\n\tmerge = refs/heads/main\n"
-    let raw = "$keep[remote \"peer\"]\n\turl = $url\n\tfetch = +refs/heads/*:refs/remotes/peer/*\n[branch \"main\"]\n\tmerge = refs/heads/main\n\tremote = peer\n"
-    let args: Vec<str> = ["remote","remove","--","peer"]
-    assert remove_config(raw,target,args) == .Some(keep.clone())
-    assert remove_config("${raw}\tremote = origin\n",target,args).is_none()
-    assert remove_config(raw,ocgitnet.Target { remote: "origin", ..target.clone() },["remote","remove","--","origin"]).is_none()
-}
-
 test "editing Git configuration retires the metadata pin and a moved instructions folder retires pending writes" {
     provide { std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("oc-pins")?

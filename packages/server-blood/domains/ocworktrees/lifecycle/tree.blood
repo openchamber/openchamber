@@ -52,7 +52,23 @@ priv struct Failure { status: u16 = 500, message: str, code: str = "" }
 
 priv fn q(s: str) -> str { std.json.encode(s) }
 priv fn field(b: std.json.Value, key: str) -> std.json.Value { b.get(key) ?? .Null }
-priv fn value(b: std.json.Value, key: str) -> str { field(b,key).as_str() ?? "" }
+priv fn value(b: std.json.Value, key: str) -> str { spelled(field(b,key)) }
+// What `String(value || '')` gives, which is how the old server reads every text field.
+priv fn spelled(item: std.json.Value) -> str {
+    if item.as_str() is .Some(text) { return text.clone() }
+    if item.is_null() || item is .Bool(false) { return "" }
+    if item is .Bool(true) { return "true" }
+    if item.as_f64() is .Some(number) { return if number == 0.0 { "" } else { item.encode() } }
+    if item.is_array() {
+        let parts: Vec<str> = []
+        for i in 0..item.len() {
+            let .Some(part) = item.at_view(i) else { break }
+            parts.push(if part is .Bool(false) { "false" } else if part.as_f64() is .Some(_) { part.encode() } else { spelled(part) })
+        }
+        return std.text.join(parts,",")
+    }
+    "[object Object]"
+}
 priv fn yes(b: std.json.Value, key: str) -> bool { field(b,key) is .Bool(true) }
 priv fn ok(body: str) -> ocrepo.Reply { ocrepo.Reply { status: 200, body: body.clone() } }
 priv fn success() -> ocrepo.Reply { ok(r#"{"success":true}"#) }
