@@ -185,12 +185,14 @@ if [[ $scope == domains ]]; then cd domains; fi
 if [[ ${1:-} == test ]]; then
   # Tests use fixed names below /tmp/opencode, where other people keep work.
   # Each run gets its own empty folder in that place and removes only that one.
-  if command -v bwrap >/dev/null && bwrap --dev-bind / / true >/dev/null 2>&1 && [[ $PWD/ != /tmp/opencode/* && $cache/ != /tmp/opencode/* && $BLOOD != /tmp/opencode/* ]]; then
+  # There root shows up as nobody, which the profile check of a whole server
+  # refuses, so the daily check (OC_PARITY_KEEP) runs outside.
+  if [[ -z ${OC_PARITY_KEEP:-} ]] && command -v bwrap >/dev/null && bwrap --dev-bind / / true >/dev/null 2>&1 && [[ $PWD/ != /tmp/opencode/* && $cache/ != /tmp/opencode/* && $BLOOD != /tmp/opencode/* ]]; then
     mkdir -p /tmp/opencode
     own=$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/openchamber/test-tmp.XXXXXXXX")
     trap 'rm -rf -- "$own"' EXIT INT TERM
     rc=0
-    bwrap --dev-bind / / --bind "$own" /tmp/opencode --setenv TMPDIR /tmp/opencode "$BLOOD" --db "$cache/$scope" "$@" || rc=$?
+    bwrap --dev-bind / / --bind "$own" /tmp/opencode --setenv TMPDIR /tmp/opencode --setenv OC_TEST_OWN_TMP 1 "$BLOOD" --db "$cache/$scope" "$@" || rc=$?
     exit "$rc"
   fi
   exec "$BLOOD" --db "$cache/$scope" "$@"

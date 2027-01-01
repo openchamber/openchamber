@@ -238,6 +238,8 @@ priv layer InstalledAt(program: str): std.sys.Fs needs { std.sys.Fs } {
 
 test "parity settings" {
     if !(std.os.target() is .Linux) { return }
+    let apart = provide { std.sys.Host } { std.sys.Env.var("OC_TEST_OWN_TMP") is .Some(_) }
+    if apart { std.test.skip("run it with parity/daily.sh settings"); return }
     provide { Heap } { let _ = Heap.fixed() }
     provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
         // daily.sh keeps this program and runs it again while the code is the same.
