@@ -403,10 +403,10 @@ priv fn voice_remove(config: Access, model: SpeechModel, pages: std.sync.Shared<
 }
 
 // A models folder kept on another disk is a link. Its target is what changes.
-priv fn model_root(config: Access) -> str needs { std.sys.Fs } {
-    let root = voice_root(config)
-    std.sys.Fs.resolve(root) ?? root
-}
+// Windows answers with backslashes, which the rest of the code does not split at.
+priv fn model_root(config: Access) -> str needs { std.sys.Fs } { model_folder(voice_root(config)) }
+
+priv fn model_folder(root: str) -> str needs { std.sys.Fs } { ocdirlock.wire(std.sys.Fs.resolve(root) ?? root) }
 
 // Removes one folder of the models folder, without following a link at either.
 priv fn voice_clear(root: str, name: str) -> bool needs { std.os.Libc } {

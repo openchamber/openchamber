@@ -22,7 +22,8 @@ priv enum SpeechTreeError {
     Asset(str)
     /// The first path that should not be as it is, or `runtime` for the digest.
     Changed(str)
-    Io
+    /// What the system refused, with its reason.
+    Io(str)
 }
 
 priv const SPEECH_ENTRIES: u64 = 40000
@@ -44,7 +45,7 @@ priv fn speech_tree_message(error: SpeechTreeError) -> str {
     match error {
         .Asset(name) => "$name does not match its checksum. Retry the download.",
         .Changed(_) => "The files of this voice have changed since it was installed. Reinstall the voice.",
-        .Io => "The files of this voice could not be read. Reinstall the voice.",
+        .Io(step) => "The files of this voice could not be read or written: $step. Reinstall the voice.",
     }
 }
 
@@ -97,16 +98,16 @@ priv fn speech_data(tree: SpeechTree) -> Vec<SpeechAsset> {
 }
 
 priv fn speech_sha256(path: str, bytes: u64) -> str needs { std.sys.Fs } fails { SpeechTreeError } {
-    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Io
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch { e => fail .Io(io_fault("open of $path", e)) }
     defer std.sys.Fs.close_quiet(move fd)
-    let stat = std.sys.Fs.stat_fd(fd) ?? fail .Io
+    let stat = std.sys.Fs.stat_fd(fd) catch { e => fail .Io(io_fault("stat of $path", e)) }
     if stat.kind != std.sys.FileKind.File || stat.len != bytes { fail .Changed(path.clone()) }
     let hash = std.crypto.Sha256.new()
     let chunk = std.bytes.Bytes.with_capacity(1048576)
     let at: u64 = 0
     loop {
         chunk.clear()
-        let count = std.sys.Fs.read_at(fd, at, 1048576, mut chunk) ?? fail .Io
+        let count = std.sys.Fs.read_at(fd, at, 1048576, mut chunk) catch { e => fail .Io(io_fault("read of $path", e)) }
         if count == 0 { break }
         at += count
         if at > bytes { fail .Changed(path.clone()) }
@@ -121,18 +122,18 @@ priv struct SpeechEntry { path: str, kind: std.sys.FileKind, bytes: u64, mode: s
 /// Every entry below `root`, never through a symlink.
 priv fn speech_entries(root: str, windows: bool) -> Vec<SpeechEntry> needs { std.sys.Fs } fails { SpeechTreeError } {
     // The engine folder itself may have been swapped for a link.
-    let base = std.sys.Fs.lstat(root) ?? fail .Io
+    let base = std.sys.Fs.lstat(root) catch { e => fail .Io(io_fault("lstat", e)) }
     if base.kind != std.sys.FileKind.Dir { fail .Changed(".") }
     let out: Vec<SpeechEntry> = []
     let folders: Vec<str> = [""]
     while !folders.is_empty() {
         let folder = folders.pop() ?? break
-        let listing = std.sys.Fs.list_lossless("$root/$folder") ?? fail .Io
+        let listing = std.sys.Fs.list_lossless("$root/$folder") catch { e => fail .Io(io_fault("listing of $folder", e)) }
         if !listing.invalid.is_empty() { fail .Changed(folder) }
         for item in listing.entries {
             let path = if folder.is_empty() { item.name.clone() } else { "$folder/${item.name}" }
             if out.len() >= SPEECH_ENTRIES || path.contains("\n") || path.contains("\0") { fail .Changed(path) }
-            let stat = std.sys.Fs.lstat("$root/$path") ?? fail .Io
+            let stat = std.sys.Fs.lstat("$root/$path") catch { e => fail .Io(io_fault("lstat of $path", e)) }
             let mode = stat.mode.to_u64() & 0xfff
             let entry = SpeechEntry { path: path.clone(), kind: stat.kind, bytes: 0, mode: "-", target: "" }
             match stat.kind {
@@ -145,7 +146,7 @@ priv fn speech_entries(root: str, windows: bool) -> Vec<SpeechEntry> needs { std
                     if !windows && (mode & 0xe00) != 0 { fail .Changed(path) }
                 }
                 .Symlink => {
-                    entry.target = std.sys.Fs.read_link("$root/$path") ?? fail .Io
+                    entry.target = std.sys.Fs.read_link("$root/$path") catch { e => fail .Io(io_fault("readlink of $path", e)) }
                     if !speech_link(path, entry.target) { fail .Changed(path) }
                 }
                 .Other => fail .Changed(path),
@@ -231,15 +232,15 @@ priv struct SpeechWriter { root: str, folders: Set<str> }
 priv fn SpeechWriter.folder(mut w: SpeechWriter, path: str) needs { std.sys.Fs } fails { SpeechTreeError } {
     if path.is_empty() || path == "." || w.folders.contains(path) { return }
     w.folder(std.path.parent(path) ?? "")?
-    std.sys.Fs.create_dir_mode("${w.root}/$path", 0x1ed) ?? fail .Io
+    std.sys.Fs.create_dir_mode("${w.root}/$path", 0x1ed) catch { e => fail .Io(io_fault("mkdir of $path", e)) }
     let _ = w.folders.insert(path.clone())
 }
 
 priv fn SpeechWriter.file(mut w: SpeechWriter, path: str, data: [u8], executable: bool) needs { std.sys.Fs } fails { SpeechTreeError } {
     w.folder(std.path.parent(path) ?? "")?
-    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("${w.root}/$path"), .CreateNew, if executable { 0x1ed } else { 0x1a4 }) ?? fail .Io
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("${w.root}/$path"), .CreateNew, if executable { 0x1ed } else { 0x1a4 }) catch { e => fail .Io(io_fault("creation of $path", e)) }
     defer std.sys.Fs.close_quiet(move fd)
-    std.sys.Fs.write_all(fd, data) ?? fail .Io
+    std.sys.Fs.write_all(fd, data) catch { e => fail .Io(io_fault("write of $path", e)) }
 }
 
 priv fn speech_field(b: [u8], from: u64, size: u64) -> Option<str> {
@@ -281,7 +282,7 @@ priv fn SpeechWriter.tar(mut w: SpeechWriter, packed: [u8], windows: bool) needs
             let target = speech_field(b, at - 512 + 157, 100) ?? fail bad
             if !speech_link(name, target) { fail bad }
             w.folder(std.path.parent(name) ?? "")?
-            std.sys.Fs.symlink(target, "${w.root}/$name") ?? fail .Io
+            std.sys.Fs.symlink(target, "${w.root}/$name") catch { e => fail .Io(io_fault("link $name", e)) }
         }
         else { fail bad }
         at += (size + 511) / 512 * 512
@@ -351,33 +352,33 @@ priv fn speech_unpack(tree: SpeechTree, downloads: str, root: str) needs { std.s
 /// A previous `target` is replaced only by a tree that passed every check.
 priv fn speech_tree_install(tree: SpeechTree, downloads: str, target: str) needs { std.sys.Fs } fails { SpeechTreeError } {
     let place = std.path.normalize(target)
-    let parent = std.path.parent(place) ?? fail .Io
+    let parent = std.path.parent(place) ?? fail .Io("$place is not a full path")
     let (pid, nonce) = std.sys.Fs.temp_seed(place)
     let staging = "$parent/.staging-${tree.dir}-$pid-$nonce"
-    std.sys.Fs.create_dir_mode(staging, 0x1c0) ?? fail .Io
+    std.sys.Fs.create_dir_mode(staging, 0x1c0) catch { e => fail .Io(io_fault("mkdir", e)) }
     errdefer { std.sys.Fs.remove_tree(staging) ?? {} }
     speech_unpack(tree, downloads, staging)?
     if speech_code_digest(staging, speech_entries(staging, tree.python.ends_with(".exe"))?)? != tree.digest { fail .Changed("runtime") }
     let writer = SpeechWriter { root: staging.clone(), folders: Set.new() }
     for asset in speech_data(tree) {
         if asset.url.is_empty() {
-            writer.file(asset.name, std.enc.base64_decode_vec(std.bytes.of_str(SPEECH_VOICES).view_of(), .Standard) ?? fail .Io, false)?
+            writer.file(asset.name, std.enc.base64_decode_vec(std.bytes.of_str(SPEECH_VOICES).view_of(), .Standard) ?? fail .Io("voices.npz"), false)?
             continue
         }
         let from = "$downloads/${asset.name}"
         let actual = speech_sha256(from, asset.bytes) ?? fail .Asset(asset.name.clone())
         if actual != asset.sha256 { fail .Asset(asset.name.clone()) }
         writer.folder(std.path.parent(asset.name) ?? "")?
-        std.sys.Fs.rename(from, "$staging/${asset.name}") ?? fail .Io
+        std.sys.Fs.rename(from, "$staging/${asset.name}") catch { e => fail .Io(io_fault("move of ${asset.name}", e)) }
     }
     speech_data_check(tree, staging, speech_entries(staging, tree.python.ends_with(".exe"))?)?
     let old = "$parent/.replaced-${tree.dir}-$pid-$nonce"
-    let had = std.sys.Fs.exists(place) ?? fail .Io
-    if had { std.sys.Fs.rename(place, old) ?? fail .Io }
+    let had = std.sys.Fs.exists(place) catch { e => fail .Io(io_fault("lookup", e)) }
+    if had { std.sys.Fs.rename(place, old) catch { e => fail .Io(io_fault("move of the old voice", e)) } }
     std.sys.Fs.rename(staging, place) catch {
-        std.sys.IoError { .. } => {
+        e => {
             if had { std.sys.Fs.rename(old, place) ?? {} }
-            fail .Io
+            fail .Io(io_fault("move of the voice into place", e))
         }
     }
     if had { std.sys.Fs.remove_tree(old) ?? {} }

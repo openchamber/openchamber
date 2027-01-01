@@ -1,0 +1,251 @@
+namespace server
+
+// Unpacks the bzip2 archive of a speech model where the system's tar cannot:
+// Windows got a tar with bzip2 only in later releases.
+
+priv enum BunzipError {
+    Damaged
+    /// What the system refused, with its reason.
+    Io(str)
+}
+
+// The highest bit of every byte comes first.
+priv struct BunzipBits { from: u64, chunk: std.bytes.Bytes, at: u64, held: u64, count: u64 }
+
+priv struct BunzipTable { fast: Vec<u32>, limit: Vec<u64>, base: Vec<u64>, order: Vec<u32>, longest: u64 }
+
+// Codes up to this length take one step.
+priv const BUNZIP_FAST: u64 = 10
+
+// Leaves at least `count` bits ready, with zeros after the end of the file.
+priv fn BunzipBits.fill(mut b: BunzipBits, file: std.os.Fd, count: u64) needs { std.sys.Fs } fails { BunzipError } {
+    while b.count < count {
+        if b.at >= b.chunk.len() {
+            b.chunk.clear()
+            let size = std.sys.Fs.read_at(file, b.from, 1048576, mut b.chunk) catch { e => fail .Io(io_fault("read of the archive", e)) }
+            if size == 0 { fail .Damaged }
+            b.from += size
+            b.at = 0
+        }
+        b.held = (b.held << 8) | b.chunk.view_of()[b.at].to_u64()
+        b.at += 1
+        b.count += 8
+    }
+}
+
+priv fn BunzipBits.take(mut b: BunzipBits, file: std.os.Fd, count: u64) -> u64 needs { std.sys.Fs } fails { BunzipError } {
+    b.fill(file, count)?
+    b.count -= count
+    let value = b.held >> b.count
+    b.held = b.held & ((1u64 << b.count) - 1)
+    value
+}
+
+priv fn bunzip_table(lengths: Vec<u64>) -> BunzipTable fails { BunzipError } {
+    let table = BunzipTable { fast: Vec.filled(1u64 << BUNZIP_FAST, 0u32), limit: Vec.filled(22, 0u64), base: Vec.filled(22, 0u64), order: [], longest: 0 }
+    let code: u64 = 0
+    for size in 1u64..21 {
+        table.base[size] = code
+        let first = table.order.len()
+        for symbol in 0u64..lengths.len() {
+            if lengths[symbol] != size { continue }
+            if code >= (1u64 << size) { fail .Damaged }
+            table.order.push(symbol.to_u32())
+            if size <= BUNZIP_FAST {
+                let start = code << (BUNZIP_FAST - size)
+                for slot in start..start + (1u64 << (BUNZIP_FAST - size)) { table.fast[slot] = ((symbol << 8) | size).to_u32() }
+            }
+            code += 1
+            table.longest = size
+        }
+        // `base` turns a code of this length into its place in `order`.
+        table.limit[size] = code
+        table.base[size] = table.base[size] + 1048576 - first
+        code = code << 1
+    }
+    table
+}
+
+priv fn BunzipBits.symbol(mut b: BunzipBits, file: std.os.Fd, table: BunzipTable) -> u64 needs { std.sys.Fs } fails { BunzipError } {
+    // Every block ends with more bits than the longest code has.
+    b.fill(file, 20)?
+    let quick = table.fast[b.held >> (b.count - BUNZIP_FAST)].to_u64()
+    if quick != 0 {
+        b.count -= quick & 0xff
+        b.held = b.held & ((1u64 << b.count) - 1)
+        return quick >> 8
+    }
+    let size = BUNZIP_FAST + 1
+    while size <= table.longest {
+        let code = b.held >> (b.count - size)
+        if code < table.limit[size] {
+            b.count -= size
+            b.held = b.held & ((1u64 << b.count) - 1)
+            let place = code + 1048576 - table.base[size]
+            if place >= table.order.len() { fail .Damaged }
+            return table.order[place].to_u64()
+        }
+        size += 1
+    }
+    fail .Damaged
+}
+
+priv fn bunzip_crc() -> Vec<u64> {
+    let out: Vec<u64> = []
+    for n in 0u64..256 {
+        let value = n << 24
+        for _step in 0u64..8 { value = if value & 0x80000000 != 0 { ((value << 1) ^ 0x04c11db7) & 0xffffffff } else { value << 1 } }
+        out.push(value)
+    }
+    out
+}
+
+// Fills `cells` with the sorted bytes of one block and returns their number.
+priv fn BunzipBits.cells(mut b: BunzipBits, file: std.os.Fd, limit: u64, mut cells: Vec<u32>, mut counts: Vec<u64>) -> u64
+    needs { std.sys.Fs } fails { BunzipError } {
+    let used: Vec<u64> = []
+    let groups = b.take(file, 16)?
+    for group in 0u64..16 {
+        if groups & (0x8000u64 >> group) == 0 { continue }
+        let bits = b.take(file, 16)?
+        for i in 0u64..16 { if bits & (0x8000u64 >> i) != 0 { used.push(group * 16 + i) } }
+    }
+    let tables = b.take(file, 3)?
+    let wanted = b.take(file, 15)?
+    if used.is_empty() || tables < 2 || tables > 6 || wanted == 0 { fail .Damaged }
+    let recent: Vec<u64> = [0, 1, 2, 3, 4, 5]
+    let choice: Vec<u64> = Vec.with_capacity(wanted)
+    for _n in 0u64..wanted {
+        let back: u64 = 0
+        while b.take(file, 1)? == 1 {
+            back += 1
+            if back >= tables { fail .Damaged }
+        }
+        let picked = recent[back]
+        while back > 0 { recent[back] = recent[back - 1]; back -= 1 }
+        recent[0] = picked
+        choice.push(picked)
+    }
+    let symbols = used.len() + 2
+    let codes: Vec<BunzipTable> = []
+    for _n in 0u64..tables {
+        let lengths: Vec<u64> = []
+        let size = b.take(file, 5)?
+        for _symbol in 0u64..symbols {
+            loop {
+                if size < 1 || size > 20 { fail .Damaged }
+                if b.take(file, 1)? == 0 { break }
+                if b.take(file, 1)? == 0 { size += 1 } else { size -= 1 }
+            }
+            lengths.push(size)
+        }
+        codes.push(bunzip_table(lengths)?)
+    }
+    let size: u64 = 0
+    let run: u64 = 0
+    let weight: u64 = 1
+    for picked in choice {
+        for _n in 0u64..50 {
+            let symbol = b.symbol(file, codes[picked])?
+            if symbol < 2 {
+                if weight > limit { fail .Damaged }
+                run += weight << symbol
+                weight = weight << 1
+                continue
+            }
+            if run != 0 {
+                let byte = used[0]
+                if run > limit - size { fail .Damaged }
+                counts[byte] = counts[byte] + run
+                let value = byte.to_u32()
+                for place in size..size + run { cells[place] = value }
+                size += run
+                run = 0
+                weight = 1
+            }
+            if symbol == symbols - 1 { return size }
+            if size >= limit { fail .Damaged }
+            let back = symbol - 1
+            let byte = used[back]
+            while back > 0 { used[back] = used[back - 1]; back -= 1 }
+            used[0] = byte
+            counts[byte] = counts[byte] + 1
+            cells[size] = byte.to_u32()
+            size += 1
+        }
+    }
+    fail .Damaged
+}
+
+priv fn bunzip_into(file: std.os.Fd, into: std.os.Fd) needs { std.sys.Fs } fails { BunzipError } {
+    let b = BunzipBits { from: 0, chunk: std.bytes.Bytes.with_capacity(1048576), at: 0, held: 0, count: 0 }
+    let table = bunzip_crc()
+    let out = std.bytes.Bytes.with_capacity(1048576)
+    if b.take(file, 24)? != 0x425a68 { fail .Damaged }
+    let level = b.take(file, 8)?
+    if level < 0x31 || level > 0x39 { fail .Damaged }
+    let limit = (level - 0x30) * 100000
+    let cells: Vec<u32> = Vec.filled(limit, 0u32)
+    loop {
+        if std.tasks.scope_cancelled() { fail .Io("The download was stopped") }
+        let mark = b.take(file, 48)?
+        // The archives of the models are one stream, so its end is the end of the file.
+        if mark == 0x177245385090 { break }
+        if mark != 0x314159265359 { fail .Damaged }
+        let wanted = b.take(file, 32)?
+        if b.take(file, 1)? != 0 { fail .Damaged }
+        let start = b.take(file, 24)?
+        let counts: Vec<u64> = Vec.filled(256, 0u64)
+        let size = b.cells(file, limit, mut cells, mut counts)?
+        if start >= size { fail .Damaged }
+        let sum: u64 = 0
+        for i in 0u64..256 { let count = counts[i]; counts[i] = sum; sum += count }
+        for i in 0u64..size {
+            let byte = (cells[i] & 0xff).to_u64()
+            let place = counts[byte]
+            counts[byte] = place + 1
+            cells[place] = cells[place] | (i.to_u32() << 8)
+        }
+        let at = (cells[start] >> 8).to_u64()
+        let crc: u64 = 0xffffffff
+        let last: u64 = 256
+        let same: u64 = 0
+        for _n in 0u64..size {
+            let cell = cells[at]
+            at = (cell >> 8).to_u64()
+            let byte = (cell & 0xff).to_u64()
+            let times: u64 = 1
+            if same == 4 {
+                // After four equal bytes comes the number of further ones.
+                times = byte
+                byte = last
+                same = 0
+            } else {
+                same = if byte == last { same + 1 } else { 1 }
+                last = byte
+            }
+            let text = byte.to_u8()
+            while times > 0 {
+                crc = ((crc << 8) & 0xffffffff) ^ table[(crc >> 24) ^ byte]
+                out.push_byte(text)
+                times -= 1
+            }
+        }
+        if crc ^ 0xffffffff != wanted { fail .Damaged }
+        std.sys.Fs.write_all(into, out.view_of()) catch { e => fail .Io(io_fault("write of the unpacked archive", e)) }
+        out.clear()
+    }
+}
+
+// Returns what went wrong, or "".
+priv fn speech_bunzip(path: str, into: str) -> str needs { std.sys.Fs } {
+    let from = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch { e => return io_fault("open of the archive", e) }
+    defer std.sys.Fs.close_quiet(move from)
+    let to = std.sys.Fs.open(into, .ReadWriteCreateNew) catch { e => return io_fault("creation of the unpacked archive", e) }
+    defer std.sys.Fs.close_quiet(move to)
+    try { bunzip_into(from, to)? } catch {
+        BunzipError.Damaged => return "The archive is damaged",
+        BunzipError.Io(step) => return step,
+    }
+    ""
+}

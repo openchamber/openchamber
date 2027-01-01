@@ -188,7 +188,7 @@ priv fn system_root(root: str) -> bool {
 }
 
 // The kernel's answer, so the host's environment cannot redirect the child's DLLs.
-priv fn windows_directory() -> str fails { Error } {
+pub fn windows_directory() -> str fails { Error } {
     if !(std.os.target() is .Windows) { fail .Spawn }
     // The slice passes its length as the UINT size, in one register on x64.
     let units = Vec.filled<u16>(260, 0)

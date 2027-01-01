@@ -75,9 +75,10 @@ priv fn model_install(config: Access, model: SpeechModel, seen: (u64, u64) -> ()
         .Files(tree) => voice_install(root, tree, seen),
         .Piper { url, model: weights, config: about } => {
             let stage = ".staging-${model.dir}-${std.sys.Clock.wall().ns / 1000000}"
-            if !voice_private(root, stage) { return "The models folder is not available" }
-            let error = piper_install("$root/$stage", model.files[0], url, weights, about, seen)
-            if error.is_empty() && !model_place(root, "$root/$stage", model.dir) { error = "The voice could not be saved" }
+            let error = voice_private(root, stage)
+            if !error.is_empty() { return error }
+            error = piper_install("$root/$stage", model.files[0], url, weights, about, seen)
+            if error.is_empty() { error = model_place(root, "$root/$stage", model.dir) }
             let _ = voice_clear(root, stage)
             error
         },
@@ -91,7 +92,8 @@ priv fn model_install(config: Access, model: SpeechModel, seen: (u64, u64) -> ()
                 if !error.is_empty() { return error }
             }
             let stage = ".staging-${model.dir}-${std.sys.Clock.wall().ns / 1000000}"
-            let error = if !voice_private(root, stage) { "The models folder is not available" } else { archive_install(root, "$root/$stage", path, name, sha256, model) }
+            let error = voice_private(root, stage)
+            if error.is_empty() { error = archive_install(root, "$root/$stage", path, name, sha256, model) }
             let _ = voice_clear(root, stage)
             // A stop in the middle of unpacking leaves the finished download for the next start.
             if !std.tasks.scope_cancelled() { let _ = std.sys.Fs.remove(path) ?? () }
@@ -101,8 +103,29 @@ priv fn model_install(config: Access, model: SpeechModel, seen: (u64, u64) -> ()
     }
 }
 
-priv fn model_place(root: str, from: str, dir: str) -> bool needs { std.sys.Fs, std.os.Libc } {
-    voice_clear(root, dir) && (try std.sys.Fs.rename(from, "$root/$dir")).is_ok()
+// Returns what went wrong, or "".
+priv fn model_place(root: str, from: str, dir: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    if !voice_clear(root, dir) { return "The model could not be saved: the old folder $dir could not be removed" }
+    std.sys.Fs.rename(from, "$root/$dir") catch { e => return "The model could not be saved: ${io_fault("rename to $dir", e)}" }
+    ""
+}
+
+// Names the step and the system's reason, as Node's messages do.
+priv fn io_fault(step: str, e: std.sys.IoError) -> str {
+    let code = match e.kind {
+        .NotFound => "ENOENT", .Denied => "EACCES", .Exists => "EEXIST", .NotDir => "ENOTDIR", .IsDir => "EISDIR", .Invalid => "EINVAL",
+        .NotEmpty => "ENOTEMPTY", .TimedOut => "ETIMEDOUT", .BrokenPipe => "EPIPE", .UnexpectedEof => "EOF", .WouldBlock => "EAGAIN",
+        .NotPermitted => "EPERM", .Other { code } => "error $code",
+    }
+    "$step failed ($code)"
+}
+
+priv fn os_fault(step: str, e: std.os.Errno) -> str {
+    for (code, name) in [(std.os.ENOENT, "ENOENT"), (std.os.EACCES, "EACCES"), (std.os.EPERM, "EPERM"), (std.os.EEXIST, "EEXIST"), (std.os.ENOTDIR, "ENOTDIR"),
+        (std.os.ELOOP, "ELOOP"), (std.os.EINVAL, "EINVAL"), (std.os.ENOSPC, "ENOSPC"), (std.os.EBUSY, "EBUSY")] {
+        if e.code == code { return "$step failed ($name)" }
+    }
+    "$step failed (error ${e.code})"
 }
 
 // The name appears only when the whole file is there.
@@ -110,7 +133,7 @@ priv fn model_fetch(url: str, path: str, seen: (u64, u64) -> ()) -> str needs { 
     let part = "$path.tmp-${std.sys.Clock.wall().ns / 1000000}"
     let _ = std.sys.Fs.make_dir_all(std.path.parent(path) ?? path) ?? ()
     let error = voice_pull(url, part, 0, seen)
-    if error.is_empty() && (try std.sys.Fs.rename(part, path)).is_err() { error = "${std.path.file_name(path) ?? path} could not be saved" }
+    if error.is_empty() { std.sys.Fs.rename(part, path) catch { e => { error = "${std.path.file_name(path) ?? path} could not be saved: ${io_fault("rename", e)}" } } }
     if !error.is_empty() { let _ = std.sys.Fs.remove(part) ?? () }
     error
 }
@@ -129,16 +152,30 @@ priv fn archive_install(root: str, stage: str, path: str, name: str, sha256: str
     if !model_files("$stage/${model.dir}", model.files) {
         return "Extracted $name, but required model files are missing or empty. The archive was discarded; retry to re-download."
     }
-    if model_place(root, "$stage/${model.dir}", model.dir) { "" } else { "The model could not be saved" }
+    model_place(root, "$stage/${model.dir}", model.dir)
 }
 
-priv fn archive_extract(path: str, into: str) -> str needs { std.sys.Process } {
-    let cmd = std.sys.command("tar")
+priv fn archive_extract(path: str, into: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    let error = archive_tar(path, into)
+    if std.os.target() is .Windows && !error.is_empty() && path.ends_with(".bz2") {
+        // The tar of an older Windows does not read bzip2.
+        let plain = "$into/${std.path.file_name(path) ?? ""}.tar"
+        error = speech_bunzip(path, plain)
+        if error.is_empty() { error = archive_tar(plain, into) }
+        let _ = std.sys.Fs.remove(plain) ?? ()
+    }
+    error
+}
+
+priv fn archive_tar(path: str, into: str) -> str needs { std.sys.Process } {
+    // The tar of Windows itself. One of Git in PATH would take "C:" for a computer.
+    let system = ocprocess.windows_directory() ?? ""
+    let cmd = std.sys.command(if system.is_empty() { "tar" } else { "$system\\System32\\tar.exe" })
     cmd.args = ["xf", path.clone(), "-C", into.clone()]
     let options = std.sys.SpawnOptions.piped()
     options.stdout = .Null
     options.own_group = true
-    let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { .. } => return "spawn tar ENOENT" }
+    let child = std.sys.spawn_io(cmd, options) catch { e => return io_fault("start of tar", e) }
     child.close_stdin()
     let said = std.bytes.Bytes.new()
     while (child.read_stderr_some(mut said) ?? 0) > 0 {
@@ -220,7 +257,8 @@ priv fn onnx_size(mut out: std.bytes.Bytes, tag: u8, size: u64) { out.push_bytes
 priv fn voice_install(root: str, tree: SpeechTree, seen: (u64, u64) -> ()) -> str
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let stage = ".staging-${tree.dir}-${std.sys.Clock.wall().ns / 1000000}"
-    if !voice_private(root, stage) { return "The models folder is not available" }
+    let refused = voice_private(root, stage)
+    if !refused.is_empty() { return refused }
     defer { let _ = voice_clear(root, stage) }
     let done: u64 = 0
     let total = voice_bytes(tree)
@@ -231,8 +269,7 @@ priv fn voice_install(root: str, tree: SpeechTree, seen: (u64, u64) -> ()) -> st
     }
     if tree.digest.is_empty() {
         // Data only: every file above already matched its pin.
-        let moved = voice_clear(root, tree.dir) && (try std.sys.Fs.rename("$root/$stage", "$root/${tree.dir}")).is_ok()
-        return if moved { "" } else { "The voice could not be saved" }
+        return model_place(root, "$root/$stage", tree.dir)
     }
     try { speech_tree_install(tree, "$root/$stage", "$root/${tree.dir}")? } catch { e => return speech_tree_message(e) }
     ""
@@ -240,22 +277,27 @@ priv fn voice_install(root: str, tree: SpeechTree, seen: (u64, u64) -> ()) -> st
 
 // The models folder holds code the server runs. Only its owner may enter it,
 // and a link in its place is refused.
-priv fn voice_private(root: str, stage: str) -> bool needs { std.os.Libc } {
-    let parent = std.path.parent(root) ?? return false
-    let profile = std.os.DirFd.open_dir_nofollow(parent) ?? return false
+// Returns what went wrong, or "".
+priv fn voice_private(root: str, stage: str) -> str needs { std.os.Libc } {
+    let none = "The models folder is not available"
+    let parent = std.path.parent(root) ?? ""
+    let name = std.path.file_name(root) ?? ""
+    if parent.is_empty() || name.is_empty() { return "$none: $root is not a full path" }
+    let profile = std.os.DirFd.open_dir_nofollow(parent) catch { e => return "$none: ${os_fault("open of the profile folder", e)}" }
     defer profile.close_quiet()
-    let leaf = std.bytes.of_str(std.path.file_name(root) ?? return false)
+    let leaf = std.bytes.of_str(name)
     profile.mkdir_at_bytes(leaf, 0o700) ?? ()
-    let models = profile.open_dir_at_nofollow_bytes(leaf) ?? return false
+    let models = profile.open_dir_at_nofollow_bytes(leaf) catch { e => return "$none: ${os_fault("open of $name", e)}" }
     defer models.close_quiet()
-    if (try std.os.fchmod(models.raw_fd(), 0o700)).is_err() { return false }
-    (try models.mkdir_at_bytes(std.bytes.of_str(stage), 0o700)).is_ok()
+    std.os.fchmod(models.raw_fd(), 0o700) catch { e => return "$none: ${os_fault("chmod of $name", e)}" }
+    models.mkdir_at_bytes(std.bytes.of_str(stage), 0o700) catch { e => return "$none: ${os_fault("mkdir in $name", e)}" }
+    ""
 }
 
 priv fn voice_fetch(stage: str, asset: SpeechAsset, seen: (u64, u64) -> ()) -> str
     needs { http.Client, std.sys.Fs, std.os.Libc } {
     let path = "$stage/${asset.name}"
-    if (try std.sys.Fs.make_dir_all(std.path.parent(path) ?? stage)).is_err() { return "Not enough access to save ${asset.name}" }
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? stage) catch { e => return "${asset.name} could not be saved: ${io_fault("mkdir", e)}" }
     let error = voice_pull(asset.url, path, asset.bytes, seen)
     if !error.is_empty() { return error }
     if model_sha256(path) != asset.sha256 { return "${asset.name} does not match its checksum. Retry the download." }
@@ -275,13 +317,13 @@ priv fn voice_pull(url: str, path: str, limit: u64, seen: (u64, u64) -> ()) -> s
     if status == 204 || status == 205 { return "Failed to download $url: missing response body" }
     let total = std.num.parse_u64(headers.get("content-length") ?? "") ?? 0
     let name = std.path.file_name(path) ?? path
-    let file = std.sys.Fs.open(path, .ReadWriteCreateNew) catch { std.sys.IoError { .. } => return "$name could not be saved" }
+    let file = std.sys.Fs.open(path, .ReadWriteCreateNew) catch { e => return "$name could not be saved: ${io_fault("open", e)}" }
     defer std.sys.Fs.close_quiet(move file)
     let size: u64 = 0
     loop {
         let .Ok(http.ClientBodyChunk { data, done }) = try http.Client.read_body(mut body, 262144) else { return "terminated" }
         size += data.len()
-        std.os.write_all(file, data) catch { std.os.Errno { .. } => return "$name could not be saved. Check the free disk space." }
+        std.os.write_all(file, data) catch { e => return "$name could not be saved: ${os_fault("write", e)}. Check the free disk space." }
         if !data.is_empty() { seen(size, total) }
         if done || (limit != 0 && size > limit) { break }
     }
