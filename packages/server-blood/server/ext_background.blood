@@ -1,0 +1,354 @@
+namespace server
+
+// What extensions get without asking: events of the sessions, their schedules, services that always run and notices of
+// this server for their channels. The old session-events.ts, service-lifetime.ts and extension-channels.ts.
+
+priv const EXT_KEEP_LOOK: u64 = 15000
+priv const EXT_HEARD_MAX: u64 = 4096
+
+priv enum ExtTask {
+    Panel(ExtPanelWork),
+    Event { id: str, delivery: ocextevents.Delivery },
+    Keep { id: str },
+    Scheduled { id: str, entry: str, at: u64 },
+    Notice { provider: str },
+}
+
+priv struct ExtKept { starting: bool = false, failures: u64 = 0, next: u64 = 0 }
+priv struct ExtSlot { guest: str, entry: str, cron: str, timezone: str, at: u64 }
+priv struct ExtAnswered { id: str, delivery: ocextevents.Delivery, status: u16 = 0, body: str = "", code: str = "", message: str = "" }
+
+priv struct ExtDuties {
+    // Somebody wants session events, so the feed writes down what it hears.
+    listening: bool = false
+    heard: Vec<(std.json.Value, str)> = []
+    answered: Vec<ExtAnswered> = []
+    tasks: Vec<ExtTask> = []
+    kept: Map<str, ExtKept> = Map.new()
+    slots: Map<str, ExtSlot> = Map.new()
+    // The installed extensions or their rights changed since the last look.
+    moved: bool = true
+}
+
+// ---- The feed
+
+priv fn ext_wire(kind: str) -> bool {
+    "session.created session.renamed session.moved session.deleted session.archived session.unarchived session.status session.idle session.execution.started session.execution.succeeded session.execution.interrupted session.execution.failed permission.asked permission.replied form.created form.replied form.cancelled openchamber:session-archived openchamber:page-waiting openchamber:page-settled".split(" ").contains(kind)
+}
+
+// Runs under the lock of Pages for every event of OpenCode, and so only takes a note.
+priv fn ext_hear(mut p: Pages, payload: std.json.Value, directory: str) {
+    if !p.extensions.duties.listening || p.extensions.duties.heard.len() >= EXT_HEARD_MAX || !ext_wire(field_text(payload, "type")) { return }
+    p.extensions.duties.heard.push((payload.clone(), if directory == "global" { "" } else { directory.clone() }))
+}
+
+priv fn ext_hear_text(mut p: Pages, text: str) {
+    if !p.extensions.duties.listening { return }
+    let event = std.json.Value.parse(text) ?? return
+    ext_hear(mut p, event, ocext.text(ocext.field(event, "properties"), "directory"))
+}
+
+priv fn ext_event_of(payload: std.json.Value, kind: str, properties: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push("type", .Str(kind.clone()))
+    out.push("id", .Str(ocext.text(payload, "id")))
+    out.push("properties", properties)
+    out.finish()
+}
+
+// The events of OpenCode as the old server worded them, those an extension can hear of.
+priv fn ext_translate(payload: std.json.Value) -> Vec<std.json.Value> {
+    let kind = ocext.text(payload, "type")
+    if kind.starts_with("openchamber:") { return [payload.clone()] }
+    let data = ocext.field(payload, "data")
+    let id = occonfig.js_trim(ocext.text(data, "sessionID"))
+    let bare = ocext.one("sessionID", .Str(id.clone()))
+    if kind == "form.created" {
+        let form = ocext.field(data, "form")
+        if occonfig.js_trim(ocext.text(form, "id")).is_empty() { return [] }
+        return [ext_event_of(payload, kind, ocext.assign(ocext.one("sessionID", .Str(occonfig.js_trim(ocext.text(form, "sessionID")))), "form", form))]
+    }
+    if id.is_empty() { return [] }
+    let out: Vec<std.json.Value> = []
+    match kind {
+        "session.created" => {
+            let info = ocext.one("id", .Str(id))
+            for key in ["parentID", "projectID", "title", "agent", "metadata"] { if occonfig.truthy(ocext.field(data, key)) { info = ocext.assign(info, key, ocext.field(data, key)) } }
+            let place = ocext.text(ocext.field(data, "location"), "directory")
+            if !place.is_empty() { info = ocext.assign(info, "directory", .Str(place)) }
+            out.push(ext_event_of(payload, kind, ocext.assign(bare, "info", info)))
+        },
+        "session.renamed" | "session.moved" => out.push(ext_event_of(payload, "session.updated", ocext.assign(bare, "info", ocext.one("id", .Str(id))))),
+        "session.deleted" => out.push(ext_event_of(payload, kind, ocext.assign(bare, "info", ocext.one("id", .Str(id))))),
+        "session.archived" | "session.unarchived" => out.push(ext_event_of(payload, kind, bare)),
+        "session.status" => out.push(ext_event_of(payload, kind, ocext.assign(bare, "status", ocext.field(data, "status")))),
+        "session.execution.started" => out.push(ext_event_of(payload, "session.status", ocext.assign(bare, "status", ocext.one("type", .Str("busy"))))),
+        "session.idle" | "session.execution.succeeded" | "session.execution.interrupted" | "session.execution.failed" => {
+            let reason = occonfig.js_trim(ocext.text(data, "reason"))
+            let cut = kind == "session.execution.interrupted"
+            if cut && reason == "shutdown" { return [] }
+            out.push(ext_event_of(payload, "session.status", ocext.assign(bare, "status", ocext.one("type", .Str("idle")))))
+            let said = bare
+            if cut {
+                let error = ocext.assign(ocext.assign(ocext.one("name", .Str("MessageAbortedError")), "type", .Str("MessageAbortedError")), "message", .Str("The running turn was interrupted."))
+                said = ocext.assign(ocext.assign(ocext.assign(said, "aborted", .Bool(true)), "reason", .Str(if reason.is_empty() { "user" } else { reason })), "error", error)
+            }
+            if kind == "session.execution.failed" { said = ocext.assign(said, "error", ext_server_error(ocext.field(data, "error"))) }
+            if occonfig.has(data, "openchamberTurn") { said = ocext.assign(said, "turnMessage", ocext.field(data, "openchamberTurn")) }
+            out.push(ext_event_of(payload, if kind == "session.execution.failed" { "session.error" } else { "session.idle" }, said))
+        },
+        "permission.asked" => {
+            let request = occonfig.js_trim(ocext.text(data, "id"))
+            if request.is_empty() { return [] }
+            let said = ocext.assign(ocext.one("id", .Str(request)), "sessionID", .Str(id))
+            said = ocext.assign(said, "action", .Str(occonfig.js_trim(ocext.text(data, "action"))))
+            said = ocext.assign(said, "resources", if ocext.field(data, "resources").is_array() { ocext.field(data, "resources") } else { ocext.list([]) })
+            for key in ["save", "metadata", "source", "message"] { if occonfig.has(data, key) { said = ocext.assign(said, key, ocext.field(data, key)) } }
+            out.push(ext_event_of(payload, kind, said))
+        },
+        "permission.replied" => out.push(ext_event_of(payload, kind, ocext.assign(bare, "requestID", .Str(occonfig.js_trim(ocext.text(data, "requestID")))))),
+        "form.replied" | "form.cancelled" => out.push(ext_event_of(payload, "form.settled", ocext.assign(bare, "formID", .Str(occonfig.js_trim(ocext.text(data, "id")))))),
+        _ => {},
+    }
+    out
+}
+
+priv fn ext_server_error(error: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let kind = if error.is_object() { occonfig.js_trim(ocext.text(error, "type")) } else { "" }
+    if kind.is_empty() { kind = "Error" }
+    out.push("name", .Str(kind.clone()))
+    out.push("type", .Str(kind))
+    out.push("message", .Str(if error.is_object() { occonfig.js_trim(ocext.text(error, "message")) } else { error.as_str() ?? "" }))
+    if error.is_object() && occonfig.has(error, "status") { out.push("status", ocext.field(error, "status")) }
+    out.finish()
+}
+
+priv layer ExtEventWorld(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>): ocextevents.World
+    needs { ocext.Host, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    fn opencode(method: str, path: str, directory: str) -> Option<(u16, std.json.Value)> { ext_own(config, method, path, .None, directory, 10000) }
+    fn last_reply(session_id: str, directory: str) -> str {
+        let .Some((status, said)) = ext_own(config, "GET", "/api/session/${service_part(session_id)}/message?limit=5", .None, directory, 3000) else { return "" }
+        if status == 200 { notice_reply_of(said, "") } else { "" }
+    }
+    fn metadata(session_id: str, directory: str) -> std.json.Value {
+        let .Some((status, said)) = ext_own(config, "GET", "/api/session/${service_part(session_id)}", .None, directory, 3000) else { return .Null }
+        if status != 200 { return .Null }
+        ocext.field(if ocext.field(said, "data").is_object() { ocext.field(said, "data") } else { said }, "metadata")
+    }
+    fn in_review(session_id: str) -> bool { queue.with_mutex { mut q => (q.agent.review_through.lookup(session_id) ?? 0) >= machine_time() } }
+    fn new_id() -> str { ocext.new_uuid() ?? "" }
+    fn warn(text: str) { ext_warn(pages, text) }
+    fn guests() -> Option<Vec<std.json.Value>> { ext_list(config, pages) }
+}
+
+priv fn ext_warn(pages: std.sync.Shared<std.sync.Mutex<Pages>>, text: str) needs { std.sys.Clock } {
+    let at = diagnostic_clock()
+    pages.with_mutex { mut p => p.diagnostics.record(at, text, 0, "") }
+}
+
+// ---- Services that always run, and schedules
+
+priv fn ext_eligible(guest: std.json.Value) -> bool {
+    ocext.field(guest, "service").is_object() && ocext.enabled(guest) && ocext.granted(guest).contains("service") && ocext.approved(guest)
+}
+
+priv fn ext_slot_next(cron: str, timezone: str, now: u64) -> Option<u64> {
+    let row = ocext.assign(ocext.one("kind", .Str("cron")), "cron", .Str(cron.clone()))
+    if !timezone.is_empty() { row = ocext.assign(row, "timezone", .Str(timezone.clone())) }
+    ocschedule.next(row, now)
+}
+
+priv fn ext_duties_settle(pages: std.sync.Shared<std.sync.Mutex<Pages>>, guests: Vec<std.json.Value>, zone: str) needs { std.sys.Clock } {
+    let now = machine_time()
+    let mono = std.sys.Clock.now()
+    let wrong: Vec<str> = []
+    let keep: Vec<str> = []
+    let slots: Map<str, ExtSlot> = Map.new()
+    let old = pages.with_mutex { mut p => p.extensions.duties.slots.clone() }
+    for guest in guests {
+        if !ext_eligible(guest) { continue }
+        let id = ocext.text(guest, "id")
+        let service = ocext.field(guest, "service")
+        if occonfig.truthy(ocext.field(service, "keepRunning")) { keep.push(id.clone()) }
+        for entry in ocext.items(ocext.field(service, "schedule")) {
+            let name = ocext.text(entry, "id")
+            let key = "$id:$name"
+            let slot = ExtSlot { guest: id.clone(), entry: name.clone(), cron: ocext.text(entry, "cron"), timezone: ocext.text(entry, "timezone"), at: 0 }
+            if old.lookup(key) is .Some(known) && known.cron == slot.cron && known.timezone == slot.timezone { slots.insert(key, known); continue }
+            let .Some(at) = ext_slot_next(slot.cron, if slot.timezone.is_empty() { zone.clone() } else { slot.timezone.clone() }, now) else {
+                wrong.push("[service-lifetime] $id: the schedule \"$name\" has a cron expression or timezone that does not parse; it never runs")
+                continue
+            }
+            slot.at = at
+            slots.insert(key, slot)
+        }
+    }
+    pages.with_mutex { mut p =>
+        p.extensions.duties.slots = slots
+        for id in p.extensions.duties.kept.keys() {
+            if keep.contains(id) { continue }
+            let _ = p.extensions.duties.kept.shift_remove(id)
+            p.extensions.services.unhold(id, mono)
+        }
+        for id in keep {
+            if p.extensions.duties.kept.contains(id) { continue }
+            p.extensions.duties.kept.insert(id.clone(), ExtKept {})
+            p.extensions.services.hold(id)
+        }
+    }
+    for text in wrong { ext_warn(pages, text) }
+}
+
+// Starts what should run and runs what is due. Gives the time of the next thing to do.
+priv fn ext_duties_due(pages: std.sync.Shared<std.sync.Mutex<Pages>>, zone: str) -> u64 needs { std.sys.Clock } {
+    let now = machine_time()
+    let due: Vec<ExtSlot> = pages.with_mutex { mut p =>
+        for id in p.extensions.duties.kept.keys() {
+            let .Some(row) = p.extensions.duties.kept.lookup(id) else { continue }
+            if row.starting || now < row.next || p.extensions.services.ready(id) { continue }
+            row.starting = true
+            p.extensions.duties.kept.insert(id.clone(), row)
+            p.extensions.duties.tasks.push(.Keep { id: id.clone() })
+        }
+        let due: Vec<ExtSlot> = []
+        for key in p.extensions.duties.slots.keys_view() { if p.extensions.duties.slots.lookup(key) is .Some(slot) && slot.at <= now { due.push(slot.clone()) } }
+        due
+    }
+    for slot in due {
+        let at = ext_slot_next(slot.cron, if slot.timezone.is_empty() { zone.clone() } else { slot.timezone.clone() }, now)
+        pages.with_mutex { mut p =>
+            let key = "${slot.guest}:${slot.entry}"
+            p.extensions.duties.tasks.push(.Scheduled { id: slot.guest.clone(), entry: slot.entry.clone(), at: slot.at })
+            let next = slot.clone()
+            if at is .Some(time) {
+                next.at = time
+                p.extensions.duties.slots.insert(key, next)
+            } else { let _ = p.extensions.duties.slots.shift_remove(key) }
+        }
+    }
+    pages.with_mutex { mut p =>
+        let next = now + 3600000
+        if !p.extensions.duties.kept.is_empty() { next = now + EXT_KEEP_LOOK }
+        for key in p.extensions.duties.slots.keys_view() { if p.extensions.duties.slots.lookup(key) is .Some(slot) && slot.at < next { next = slot.at } }
+        next
+    }
+}
+
+priv fn ext_duties_calls(p: Pages) -> bool { p.extensions.duties.moved || !p.extensions.duties.heard.is_empty() || !p.extensions.duties.answered.is_empty() }
+
+// ---- The loop that decides, and the workers that ask the services
+
+priv fn ext_duties(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, zone: str, bells: std.sync.Shared<Bells>)
+    needs { http.Client, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let events = ocextevents.Events.new()
+    let guests: Vec<std.json.Value> = []
+    let look: u64 = 0
+    provide { ExtHost(config, pages, env) } {
+        provide { ExtEventWorld(config, pages, queue) } {
+            loop {
+                let (closed, moved, heard, answered) = pages.with_mutex { mut p => (p.extensions.services.closed, std.mem.replace(mut p.extensions.duties.moved, false),
+                    std.mem.replace(mut p.extensions.duties.heard, []), std.mem.replace(mut p.extensions.duties.answered, [])) }
+                if closed { break }
+                if moved && ext_list(config, pages) is .Some(rows) {
+                    guests = rows
+                    events.reconcile()
+                    ext_channels_settle(pages, queue, reports, guests)
+                    ext_duties_settle(pages, guests, zone)
+                    let listening = false
+                    for guest in guests { if ocextevents.subscriber(guest) { listening = true } }
+                    pages.with_mutex { mut p => p.extensions.duties.listening = listening }
+                    look = 0
+                }
+                let out: Vec<ocextevents.Delivery> = []
+                for row in answered {
+                    let answer: Result<(u16, str), (str, str)> = if row.status != 0 { .Ok((row.status, row.body.clone())) } else { .Err((row.code.clone(), row.message.clone())) }
+                    let _ = events.delivered(row.id, row.delivery, answer, machine_time())
+                }
+                for (payload, directory) in heard {
+                    for event in ext_translate(payload) {
+                        let folder = if directory.is_empty() { ocext.text(ocext.field(payload, "location"), "directory") } else { directory.clone() }
+                        for row in events.note(guests, event, folder, machine_time()) { out.push(row.clone()) }
+                    }
+                }
+                if !answered.is_empty() || !heard.is_empty() || (events.next_due() ?? std.u64.MAX) <= machine_time() {
+                    for row in events.due(guests, machine_time()) { out.push(row.clone()) }
+                }
+                pages.with_mutex { mut p => for row in out { p.extensions.duties.tasks.push(.Event { id: ocext.text(row.guest, "id"), delivery: row.clone() }) } }
+                ext_channels_pass(pages, queue)
+                if machine_time() >= look { look = ext_duties_due(pages, zone) }
+                if pages.with_mutex({ mut p => !p.extensions.duties.tasks.is_empty() }) { bells_ring(bells, .Panels) }
+                let now = machine_time()
+                let until = std.num.min(events.next_due() ?? std.u64.MAX, look)
+                let quiet = !pages.with_mutex({ mut p => ext_duties_calls(p) })
+                bells_rest(bells, .Duties, quiet, 1000000, if until <= now { 1000000 } else { std.num.min((until - now) * 1000000, BELL_NS) })
+            }
+            events.stop()
+        }
+    }
+}
+
+priv fn ext_task_event(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>, id: str, delivery: ocextevents.Delivery)
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let ask = ExtAsk { method: "POST", path: delivery.path.clone(), body: .Some(ext_bytes(delivery.body.encode())), timeout_ms: delivery.timeout_ms, idle_ms: delivery.idle_ms, max: delivery.max_bytes }
+    let row = match ext_service(config, pages, env, delivery.guest, ask, || false) {
+        .Ok(got) => ExtAnswered { id: id.clone(), delivery: delivery.clone(), status: got.status, body: std.text.from_utf8_lossy(got.body.view_of()) },
+        .Err((code, message)) => ExtAnswered { id: id.clone(), delivery: delivery.clone(), code: code.clone(), message: message.clone() },
+    }
+    pages.with_mutex { mut p => p.extensions.duties.answered.push(row) }
+    bells_ring(bells, .Duties)
+}
+
+priv fn ext_task_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, id: str)
+    needs { ocext.Host, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let guest = ext_find(config, pages, id) ?? .Null
+    let said: Result<ocextauth.Got, (str, str)> = if guest.is_null() { .Err(("DISABLED", "")) } else { ext_service(config, pages, env, guest, ExtAsk { method: "GET", path: "/health", max: 4096 }, || false) }
+    let now = machine_time()
+    let first = pages.with_mutex { mut p =>
+        let .Some(row) = p.extensions.duties.kept.lookup(id) else { return "" }
+        let fault = ""
+        match said {
+            .Ok(_) => { row.failures = 0; row.next = 0 },
+            .Err((code, _)) => if code != "DISABLED" && !p.extensions.services.closed {
+                row.failures += 1
+                let delay: u64 = 5000
+                for _ in 1..row.failures { delay = std.num.min(delay * 2, 300000) }
+                row.next = now + delay
+                if row.failures == 1 { fault = if code.is_empty() { "error" } else { code.clone() } }
+            },
+        }
+        row.starting = false
+        p.extensions.duties.kept.insert(id.clone(), row)
+        fault
+    }
+    if !first.is_empty() { ext_warn(pages, "[service-lifetime] $id: its service could not be started ($first); trying again") }
+}
+
+priv fn ext_task_scheduled(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, id: str, entry: str, at: u64)
+    needs { ocext.Host, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let guest = ext_find(config, pages, id) ?? return
+    if !ext_eligible(guest) { return }
+    let body = std.json.object()
+    body.push("v", std.json.Value.from_u64(1))
+    body.push("requestId", .Str(ocext.new_uuid() ?? ""))
+    body.push("id", .Str(entry.clone()))
+    body.push("at", std.json.Value.from_u64(at))
+    let ask = ExtAsk { method: "POST", path: "/schedule", body: .Some(ext_bytes(body.finish().encode())), timeout_ms: 10000, max: 4096, idle_ms: ext_panel_idle(guest) }
+    match ext_service(config, pages, env, guest, ask, || false) {
+        .Ok(got) => if got.status < 200 || got.status >= 300 { ext_warn(pages, "[service-lifetime] $id: the scheduled run \"$entry\" was answered with HTTP ${got.status}") },
+        .Err((code, _)) => ext_warn(pages, "[service-lifetime] $id: the scheduled run \"$entry\" failed (${if code.is_empty() { "error" } else { code.clone() }})"),
+    }
+}
+
+priv fn ext_task(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>, task: ExtTask)
+    needs { http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    provide { ExtHost(config, pages, env) } {
+        match task {
+            .Panel(work) => if work.pump { ext_surface_pump(config, pages, env, work) } else { ext_surface_drain(config, pages, env, work) },
+            .Event { id, delivery } => ext_task_event(config, pages, env, bells, id, delivery),
+            .Keep { id } => ext_task_keep(config, pages, env, id),
+            .Scheduled { id, entry, at } => ext_task_scheduled(config, pages, env, id, entry, at),
+            .Notice { provider } => ext_channel_deliver(config, pages, queue, reports, env, provider),
+        }
+    }
+}

@@ -94,7 +94,7 @@ pub service Host {
     // One POST to the service of an extension. `why` is empty when it answered, else the code of the failure.
     fn guest_call(guest: std.json.Value, call: GuestCall) -> GuestHeard;
     // Lets that service send requests to one origin with this header until the moment `end`. Gives the handle.
-    fn grant(guest: str, origin: str, header: str, value: str, methods: Vec<str>, end: u64) -> str;
+    fn grant(guest: str, origin: str, header: str, value: str, methods: Vec<str>, end: u64, tracker: bool) -> str;
     // Ends it and tells what was sent: (method, status), 0 for no answer.
     fn ungrant(handle: str) -> Vec<(str, u16)>;
     // Forgets every handle of an extension.

@@ -140,7 +140,7 @@ layer Host.TrackerFake(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>): H
         }
         GuestHeard { status: 200, body }
     }
-    fn grant(guest: str, origin: str, header: str, value: str, methods: Vec<str>, end: u64) -> str { "h" }
+    fn grant(guest: str, origin: str, header: str, value: str, methods: Vec<str>, end: u64, tracker: bool) -> str { "h" }
     fn ungrant(handle: str) -> Vec<(str, u16)> {
         let key = "outbound:$handle"
         let raw = match st_get(state, key.clone()) { .Some(x) => x, .None => return [] }

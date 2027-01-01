@@ -13,7 +13,7 @@ priv fn ext_limit(id: u32) -> u64 {
         355 | 374 | 375 => 81920,
         368 => 12582912,
         369 => 524288,
-        379 | 373 => 1048576,
+        379 => 98304,
         _ => 16384,
     }
 }
@@ -53,8 +53,8 @@ priv fn ext_folders(config: Access, value: std.json.Value) -> Option<Vec<str>> {
     .Some(out)
 }
 
-priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>, env: std.sys.EnvMap, linear_config: str) -> http.Response
-    needs { std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, ImageData, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, occapabilities.Idna } {
+priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>, env: std.sys.EnvMap, linear_config: str, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { http.SseHub, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, ImageData, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, occapabilities.Idna } {
     if !call_live(pages, meta) && !ext_free(meta.route_id) { return problem(401, "Authentication required") }
     let id = ""
     let raw = req.param(0) ?? ""
@@ -78,6 +78,8 @@ priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, p
             352 | 354 => ext_switch(config, pages, id, body, meta.route_id == 354),
             353 => ext_save_folders(config, pages, id, body),
             365 | 366 | 375 | 376 | 380 => ext_service_route(req, meta, config, pages, env, id, body),
+            364 | 373 | 379 => ext_plugin_route(meta.route_id, config, pages, id, body),
+            359 | 361 | 368 | 369 | 370 | 371 | 377 | 383 | 384 => ext_work_route(req, meta.route_id, config, pages, queue, env, id, body),
             355 => turn.with { mut _held => ext_storage(req, config, pages, id) },
             _ => problem(404, "Not found"),
         }
@@ -95,23 +97,22 @@ priv fn ext_with_update(pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: st
     ocext.assign(guest, "update", ocext.one("version", .Str(check.next)))
 }
 
-priv fn ext_row(guest: std.json.Value) -> http.Response {
+// What the service said is still to be set up.
+priv fn ext_note(pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value) -> str { pages.with_mutex { mut p => p.extensions.memory.notes.lookup(ocext.text(guest, "id")) ?? "" } }
+
+priv fn ext_row(pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value) -> http.Response {
     if guest.is_null() { return problem(404, "not-found") }
-    ext_answer(200, ocext.one("guest", ocext.public_guest(guest)))
+    ext_answer(200, ocext.one("guest", ocext.public_guest(guest, ext_note(pages, guest))))
 }
 
 priv fn ext_catalog(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let .Some(guests) = ext_list(config, pages) else { return ext_failed("Failed to list guests") }
     let rows: Vec<std.json.Value> = []
-    for guest in guests { rows.push(ocext.public_guest(ext_with_update(pages, guest))) }
+    for guest in guests { rows.push(ocext.public_guest(ext_with_update(pages, guest), ext_note(pages, guest), ocextauth.saved_links(ext_auth_file(config), guest))) }
     let out = std.json.object()
     out.push("guests", ocext.list(rows))
-    let plugins = std.json.object()
-    plugins.push("delivery", .Str(if config.managed { "file" } else { "none" }))
-    plugins.push("globalConfigPath", .Null)
-    plugins.push("inGlobalConfig", ocext.list([]))
-    out.push("opencodePlugins", plugins.finish())
+    out.push("opencodePlugins", ext_plugins(config, pages, guests))
     ext_answer(200, out.finish())
 }
 
@@ -133,7 +134,7 @@ priv fn ext_installed(pages: std.sync.Shared<std.sync.Mutex<Pages>>, result: Opt
     match done {
         .Done { guest, replaced } => {
             ext_changed(pages, ocext.text(guest, "id"))
-            ext_answer(if replaced { 200 } else { 201 }, ocext.one("guest", ocext.public_guest(guest)))
+            ext_answer(if replaced { 200 } else { 201 }, ocext.one("guest", ocext.public_guest(guest, ext_note(pages, guest))))
         },
         .Failed { code, id, reason, required, capabilities } => {
             let out = std.json.object()
@@ -293,10 +294,14 @@ priv fn ext_remove(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let .Some(code) = ocext.uninstall(ext_place(config), mut memory, id) else { return broken }
     if !code.is_empty() { return problem(if code == "bundled" { 400 } else { 404 }, code) }
     pages.with_mutex { mut p =>
-        p.extensions.memory.changed(id)
+        p.extensions.memory.forget()
         let _ = p.extensions.checks.remove(id)
     }
     if !ocextauth.forget(ext_auth_file(config), id) { return broken }
+    ext_hold(pages, "instructions")
+    let _ = ocextwork.instructions_remove(config.profile.path, id)
+    ext_release(pages, "instructions")
+    pages.with_mutex { mut p => p.extensions.channels.removed.push(id.clone()); p.forge.gone.push((id.clone(), true)) }
     ext_deactivated(pages, id)
     http.Response { status: 204, content_type: "", headers: "", body: .Text("") }
 }
@@ -332,7 +337,7 @@ priv fn ext_update(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     pages.with_mutex { mut p => let _ = p.extensions.checks.remove(id) }
     ext_changed(pages, id)
     let .Some(next) = ext_find(config, pages, id) else { return broken }
-    ext_row(if next.is_null() { next } else { ext_with_update(pages, next) })
+    ext_row(pages, if next.is_null() { next } else { ext_with_update(pages, next) })
 }
 
 priv fn ext_check_updates(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value) -> http.Response
@@ -396,7 +401,7 @@ priv fn ext_capabilities(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
         ocext.Host.stop(id)
         ext_deactivated(pages, id)
     } else { ext_activated(pages, id) }
-    ext_row(ext_find(config, pages, id) ?? return broken)
+    ext_row(pages, ext_find(config, pages, id) ?? return broken)
 }
 
 priv fn ext_edit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, change: std.json.Value -> Option<std.json.Value>) -> bool
@@ -428,7 +433,7 @@ priv fn ext_switch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         pages.with_mutex { mut p => p.extensions.memory.forget() }
         if !known { return problem(404, "not-found") }
         ext_announce(pages)
-        return ext_row(ext_find(config, pages, id) ?? return broken)
+        return ext_row(pages, ext_find(config, pages, id) ?? return broken)
     }
     let saved = ext_edit(config, pages) { store =>
         if on {
@@ -440,7 +445,7 @@ priv fn ext_switch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         ocext.Host.stop(id)
         ext_deactivated(pages, id)
     }
-    ext_row(ext_find(config, pages, id) ?? return broken)
+    ext_row(pages, ext_find(config, pages, id) ?? return broken)
 }
 
 priv fn ext_save_folders(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, body: std.json.Value) -> http.Response
@@ -452,7 +457,7 @@ priv fn ext_save_folders(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     if !ocext.save_folders(ext_file(config), id, folders) { return broken }
     pages.with_mutex { mut p => p.extensions.memory.forget() }
     ext_announce(pages)
-    ext_row(ext_find(config, pages, id) ?? return broken)
+    ext_row(pages, ext_find(config, pages, id) ?? return broken)
 }
 
 // A removal another computer asked for. Keeping the extension turns it on again.
@@ -466,7 +471,7 @@ priv fn ext_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
     if !asked { return problem(404, "not-found") }
     pages.with_mutex { mut p => p.extensions.memory.forget() }
     ext_activated(pages, id)
-    ext_row(ext_find(config, pages, id) ?? return broken)
+    ext_row(pages, ext_find(config, pages, id) ?? return broken)
 }
 
 priv fn ext_storage(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> http.Response
@@ -498,7 +503,13 @@ priv fn ext_frame(req: http.Request, config: Access, pages: std.sync.Shared<std.
     json(200, "{\"grant\":\"$grant\",\"expiresAt\":$until}")
 }
 
-priv fn ext_plain(status: u16) -> http.Response { http.Response { status, content_type: "", headers: "", body: .Text("") } }
+// A file whose name climbs out. The router gives it no address, and OpenCode is not asked about it either.
+priv fn ext_stray(req: http.Request, path: str) -> bool {
+    (req.method() == http.Method.Get || req.method() == http.Method.Head) && !ext_route(req.route_id) && req.route_id != EXT_SURFACE &&
+        (path.starts_with("/api/guest-files/") || path.starts_with("/api/guests/") && path[12..path.len()].contains("/"))
+}
+
+priv fn ext_plain(status: u16) -> http.Response { http.Response { status, content_type: "", headers: "", body: .Empty } }
 
 priv fn ext_granted_file(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, grant: str) -> http.Response
     needs { ImageData, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
@@ -586,12 +597,13 @@ priv fn ext_file_reply(req: http.Request, guest: std.json.Value, token: str, bas
     let bytes = std.sys.Fs.read(file) ?? return ext_plain(404)
     if kind.starts_with("text/html") {
         let html = ocext.with_tokens(std.text.from_utf8_lossy(bytes.view_of()), token)
-        let image = std.json.decode<BuiltinImage>(image_data(0)) ?? BuiltinImage { policy: "", head: "", tail: "", packages: [] }
+        let page = std.json.Value.parse(image_data(7)) ?? .Null
         let end = ext_doctype_end(html)
-        bytes = std.bytes.of_str("${html[0..end]}${image.head}${html[end..html.len()]}${image.tail}")
+        bytes = std.bytes.of_str("${html[0..end]}${ocext.text(page, "head")}${html[end..html.len()]}${ocext.text(page, "tail")}")
     } else if kind == "image/svg+xml" {
         if theme == "light" { bytes = colored_svg(bytes, "#111111") }
         if theme == "dark" { bytes = colored_svg(bytes, "#f5f5f5") }
+        if theme == "light" || theme == "dark" { kind = "image/svg+xml; charset=utf-8" }
     }
     let host = req.header("host") ?? ""
     let source = if ext_host_name(host) { "http://$host$base" } else { "" }

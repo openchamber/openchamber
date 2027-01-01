@@ -71,6 +71,8 @@ const calmText = (text: string, server: Server) => {
   const own = text.replaceAll(server.url, '<server>').replaceAll(new URL(server.url).port, '<port>');
   if (own.length > 100_000) return own;
   return own
+  // The same function, printed from another build of the SDK.
+  .replace(/(<script data-openchamber-guest-scrollbar>)[^]*?(<\/script>)/g, '$1<scrollbar>$2')
   .replaceAll(`http://127.0.0.1:${gitWorld.port}`, '<git-url>').replaceAll(String(gitWorld.port), '<git-port>')
   .replaceAll(/[^"\s]*\/opencode-server(?=["/])/g, '<bundled>')
   .replaceAll(/\b\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => (near(Date.parse(at)) ? '<now>' : at))
@@ -189,7 +191,7 @@ const stubRequests = async (server: Server, target: string) => {
   const log = await (await fetch(server.stub)).json() as { method: string; path: string; body: string; headers: Record<string, string> }[];
   return log.filter((item) => !/^\/api\/(info|health|event|location|plugin|project|session|session\/active|experimental\/automation)(\?|$)/.test(item.path) || item.method !== 'GET')
     // Model and provider lists are warmed in the background after approval.
-    .filter((item) => item.method !== 'GET' || !/^\/api\/(model|provider|config|skill|agent)(\/|\?|$)/.test(item.path) || target.includes('/generate'))
+    .filter((item) => item.method !== 'GET' || !/^\/api\/(model|provider|config|skill|agent)(\/|\?|$)/.test(item.path))
     .map((item) => `${item.method} ${item.path}${item.body ? ` ${item.body}` : ''}`).sort();
 };
 const worldRequests = async (server: Server) => {
@@ -304,7 +306,7 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
       if (resolved.startsWith('-> ')) { rmSync(full, { force: true }); symlinkSync(resolved.slice(3), full); }
       else writeFileSync(full, resolved, mode === undefined ? {} : { mode });
     }
-    await fetch(server.stub, { method: 'PUT', body: JSON.stringify({ 'GET /api/plugin': { body: { location: { directory: '/p/project' }, data: [{ id: 'openchamber' }] } }, ...scene.opencode }) });
+    await fetch(server.stub, { method: 'PUT', body: JSON.stringify({ 'GET /api/plugin': { body: { location: { directory: '/p/project' }, data: [{ id: 'openchamber' }] } }, 'POST /api/experimental/generate/text': { body: { location: { directory: '/p/project' }, data: { text: ' Said ' } } }, ...scene.opencode }) });
     await putWorld(server.world as string, { ...defaultWorldAnswers(zipFixture), ...scene.world });
     if (scene.wait) await Bun.sleep(scene.wait);
     await fetch(server.stub);

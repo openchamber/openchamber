@@ -168,7 +168,7 @@ priv fn xf_forward_with(desc: std.json.Value, method: str, instance: str, token:
     let base = parse_url(instance.clone()) ?? fail err("Invalid URL")
     let guest = g(desc, "guest")
     let guest_id = t(guest, "id")
-    let handle = Host.grant(guest_id, base.origin(), header, value, methods, Host.now() + timeout)
+    let handle = Host.grant(guest_id, base.origin(), header, value, methods, Host.now() + timeout, false)
     let body = obj([
         ("v", n(1)), ("requestId", s(uuid())), ("method", s(method)), ("provider", s(t(desc, "id"))),
         ("session", obj([("instance", s(instance.clone())), ("handle", s(handle.clone())), ("user", user.clone())])),

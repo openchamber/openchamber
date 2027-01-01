@@ -24,10 +24,14 @@ priv struct ForgeMemory {
     priv turned: Vec<(str, u64)> = [],
     // Trackers of extensions came, went or changed their state.
     priv trackers: bool = false,
+    // Git hosts and trackers of extensions as the last list had them, and extensions that went away.
+    priv hosts: bool = false,
+    priv served: Option<(str, str)> = .None,
+    priv gone: Vec<(str, bool)> = [],
     priv grants: Map<str, ForgeGrant> = Map.new(),
 }
 // What the service of an extension may send while one call to it runs.
-priv struct ForgeGrant { guest: str, origin: str, header: str, value: str, methods: Vec<str>, end: u64, sent: Vec<(str, u16)> = [] }
+priv struct ForgeGrant { guest: str, tracker: bool, origin: str, header: str, value: str, methods: Vec<str>, end: u64, sent: Vec<(str, u16)> = [] }
 
 // The agent may have pushed or commented: what was read before says nothing now.
 priv fn forge_turned(mut m: ForgeMemory, directory: str, now: u64) {
@@ -42,12 +46,39 @@ priv fn forge_turned(mut m: ForgeMemory, directory: str, now: u64) {
 }
 priv fn forge_activity(mut m: ForgeMemory, now: u64, mut notices: Vec<str>) {
     if std.mem.replace(mut m.trackers, false) { notices.push(r#"{"type":"openchamber:tracker-providers-changed","properties":{}}"#) }
+    if std.mem.replace(mut m.hosts, false) { notices.push(r#"{"type":"openchamber:source-control-providers-changed","properties":{}}"#) }
     for i in 0..m.turned.len() {
         let (directory, due) = m.turned.get_cloned(i) ?? break
         if due > now { continue }
         notices.push(ocforge.dump(ocforge.obj([("type", ocforge.s("openchamber:source-control.activity")), ("properties", ocforge.obj([("directory", ocforge.s(directory))]))])))
     }
     m.turned.retain { x => x.1 > now }
+}
+
+// Every window hears when the Git hosts or trackers of extensions are not the ones it knows.
+priv fn forge_served(mut m: ForgeMemory, hosts: str, trackers: str) {
+    let (old_hosts, old_trackers) = m.served.clone() ?? (hosts.clone(), trackers.clone())
+    if old_hosts != hosts {
+        m.hosts = true
+        let stale = [key.clone() for key in m.kept.keys_view() if key.starts_with("ext-forge:")]
+        for key in stale { let _ = m.kept.remove(key) }
+    }
+    if old_trackers != trackers { m.trackers = true }
+    m.served = .Some((hosts.clone(), trackers.clone()))
+}
+// What an extension that was switched off or removed leaves behind.
+priv fn forge_guests_gone(config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, whole: std.sys.EnvMap)
+    needs { FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
+    let gone = pages.with_mutex { mut p => std.mem.replace(mut p.forge.gone, []) }
+    if gone.is_empty() { return }
+    let turn = std.sync.Shared.new_mutex(ForgeTurn {})
+    defer turn.release_mutex()
+    provide { ForgeHost(config, home, pages, turn, whole) } {
+        for (id, removed) in gone {
+            ocforge.ext_forge_gone(id, removed)
+            ocforge.ext_tracker_gone(id, removed)
+        }
+    }
 }
 
 priv fn forge_text(key: str, value: str) -> (str, std.json.Value) { (key.clone(), .Str(value.clone())) }
@@ -401,10 +432,10 @@ priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.
             .Err((code, message)) => ocforge.GuestHeard { why: if code.is_empty() { "error" } else { code.clone() }, message: message.clone() },
         }
     }
-    fn grant(guest: str, origin: str, header: str, value: str, methods: Vec<str>, end: u64) -> str {
+    fn grant(guest: str, origin: str, header: str, value: str, methods: Vec<str>, end: u64, tracker: bool) -> str {
         let handle = ""
         loop { if (try std.sys.Random.bytes(32)) is .Ok(bytes) { handle = std.enc.base64_str(bytes, .UrlNoPad); break } }
-        pages.with_mutex { mut p => p.forge.grants.insert(handle.clone(), ForgeGrant { guest: guest.clone(), origin: origin.clone(), header: header.clone(), value: value.clone(), methods: methods.clone(), end }) }
+        pages.with_mutex { mut p => p.forge.grants.insert(handle.clone(), ForgeGrant { guest: guest.clone(), origin: origin.clone(), header: header.clone(), value: value.clone(), methods: methods.clone(), end, tracker }) }
         handle
     }
     fn ungrant(handle: str) -> Vec<(str, u16)> {
@@ -413,7 +444,7 @@ priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.
     }
     fn ungrant_guest(guest: str) {
         pages.with_mutex { mut p =>
-            let gone = [key.clone() for (key, row) in p.forge.grants.entries() if row.guest == guest]
+            let gone = [key.clone() for (key, row) in p.forge.grants.entries() if row.tracker && row.guest == guest]
             for key in gone { let _ = p.forge.grants.remove(key) }
         }
     }

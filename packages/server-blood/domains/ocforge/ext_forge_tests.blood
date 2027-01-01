@@ -60,7 +60,7 @@ layer xf_Host(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>): Host {
         let status = std.num.parse_u64(xf_test_get(state, "status")) ?? 200
         GuestHeard { status: status.to_u16(), body: xf_test_get(state, "body"), why: xf_test_get(state, "why"), message: xf_test_get(state, "message") }
     }
-    fn grant(guest: str, origin: str, header: str, value: str, methods: Vec<str>, end: u64) -> str {
+    fn grant(guest: str, origin: str, header: str, value: str, methods: Vec<str>, end: u64, tracker: bool) -> str {
         let seen = obj([("guest", s(guest)), ("origin", s(origin)), ("header", s(header)), ("value", s(value)), ("methods", texts(methods)), ("end", n(end))])
         xf_test_put(state, "grant", dump(seen))
         "handle-1"

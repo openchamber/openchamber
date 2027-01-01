@@ -34,21 +34,21 @@ priv fn switch_denials(config: Access) -> (Vec<str>, str) needs { std.sys.Fs, st
 }
 
 // Before OpenCode starts. Returns the file it is told to read.
-priv fn switch_install(config: Access) -> Option<str> needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, occapabilities.Idna } {
+priv fn switch_install(config: Access, share: ExtShare) -> Option<str> needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, occapabilities.Idna } {
     let (disabled, warning) = switch_denials(config)
     if !warning.is_empty() { std.sys.Stdio.eprintln(warning) }
-    let text = managed_document(config, disabled) ?? return .None
+    let text = managed_document(config, disabled, .Some(share.clone())) ?? return .None
     if !switch_save(config, SWITCH_CONFIG, text) { return .None }
     .Some("${config.profile.path}/$SWITCH_CONFIG")
 }
 
 // After a change. Two requests may write at once, so the file must match the list as it is afterwards.
-priv fn switch_refresh(config: Access) -> bool needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+priv fn switch_refresh(config: Access, share: Option<ExtShare> = .None) -> bool needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     let path = "${config.profile.path}/$SWITCH_LIST"
     for _ in 0..8 {
         let before = agent_file(path)
         let (disabled, _) = switch_denials(config)
-        let text = managed_document(config, disabled) ?? return false
+        let text = managed_document(config, disabled, share.clone()) ?? return false
         if switch_save(config, SWITCH_CONFIG, text) && agent_file(path) == before { return true }
     }
     false

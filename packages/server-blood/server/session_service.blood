@@ -745,6 +745,8 @@ priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.syn
         notes.push("remoteOwner", if work.auto { fork_replace(work.owner.metadata(), "chosenByAuto", .Bool(true)) } else { work.owner.metadata() })
     }
     if !title.is_empty() && by_user { notes.push("workTitle", std.json.Value.parse("{\"title\":${std.json.encode(title)},\"by\":\"user\"}") ?? .Null) }
+    let word = service_text(body, "startedByExtension")
+    if !word.is_empty() && pages.with_mutex({ mut p => p.extensions.starters.lookup(word) }) is .Some(guest) { notes.push("startedByExtension", .Str(guest.clone())) }
     if remote is .Some(work) && away && !work.authority.is_empty() { notes.push("authority", .Str(work.authority.clone())) }
     if lead { notes.push("lead", std.json.Value.parse("{\"at\":${machine_time()}}") ?? .Null) }
     let noted = notes.finish()

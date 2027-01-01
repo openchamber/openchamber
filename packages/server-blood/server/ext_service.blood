@@ -62,6 +62,8 @@ priv fn ExtServices.change(mut s: ExtServices, seq: u64, act: (mut ExtRun) -> ()
     for i in 0..s.runs.len() { if s.runs[i].seq == seq { act(mut s.runs[i]) } }
 }
 
+fn ExtServices.ready(s: ExtServices, id: str) -> bool { if s.of(id) is .Some(run) { run.life == .Ready } else { false } }
+
 priv fn ExtServices.epoch(s: ExtServices, id: str) -> u64 { s.epochs.lookup(id) ?? 0 }
 
 // Takes the running service away from its extension and asks for its end.
@@ -79,9 +81,9 @@ priv fn ExtServices.arm(mut s: ExtServices, id: str, ms: u64, now: u64) {
 }
 
 // A frame keeps the service of its extension alive between requests.
-priv fn ExtServices.hold(mut s: ExtServices, id: str) { s.holds.insert(id.clone(), (s.holds.lookup(id) ?? 0) + 1) }
+fn ExtServices.hold(mut s: ExtServices, id: str) { s.holds.insert(id.clone(), (s.holds.lookup(id) ?? 0) + 1) }
 
-priv fn ExtServices.unhold(mut s: ExtServices, id: str, now: u64) {
+fn ExtServices.unhold(mut s: ExtServices, id: str, now: u64) {
     let left = (s.holds.lookup(id) ?? 1) - 1
     if left > 0 { s.holds.insert(id.clone(), left); return }
     let _ = s.holds.shift_remove(id)
@@ -95,7 +97,7 @@ priv fn ext_calls(s: ExtServices) -> bool {
     false
 }
 
-priv fn ExtServices.by_token(s: ExtServices, token: str) -> str {
+fn ExtServices.by_token(s: ExtServices, token: str) -> str {
     for run in s.runs {
         if s.current.lookup(run.id) == .Some(run.seq) && (run.life == .Starting || run.life == .Ready) && std.crypto.ct_eq(run.token, token) { return run.id.clone() }
     }
@@ -306,7 +308,14 @@ priv fn ext_start(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
 }
 
 // The port services call back to. Its listener opens with the first service.
-priv fn ext_callback(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> u16 { pages.with_mutex { mut p => p.extensions.services.callback } }
+priv fn ext_callback(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> u16 needs { std.sys.Clock } {
+    for _ in 0..200 {
+        let port = pages.with_mutex { mut p => p.extensions.services.callback }
+        if port != 0 { return port }
+        std.sys.Clock.sleep(EXT_LOOK)
+    }
+    0
+}
 
 // The running service, started when it does not run. Requests that come together share one start.
 priv fn ext_running(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value, overrides: std.json.Value, epoch: u64) -> Result<u64, (str, str)>
@@ -501,6 +510,7 @@ priv fn ext_service_route(req: http.Request, meta: http.RequestMeta, config: Acc
 // A request and its answer as bytes: a JSON head, then what the panel sent.
 priv fn ext_transfer(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value) -> http.Response
     needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    if !std.text.ascii_lower_str(req.header("content-type") ?? "").starts_with("application/octet-stream") { return problem(415, "unsupported-media-type") }
     let frame = req.body_bytes()
     let .Some((head, at)) = ext_frame_head(frame) else { return problem(400, "invalid-request") }
     let .Some(input) = ocextauth.parse_request_body(head) else { return problem(400, "invalid-request") }
@@ -519,7 +529,7 @@ priv fn ext_transfer(req: http.Request, meta: http.RequestMeta, config: Access, 
         .Ok(got) => {
             let out = ext_frame_bytes("{\"status\":${got.status}}")
             out.push_bytes(got.body.view_of())
-            http.Response { status: 200, content_type: "application/octet-stream", headers: "", body: .Bytes(std.bytes.Bytes.into_vec(move out)) }
+            http.Response { status: 200, content_type: "application/octet-stream", headers: "X-Oc-No-Etag: 1\r\n", body: .Bytes(std.bytes.Bytes.into_vec(move out)) }
         },
         .Err((code, message)) => ext_service_fault(code, message, "Failed to proxy guest service request"),
     }
@@ -546,11 +556,22 @@ priv fn ext_socket_path(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     ext_stop(pages, id)
     ext_announce(pages)
     let .Some(now) = ext_find(config, pages, id) else { return ext_failed(internal) }
-    ext_row(now)
+    ext_row(pages, now)
 }
 
 // Filled by the surface bridge.
-priv fn ext_viewer_headers(_pages: std.sync.Shared<std.sync.Mutex<Pages>>, _id: str, _viewer: str) -> Vec<(str, str)> { [] }
+priv fn ext_viewer_headers(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, viewer: str) -> Vec<(str, str)> {
+    pages.with_mutex { mut p =>
+        if p.extensions.panels.panels.get_view(id) is .Some(panel) {
+            for row in panel.sights {
+                if row.id == viewer && !viewer.is_empty() {
+                    return [("x-surface-viewer", row.id.clone()), ("x-surface-viewer-controls", if panel.controller == viewer { "1" } else { "0" }), ("x-surface-frame-seq", "${row.shown}")]
+                }
+            }
+        }
+        []
+    }
+}
 
 // ---- The processes
 
@@ -666,7 +687,7 @@ priv fn ext_end_idle(mut s: ExtServices, now: u64) {
 }
 
 priv fn ext_supervise(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>)
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    needs { FetchNative, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc } {
     ext_sweep(config, pages)
     pages.with_mutex { mut p => p.extensions.services.swept = true }
     let children = Vec.new_linear<ExtChild>()
@@ -681,6 +702,8 @@ priv fn ext_supervise(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             (p.extensions.services.closed, orders, std.mem.replace(mut p.extensions.services.ended, []))
         }
         for id in ended { ext_ended(pages, id) }
+        if !closed && pages.with_mutex({ mut p => std.mem.replace(mut p.extensions.stale, false) }) { let _ = ext_refresh(config, pages) }
+        ext_reload(config, pages)
         for run in orders {
             if closed || run.stop { pages.with_mutex { mut p => p.extensions.services.change(run.seq) { mut row => row.launch = .None; row.gone = true } } }
             else { ext_spawn(pages, config, run, mut children) }
@@ -719,13 +742,16 @@ priv fn ext_supervise(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         }
         if closed && children.is_empty_linear() { break }
         if closed { std.sys.Clock.sleep(EXT_LOOK); continue }
-        let quiet = !(pages.with_mutex { mut p => ext_calls(p.extensions.services) })
+        let quiet = !(pages.with_mutex { mut p => p.extensions.stale || ext_calls(p.extensions.services) })
         bells_rest(bells, .Extensions, quiet, 1000000, if children.is_empty_linear() { BELL_NS } else if brisk { 10000000 } else { 100000000 })
     }
 }
 
 // What else of an extension ends with its service.
-priv fn ext_ended(_pages: std.sync.Shared<std.sync.Mutex<Pages>>, _id: str) {}
+priv fn ext_ended(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) {
+    let dropped = pages.with_mutex { mut p => p.extensions.marks.drop_ended(p.extensions.services.live(), id) }
+    if dropped { ext_marks_moved(pages) }
+}
 
 // ---- Services a server that crashed left behind
 

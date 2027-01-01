@@ -500,7 +500,7 @@ priv fn js_type_name(v: std.json.Value) -> str {
 
 priv fn payload_object(update: std.json.Value) -> Result<std.json.Value, str> {
     let value = dedupe_json(update)
-    if !value.is_object() { return .Err("Invalid input: expected object, received ${js_type_name(value)}") }
+    if !value.is_object() { return .Err("Invalid input: expected object, received ${if value.is_null() { "undefined" } else { js_type_name(value) }}") }
     let options_value = std.json.object().finish()
     let unset_value: Vec<str> = []
     let replace_value = false

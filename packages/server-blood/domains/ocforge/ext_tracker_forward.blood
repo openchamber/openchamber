@@ -180,7 +180,7 @@ pub fn etk_forward_answer(ctx: EtkContext, method: str, instance: std.json.Value
         value = text(etk_header_value(credential).clone())
     }
     let origin = if is_text(instance) { text(instance) } else { "" }
-    let handle = Host.grant(ctx.guest_id.clone(), origin, header, value, methods, Host.now() + timeout.to_u64())
+    let handle = Host.grant(ctx.guest_id.clone(), origin, header, value, methods, Host.now() + timeout.to_u64(), true)
     let body = etk_body_send(ctx.clone(), current.clone(), method.clone(), instance.clone(), handle.clone(), account.clone(), input.clone())
     let granted = g(current, "capabilityGrants")
     let called = if is_undef(granted) { ctx.guest.clone() } else { with(ctx.guest.clone(), "capabilityGrants", granted) }
