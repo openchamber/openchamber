@@ -30,7 +30,8 @@ const post = (path: string, body: Json, more: Partial<Ask> = {}): Ask => ({ meth
 const saved: Ask = { path: `${base}/saved?directory=${project}` };
 const file = (name: string) => `project/.openchamber/workflows/${name}.js`;
 const go = (script: string, more: Record<string, Json> = {}): Step[] => [run(script, more), act('approve')];
-const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `run-${id}`, bundled: true, clock: CLOCK, chats: [chat()], steps, ...more, settings: { agentWorkflowToolEnabled: true, ...more.settings } });
+// Certificates of the stand-in for public services are of today.
+const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `run-${id}`, bundled: true, clock: more.world ? true : CLOCK, chats: [chat()], steps, ...more, settings: { agentWorkflowToolEnabled: true, ...more.settings } });
 // The panel turns a file on in the version it showed.
 const allow = (name: string, enabled = true): Ask[] => [...(enabled ? [{ ...saved, keep: { mark: 'workflows.0.fingerprint' } }] : []), post('/saved/triggers', { directory: '/p/project', name, enabled, ...(enabled ? { fingerprint: '{{mark}}' } : {}) })];
 const hooked: Ask = { ...saved, keep: { hook: 'workflows.0.webhook.directPath', secret: 'workflows.0.webhook.secret' } };
@@ -56,10 +57,10 @@ const HOOK = 'RelayedHook_0123456789'.slice(0, 22);
 const RELAYED = code('hooked', 'return args.trigger', ", triggers: [{ webhook: 'generic' }]");
 const registered: Ask = post('/saved/webhook/github', { directory: '/p/project', name: 'hooked' });
 const cut = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 24);
-const mailbox = (): Record<string, Json> => {
+const mailbox = (script: string, secret: Json = null): Record<string, Json> => {
   const row = { key: cut('/p/project\0hooked'), directory: '/p/project', name: 'hooked' };
-  return { 'data/relay-identity.json': IDENTITY as unknown as Json, 'data/workflow-triggers.json': { version: 1, workflows: [{ ...row, approved: createHash('sha256').update(RELAYED).digest('hex'), queue: [] }] },
-    'data/workflow-webhooks.json': { version: 1, hooks: [{ ...row, id: HOOK, secret: null, createdAt: 1772445000000, log: [], seen: {} }] } };
+  return { 'data/relay-identity.json': IDENTITY as unknown as Json, 'data/workflow-triggers.json': { version: 1, workflows: [{ ...row, approved: createHash('sha256').update(script).digest('hex'), queue: [] }] },
+    'data/workflow-webhooks.json': { version: 1, hooks: [{ ...row, id: HOOK, secret, createdAt: 1772445000000, log: [], seen: {} }] } };
 };
 // An event as the relay seals it for the key of this computer.
 const letter = (id: string, body: string, aad = id): Json => {
@@ -74,6 +75,7 @@ const letter = (id: string, body: string, aad = id): Json => {
   cipher.setAAD(Buffer.from(`${host}.${HOOK}.${aad}`));
   return { id, hookId: HOOK, receivedAt: 1772445600000, blob: Buffer.concat([Buffer.from([1]), raw, iv, cipher.update(Buffer.concat([size, head, Buffer.from(body)])), cipher.final(), cipher.getAuthTag()]).toString('base64url') };
 };
+const relayed = { 'POST https://relay.example.com/h/sync': { json: { pending: {}, dropped: {} } } };
 const letters = [letter('m1', '{"from":"relay"}'), letter('m2', '{"from":"someone else"}', 'other')];
 
 export const scenes: Scene[] = [
@@ -124,11 +126,14 @@ export const scenes: Scene[] = [
     { files: { ...hub, [file('hooked')]: code('hooked', "const said = await reply('Seen: ' + args.trigger.body.action)\nreturn said.url", ", triggers: [{ webhook: 'github' }]") }, world: { 'POST https://api.github.com/repos/acme/widget/issues/4/comments': { status: 201, json: { id: 7, html_url: 'https://github.com/acme/widget/issues/4#issuecomment-7' } } } }),
   scene('hook-reply-refused', [...allow('hooked'), hooked, hook(comment('Look'), github, pushed('d1', 'issue_comment')), wait(1500), { path: `${base}?directory=${project}` }], { files: { ...hub, [file('hooked')]: code('hooked', "try { return await reply('Hi') } catch (error) { return error.message }", ", triggers: [{ webhook: 'github' }]") }, world: { 'POST https://api.github.com/repos/acme/widget/issues/4/comments': { status: 403, json: { message: 'Resource not accessible' } } } }),
   // What services left on the relay while this computer slept, and the address GitHub gets.
-  scene('hook-relay', [wait(2500), saved, { path: `${base}?directory=${project}` }, registered, saved, registered, { look: 'data/workflow-webhooks.json' }],
-    { files: { ...hub, ...mailbox(), [file('hooked')]: RELAYED }, settings: { privateRelay: { enabled: false, relayUrl: 'wss://relay.example.com/ws' } }, world: {
-      'POST https://relay.example.com/h/sync': { json: { pending: { [HOOK]: 2 }, dropped: { [HOOK]: 1 } } }, 'POST https://relay.example.com/h/collect': { json: { events: letters } }, 'POST https://relay.example.com/h/ack': { json: { ok: true } },
-      'POST https://api.github.com/repos/acme/widget/hooks': { status: 201, json: { id: 55 } }, 'PATCH https://api.github.com/repos/acme/widget/hooks/55': { json: { id: 55 } } } }),
-  scene('hook-relay-without-mailbox', [wait(2000), saved, registered], { files: { ...hub, ...mailbox(), [file('hooked')]: RELAYED }, settings: { privateRelay: { enabled: false, relayUrl: 'wss://relay.example.com/ws' } }, world: { 'POST https://relay.example.com/h/sync': { status: 404, text: 'Not found' } } }),
+  scene('hook-relay', [wait(2500), saved, { path: `${base}?directory=${project}` }, registered],
+    { files: { ...hub, ...mailbox(RELAYED), [file('hooked')]: RELAYED }, settings: { privateRelay: { enabled: false, relayUrl: 'wss://relay.example.com/ws' } }, world: {
+      'POST https://relay.example.com/h/sync': { json: { pending: { [HOOK]: 2 }, dropped: { [HOOK]: 1 } } }, 'POST https://relay.example.com/h/collect': { json: { events: letters } }, 'POST https://relay.example.com/h/ack': { json: { ok: true } } } }),
+  // GitHub learns the address, learns the new one after a rotation, and gets a new hook when the old one is gone there.
+  scene('hook-registered', [wait(2000), registered, saved, registered, post('/saved/webhook/rotate', { directory: '/p/project', name: 'hooked' }), saved, { world: { ...relayed, 'PATCH https://api.github.com/repos/acme/widget/hooks/55': { status: 404, json: { message: 'Not Found' } }, 'POST https://api.github.com/repos/acme/widget/hooks': { status: 201, json: { id: 56 } } } }, registered, { world: { ...relayed, 'PATCH https://api.github.com/repos/acme/widget/hooks/56': { status: 403, json: { message: 'Must have admin rights' } } } }, registered, saved],
+    { files: { ...hub, ...mailbox(onHook('github', ", events: ['pull_request.opened', 'pull_request.closed', 'push']"), 'hush'), [file('hooked')]: onHook('github', ", events: ['pull_request.opened', 'pull_request.closed', 'push']") }, settings: { privateRelay: { enabled: false, relayUrl: 'wss://relay.example.com/ws' } },
+      world: { ...relayed, 'POST https://api.github.com/repos/acme/widget/hooks': { status: 201, json: { id: 55 } }, 'PATCH https://api.github.com/repos/acme/widget/hooks/55': { json: { id: 55 } } } }),
+  scene('hook-relay-without-mailbox', [wait(2000), saved, registered], { files: { ...hub, ...mailbox(RELAYED), [file('hooked')]: RELAYED }, settings: { privateRelay: { enabled: false, relayUrl: 'wss://relay.example.com/ws' } }, world: { 'POST https://relay.example.com/h/sync': { status: 404, text: 'Not found' } } }),
   // A pull request that changes starts the workflow.
   scene('pull-request', [...allow('follows'), wait(2500), saved, { world: pull('FAILURE') }, wait(34_000), { path: `${base}?directory=${project}` }, saved], { files: { ...hub, [file('follows')]: code('follows', 'return args.trigger', ", triggers: [{ event: 'pr', args: { url: 'https://github.com/acme/widget/pull/3' } }]") }, world: pull('PENDING') }),
   scene('pull-request-signed-out', [...allow('follows'), wait(2500), saved, ...['off', 'on'].map((word) => allow('follows', word === 'on')).flat(), wait(1500), saved], { files: { [file('follows')]: code('follows', 'return args.trigger', ", triggers: [{ event: 'pr', args: { url: 'https://github.com/acme/widget/pull/3' } }]") }, world: {} }),
