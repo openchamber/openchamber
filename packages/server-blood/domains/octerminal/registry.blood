@@ -16,6 +16,10 @@ priv struct State {
     win: bool,
     terminals: Vec<Terminal>,
     clients: Vec<Client>,
+    // Runs of project actions an agent asked for: starts under way, chats that ended meanwhile, calls that wait.
+    starting: Map<str, u64> = Map.new(),
+    ended: Set<str> = Set.new(),
+    waits: Vec<(u64, str)> = [],
     serial: u64 = 0,
     stopped: bool = false,
     // Changes of the terminal list that the server has not announced yet.
@@ -38,6 +42,8 @@ priv struct Terminal {
     command: Option<str>,
     action: str,
     execution: str,
+    // The chat whose agent started this run.
+    agent: str = "",
     history: str = "",
     discarded: bool = false,
     sequence: u64 = 0,
@@ -121,8 +127,9 @@ priv fn error_reply(status: u16, message: str) -> Reply {
 
 priv fn listing(t: Terminal) -> str {
     let mode = if t.command.is_some() { "command" } else { "interactive" }
+    let owner = if t.agent.is_empty() { "" } else { ",\"agentSessionId\":${std.json.encode(t.agent)}" }
     let purpose_json = if t.action.is_empty() { "{\"type\":\"terminal\"}" } else {
-        "{\"type\":\"project-action\",\"actionId\":${std.json.encode(t.action)},\"executionId\":${std.json.encode(t.execution)}}"
+        "{\"type\":\"project-action\",\"actionId\":${std.json.encode(t.action)},\"executionId\":${std.json.encode(t.execution)}$owner}"
     }
     "\"mode\":\"$mode\",\"purpose\":$purpose_json"
 }
@@ -144,7 +151,7 @@ priv fn launch(state: State, args: Options, theme: Theme, mut why: str) -> Termi
         id: args.id.clone(), cwd: args.cwd.clone(), at: args.at.clone(), shell, child: .Some(child), cols: args.cols, rows: args.rows, active: std.sys.Clock.now(),
         created: std.sys.Clock.wall().ns / 1000000,
         replay: Replay { pending: std.bytes.Bytes.new(), theme: theme.clone() },
-        command: args.command.clone(), action: args.action.clone(), execution: args.execution.clone(),
+        command: args.command.clone(), action: args.action.clone(), execution: args.execution.clone(), agent: args.agent.clone(),
         input: std.bytes.Bytes.new(), output: std.bytes.Bytes.new(),
     }
 }

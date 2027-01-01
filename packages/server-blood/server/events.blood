@@ -306,6 +306,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     desktop_change(mut e.desk,field_text(payload,"type"))
     pages.with_mutex { mut p => output_heard(mut p.heard,payload,machine_time()) }
     pages.with_mutex { mut p => search_event(mut p.indexing, accepted.directory, payload) }
+    pages.with_mutex { mut p => action_event(mut p, payload) }
     let happened = field_text(payload, "type")
     if happened.starts_with("session.execution.") || happened == "session.deleted" || happened == "session.moved" {
         pages.with_mutex { mut p =>

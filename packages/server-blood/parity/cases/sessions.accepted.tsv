@@ -37,3 +37,9 @@ permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file s
 permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.notifyOnWaitingOnYou: false -> nothing
 permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.notifyOnWorkDone: false -> nothing
 permissions-kept-in-the-settings	3 POST /api/session/ses_scene0001/prompt file settings.json.securityScopedBookmarks: [] -> nothing
+# actions-chat-deleted: the signal to read the terminal list again follows the deleted chat; the old server sent it first
+actions-chat-deleted	event 2 lost: {"directory":"global","payload":{"properties":{},"type":"openchamber:terminal-sessions-changed"},"type":"event"}
+actions-chat-deleted	event 3 added: {"directory":"global","payload":{"properties":{},"type":"openchamber:terminal-sessions-changed"},"type":"event"}
+# actions-still-building: the old server sends spaces every few seconds of a long wait, so its headers are of a stream; the answer is the same
+actions-still-building	1 POST /api/openchamber/agent-tool as none header.cache-control: no-transform -> nothing
+actions-still-building	1 POST /api/openchamber/agent-tool as none header.vary: nothing -> Accept-Encoding

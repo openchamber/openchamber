@@ -18,6 +18,8 @@ export type Ask = { method?: string; path: string; body?: Json; raw?: string; ty
   reads?: string[];
   // Do not wait for the answer. A later `{ answer: name }` step collects it.
   later?: string;
+  // How long to wait for the answer, in milliseconds.
+  patience?: number;
   // Only prepares the scene. Another group compares this address.
   aside?: boolean };
 export type Step = Ask
@@ -288,7 +290,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     for (const [name, value] of Object.entries(step.headers ?? {})) headers[name] = fill(value);
     const from = stub.log.length;
     try {
-      const reply = await fetch(url + fill(step.path), { method, headers, ...(body === undefined ? {} : { body }), redirect: 'manual', signal: AbortSignal.timeout(20_000) });
+      const reply = await fetch(url + fill(step.path), { method, headers, ...(body === undefined ? {} : { body }), redirect: 'manual', signal: AbortSignal.timeout(step.patience ?? 20_000) });
       const value = parse(page(clean(await reply.text())));
       for (const [name, at] of Object.entries(step.keep ?? {})) kept.set(name, String(fieldOf(value, at) ?? `missing-${name}`));
       const took: Took = { at: show(step), status: reply.status, headers: {}, body: names.value(value) };
