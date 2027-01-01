@@ -494,6 +494,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             return .Reply(problem(400, "Ambiguous credentials"))
         }
         if authorized(fields, config.token) || browser_authorized(fields, session, false) { return .Proceed }
+        // The handler refuses in its own words and ends the cookie.
+        if !in_tunnel { return .Proceed }
         return .Reply(problem(401, "Authentication required"))
     }
     if req.route_id == 47 { return .Proceed }
