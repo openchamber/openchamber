@@ -29,18 +29,46 @@ var tcpTable = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetExtendedTcpT
 func tcpOwner(port, remote int) int {
 	var size uint32
 	var table []byte
-	for attempts := 0; attempts < 4; attempts++ {
+	for attempts := 0; attempts < 8; attempts++ {
 		rc, _, _ := tcpTable.Call(uintptr(unsafe.Pointer(unsafe.SliceData(table))), uintptr(unsafe.Pointer(&size)), 0, windows.AF_INET, 5, 0)
 		if rc == 0 && len(table) >= 4 {
 			count := binary.LittleEndian.Uint32(table)
 			for row := table[4:]; count > 0 && len(row) >= 24; row, count = row[24:], count-1 {
-				if binary.LittleEndian.Uint32(row[4:]) != 0x0100007f || int(binary.BigEndian.Uint16(row[8:])) != port {
+				if int(binary.BigEndian.Uint16(row[8:])) != port {
 					continue
 				}
 				state := binary.LittleEndian.Uint32(row)
 				if remote == 0 && state == 2 || remote != 0 && state == 5 &&
 					binary.LittleEndian.Uint32(row[12:]) == 0x0100007f && int(binary.BigEndian.Uint16(row[16:])) == remote {
 					return int(binary.LittleEndian.Uint32(row[20:]))
+				}
+			}
+			if remote == 0 {
+				return tcpOwner6(port)
+			}
+			return 0
+		}
+		if rc != uintptr(windows.ERROR_INSUFFICIENT_BUFFER) || size < 4 || size > 64<<20 {
+			return 0
+		}
+		table = make([]byte, size)
+	}
+	return 0
+}
+
+func tcpOwner6(port int) int {
+	var size uint32
+	var table []byte
+	for attempts := 0; attempts < 4; attempts++ {
+		rc, _, _ := tcpTable.Call(uintptr(unsafe.Pointer(unsafe.SliceData(table))), uintptr(unsafe.Pointer(&size)), 0, windows.AF_INET6, 5, 0)
+		if rc == 0 && len(table) >= 4 {
+			count := binary.LittleEndian.Uint32(table)
+			for row := table[4:]; count > 0 && len(row) >= 56; row, count = row[56:], count-1 {
+				if int(binary.BigEndian.Uint16(row[20:])) != port {
+					continue
+				}
+				if binary.LittleEndian.Uint32(row[48:]) == 2 {
+					return int(binary.LittleEndian.Uint32(row[52:]))
 				}
 			}
 			return 0
@@ -122,6 +150,9 @@ func (i installation) launcher() string {
 	return filepath.Join(i.root, "bin", "openchamber-server.exe")
 }
 func (i installation) server() string { return filepath.Join(i.root, "libexec", "server.exe") }
+func (i installation) log(port int) string {
+	return filepath.Join(i.profile, "logs", fmt.Sprintf("openchamber-%d.log", port))
+}
 
 func (i installation) lock() (*os.File, error) {
 	f, err := os.OpenFile(i.state+".lock", os.O_CREATE|os.O_RDWR, 0600)
@@ -144,6 +175,22 @@ type locator struct {
 	Section               windows.Handle
 	Identity              string
 	Protected             bool
+	LaunchMode            string
+	Host                  string
+	Created               int64
+}
+
+type liveLocator struct {
+	locator
+	handle windows.Handle
+	legacy *legacyRecord
+}
+
+func (l *liveLocator) Close() {
+	if l.handle != 0 {
+		windows.CloseHandle(l.handle)
+		l.handle = 0
+	}
 }
 
 type launch struct {
@@ -151,6 +198,8 @@ type launch struct {
 	Password, File               string
 	Token                        string `json:"-"`
 	Port                         int
+	Host                         string
+	ApiOnly                      bool
 	Settings                     map[string]string
 }
 
@@ -224,29 +273,114 @@ func (i installation) child(l locator) (int64, error) {
 	return image(h, i.server())
 }
 
-func (i installation) live() (locator, windows.Handle, error) {
-	var l locator
+func (i installation) readState() ([]locator, error) {
 	raw, err := os.ReadFile(i.state)
 	if os.IsNotExist(err) {
-		return l, 0, nil
+		return nil, nil
 	}
-	if err != nil || json.Unmarshal(raw, &l) != nil || l.Identity == "" {
-		return l, 0, changed
+	if err != nil {
+		return nil, err
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return nil, nil
+	}
+	var list []locator
+	if strings.HasPrefix(trimmed, "[") {
+		if json.Unmarshal(raw, &list) != nil {
+			return nil, changed
+		}
+		return list, nil
+	}
+	var one locator
+	if json.Unmarshal(raw, &one) != nil {
+		return nil, changed
+	}
+	if one.Identity == "" {
+		return nil, changed
+	}
+	return []locator{one}, nil
+}
+
+func (i installation) writeState(list []locator) error {
+	if list == nil {
+		list = []locator{}
+	}
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(i.state+".new", raw, 0600); err != nil {
+		return err
+	}
+	return os.Rename(i.state+".new", i.state)
+}
+
+func locatorsOf(live []liveLocator) []locator {
+	out := make([]locator, 0, len(live))
+	for _, entry := range live {
+		out = append(out, entry.locator)
+	}
+	return out
+}
+
+func (i installation) check(l locator) (windows.Handle, bool, error) {
+	if l.Parent == 0 || l.PID == 0 || l.Port <= 0 {
+		return 0, false, nil
 	}
 	h, err := windows.OpenProcess(query|windows.PROCESS_DUP_HANDLE|windows.PROCESS_TERMINATE, false, uint32(l.Parent))
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-		return locator{}, 0, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return l, 0, err
+		return 0, false, err
 	}
 	start, err := image(h, i.launcher())
-	child, childErr := i.child(l)
-	if err != nil || start != l.Started || childErr != nil || child != l.ChildStarted || tcpOwner(l.Port, 0) != l.PID {
+	if err != nil || start != l.Started {
 		windows.CloseHandle(h)
-		return l, 0, changed
+		return 0, false, nil
 	}
-	return l, h, nil
+	child, childErr := i.child(l)
+	if childErr != nil || child != l.ChildStarted || tcpOwner(l.Port, 0) != l.PID {
+		windows.CloseHandle(h)
+		return 0, false, nil
+	}
+	return h, true, nil
+}
+
+func (i installation) loadLive(clean bool) ([]liveLocator, error) {
+	all, err := i.readState()
+	if err != nil {
+		return nil, err
+	}
+	live := make([]liveLocator, 0, len(all))
+	for _, l := range all {
+		if l.LaunchMode == "" {
+			l.LaunchMode = "daemon"
+		}
+		if l.Host == "" {
+			l.Host = "127.0.0.1"
+		}
+		h, ok, err := i.check(l)
+		if err != nil {
+			for _, entry := range live {
+				entry.Close()
+			}
+			return nil, err
+		}
+		if ok {
+			live = append(live, liveLocator{locator: l, handle: h})
+		}
+	}
+	if clean && len(live) != len(all) {
+		if err := i.writeState(locatorsOf(live)); err != nil {
+			for _, entry := range live {
+				entry.Close()
+			}
+			return nil, err
+		}
+	}
+	return live, nil
 }
 
 func owners(ctx context.Context, port int) ([]owner, error) {
@@ -254,21 +388,43 @@ func owners(ctx context.Context, port int) ([]owner, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, h, err := i.live()
-	if h == 0 {
+	live, err := i.loadLive(false)
+	if err != nil {
 		return nil, err
 	}
-	defer windows.CloseHandle(h)
-	if port != 0 && l.Port != port {
-		return nil, nil
+	defer func() {
+		for _, entry := range live {
+			entry.Close()
+		}
+	}()
+	var out []owner
+	for _, entry := range live {
+		if port != 0 && entry.Port != port {
+			continue
+		}
+		if _, err := entry.locator.recover(entry.handle, i.profile); err != nil {
+			return nil, err
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		out = append(out, owner{Port: entry.Port, PID: entry.PID, Identity: entry.Identity, Protected: entry.Protected})
 	}
-	if _, err := l.recover(h, i.profile); err != nil {
-		return nil, err
+	return out, nil
+}
+
+func (i installation) waitExit(l locator, h windows.Handle, timeout time.Duration) bool {
+	handles := []windows.Handle{h}
+	if child, err := windows.OpenProcess(query, false, uint32(l.PID)); err == nil {
+		defer windows.CloseHandle(child)
+		handles = append(handles, child)
 	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	ms := uint32(timeout / time.Millisecond)
+	if ms == 0 {
+		ms = 1
 	}
-	return []owner{{Port: l.Port, PID: l.PID, Identity: l.Identity, Protected: l.Protected}}, nil
+	result, err := windows.WaitForMultipleObjects(handles, true, ms)
+	return err == nil && result == windows.WAIT_OBJECT_0
 }
 
 func (i installation) terminate(l locator, h windows.Handle) error {
