@@ -310,10 +310,20 @@ priv fn durable_open(root: str) -> Result<Durable, str> needs { std.sys.Env, std
 
 // Web registers before looking for server.lock. This also covers older web servers.
 // A process that started after its folder was made only got the number of one that is gone.
-priv fn durable_web(profile: str) -> Option<u64> needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
-    if !(std.os.target() is .Linux) { return .Some(0) }
+priv fn durable_web(profile: str) -> Option<u64> needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let rows = std.sys.Fs.list("$profile/run/instances") catch {
         std.sys.IoError { kind, .. } => { return if kind is .NotFound { .Some(0) } else { .None } }
+    }
+    if !(std.os.target() is .Linux) {
+        let made: Vec<(u64, i64)> = []
+        for row in rows {
+            let pid = std.num.parse_u64(row.name.split("-")[0]) ?? continue
+            if pid < 2 || pid == std.sys.Process.pid().to_u64() { continue }
+            made.push((pid, std.sys.stat_mtime(std.os.lstat("$profile/run/instances/${row.name}") ?? continue).sec))
+        }
+        let started = durable_started(made.map { row => "${row.0}" })
+        for (pid, at) in made { if started.get_cloned(pid) is .Some(begun) { if begun <= at + 2 { return .Some(pid) } } }
+        return .Some(0)
     }
     let boot: i64 = 0
     for line in (std.sys.Fs.read_text("/proc/stat") ?? "").lines() {
@@ -336,6 +346,34 @@ priv fn durable_web(profile: str) -> Option<u64> needs { std.sys.Fs, std.os.Libc
         if boot + ticks / 100 <= std.sys.stat_mtime(made).sec + 2 { return .Some(pid) }
     }
     .Some(0)
+}
+
+// When each of these processes started, in Unix seconds. The ones that are gone are left out.
+priv fn durable_started(pids: Vec<str>) -> Map<u64, i64> needs { std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let out: Map<u64, i64> = Map.new()
+    if pids.is_empty() { return out }
+    let list = std.text.join(pids, ",")
+    let windows = std.os.target() is .Windows
+    let root = std.sys.Env.var("SystemRoot") ?? "C:\\Windows"
+    let said = if windows {
+        claude_output(std.path.join_in(.Windows, root, "System32\\WindowsPowerShell\\v1.0\\powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command",
+            "Get-Process -Id $list -ErrorAction SilentlyContinue | ForEach-Object { '{0} {1}' -f $$_.Id, ([DateTimeOffset]$$_.StartTime).ToUnixTimeSeconds() }"],
+            ["SystemRoot=$root"], 20000)
+    } else { claude_output("/bin/ps", ["-o", "pid=,etime=", "-p", list], ["LC_ALL=C"], 5000) }
+    let now = std.sys.Clock.wall().ns / 1000000000
+    for line in said.lines() {
+        let words = line.split(" ").filter { word => !word.is_empty() }
+        if words.len() != 2 { continue }
+        let pid = std.num.parse_u64(words[0]) ?? continue
+        if windows { let _ = out.insert(pid, std.num.parse_i64(words[1].trim()) ?? continue); continue }
+        // How long it runs: [[days-]hours:]minutes:seconds.
+        let parts = words[1].replace("-", ":").split(":")
+        let scale: [i64; 4] = [1, 60, 3600, 86400]
+        let lived: i64 = 0
+        for i in 0..std.num.min(parts.len(), 4) { lived += (std.num.parse_i64(parts[parts.len() - 1 - i]) ?? 0) * scale[i] }
+        let _ = out.insert(pid, now - lived)
+    }
+    out
 }
 
 // Web does not persist Blood's admission state or delivery receipts. Never

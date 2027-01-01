@@ -127,7 +127,7 @@ priv fn account_listed(config: Access) -> Result<(str,bool,Vec<std.json.Value>),
     let status = field_text(reply,"status")
     if status == "not_signed_in" { return .Ok(("",false,empty)) }
     let rows = reply.get("machines") ?? .Null
-    if status != "ok" || !rows.is_array() { return .Err("The account service could not be reached.") }
+    if status != "ok" || !rows.is_array() { return .Err("unreachable") }
     for i in 0..rows.len() {
         let row = rows.at(i) ?? continue
         let surface = field_text(row,"surface")
@@ -161,7 +161,6 @@ priv fn account_view(p: AccountMachines, config: Access, row: std.json.Value, no
 
 priv fn account_grant_error(status: str) -> str {
     if status == "needs_enrolment" { return "This computer does not hold the account keys yet" }
-    if status == "unreachable" { return "The account service could not be reached." }
     "The account refused a connection (${if status.is_empty() { "unavailable" } else { status }})"
 }
 
@@ -169,7 +168,7 @@ priv fn account_grant_error(status: str) -> str {
 // "" when it is connected now, or somebody else added it meanwhile.
 priv fn account_connect(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: Option<http.RequestMeta>,
     account: str, row: std.json.Value, renew: str) -> str
-    needs { AccountOffers, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { AccountOffers, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.Client } {
     let server = field_text(row,"serverId")
     let instance = field_text(row,"instanceId")
     let started = std.sys.Clock.now()
@@ -195,32 +194,57 @@ priv fn account_connect(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         let route = saved.at(i) ?? continue
         if field_text(route,"kind") != "relay" || (field_text(route,"serverId") == server && machine_relay_allowed(config,field_text(route,"relayUrl"))) { routes.push(route) }
     }
-    let way = machine_choose(config,routes,[server.clone()],"",true,true).way ?? return ENROLL_UNREACHED
-    let issued = account_service(config,"connect",[("account",.Str(account.clone())),("instance",.Str(instance)),("device",.Str(field_text(row,"id")))])
-    let status = field_text(issued,"status")
-    if status != "ok" { return account_grant_error(status) }
-    let fault = match enroll_over(config,routes[way.index],way,.Grant(issued),"account",field_text(row,"name")) {
-        .Ok(found) => {
-            let made = found.clone()
-            for i in 0..routes.len() { if i != way.index { made.routes.push(routes[i].clone()) } }
-            // A person may have added it by hand between the check and the grant.
-            let now = account_book(config) ?? return unsaved
-            if account_nodes(now).lookup(server) is .Some(node) { if field_text(node,"source") != "account" { return "" } }
-            if !enroll_live(pages,meta) { return unsaved }
-            match machine_keep(config,pages,made,"") { .Ok(_) => return "", .Err(reason) => reason }
+    let left = routes.clone()
+    let last = ENROLL_UNREACHED.clone()
+    while !left.is_empty() {
+        let choice = machine_choose(config,left,[server.clone()],"",true,true)
+        let .Some(way) = choice.way else {
+            if last == ENROLL_UNREACHED && !choice.faults.is_empty() { last = choice.faults[choice.faults.len() - 1].error.clone() }
+            for fault in choice.faults { if fault.code == "server_mismatch" { last = fault.error.clone(); break } }
+            let next: Vec<std.json.Value> = []
+            for i in 0..left.len() { if !choice.failed.contains(i) { next.push(left[i].clone()) } }
+            if next.len() == left.len() { break }
+            left = next
+            continue
         }
-        .Err(reason) => reason,
+        let issued = account_service(config,"connect",[("account",.Str(account.clone())),("instance",.Str(instance.clone())),("device",.Str(field_text(row,"id")))])
+        let status = field_text(issued,"status")
+        let route = left[way.index].clone()
+        let made: Result<MachineNew,MachineFault> = if status == "ok" { enroll_over(config,route,way,.Grant(issued),"account",field_text(row,"name")) }
+            else { Result.Err(machine_fault("enroll_failed",account_grant_error(status))) }
+        match made {
+            .Ok(found) => {
+                let kept = found.clone()
+                let over_relay = field_text(route,"kind") == "relay"
+                for other in routes {
+                    if field_text(other,"kind") == "relay" && (!over_relay || field_text(other,"relayUrl") != field_text(route,"relayUrl")) { kept.routes.push(other.clone()) }
+                }
+                if over_relay {
+                    for i in 0..left.len() { if field_text(left[i],"kind") == "direct" && !choice.failed.contains(i) { kept.routes.push(left[i].clone()) } }
+                }
+                // A person may have added it by hand between the check and the grant.
+                let now = account_book(config) ?? return unsaved
+                if account_nodes(now).lookup(server) is .Some(node) { if field_text(node,"source") != "account" { return "" } }
+                if !enroll_live(pages,meta) { return unsaved }
+                return match machine_keep(config,pages,kept,"") { .Ok(_) => "", .Err(reason) => reason.error.clone() }
+            }
+            // Whatever went wrong on this way, another one may still do.
+            .Err(reason) => {
+                last = reason.error.clone()
+                let next: Vec<std.json.Value> = []
+                for i in 0..left.len() { if i != way.index { next.push(left[i].clone()) } }
+                left = next
+            }
+        }
     }
-    if fault.code == "machine_access_off" { return "This machine does not let your other machines use it. Turn it on there in Settings › Machines." }
-    if fault.status != 0 && fault.status != 200 { return "The machine refused the account connection (${fault.status})" }
-    "The machine did not confirm the connection"
+    last
 }
 
 // `wanted` is the machine a person asked for. `sync` lets the desktop app add
 // the others by itself. A server only ever connects the one it was asked for.
 priv fn account_machines(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: Option<http.RequestMeta>, wanted: str, sync: bool)
     -> Result<Vec<std.json.Value>,str>
-    needs { AccountOffers, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { AccountOffers, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.Client } {
     let (account,ready,rows) = match account_listed(config) { .Ok(value) => value, .Err(error) => return .Err(error) }
     let views: Vec<std.json.Value> = []
     if account.is_empty() { return .Ok(views) }
@@ -248,6 +272,7 @@ priv fn account_machines(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
             }
             if waits || (!forced && queue_value(row,"online") != .Bool(true)) { continue }
             let error = account_connect(config,pages,meta,account,row,"")
+            if !error.is_empty() { std.sys.Stdio.eprintln("[machine-work] could not connect account machine ${std.json.encode(field_text(row,"name"))}: $error") }
             pages.with_mutex { mut p =>
                 if error.is_empty() { let _ = p.account_machines.failures.remove(server) }
                 else { p.account_machines.failures.insert(server.clone(),AccountFailure { at: machine_time(), error: error.clone() }) }
@@ -262,7 +287,7 @@ priv fn account_machines(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
 }
 
 priv fn account_machines_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.Client } {
     let server = ""
     if req.route_id == 2651 {
         server = req.param(0) ?? ""
@@ -282,7 +307,7 @@ priv fn account_machines_request(req: http.Request, meta: http.RequestMeta, conf
 
 // Only a computer a person works at connects its account's machines by itself.
 priv fn account_machines_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.Client } {
     if !config.desktop_embedded || account_blocked(config) { return }
     let store = node_store(config) ?? return
     if !store.hubs_allowed { return }
@@ -299,7 +324,7 @@ priv fn account_machines_tick(config: Access, pages: std.sync.Shared<std.sync.Mu
 // Retry on a refused account machine. The same row gets a fresh credential and
 // keeps its name and settings. Any other row is left as it is.
 priv fn account_renew(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta, id: str, server: str) -> bool
-    needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.Client } {
     let .Ok((account,ready,rows)) = provide { NativeOffers } { account_listed(config) } else { return false }
     if account.is_empty() || !ready { return false }
     for row in rows {

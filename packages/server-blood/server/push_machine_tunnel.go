@@ -51,8 +51,10 @@ type machineTunnel struct {
 	dialURL string
 	host    *ecdh.PublicKey
 	policy  string
+	server  string
 
 	mu       sync.Mutex
+	woken    bool
 	link     *tunnelLink
 	opening  chan struct{}
 	failure  error
@@ -60,6 +62,10 @@ type machineTunnel struct {
 	failures int
 	failedAt time.Time
 }
+
+// A computer of the account may sleep: it holds its side of the relay only
+// while somebody needs it. The account module asks the service to call it.
+var callMachine = func(string) {}
 
 var tunnels = struct {
 	sync.Mutex
@@ -97,7 +103,7 @@ func newMachineTunnel(route bridgeRoute, policy, version string) (*machineTunnel
 		q.Set(name, value)
 	}
 	dial.RawQuery = q.Encode()
-	t := &machineTunnel{address: u, dialURL: dial.String(), host: peer, policy: policy}
+	t := &machineTunnel{address: u, dialURL: dial.String(), host: peer, policy: policy, server: route.ServerID}
 	tunnels.open[tunnelKey(route)] = t
 	return t, nil
 }
@@ -115,6 +121,8 @@ func tunnelRetire(route bridgeRoute, wake bool) {
 	link := t.link
 	if wake {
 		t.code, t.failures = 0, 0
+	} else {
+		t.woken = false
 	}
 	t.mu.Unlock()
 	if link != nil && !wake {
@@ -172,6 +180,14 @@ func (t *machineTunnel) channel(ctx context.Context) (*tunnelLink, error) {
 func (t *machineTunnel) attempt(done chan struct{}, wait time.Duration) {
 	if wait > 0 {
 		time.Sleep(wait)
+	}
+	t.mu.Lock()
+	// A way nobody used for a while is a new one. One that only broke is not.
+	asleep := !t.woken || !t.failedAt.IsZero() && time.Since(t.failedAt) > tunnelIdle
+	t.woken = true
+	t.mu.Unlock()
+	if asleep {
+		callMachine(t.server)
 	}
 	link, code, err := t.open()
 	t.mu.Lock()
@@ -527,6 +543,9 @@ func (l *tunnelLink) keep() {
 		}
 		switch {
 		case !busy && !free.IsZero() && time.Since(free) > tunnelIdle:
+			l.tunnel.mu.Lock()
+			l.tunnel.woken = false
+			l.tunnel.mu.Unlock()
 			l.end(errors.New("relay tunnel closed"), 0)
 		case heard.After(asked):
 			asked = time.Time{}

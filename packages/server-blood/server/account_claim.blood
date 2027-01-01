@@ -77,7 +77,13 @@ priv fn provision_request(req: http.Request, config: Access, pages: std.sync.Sha
     json(200, pages.with_mutex { mut p =>
         match req.route_id {
             2661 => return provision_start(mut p.provision, id, now),
-            2662 => provision_cancel(mut p.provision, id, now),
+            // The step in flight ends after this answer, so a person sees the
+            // job as it was when they pressed Cancel.
+            2662 => {
+                let shown = provision_shown(p.provision, id)
+                provision_cancel(mut p.provision, id, now)
+                return shown
+            },
             2663 => provision_seen(mut p.provision, id),
             _ => (),
         }
