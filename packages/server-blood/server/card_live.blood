@@ -84,7 +84,9 @@ priv fn card_pause(mut pauses: CardPauses, host: str, res: http.ClientResponse) 
 priv fn card_told(host: str, account: CardAccount, part: Vec<CardAsked>, removals: bool, mut pauses: CardPauses) -> CardAnswer
     needs { std.sys.Clock, http.Client } {
     let url = if host == "github.com" || !ocforge.hub_cloud(host).is_empty() { "https://api.$host/graphql" } else { "https://$host/api/graphql" }
-    let ask = http.ClientRequest.post(url).with_json_body(card_question(part,removals))
+    let question = card_question(part,removals)
+    let ask = http.ClientRequest.post(url).with_bytes_body(std.bytes.of_str(question))
+    ask = ask.with_header("Content-Type","application/json; charset=utf-8") ?? return .Away
     ask = ask.with_header("Authorization",account.auth) ?? return .Away
     ask = ask.with_header("User-Agent",ocforge.HUB_AGENT) ?? return .Away
     ask = ask.with_header("Accept","application/vnd.github.v3+json") ?? return .Away
@@ -319,9 +321,10 @@ priv fn card_part(raw: str) -> str {
 
 priv fn card_forge(batch: octracked.Batch, account: CardAccount) -> octracked.Response needs { http.Client } {
     let out = octracked.Summaries {}
+    let (issues,pulls) = (batch.issues.clone(),batch.pulls.clone())
     for issue in [false,true] {
         if issue && batch.provider == "gerrit" { continue }
-        for t in if issue { batch.issues.clone() } else { batch.pulls.clone() } {
+        for t in if issue { issues } else { pulls } {
             let full = if t.owner.is_empty() { t.repo.clone() } else { "${t.owner}/${t.repo}" }
             let path = match batch.provider {
                 "gitlab" => "/api/v4/projects/${card_part(full)}/${if issue { "issues" } else { "merge_requests" }}/${t.number}",

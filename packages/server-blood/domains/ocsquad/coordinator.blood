@@ -397,7 +397,7 @@ priv fn reconcile_manager(mut p: std.json.Value, s: Scope) {
         save_request(mut p,r)
         put(mut p,"result",result)
         let message = "Squad ${shown(text(p,"poolId"))}#${num(r,"batch")}: ${text(r,"outcome")}\n${result_lines(result)}"
-        if !flag(p,"batchWakes") && (!has(r,"wakeOnDone") || flag(r,"wakeOnDone")) { note(mut p,s,"","result",message) }
+        note(mut p,s,"","result",message)
         if current_request(p).is_null() { put(mut p,"state","done") } else { start_request(mut p,s.now) }
         return
     }

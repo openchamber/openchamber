@@ -131,5 +131,6 @@ priv fn batch_wakes(db: ocorchestrator.Db, mut p: std.json.Value, rev: u64)
             if !summary.is_empty() { results.push(ocwatch.Completion { item, summary }) }
         }
     }
-    if !results.is_empty() && ocwatch.complete(db,owner,results,"$squad:$rev")? { forget(mut p,"",true) }
+    // The note about the ending still goes to the lead's records, where it wakes nobody.
+    if !results.is_empty() { let _ = ocwatch.complete(db,owner,results,"$squad:$rev")? }
 }
