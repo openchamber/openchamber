@@ -69,7 +69,7 @@ priv fn registry_environment() -> std.sys.EnvPatch needs { std.sys.Env, std.sys.
     let path: Vec<str> = []
     for key in ["HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", "HKCU\\Environment"] {
         let cmd = std.sys.command(program)
-        cmd.args = ["query", key, "/v", "Path"]
+        cmd.args = ["query", key.clone(), "/v", "Path"]
         cmd.timeout_ns = 10000000000
         let said = std.sys.Process.run_status(cmd) ?? continue
         if said.status != .Code(0) { continue }
