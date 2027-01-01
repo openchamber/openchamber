@@ -146,7 +146,8 @@ priv fn open_losing(fields: http.ClientHeaders, config: Access, session: Browser
     let auth = fields.get("authorization") ?? return ""
     let spare = if fields.get("cookie").is_some() { "cookie" } else { "" }
     if authorized(fields, config.token) { return spare }
-    if !auth.starts_with("Bearer oc_client_") { return "authorization" }
+    // Nobody asked for a key at the dictation socket.
+    if !auth.starts_with("Bearer oc_client_") || route == 442 { return "authorization" }
     if session.stale { return "authorization" }
     if (device_route(route) || route == SYSTEM_INFO || route == 1901) && !web_unnamed(fields.get("host") ?? "", fields.get("x-forwarded-host") ?? "", fields.get("cookie") ?? "") {
         return "authorization"
@@ -163,6 +164,14 @@ priv fn key_stale(req: http.Request, config: Access) -> bool
     config.open_ui && (route == 1800 || ((route == SYSTEM_INFO || (device_route(route) && route != 1808)) &&
         web_unnamed(req.header("host") ?? "", req.header("x-forwarded-host") ?? "", req.header("cookie") ?? ""))) && auth.starts_with("Bearer oc_client_") && !std.crypto.ct_eq(auth, "Bearer ${config.token}") &&
         device_key(auth, config, relayed(req, config)).is_none() && hub(req, config).is_none()
+}
+
+// These two asked about the key before they looked at the cookie. That counts as its use, whoever then answers.
+priv fn key_passed(req: http.Request, config: Access)
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let auth = req.header("authorization") ?? ""
+    if config.open_ui && (req.route_id == 1808 || req.route_id == 1901) && auth.starts_with("Bearer oc_client_") && req.header("cookie").is_some() &&
+        device_key(auth, config, relayed(req, config)).is_none() { let _ = hub(req, config) }
 }
 
 // Handlers know a person by the cookie that admission let through. A visitor of

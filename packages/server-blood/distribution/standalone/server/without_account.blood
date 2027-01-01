@@ -46,6 +46,11 @@ priv fn account_redeem(_req: http.Request, _config: Access, _pages: std.sync.Sha
 priv fn account_machines_tick(_config: Access, _pages: std.sync.Shared<std.sync.Mutex<Pages>>) {}
 priv fn account_renew(_config: Access, _pages: std.sync.Shared<std.sync.Mutex<Pages>>, _meta: http.RequestMeta, _id: str, _server: str) -> bool { false }
 priv struct ProvisionBook {}
+// The library that lists the addresses of this computer comes with Account. Here only a chosen one is known.
+priv fn lan_origins(config: Access) -> Vec<str> {
+    let one = config.foreground_host
+    if one.is_empty() || one == "127.0.0.1" || one == "0.0.0.0" { [] } else { ["http://$one:${config.port}"] }
+}
 // Nobody signs in here with an account, so a cookie that claims one is refused.
 priv struct AccountLoginState {}
 priv fn account_state(_config: Access, _claim: ocuisecret.Claim) -> i32 { 0 }
