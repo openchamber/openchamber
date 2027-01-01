@@ -56,8 +56,9 @@ priv struct WebAsk {
     host: str = "",
     forwarded_host: str = "",
     forwarded_proto: str = "",
-    // Neither the cookie of this address nor a device key came along.
-    nameless: bool = false,
+    // The cookie of this address did not come along, and whether a device key did.
+    unnamed: bool = false,
+    keyed: bool = false,
 }
 
 priv fn web_flag(name: str) -> str needs { std.sys.Env } { std.text.ascii_lower_str((std.sys.Env.var(name) ?? "").trim()) }
@@ -115,10 +116,9 @@ priv fn web_origin(origin: str, dev: bool) -> bool {
     false
 }
 
-priv fn web_nameless(req: http.Request) -> bool {
-    if (req.header("authorization") ?? "").starts_with("Bearer oc_client_") { return false }
-    let name = sc_cookie_name_for(req.header("host") ?? "", req.header("x-forwarded-host") ?? "", "oc_ui_session")
-    for part in (req.header("cookie") ?? "").split(";") {
+priv fn web_unnamed(host: str, forwarded: str, cookie: str) -> bool {
+    let name = sc_cookie_name_for(host, forwarded, "oc_ui_session")
+    for part in cookie.split(";") {
         if part.trim().starts_with("$name=") && part.trim().len() > name.len() + 1 { return false }
     }
     true
@@ -127,7 +127,7 @@ priv fn web_nameless(req: http.Request) -> bool {
 // Without a password the old server still gave its visitors a name wherever it
 // asked who they are. Nothing is opened by it.
 priv fn web_visitor(rules: WebRules, ask: WebAsk) -> str needs { std.sys.Random, std.sys.Clock } {
-    if !rules.open || !ask.nameless || !(device_route(ask.route) || ask.route == 1800 || ask.route == 1901 || ask.route == SYSTEM_INFO) { return "" }
+    if !rules.open || !ask.unnamed || !(device_route(ask.route) || ask.route == 1800 || ask.route == 1901 || ask.route == SYSTEM_INFO) { return "" }
     let raw = std.sys.Random.bytes(32) ?? return ""
     let secure = std.text.ascii_lower_str(ask.forwarded_proto.split(",")[0].trim()) == "https"
     sc_cookie(sc_cookie_name_for(ask.host, ask.forwarded_host, "oc_ui_session"), std.enc.base64_str(raw, .UrlNoPad), rules.session_ms / 1000, secure, "Strict", 0, machine_time() / 1000)
@@ -144,7 +144,9 @@ priv fn web_ask(meta: http.RequestMeta, req: http.Request) -> WebAsk {
         known: if read { req.header("if-none-match") ?? "" } else { "" }, reload,
         origin: req.header("origin") ?? "", wanted: req.header("access-control-request-headers") ?? "",
         host: req.header("host") ?? "", forwarded_host: req.header("x-forwarded-host") ?? "",
-        forwarded_proto: req.header("x-forwarded-proto") ?? "", nameless: web_nameless(req),
+        forwarded_proto: req.header("x-forwarded-proto") ?? "", 
+        unnamed: web_unnamed(req.header("host") ?? "", req.header("x-forwarded-host") ?? "", req.header("cookie") ?? ""),
+        keyed: (req.header("authorization") ?? "").starts_with("Bearer oc_client_"),
     }
 }
 
@@ -530,7 +532,10 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange, std.
         let current = if ask.id == meta.request_id { ask } else { WebAsk {} }
         let framed = head.headers.get("x-oc-frame").is_some()
         web_head(rules, current, forward_proxy(meta.route_id), mut head)
-        let visitor = if framed || head.status >= 500 || (head.status == 401 && ask.route != 1901) { "" } else { web_visitor(rules, current) }
+        // Routes names a device key that it looked past.
+        let passed = head.headers.get("x-oc-visitor").is_some()
+        head.headers.remove("x-oc-visitor")
+        let visitor = if framed || (current.keyed && !passed) || head.status >= 500 || (head.status == 401 && ask.route != 1901) { "" } else { web_visitor(rules, current) }
         if !visitor.is_empty() { head.headers.append("set-cookie", visitor) ?? () }
     }
     fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {

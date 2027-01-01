@@ -141,21 +141,21 @@ priv fn open_losing(fields: http.ClientHeaders, config: Access, session: Browser
     let spare = if fields.get("cookie").is_some() { "cookie" } else { "" }
     if authorized(fields, config.token) { return spare }
     if !auth.starts_with("Bearer oc_client_") { return "authorization" }
-    let asks = device_route(route) || route == SYSTEM_INFO
-    if session.stale && (asks || route == 1800) { return "authorization" }
-    let name = sc_session_cookie_name(fields)
-    for raw in (fields.get("cookie") ?? "").split(";") {
-        let pair = raw.trim()
-        if (asks || route == 1901) && pair.starts_with("$name=") && pair.len() > name.len() + 1 { return "authorization" }
+    if session.stale { return "authorization" }
+    if (device_route(route) || route == SYSTEM_INFO || route == 1901) && !web_unnamed(fields.get("host") ?? "", fields.get("x-forwarded-host") ?? "", fields.get("cookie") ?? "") {
+        return "authorization"
     }
     spare
 }
 
-// A device key that opens nothing any more.
+// A device key that opens nothing any more, where the old server then looked
+// past it. Asking about a key counts as its use, so nobody else asks here.
 priv fn key_stale(req: http.Request, config: Access) -> bool
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let auth = req.header("authorization") ?? ""
-    config.open_ui && auth.starts_with("Bearer oc_client_") && !std.crypto.ct_eq(auth, "Bearer ${config.token}") &&
+    let route = req.route_id
+    config.open_ui && (route == 1800 || ((route == SYSTEM_INFO || (device_route(route) && route != 1808)) &&
+        web_unnamed(req.header("host") ?? "", req.header("x-forwarded-host") ?? "", req.header("cookie") ?? ""))) && auth.starts_with("Bearer oc_client_") && !std.crypto.ct_eq(auth, "Bearer ${config.token}") &&
         device_key(auth, config, relayed(req, config)).is_none() && hub(req, config).is_none()
 }
 

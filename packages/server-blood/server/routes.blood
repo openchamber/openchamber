@@ -1033,6 +1033,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
     }
 
     fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {
+        if config.open_ui && pages.with_mutex({ mut p =>
+            p.calls.lookup(_meta.conn_id.slot) is .Some(ticket) && ticket.id == _meta.request_id && ticket.surplus == "authorization" }) {
+            head.headers.set("x-oc-visitor", "1") ?? ()
+        }
         pages.with_mutex { mut p => view_head(mut p,_meta,mut head) }
         let status = head.status.to_u64()
         if status >= 400 && status < 600 {
