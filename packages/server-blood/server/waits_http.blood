@@ -9,14 +9,14 @@ priv fn waits_need(session: str, action: str) fails { ServiceStop } {
     if !ocwait.session_fits(session) { fail waits_refused(400, "$action must be called from a session") }
 }
 
-priv fn waits_stop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: str, id: str) -> (Vec<std.json.Value>, u64)
+priv fn waits_stop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: str, id: str, quiet: bool = false) -> (Vec<std.json.Value>, u64)
     needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { ServiceStop } {
     waits_need(session, "wait.stop")?
     waits_load(config, queue)?
     let ids = queue.with_mutex { mut q => let out: Vec<str> = []; for w in q.waits.rows { if w.session == session && (id.is_empty() || w.id == id) { out.push(w.id.clone()) } }; out }
     if !id.is_empty() && ids.is_empty() { fail waits_refused(404, "This session has no wait $id; wait.list names its waits") }
     let gone = waits_drop(config, queue, ids, session) catch { ServiceStop { message, .. } => fail waits_refused(500, "OpenChamber could not save the stop, so the wait goes on: $message") }
-    queue.with_mutex { mut q => for w in gone { if !w.guest.is_empty() { q.waits.told.push(w.clone()); q.waits.rang = true } } }
+    queue.with_mutex { mut q => for w in gone { if !quiet && !w.guest.is_empty() { q.waits.told.push(w.clone()); q.waits.rang = true } } }
     (waits_of(queue, session), gone.len())
 }
 

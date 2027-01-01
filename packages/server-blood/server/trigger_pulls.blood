@@ -85,7 +85,7 @@ priv fn trigger_pulls(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
         due.insert(at.owner.clone(), now + PULLS_EVERY)
         let scope = pull_scope(at)
         scope.caller = .Human
-        let journal = ocwait.Journal.decode(scope.project, known ?? "") ?? { let _ = watches.remove(at.owner); let _ = pulls_write(config, watches); continue }
+        let journal = ocwait.Journal.decode(scope.project, known ?? "") ?? { let _ = watches.remove(at.owner); let _ = pulls_write(config, watches); trigger_heard(queue, at.key, at.owner, "The watch could not be read"); continue }
         let found: Option<ocwait.Pending> = try journal.pending().get(0)
         let .Some(item) = found else { let _ = watches.remove(at.owner); let _ = pulls_write(config, watches); continue }
         if !item.waking {

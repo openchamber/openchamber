@@ -123,11 +123,14 @@ priv fn runs_advance(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
         q.flows.rang = true
         if !q.flows.open[i].active || !q.flows.open[i].stop.is_empty() || q.flows.open[i].end.is_some() { return (false, false) }
         let kind = octasks.text(out, "kind")
-        if kind == "error" && !q.flows.open[i].snapshot.is_empty() {
+        let why = octasks.text(out, "error")
+        // A script that asks for too much would only do it again.
+        if kind == "error" && !q.flows.open[i].snapshot.is_empty() && !(why.starts_with("Workflow ") && why.ends_with(" exceeded") && why != "Workflow snapshot budget exceeded") {
             q.flows.open[i].run.log(now, "The saved run state does not fit this version of OpenChamber (${octasks.text(out, "error")}); the script replays from the start and reuses what it already did")
             q.flows.open[i].snapshot = ""
             q.flows.open[i].answers = []
             q.flows.open[i].calls = []
+            q.flows.open[i].recall()
             q.flows.open[i].ready = true
             return (false, false)
         }
@@ -228,6 +231,8 @@ priv fn runs_over(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     if settled is .Err(stop) { std.sys.Stdio.eprintln("[workflows] run $id ended; completion report withheld: ${stop.message}") }
 }
 
+priv fn runs_reports(run: ocrun.Run, message: str) -> bool { if run.report is .Some(r) { r.message == message } else { false } }
+
 /// Brings the report to the chat that started the run.
 priv fn runs_report(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str)
     needs { std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
@@ -254,7 +259,7 @@ priv fn runs_report(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
         let next = sleep_message_id(machine_time()) ?? break
         let renamed = queue.with_mutex { mut q =>
             let i = q.flows.at(id) ?? return false
-            if q.flows.open[i].rotated { return false }
+            if q.flows.open[i].rotated || !runs_reports(q.flows.open[i].run, message) { return false }
             q.flows.open[i].rotated = true
             q.flows.open[i].run.report = .Some(ocrun.Report { message: next.clone(), delivered: false, resume: report.resume })
             true
@@ -268,13 +273,21 @@ priv fn runs_report(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
         std.sys.Stdio.eprintln("[workflows] delivering the report of $id failed: $why")
         queue.with_mutex { mut q =>
             let i = q.flows.at(id) ?? return
+            if !runs_reports(q.flows.open[i].run, message) { return }
             q.flows.open[i].delivering = false
             q.flows.open[i].tries += 1
             q.flows.open[i].report = clock + 2000 * (1 << (q.flows.open[i].tries - 1))
         }
         return
     }
-    queue.with_mutex { mut q => if q.flows.at(id) is .Some(i) { q.flows.open[i].run.report = .Some(ocrun.Report { message: message.clone(), delivered: true, resume: report.resume }) } }
+    // The run may have been resumed meanwhile, and its next report is another one.
+    let same = queue.with_mutex { mut q =>
+        let i = q.flows.at(id) ?? return false
+        if !runs_reports(q.flows.open[i].run, message) { return false }
+        q.flows.open[i].run.report = .Some(ocrun.Report { message: message.clone(), delivered: true, resume: report.resume })
+        true
+    }
+    if !same { return }
     if (try runs_save(config, queue, id)) is .Err(stop) { std.sys.Stdio.eprintln("[workflows] report $message of $id was delivered but its marker was not saved: ${stop.message}") }
     queue.with_mutex { mut q => if q.flows.at(id) is .Some(i) { q.flows.open[i].delivering = false }; q.flows.rang = true }
 }
@@ -302,6 +315,7 @@ priv fn runs_due(mut q: QueueOwner, clock: u64) -> (bool, u64) needs { std.sys.C
     q.flows.rang = false
     if !q.flows.loaded { return (!q.flows.loading && !q.flows.stuck, 1000) }
     if q.online && !q.flows.joined {
+        for id in std.mem.replace(mut q.flows.later, []) { q.flows.resume.push(id.clone()) }
         for live in mut q.flows.open { if live.run.report is .Some(r) { if !r.delivered { live.tries = 0; live.report = 1 } } }
     }
     q.flows.joined = q.online
@@ -455,8 +469,9 @@ priv fn runs_again(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
         run.state
     }
     if state.is_empty() { return }
-    if (try runs_admit(config, queue, id, false, if state == "waiting" { "Answer received; the run continues" } else { "OpenChamber restarted; the run continues where it was" })) is .Err(stop) {
+    if (try runs_admit(config, queue, id, state, false, if state == "waiting" { "Answer received; the run continues" } else { "OpenChamber restarted; the run continues where it was" })) is .Err(stop) {
         std.sys.Stdio.eprintln("[workflows] could not resume run $id after a restart: ${stop.message}")
+        if stop.status != 409 && stop.status != 404 { queue.with_mutex { mut q => q.flows.later.push(id.clone()) } }
     }
 }
 

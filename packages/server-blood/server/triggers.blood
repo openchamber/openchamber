@@ -42,6 +42,8 @@ priv enum TriggerTurn { Start, Fire(str, TriggerCron), Drain(str), Arm(str, bool
 priv struct TriggerBoard {
     // The runs are restored and OpenCode was there once.
     priv ready: bool = false
+    // Every trigger was armed since the server began.
+    priv armed_once: bool = false
     priv starting: bool = false
     priv joined: bool = false
     priv armed: Vec<TriggerArmed> = []
@@ -511,8 +513,13 @@ priv fn trigger_wake(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
     }
     let .Some((key, mark, event)) = found else {
         // The file of its workflow could not be read, so nobody knows yet whose wake this is.
-        let unread = queue.with_mutex { mut q => !q.triggers.retries.is_empty() }
-        return if unread { .Later("The saved workflow could not be read") } else { .Yes }
+        let (begun, unread): (bool, Vec<str>) = queue.with_mutex { mut q => (q.triggers.armed_once && !q.triggers.starting, [r.key.clone() for r in q.triggers.retries]) }
+        if !begun { return .Later(TRIGGER_AWAY) }
+        for key in unread {
+            let mark = octasks.get((trigger_get(config, key) catch { ServiceStop { message, .. } => return .Later(message) }) ?? continue, "approved").as_str() ?? ""
+            for index in 0..50 { if trigger_owner(key, index, mark) == owner { return .Later("The saved workflow could not be read") } }
+        }
+        return .Yes
     }
     if octasks.text(metadata, "outcome") == "ended" {
         let why = octasks.get(metadata, "summary").as_str() ?? description
@@ -606,8 +613,7 @@ priv fn trigger_allow(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
 
 priv fn triggers_due(mut q: QueueOwner, wall: u64, clock: u64) -> u64 {
     if !q.flows.loaded { return 1000 }
-    if q.online && !q.triggers.joined && !q.triggers.starting { q.triggers.starting = true; q.triggers.ready = true; q.triggers.turns.push(.Start) }
-    q.triggers.joined = q.online
+    if !q.online { q.triggers.joined = false } else if !q.triggers.joined && !q.triggers.starting { q.triggers.joined = true; q.triggers.starting = true; q.triggers.ready = true; q.triggers.turns.push(.Start) }
     for key in std.mem.replace(mut q.flows.drained, []) { if !key.is_empty() { q.triggers.turns.push(.Drain(key.clone())) } }
     if !q.triggers.ready || !q.online { return 1000 }
     let next: u64 = 60000
@@ -643,7 +649,7 @@ priv fn triggers_work(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             for entry in entries { trigger_arm(config, queue, entry, true) }
             for entry in entries { if octasks.rows(octasks.get(entry, "queue")).len() > 0 { trigger_drain(config, queue, octasks.text(entry, "key")) } }
             hooks_open(config, queue)
-            queue.with_mutex { mut q => q.triggers.starting = false }
+            queue.with_mutex { mut q => q.triggers.starting = false; q.triggers.armed_once = true; q.flows.rang = true }
         },
         .Fire(key, cron) => {
             let mark = queue.with_mutex { mut q => if q.triggers.place(key) is .Some(i) { q.triggers.armed[i].fingerprint.clone() } else { "" } }
@@ -661,6 +667,6 @@ priv fn triggers_work(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         .Arm(key, resume) => if (trigger_get(config, key) catch { ServiceStop { .. } => .None }) is .Some(entry) { trigger_arm(config, queue, entry, resume); trigger_drain(config, queue, key) },
         .Poll => hooks_poll(config, queue),
         .Event(key, owner) => trigger_listen(config, pages, queue, key, owner),
-        .Stop(owner, _) => if (try waits_stop(config, queue, owner, "")) is .Err(stop) { if stop.status != 404 { std.sys.Stdio.eprintln("[workflow-triggers] could not stop the wait of $owner: ${stop.message}") } },
+        .Stop(owner, _) => if (try waits_stop(config, queue, owner, "", true)) is .Err(stop) { if stop.status != 404 { std.sys.Stdio.eprintln("[workflow-triggers] could not stop the wait of $owner: ${stop.message}") } },
     }
 }

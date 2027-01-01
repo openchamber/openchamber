@@ -78,6 +78,8 @@ priv struct LiveRun {
     tries: u64 = 0
     delivering: bool = false
     rotated: bool = false
+    // The coordinator of its round changes it now.
+    updating: bool = false
 }
 
 priv struct RunBoard {
@@ -90,6 +92,8 @@ priv struct RunBoard {
     // Finished runs whose chat knows it, without their long texts.
     priv done: Map<str, ocrun.Run> = Map.new()
     priv resume: Vec<str> = []
+    // Runs that could not go on. They are tried again when OpenCode is back.
+    priv later: Vec<str> = []
     // Triggers whose run ended.
     priv drained: Vec<str> = []
 }
@@ -281,8 +285,8 @@ priv fn runs_save(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     loop {
         let taken: Option<str> = queue.with_mutex { mut q =>
             let i = q.flows.at(id) ?? return .None
-            if q.flows.open[i].removed { return .None }
             if q.flows.open[i].saving { return .Some("") }
+            if q.flows.open[i].removed { return .None }
             q.flows.open[i].saving = true
             .Some(q.flows.open[i].run.encode())
         }
@@ -362,27 +366,39 @@ priv fn runs_hold(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     }
 }
 
+// The names its agents have. The script may use each of them once more.
+pub fn LiveRun.recall(mut live: LiveRun) {
+    live.named = Map.new()
+    live.seeded = Set.new()
+    for a in live.run.agents { if !a.name.is_empty() {
+        let _ = live.seeded.insert(a.name.clone())
+        live.named.insert(a.name.clone(), if a.state == "completed" { a.session.clone() } else { "" })
+    } }
+}
+
 /// Starts a new attempt, or goes on with the one a restart or a question left.
-priv fn runs_admit(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, again: bool, note: str)
+priv fn runs_admit(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, from: str, again: bool, note: str)
     needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.sys.Process } fails { ServiceStop } {
     let now = machine_time()
     let owner = task_own_process()
+    let taken = ""
     let before: Option<ocrun.Run> = queue.with_mutex { mut q =>
         let i = q.flows.at(id) ?? return .None
         let before = q.flows.open[i].run.clone()
+        // Somebody else was faster.
+        if q.flows.open[i].active || q.flows.open[i].ending || before.state != from { taken = if q.flows.open[i].active { "running" } else { before.state.clone() }; return .None }
         let fresh = LiveRun { run: before.clone(), active: true, advancing: true }
         if again { fresh.run.attempt_again(now) } else { fresh.run.state = "running"; fresh.run.log(now, note) }
         fresh.run.owner = .Some(own_pid())
         fresh.run.owner_since = octasks.text(owner, "instance")
         fresh.run.waking = false
-        if !again { for a in fresh.run.agents { if !a.name.is_empty() {
-            let _ = fresh.seeded.insert(a.name.clone())
-            fresh.named.insert(a.name.clone(), if a.state == "completed" { a.session.clone() } else { "" })
-        } } }
+        if !again { fresh.recall() }
         q.flows.open[i] = move fresh
         .Some(before)
     }
-    let .Some(old) = before else { fail run_fault(404, "No workflow run $id") }
+    let .Some(old) = before else {
+        fail if taken.is_empty() { run_fault(404, "No workflow run $id") } else if from == "awaiting-approval" { run_fault(409, "The run is $taken, not waiting for approval") } else { run_fault(409, "The run is already running") }
+    }
     if (try runs_save(config, queue, id)) is .Err(stop) {
         queue.with_mutex { mut q => if q.flows.at(id) is .Some(i) { q.flows.open[i] = LiveRun { run: old.clone() }; runs_tell(mut q, old.clone()) } }
         fail stop.clone()
@@ -421,7 +437,7 @@ priv fn runs_unpack(mut live: LiveRun, raw: str, now: u64) {
     for row in octasks.rows(octasks.get(v, "calls")) {
         live.calls.push(RunCall { id: octasks.text(row, "call"), op: octasks.text(row, "op"), payload: octasks.get(row, "payload"), at: octasks.moment(row, "at") ?? now })
     }
-    live.ready = false
+    live.ready = !live.answers.is_empty() || live.calls.is_empty()
 }
 
 /// Parks a run whose script waits. `as` is the state its file gets.
