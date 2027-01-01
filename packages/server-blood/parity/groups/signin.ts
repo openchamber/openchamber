@@ -34,10 +34,15 @@ export const signin: Group = {
         if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
         const item = row as Record<string, Json>;
         return { ...item, id: maskId(item.id) as Json, tokenHash: maskHash(item.tokenHash) as Json,
+          pairingId: typeof item.pairingId === 'string' ? maskId(item.pairingId) as Json : item.pairingId,
+          dedupeKey: typeof item.dedupeKey === 'string' ? item.dedupeKey.replaceAll(/pair_[0-9a-f]{24}/g, '<pairing id>') as Json : item.dedupeKey,
           createdAt: maskDate(item.createdAt) as Json, lastUsedAt: maskDate(item.lastUsedAt) as Json,
           revokedAt: maskDate(item.revokedAt) as Json, expiresAt: maskDate(item.expiresAt) as Json };
       }) };
       return content;
+    }
+    if (file === 'ui-passkeys.json' && content && typeof content === 'object' && !Array.isArray(content)) {
+      return { ...content, userID: '<passkey user>', passwordBinding: '<binding>' };
     }
     if (file === 'client-pairing-sessions.json' && content && typeof content === 'object' && !Array.isArray(content)) {
       const rows = (content as { sessions?: unknown }).sessions;
@@ -46,6 +51,7 @@ export const signin: Group = {
         const item = row as Record<string, Json>;
         return { ...item, id: maskId(item.id) as Json, secretHash: maskHash(item.secretHash) as Json,
           fingerprint: typeof item.fingerprint === 'string' && /^[0-9A-F]{4}-[0-9A-F]{4}$/.test(item.fingerprint) ? '<fingerprint>' : item.fingerprint,
+          clientId: typeof item.clientId === 'string' ? maskId(item.clientId) as Json : item.clientId,
           createdAt: maskDate(item.createdAt) as Json, expiresAt: maskDate(item.expiresAt) as Json,
           usedAt: maskDate(item.usedAt) as Json, cancelledAt: maskDate(item.cancelledAt) as Json };
       }) };
@@ -137,4 +143,14 @@ export const signin: Group = {
     { method: 'GET', path: '/assets/none.js', code: [`${lib}/server-frame/static-routes-runtime.ts`] },
     { method: 'GET', path: '/api/unknown-address', code: [] },
   ],
+};
+
+// The same addresses while the server has no password: the host guard and the open session take the stage.
+// Host frames come first because they are what this mode changes for every address.
+const hostFrames = frames.filter((frame) => frame === 'plain' || frame.startsWith('host '));
+const otherFrames = frames.filter((frame) => !hostFrames.includes(frame));
+export const signinOpen: Group = {
+  ...signin,
+  name: 'signin-open',
+  frames: [...hostFrames, ...otherFrames],
 };

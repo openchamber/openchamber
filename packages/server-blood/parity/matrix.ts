@@ -25,9 +25,14 @@ const resolveTarget = (route: Route) => {
   for (const [key, list] of Object.entries(route.params ?? {})) path = path.replace(`{${key}}`, encodeURIComponent(list[0] ?? ''));
   return path;
 };
+// Without a password every caller but a bad device bearer is signed in, so those are
+// the only roles sent to requests that would end a stand or install something.
+const openRefusalRoles = new Set(['revoked bearer', 'expired bearer', 'unknown bearer']);
 const allowedRole = (route: Route, role: string) => {
   if (route.path === '/api/unknown-address') return role === 'none';
-  if (refusingOnly.has(`${route.method} ${route.path}`) && strongRoles.has(role)) return false;
+  if (refusingOnly.has(`${route.method} ${route.path}`)) {
+    if (group.name === 'signin-open' ? !openRefusalRoles.has(role) : strongRoles.has(role)) return false;
+  }
   return true;
 };
 const sendsBody = (method: string) => method === 'POST' || method === 'PUT' || method === 'PATCH';
@@ -42,12 +47,15 @@ const add = (call: Call) => cells.push({ index: cells.length, call, reset: call.
 
 for (const route of group.routes) for (const role of roles) if (allowedRole(route, role)) add(makeCall(route, role, 'plain'));
 
+// In open mode every caller reaches the handler, and some representative handlers are slow;
+// two roles are enough to show what a frame changes about them.
+const frameRoles = group.name === 'signin-open' ? roles.filter((role) => role === 'none' || role === 'owner') : roles;
 for (const wanted of framesOn) {
   const route = group.routes.find((item) => `${item.method} ${item.path}` === wanted);
   if (!route) throw new Error(`No representative route ${wanted}`);
   for (const frame of frameNames) {
     if (frame === 'plain') continue;
-    for (const role of roles) if (allowedRole(route, role)) add(makeCall(route, role, frame));
+    for (const role of frameRoles) if (allowedRole(route, role)) add(makeCall(route, role, frame));
   }
 }
 
@@ -67,7 +75,16 @@ for (const cell of cells) {
   if (!unique.has(key)) unique.set(key, cell);
   else if (cell.reset) unique.get(key)!.reset = true;
 }
-const work = [...unique.values()].sort((a, b) => a.call.method.localeCompare(b.call.method) || a.call.target.localeCompare(b.call.target) || a.call.auth.localeCompare(b.call.auth) || (a.call.frame ?? '').localeCompare(b.call.frame ?? ''));
+const frameRank = (frame = 'plain') => (frame === 'plain' ? 0 : frame.startsWith('host ') ? 1 : 2);
+const work = [...unique.values()].sort((a, b) => {
+  const order = a.call.method.localeCompare(b.call.method) || a.call.target.localeCompare(b.call.target);
+  if (order !== 0) return order;
+  if (group.name === 'signin-open') {
+    const hostOrder = frameRank(a.call.frame) - frameRank(b.call.frame);
+    if (hostOrder !== 0) return hostOrder;
+  }
+  return a.call.auth.localeCompare(b.call.auth) || (a.call.frame ?? '').localeCompare(b.call.frame ?? '');
+});
 
 const trim = (value: Json | undefined, max = 180) => {
   const text = value === undefined ? 'nothing' : typeof value === 'string' ? value : JSON.stringify(value);

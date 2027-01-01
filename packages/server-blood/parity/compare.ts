@@ -15,7 +15,7 @@ export const quietFiles: [RegExp, string][] = [
   [/\.lock(\.\d+)?$|\.last-good$|\.sock$|\.tmp-|\.tmp$/, 'locks, sockets, backups and unfinished writes'],
 ];
 export type Reply = { status: number; headers: Record<string, string>; body: Json; text: boolean };
-export type Seen = { reply: Reply; files: Record<string, Json>; modes: Record<string, number>; sent: string[] };
+export type Seen = { reply: Reply; files: Record<string, Json>; modes: Record<string, number>; sent: string[]; raw?: Json; rawHeaders?: Record<string, string> };
 // `name` is the symptom: what differs, without the values. `old` and `now` are for people.
 export type Diff = { name: string; old: string; now: string; key: string };
 
@@ -34,7 +34,8 @@ const calm = (value: Json, own: Server): Json => {
     if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) && near(Date.parse(value))) return '<now iso>';
     // Rate-limit headers and dates in seconds move with the clock.
     if (/^\d{10}$/.test(value) && near(Number(value) * 1000)) return '<now s>';
-    return value.replaceAll(own.url, '<server>').replaceAll(new URL(own.url).port, '<port>').replaceAll(/run\/instances\/\d+-[0-9a-f-]{36}/g, 'run/instances/<id>').replaceAll(/linux:[0-9a-f-]{36}:\d+/g, 'linux:<process>').replaceAll(/damaged-\d{4}-[\dTZ-]+/g, 'damaged-<now>');
+    return value.replaceAll(own.url, '<server>').replaceAll(new URL(own.url).port, '<port>').replaceAll(/run\/instances\/\d+-[0-9a-f-]{36}/g, 'run/instances/<id>').replaceAll(/linux:[0-9a-f-]{36}:\d+/g, 'linux:<process>').replaceAll(/damaged-\d{4}-[\dTZ-]+/g, 'damaged-<now>')
+      .replaceAll(/pair_[0-9a-f]{24}/g, '<pairing id>').replaceAll(/\b[0-9a-f]{24}\b/g, '<client id>');
   }
   if (Array.isArray(value)) return value.map((item) => calm(item, own));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key,
@@ -169,14 +170,20 @@ export class Pair {
     headers.host = frame.host ?? ownHost;
     const cookieName = cookieNameFor(effectiveHost);
     const ownerValue = server.cookie.slice(server.cookie.indexOf('=') + 1);
+    const openPair = server.openCookie ?? '';
+    const openSplit = openPair.indexOf('=');
+    const openName = openSplit >= 0 ? openPair.slice(0, openSplit) : cookieName;
+    const openValue = openSplit >= 0 ? openPair.slice(openSplit + 1) : ownerValue;
     const cookie = (value: string) => `${cookieName}=${encodeURIComponent(value)}`;
-    if (call.auth === 'owner') headers.cookie = cookie(ownerValue);
-    else if (call.auth === 'wrong cookie') headers.cookie = cookie(`wrongwro${ownerValue.slice(8)}`);
-    else if (call.auth === 'expired cookie') headers.cookie = cookie(sessionToken('expired'));
-    else if (call.auth === 'forged cookie') headers.cookie = cookie(sessionToken('forged'));
+    const sendCookie = (value: string) => server.open ? `${openName}=${value}` : cookie(value);
+    const ownerCookie = () => server.open ? `${openName}=${openValue}` : cookie(ownerValue);
+    if (call.auth === 'owner') headers.cookie = ownerCookie();
+    else if (call.auth === 'wrong cookie') headers.cookie = sendCookie(server.open ? `wrongwro${openValue.slice(8)}` : `wrongwro${ownerValue.slice(8)}`);
+    else if (call.auth === 'expired cookie') headers.cookie = sendCookie(sessionToken('expired'));
+    else if (call.auth === 'forged cookie') headers.cookie = sendCookie(sessionToken('forged'));
     else if (call.auth === 'paired bearer' || call.auth === 'bearer and cookie') {
       headers.authorization = `Bearer ${tokens.paired}`;
-      if (call.auth === 'bearer and cookie') headers.cookie = cookie(ownerValue);
+      if (call.auth === 'bearer and cookie') headers.cookie = ownerCookie();
     } else if (call.auth === 'hub bearer') headers.authorization = `Bearer ${tokens.hub}`;
     else if (call.auth === 'revoked bearer') headers.authorization = `Bearer ${tokens.revoked}`;
     else if (call.auth === 'expired bearer') headers.authorization = `Bearer ${tokens.expired}`;
@@ -193,11 +200,26 @@ export class Pair {
     const answer = await send(server, method, call.target, headers, body);
     const { value, text } = parse(answer.text);
     const reply: Reply = { status: answer.status, headers: {}, body: calm(value, server), text };
-    for (const [name, item] of Object.entries(answer.headers)) if (!(name in quietHeaders)) reply.headers[name] = name === 'etag' ? '<etag>' : String(calm(item, server));
+    const rawHeaders: Record<string, string> = {};
+    for (const [name, item] of Object.entries(answer.headers)) {
+      rawHeaders[name] = String(item);
+      if (name in quietHeaders) continue;
+      if (name === 'etag') { reply.headers[name] = '<etag>'; continue; }
+      let header = String(calm(item, server));
+      if (name === 'set-cookie') {
+        // Session cookies are random, and only a past fixed date is not the clock.
+        header = header
+          .replace(/Expires=(?!Thu, 01 Jan 1970)[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT/g, 'Expires=<date>')
+          .replace(/(oc_[^=;,\s]+)=[^;,\s]*/gi, '$1=<cookie>');
+      }
+      // The order of Vary means nothing to a cache.
+      if (name === 'vary') header = header.split(',').map((part) => part.trim()).sort().join(', ');
+      reply.headers[name] = header;
+    }
     const { files, modes } = this.changed(server);
     const log = await (await fetch(server.stub)).json() as { method: string; path: string; body: string }[];
     const sent = log.map((item) => `${item.method} ${item.path}${item.body && ` ${item.body}`}`).filter((item) => !this.catalog.background.includes(item.split('?')[0] ?? ''));
-    return { reply, files, modes, sent };
+    return { reply, files, modes, sent, raw: value, rawHeaders };
   }
   // Files of the profile that changed since the last look.
   private changed(server: Server): { files: Record<string, Json>; modes: Record<string, number> } {

@@ -1,5 +1,5 @@
 import { settings } from './groups/settings.ts';
-import { signin } from './groups/signin.ts';
+import { signin, signinOpen } from './groups/signin.ts';
 import { roles } from './fixtures.ts';
 import { bodiesOf, candidates } from './values.ts';
 
@@ -13,7 +13,7 @@ export type Group = { name: string; sources: string[]; registry?: string; state:
   auths?: string[]; frames?: string[];
   // How to look at a state file, so that one setting has one name in every place.
   view?: (file: string, content: Json) => Json };
-export const groups: Record<string, Group> = { settings, signin };
+export const groups: Record<string, Group> = { settings, signin, 'signin-open': signinOpen };
 
 // What the search needs to know about one group, prepared once by prepare.ts.
 export type Catalog = { keys: string[]; values: Record<string, Json[]>; bodies: Record<string, Json[]>; schemas: number; background: string[]; ignored: Record<string, number[]>; baseline: Record<string, string> };

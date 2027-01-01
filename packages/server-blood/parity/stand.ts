@@ -13,7 +13,10 @@ import { PASSWORD, seedFiles, SERVER_ID } from './fixtures.ts';
 
 process.umask(0o077);
 const [statePath, checkout, ...rest] = process.argv.slice(2);
-if (!statePath || !checkout) throw new Error('Usage: stand.ts <state.json> <old checkout> [name=server ...]');
+if (!statePath || !checkout) throw new Error('Usage: stand.ts <state.json> <old checkout> [--open] [name=server ...]');
+// Without a password the server uses its host guard; signin-open compares that frame.
+const open = rest.includes('--open');
+const binaries = rest.filter((item) => item !== '--open');
 const here = import.meta.dir;
 const old = realpathSync(checkout);
 const version = (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version?: string }).version ?? '0.0.0';
@@ -26,7 +29,7 @@ const freePort = () => new Promise<number>((done) => {
     probe.close(() => done(typeof address === 'object' && address ? address.port : 0));
   });
 });
-export type Server = { name: string; url: string; cookie: string; dir: string; hook: string; stub: string };
+export type Server = { name: string; url: string; cookie: string; open?: boolean; openCookie?: string; dir: string; hook: string; stub: string };
 const children: Subprocess[] = [];
 const stubs: ReturnType<typeof startStub>[] = [];
 // One invented password for every server and every stand, so seeded state means the same thing to each.
@@ -63,14 +66,18 @@ async function start(name: string, binary: string): Promise<Server> {
     command = [path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, {
       LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1',
-      OPENCHAMBER_VERSION: version, OPENCHAMBER_LOCAL_SERVER_ID: SERVER_ID, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: password,
+      OPENCHAMBER_VERSION: version, OPENCHAMBER_LOCAL_SERVER_ID: SERVER_ID, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project',
       OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist`,
     });
+    if (!open) env.OPENCHAMBER_LOCAL_UI_PASSWORD = password;
+    // Docker mode refuses an empty UI password; without it the server starts open, with no upstream.
+    if (open) delete env.OPENCHAMBER_DOCKER;
   } else {
     const hook = path.join(here, 'old-hook.mjs');
     command = ['/usr/bin/node', `--import=${hook}`, path.join(old, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];
-    Object.assign(env, { OPENCHAMBER_UI_PASSWORD: password, PARITY_HOOK_PORT: String(hookPort),
+    Object.assign(env, { PARITY_HOOK_PORT: String(hookPort),
       PARITY_ZOD: realpathSync(path.join(old, 'packages/web/node_modules/zod')) + '/index.js' });
+    if (!open) env.OPENCHAMBER_UI_PASSWORD = password;
   }
   const child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
@@ -82,11 +89,17 @@ async function start(name: string, binary: string): Promise<Server> {
   const url = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 300; i += 1) {
     if (child.exitCode !== null) break;
-    const login = await fetch(`${url}/auth/session`, { method: 'POST', body: JSON.stringify({ password }),
-      headers: { origin: url, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' } }).catch(() => null);
+    const headers = { origin: url, 'sec-fetch-site': 'same-origin' };
+    const login = open
+      ? await fetch(`${url}/auth/session`, { headers }).catch(() => null)
+      : await fetch(`${url}/auth/session`, { method: 'POST', body: JSON.stringify({ password }),
+        headers: { ...headers, 'content-type': 'application/json' } }).catch(() => null);
     if (login?.ok) {
-      const cookie = login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
-      return { name, url, cookie, dir, hook: binary ? '' : `http://127.0.0.1:${hookPort}`, stub: `http://127.0.0.1:${control.port}/${name}` };
+      const pairs = login.headers.getSetCookie().map((value) => value.split(';')[0]).filter((value) => value.includes('='));
+      const cookie = pairs.join('; ');
+      const openCookie = cookie || `oc_ui_session_${port}=invented-open-session`;
+      return { name, url, cookie, open: open || undefined, openCookie: open ? openCookie : undefined,
+        dir, hook: binary ? '' : `http://127.0.0.1:${hookPort}`, stub: `http://127.0.0.1:${control.port}/${name}` };
     }
     await Bun.sleep(100);
   }
@@ -111,7 +124,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => st
 try {
   const began = performance.now();
   const servers: Server[] = [];
-  for (const [name, binary] of [['a', ''], ['b', ''], ...rest.map((item) => item.split('=', 2))] as [string, string][]) {
+  for (const [name, binary] of [['a', ''], ['b', ''], ...binaries.map((item) => item.split('=', 2))] as [string, string][]) {
     names.push(name);
     servers.push(await start(name, binary));
   }
