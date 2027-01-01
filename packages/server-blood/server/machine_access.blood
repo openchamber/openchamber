@@ -10,7 +10,7 @@ priv fn machine_access_off() -> http.Response {
 
 priv fn machine_access_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
-    needs { PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
     let store = store_for(config)
     if req.route_id == 2645 { return json(200, "{\"allowAccountHubs\":${store.allows_machines()}}") }

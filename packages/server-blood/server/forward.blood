@@ -103,7 +103,7 @@ priv fn forward_admission(
     fields: http.ClientHeaders,
     config: Access,
     session: BrowserSession,
-) -> http.ExchangeHeadVerdict needs { std.sys.Clock, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc } {
+) -> http.ExchangeHeadVerdict needs { occrypt.Crypto, std.sys.Clock, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc } {
     if !config.move_session.is_empty() && req.method() != http.Method.Get && req.method() != http.Method.Head {
         return .Reply(problem(403, "Exclusive move launcher"))
     }
@@ -937,7 +937,7 @@ priv fn forward_strip_header(lower: str) -> bool {
 }
 
 priv fn forward(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, home: str = "") -> http.Outcome
-    needs { http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native } {
+    needs { occrypt.Crypto, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native } {
     if meta.cancelled { return .Abort }
     let method = req.method()
     let _ = std.text.from_utf8_slice(req.path()) ?? return .Reply(problem(400, "Invalid path"))

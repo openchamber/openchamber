@@ -6,7 +6,7 @@ priv const UPDATE_MIRROR: str = "https://downloads.openchamber.dev/desktop/canar
 priv fn update_route(id: u32) -> bool { id >= 801 && id <= 808 }
 
 priv fn update_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
         return .Reply(problem(400,"Ambiguous credentials"))
     }
@@ -513,7 +513,7 @@ priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime
 }
 
 priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, FetchNative, DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, FetchNative, DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Fs, std.os.Libc, occrypt.Crypto } {
     let route = req.route_id
     if route == 808 { return update_shells_response(config, pages) }
     let .Some(params) = parameters(req) else { return problem(400,if route == 802 { UPDATE_VERSIONS } else { "Invalid query" }) }
@@ -551,7 +551,7 @@ priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared
     let electron = (host.desktop || config.embedded_updates) && (web || route == 803)
     let told = route == 801 && host.failed && update_text(query,"updateStatus") == "true"
     // A company registry is often on the private network and without TLS.
-    provide { StandaloneUpdates, tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+    provide { StandaloneUpdates, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         if (route == 801 || route == 803) && !host.enterprise_hub && !electron && !told {
             let usage_allowed = !hub(req, config).is_some() && !policy.enterpriseMode && !policy.doNotTrack
             feed = update_network_feed(req.header("user-agent") ?? "", config, host, route, query, usage_allowed)

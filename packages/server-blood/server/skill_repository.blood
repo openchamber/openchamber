@@ -90,7 +90,7 @@ priv fn skill_instance(provider: str, instance: str) -> str {
 
 // A chosen identity is used or refused. It never turns into an anonymous read.
 priv fn skill_identity(config: Access, identity: std.json.Value, source: str) -> SkillAccount
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } fails { http.Response } {
+    needs { occrypt.Crypto, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } fails { http.Response } {
     let parsed_repo: Option<ocskills.Repository> = try ocskills.repository(source)
     let target = source.clone()
     if parsed_repo is .Some(repo) { target = repo.address() }
@@ -303,7 +303,7 @@ priv fn skill_read_scan(config: Access, repo: ocskills.Repository, account: Skil
 }
 
 priv fn skill_scan_request(config: Access, body: std.json.Value) -> http.Response
-    needs { http.Client, std.sys.Process, FetchNative, ModelCollation, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, http.Client, std.sys.Process, FetchNative, ModelCollation, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let source = field_text(body, "source")
     let account = skill_identity(config, body.get("gitIdentityId") ?? .Null, source) catch { answer => return answer }
     let repo = ocskills.repository(source) catch { reason => return skill_failure(400, "invalidSource", reason.message(source)) }
@@ -375,7 +375,7 @@ priv fn skill_installed(config: Access, dir: str, records: Vec<std.json.Value>, 
 }
 
 priv fn skill_source_request(config: Access, dir: str, entry: ocskills.CatalogSource, id: str, refresh: bool, machine: bool) -> http.Response
-    needs { std.sys.Process, http.Client, FetchNative, ModelCollation, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, std.sys.Process, http.Client, FetchNative, ModelCollation, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let names = skill_names(skill_call(config, !dir.is_empty(), machine))
     let repo = ocskills.repository(entry.source) catch { reason => return skill_failure(400, "invalidSource", reason.message(entry.source)) }
     let subpath = if entry.subpath.is_empty() { repo.subpath.clone() } else { entry.subpath.clone() }
@@ -572,7 +572,7 @@ priv fn skill_files(d: SkillDownload, plans: Vec<ocskills.Plan>, refusals: ocski
 
 priv fn skill_install_request(config: Access, dir: str, body: std.json.Value, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>) -> http.Response
-    needs { http.Client, std.sys.Process, FetchNative, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, http.Client, std.sys.Process, FetchNative, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let source = field_text(body, "source")
     let scope = field_text(body, "scope")
     if scope == "project" && dir.is_empty() { return skill_failure(400, "invalidSource", "Project installs require a directory parameter") }
@@ -645,7 +645,7 @@ priv fn skill_install_request(config: Access, dir: str, body: std.json.Value, me
 
 priv fn skill_repository_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
-    needs { std.sys.Process, http.Client, FetchNative, ModelCollation, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, std.sys.Process, http.Client, FetchNative, ModelCollation, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let call = catalog_open(req, config) catch { answer => return answer }
     let config = call.config
     if meta.route_id == 1673 { return skill_scan_request(config, call.body) }

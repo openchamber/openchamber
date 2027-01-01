@@ -41,7 +41,7 @@ priv fn net_clone_grants(body: std.json.Value) -> std.json.Value fails { NetFaul
 }
 
 priv fn net_plan_clone(config: Access, body: std.json.Value) -> NetOp
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client } fails { NetFault } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client } fails { NetFault } {
     if !net_keys(body, ["operation", "remoteUrl", "destinationPath", "transportMode"],
         ["credentialAccount", "providerAccount", "sshCredentialId", "unverifiedConfirmed", "gitIdentityId", "auxiliaryGrants"]) { fail net_bad("Git clone input is invalid") }
     let mode = net_mode(body)?
@@ -104,7 +104,7 @@ priv fn net_person(config: Access, id: str) -> Option<(str, str)> needs { std.sy
 }
 
 priv fn net_run_clone(turn: NetTurn, op: NetOp) -> NetDone
-    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } {
     let (made, placed) = ("", false)
     let done = net_clone_steps(turn, op, mut made, mut placed) catch { err => {
         // What was fetched into the removed folder is no result.
@@ -132,7 +132,7 @@ priv fn net_clone_failed(turn: NetTurn, op: NetOp, err: NetStop) -> NetDone {
 }
 
 priv fn net_clone_steps(turn: NetTurn, op: NetOp, mut made: str, mut placed: bool) -> NetDone
-    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } fails { NetStop } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } fails { NetStop } {
     net_phase(turn)?
     let parent = std.path.parent(op.root) ?? "/"
     std.sys.Fs.make_dir_all(parent) catch { _ => fail net_stop("TRANSPORT_FAILED", "Clone folder could not be created") }

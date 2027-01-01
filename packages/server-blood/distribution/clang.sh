@@ -1,4 +1,6 @@
-flags=(-ffp-contract=off "-I$work/include" "-I$PWD/integration" "-L$work/lib")
+# -isystem comes after the -I of a package, so occrypt gets the headers of AWS-LC
+# and not the OpenSSL ones of a kit.
+flags=(-ffp-contract=off -isystem "$work/include" "-I$PWD/integration" "-L$work/lib")
 if [[ ${install_store:-false} == true ]]; then
   read -ra store_flags <<< "${OC_NIX_FLAGS:?}"
   flags+=(-isystem "$OC_SYSROOT/include" "${store_flags[@]}")
@@ -18,10 +20,10 @@ multiarch=$(uname -m)-linux-gnu
 if [[ -n ${OC_NATIVE_PREFIX:-} ]]; then
   export OC_NATIVE_LIB="$OC_NATIVE_PREFIX/lib/$multiarch"
   # Blood runs clang with a clean environment, so CPATH is not inherited.
-  flags+=("-I$OC_NATIVE_PREFIX/include" "-L$OC_NATIVE_LIB" "-Wl,-rpath-link,$OC_NATIVE_LIB")
+  flags+=(-isystem "$OC_NATIVE_PREFIX/include" "-L$OC_NATIVE_LIB" "-Wl,-rpath-link,$OC_NATIVE_LIB")
   if [[ ${OC_DEV:-} == 1 ]]; then flags+=("-Wl,-rpath,$OC_NATIVE_LIB"); fi
 fi
-if [[ -n ${OC_OPENSSL_INCLUDE:-} ]]; then flags+=("-I$OC_OPENSSL_INCLUDE"); fi
+if [[ -n ${OC_OPENSSL_INCLUDE:-} ]]; then flags+=(-isystem "$OC_OPENSSL_INCLUDE"); fi
 if [[ -n ${OC_OPENSSL_LIB:-} ]]; then
   flags+=("-L$OC_OPENSSL_LIB")
 elif [[ -n ${OC_OPENSSL_INCLUDE:-} && -f /usr/lib/$multiarch/libcrypto.so.3 ]]; then

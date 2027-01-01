@@ -1,7 +1,7 @@
 namespace server
 
 test "Android can reach pairing and device APIs without inheriting browser or owner credentials" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let access = Access { root: "/work", port: 4321, upstream: 0, token: "owner" }
         let fields = http.ClientHeaders.new()
         fields.set("host","127.0.0.1:4321")?

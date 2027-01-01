@@ -95,7 +95,8 @@ The current compiler is Blood 0.0.29. Find the pins with `git grep` for the old 
 
 Upgrade traps:
 
-- Raw `http` client calls need `tls.Tls` in `needs` and `tls.Unaudited` at the root.
+- Raw `http` client calls need `tls.Tls` in `needs`. Only `main` and tests provide it, as `octls.Sys, octls.Live`. Comparing or hashing a secret needs `occrypt.Crypto`. `tls.Unaudited` and `std.crypto` beyond plain digests fail the build.
+- `domains/octls` is a fork of the compiler package `tls/awslc`, and `domains/occrypt/package.blood` carries its archive pins. Merge both with upstream. The pins are repeated in `nix/native-inputs.nix`.
 - A toolchain package needs `source: .Blood` in `Dep` and `Grant`.
 - A layer with host capabilities cannot be provided inside a closure unless the function taking it is `@inline`.
 - `yaml.Doc.as_f64` returns `None` for untagged integers.

@@ -122,7 +122,7 @@ priv fn net_aux_now(fill: NetFill, kind: str, url: str, parent: str, found: bool
 
 // The arguments and environment that let Git reach one address.
 priv fn net_way(config: Access, mode: str, credential: str, url: str) -> (Vec<str>, Vec<str>)
-    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
     if mode == "system" { return ([], net_env(["GIT_LFS_SKIP_SMUDGE=1"])) }
     let grant = CheckoutGrant { repository: "", kind: "", fingerprint: "", mode: mode.clone(), reference: credential.clone() }
     let auth = checkout_module_auth(config, grant, url) ?? fail net_stop("AUTHENTICATION_REQUIRED", "Git transport credential is unavailable")
@@ -192,7 +192,7 @@ priv fn net_end(url: str) -> Option<ocgitnet.CheckoutEndpoint> {
 // ---- Fetching
 
 priv fn net_checkout_fill(turn: NetTurn, fill: NetFill, dir: str, url: str) -> Vec<ocgitnet.Hydrated>
-    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } {
     let parts = NetParts {}
     let stopped: Option<NetStop> = .None
     net_fill_one(turn, fill, dir, url, fill.remote, "", 0, false, mut parts) catch { err => { stopped = .Some(err) } }
@@ -209,7 +209,7 @@ priv fn net_checkout_fill(turn: NetTurn, fill: NetFill, dir: str, url: str) -> V
 }
 
 priv fn net_fill_one(turn: NetTurn, fill: NetFill, dir: str, parent: str, remote: str, prefix: str, depth: u64, found: bool, mut parts: NetParts)
-    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
     if depth > 8 { fail net_stop("SUBMODULE_DISCOVERY_LIMIT_EXCEEDED", "Submodule recursion exceeds its depth limit") }
     let sourced = !parent.is_empty() && !remote.is_empty()
     let links = net_links(turn, dir, prefix)?
@@ -258,7 +258,7 @@ priv fn net_fill_one(turn: NetTurn, fill: NetFill, dir: str, parent: str, remote
 
 priv fn net_fill_module(turn: NetTurn, fill: NetFill, dir: str, link: NetLink, parent: str, prefix: str, path: str, depth: u64, found: bool,
     mut parts: NetParts, mut known: Option<ocgitnet.CheckoutEndpoint>)
-    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
     let url = net_module_address(link, parent, prefix)?
     known = net_end(url)
     let (exists, owns) = net_module_place(dir, link.path)?
@@ -270,7 +270,7 @@ priv fn net_fill_module(turn: NetTurn, fill: NetFill, dir: str, link: NetLink, p
 }
 
 priv fn net_module_clone(turn: NetTurn, fill: NetFill, dir: str, child: str, exists: bool, oid: str, url: str, found: bool)
-    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
     let aux = net_aux_now(fill, "submodule", url, "", found)?
     let (prefix, env) = net_way(fill.config, aux.mode, aux.credential, url)?
     if aux.mode == "managed" { net_step(turn, "authenticated")? }
@@ -316,7 +316,7 @@ priv fn net_module_fetch(turn: NetTurn, fill: NetFill, child: str, oid: str, url
 }
 
 priv fn net_fill_large(turn: NetTurn, fill: NetFill, dir: str, large: NetLarge, parent: str, remote: str, found: bool)
-    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
     let aux = net_aux_now(fill, "lfs", large.url, if large.own { parent.clone() } else { "" }, found)?
     let (prefix, env) = net_way(fill.config, aux.mode, aux.credential, large.url)?
     if aux.mode == "managed" { net_step(turn, "authenticated")? }
@@ -422,7 +422,7 @@ priv fn net_fill_of(op: NetOp) -> NetFill {
 }
 
 priv fn net_run_fill(turn: NetTurn, op: NetOp) -> NetDone
-    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } {
     if op.broken is .Some(part) {
         net_fill_keep(turn, [part.clone()])
         return NetDone { state: if part.status == "cancelled" { "cancelled" } else { "failed" }, code: part.code.clone(), text: part.text.clone() }
@@ -566,7 +566,7 @@ priv fn net_aux_json(op: NetOp) -> std.json.Value {
 
 // The checkout of a new worktree, recorded like any other operation.
 priv fn net_fill_tree(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, folder: str, remote: str, url: str) -> Vec<ocgitnet.Hydrated>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } {
     let gone = net_part(net_stop("TRANSPORT_FAILED", ""), "lfs", ".")
     let repo = net_repository(config, folder) catch { _ => return [gone] }
     net_bound(config, mut repo) catch { _ => return [gone] }

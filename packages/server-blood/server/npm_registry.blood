@@ -131,7 +131,7 @@ priv fn npm_request(config: Access, name: str) -> NpmRequest needs { std.sys.Fs 
 
 // What a public service answers, through the proxy of the settings. Status 0 when nothing came, 1 when it came too late.
 priv fn npm_fetch(config: Access, url: str, authorization: str, accept: str, ms: u64) -> (u16, str)
-    needs { FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    needs { FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.os.Libc } {
     match outbound_proxy_target(config, url) {
         .Proxy(proxy) => {
             let (scheme, key) = if (try authorization.find(" ")) is .Ok(at) { (authorization[0..at].clone(), authorization[at + 1..authorization.len()].clone()) } else { ("", "") }
@@ -148,7 +148,7 @@ priv fn npm_fetch(config: Access, url: str, authorization: str, accept: str, ms:
                 if !value.is_empty() { req = req.with_header(key, value) ?? return (0, "") }
             }
             // A company registry is often on the private network and without TLS.
-            let reply = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            let reply = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
                 http.Client.execute(req.with_max_response_bytes(134217728).with_timeout(http.ClientTimeout {
                     total_ms: ms, connect_ms: ms, headers_ms: ms, idle_ms: ms
                 })) catch {
@@ -162,7 +162,7 @@ priv fn npm_fetch(config: Access, url: str, authorization: str, accept: str, ms:
 }
 
 priv fn npm_lookup(config: Access, name: str) -> NpmInfo
-    needs { FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    needs { FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.os.Libc } {
     let ask = npm_request(config, name) catch { NpmBroken { why } => return NpmInfo { error: why } }
     let (status, body) = npm_fetch(config, ask.url, ask.authorization, "application/json", 5000)
     if status == 0 { return NpmInfo { error: "fetch failed" } }
@@ -176,7 +176,7 @@ priv fn npm_lookup(config: Access, name: str) -> NpmInfo
 
 // The answers for `names`, in the same order. Each is kept for an hour unless the registry failed.
 priv fn npm_infos(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, names: Vec<str>, refresh: bool) -> Vec<NpmInfo>
-    needs { std.tasks.Tasks, FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    needs { std.tasks.Tasks, FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.os.Libc } {
     std.tasks.par_map(names, { name =>
         let now = std.sys.Clock.now()
         let kept: Option<NpmInfo> = pages.with_mutex { mut p =>

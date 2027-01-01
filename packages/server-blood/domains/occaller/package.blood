@@ -1,1 +1,1 @@
-Package { name: "occaller" }
+Package { name: "occaller", deps: [Dep { name: "occrypt", allow_ffi: true }] }

@@ -281,7 +281,7 @@ priv fn push_later(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, item: Pus
 }
 
 priv fn push_send(config: Access, item: PushSend, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    needs { occrypt.Crypto, AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     if !push_later(queue,item) { if push_rang(config,item) { if item.gate is .Some(gate) { push_marked(queue,gate) } } }
 }
 
@@ -291,7 +291,7 @@ priv fn push_marked(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, gate: Pu
 
 // Whether at least one browser or phone took it.
 priv fn push_rang(config: Access, item: PushSend) -> bool
-    needs { AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    needs { occrypt.Crypto, AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     // The machine rings by itself once this time has passed.
     if item.gate is .Some(gate) { if gate.deadline != 0 && machine_time() > gate.deadline { return false } }
     let rang = push_told(config,item.messages)
@@ -330,7 +330,7 @@ priv fn push_line_release(move line: PushLine) {
 }
 
 priv fn push_sender(config: Access, line: PushLine, told: PushGate -> ())
-    needs { AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    needs { occrypt.Crypto, AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     loop {
         let item = line.sends.recv() ?? break
         if push_rang(config,item) { if item.gate is .Some(gate) { told(gate) } }
@@ -361,7 +361,7 @@ priv fn push_finish(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, line: Pu
     }
 }
 
-priv fn push_told(config: Access, messages: Vec<PushMessage>) -> bool needs { PushDisk, PushWire, std.sys.Fs, occapabilities.Idna } {
+priv fn push_told(config: Access, messages: Vec<PushMessage>) -> bool needs { occrypt.Crypto, PushDisk, PushWire, std.sys.Fs, occapabilities.Idna } {
     if messages.is_empty() { return false }
     let sent = false
     let results = push_wire(config,messages)

@@ -59,7 +59,7 @@ priv fn satellite_host(address: str) -> str {
 }
 
 priv fn satellite_credentials(config: Access, url: str) -> Option<CloneCredentials>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random, http.Client } {
     let row = satellite_identity(config, url)?
     let ask = std.json.object()
     ask.push("transportMode", .Str("managed"))
@@ -78,7 +78,7 @@ priv fn satellite_credentials(config: Access, url: str) -> Option<CloneCredentia
 }
 
 priv fn satellite_git(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64, ask: ocsatellite.Git) -> ocsatellite.Ran
-    needs { FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let env = satellite_env(config)
     let args: Vec<str> = []
     let secret = ""

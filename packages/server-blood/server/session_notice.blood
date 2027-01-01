@@ -281,7 +281,7 @@ priv fn notice_stale(q: QueueOwner, event: NoticeEvent) -> bool {
 }
 
 priv fn notice_loop(config: Access, hub: SpaceHub, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
-    needs { std.sys.Stdio, std.sys.Process, std.sys.Random, SpaceIO, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native } {
+    needs { occrypt.Crypto, std.sys.Stdio, std.sys.Process, std.sys.Random, SpaceIO, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native } {
     while !queue.with_mutex({ mut q => q.stopped }) {
         let now = machine_time()
         let next = queue.with_mutex { mut q => notice_next(mut q,now) }
@@ -501,7 +501,7 @@ priv fn notice_window(event: NoticeEvent, notice: PushNotice, away: bool) -> str
 // Viewing a chat also clears its subagents' notices, and those of sessions
 // that no longer exist.
 priv fn notice_descendants(config: Access, id: str) -> Vec<PushTag>
-    needs { ocrepo.Native, PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { occrypt.Crypto, ocrepo.Native, PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let dir = push_profile_lock(config)
     if dir < 0 { return [] }
     let ledger = push_ledger(push_load(dir))

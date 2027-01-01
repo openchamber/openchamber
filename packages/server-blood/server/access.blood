@@ -257,10 +257,10 @@ priv fn desktop_request(route: u32) -> bool {
     route == 1 || route == 3 || route == 14 || (SETTINGS_SAVE && route == 851) || route == 48 || route == 149 || local_timer_route(route) || (route >= 441 && route <= 447) || voice_download_route(route)
 }
 
-priv fn authorized(fields: http.ClientHeaders, token: str) -> bool {
+priv fn authorized(fields: http.ClientHeaders, token: str) -> bool needs { occrypt.Crypto } {
     if token.is_empty() { return false }
     let header = fields.get("authorization") ?? ""
-    std.crypto.ct_eq(header, "Bearer $token")
+    occrypt.same(header, "Bearer $token")
 }
 
 priv fn json(code: u16, move body: str) -> http.Response {

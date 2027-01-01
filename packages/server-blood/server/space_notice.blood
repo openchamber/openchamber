@@ -20,7 +20,7 @@ priv fn space_event_folder(index: SpaceIndex, id: str, event: std.json.Value) ->
 
 // The requests behind a notice go to the server inside the space. One notice asks one thing at a time.
 priv layer SpaceWay(config: Access, hub: SpaceHub, id: str): http.Client
-    needs { http.Client, http.ClientStubCtrl, SpaceIO, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    needs { occrypt.Crypto, http.Client, http.ClientStubCtrl, SpaceIO, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
     fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
         let past = (req.url.find("://") ?? 0) + 3
         let rest = req.url[std.num.min(past, req.url.len())..req.url.len()].clone()
@@ -40,7 +40,7 @@ priv layer SpaceWay(config: Access, hub: SpaceHub, id: str): http.Client
 }
 
 priv fn space_notice(config: Access, hub: SpaceHub, event: NoticeEvent, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Stdio, ocrepo.Native, SpaceIO } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Stdio, ocrepo.Native, SpaceIO } {
     provide { http.Client.Stub(http.ClientStubConfig { routes: [] }) } {
         provide { SpaceWay(config, hub, event.space) } { notice_run(config, event, queue) }
     }

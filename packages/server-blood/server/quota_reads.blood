@@ -872,7 +872,7 @@ priv fn quota_wait(quota: std.sync.Mutex<ocquota.Registry>, id: str, turn: u64, 
 
 priv fn quota_direct(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, zone: str) -> http.Response
-    needs { std.sys.Process, http.Client, FetchNative, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocusage.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { std.sys.Process, http.Client, FetchNative, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocusage.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random, tls.Tls } {
     if meta.route_id == 1295 { return quota_accounts(req, meta, config, pages, quota, reader, ocusage.offset(zone, machine_time().to_i64())) }
     let id = ""
     std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "Invalid provider ID")
@@ -886,7 +886,7 @@ priv fn quota_direct(req: http.Request, meta: http.RequestMeta, config: Access, 
 
 priv fn quota_provider(id: str, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, offset: i64, direct: bool, until: u64) -> BalanceResult
-    needs { std.sys.Process, http.Client, FetchNative, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { std.sys.Process, http.Client, FetchNative, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random, tls.Tls } {
     let aliases = quota.with { mut r => r.aliases(id) }
     let selection = ""
     // A round that ends with status 0 met a new login or the end of the page that read. The next one starts from the logins.
@@ -909,7 +909,7 @@ priv fn quota_provider(id: str, meta: http.RequestMeta, config: Access, pages: s
                 let refused = std.sync.Atomic.new(0u32)
                 let limits = if id == "opencode-go" { quota_limits(config) } else { std.json.Value.Null }
                 // This client refuses private addresses, unlike the worker's own.
-                let response = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+                let response = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
                     quota_fetch(job.adapter, config, src, at, quota) { ask =>
                         // The policy, the session or the login can change between two reads.
                         if quota_guard(config, pages, meta, reader, direct).is_some() || quota_stale(quota, job.ticket) {

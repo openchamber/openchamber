@@ -218,11 +218,11 @@ priv fn hub_host(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
     ready: std.sync.Channel<u64>, line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: http.ServerHandle,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
     needs { BranchRead, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.tasks.Tasks,
-        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     scope {
         let cut = std.tasks.scope_token()
         let crew = fork {
-            provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {
+            provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {
                 allow_http: config.scm_fixture, allow_private_ips: config.scm_fixture
             }) } { hub_crew(config,pages,desk,ready,server) }
         }

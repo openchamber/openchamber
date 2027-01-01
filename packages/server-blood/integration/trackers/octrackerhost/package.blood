@@ -1,4 +1,4 @@
 Package {
     name: "octrackerhost"
-    deps: [Dep { name: "octrackers" }, Dep { name: "oclinear" }]
+    deps: [Dep { name: "occrypt", allow_ffi: true }, Dep { name: "octrackers" }, Dep { name: "oclinear", allow_ffi: true }]
 }

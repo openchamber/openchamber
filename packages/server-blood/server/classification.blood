@@ -37,7 +37,7 @@ priv fn classification_body(id: u32) -> bool {
 
 // A paired machine sets up the classifier of this computer at the address made for it, and nowhere else.
 priv fn classification_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404, "Not found"))
     }
@@ -118,7 +118,7 @@ priv layer ClassifierLookup(deadline: u64): http.HostLookup needs { occlassify.R
 /// One classifier request. `limit_ms` covers all of it, the address lookup too.
 /// A redirect is followed the way fetch does it: another origin never sees the key.
 priv fn classification_ask(target: occlassify.Target, question: str, limit_ms: u64) -> occlassify.Outcome
-    needs { std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random } {
     let deadline = std.sys.Clock.now() + limit_ms * 1000000
     let body = target.body(question) ?? return .Network
     let req = http.ClientRequest.post(target.url).with_json_body(body)
@@ -126,7 +126,7 @@ priv fn classification_ask(target: occlassify.Target, question: str, limit_ms: u
     if target.zen { req = req.with_header("x-opencode-client", "openchamber") ?? return .Network }
     req = (req.with_header("accept-encoding", "identity") ?? return .Network).with_header("user-agent", "node") ?? return .Network
     // A custom endpoint is often this computer or a plain address on its network.
-    let reply = provide { tls.Unaudited, ClassifierLookup(deadline), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
+    let reply = provide { ClassifierLookup(deadline), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
         http.Client.Redirects(http.RedirectConfig { max_redirects: 20, allow_https_downgrade: true }) } {
         http.Client.execute(req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
             total_ms: limit_ms, connect_ms: limit_ms, headers_ms: limit_ms, idle_ms: limit_ms
@@ -153,7 +153,7 @@ priv fn classification_reply(config: Access, state: occlassify.State) -> http.Re
 
 priv fn classification_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>) -> http.Response
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     if classification_guard(config, meta, pages) is .Some(answer) { return answer }
     let machine = meta.route_id < 1690
     // Like the web server's JSON reader: another content type is no body.

@@ -90,7 +90,7 @@ priv fn ext_send(config: Access, ask: ocextauth.Ask) -> Result<ocextauth.Got, st
 // The account of the server itself. Only Linear lends one to extensions.
 priv fn ext_linear(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear_config: str,
     act: (mut oclinear.State) -> http.Response) -> str
-    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { tls.Tls, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let answer = linear_session(pages,config,linear_config,false,act)
     if answer.body is .Text(text) { text.clone() } else { "" }
 }
@@ -108,7 +108,7 @@ priv fn ext_host_failure(message: str) -> std.json.Value {
 }
 
 priv layer ExtWire(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear_config: str): ocextauth.Wire
-    needs { FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, occapabilities.Idna } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Dns, occapabilities.Idna } {
     fn hold(key: str) -> bool {
         let waited = false
         loop {
@@ -179,7 +179,7 @@ priv fn ext_origin(req: http.Request, secure: bool) -> Option<str> {
 }
 
 priv fn ext_auth(req: http.Request, route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, body: std.json.Value) -> http.Response
-    needs { ocextauth.Wire, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, ocextauth.Wire, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let file = ext_auth_file(config)
     let .Some(guest) = ext_find(config, pages, id) else {
         return match route {

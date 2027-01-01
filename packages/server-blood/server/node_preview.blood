@@ -97,7 +97,7 @@ priv fn node_preview_elsewhere() -> http.Response needs { std.sys.Fs } {
 }
 
 priv fn node_preview_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool, on_hub: bool = true) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404,"Not found"))
     }
@@ -135,7 +135,7 @@ priv fn node_preview_scope(req: http.Request, fields: http.ClientHeaders) -> boo
 
 // A paired computer may list this machine's own dev servers and tunnel to them.
 priv fn node_preview_paired(req: http.Request, config: Access) -> bool
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if (req.route_id != 831 && req.route_id != 832) || req.header("cookie").is_some() || req.header("origin").is_some() ||
         node_preview_away(req) { return false }
     let peer = hub(req,config) ?? return false
@@ -196,7 +196,7 @@ priv fn node_preview_open(body: [u8], config: Access, pages: std.sync.Shared<std
 }
 
 priv fn node_preview_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { PreviewIO, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, PreviewIO, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !call_live(pages,meta) { return problem(401,"Authentication required") }
     if machine_action_guard(req,config) is .Some(answer) { return answer }
     node_preview_open(req.body_bytes(),config,pages)
@@ -204,7 +204,7 @@ priv fn node_preview_request(req: http.Request, meta: http.RequestMeta, config: 
 
 // The machine's own list, with its folders under the machine's key.
 priv fn node_preview_servers(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { occrypt.Crypto, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     if machine_action_guard(req,config) is .Some(answer) { return answer }
     let id = node_preview_id(request_folder(req)) ?? return transit()
     let away = node_failure(503,"node_unreachable","The machine cannot be reached right now")
@@ -232,7 +232,7 @@ priv fn node_preview_rows(id: str, doc: std.json.Value) -> std.json.Value {
 // A client's tunnel gets a private pair instead of a listener, so nothing
 // else on this computer can reach the port it asked for.
 priv fn node_preview_tunnel(req: http.Request, port: u16, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Result<i32,http.Response>
-    needs { PreviewIO, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, PreviewIO, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if machine_action_guard(req,config) is .Some(answer) { return .Err(answer) }
     let id = node_preview_id(request_folder(req)) ?? return .Err(transit())
     match node_preview_target(config,pages,id) {
@@ -262,7 +262,7 @@ priv fn node_preview_tunnel(req: http.Request, port: u16, config: Access, pages:
 // The reactor does not say who connected. Take the socket and ask it.
 priv fn node_preview_intercept(meta: http.RequestMeta, req: http.Request, config: Access, session: std.sync.Mutex<BrowserSession>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Intercept
-    needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !pages.with_mutex({ mut p => p.node_previews.network }) { return .Pass }
     if pages.with_mutex({ mut p => p.admission.closed }) { return .Reply(problem(503,"Server stopping")) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""

@@ -51,7 +51,7 @@ priv layer AgentSession(config:Access, pending:AgentRead, call:CoreCall): LeadAu
 }
 
 priv fn agent_result(config:Access, pending:AgentRead, call:CoreCall, registry:std.sync.Shared<std.sync.Mutex<Executions>>,
-    child:ocinvocation.Child, authorization:str) -> Option<str> needs { ExecuteSource, AgentInitiator, LaunchImage,
+    child:ocinvocation.Child, authorization:str) -> Option<str> needs { occrypt.Crypto, ExecuteSource, AgentInitiator, LaunchImage,
         ocsessionmembership.Wire, ocruntimebinding.Wire, ochandoff.Channel, ocunlockedsource.Wire, ocorchestrator.Native,
         ocsquad.Files, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } {
     if child.pid.to_u64() != call.pid || child.owner != pending.read.target.machine || !agent_pins(config,pending,call) { return .None }
