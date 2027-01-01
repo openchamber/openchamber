@@ -341,7 +341,9 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 // Addresses whose handler reads its body the way express.json gave it. A group
 // joins once its handlers were compared: some refuse a body they do not expect.
 priv fn web_json(route: u32) -> bool {
-    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775
+    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775 ||
+        route == 42 || route == 43 || route == 47 || route == 50 || (route >= 202 && route <= 205) || route == 207 || route == 1800 ||
+        route == 1806 || route == 1808 || route == 1901 || route == 1908 || route == 1931 || route == 1910
 }
 
 priv fn web_json_typed(kind: str) -> bool { kind.split(";")[0].trim().eq_ignore_ascii_case("application/json") }

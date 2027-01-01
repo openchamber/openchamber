@@ -72,22 +72,13 @@ priv fn passkey_request(req: http.Request, config: Access, mut current: BrowserS
     let now = std.sys.Clock.now()
     let browser = if browser_grant(fields, current, false, now) is .Some(grant) { grant.id } else { 0 }
     let body = std.json.Value.Null
-    if !req.body_bytes().is_empty() {
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return passkey_answer(problem(415, "Expected application/json"), limited, decision, false)
-        }
-        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return passkey_answer(problem(400, "Invalid JSON"), limited, decision, false)
-        if !body.is_object() { return passkey_answer(problem(400, "Invalid JSON"), limited, decision, false) }
-    }
-    if id == 202 && (!body.is_object() || (body.get_view("label").is_some() && !(body.get("label") ?? .Null).is_str())) {
-        return passkey_answer(problem(400, "Invalid passkey registration"), limited, decision, false)
-    }
+    // web_body already gave it the shape express.json gave. Fields of another type count as missing.
+    if !req.body_bytes().is_empty() { body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null }
     let key = ""
     if id == 207 || id == 208 {
         std.enc.push_percent_decode(mut key, req.param(0) ?? "") ?? return passkey_answer(problem(400, "Invalid passkey ID"), limited, decision, false)
         if key.is_empty() || key.contains("/") || key.contains("\0") { return passkey_answer(problem(400, "Invalid passkey ID"), limited, decision, false) }
     }
-    if id == 50 && !body.is_null() && body.len() != 0 { return passkey_answer(problem(400, "Invalid reset request"), limited, decision, false) }
     if id == 203 {
         let request = field_text(body, "requestId")
         let .Some(entry) = current.registrations.lookup(request) else { return passkey_answer(problem(400, "Passkey setup has expired. Please try again."), limited, decision, false) }

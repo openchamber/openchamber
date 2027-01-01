@@ -1,7 +1,7 @@
 // The doors that matrix.ts does not open: a public tunnel with its one-time link, and WebSocket upgrades.
 // The same ordered steps go to the old server and to the Blood one.
 //   bun stand.ts <state.json> <old checkout> --tunnel blood=<server binary>   (in another shell)
-//   bun tunnel.ts <state.json> [b|blood]
+//   bun doors.ts <state.json> [b|blood]
 import http from 'node:http';
 import { tokens, TUNNEL_HOST } from './fixtures.ts';
 import type { Server } from './stand.ts';
@@ -79,7 +79,8 @@ const visits: [string, string, string?][] = [
   ['GET', '/api/openchamber/tunnel/status'], ['GET', '/api/openchamber/node/status'], ['GET', '/api/config/settings'], ['GET', '/api/unknown-address'],
 ];
 const walk = async (title: string, frame: (server: Server) => Record<string, string>, more: (server: Server, at: 0 | 1) => Record<string, string>) => {
-  for (const [method, path, body] of visits) await both(`${title} | ${method} ${path}`, (server, at) => ({ method, path, body, headers: { ...frame(server), ...more(server, at) } }));
+  // A signed-in reset ends every session, and the steps after it would compare nothing but refusals.
+  for (const [method, path, body] of visits.filter(([, item]) => item !== '/api/auth/reset' || !/owner|device|machine/.test(title) || title.startsWith('tunnel'))) await both(`${title} | ${method} ${path}`, (server, at) => ({ method, path, body, headers: { ...frame(server), ...more(server, at) } }));
 };
 const sockets = async (title: string, frame: (server: Server) => Record<string, string>, more: (server: Server, at: 0 | 1) => Record<string, string>) => {
   for (const path of ['/api/event/ws', '/api/global/event/ws', '/api/terminal/ws', '/api/dictation/ws']) {
@@ -124,5 +125,20 @@ await both('visitor from a foreign page', (server, at) => ({ method: 'PUT', path
 await both('stop', (server) => ({ method: 'POST', path: '/api/openchamber/tunnel/stop', body: '{}', headers: { ...own(server), cookie: server.cookie } }));
 await walk('visitor after stop', () => site, session);
 await walk('visitor after stop on the own address', own, session);
+// How each address reads a body: another type, broken, empty, a list, and fields of the wrong kind.
+const odd = '{"label":7,"password":7,"clientLabel":7,"clientKind":7,"pairingId":7,"secret":7,"scope":7,"agentsOff":7,"requestId":7,"ids":7,"slots":"x"}';
+const bodies: [string, string, string][] = [['text', 'text/plain', '{"label":"x"}'], ['broken', 'application/json', '{broken'], ['empty', 'application/json', ''],
+  ['list', 'application/json', '[]'], ['null', 'application/json', 'null'], ['odd fields', 'application/json; charset=utf-8', odd], ['mark', 'application/json', '\ufeff{"label":"x"}'],
+  ['twice', 'application/json', '{"label":"x","label":"y"}'], ['extra', 'application/json', '{"label":"x","unknown":1}']];
+const readers: [string, string, string][] = [['owner', 'POST', '/auth/url-token'], ['owner', 'POST', '/auth/passkey/register/options'], ['owner', 'POST', '/auth/passkey/register/verify'],
+  ['owner', 'PATCH', '/api/passkeys/pk_invented01'], ['owner', 'POST', '/api/client-auth/clients'], ['owner', 'POST', '/api/client-auth/pairing/sessions'],
+  ['owner', 'PATCH', '/api/client-auth/clients/client-paired-1'], ['none', 'POST', '/api/client-auth/pairing/redeem'], ['device', 'POST', '/api/client-auth/clients/hub-exchange'],
+  ['machine', 'POST', '/api/openchamber/node/outbox/ack'], ['machine', 'PUT', '/api/openchamber/node/slots'], ['machine', 'POST', '/api/openchamber/node/workflow-agent'],
+  ['none', 'POST', '/auth/passkey/authenticate/options'], ['none', 'POST', '/auth/passkey/authenticate/verify'], ['none', 'POST', '/auth/session']];
+for (const [role, method, path] of readers) for (const [name, type, body] of bodies) {
+  await both(`body ${name} | ${role} ${method} ${path}`, (server) => ({ method, path, body, headers: { ...own(server), ...keys[role]?.(server), 'content-type': type } }));
+}
+await both('reset with a body nobody reads', (server) => ({ method: 'POST', path: '/api/auth/reset', body: '{"password":"wrong"}', headers: { ...own(server), cookie: server.cookie } }));
+await both('owner after reset', (server) => ({ path: '/auth/session', headers: { ...own(server), cookie: server.cookie } }));
 console.log(`${steps} steps, ${wrong} differ`);
 process.exit(wrong > 0 ? 1 : 0);

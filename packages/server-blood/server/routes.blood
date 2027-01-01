@@ -1252,6 +1252,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if event_stream && outcome is .Pipe { .. } { chat_watch(req, meta, path, config, pages, waiting) }
             return move outcome
         }
+        if !path.starts_with("/api/") { return .Reply(express_missing(http.method_name(req.method()), path)) }
         .Reply(http.Response.json(404, Failure { error: "Not found" }))
     }
 }
