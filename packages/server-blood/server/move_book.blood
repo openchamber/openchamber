@@ -39,6 +39,8 @@ priv enum MoveEdit {
     Job(str, std.json.Value),
     Done(str, std.json.Value),
     Part(str, std.json.Value, std.json.Value),
+    // Takes over the jobs whose server is gone.
+    Left,
     // Nothing to change: confirms that what was written is on the disk.
     Confirm,
 }
@@ -90,11 +92,31 @@ priv fn move_text(state: MoveState) -> str {
         ("jobs", move_object(state.jobs)), ("participants", move_object(state.participants))]).encode()
 }
 
-priv fn move_edits(edit: MoveEdit, op: str) -> bool {
-    match edit { .Job(one, _) => one == op, _ => false }
+// The process that carries a move out. Another server leaves it alone for as long as that one lives.
+priv fn move_signed(job: std.json.Value) -> std.json.Value needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let instance = match task_process(own_pid()) { .Alive(name) => name, _ => "" }
+    fork_replace(job, "server", squad_fields([("pid", std.json.Value.from_u64(own_pid())), ("instance", .Str(instance))]))
 }
 
-priv layer MoveBook(config: Access): MoveWriters needs { std.sys.Clock, PushDisk, std.sys.Fs, std.os.Libc } {
+// Jobs of the old server name nobody, and it never runs beside this one.
+priv fn move_foreign(job: std.json.Value) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let server = job.get("server") ?? return false
+    let pid = durable_number(server, "pid")
+    if pid == own_pid() { return false }
+    match task_process(pid) {
+        .Alive(now) => { let was = field_text(server, "instance"); was.is_empty() || was == now },
+        .Unknown => true,
+        .Gone => false,
+    }
+}
+
+priv fn move_own(jobs: Map<str, std.json.Value>) -> Map<str, std.json.Value> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let own: Map<str, std.json.Value> = Map.new()
+    for op in jobs.keys_view() { if jobs.get_cloned(op) is .Some(job) { if !move_foreign(job) { own.insert(op.clone(), job) } } }
+    own
+}
+
+priv layer MoveBook(config: Access): MoveWriters needs { std.sys.Clock, std.sys.Process, PushDisk, std.sys.Fs, std.os.Libc } {
     let held: std.sync.Mutex<MoveMemory> = move_memory(config)
     fn enter(session: str) -> MoveGate {
         if session.is_empty() { return .Free }
@@ -126,7 +148,18 @@ priv layer MoveBook(config: Access): MoveWriters needs { std.sys.Clock, PushDisk
             let next = stored.state.clone()
             let text = ""
             match edit {
-                .Job(op, job) => next.jobs.insert(op.clone(), job.clone()),
+                .Job(op, job) => next.jobs.insert(op.clone(), move_signed(job)),
+                .Left => {
+                    let found = move_own(next.jobs)
+                    let fresh = false
+                    for op in found.keys_view() {
+                        let job = found.get_cloned(op) ?? continue
+                        if durable_number(job.get("server") ?? .Null, "pid") == own_pid() { continue }
+                        next.jobs.insert(op.clone(), move_signed(job))
+                        fresh = true
+                    }
+                    if !fresh { next.jobs = found; m.state = next; return true }
+                },
                 .Done(op, to) => {
                     if next.jobs.get_cloned(op) is .Some(job) {
                         if !to.is_null() && !(job.get("source") ?? .Null).is_null() { next.hub.insert(field_text(job, "sessionId"), to.clone()) }
@@ -144,13 +177,8 @@ priv layer MoveBook(config: Access): MoveWriters needs { std.sys.Clock, PushDisk
                 m.broken = true
                 return false
             }
-            // A move another server has under way is its own. Only a start takes what is left.
-            let mine: Map<str, std.json.Value> = Map.new()
-            for op in next.jobs.keys_view() {
-                if (m.state.jobs.contains(op) || move_edits(edit, op)) && next.jobs.get_cloned(op) is .Some(job) { mine.insert(op.clone(), job) }
-            }
             m.state = next
-            m.state.jobs = mine
+            m.state.jobs = move_own(m.state.jobs)
             true
         }
     }

@@ -310,7 +310,12 @@ priv fn ext_remove(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     pages.with_mutex { mut p => p.forge.gone.push((id.clone(), true)) }
     ext_deactivated(pages, id)
     // Who installs another extension under this name must not get the account of the old one.
-    if store_held(config, CHANNELS_TURN, { => reports.with_mutex({ mut state => state.channels.deactivate(id, true).status }) }) != 200 { return broken }
+    let left = reports.with_mutex { mut state =>
+        let turn = store_turn(config.profile.path, CHANNELS_TURN)
+        defer store_done(turn)
+        state.channels.deactivate(id, true).status
+    }
+    if left != 200 { return broken }
     http.Response { status: 204, content_type: "", headers: "", body: .Text("") }
 }
 

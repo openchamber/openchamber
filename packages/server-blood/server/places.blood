@@ -5,18 +5,20 @@ namespace server
 
 /// Who holds a place, so that a start beside a live server does not wait for its lock.
 priv fn place_sign(place: Durable) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let name = task_process(own_pid())
-    if name is .Alive(instance) {
-        let _ = try std.sys.write_text("${place.profile.path}/${place.place}server.json", "{\"pid\":${own_pid()},\"instance\":${std.json.encode(instance)}}")
-    }
+    let instance = match task_process(own_pid()) { .Alive(name) => name, _ => "" }
+    let _ = try std.sys.write_text("${place.profile.path}/${place.place}server.json", "{\"pid\":${own_pid()},\"instance\":${std.json.encode(instance)}}")
 }
 
 priv fn place_lives(profile: str, place: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let raw = std.sys.Fs.read_text("$profile/${place}server.json") ?? return false
     let doc = std.json.Value.parse(raw) ?? return false
     let instance = field_text(doc, "instance")
-    let .Alive(now) = task_process(durable_number(doc, "pid")) else { return false }
-    !instance.is_empty() && now == instance
+    match task_process(durable_number(doc, "pid")) {
+        .Alive(now) => instance.is_empty() || now == instance,
+        // Windows names no process, there the number has to do.
+        .Unknown => instance.is_empty(),
+        .Gone => false,
+    }
 }
 
 /// Takes the first place nobody holds.
@@ -35,7 +37,11 @@ priv fn place_take(mut durable: Durable) -> ProfileWriter
                 place_sign(durable)
                 return holder
             },
-            .Err(reason) => { if reason.code != std.os.EAGAIN { fail std.os.Errno { code: reason.code } } },
+            .Err(reason) => {
+                if reason.code != std.os.EAGAIN { fail std.os.Errno { code: reason.code } }
+                // A build from before places signs nothing, takes no turns and does the work of the leader.
+                if !place_lives(durable.profile.path, durable.place) { fail std.os.Errno { code: std.os.EBUSY } }
+            },
         }
     }
     fail std.os.Errno { code: std.os.EAGAIN }
@@ -61,7 +67,8 @@ priv fn places_adopt(config: Access)
 // An empty place has only its lock.
 priv fn place_left(config: Access, there: Access) -> bool needs { std.os.Libc } {
     for name in folder_names(config.profile.path) { if name.starts_with(there.durable.place) && name != durable_lock_name(there.durable.place) { return true } }
-    false
+    // The folder of the place stays, empty or with what could not be joined before.
+    !folder_names(own_root(there)).is_empty()
 }
 
 priv fn place_adopt(config: Access, there: Access)
@@ -81,6 +88,7 @@ priv fn place_adopt(config: Access, there: Access)
     if !adopt_waits(config, there) { kept.push(WAITS_FILE.clone()) }
     if !adopt_results(config, there) { kept.push("dispatch-re") }
     if !adopt_pulls(config, there) { kept.push(PULLS_FILE.clone()) }
+    adopt_warming(config, there)
     let root = own_root(there)
     let stores = [("render-later-pages.json", adopt_pages(config, there)), (REVIEWS, adopt_reviews(config, there))]
     for (name, done) in stores {
@@ -104,6 +112,14 @@ priv fn adopt_queue(config: Access, there: Access) -> bool needs { std.sys.Fs, s
     let theirs = shared_queue(own_path(there, SHARED_QUEUE)) ?? return false
     let mine = shared_queue(own_path(config, SHARED_QUEUE)) ?? return false
     let head = own_name(there, "message-queue.blood.")
+    // Half a write of either server is settled by the shared file it was made for, so before that file changes.
+    for (place, shared) in [(config.clone(), mine.clone()), (there.clone(), theirs.clone())] {
+        let own = own_name(place, "message-queue.blood.")
+        for name in folder_names(config.profile.path) {
+            if !name.starts_with(own) || !name.ends_with(".json.pending") { continue }
+            if !queue_recover("${config.profile.path}/${name[0..name.len() - ".pending".len()]}", shared) { return false }
+        }
+    }
     let roots: Map<str, str> = Map.new()
     let files: Vec<(str, str)> = []
     for name in folder_names(config.profile.path) {
@@ -189,6 +205,8 @@ priv fn adopt_results(config: Access, there: Access) -> bool needs { std.sys.Fs,
         defer release_results(move owner)
         let raw = result_raw(owner.dir, own_name(there, RESULTS)) ?? return false
         let (file, _) = registration_snapshot(there, owner.dir, raw) ?? return false
+        // All or nothing: a part taken now would be taken and delivered again at the next start.
+        if !owner.file.journal.fits(file.journal) { return false }
         owner.file.journal.adopt(file.journal)
         return save_results(mut owner, config)
     }
@@ -204,6 +222,18 @@ priv fn adopt_pulls(config: Access, there: Access) -> bool needs { std.sys.Fs, s
     let before = rows.len()
     for row in theirs { if !rows.any({ one => one.session == row.session && one.url == row.url }) { rows.push(row.clone()) } }
     rows.len() == before || occonfig.write_atomic(own_path(config, PULLS_FILE), ocwait.watched_text(rows, std.num.max(revision, high) + 1), true)
+}
+
+// Chats to keep warm. The old servers shared one file where the last write counted.
+priv fn adopt_warming(config: Access, there: Access) needs { std.sys.Fs, std.os.Libc } {
+    for name in folder_names(config.profile.path) {
+        if !name.starts_with(own_name(there, "session-warming.")) || !name.ends_with(".json") { continue }
+        let (from, to) = ("${config.profile.path}/$name", own_path(config, name[there.durable.place.len()..name.len()]))
+        let theirs = std.os.lstat(from) ?? continue
+        let mine: Option<std.sys.CStat> = try std.os.lstat(to)
+        let newer = match mine { .Some(one) => stat_ms(theirs) > stat_ms(one), .None => true }
+        if newer { let _ = try std.sys.Fs.rename(from, to) }
+    }
 }
 
 priv fn adopt_pages(config: Access, there: Access) -> bool needs { std.sys.Fs, std.sys.Clock } {
@@ -268,7 +298,12 @@ priv fn leader_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     if config.durable.home.is_empty() { return }
     let held = Vec.new_linear<std.os.Fd>()
     let waited = false
+    let called = leader_called(config)
     loop {
+        // Another server may have turned a workflow trigger on or off.
+        let call = leader_called(config)
+        if call != called && held.len_linear() > 0 { automation_clock_restore(config, pages, children, zone) }
+        called = call
         if held.len_linear() == 0 {
             if leader_take(config) is .Some(fd) {
                 held.push_linear(move fd)

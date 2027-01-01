@@ -4,21 +4,21 @@ import type { Place, Scene, Twin } from './twins.ts';
 import { until } from './twins.ts';
 
 const id = (answer: { body: any }) => answer.body?.id ?? answer.body?.data?.id ?? answer.body?.session?.id ?? '';
-const chat = async (place: Place, twin: Twin) => id(await twin.ask('POST', `/api/session?directory=${encodeURIComponent(place.project)}`, { location: { directory: place.project } }));
+export const chat = async (place: Place, twin: Twin) => id(await twin.ask('POST', `/api/session?directory=${encodeURIComponent(place.project)}`, { location: { directory: place.project } }));
 const seen = async (twin: Twin, session: string) => (await twin.ask('GET', `/api/session/${session}`)).status;
-const both = async (place: Place) => {
+export const both = async (place: Place) => {
   const first = await place.start();
   const second = await place.start();
   return [first, second] as const;
 };
 const health = async (twin: Twin) => (await twin.ask('GET', '/health')).body ?? {};
 
-const sent = async (twin: Twin, session: string, word: string) => {
+export const sent = async (twin: Twin, session: string, word: string) => {
   const list = (await twin.ask('GET', `/api/session/${session}/message`)).body;
   return ((list?.data ?? list ?? []) as any[]).filter((row) => (row?.info?.role ?? row?.role ?? row?.type) === 'user' && JSON.stringify(row).includes(word)).length;
 };
-const busy = (place: Place, twin: Twin, session: string, text: string) => twin.ask('POST', `/api/session/${session}/prompt`, { text });
-const enqueue = (place: Place, twin: Twin, session: string, word: string) => twin.ask('POST', `/api/message-queue/sessions/${session}/items`, { directory: place.project, item: { content: word, text: word, context: [], attachments: [], sendConfig: { providerID: 'lab', modelID: 'lab', agent: 'build' } } });
+export const busy = (place: Place, twin: Twin, session: string, text: string) => twin.ask('POST', `/api/session/${session}/prompt`, { text });
+export const enqueue = (place: Place, twin: Twin, session: string, word: string) => twin.ask('POST', `/api/message-queue/sessions/${session}/items`, { directory: place.project, item: { content: word, text: word, context: [], attachments: [], sendConfig: { providerID: 'lab', modelID: 'lab', agent: 'build' } } });
 // Turns whose newest user message holds the word. Only a turn of a chat offers tools, a title does not.
 const asked = (place: Place, word: string) => place.model.asked.filter((body: any) => body?.tools?.length > 0
   && JSON.stringify((body.messages ?? []).filter((row: any) => row.role === 'user').at(-1) ?? '').includes(word)).length;

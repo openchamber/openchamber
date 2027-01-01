@@ -11,7 +11,8 @@ import path from 'node:path';
 import { scenes as base } from './twins-scenes.ts';
 import { stores } from './twins-stores.ts';
 import { workflows } from './twins-workflows.ts';
-const scenes = [...base, ...stores, ...workflows];
+import { left } from './twins-left.ts';
+const scenes = [...base, ...stores, ...workflows, ...left];
 
 process.umask(0o077);
 const [checkout = '', blood = '', out = '', ...rest] = process.argv.slice(2);

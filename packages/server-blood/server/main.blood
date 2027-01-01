@@ -614,7 +614,8 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                 match move taken {
                     .Ok(holder) => holders.push_linear(move holder),
                     .Err(reason) => {
-                        std.sys.Stdio.eprintln(if reason.code == std.os.EAGAIN { "$DURABLE_PLACES servers already use ${durable.profile.path}" }
+                        std.sys.Stdio.eprintln(if reason.code == std.os.EBUSY { "Another server already uses ${durable.profile.path}: an earlier OpenChamber that cannot share it. Stop it first" }
+                            else if reason.code == std.os.EAGAIN { "$DURABLE_PLACES servers already use ${durable.profile.path}" }
                             else { "Profile unavailable: ${durable.profile.path}/$DURABLE_LOCK is not a private file of yours" })
                         return 78
                     },

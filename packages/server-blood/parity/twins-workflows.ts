@@ -48,6 +48,9 @@ export const workflows: Scene[] = [
       const [first, second] = await both(place);
       note('ready', [await first.ready(), await second.ready()]);
 
+      const settings = await first.ask('PUT', '/api/config/settings', { agentWorkflowToolEnabled: true });
+      note('workflows on', settings.status === 200);
+
       const saved = await first.ask('GET', `/api/openchamber/workflows/saved?directory=${encodeURIComponent(place.project)}`);
       const workflow = (saved.body?.workflows ?? []).find((one: any) => one?.name === 'tick');
       const enabled = await first.ask('POST', '/api/openchamber/workflows/saved/triggers', {
@@ -62,8 +65,11 @@ export const workflows: Scene[] = [
       const [runsFirst, runsSecond] = await Promise.all([runsOf(first, place), runsOf(second, place)]);
       const firstStats = stats(runsFirst);
       const secondStats = stats(runsSecond);
-      note('two minutes before any kill', [twoMinutes, firstStats.minutes >= 2, secondStats.minutes >= 2]);
-      note('most runs in a minute before any kill', [firstStats.most, secondStats.most]);
+      note('two minutes before any kill', twoMinutes);
+      note('two minutes seen by first', firstStats.minutes >= 2);
+      note('two minutes seen by second', secondStats.minutes >= 2);
+      note('most runs in a minute through first', firstStats.most);
+      note('most runs in a minute through second', secondStats.most);
 
       const beforeAnyKill = new Set([...runsFirst, ...runsSecond].map((run: any) => run.id));
       await place.stop(first, 'SIGKILL');
