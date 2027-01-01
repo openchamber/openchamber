@@ -44,6 +44,38 @@ var control = struct {
 	current *relayControl
 }{}
 
+// A device of the account that wants to come calls this computer through the
+// account service. The relay then stays open until nobody came for a while.
+const wakeIdle = 5 * time.Minute
+
+var wakeBusy = struct {
+	sync.Mutex
+	at time.Time
+}{}
+
+func relayNeeded(at time.Time) {
+	wakeBusy.Lock()
+	defer wakeBusy.Unlock()
+	wakeBusy.at = at
+}
+
+func relayAwake() bool {
+	control.Lock()
+	busy := control.current != nil && control.current.clients.Load() > 0
+	control.Unlock()
+	wakeBusy.Lock()
+	defer wakeBusy.Unlock()
+	if wakeBusy.at.IsZero() {
+		return false
+	}
+	if busy {
+		wakeBusy.at = time.Now()
+	} else if time.Since(wakeBusy.at) >= wakeIdle {
+		wakeBusy.at = time.Time{}
+	}
+	return !wakeBusy.at.IsZero()
+}
+
 func controlStatus(in relayFrame) ([]byte, error) {
 	control.Lock()
 	c := control.current

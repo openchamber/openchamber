@@ -163,6 +163,16 @@ pub fn Delegations.expects(book: Delegations, node: str) -> bool {
     false
 }
 
+/// Chats an agent here opened on other computers, closed ones too.
+pub fn Delegations.started_by(book: Delegations, parent: str) -> Vec<Delegation> {
+    book.rows.filter { row => row.owned && row.run == "" && row.parent == parent }
+}
+
+/// Every open chat an agent here has on another computer.
+pub fn Delegations.open(book: Delegations) -> Vec<Delegation> {
+    book.rows.filter { row => row.closed == "" && row.owned && row.run == "" }
+}
+
 pub fn Delegations.owned_by(book: Delegations, parent: str) -> Vec<Delegation> {
     book.rows.filter { row => row.closed == "" && row.owned && row.run == "" && row.parent == parent }
 }

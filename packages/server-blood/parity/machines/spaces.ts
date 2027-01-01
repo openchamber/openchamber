@@ -158,6 +158,8 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
       const made = await make(play, tools);
       const { docker, id } = made;
       const at = `${SPACES}/${id}`;
+      // A space is ready before the history of its project is inside, and every answer after that tells how far it is.
+      while ((await play.send(play.hub, 'GET', SPACES)).body?.spaces?.some((one: any) => one.history === 'pending')) await Bun.sleep(100);
       told(play, docker, `${as}: create`);
       const edit = await play.ask(`${as}: edit inside`, play.hub, 'POST', `${at}/setup`, { body: { commands: ['sleep 2; echo two > src/a.txt', 'echo made > made.txt', 'rm src/b.txt'] } });
       void edit;

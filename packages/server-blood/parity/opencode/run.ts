@@ -141,6 +141,8 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>): Prom
   for (const [name, entry] of after) {
     // The stars of a catalog are saved a second after the answer.
     if (name === 'data/skills-github-meta.json' || same(before.get(name), entry)) continue;
+    // Empty locks by which Blood servers on one profile take turns, as in scenes.ts. One with text in it counts.
+    if (name.startsWith('data/turns/') && entry.text === '') continue;
     if (!isSettings(name) || entry.text === undefined) { seen.files[name] = calmText(describe(entry), server); continue; }
     const [was, now] = [before.get(name)?.text, entry.text].map((text) => { try { return settingsOf(text ?? '{}'); } catch { return 'broken'; } });
     if (was !== now) seen.files[name] = now as string;

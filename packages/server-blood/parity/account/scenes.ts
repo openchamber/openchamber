@@ -1,4 +1,5 @@
 // What people do with an account. Scenes of a chain follow one another on the same two computers.
+import { brought } from './brought.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -1051,4 +1052,4 @@ const outside: Chain = {
   },
 };
 
-export const chains: { [name: string]: Chain } = { signin, keys, sync, machines, moved, kinds, outside };
+export const chains: { [name: string]: Chain } = { signin, keys, sync, machines, moved, kinds, outside, brought };

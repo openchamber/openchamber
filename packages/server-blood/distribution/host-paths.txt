@@ -126,7 +126,6 @@
 1 linux server/owned_server.blood
 1 linux server/pairing.blood
 1 linux server/permission_hook.blood
-1 linux server/preview_scan.blood
 1 linux server/quota_env.blood
 1 linux server/relay_host.blood
 1 linux server/reports.blood

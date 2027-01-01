@@ -103,7 +103,13 @@ priv fn team_roster(host: SquadHost, raw: std.json.Value, squads: Vec<std.json.V
     for i in 0..workers.len() {
         let worker = workers.at(i) ?? return .None
         let id = field_text(worker, "id")
-        if !lead_id(id) || !field_text(worker, "machine").is_empty() { continue }
+        if !lead_id(id) { continue }
+        // Two computers may give one id. What works elsewhere has no branch here.
+        if !field_text(worker, "machine").is_empty() {
+            let key = "${field_text(worker, "machine")}:$id"
+            if field_text(worker, "parentID") == host.owner && !seen.contains(key) { seen.push(key); rows.push(worker) }
+            continue
+        }
         let archived = worker.get("archived") ?? .Null
         if !archived.is_null() && archived != .Bool(false) &&
             (id == host.owner || (archived != .Bool(true) && archived.as_u64().is_none())) { return .None }

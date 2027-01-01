@@ -140,6 +140,17 @@ func browserSettle(account string, seq uint64, digest string, live map[string]bo
 	}
 }
 
+// The devices were read a moment ago to let this one in. Its first request
+// need not wait until they are read again.
+func browserVouched(account, device string) {
+	browserMu.Lock()
+	defer browserMu.Unlock()
+	h := &browserHost
+	if h.settled[account].live[device] && h.verdicts != nil {
+		h.verdicts[browserKey(account, device)] = browserVerdict{live: true, at: time.Now().UnixMilli()}
+	}
+}
+
 // Signing out removes the devices too: they belong to this server's instance.
 func browserForget(o *loginOwner, account string) {
 	browserMu.Lock()

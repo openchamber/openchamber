@@ -108,6 +108,7 @@ priv fn path_here(path: str) -> str needs { std.sys.Fs } {
 priv fn file_preview_mint(req: http.Request, config: Access, opener: std.sync.Mutex<FileOpener>) -> http.Response
     needs { std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let failed = "Failed to grant file preview"
+    if foreign_body(req, config, field_text(file_object(req), "path")) is .Some(refusal) { return refusal }
     try {
         let place = read_place(req, config, field_text(file_object(req), "path"))?
         let (page, info) = read_real(req, config, place)?

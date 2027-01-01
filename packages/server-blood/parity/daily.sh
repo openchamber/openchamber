@@ -140,11 +140,14 @@ if [[ $group == machines ]]; then
   #   PARITY_ONLY=<regexp>   plays some scenes
   machines() {
     local kind=$1; shift
-    if [[ -n ${PARITY_RECORD:-} ]]; then set -- old-old --record "cases/$kind.jsonl" "$@"; else set -- blood-blood --replay "cases/$kind.jsonl" --accepted cases/machines.accepted.tsv "$@"; fi
-    unshare -rn sh -c 'ip link set lo up; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
+    if [[ -n ${PARITY_RECORD:-} ]]; then set -- old-old --record "cases/$kind.jsonl" "$@"; else set -- blood-blood --replay "cases/$kind.jsonl" --accepted "cases/$([[ $kind == machines-leads ]] && echo machines-leads || echo machines).accepted.tsv" "$@"; fi
+    # A server reports how much room its disk has, so the stand gets a memory disk of its own. On the shared one
+    # the folders of other stands decide whether it is full.
+    unshare -rnm sh -c 'ip link set lo up; mount -t tmpfs -o size=16g,mode=1777 tmpfs /dev/shm; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
   }
   rc=0; machines machines || rc=$?
   machines machines-domain --domain || rc=$?
+  machines machines-leads --leads || rc=$?
   if [[ -x ${PARITY_OPENCODE:-$HOME/.opencode/bin/opencode} ]]; then machines machines-moves --moves || rc=$?; else echo 'No OpenCode here, moves of chats not played'; fi
   exit "$rc"
 fi
@@ -154,7 +157,7 @@ if [[ $group == account ]]; then
   #   PARITY_RECORD=<old checkout> daily.sh account   writes down what three pairs of the old server did
   #   PARITY_CHAINS=sync,kinds PARITY_ONLY="two computers|tasks"   only these chains and scenes; a scene needs the ones that set it up
   place=${PARITY_RECORD:-$(cd ../../.. && pwd -P)}
-  chains=${PARITY_CHAINS:-signin,keys,sync,machines,moved,kinds}
+  chains=${PARITY_CHAINS:-signin,keys,sync,machines,moved,kinds,brought}
   if [[ -n ${PARITY_RECORD:-} ]]; then exec bun account/run.ts "$place" - --pairs old-old --chains "$chains" --record cases/account.jsonl; fi
   server=${PARITY_SERVER:-$(cd .. && ./dev.sh --account-loopback | grep '^/' | tail -1)}
   [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
