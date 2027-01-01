@@ -22,6 +22,20 @@ priv fn sync_quota(db: ocorchestrator.Db, owner: str) needs { ocorchestrator.Nat
     }
 }
 
+priv const POOL_FIELDS: str = "poolId goal state revision closedAt total done running blocked queued issues updatedAt startedAt tokens title summary accepted outcome followUps"
+
+/// What the overview keeps of a squad.
+priv fn pool_row(projection: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for key in POOL_FIELDS.split(" ") { if has(projection,key) { out.push(key.clone(),field(projection,key)) } }
+    out.finish()
+}
+
+/// Keeps the state of a squad for the overview of its lead.
+pub fn pool_changed(db: ocorchestrator.Db, owner: str, projection: std.json.Value, now: u64) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    record_pool(db,owner,pool_row(projection),now)?
+}
+
 priv fn record_pool(db: ocorchestrator.Db, owner: str, pool: std.json.Value, now: u64)
     needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
     let id = text(pool,"poolId")
@@ -63,7 +77,7 @@ pub fn overview(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json
         let .Some(pool) = ocsquad.decode_pool(id,s.session,raw) else { snap.stale = true; continue }
         let projection = ocsquad.projection(pool,false)
         if has(pool,"closedAt") && text(pool,"state") == "done" && text(projection,"outcome") != "fail" && text(projection,"outcome") != "partial" { snap.closed += 1 }
-        pools.push(move projection)
+        pools.push(pool_row(projection))
     }
     for i in 0..pools.len() {
         let pool = pools[pools.len()-1-i]

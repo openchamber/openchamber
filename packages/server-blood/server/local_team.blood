@@ -380,7 +380,6 @@ priv fn local_team_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
             orchestrator_stop(move db,timer)
             let _ = timer.into_inner()
         }
-        lead_replies_tick(config,queue)
         let owners: Vec<str> = db.with { mut slots =>
             if slots.is_empty() { return [] }
             let found = slots[0].access(.Lead,.Existing) { conn => try oclead.owners(conn) } ?? return []
@@ -425,14 +424,15 @@ priv fn local_team_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
 
 // A lead works in its own project, whichever one this server was started for.
 priv fn lead_place(config: Access, owner: str) -> Access needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
-    let session = dispatch_session(config,owner) ?? return config.clone()
+    let session = dispatch_session(config,owner,DISPATCH_OWNER) ?? return config.clone()
     project_scoped(config,field_text(queue_value(session.row,"location"),"directory"))
 }
 
 priv fn local_team_current(config:Access, owner:str) -> bool
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
-    let .Some(session) = dispatch_session(config,owner) else { return false }
-    duplex_settings(config).is_some() && local_team_allowed(session,"session.create") && timer_permitted(config,session.row)
+    let .Some(session) = dispatch_session(config,owner,DISPATCH_OWNER) else { return false }
+    duplex_settings(config).is_some() && !session.archived && queue_value(queue_value(session.row,"time"),"suspended").is_null() &&
+        queue_value(squad_link(session.row),"movedTo").is_null() && timer_permitted(config,session.row)
 }
 
 priv fn local_team_replay(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, move parents: Set<str>, db: std.sync.Mutex<Vec<ocorchestrator.Host>>,

@@ -878,6 +878,7 @@ priv fn queue_event(mut q: QueueOwner, config: Access, payload: std.json.Value, 
     if event == "session.idle" || event == "session.execution.succeeded" || event == "session.execution.failed" ||
         event == "session.execution.interrupted" || event == "session.deleted" {
         q.team_due = 0
+        q.squad_due = 0
         q.hurry = true
     }
     let location = field_text(queue_value(payload, "location"), "directory")

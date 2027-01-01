@@ -98,21 +98,31 @@ priv fn lead_panel_read(config: Access, action: str, input: std.json.Value) -> o
         !dispatch_allowed(config) { return denied }
     if action == "lead.refreshOverview" {
         if !recap_current(config,queue_value(initial,"at")) { return denied }
-    } else if panel_checkpoint(config) != .Some(raw) { return failed }
+    }
     reply
 }
 
 priv fn lead_record(config: Access, id: str) -> Option<std.json.Value>
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    // `handover` itself tells the user why it cannot take a session.
+    if config.handing == id {
+        let row = queue_value(dispatch_get(config,"/api/session/$id")?,"data")
+        if field_text(row,"id") != id { return .None }
+        return .Some(lead_fields(row))
+    }
     let .Some(current) = dispatch_session(config, id) else { return .None }
     if current.archived || (id == config.watch_owner && !current.parent.is_empty()) ||
         (!current.parent.is_empty() && current.parent != config.watch_owner) { return .None }
+    .Some(lead_fields(current.row))
+}
+
+priv fn lead_fields(from: std.json.Value) -> std.json.Value {
     let row = std.json.object()
-    for key in ["id", "metadata", "permissions", "revert", "title"] {
-        if current.row.get_view(key).is_some() { row.push(key, current.row.get(key) ?? .Null) }
+    for key in ["id", "metadata", "permissions", "revert", "title", "parentID"] {
+        if from.get_view(key).is_some() { row.push(key, from.get(key) ?? .Null) }
     }
-    row.push("directory", .Str(field_text(queue_value(current.row,"location"),"directory")))
-    .Some(row.finish())
+    row.push("directory", .Str(field_text(queue_value(from,"location"),"directory")))
+    row.finish()
 }
 
 priv fn lead_note(config: Access, id: str, data: std.json.Value) -> oclead.Reply needs { http.Client } {

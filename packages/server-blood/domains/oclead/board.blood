@@ -128,9 +128,9 @@ priv fn project(db: ocorchestrator.Db, s: Scope, from: Sources, whole: bool) -> 
 
 priv fn matches_work(list: Vec<Work>, given: str) -> Vec<Work> {
     let names: Vec<str> = [given.clone(),shown_pool(given)]
-    if given.len() > 13 && given[12..13] == ":" {
+    if given.len() > 13 && given.byte(12) == ':' {
         let hex = true
-        for c in given[0..12].chars() { if !(c >= 'a' && c <= 'f' || c >= '0' && c <= '9') { hex = false } }
+        for i in 0..12 { let c = given.byte(i); if !(c >= 'a' && c <= 'f' || c >= '0' && c <= '9') { hex = false } }
         if hex { names.push(given[13..given.len()].clone()) }
     }
     let exact: Vec<Work> = []

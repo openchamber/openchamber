@@ -129,7 +129,9 @@ priv fn squad_checked(conn: ocorchestrator.Db, host: SquadHost, scope: ocsquad.S
     if scope.scheduler && (action == "session" || action == "admitted") && !squad_permits(conn, host, scope, input)? {
         return ocsquad.Response { status: 200, body: .Bool(false), changes: [] }
     }
-    ocsquad.apply(conn, scope, action, input)?
+    let result = ocsquad.apply(conn, scope, action, input)?
+    if host.lead { for change in result.changes { oclead.pool_changed(conn,field_text(change,"owner"),queue_value(change,"summary"),scope.now)? } }
+    result
 }
 
 priv fn squad_changes(host: SquadHost, result: ocsquad.Response) -> bool needs { LeadAux } {

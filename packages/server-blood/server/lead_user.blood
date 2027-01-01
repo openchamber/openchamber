@@ -214,8 +214,9 @@ priv fn lead_handed(config: Access, input: std.json.Value, queue: std.sync.Share
     if queue_value(owner,"revert").is_null() { let _ = lead_session(config,child)? }
     let scoped = config.clone()
     scoped.watch_owner = lead.clone()
+    scoped.handing = child.clone()
     scoped.lead_private = true
-    let call = squad_fields([("action",.Str("lead.handover")),("sessionId",.Str(child)),("leadId",.Str(lead))])
+    let call = squad_fields([("action",.Str("lead.handover")),("sessionId",.Str(child.clone())),("leadId",.Str(lead))])
     let reply = provide { LocalLead(scoped,queue) } {
         let db = orchestrator(scoped)
         let timer = std.sync.Mutex.new(WatchTimer {})

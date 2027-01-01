@@ -209,16 +209,21 @@ priv fn work_provider(input: std.json.Value, result: std.json.Value, authority: 
 
 // The prompt is already out, so a file that cannot be written is told, never a reason to send again.
 priv fn work_follow(config: Access, action: str, parent: str, input: std.json.Value, result: std.json.Value, follow: bool, authority: str,
-    link: std.json.Value, sent: u64) -> std.json.Value needs { DispatchGate, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    link: std.json.Value, sent: u64) -> std.json.Value needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let receipt = result.clone()
     if action == "session.create" { receipt = fork_replace(receipt,"baselineIdleRecordId",.Null) }
     let child = field_text(receipt,"sessionId")
     let broken = squad_fields([("status",.Str("not-scheduled")),
         ("reason",.Str("The prompt was dispatched. Result delivery could not be registered: the results file is unavailable. Do not resend the prompt."))])
-    let owner = work_owner(config,10000000000) ?? return broken
+    let owner = work_owner(config,60000000000) ?? return broken
     defer release_results(move owner)
     let plan = ocdispatch.Plan.Dispatch { action:action.clone(),target:service_text(input,"sessionId"),directory:field_text(receipt,"directory"),parent:parent.clone(),
         payload:"",own:follow,lead:false,delivery:true,implicit:false,wait:false,at:sent }
+    if owner.file.journal.full() && dispatch_active(config) is .Some(.Object { keys, .. }) {
+        let running: Set<str> = Set.new()
+        for i in 0..keys.len() { let _ = running.insert(keys.get(i).clone()) }
+        owner.file.journal.make_room(running)
+    }
     let reply = owner.file.journal.register(plan,receipt)
     let told = queue_value(std.json.Value.parse(reply.json) ?? .Null,"resultDelivery")
     if reply.status != 200 || told.is_null() { return broken }
