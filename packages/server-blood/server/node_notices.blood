@@ -110,7 +110,10 @@ priv struct NodeRemote {
 
 priv fn node_remote(mut p: Pages, id: str, binding: str) -> NodeRemote {
     if p.node_events.remotes.remove(id) is .Some(held) && held.binding == binding { return held }
-    NodeRemote { binding:binding.clone(),activity:ocsync.Directory.new("node:$id","/nodes/$id",1) }
+    let activity = ocsync.Directory.new("node:$id","/nodes/$id",1)
+    // Its events name the folder they happened in.
+    activity.open()
+    NodeRemote { binding:binding.clone(),activity }
 }
 
 priv fn node_remote_event(mut p: Pages, id: str, binding: str, keyed: std.json.Value, at: u64) {
