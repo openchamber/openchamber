@@ -489,3 +489,23 @@ priv const Q_DISCUSSION_COMMENT: str = r#"query($id: ID!) {
     ... on DiscussionComment { isAnswer body replyTo { id } discussion { number repository { name owner { login } } } }
   }
 }"#
+priv const Q_WAITING: str = r#"query($owner: String!, $repo: String!, $number: Int!, $base: String!) {
+    repository(owner: $owner, name: $repo) {
+      mergeQueue(branch: $base) { id }
+      pullRequest(number: $number) {
+        id state headRefOid mergeable mergeStateStatus isInMergeQueue
+        autoMergeRequest { enabledAt mergeMethod }
+      }
+    }
+  }"#
+priv const Q_AUTO_ON: str = r#"mutation($id: ID!, $mergeMethod: PullRequestMergeMethod!, $sha: GitObjectID!) {
+      enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $mergeMethod, expectedHeadOid: $sha }) {
+        pullRequest { isInMergeQueue autoMergeRequest { enabledAt } }
+      }
+    }"#
+priv const Q_DEQUEUE: str = r#"mutation($id: ID!) {
+      dequeuePullRequest(input: { id: $id }) { mergeQueueEntry { id } }
+    }"#
+priv const Q_AUTO_OFF: str = r#"mutation($id: ID!) {
+      disablePullRequestAutoMerge(input: { pullRequestId: $id }) { pullRequest { autoMergeRequest { enabledAt } } }
+    }"#

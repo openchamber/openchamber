@@ -243,6 +243,15 @@ priv fn forge_ssh_name(alias: str, user: str, pages: std.sync.Shared<std.sync.Mu
     name
 }
 
+// The fork a worktree was made from, or null.
+priv fn forge_contributor(config: Access, directory: str) -> std.json.Value needs { FetchNative, std.sys.Fs, std.os.Libc } {
+    let checkout = repo_bind(directory) ?? return .Null
+    let index = contributor_read(config) ?? return .Null
+    let pin = contributor_pin(config, index, checkout.common_dir, checkout.git_dir) ?? return .Null
+    if pin.revision == 0 { return .Null }
+    for (_, row) in index.records { if fetch_digest(std.json.encode(row)) == pin.digest { return row.get("provenance") ?? std.json.Value.Null } }
+    .Null
+}
 priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Shared<std.sync.Mutex<ForgeTurn>>): ocforge.Host
     needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
     fn send(ask: ocforge.Ask) -> ocforge.Heard {
@@ -311,6 +320,7 @@ priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.
         ocforge.list(rows)
     }
     fn tracking(directory: str) -> str { tree_probe(directory, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]) }
+    fn contributor(directory: str) -> std.json.Value { forge_contributor(config, directory) }
     fn repository(directory: str) -> std.json.Value fails { ocforge.Fail } { forge_repository(config, directory)? }
     fn ssh_name(alias: str, user: str) -> str { forge_ssh_name(alias, user, pages) }
     fn ssh_key(reference: str) -> Option<str> {

@@ -217,7 +217,7 @@ priv struct Plan { want: Want, lookup: bool = false, family: str = "", repos: Ve
 priv fn plan_of(repos: Vec<std.json.Value>, kind: str, state: str, people: str, asked: str, labels: Vec<str>, cursor: str, host: str) -> Plan {
     if lookup_of(asked, kind, host) is .Some(x) {
         let near = if x.owner.is_empty() { [y.clone() for y in repos] } else { repos.filter { y => in_network(y, repo_ref(x.owner, x.repo)) } }
-        let variables = [("number", n(x.number))]
+        let variables: Vec<(str, std.json.Value)> = [("number", n(x.number))]
         let heads: Vec<str> = ["$$number: Int!"]
         let rows: Vec<str> = []
         let field = if x.family == "discussion" { "discussion(number: $$number) { __typename ...DiscussionReference }" } else { "issueOrPullRequest(number: $$number) { __typename ...IssueReference ...PullReference }" }
@@ -412,7 +412,7 @@ priv fn rule_holds(pull: std.json.Value) -> Vec<std.json.Value> {
     if t(pull, "reviewDecision") == "CHANGES_REQUESTED" { out.push(obj([("kind", s("changes_requested"))])) }
     else if t(pull, "reviewDecision") == "REVIEW_REQUIRED" { out.push(obj([("kind", s("review"))])) }
     else if gone(decision) && needed > 0.0 {
-        let approved = 0.0
+        let approved: f64 = 0.0
         let refused = false
         for x in arr(gg(pull, "latestOpinionatedReviews.nodes")) { if t(x, "state") == "APPROVED" { approved += 1.0 }; if t(x, "state") == "CHANGES_REQUESTED" { refused = true } }
         if refused { out.push(obj([("kind", s("changes_requested"))])) } else if approved < needed { out.push(obj([("kind", s("review"))])) }
@@ -497,7 +497,8 @@ priv fn item_detail(h: Hub, owner: str, repo: str, number: u64, links: bool) -> 
         if !trim(t(x, "body")).is_empty() || word == "approved" || word == "changes_requested" { comments.push(entry_of(x, .Null, .Null, text_or_null(word))) }
     }
     let threads: Option<std.json.Value> = .None
-    if try hub_graph(got[0]) is .Ok(x) { threads = fits(z_threads(), x) }
+    let answered = try hub_graph(got[0])
+    if answered is .Ok(x) { threads = fits(z_threads(), x) }
     let rows = gg(threads ?? std.json.Value.Null, "repository.pullRequest.reviewThreads.nodes")
     for thread in arr(rows) {
         let nodes = arr(gg(thread, "comments.nodes"))
@@ -651,7 +652,7 @@ pub fn hub_summaries(h: Hub, pulls: Vec<std.json.Value>, issues: Vec<std.json.Va
         for i in 0..part.len() {
             let (kind, ref) = part[i].clone()
             let found = g(data, "a$i")
-            let place = [("owner", g(ref, "owner")), ("repo", g(ref, "repo")), ("number", g(ref, "number"))]
+            let place: Vec<(str, std.json.Value)> = [("owner", g(ref, "owner")), ("repo", g(ref, "repo")), ("number", g(ref, "number"))]
             if kind == "issue" {
                 let node = fits(r#"{"number":"int","title":"string","state":"OPEN|CLOSED","stateReason~":"string"}"#, g(found, "issue")) ?? continue
                 if count(node, "number") == count(ref, "number") { items.push(spread(obj(place), obj([("title", g(node, "title")), ("state", s(if t(node, "state") == "OPEN" { "open" } else { close_word(t(node, "stateReason")) }))]))) }

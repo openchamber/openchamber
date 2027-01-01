@@ -66,12 +66,6 @@ priv fn standalone_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
     b.add(http.Method.Get, "/api/projects/{project}/identity", 453, named_read(read))?
     b.take_any_tail(453)
     b.take_any_tail(453)
-    b.add_with_plan(http.Method.Get, "/api/source-control/github/issues/list", 500, read)?
-    b.add_with_plan(http.Method.Get, "/api/source-control/github/issues/get", 501, read)?
-    b.add_with_plan(http.Method.Get, "/api/source-control/github/issues/comments", 502, read)?
-    b.add_with_plan(http.Method.Get, "/api/source-control/github/pulls/list", 503, read)?
-    b.add_with_plan(http.Method.Get, "/api/source-control/github/references/labels", 504, read)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/issues/update", 505, .Worker { max_bytes: .Some(262144) })?
     image_sync_routes(mut b)?
     let small_flow = http.BodyPlan.Worker { max_bytes: .Some(4096) }
     let program = http.BodyPlan.Worker { max_bytes: .Some(65536) }
@@ -105,15 +99,6 @@ priv fn standalone_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
     b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/review/comment/delete", 753, write)?
     b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/review/discard", 754, write)?
     b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/review/dismiss", 755, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/update-branch", 756, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/discussions/comment", 757, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/discussions/comment/update", 758, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/discussions/comment/delete", 759, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/discussions/answer", 760, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/discussions/labels", 761, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/discussions/state", 762, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/discussions/update", 763, write)?
-    hub_routes(mut b)?
     b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/{id}/answer", 325, .Worker { max_bytes: .Some(32768) })?
     b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/{id}/rerun", 326, program)?
     b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/start", 327, program)?
@@ -125,11 +110,6 @@ priv fn standalone_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
     b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/pulls/context", 535, read)?
     b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/pr/status", 710, read)?
     b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/pr/review/state", 711, read)?
-    b.add_with_plan(http.Method.Get, "/api/source-control/github/references", 712, read)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/references/across", 714, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Get, "/api/source-control/github/references/status", 715, read)?
-    b.add_with_plan(http.Method.Get, "/api/source-control/github/pulls/context", 717, read)?
-    b.add_with_plan(http.Method.Get, "/api/source-control/github/pr/review/state", 718, read)?
     b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/uploads/{secret}/{filename}", 716, read)?
     b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/references/labels", 536, read)?
     b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/references/reviewers", 537, read)?

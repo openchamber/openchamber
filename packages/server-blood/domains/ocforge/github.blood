@@ -1,24 +1,588 @@
 namespace ocforge
 
-// GitHub, as github/*.ts of the old server reads and writes it.
-pub fn hub_intent(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } { fail cannot() }
-pub fn hub_resolve(work: Work) -> Resolved needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_perform(work: Work) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_reconcile(work: Work) -> Settled needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_after_write(work: Work, target: std.json.Value) needs { Host } { () }
-pub fn hub_status(session: Session, context: Context, branch: str, force: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_pulls(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_issues(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_pull(session: Session, context: Context, ask: ContextAsk) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_issue(session: Session, context: Context, number: u64, project: std.json.Value, links: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_issue_comments(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_upstream(session: Session, context: Context) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_branches(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_labels(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_people(session: Session, context: Context, project: std.json.Value, role: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_patch(session: Session, context: Context, number: u64, project: std.json.Value, revision: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_file(session: Session, context: Context, ask: FileAsk) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_head(session: Session, context: Context, number: u64) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_source(session: Session, context: Context, number: u64, project: std.json.Value, expected: str, remote: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_upload(session: Session, context: Context, project: std.json.Value, secret: str, filename: str, range: str) -> Heard needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_write_error(provider: str, why: Fail) -> Option<Answer> { .None }
+// GitHub, as resources.ts of the old server reads it.
+priv fn unlinked(context: Context) -> Context { let out = context.clone(); out.linked = false; out }
+priv fn hub_refusal(why: Fail) -> str { let word = text(gg(why.extra, "data.message")); if trim(word).is_empty() { why.message.clone() } else { word } }
+
+// Checks of a commit: null when nothing could be read for certain.
+priv struct Checks { summary: std.json.Value = .Null, runs: Vec<std.json.Value> = [], statuses: Vec<std.json.Value> = [] }
+priv fn checks_wants(repo: std.json.Value, sha: str) -> Vec<Want> {
+    let path = "${repo_at(repo)}/commits/${seg(sha)}"
+    [Want { path: "$path/check-runs", query: [("per_page", "100")] }, Want { path: "$path/status", query: [("per_page", "100")] }]
+}
+priv fn checks_rows(got: Result<Reply, Fail>, key: str) -> Option<Vec<std.json.Value>> {
+    let data = match got { .Ok(x) => x.data.clone(), .Err(_) => return .None }
+    if !g(data, key).is_array() { return .None }
+    for x in arr(g(data, key)) {
+        if key == "statuses" { if !x.is_object() || !one_of(t(x, "state"), ["error", "failure", "pending", "success"]) { return .None } }
+        else if !x.is_object() || !any_int(g(x, "id")) || !hub_filled(g(x, "name")) || key == "check_runs" && !hub_filled(g(x, "status")) { return .None }
+    }
+    .Some(arr(g(data, key)))
+}
+priv fn checks_read(first: Result<Reply, Fail>, second: Result<Reply, Fail>) -> Checks {
+    let runs = checks_rows(first, "check_runs")
+    let statuses = checks_rows(second, "statuses")
+    let complete = runs.is_some() && statuses.is_some()
+    let latest = hub_latest_runs(runs ?? [])
+    let rows = statuses ?? []
+    let summary = hub_checks_summary(latest, rows)
+    if !complete && !one_of(t(summary, "state"), ["failure", "pending"]) { summary = if count(summary, "total") > 0 { with(summary, "state", s("unknown")) } else { .Null } }
+    Checks { summary, runs: latest, statuses: rows }
+}
+// Numbers of .../actions/runs/7/job/8.
+priv fn run_ids(link: str) -> (u64, u64) {
+    let rest = tail(link, (spot(link, "/actions/runs/") ?? return (0, 0)) + 14)
+    let first = leading_digits(rest)
+    let after = tail(rest, first.len())
+    let job = if after.starts_with("/job/") { leading_digits(tail(after, 5)) } else { "" }
+    (std.num.parse_u64(first) ?? 0, std.num.parse_u64(job) ?? 0)
+}
+priv fn leading_digits(x: str) -> str { let i: u64 = 0; while i < x.len() && x.byte(i) >= '0' && x.byte(i) <= '9' { i += 1 }; cut(x, 0, i) }
+priv fn run_rows(h: Hub, repo: std.json.Value, checks: Checks, details: bool, place: std.json.Value) -> Vec<std.json.Value> needs { Host } {
+    let ids: Vec<u64> = []
+    let jobs: Vec<Vec<std.json.Value>> = []
+    if details {
+        for run in checks.runs {
+            let (id, _) = run_ids(t(run, "details_url"))
+            if id == 0 || ids.contains(id) { continue }
+            ids.push(id)
+            jobs.push(checks_rows(try hub_send(h, Want { path: "${repo_at(repo)}/actions/runs/$id/jobs", query: [("per_page", "100")] }), "jobs") ?? [])
+        }
+    }
+    let out: Vec<std.json.Value> = []
+    for run in checks.runs {
+        let job = undef()
+        let notes = undef()
+        let word = lower(t(run, "conclusion"))
+        if details && truthy(g(run, "id")) && !word.is_empty() && !passes(word) {
+            let rows: Vec<std.json.Value> = []
+            for page in 1..4 {
+                let got = (try hub_get(h, "${repo_at(repo)}/check-runs/${show(g(run, "id"))}/annotations", [("per_page", "50"), ("page", "$page")])).ok() ?? break
+                let part = arr(got)
+                for x in part { rows.push(x.clone()) }
+                if part.len() < 50 { break }
+            }
+            if !rows.is_empty() { notes = hub_notes_of(rows) }
+        }
+        let (run_id, job_id) = run_ids(t(run, "details_url"))
+        if details && run_id > 0 {
+            let found = undef()
+            for i in 0..ids.len() {
+                if ids[i] != run_id { continue }
+                if job_id > 0 { for x in jobs[i] { if is_undef(found) && count(x, "id") == job_id { found = x.clone() } } }
+                if is_undef(found) { for x in jobs[i] { if is_undef(found) && t(x, "name") == t(run, "name") { found = x.clone() } } }
+            }
+            job = hub_job_of(run_id, job_id, found, g(run, "details_url"))
+        }
+        out.push(hub_run_of(run, job, notes, place))
+    }
+    for x in checks.statuses { out.push(hub_status_of(x, place)) }
+    out
+}
+
+// Whether this account may merge. A refusal is remembered for five minutes.
+priv fn hub_can_merge(h: Hub, repo: std.json.Value, host: str) -> bool needs { Host } {
+    let at_host = if trim(host).is_empty() { "github.com" } else { lower(trim(host)) }
+    let login = if at_host == "github.com" { h.login.clone() } else { "" }
+    let mark = h.mark()
+    if login.is_empty() {
+        let key = "hub:login:$at_host:$mark"
+        login = Host.recall(key) ?? ""
+        if login.is_empty() {
+            login = t((try hub_get(h, "/user")).ok() ?? std.json.Value.Null, "login")
+            if !login.is_empty() { Host.keep(key, .Some(login.clone())) }
+        }
+    }
+    if login.is_empty() { return false }
+    let key = "hub:cannot:$at_host:$mark:${t(repo, "owner")}/${t(repo, "repo")}"
+    if hub_kept(key, 300000).is_some() { return false }
+    match try hub_get(h, "${repo_at(repo)}/collaborators/${seg(login)}/permission") {
+        .Ok(x) => one_of(t(x, "permission"), ["admin", "maintain", "write"]),
+        .Err(why) => { if why.status == 403 && !why.rest_limited() { hub_keep("hub:cannot", key, b(true), 1000) }; false },
+    }
+}
+// The remote of a contributor's fork this branch was made from.
+priv fn source_remote(directory: str, branch: str) -> str needs { Host } {
+    let fork = Host.contributor(directory)
+    if t(fork, "kind") == "contributor-fork" && t(fork, "provider") == "github" && t(fork, "sourceRef") == "refs/heads/$branch" { t(fork, "remoteName") } else { "" }
+}
+pub fn hub_status(session: Session, context: Context, branch: str, force: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let home = hub_remote(context.directory, context.remote)
+    let host = if home.is_null() { session.instance.clone() } else { t(home, "host") }
+    let slow = err("GitHub rate limited", "", 503)
+    if hub_paused(host) { fail slow }
+    let nothing = obj([("identity", hub_place(session.instance)), ("project", .Null), ("branch", s(branch)), ("changeRequest", .Null), ("ci", .Null), ("canMerge", b(false)), ("defaultBranch", .Null), ("resolvedRemoteName", .Null)])
+    match try status_steps(session, context, branch, force, t(home, "host"), nothing) {
+        .Ok(x) => x.clone(),
+        .Err(why) => {
+            if why.status == 404 { return nothing }
+            if hub_note(host, why) { fail slow }
+            if why.status == 403 { fail err(hub_refusal(why), "", 403) }
+            fail why.clone()
+        },
+    }
+}
+priv fn status_steps(session: Session, context: Context, branch: str, force: bool, host: str, nothing: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    let place = hub_place(session.instance)
+    let hit = hub_branch(h, context.directory, branch, context.remote, source_remote(context.directory, branch), force, host)?
+    if hit.repo.is_null() { return nothing.clone() }
+    let project = hub_project(hit.repo, place)
+    let found = spread(nothing, obj([("project", project.clone()), ("defaultBranch", text_or_null(hit.base)), ("resolvedRemoteName", text_or_null(hit.remote))]))
+    if hit.pull.is_null() { return found }
+    let raw = hub_get(h, "${repo_at(hit.repo)}/pulls/${show(g(hit.pull, "number"))}")?
+    if !truthy(raw) { return found }
+    let pull = hub_pull_of(raw, project, place)
+    found = with(found, "changeRequest", pull.clone())
+    if t(pull, "state") != "open" { return found }
+    let summary = std.json.Value.Null
+    if !t(pull, "headSha").is_empty() { let got = hub_many(h, checks_wants(hit.repo, t(pull, "headSha"))); summary = checks_read(got[0], got[1]).summary }
+    with(with(found, "ci", hub_ci(summary, undef())), "canMerge", b(hub_can_merge(h, hit.repo, host)))
+}
+
+// Lists over the repository and the ones it was forked from.
+priv fn failed_names(rows: Vec<std.json.Value>) -> std.json.Value {
+    let out: Vec<str> = []
+    for x in rows { let name = "${t(x, "owner")}/${t(x, "repo")}"; if !out.contains(name) { out.push(name) } }
+    texts(out)
+}
+priv fn repo_of_api(rows: Vec<std.json.Value>, url: str, instance: str) -> std.json.Value {
+    let prefix = "${hub_api(instance)}/repos/"
+    if !url.starts_with(prefix) { return undef() }
+    let name = lower(tail(url, prefix.len()))
+    rows.find { x => repo_key(x) == name } ?? undef()
+}
+priv fn next_page(got: Reply) -> bool { got.link.contains("rel=\"next\"") }
+priv fn hub_found(h: Hub, repos: Vec<std.json.Value>, words: str, page: u64, kind: str) -> (Vec<(u64, std.json.Value)>, bool) needs { Host } fails { Fail } {
+    let issues = kind == "issue"
+    let data = hub_get(h, "/search/issues", [("q", words.clone()), ("per_page", "50"), ("page", "$page")])?
+    if !data.is_object() || !safe_int(g(data, "total_count"), 0) { fail hub_bad("GitHub returned an invalid $kind search result") }
+    let rows = hub_rows(g(data, "items"), if issues { "GitHub returned an invalid issue search result" } else { "GitHub returned an invalid pull request search list" })?
+    let out: Vec<(u64, std.json.Value)> = []
+    for x in rows {
+        if issues && truthy(g(x, "pull_request")) { continue }
+        if !x.is_object() || !safe_int(g(x, "number"), 1) { fail hub_bad("GitHub returned an invalid $kind search item") }
+        let repo = repo_of_api(repos, t(x, "repository_url"), h.host)
+        if is_undef(repo) { fail hub_bad(if issues { "GitHub issue search returned an invalid repository URL" } else { "GitHub returned pull request outside the bound repository network" }) }
+        out.push((count(x, "number"), repo))
+    }
+    (out, (page - 1) * 50 + rows.len() < std.num.min(count(data, "total_count"), 1000))
+}
+priv fn hub_listed(rows: Vec<std.json.Value>, page: u64, more: bool, failed: Vec<std.json.Value>) -> std.json.Value {
+    let out = paged(rows, page, more)
+    if failed.is_empty() { out } else { with(out, "incompleteProjectIds", failed_names(failed)) }
+}
+pub fn hub_pulls(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    let place = hub_place(session.instance)
+    let repos = hub_network(h, hub_home(context.directory, context.remote)?)?
+    let state = if one_of(ask.state, ["open", "closed", "merged", "all"]) { ask.state.clone() } else { "open" }
+    let people = if one_of(ask.people, ["any", "assigned", "created", "reviewRequested"]) { ask.people.clone() } else { "any" }
+    let items: Vec<std.json.Value> = []
+    let failed: Vec<std.json.Value> = []
+    let first: Option<Fail> = .None
+    let own: Option<Fail> = .None
+    if state == "merged" || people != "any" || !ask.query.is_empty() || !ask.labels.is_empty() {
+        let words = hub_search_text(repos, "pull", state, people, ask.query, ask.labels)
+        if state == "closed" && !names_state(ask.query) { words = "$words is:unmerged" }
+        let (refs, more) = hub_found(h, repos, words, ask.page, "pull request")?
+        let got = hub_many(h, [Want { path: "${repo_at(x.1)}/pulls/${x.0}" } for x in refs])
+        for i in 0..refs.len() {
+            let repo = refs[i].1.clone()
+            match try pull_from(got[i], repo, place) {
+                .Ok(x) => items.push(x.clone()),
+                .Err(why) => {
+                    if why.status == 401 { fail why.clone() }
+                    failed.push(repo.clone())
+                    if first.is_none() { first = .Some(why.clone()) }
+                    if own.is_none() && t(repo, "source") == "origin" { own = .Some(why.clone()) }
+                },
+            }
+        }
+        if !refs.is_empty() && failed.len() == refs.len() && first is .Some(why) { fail why.clone() }
+        if own is .Some(why) { fail why.clone() }
+        return hub_listed(items, ask.page, more, failed)
+    }
+    let got = hub_many(h, [Want { path: "${repo_at(x)}/pulls", query: [("state", state.clone()), ("per_page", "50"), ("page", "${ask.page}")] } for x in repos])
+    let more = false
+    for i in 0..repos.len() {
+        match try pulls_from(got[i], repos[i], place) {
+            .Ok(rows) => {
+                for x in rows { if state != "closed" || t(x, "state") != "merged" { items.push(x.clone()) } }
+                if got[i] is .Ok(x) && next_page(x) { more = true }
+            },
+            .Err(why) => {
+                if why.status == 401 { fail why.clone() }
+                failed.push(repos[i].clone())
+                if first.is_none() { first = .Some(why.clone()) }
+                if own.is_none() && t(repos[i], "source") == "origin" { own = .Some(why.clone()) }
+            },
+        }
+    }
+    if own is .Some(why) { fail why.clone() }
+    if failed.len() == repos.len() && first is .Some(why) { fail why.clone() }
+    hub_listed(items, ask.page, more, failed)
+}
+priv fn heard_data(got: Result<Reply, Fail>) -> std.json.Value fails { Fail } { match got { .Ok(x) => x.data.clone(), .Err(why) => fail why.clone() } }
+priv fn pull_from(got: Result<Reply, Fail>, repo: std.json.Value, place: std.json.Value) -> std.json.Value fails { Fail } { hub_pull_of(hub_need_pull(heard_data(got)?, "GitHub returned an invalid pull request")?, hub_project(repo, place), place) }
+priv fn pulls_from(got: Result<Reply, Fail>, repo: std.json.Value, place: std.json.Value) -> Vec<std.json.Value> fails { Fail } {
+    let out: Vec<std.json.Value> = []
+    for x in hub_rows(heard_data(got)?, "GitHub returned an invalid pull request list")? { out.push(hub_pull_of(hub_need_pull(x, "GitHub returned an invalid pull request")?, hub_project(repo, place), place)) }
+    out
+}
+priv fn issue_from(raw: std.json.Value, repo: std.json.Value, place: std.json.Value) -> std.json.Value fails { Fail } { hub_issue_of(hub_need_issue(raw, "GitHub returned an invalid issue")?, hub_project(repo, place), place) }
+pub fn hub_issues(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    let place = hub_place(session.instance)
+    let repos = hub_network(h, hub_home(context.directory, context.remote)?)?
+    let items: Vec<std.json.Value> = []
+    let failed: Vec<std.json.Value> = []
+    let first: Option<Fail> = .None
+    if !ask.query.is_empty() {
+        let parts = ["repo:${t(x, "owner")}/${t(x, "repo")}" for x in repos]
+        parts.push(ask.query.clone())
+        parts.push("type:issue state:open")
+        for x in label_words(ask.labels, ask.query) { parts.push(x.clone()) }
+        let (refs, more) = hub_found(h, repos, std.text.join(parts, " "), ask.page, "issue")?
+        let got = hub_many(h, [Want { path: "${repo_at(x.1)}/issues/${x.0}" } for x in refs])
+        for i in 0..refs.len() {
+            match got[i] {
+                .Ok(x) => items.push(issue_from(x.data, refs[i].1, place)?),
+                .Err(why) => { if why.status == 401 { fail why.clone() }; failed.push(refs[i].1.clone()); if first.is_none() { first = .Some(why.clone()) } },
+            }
+        }
+        if !refs.is_empty() && failed.len() == refs.len() && first is .Some(why) { fail why.clone() }
+        return hub_listed(items, ask.page, more, failed)
+    }
+    let words: Vec<(str, str)> = [("state", "open"), ("per_page", "50"), ("page", "${ask.page}")]
+    if !ask.labels.is_empty() { words.push(("labels", std.text.join(ask.labels, ","))) }
+    let got = hub_many(h, [Want { path: "${repo_at(x)}/issues", query: words.clone() } for x in repos])
+    let more = false
+    for i in 0..repos.len() {
+        match got[i] {
+            .Ok(x) => {
+                for row in hub_rows(x.data, "GitHub returned an invalid issue list")? { if !truthy(g(row, "pull_request")) { items.push(issue_from(row, repos[i], place)?) } }
+                if next_page(x) { more = true }
+            },
+            .Err(why) => { if why.status == 401 { fail why.clone() }; failed.push(repos[i].clone()); if first.is_none() { first = .Some(why.clone()) } },
+        }
+    }
+    if failed.len() == repos.len() && first is .Some(why) { fail why.clone() }
+    hub_listed(items, ask.page, more, failed)
+}
+
+// One pull request with everything around it, kept for half a minute.
+priv fn context_age() -> u64 needs { Host } { std.num.parse_u64(Host.recall("hub:context-age") ?? "0") ?? 0 }
+priv fn context_scope(account: str, revision: u64, repository: str, binding: u64, remote: str, number: u64) -> std.json.Value {
+    obj([("accountId", s(account)), ("credentialRevision", n(revision)), ("repositoryId", s(repository)), ("bindingRevision", n(binding)), ("primaryRemote", s(remote)), ("number", n(number))])
+}
+pub fn hub_after_write(work: Work, target: std.json.Value) needs { Host } {
+    hub_pulls_forget(hub_of(work.session), text(gg(target, "project.owner")), text(gg(target, "project.name")))
+    Host.enter("hub:context-age")
+    Host.keep("hub:context-age", .Some("${context_age() + 1}"))
+    Host.leave("hub:context-age")
+    let scope = dump(context_scope(work.session.account, work.session.revision, t(target, "repositoryId"), count(target, "bindingRevision"), t(target, "primaryRemote"), count(target, "number")))
+    for x in arr(std.json.Value.parse(Host.recall("kept:hub:context") ?? "[]") ?? std.json.Value.Null) {
+        let held = std.json.Value.parse(Host.recall(text(x)) ?? "") ?? continue
+        if dump(gg(held, "value.scope")) == scope { Host.keep(text(x), .None) }
+    }
+}
+priv fn hub_person_of(login: str, picture: std.json.Value, place: std.json.Value) -> std.json.Value { spread(place, obj([("id", s(login)), ("username", s(login)), ("avatarUrl", if truthy(picture) { picture.clone() } else { undef() })])) }
+priv fn hub_review_fields(got: Result<Reply, Fail>, requested: std.json.Value, place: std.json.Value) -> std.json.Value {
+    let asked = [hub_person_of(t(x, "login"), g(x, "avatar_url"), place) for x in arr(requested).filter { x => !t(x, "login").is_empty() }]
+    let out = obj([("reviewers", list(asked))])
+    let roster = (try hub_reviews(got)).ok() ?? undef()
+    if is_undef(roster) { return out }
+    let rows = arr(roster).filter { x => any_int(g(x, "databaseId")) }
+    if rows.is_empty() && roster.len() > 0 { return out }
+    let reviews = [obj([("id", s(show(g(x, "databaseId")))), ("state", s(review_word(t(x, "state")))), ("author", gql_author(g(x, "author"))), ("submittedAt", g(x, "createdAt"))]) for x in rows]
+    let states: Vec<std.json.Value> = []
+    let seen: Vec<str> = []
+    for x in hub_tracks(rows) { seen.push(x.login.clone()); states.push(obj([("user", hub_person_of(x.login, x.picture, place)), ("state", s(x.state()))])) }
+    for x in asked { if !seen.contains(t(x, "id")) { seen.push(t(x, "id")); states.push(obj([("user", x.clone()), ("state", s("pending"))])) } }
+    obj([("reviews", list(reviews)), ("reviewers", list(asked)), ("reviewerStates", list(states))])
+}
+pub fn hub_pull(session: Session, context: Context, ask: ContextAsk) -> std.json.Value needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    let place = hub_place(session.instance)
+    let scope = context_scope(session.account, session.revision, context.repository, context.revision, context.remote, ask.number)
+    let asked = asked_repo(ask.project)
+    let key = "hub:context:${dump(list([s(context.directory), n(ask.number), b(ask.diff), b(ask.references), if asked.is_null() { .Null } else { s("${t(asked, "owner")}/${t(asked, "repo")}") }, scope.clone(), b(context.linked)]))}"
+    if hub_kept(key, 30000) is .Some(held) && (flag(held, "details") || !ask.checks) { return g(held, "data") }
+    let age = context_age()
+    let repo = hub_asked(h, context, ask.project)?
+    if repo.is_null() { return obj([("identity", place), ("project", .Null), ("changeRequest", .Null), ("issueComments", list([])), ("reviewComments", list([])), ("files", list([]))]) }
+    let path = repo_at(repo)
+    let project = hub_project(repo, place)
+    let raw = hub_need_pull(hub_get(h, "$path/pulls/${ask.number}")?, "GitHub returned an invalid pull request")?
+    let all: Vec<(str, str)> = [("per_page", "100")]
+    let wants: Vec<Want> = [Want { path: "$path/issues/${ask.number}/comments", query: all.clone() }, Want { path: "$path/pulls/${ask.number}/comments", query: all.clone() }, Want { path: "$path/pulls/${ask.number}/files", query: all.clone() },
+        reviews_want(t(repo, "owner"), t(repo, "repo"), ask.number)]
+    let sha = text(gg(raw, "head.sha"))
+    if !sha.is_empty() { for x in checks_wants(repo, sha) { wants.push(x.clone()) } }
+    if ask.diff { wants.push(Want { path: "$path/pulls/${ask.number}", accept: "application/vnd.github.v3.diff" }) }
+    let got = hub_many(h, wants)
+    let comments = hub_comments_of(heard_data(got[0])?, place)?
+    let notes = hub_line_comments_of(heard_data(got[1])?, place)?
+    let files = hub_files_of(heard_data(got[2])?)?
+    let diff = ""
+    if ask.diff {
+        let body = heard_data(got[got.len() - 1])?
+        if !is_text(body) { fail hub_bad("GitHub returned an invalid pull request diff") }
+        diff = text(body)
+    }
+    let ci = std.json.Value.Null
+    if !sha.is_empty() {
+        let checks = checks_read(got[4], got[5])
+        ci = hub_ci(checks.summary, if !checks.summary.is_null() && checks.runs.len() + checks.statuses.len() > 0 { list(run_rows(h, repo, checks, ask.checks, place)) } else { undef() })
+    }
+    let at_time = Host.now()
+    let out = obj([("identity", place.clone()), ("fetchedAt", n(at_time)), ("project", project.clone()), ("changeRequest", hub_pull_of(raw, project, place)), ("issueComments", comments), ("reviewComments", notes)])
+    out = with(with(with(spread(out, hub_review_fields(got[3], g(raw, "requested_reviewers"), place)), "files", files), "ci", ci), "diff", text_or_undef(diff))
+    if g(raw, "stack").is_object() { out = with(out, "stack", (try stack_of(try hub_send(h, stack_want(t(repo, "owner"), t(repo, "repo"), ask.number)))).ok() ?? undef()) }
+    if ask.references { out = spread(out, links_of(try hub_send(h, links_want(t(repo, "owner"), t(repo, "repo"), ask.number)))) }
+    let shown = clean(out)
+    if age == context_age() { remember("hub:context", key, dump(obj([("at", n(at_time)), ("value", obj([("scope", scope), ("details", b(ask.checks)), ("data", shown.clone())]))])), 50) }
+    shown
+}
+pub fn hub_issue(session: Session, context: Context, number: u64, project: std.json.Value, links: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    let repo = hub_asked(h, context, project)?
+    if repo.is_null() { return .Null }
+    let raw = hub_need_issue(hub_get(h, "${repo_at(repo)}/issues/$number")?, "GitHub returned an invalid issue")?
+    if truthy(g(raw, "pull_request")) { fail says(400, obj([("error", s("Not a GitHub issue"))])) }
+    let place = hub_place(session.instance)
+    let out = hub_issue_of(raw, hub_project(repo, place), place)
+    if links { spread(out, links_of(try hub_send(h, links_want(t(repo, "owner"), t(repo, "repo"), number)))) } else { out }
+}
+pub fn hub_issue_comments(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    let repo = hub_asked(h, context, project)?
+    if repo.is_null() { return list([]) }
+    hub_comments_of(hub_get(h, "${repo_at(repo)}/issues/$number/comments", [("per_page", "100")])?, hub_place(session.instance))?
+}
+pub fn hub_upstream(session: Session, context: Context) -> std.json.Value needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    let place = hub_place(session.instance)
+    let repos = hub_network(h, hub_home(context.directory, context.remote)?)?
+    let parent = repos.find { x => t(x, "source") == "upstream" } ?? return obj([("identity", place), ("isFork", b(false)), ("upstream", .Null)])
+    let base = trim(t(hub_get(h, repo_at(parent))?, "default_branch"))
+    if base.is_empty() { fail err("GitHub returned invalid repository metadata") }
+    let ref = hub_get(h, "${repo_at(parent)}/git/ref/${seg("heads/$base")}")?
+    let remote = ""
+    let listed = (try Host.remotes(context.directory)).ok() ?? std.json.Value.Null
+    for x in arr(listed) {
+        if !remote.is_empty() || t(x, "name").is_empty() { continue }
+        let repo = hub_remote(context.directory, t(x, "name"))
+        if !repo.is_null() && same_repo(repo, parent) { remote = t(x, "name") }
+    }
+    obj([("identity", place.clone()), ("isFork", b(true)), ("upstream", hub_project(spread(parent, obj([("defaultBranch", s(base)), ("defaultBranchSha", s(text(gg(ref, "object.sha")))), ("remoteName", s(remote))])), place))])
+}
+pub fn hub_branches(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    let repo = hub_asked(h, unlinked(context), project)?
+    let out: Vec<std.json.Value> = []
+    if repo.is_null() { return list(out) }
+    let page: u64 = 1
+    loop {
+        let rows = hub_rows(hub_get(h, "${repo_at(repo)}/branches", [("per_page", "100"), ("page", "$page")])?, "GitHub returned an invalid branch list")?
+        for x in rows { if !x.is_object() || !hub_filled(g(x, "name")) { fail hub_bad("GitHub returned an invalid branch") }; out.push(g(x, "name")) }
+        if rows.len() < 100 { break }
+        page += 1
+    }
+    list(out)
+}
+pub fn hub_labels(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    let repo = hub_asked(h, unlinked(context), project)?
+    if repo.is_null() { fail refused_repo() }
+    hub_labels_of(list(hub_rows(hub_get(h, "${repo_at(repo)}/labels", [("per_page", "100")])?, "GitHub returned an invalid label list")?))
+}
+pub fn hub_people(session: Session, context: Context, project: std.json.Value, role: str) -> std.json.Value needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    let repo = hub_asked(h, unlinked(context), project)?
+    if repo.is_null() { fail refused_repo() }
+    let out: Vec<std.json.Value> = []
+    let page: u64 = 1
+    loop {
+        let rows = hub_rows(hub_get(h, "${repo_at(repo)}/assignees", [("per_page", "100"), ("page", "$page")])?, "GitHub returned an invalid user list")?
+        for x in rows { if !t(x, "login").is_empty() { out.push(obj([("id", g(x, "login")), ("login", g(x, "login")), ("avatarUrl", text_or_undef(t(x, "avatar_url")))])) } }
+        if role != "assignee" || rows.len() < 100 { break }
+        page += 1
+    }
+    list(out)
+}
+
+// The change itself, for reviews and comparisons: change-request-patch.ts.
+priv fn patch_repo(session: Session, context: Context, number: u64, project: std.json.Value) -> (Hub, std.json.Value) needs { Host } fails { Fail } {
+    let repo = hub_remote(context.directory, context.remote)
+    if repo.is_null() { fail err("This directory has no GitHub remote", "no-github-remote", 400) }
+    let host = lower(trim(t(repo, "host")))
+    let h = if host.is_empty() || host == "github.com" { hub_of(session) } else { hub_plain(host)? ?? fail err("GitHub account is unavailable", "github-not-connected", 401) }
+    let wanted = asked_repo(project)
+    if wanted.is_null() { return (h, repo) }
+    if context.linked { return (h, wanted) }
+    if same_repo(wanted, repo) { return (h, repo) }
+    for x in hub_network(h, repo)? { if same_repo(x, wanted) { return (h, x.clone()) } }
+    fail err("Pull request #$number belongs to ${t(wanted, "owner")}/${t(wanted, "repo")}, which is outside this checkout's repository network", "PULL_REQUEST_REPOSITORY_MISMATCH", 409)
+}
+pub fn hub_patch(session: Session, context: Context, number: u64, project: std.json.Value, revision: str) -> std.json.Value needs { Host } fails { Fail } {
+    let (h, repo) = patch_repo(session, context, number, project)?
+    let body = hub_send(h, Want { path: "${repo_at(repo)}/pulls/$number", accept: "application/vnd.github.v3.diff" })?.data
+    if !is_text(body) || !text(body).starts_with("diff --git ") && !trim(text(body)).is_empty() { fail err("GitHub returned an invalid pull request diff", "ERR_ASSERTION") }
+    obj([("patch", body), ("meta", obj([("owner", g(repo, "owner")), ("repo", g(repo, "repo")), ("number", n(number))]))])
+}
+priv fn full_sha(v: std.json.Value, what: str) -> str fails { Fail } { let x = text(v); if x.len() != 40 || !all_hex(x) { fail err("GitHub returned an invalid $what", "ERR_ASSERTION") }; x }
+priv fn hub_side(h: Hub, repo: std.json.Value, path: str, ref: str, binary: bool) -> str needs { Host } fails { Fail } {
+    let at_path = "${repo_at(repo)}/contents/${seg(path)}"
+    let odd_file = err("GitHub returned invalid file contents", "ERR_ASSERTION")
+    if binary {
+        let entry = hub_get(h, at_path, [("ref", ref.clone())])?
+        let blob = hub_get(h, "${repo_at(repo)}/git/blobs/${seg(t(entry, "sha"))}")?
+        if t(blob, "encoding") != "base64" { fail odd_file }
+        return data_url((try std.enc.base64_decode_vec(t(blob, "content").replace("\n", ""), .Standard)).ok() ?? [])?
+    }
+    let body = hub_send(h, Want { path: at_path, query: [("ref", ref.clone())], accept: "application/vnd.github.raw+json" })?.data
+    if !is_text(body) { fail odd_file }
+    full_text(text(body))?
+}
+pub fn hub_file(session: Session, context: Context, ask: FileAsk) -> std.json.Value needs { Host } fails { Fail } {
+    let (h, repo) = patch_repo(session, context, ask.number, ask.project)?
+    let pull = hub_get(h, "${repo_at(repo)}/pulls/${ask.number}")?
+    let head = full_sha(gg(pull, "head.sha"), "pull request head")?
+    let base = full_sha(gg(pull, "base.sha"), "pull request base")?
+    let from = full_sha(gg(hub_get(h, "${repo_at(repo)}/compare/$base...$head")?, "merge_base_commit.sha"), "merge base")?
+    let old = if ask.status == "A" { "" } else { hub_side(h, repo, if ask.previous.is_empty() { ask.path.clone() } else { ask.previous.clone() }, from, ask.binary)? }
+    let new = if ask.status == "D" { "" } else { hub_side(h, repo, ask.path, head, ask.binary)? }
+    obj([("original", s(old)), ("modified", s(new))])
+}
+
+// Where a new worktree comes from.
+pub fn hub_head(session: Session, context: Context, number: u64) -> std.json.Value needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    let repo = hub_asked(h, unlinked(context), .Null)?
+    let name = "${t(repo, "owner")}/${t(repo, "repo")}"
+    let raw = match try hub_get(h, "${repo_at(repo)}/pulls/$number") {
+        .Ok(x) => x.clone(),
+        .Err(why) => if why.status == 404 { fail err("Pull request #$number was not found in $name", "SOURCE_CONTROL_CHANGE_REQUEST_NOT_FOUND", 404) } else { fail why.clone() },
+    }
+    let pull = hub_need_pull(raw, "GitHub returned an invalid pull request")?
+    if !truthy(gg(pull, "head.repo")) { fail err("Pull request #$number has no branch to check out: its fork was deleted", "SOURCE_CONTROL_CHANGE_REQUEST_HEAD_GONE", 409) }
+    let sha = lower(text(gg(pull, "head.sha")))
+    if sha.len() != 40 || !all_hex(sha) { fail hub_bad("GitHub returned an invalid pull request head") }
+    obj([("project", obj([("id", s(name)), ("owner", g(repo, "owner")), ("name", g(repo, "repo"))])), ("headSha", s(sha)), ("headBranch", gg(pull, "head.ref")), ("headOwner", gg(pull, "head.repo.owner.login"))])
+}
+pub fn hub_source(session: Session, context: Context, number: u64, project: std.json.Value, expected: str, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    let repo = hub_asked(h, unlinked(context), project)?
+    let home = "${t(repo, "owner")}/${t(repo, "repo")}"
+    if repo.is_null() || home != t(project, "id") { fail err("Change request project does not match the bound fork network", "SOURCE_CONTROL_CHANGE_REQUEST_STALE", 409) }
+    let pull = hub_need_pull(hub_get(h, "${repo_at(repo)}/pulls/$number")?, "GitHub returned an invalid pull request")?
+    let sha = lower(text(gg(pull, "head.sha")))
+    let (owner, name, ref, endpoint) = (text(gg(pull, "head.repo.owner.login")), text(gg(pull, "head.repo.name")), text(gg(pull, "head.ref")), text(gg(pull, "head.repo.clone_url")))
+    if sha != lower(expected) || owner.is_empty() || name.is_empty() || ref.is_empty() || endpoint.is_empty() { fail err("Change request head changed", "SOURCE_CONTROL_CHANGE_REQUEST_STALE", 409) }
+    let u = parse_url(endpoint) ?? fail err("Invalid URL", "ERR_INVALID_URL")
+    let path = if u.path.starts_with("/") { tail(u.path, 1) } else { u.path.clone() }
+    if path.ends_with(".git") { path = cut(path, 0, path.len() - 4) }
+    if u.protocol != "https:" || path != "$owner/$name" { fail hub_bad("GitHub returned an invalid head repository endpoint") }
+    obj([("context", context.json()), ("sourceProject", obj([("id", s("$owner/$name")), ("owner", s(owner)), ("name", s(name))])), ("targetProject", obj([("id", s(home)), ("owner", g(repo, "owner")), ("name", g(repo, "repo"))])),
+        ("classification", s(if lower("$owner/$name") == lower(home) { "same-repository" } else { "contributor-fork" })), ("headSha", s(sha)), ("headRef", s("refs/heads/$ref")), ("endpoint", s(endpoint)), ("requestedRemoteName", s(remote))])
+}
+
+// Pictures and videos in comments: media.ts.
+priv fn bad_target(message: str = "GitHub attachment target is invalid") -> Fail { err(message, "", 400) }
+priv struct MediaPath { owner: str, repo: str, rest: str, raw: bool = true }
+priv fn media_path(path: str, host: str) -> Option<MediaPath> {
+    let parts = [x.clone() for x in path.split("/")]
+    let bare = host == "raw.githubusercontent.com"
+    let from: u64 = if bare { 3 } else { 4 }
+    if parts.len() <= from || !parts[0].is_empty() || parts[1].is_empty() || parts[2].is_empty() || !bare && !one_of(parts[3], ["blob", "raw"]) { return .None }
+    let rest = std.text.join([parts[i].clone() for i in from..parts.len()], "/")
+    if rest.is_empty() { return .None }
+    .Some(MediaPath { owner: parts[1].clone(), repo: parts[2].clone(), rest, raw: bare || parts[3] == "raw" })
+}
+priv fn attachment(path: str) -> bool {
+    if !path.starts_with("/user-attachments/assets/") { return false }
+    let name = tail(path, 25)
+    if name.ends_with("/") { name = cut(name, 0, name.len() - 1) }
+    !name.is_empty() && ssh_word(name, "_-")
+}
+priv fn media_urls(secret: str, instance: str, project: std.json.Value) -> (Vec<str>, bool) fails { Fail } {
+    let code = if secret.len() % 4 == 1 { cut(secret, 0, secret.len() - 1) } else { secret.clone() }
+    let bytes = (try std.enc.base64_decode_vec(code, .UrlNoPad)).ok() ?? fail bad_target()
+    let target = std.text.from_utf8_lossy(bytes)
+    if target.is_empty() || units(target) > 8192 { fail bad_target() }
+    let u = parse_url(target) ?? fail bad_target()
+    if u.protocol != "https:" || !u.username.is_empty() || !u.password.is_empty() || !u.port.is_empty() || !u.hash.is_empty() { fail bad_target() }
+    let host = if trim(instance).is_empty() { "github.com" } else { lower(trim(instance)) }
+    let raw = host == "github.com" && u.hostname == "raw.githubusercontent.com"
+    let refused = bad_target("GitHub attachment host is not supported")
+    if u.hostname != host && !raw { fail refused }
+    if !raw && attachment(u.path) { return ([u.href()], false) }
+    let file = media_path(u.path, u.hostname) ?? fail refused
+    if !file.raw && query_get(u.search, "raw") != .Some("true") { fail refused }
+    let words: Vec<str> = []
+    for x in file.rest.split("/") { if !x.is_empty() { words.push(unescape(x) ?? x.clone()) } }
+    let out: Vec<str> = []
+    for i in 1..std.num.min(words.len(), 9) {
+        let ref = std.text.join([words[k].clone() for k in 0..i], "/")
+        let path = std.text.join([component(words[k]) for k in i..words.len()], "/")
+        out.push("${hub_api(host)}/repos/${component(file.owner)}/${component(file.repo)}/contents/$path?ref=${component(ref)}")
+    }
+    if out.is_empty() { fail refused }
+    if lower(file.owner) != lower(t(project, "owner")) || lower(file.repo) != lower(t(project, "name")) { fail bad_target("GitHub attachment belongs to another repository") }
+    (out, true)
+}
+priv fn ascii_at(x: Vec<u8>, from: u64, word: str) -> bool {
+    if x.len() < from + word.len() { return false }
+    for i in 0..word.len() { if x[from + i] != word.byte(i) { return false } }
+    true
+}
+priv fn media_kind(x: Vec<u8>) -> str {
+    if x.len() >= 8 && x[0] == 137 && ascii_at(x, 1, "PNG\r\n") && x[6] == 26 && x[7] == 10 { return "image/png" }
+    if x.len() >= 3 && x[0] == 255 && x[1] == 216 && x[2] == 255 { return "image/jpeg" }
+    if ascii_at(x, 0, "GIF87a") || ascii_at(x, 0, "GIF89a") { return "image/gif" }
+    if ascii_at(x, 0, "RIFF") && ascii_at(x, 8, "WEBP") { return "image/webp" }
+    if x.len() >= 4 && x[0] == 26 && x[1] == 69 && x[2] == 223 && x[3] == 163 { return "video/webm" }
+    if x.len() < 12 || !ascii_at(x, 4, "ftyp") { return "" }
+    for word in ["avif", "avis"] { if ascii_at(x, 8, word) { return "image/avif" } }
+    if ascii_at(x, 8, "qt  ") { return "video/quicktime" }
+    for word in ["isom", "iso2", "iso3", "iso4", "iso5", "iso6", "iso7", "iso8", "iso9", "mp41", "mp42", "mp4v", "M4V ", "avc1", "dash"] { if ascii_at(x, 8, word) { return "video/mp4" } }
+    ""
+}
+priv fn media_heard(heard: Heard) -> Heard fails { Fail } {
+    if heard.error.is_empty() { return heard.clone() }
+    fail err(if heard.error == "timeout" { "This operation was aborted" } else { "fetch failed" })
+}
+pub fn hub_upload(session: Session, context: Context, project: std.json.Value, secret: str, filename: str, range: str) -> Heard needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    if !context.linked {
+        let rows = hub_network(h, hub_home(context.directory, context.remote)?)?
+        if (rows.find { x => in_network(x, asked_repo(project)) }).is_none() { fail err("GitHub attachment is outside the bound repository", "", 404) }
+    }
+    let (urls, raw) = media_urls(secret, session.instance, project)?
+    let end = Host.now() + 20000
+    for i in 0..urls.len() {
+        let headers: Vec<(str, str)> = [("accept", if raw { "application/vnd.github.raw" } else { "*/*" }), ("user-agent", "openchamber")]
+        if !range.is_empty() && !raw { headers.push(("range", range.clone())) }
+        let own = headers.clone()
+        if !h.token.is_empty() { own.push(("authorization", "Bearer ${h.token}")) }
+        let heard = media_heard(Host.send(Ask { url: urls[i].clone(), headers: own, ms: 20000, redirect: "manual" }))?
+        if heard.status >= 300 && heard.status < 400 {
+            let strange = bad_target("GitHub redirected the file to an address it may not be read from")
+            let from = parse_url(urls[i]) ?? fail strange
+            let to = resolve_url(from, heard.header("location")) ?? fail strange
+            if heard.header("location").is_empty() || to.protocol != "https:" { fail strange }
+            let now = Host.now()
+            heard = media_heard(Host.send(Ask { url: to.href(), headers, ms: if end > now { end - now } else { 1 }, redirect: "error" }))?
+        }
+        if heard.status == 404 && i + 1 < urls.len() { continue }
+        if !heard.ok() || !one_of(lower(trim(heard.header("content-type").split(";")[0])), ["", "application/octet-stream", "application/vnd.github.raw", "binary/octet-stream"]) { return heard }
+        let kind = if heard.status == 200 { media_kind(heard.body) } else { "" }
+        if kind.is_empty() { return Heard { status: 415 } }
+        let kept = heard.headers.filter { x => !one_of(lower(x.0), ["content-type", "content-encoding", "content-length", "content-range", "accept-ranges"]) }
+        kept.push(("content-type", kind))
+        return Heard { status: 200, headers: kept, body: heard.body.clone(), url: heard.url.clone() }
+    }
+    fail bad_target()
+}

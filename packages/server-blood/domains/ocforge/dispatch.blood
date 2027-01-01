@@ -5,7 +5,7 @@ priv fn cannot() -> Fail { err("This source control provider does not support th
 pub fn intent_of(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
     match provider { "gitlab" => lab_intent(provider, route, input, context)?, "gerrit" => gerrit_intent(provider, route, input, context)?, "github" => hub_intent(provider, route, input, context)?, _ => gitea_intent(provider, route, input, context)? }
 }
-pub fn writes(provider: str, route: str) -> bool { !standard_kind(provider, route).is_empty() }
+pub fn writes(provider: str, route: str) -> bool { if provider == "github" { !hub_operation(route).is_empty() } else { !standard_kind(provider, route).is_empty() } }
 pub fn resolve(work: Work) -> Resolved needs { Host } fails { Fail } {
     match work.session.provider { "gitlab" => lab_resolve(work)?, "gerrit" => gerrit_resolve(work)?, "github" => hub_resolve(work)?, _ => gitea_resolve(work)? }
 }
@@ -78,7 +78,7 @@ pub struct Search {
     pub list: Listing
     pub cursor: str = ""
 }
-pub fn searches(provider: str) -> bool { false }
+pub fn searches(provider: str) -> bool { provider == "github" }
 pub fn read_search(session: Session, context: Context, ask: Search) -> std.json.Value needs { Host } fails { Fail } {
     match session.provider { "gitlab" => lab_search(session, context, ask)?, "gerrit" => gerrit_search(session, context, ask)?, "github" => hub_search(session, context, ask)?, _ => fail cannot() }
 }
@@ -134,6 +134,6 @@ pub fn current_of_provider(provider: str, instance: str) -> str needs { Host } f
     match provider { "gitlab" => lab_current(provider, instance)?, "github" => hub_current(provider, instance)?, _ => pat_current(provider, instance)? }
 }
 // A provider's own words for a refused write; None takes the shared ones.
-pub fn write_error(provider: str, why: Fail) -> Option<Answer> {
+pub fn write_error(provider: str, why: Fail) -> Option<Answer> needs { Host } {
     match provider { "gitlab" => lab_write_error(provider, why), "gerrit" => gerrit_write_error(provider, why), "github" => hub_write_error(provider, why), _ => .None }
 }

@@ -1,0 +1,804 @@
+namespace ocforge
+
+// Changes on GitHub: mutations.ts and the files beside it.
+pub fn hub_operation(route: str) -> str {
+    match route {
+        "/pr/create" => "create", "/pr/update" => "update", "/pr/merge" => "merge", "/pr/ready" => "ready", "/pr/draft" => "draft", "/pr/base" => "base", "/pr/update-branch" => "update-branch", "/pr/rebase" => "rebase",
+        "/pr/comment" => "comment", "/pr/review" => "review", "/pr/review/comment" => "review-comment", "/pr/review/comment/update" => "review-comment-update", "/pr/review/comment/delete" => "review-comment-delete",
+        "/pr/review/discard" => "review-discard", "/pr/review/dismiss" => "review-dismiss", "/pr/thread/reply" => "thread-reply", "/pr/thread/resolve" => "thread-resolve", "/pr/comment/update" => "change-request-comment-update",
+        "/pr/comment/delete" => "change-request-comment-delete", "/issues/comment" => "issue-comment", "/issues/update" => "issue-update", "/issues/comment/update" => "issue-comment-update", "/issues/comment/delete" => "issue-comment-delete",
+        "/pr/state" => "state", "/issues/state" => "issue-state", "/pr/labels" => "labels", "/issues/labels" => "issue-labels", "/pr/reviewers" => "reviewers", "/issues/assignees" => "issue-assignees",
+        "/discussions/comment" => "discussion-comment", "/discussions/comment/update" => "discussion-comment-update", "/discussions/comment/delete" => "discussion-comment-delete", "/discussions/state" => "discussion-state",
+        "/discussions/answer" => "discussion-answer", "/discussions/labels" => "discussion-labels", "/discussions/update" => "discussion-update", _ => "",
+    }
+}
+priv fn talk_kind(op: str) -> bool { one_of(op, ["change-request-comment-update", "change-request-comment-delete", "issue-comment-update", "issue-comment-delete"]) }
+priv fn own_kind(op: str) -> bool { op.starts_with("issue-") || op.starts_with("discussion-") || talk_kind(op) }
+priv fn op_of(kind: str) -> str { if own_kind(kind) || !kind.starts_with("change-request-") { kind.clone() } else { tail(kind, 15) } }
+priv fn invalid_target(message: str) -> Fail { err(message, "SOURCE_CONTROL_MUTATION_TARGET_INVALID", 409) }
+priv fn turned_down(message: str, status: u16) -> Fail { err(message, "SOURCE_CONTROL_MUTATION_REJECTED", status) }
+
+// What GitHub said when it refused.
+priv fn hub_rejection(why: Fail) -> Fail {
+    if !why.answered_by_hub() || !(why.status == 403 || why.status == 404 || why.status == 405 || why.status == 409 || why.status == 422) { return why.clone() }
+    let data = g(why.extra, "data")
+    let first = at(g(data, "errors"), 0)
+    for x in [first.clone(), g(first, "message"), g(data, "message")] { if hub_filled(x) { return turned_down(text(x), why.status) } }
+    turned_down("GitHub refused the change", why.status)
+}
+priv fn graph_rejection(why: Fail) -> Fail {
+    for x in arr(g(why.extra, "errors")) { if is_text(g(x, "message")) { return if t(x, "message").is_empty() { hub_rejection(why) } else { turned_down(t(x, "message"), 422) } } }
+    hub_rejection(why)
+}
+priv fn refused_by(got: Result<std.json.Value, Fail>) -> std.json.Value fails { Fail } { match got { .Ok(x) => x.clone(), .Err(why) => fail hub_rejection(why) } }
+priv fn graph_write(h: Hub, query: str, variables: Vec<(str, std.json.Value)>) -> std.json.Value needs { Host } fails { Fail } {
+    match try hub_graphql(h, query, obj(variables)) { .Ok(x) => x.clone(), .Err(why) => fail graph_rejection(why) }
+}
+// Data that may come with errors beside it.
+priv fn graph_some(h: Hub, query: str, variables: Vec<(str, std.json.Value)>) -> (std.json.Value, bool) needs { Host } fails { Fail } {
+    match try hub_graphql(h, query, obj(variables)) { .Ok(x) => (x.clone(), false), .Err(why) => if why.graph() { (g(why.extra, "data"), g(why.extra, "errors").len() > 0) } else { fail why.clone() } }
+}
+pub fn hub_write_error(provider: str, why: Fail) -> Option<Answer> needs { Host } {
+    let said_why = hub_rejection(why)
+    let status: u16 = if said_why.status >= 400 && said_why.status <= 599 { said_why.status } else { 500 }
+    let code = if said_why.code.is_empty() { "GITHUB_MUTATION_FAILED" } else { said_why.code.clone() }
+    let own = said_why.local()
+    if !own && status != 401 { Host.log("GitHub mutation failed: $status $code Error") }
+    .Some(reply(status, obj([("error", s(if own { said_why.message.clone() } else if status == 401 { "GitHub account is unavailable" } else { "GitHub mutation failed" })), ("code", s(code)), ("current", g(said_why.extra, "current"))])))
+}
+
+// What the app asked for, checked.
+priv fn asked_body(v: std.json.Value, required: bool) -> std.json.Value fails { Fail } {
+    if is_undef(v) && !required { return undef() }
+    if !hub_filled(v) { fail mutation_err("body is required") }
+    if units(text(v)) > 65536 { fail mutation_err("body is too long") }
+    v.clone()
+}
+priv fn asked_text(v: std.json.Value, name: str) -> std.json.Value fails { Fail } { if !hub_filled(v) { fail mutation_err("$name is required") }; s(trim(text(v))) }
+priv fn maybe_word(v: std.json.Value, name: str, trims: bool = false) -> std.json.Value fails { Fail } {
+    if is_undef(v) { return undef() }
+    if !is_text(v) || trims && trim(text(v)).is_empty() { fail mutation_err("$name is invalid") }
+    if trims { s(trim(text(v))) } else { v.clone() }
+}
+priv fn node_id(v: std.json.Value, name: str) -> std.json.Value fails { Fail } {
+    if text(v).is_empty() || text(v).len() > 200 || !ssh_word(text(v), "_=-") { fail mutation_err("$name is invalid") }
+    v.clone()
+}
+priv fn rest_id(v: std.json.Value, name: str) -> std.json.Value fails { Fail } {
+    let id = trim(id_text(v))
+    if id.is_empty() || id.len() > 16 || !all_digits(id) || id.starts_with("0") || (std.num.parse_u64(id) ?? 0) > 9007199254740991 { fail mutation_err("$name is invalid") }
+    n(std.num.parse_u64(id) ?? 0)
+}
+priv fn hub_names(v: std.json.Value, name: str, limit: u64) -> std.json.Value fails { Fail } {
+    if !v.is_array() || v.len() > limit { fail mutation_err("$name are invalid") }
+    let out: Vec<str> = []
+    for x in arr(v) {
+        if !hub_filled(x) || units(text(x)) > 256 { fail mutation_err("$name are invalid") }
+        if !out.contains(text(x)) { out.push(text(x)) }
+    }
+    out.sort()
+    texts(out)
+}
+priv fn yes_or_no(v: std.json.Value, name: str, missing: bool) fails { Fail } { if v.as_bool().is_none() && !(missing && is_undef(v)) { fail mutation_err("$name is invalid") } }
+pub fn hub_intent(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+    let op = hub_operation(route)
+    if op.is_empty() { fail mutation_err("Source control mutation is unsupported") }
+    let fields = intent_fields(op, if input.is_object() { input } else { obj([]) }, context)?
+    let digest = fields.clone()
+    if op == "create" { digest = without(without(digest, "head"), "base") }
+    if has(fields, "addLabels") { digest = obj([("add", g(fields, "addLabels")), ("remove", g(fields, "removeLabels"))]) }
+    Intent { kind: if own_kind(op) { op.clone() } else { "change-request-$op" }, input: clean(fields), digest: with(digest, "kind", s(op)) }
+}
+priv fn intent_fields(op: str, body: std.json.Value, context: Context) -> std.json.Value fails { Fail } {
+    let target = context.target.clone()
+    if op == "create" {
+        let title = asked_text(g(body, "title"), "title")?
+        let words = maybe_word(g(body, "body"), "body")?
+        yes_or_no(g(body, "draft"), "draft", true)?
+        let remote = maybe_word(g(body, "remote"), "remote", true)?
+        let from = or(maybe_word(g(body, "headRemote"), "headRemote", true)?, s(context.remote))
+        let head = asked_text(g(target, "head"), "target head")?
+        let base = asked_text(g(target, "base"), "target base")?
+        if has(target, "number") || has(target, "headSha") { fail mutation_err("Create target is invalid") }
+        return obj([("title", title), ("body", words), ("draft", g(body, "draft")), ("remote", remote), ("headRemote", from), ("head", head), ("base", base)])
+    }
+    needs_number(context)?
+    if one_of(op, ["update", "issue-update", "discussion-update"]) { return obj([("title", asked_text(g(body, "title"), "title")?), ("body", maybe_word(g(body, "body"), "body")?)]) }
+    if op == "merge" {
+        let method = asked_text(g(body, "method"), "method")?
+        if !one_of(text(method), ["merge", "squash", "rebase"]) { fail mutation_err("merge method is invalid") }
+        yes_or_no(g(body, "cancel"), "cancel", true)?
+        yes_or_no(g(body, "bypassRules"), "bypassRules", true)?
+        if flag(body, "bypassRules") {
+            if flag(body, "cancel") { fail mutation_err("A cancelled merge cannot bypass rules") }
+            asked_text(g(target, "headSha"), "target headSha")?
+            return obj([("method", method), ("bypassRules", b(true))])
+        }
+        return if flag(body, "cancel") { obj([("method", method), ("cancel", b(true))]) } else { obj([("method", method)]) }
+    }
+    if one_of(op, ["ready", "draft", "review-discard"]) { return obj([]) }
+    if op == "base" {
+        let base = asked_text(g(body, "base"), "base")?
+        if units(text(base)) > 256 || text(base).starts_with("refs/heads/") { fail mutation_err("base is invalid") }
+        return obj([("base", base)])
+    }
+    if op == "update-branch" || op == "rebase" {
+        let sha = t(body, "expectedHeadSha")
+        if sha.len() != 40 || !all_hex(sha) { fail mutation_err("expectedHeadSha is invalid") }
+        if has(target, "headSha") && t(target, "headSha") != sha { fail mutation_err("expectedHeadSha does not match the target head") }
+        return obj([("expectedHeadSha", s(sha))])
+    }
+    if one_of(op, ["labels", "issue-labels", "discussion-labels"]) {
+        if !has(body, "add") && !has(body, "remove") { return obj([("labels", hub_names(g(body, "labels"), "labels", 100)?)]) }
+        let add = hub_names(or(g(body, "add"), list([])), "add", 100)?
+        let remove = hub_names(or(g(body, "remove"), list([])), "remove", 100)?
+        for x in arr(add) { for y in arr(remove) { if same(x, y) { fail mutation_err("labels are invalid") } } }
+        return obj([("addLabels", add), ("removeLabels", remove)])
+    }
+    if op == "discussion-comment" {
+        let to = if has(body, "replyTo") { node_id(g(body, "replyTo"), "replyTo")? } else { undef() }
+        return obj([("replyTo", to), ("body", asked_body(g(body, "body"), true)?)])
+    }
+    if op == "discussion-state" {
+        if t(body, "state") == "open" {
+            if has(body, "reason") { fail mutation_err("reason is invalid") }
+            return obj([("state", s("open"))])
+        }
+        if t(body, "state") != "closed" || !one_of(t(body, "reason"), ["resolved", "outdated", "duplicate"]) { fail mutation_err("state is invalid") }
+        return obj([("state", s("closed")), ("reason", g(body, "reason"))])
+    }
+    if op == "discussion-answer" {
+        let id = node_id(g(body, "commentId"), "commentId")?
+        yes_or_no(g(body, "answer"), "answer", false)?
+        return obj([("commentId", id), ("answer", g(body, "answer"))])
+    }
+    if talk_kind(op) || one_of(op, ["discussion-comment-update", "discussion-comment-delete", "review-comment-update", "review-comment-delete"]) {
+        let id = if talk_kind(op) { rest_id(g(body, "commentId"), "commentId")? } else { node_id(g(body, "commentId"), "commentId")? }
+        return obj([("commentId", id), ("body", if op.ends_with("-update") { asked_body(g(body, "body"), true)? } else { undef() })])
+    }
+    if op == "reviewers" || op == "issue-assignees" { let key = if op == "reviewers" { "reviewers" } else { "assignees" }; return obj([(key.clone(), hub_names(g(body, key), key, 50)?)]) }
+    if op == "state" || op == "issue-state" {
+        if !one_of(t(body, "state"), ["open", "closed"]) { fail mutation_err("state is invalid") }
+        if has(body, "reason") && (t(body, "state") == "open" || op != "issue-state" || !one_of(t(body, "reason"), ["completed", "not_planned", "duplicate"])) { fail mutation_err("reason is invalid") }
+        return obj([("state", g(body, "state")), ("reason", g(body, "reason"))])
+    }
+    if op == "comment" || op == "issue-comment" { return obj([("body", asked_body(g(body, "body"), true)?)]) }
+    if op == "thread-reply" { return obj([("threadId", node_id(g(body, "threadId"), "threadId")?), ("body", asked_body(g(body, "body"), true)?)]) }
+    if op == "thread-resolve" {
+        let id = node_id(g(body, "threadId"), "threadId")?
+        yes_or_no(g(body, "resolved"), "resolved", false)?
+        return obj([("threadId", id), ("resolved", g(body, "resolved"))])
+    }
+    if op == "review" {
+        let verdict = t(body, "verdict")
+        if !one_of(verdict, ["approve", "request-changes", "comment"]) { fail mutation_err("review verdict is invalid") }
+        asked_text(g(target, "headSha"), "target headSha")?
+        return obj([("verdict", s(verdict)), ("body", asked_body(g(body, "body"), verdict == "request-changes")?)])
+    }
+    if op == "review-comment" {
+        asked_text(g(target, "headSha"), "target headSha")?
+        let place = review_position("github", body)?
+        return with(place, "body", asked_body(g(body, "body"), true)?)
+    }
+    let id = rest_id(g(body, "reviewId"), "reviewId")?
+    if has(body, "dismissed") && !flag(body, "dismissed") { fail mutation_err("GitHub reviews cannot be undismissed") }
+    obj([("reviewId", id), ("message", asked_body(g(body, "message"), true)?)])
+}
+
+// Where the change goes.
+priv fn hub_target_pull(h: Hub, raw: std.json.Value, message: str) -> std.json.Value fails { Fail } {
+    let pull = hub_need_pull(raw, message)?
+    let repo = gg(pull, "base.repo")
+    let (owner, name) = (gg(repo, "owner.login"), g(repo, "name"))
+    if !hub_filled(gg(pull, "head.sha")) || g(pull, "draft").as_bool().is_none() || g(pull, "merged").as_bool().is_none() || !hub_filled(owner) || !hub_filled(name)
+        || !hub_names_repo(g(repo, "html_url"), text(owner), text(name), if h.host == "github.com" { "" } else { h.host.clone() }) { fail hub_bad(message) }
+    pull
+}
+priv fn same_project(a: std.json.Value, other: std.json.Value) -> bool { t(a, "owner") == t(other, "owner") && t(a, "name") == t(other, "name") }
+priv fn pull_project(pull: std.json.Value, side: str = "base") -> std.json.Value { let repo = g(g(pull, side), "repo"); if gone(repo) { .Null } else { obj([("owner", gg(repo, "owner.login")), ("name", g(repo, "name"))]) } }
+priv fn on_target(wanted: std.json.Value, pull: std.json.Value) -> bool {
+    same(g(wanted, "number"), g(pull, "number")) && (!has(wanted, "head") || same(g(wanted, "head"), gg(pull, "head.ref"))) && (!has(wanted, "base") || same(g(wanted, "base"), gg(pull, "base.ref"))) && (!has(wanted, "headSha") || same(g(wanted, "headSha"), gg(pull, "head.sha")))
+}
+priv fn named_repo(repo: std.json.Value) -> std.json.Value { obj([("owner", g(repo, "owner")), ("name", g(repo, "repo"))]) }
+priv fn current_name(rows: Vec<std.json.Value>, repo: std.json.Value) -> std.json.Value { named_repo(rows.find { x => has(x, "renamedFrom") && same_repo(g(x, "renamedFrom"), repo) } ?? repo) }
+priv fn write_network(h: Hub, context: Context) -> (Vec<std.json.Value>, Vec<std.json.Value>) needs { Host } fails { Fail } {
+    let primary = hub_remote(context.directory, context.remote)
+    if primary.is_null() { fail invalid_target("Unable to resolve trusted GitHub primary remote") }
+    let rows = hub_network(h, primary)?
+    let projects: Vec<std.json.Value> = [named_repo(primary)]
+    for x in rows { projects.push(named_repo(x)) }
+    if (projects.find { x => same_project(x, g(context.target, "project")) }).is_none() { fail invalid_target("GitHub mutation target is outside the bound repository network") }
+    (projects, rows)
+}
+priv fn hub_target(context: Context, fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let project = g(context.target, "project")
+    spread(obj([("repositoryId", s(context.repository)), ("bindingRevision", n(context.revision)), ("primaryRemote", s(context.remote)),
+        ("project", obj([("id", s("${t(project, "owner")}/${t(project, "name")}")), ("owner", g(project, "owner")), ("name", g(project, "name"))]))]), obj(fields))
+}
+priv fn place_of(project: std.json.Value) -> str { repo_at(repo_ref(t(project, "owner"), t(project, "name"))) }
+priv fn on_project(repository: std.json.Value, project: std.json.Value) -> bool { lower(text(gg(repository, "owner.login"))) == lower(t(project, "owner")) && lower(t(repository, "name")) == lower(t(project, "name")) && is_text(g(repository, "name")) }
+priv fn read_discussion(h: Hub, project: std.json.Value, number: u64) -> std.json.Value needs { Host } fails { Fail } {
+    let (data, _) = graph_some(h, Q_DISCUSSION, [("owner", g(project, "owner")), ("name", g(project, "name")), ("number", n(number))])?
+    let found = gg(data, "repository.discussion")
+    if !found.is_object() || int(g(found, "number")) != .Some(number.to_i64()) || t(found, "id").is_empty() { fail invalid_target("GitHub discussion was not found") }
+    for x in hub_rows(gg(found, "labels.nodes"), "GitHub returned an invalid label list")? { if !is_text(g(x, "id")) || !is_text(g(x, "name")) { fail hub_bad("GitHub returned an invalid label list") } }
+    found
+}
+// found, absent or unknown, and the comment itself.
+priv fn discussion_comment(h: Hub, id: str) -> (str, std.json.Value) needs { Host } fails { Fail } {
+    let (data, errors) = graph_some(h, Q_DISCUSSION_COMMENT, [("id", s(id))])?
+    if !data.is_object() || !has(data, "node") { return ("unknown", undef()) }
+    let node = g(data, "node")
+    if node.is_null() { (if errors { "unknown" } else { "absent" }, undef()) } else { ("found", node) }
+}
+priv fn need_discussion_comment(h: Hub, id: str, project: std.json.Value, number: u64) -> std.json.Value needs { Host } fails { Fail } {
+    let (state, node) = discussion_comment(h, id)?
+    if state == "unknown" { fail hub_bad("GitHub did not answer the comment read") }
+    if t(node, "__typename") != "DiscussionComment" || int(gg(node, "discussion.number")) != .Some(number.to_i64()) || !on_project(gg(node, "discussion.repository"), project) { fail invalid_target("Comment is not on this discussion") }
+    node
+}
+priv fn review_thread(h: Hub, id: str, project: std.json.Value, number: u64) -> std.json.Value needs { Host } fails { Fail } {
+    let (data, _) = graph_some(h, Q_REVIEW_THREAD, [("id", s(id))])?
+    let node = g(data, "node")
+    if t(node, "__typename") != "PullRequestReviewThread" || int(gg(node, "pullRequest.number")) != .Some(number.to_i64()) || !on_project(gg(node, "pullRequest.repository"), project) { fail invalid_target("Review thread is not on this pull request") }
+    node
+}
+priv fn comment_at(address: std.json.Value) -> Option<(str, str, u64)> {
+    let u = parse_url(trim(text(address))) ?? return .None
+    let path = if u.path.ends_with("/") { cut(u.path, 0, u.path.len() - 1) } else { u.path.clone() }
+    let parts = [x.clone() for x in path.split("/")]
+    let k = parts.len()
+    if k < 5 { return .None }
+    let digits = parts[k - 1].clone()
+    if !all_digits(digits) || digits.starts_with("0") || !one_of(parts[k - 2], ["issues", "pull"]) || parts[k - 3].is_empty() || parts[k - 4].is_empty() { return .None }
+    .Some((unescape(parts[k - 4])?, unescape(parts[k - 3])?, std.num.parse_u64(digits) ?? 0))
+}
+priv fn need_talk_comment(h: Hub, project: std.json.Value, id: std.json.Value, number: u64) needs { Host } fails { Fail } {
+    let comment = refused_by(try hub_get(h, "${place_of(project)}/issues/comments/${show(id)}"))?
+    if !comment.is_object() || !is_text(g(comment, "body")) { fail hub_bad("GitHub returned an invalid comment") }
+    for key in ["issue_url", "html_url"] {
+        if comment_at(g(comment, key)) is .Some(x) && x.2 == number && lower(x.0) == lower(t(project, "owner")) && lower(x.1) == lower(t(project, "name")) { return () }
+    }
+    fail invalid_target("Comment is not on this issue or pull request")
+}
+priv fn need_draft_comment(h: Hub, project: std.json.Value, id: str, number: u64) needs { Host } fails { Fail } {
+    let (data, _) = graph_some(h, Q_PENDING_COMMENT, [("id", s(id))])?
+    let node = g(data, "node")
+    if t(node, "__typename") != "PullRequestReviewComment" || t(node, "state") != "PENDING" || !flag(node, "viewerDidAuthor") || int(gg(node, "pullRequest.number")) != .Some(number.to_i64()) || !on_project(gg(node, "pullRequest.repository"), project) {
+        fail invalid_target("Review comment is not a draft of yours on this pull request")
+    }
+}
+pub fn hub_resolve(work: Work) -> Resolved needs { Host } fails { Fail } {
+    let h = hub_of(work.session)
+    let op = op_of(work.intent.kind)
+    if work.replay {
+        if op != "create" { return Resolved { at: obj([]), target: work.resolved.target.clone() } }
+        let (_, rows) = write_network(h, work.context)?
+        let from = hub_remote(work.context.directory, t(work.intent.input, "headRemote"))
+        return Resolved { at: obj([("source", if from.is_null() { .Null } else { current_name(rows, from) })]), target: work.resolved.target.clone() }
+    }
+    match try resolve_new(h, work.context, op, work.intent.input) { .Ok(x) => x.clone(), .Err(why) => fail hub_rejection(why) }
+}
+priv fn resolve_new(h: Hub, context: Context, op: str, input: std.json.Value) -> Resolved needs { Host } fails { Fail } {
+    let (projects, rows) = write_network(h, context)?
+    let wanted = context.target.clone()
+    let project = g(wanted, "project")
+    if op == "create" {
+        if has(input, "remote") {
+            let chosen = hub_remote(context.directory, t(input, "remote"))
+            if chosen.is_null() || !same_project(current_name(rows, chosen), project) { fail invalid_target("remote does not match the mutation target") }
+        }
+        let from = hub_remote(context.directory, t(input, "headRemote"))
+        let source = if from.is_null() { std.json.Value.Null } else { current_name(rows, from) }
+        if source.is_null() || (projects.find { x => same_project(x, source) }).is_none() { fail invalid_target("GitHub mutation source is outside the bound repository network") }
+        return Resolved { at: obj([("source", source)]), target: hub_target(context, [("head", g(input, "head")), ("base", g(input, "base"))]) }
+    }
+    let number = count(wanted, "number")
+    let loose = has(wanted, "head") || has(wanted, "base") || has(wanted, "headSha")
+    let only_number: Vec<(str, std.json.Value)> = [("number", n(number))]
+    if op.starts_with("discussion-") {
+        if loose { fail mutation_err("Discussion target is invalid") }
+        let found = read_discussion(h, project, number)?
+        if one_of(op, ["discussion-answer", "discussion-comment-update", "discussion-comment-delete"]) { need_discussion_comment(h, t(input, "commentId"), project, number)? }
+        if op == "discussion-comment" && has(input, "replyTo") && g(need_discussion_comment(h, t(input, "replyTo"), project, number)?, "replyTo").is_object() { fail invalid_target("A reply answers a comment, not another reply") }
+        return Resolved { at: obj([("discussion", found)]), target: hub_target(context, only_number) }
+    }
+    if op.starts_with("issue-") {
+        if loose { fail mutation_err("Issue target is invalid") }
+        let issue = hub_get(h, "${place_of(project)}/issues/$number")?
+        if !issue.is_object() || int(g(issue, "number")) != .Some(number.to_i64()) { fail hub_bad("GitHub returned an invalid issue") }
+        if truthy(g(issue, "pull_request")) { fail invalid_target("GitHub issue is a pull request") }
+        if talk_kind(op) { need_talk_comment(h, project, g(input, "commentId"), number)? }
+        return Resolved { at: obj([]), target: hub_target(context, only_number) }
+    }
+    let pull = hub_target_pull(h, hub_get(h, "${place_of(project)}/pulls/$number")?, "GitHub returned an invalid pull request")?
+    if !same_project(pull_project(pull), project) || !on_target(wanted, pull) { fail err("GitHub pull request no longer matches the mutation target", "SOURCE_CONTROL_MUTATION_TARGET_CHANGED", 409) }
+    let target = hub_target(context, [("number", g(pull, "number")), ("head", gg(pull, "head.ref")), ("base", gg(pull, "base.ref")), ("headSha", gg(pull, "head.sha"))])
+    let place = obj([])
+    if op.starts_with("thread-") { review_thread(h, t(input, "threadId"), project, number)? }
+    if op == "review-dismiss" {
+        let odd_review = invalid_target("Review is not on this pull request")
+        let review = match try hub_get(h, "${place_of(project)}/pulls/$number/reviews/${show(g(input, "reviewId"))}") { .Ok(x) => x.clone(), .Err(why) => if why.status == 404 { fail odd_review } else { fail why.clone() } }
+        if !review.is_object() || !same(g(review, "id"), g(input, "reviewId")) { fail odd_review }
+        return Resolved { at: place, target }
+    }
+    if op == "review-comment-update" || op == "review-comment-delete" { need_draft_comment(h, project, t(input, "commentId"), number)? }
+    if talk_kind(op) { need_talk_comment(h, project, g(input, "commentId"), number)? }
+    if one_of(op, ["review", "review-comment", "review-discard"]) {
+        let data = hub_graphql(h, Q_PENDING_REVIEW, pull_keys(t(project, "owner"), t(project, "name"), number))?
+        let draft = undef()
+        for x in arr(gg(data, "repository.pullRequest.reviews.nodes")) { if is_undef(draft) && flag(x, "viewerDidAuthor") { draft = x.clone() } }
+        if op == "review-discard" && is_undef(draft) { fail invalid_target("There is no review draft on this pull request") }
+        if op == "review" && t(input, "verdict") != "comment" && !is_undef(draft) && text(gg(draft, "commit.oid")) != text(gg(pull, "head.sha")) {
+            fail turned_down("This review draft was started on an older commit. Send it as a comment, then give your verdict.", 409)
+        }
+        place = obj([("draft", nul(g(draft, "id"))), ("pull", g(pull, "node_id"))])
+    }
+    if op == "ready" || op == "draft" {
+        let already = flag(pull, "draft") == (op == "draft")
+        let id = if gone(g(pull, "node_id")) && !has(pull, "node_id") { undef() } else { maybe_word(g(pull, "node_id"), "pull request node id", true)? }
+        if !already && is_undef(id) { fail hub_bad("GitHub returned an invalid pull request node id") }
+        place = obj([("already", b(already)), ("pull", nul(id))])
+    }
+    if op == "rebase" {
+        let id = maybe_word(g(pull, "node_id"), "pull request node id", true)?
+        if is_undef(id) { fail err("pull request node id is missing") }
+        place = obj([("pull", id)])
+    }
+    Resolved { at: place, target }
+}
+
+// Doing it. A definite refusal is told apart from an unknown outcome by its status.
+pub fn hub_perform(work: Work) -> std.json.Value needs { Host } fails { Fail } {
+    match try perform_op(hub_of(work.session), op_of(work.intent.kind), work.intent.input, work.resolved.at, work.resolved.target) {
+        .Ok(x) => x.clone(),
+        .Err(why) => {
+            let out = why.clone()
+            if out.status >= 400 && out.status < 500 { out.unapplied = true; if out.code.is_empty() { out.code = "GITHUB_MUTATION_REJECTED" } }
+            fail out
+        },
+    }
+}
+priv fn stacked_on_parent(h: Hub, project: std.json.Value, number: u64, base: str, home_base: std.json.Value) -> std.json.Value needs { Host } {
+    if !truthy(home_base) || base == text(home_base) { return undef() }
+    let path = place_of(project)
+    let listed = (try hub_get(h, "$path/pulls", [("state", "open"), ("head", "${t(project, "owner")}:$base"), ("per_page", "5")])).ok() ?? return undef()
+    let parent = arr(listed).find { x => x.is_object() && int(g(x, "number")) != .Some(number.to_i64()) && text(gg(x, "head.ref")) == base && same_project(pull_project(x, "head"), project) } ?? return undef()
+    let on = g(parent, "number")
+    let stacks = (try hub_get(h, "$path/stacks", [("pull_request", show(on))])).ok() ?? return b(false)
+    let first = at(stacks, 0)
+    let done = if is_int(g(first, "number")) { try hub_post(h, "POST", "$path/stacks/${show(g(first, "number"))}/add", obj([("pull_requests", list([n(number)]))])) }
+        else { try hub_post(h, "POST", "$path/stacks", obj([("pull_requests", list([on, n(number)]))])) }
+    b(done is .Ok(_))
+}
+priv fn created_result(number: std.json.Value, stacked: std.json.Value) -> std.json.Value { obj([("number", number.clone()), ("stacked", stacked.clone())]) }
+priv fn need_rows(got: Result<std.json.Value, Fail>, message: str) -> Vec<std.json.Value> fails { Fail } { hub_rows(refused_by(got)?, message)? }
+priv fn logins_of(rows: std.json.Value, key: str) -> Vec<str> { [text(g(x, key)) for x in arr(rows)] }
+priv fn requested_people(h: Hub, path: str) -> Vec<str> needs { Host } fails { Fail } {
+    let rows = g(hub_get(h, "$path/requested_reviewers")?, "users")
+    if !rows.is_array() || (arr(rows).find { x => !is_text(g(x, "login")) }).is_some() { fail hub_bad("GitHub returned an invalid reviewer list") }
+    logins_of(rows, "login")
+}
+priv fn apart(rows: Vec<str>, other: Vec<str>) -> Vec<str> { rows.filter { x => !other.contains(x) } }
+priv fn words_in(v: std.json.Value) -> Vec<str> { [text(x) for x in arr(v)] }
+priv fn perform_op(h: Hub, op: str, input: std.json.Value, place: std.json.Value, target: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let project = g(target, "project")
+    let path = place_of(project)
+    let number = count(target, "number")
+    let pull_path = "$path/pulls/$number"
+    let issue_path = "$path/issues/$number"
+    let nothing = obj([])
+    let words = g(input, "body")
+    let bad_comment = hub_bad("GitHub returned an invalid comment")
+    match op {
+        "create" => {
+            let source = g(place, "source")
+            let own = same_project(source, project)
+            let (head, base) = (t(input, "head"), t(input, "base"))
+            let raw = hub_post(h, "POST", "$path/pulls", obj([("title", g(input, "title")), ("head", s(if own { head.clone() } else { "${t(source, "owner")}:$head" })), ("base", s(base)), ("body", words.clone()), ("draft", g(input, "draft"))]))?
+            let made = hub_target_pull(h, raw, "GitHub returned an invalid created pull request")?
+            if text(gg(made, "head.ref")) != head || text(gg(made, "base.ref")) != base || !same_project(pull_project(made), project) || !same_project(pull_project(made, "head"), source) { fail hub_bad("GitHub returned a created pull request with an unexpected target") }
+            return created_result(g(made, "number"), if own { stacked_on_parent(h, project, count(made, "number"), base, gg(made, "base.repo.default_branch")) } else { undef() })
+        },
+        "update" => {
+            let raw = hub_post(h, "PATCH", pull_path, obj([("title", g(input, "title")), ("body", words.clone())]))?
+            let now = hub_target_pull(h, raw, "GitHub returned an invalid updated pull request")?
+            if !same_project(pull_project(now), project) || !on_target(target, now) { fail hub_bad("GitHub returned an updated pull request with an unexpected target") }
+        },
+        "base" => {
+            let now = hub_target_pull(h, hub_post(h, "PATCH", pull_path, obj([("base", g(input, "base"))]))?, "GitHub returned an invalid updated pull request")?
+            if !same_project(pull_project(now), project) || !on_target(with(target, "base", g(input, "base")), now) { fail hub_bad("GitHub returned an updated pull request with an unexpected base") }
+        },
+        "update-branch" => { refused_by(try hub_post(h, "PUT", "$pull_path/update-branch", obj([("expected_head_sha", g(input, "expectedHeadSha"))])))? },
+        "rebase" => {
+            graph_write(h, "mutation($$input: UpdatePullRequestBranchInput!) { updatePullRequestBranch(input: $$input) { clientMutationId } }",
+                [("input", obj([("pullRequestId", g(place, "pull")), ("expectedHeadOid", g(input, "expectedHeadSha")), ("updateMethod", s("REBASE"))]))])?
+        },
+        "merge" => {
+            if flag(input, "cancel") { return match try cancel_waiting(h, project, target) { .Ok(x) => x.clone(), .Err(why) => fail graph_rejection(why) } }
+            return merge_pull(h, project, target, t(input, "method"), flag(input, "bypassRules"))?
+        },
+        "ready" => {
+            if !flag(place, "already") {
+                let data = hub_graphql(h, "mutation($$pullRequestId: ID!) {\n  markPullRequestReadyForReview(input: { pullRequestId: $$pullRequestId }) {\n    pullRequest {\n      id\n      isDraft\n    }\n  }\n}", obj([("pullRequestId", g(place, "pull"))]))?
+                let now = gg(data, "markPullRequestReadyForReview.pullRequest")
+                if !same(g(now, "id"), g(place, "pull")) || g(now, "isDraft").as_bool() != .Some(false) { fail hub_bad("GitHub returned an invalid ready-for-review result") }
+            }
+            return obj([("ready", b(true))])
+        },
+        "draft" => {
+            if !flag(place, "already") {
+                let data = hub_graphql(h, "mutation($$pullRequestId: ID!) {\n  convertPullRequestToDraft(input: { pullRequestId: $$pullRequestId }) {\n    pullRequest {\n      id\n      isDraft\n    }\n  }\n}", obj([("pullRequestId", g(place, "pull"))]))?
+                let now = gg(data, "convertPullRequestToDraft.pullRequest")
+                if !same(g(now, "id"), g(place, "pull")) || !flag(now, "isDraft") { fail hub_bad("GitHub returned an invalid convert-to-draft result") }
+            }
+            return obj([("draft", b(true))])
+        },
+        "labels" => return hub_set_labels(h, issue_path, input)?,
+        "issue-labels" => return hub_set_labels(h, issue_path, input)?,
+        "reviewers" => {
+            let now = requested_people(h, pull_path)?
+            let wanted = words_in(g(input, "reviewers"))
+            let (add, remove) = (apart(wanted, now), apart(now, wanted))
+            if !add.is_empty() { refused_by(try hub_post(h, "POST", "$pull_path/requested_reviewers", obj([("reviewers", texts(add))])))? }
+            if !remove.is_empty() { refused_by(try hub_post(h, "DELETE", "$pull_path/requested_reviewers", obj([("reviewers", texts(remove))])))? }
+        },
+        "state" => { hub_state_set(try hub_post(h, "PATCH", pull_path, obj([("state", g(input, "state"))])), t(input, "state"))?; return obj([("state", g(input, "state"))]) },
+        "issue-state" => {
+            let now = hub_state_set(try hub_post(h, "PATCH", issue_path, obj([("state", g(input, "state")), ("state_reason", g(input, "reason"))])), t(input, "state"))?
+            if has(input, "reason") && t(now, "state_reason") != t(input, "reason") { fail hub_bad("GitHub returned an unexpected close reason") }
+            return obj([("state", g(input, "state"))])
+        },
+        "issue-assignees" => {
+            let people = g(refused_by(try hub_post(h, "PATCH", issue_path, obj([("assignees", g(input, "assignees"))])))?, "assignees")
+            if !people.is_array() { fail hub_bad("GitHub returned invalid assignees") }
+            if !same_names(logins_of(people, "login"), words_in(g(input, "assignees"))) { fail hub_bad("GitHub returned unexpected assignees") }
+        },
+        "issue-update" => {
+            let now = refused_by(try hub_post(h, "PATCH", issue_path, obj([("title", g(input, "title")), ("body", words.clone())])))?
+            let held = if g(now, "body").is_null() { s("") } else { g(now, "body") }
+            if !now.is_object() || int(g(now, "number")) != .Some(number.to_i64()) || !same(g(now, "title"), g(input, "title")) || !is_undef(words) && !same(held, words) { fail hub_bad("GitHub returned an invalid issue update") }
+        },
+        "comment" => post_comment(h, issue_path, words)?,
+        "issue-comment" => post_comment(h, issue_path, words)?,
+        "review-dismiss" => { hub_post(h, "PUT", "$pull_path/reviews/${show(g(input, "reviewId"))}/dismissals", obj([("message", g(input, "message"))]))? },
+        "thread-reply" => {
+            let data = graph_write(h, "mutation($$threadId: ID!, $$body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $$threadId, body: $$body }) { comment { id } } }", [("threadId", g(input, "threadId")), ("body", words.clone())])?
+            if !is_text(gg(data, "addPullRequestReviewThreadReply.comment.id")) { fail hub_bad("GitHub returned an invalid reply") }
+        },
+        "thread-resolve" => {
+            let field = if flag(input, "resolved") { "resolveReviewThread" } else { "unresolveReviewThread" }
+            let data = graph_write(h, "mutation($$threadId: ID!) { $field(input: { threadId: $$threadId }) { thread { isResolved } } }", [("threadId", g(input, "threadId"))])?
+            if gg(data, "$field.thread.isResolved").as_bool() != g(input, "resolved").as_bool() { fail hub_bad("GitHub returned an invalid thread state") }
+        },
+        "review-comment" => {
+            let review = g(place, "draft")
+            if !truthy(review) {
+                let data = graph_write(h, "mutation($$pullRequestId: ID!, $$commitOID: GitObjectID!) { addPullRequestReview(input: { pullRequestId: $$pullRequestId, commitOID: $$commitOID }) { pullRequestReview { id } } }", [("pullRequestId", g(place, "pull")), ("commitOID", g(target, "headSha"))])?
+                review = gg(data, "addPullRequestReview.pullRequestReview.id")
+                if text(review).is_empty() { fail hub_bad("GitHub returned an invalid review") }
+            }
+            let side = s(if t(input, "side") == "old" { "LEFT" } else { "RIGHT" })
+            let fields = obj([("pullRequestReviewId", review), ("path", g(input, "path")), ("body", words.clone())])
+            fields = if has(input, "line") { spread(fields, obj([("subjectType", s("LINE")), ("line", g(input, "line")), ("side", side.clone()), ("startLine", g(input, "startLine")), ("startSide", if has(input, "startLine") { side } else { undef() })])) } else { with(fields, "subjectType", s("FILE")) }
+            let data = graph_write(h, "mutation($$input: AddPullRequestReviewThreadInput!) { addPullRequestReviewThread(input: $$input) { thread { id } } }", [("input", fields)])?
+            if !is_text(gg(data, "addPullRequestReviewThread.thread.id")) { fail hub_bad("GitHub returned an invalid review comment") }
+        },
+        "review-comment-update" => {
+            let data = graph_write(h, "mutation($$commentId: ID!, $$body: String!) { updatePullRequestReviewComment(input: { pullRequestReviewCommentId: $$commentId, body: $$body }) { pullRequestReviewComment { id } } }", [("commentId", g(input, "commentId")), ("body", words.clone())])?
+            if !same(gg(data, "updatePullRequestReviewComment.pullRequestReviewComment.id"), g(input, "commentId")) { fail hub_bad("GitHub returned an invalid review comment") }
+        },
+        "review-comment-delete" => { graph_write(h, "mutation($$commentId: ID!) { deletePullRequestReviewComment(input: { id: $$commentId }) { clientMutationId } }", [("commentId", g(input, "commentId"))])? },
+        "review-discard" => { graph_write(h, "mutation($$id: ID!) { deletePullRequestReview(input: { pullRequestReviewId: $$id }) { clientMutationId } }", [("id", g(place, "draft"))])? },
+        "review" => {
+            let (event, state) = match t(input, "verdict") { "approve" => ("APPROVE", "APPROVED"), "request-changes" => ("REQUEST_CHANGES", "CHANGES_REQUESTED"), _ => ("COMMENT", "COMMENTED") }
+            let heard = ""
+            if truthy(g(place, "draft")) {
+                let data = graph_write(h, "mutation($$id: ID!, $$event: PullRequestReviewEvent!, $$body: String) { submitPullRequestReview(input: { pullRequestReviewId: $$id, event: $$event, body: $$body }) { pullRequestReview { state } } }", [("id", g(place, "draft")), ("event", s(event)), ("body", nul(words))])?
+                heard = text(gg(data, "submitPullRequestReview.pullRequestReview.state"))
+            } else {
+                if event == "COMMENT" && is_undef(words) { fail turned_down("A review with no comments needs text", 422) }
+                heard = t(refused_by(try hub_post(h, "POST", "$pull_path/reviews", obj([("commit_id", g(target, "headSha")), ("event", s(event)), ("body", words.clone())])))?, "state")
+            }
+            if heard != state { fail hub_bad("GitHub returned an invalid review") }
+            return obj([("commented", b(!is_undef(words)))])
+        },
+        "discussion-update" => {
+            let id = gg(place, "discussion.id")
+            let data = if is_undef(words) { graph_write(h, "mutation($$discussionId: ID!, $$title: String!) { updateDiscussion(input: { discussionId: $$discussionId, title: $$title }) { discussion { id title } } }", [("discussionId", id.clone()), ("title", g(input, "title"))])? }
+                else { graph_write(h, "mutation($$discussionId: ID!, $$title: String!, $$body: String!) { updateDiscussion(input: { discussionId: $$discussionId, title: $$title, body: $$body }) { discussion { id title body } } }", [("discussionId", id.clone()), ("title", g(input, "title")), ("body", words.clone())])? }
+            let now = gg(data, "updateDiscussion.discussion")
+            if !is_text(g(now, "id")) || !same(g(now, "id"), id) || !same(g(now, "title"), g(input, "title")) || !is_undef(words) && !same(g(now, "body"), words) { fail hub_bad("GitHub returned an invalid discussion update") }
+        },
+        "discussion-comment" => {
+            let data = graph_write(h, "mutation($$discussionId: ID!, $$body: String!, $$replyToId: ID) { addDiscussionComment(input: { discussionId: $$discussionId, body: $$body, replyToId: $$replyToId }) { comment { id } } }", [("discussionId", gg(place, "discussion.id")), ("body", words.clone()), ("replyToId", nul(g(input, "replyTo")))])?
+            if !is_text(gg(data, "addDiscussionComment.comment.id")) { fail bad_comment }
+        },
+        "discussion-state" => {
+            let id = gg(place, "discussion.id")
+            let closes = t(input, "state") == "closed"
+            let data = if closes { graph_write(h, "mutation($$discussionId: ID!, $$reason: DiscussionCloseReason!) { closeDiscussion(input: { discussionId: $$discussionId, reason: $$reason }) { discussion { closed } } }", [("discussionId", id.clone()), ("reason", s(t(input, "reason").upper()))])? }
+                else { graph_write(h, "mutation($$discussionId: ID!) { reopenDiscussion(input: { discussionId: $$discussionId }) { discussion { closed } } }", [("discussionId", id.clone())])? }
+            if gg(data, if closes { "closeDiscussion.discussion.closed" } else { "reopenDiscussion.discussion.closed" }).as_bool() != .Some(closes) { fail hub_bad("GitHub returned an unexpected state") }
+            return obj([("state", g(input, "state"))])
+        },
+        "discussion-answer" => {
+            let field = if flag(input, "answer") { "markDiscussionCommentAsAnswer" } else { "unmarkDiscussionCommentAsAnswer" }
+            let data = graph_write(h, "mutation($$id: ID!) { $field(input: { id: $$id }) { discussion { id } } }", [("id", g(input, "commentId"))])?
+            if !is_text(gg(data, "$field.discussion.id")) { fail hub_bad("GitHub returned an invalid answer") }
+        },
+        "discussion-labels" => label_discussion(h, project, g(place, "discussion"), input)?,
+        "discussion-comment-update" => {
+            let data = graph_write(h, "mutation($$commentId: ID!, $$body: String!) { updateDiscussionComment(input: { commentId: $$commentId, body: $$body }) { comment { id body } } }", [("commentId", g(input, "commentId")), ("body", words.clone())])?
+            let now = gg(data, "updateDiscussionComment.comment")
+            if !same(g(now, "id"), g(input, "commentId")) || !same(g(now, "body"), words) { fail bad_comment }
+        },
+        "discussion-comment-delete" => { graph_write(h, "mutation($$id: ID!) { deleteDiscussionComment(input: { id: $$id }) { clientMutationId } }", [("id", g(input, "commentId"))])? },
+        _ => {
+            let at_path = "$path/issues/comments/${show(g(input, "commentId"))}"
+            if op.ends_with("-delete") { refused_by(try hub_post(h, "DELETE", at_path, .Null))? } else {
+                let now = refused_by(try hub_post(h, "PATCH", at_path, obj([("body", words.clone())])))?
+                if !now.is_object() || !same(g(now, "body"), words) { fail bad_comment }
+            }
+        },
+    }
+    nothing
+}
+priv fn hub_state_set(got: Result<std.json.Value, Fail>, state: str) -> std.json.Value fails { Fail } {
+    let now = refused_by(got)?
+    if t(now, "state") != state { fail hub_bad("GitHub returned an unexpected state") }
+    now
+}
+priv fn post_comment(h: Hub, path: str, words: std.json.Value) needs { Host } fails { Fail } {
+    let made = refused_by(try hub_post(h, "POST", "$path/comments", obj([("body", words.clone())])))?
+    if !made.is_object() || !any_int(g(made, "id")) { fail hub_bad("GitHub returned an invalid comment") }
+}
+priv fn hub_set_labels(h: Hub, path: str, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let odd_list = "GitHub returned an invalid label list"
+    if has(input, "labels") { need_rows(try hub_post(h, "PUT", "$path/labels", obj([("labels", g(input, "labels"))])), odd_list)?; return obj([]) }
+    let changed = g(input, "addLabels").len() > 0
+    if changed { need_rows(try hub_post(h, "POST", "$path/labels", obj([("labels", g(input, "addLabels"))])), odd_list)? }
+    for name in words_in(g(input, "removeLabels")) {
+        match try refused_by(try hub_post(h, "DELETE", "$path/labels/${seg(name)}", .Null)) {
+            .Ok(_) => { changed = true },
+            .Err(why) => { if why.status == 404 { continue }; if changed { fail err("GitHub changed only part of the labels") }; fail why.clone() },
+        }
+    }
+    obj([])
+}
+priv fn label_discussion(h: Hub, project: std.json.Value, held: std.json.Value, input: std.json.Value) needs { Host } fails { Fail } {
+    let rows = arr(gg(held, "labels.nodes"))
+    let now = [t(x, "name") for x in rows]
+    let wanted = words_in(g(input, "labels"))
+    let adding = if has(input, "labels") { apart(wanted, now) } else { apart(words_in(g(input, "addLabels")), now) }
+    let removing = if has(input, "labels") { apart(now, wanted) } else { words_in(g(input, "removeLabels")) }
+    let remove = [g(x, "id") for x in rows.filter { x => removing.contains(t(x, "name")) }]
+    let add: Vec<std.json.Value> = []
+    if !adding.is_empty() {
+        let variables: Vec<(str, std.json.Value)> = [("owner", g(project, "owner")), ("name", g(project, "name"))]
+        for i in 0..adding.len() { variables.push(("l$i", s(adding[i]))) }
+        let heads = ["$$l$i: String!" for i in 0..adding.len()]
+        let fields = ["l$i: label(name: $$l$i) { id name }" for i in 0..adding.len()]
+        let data = graph_write(h, "query($$owner: String!, $$name: String!, ${std.text.join(heads, ", ")}) { repository(owner: $$owner, name: $$name) { ${std.text.join(fields, " ")} } }", variables)?
+        for i in 0..adding.len() {
+            let id = gg(data, "repository.l$i.id")
+            if !is_text(id) { fail turned_down("Label ${adding[i]} does not exist in this repository", 422) }
+            add.push(id)
+        }
+        graph_write(h, "mutation($$id: ID!, $$labelIds: [ID!]!) { addLabelsToLabelable(input: { labelableId: $$id, labelIds: $$labelIds }) { clientMutationId } }", [("id", g(held, "id")), ("labelIds", list(add))])?
+    }
+    if remove.is_empty() { return () }
+    let done = try graph_write(h, "mutation($$id: ID!, $$labelIds: [ID!]!) { removeLabelsFromLabelable(input: { labelableId: $$id, labelIds: $$labelIds }) { clientMutationId } }", [("id", g(held, "id")), ("labelIds", list(remove))])
+    if done is .Err(why) { if add.is_empty() { fail why.clone() }; fail err("GitHub changed only part of the labels") }
+}
+
+// Merging.
+priv fn read_waiting(h: Hub, project: std.json.Value, target: std.json.Value) -> (std.json.Value, bool) needs { Host } fails { Fail } {
+    let data = hub_graphql(h, Q_WAITING, obj([("owner", g(project, "owner")), ("repo", g(project, "name")), ("number", g(target, "number")), ("base", g(target, "base"))]))?
+    let found = fits(r#"{"repository":{"mergeQueue~":{"id":"string"},"pullRequest":{"id":"string+","state":"OPEN|CLOSED|MERGED","headRefOid":"string","mergeable":"string","mergeStateStatus":"string","isInMergeQueue":"bool","autoMergeRequest~":{"enabledAt":"string","mergeMethod":"string"}}}}"#, data)
+        ?? fail hub_bad("GitHub returned an invalid waiting merge state")
+    (gg(found, "repository.pullRequest"), !gone(gg(found, "repository.mergeQueue")))
+}
+priv fn merge_result(outcome: str) -> std.json.Value { obj([("merged", b(outcome.is_empty())), ("outcome", text_or_undef(outcome))]) }
+// Null when GitHub cannot wait with this merge.
+priv fn merge_later(h: Hub, project: std.json.Value, target: std.json.Value, method: str) -> std.json.Value needs { Host } fails { Fail } {
+    let (pull, queue) = (try read_waiting(h, project, target)).ok() ?? return .Null
+    let states = ["BLOCKED", "UNSTABLE", "BEHIND", "CLEAN", "HAS_HOOKS"]
+    let fitting = false
+    for i in 0..(if queue { 5u64 } else { 2 }) { if states[i] == t(pull, "mergeStateStatus") { fitting = true } }
+    if t(pull, "state") != "OPEN" || t(pull, "headRefOid") != t(target, "headSha") || t(pull, "mergeable") == "CONFLICTING" || !fitting { return .Null }
+    if flag(pull, "isInMergeQueue") { return merge_result("queued") }
+    if gone(g(pull, "autoMergeRequest")) {
+        let data = match try hub_graphql(h, Q_AUTO_ON, obj([("id", g(pull, "id")), ("mergeMethod", s(method.upper())), ("sha", g(target, "headSha"))])) { .Ok(x) => x.clone(), .Err(why) => fail graph_rejection(why) }
+        let on = gg(fits(r#"{"enablePullRequestAutoMerge":{"pullRequest":{"isInMergeQueue?":"bool","autoMergeRequest~":{"enabledAt":"string+"}}}}"#, data) ?? std.json.Value.Null, "enablePullRequestAutoMerge.pullRequest")
+        if flag(on, "isInMergeQueue") { return merge_result("queued") }
+        if gone(g(on, "autoMergeRequest")) { fail hub_bad("GitHub did not confirm auto-merge") }
+    }
+    merge_result("auto-merge")
+}
+priv fn cancel_waiting(h: Hub, project: std.json.Value, target: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let (pull, _) = read_waiting(h, project, target)?
+    if t(pull, "state") == "MERGED" { return merge_result("") }
+    if flag(pull, "isInMergeQueue") {
+        let data = hub_graphql(h, Q_DEQUEUE, obj([("id", g(pull, "id"))]))?
+        if !has(data, "dequeuePullRequest") { fail hub_bad("GitHub did not confirm dequeue") }
+        pull = read_waiting(h, project, target)?.0
+        if t(pull, "state") == "MERGED" { return merge_result("") }
+        if flag(pull, "isInMergeQueue") { fail hub_bad("GitHub did not confirm leaving the merge queue") }
+    }
+    if !gone(g(pull, "autoMergeRequest")) {
+        let data = hub_graphql(h, Q_AUTO_OFF, obj([("id", g(pull, "id"))]))?
+        if !gg(data, "disablePullRequestAutoMerge.pullRequest.autoMergeRequest").is_null() { fail hub_bad("GitHub did not confirm disabling auto-merge") }
+    }
+    merge_result("cancelled")
+}
+priv fn rules_query(fields: Vec<str>) -> str {
+    "\nquery ClassicMergeRules($$owner: String!, $$repo: String!, $$number: Int!) {\n  repository(owner: $$owner, name: $$repo) {\n    pullRequest(number: $$number) { ${std.text.join(fields, " ")} }\n  }\n}\n"
+}
+// follows, would-bypass or unknown.
+priv fn classic_rules(h: Hub, project: std.json.Value, number: u64) -> str needs { Host } {
+    let keys = pull_keys(t(project, "owner"), t(project, "name"), number)
+    let fields: Vec<str> = ["mergeStateStatus", "viewerCanMergeAsAdmin", "mergeQueue { id }"]
+    let got = try hub_graphql(h, rules_query(fields), keys)
+    if got is .Err(why) {
+        let errors = arr(g(why.extra, "errors"))
+        if errors.is_empty() { return "unknown" }
+        for x in errors {
+            let hit = false
+            for name in ["viewerCanMergeAsAdmin", "mergeQueue"] { if t(x, "message").starts_with("Field '$name' doesn't exist on type 'PullRequest'") { hit = true; fields = fields.filter { y => !y.starts_with(name) } } }
+            if !hit { return "unknown" }
+        }
+        got = try hub_graphql(h, rules_query(fields), keys)
+    }
+    let data = got.ok() ?? return "unknown"
+    let pull = gg(fits(r#"{"repository":{"pullRequest":{"mergeStateStatus":"string","viewerCanMergeAsAdmin?":"bool","mergeQueue?~":{"id":"string"}}}}"#, data) ?? return "unknown", "repository.pullRequest")
+    if g(pull, "viewerCanMergeAsAdmin").as_bool() == .Some(false) { return "follows" }
+    match t(pull, "mergeStateStatus") { "UNKNOWN" => "unknown", "BLOCKED" => "would-bypass", "BEHIND" => "would-bypass", _ => if gone(g(pull, "mergeQueue")) { "follows" } else { "would-bypass" } }
+}
+priv fn merge_heard(data: std.json.Value) -> Option<(str, str, std.json.Value)> {
+    if !one_of(t(data, "status"), ["pending", "merged", "enqueued", "failed"]) { return .None }
+    .Some((t(data, "status"), text(gg(data, "details.uuid")), gg(data, "details.message")))
+}
+priv fn merge_pull(h: Hub, project: std.json.Value, target: std.json.Value, method: str, past_rules: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let path = "${place_of(project)}/pulls/${count(target, "number")}"
+    let asked = obj([("merge_method", s(method)), ("sha", g(target, "headSha"))])
+    let odd_merge = hub_bad("GitHub returned an invalid merge result")
+    let body = if past_rules { spread(asked, obj([("merge_action", s("direct_merge")), ("bypass_rules", b(true))])) } else { asked.clone() }
+    let answer: (str, str, std.json.Value) = ("", "", .Null)
+    match try hub_post(h, "PUT", "$path/merge-async", body) {
+        .Ok(x) => { answer = merge_heard(x) ?? fail odd_merge },
+        .Err(why) => {
+            if why.status == 404 {
+                let rules = if past_rules { "follows" } else { classic_rules(h, project, count(target, "number")) }
+                if rules == "unknown" { fail turned_down("The branch rules could not be checked, so nothing was merged. Try again.", 409) }
+                if rules == "would-bypass" {
+                    let waiting = merge_later(h, project, target, method)?
+                    if !waiting.is_null() { return waiting }
+                    fail turned_down("Branch rules block this merge", 405)
+                }
+                let done = match try hub_post(h, "PUT", "$path/merge", asked) {
+                    .Ok(x) => x.clone(),
+                    .Err(more) => {
+                        if !past_rules && (more.status == 403 || more.status == 405 || more.status == 422) { let waiting = merge_later(h, project, target, method)?; if !waiting.is_null() { return waiting } }
+                        fail hub_rejection(more)
+                    },
+                }
+                if g(done, "merged").as_bool().is_none() || has(done, "message") && !is_text(g(done, "message")) { fail odd_merge }
+                return obj([("merged", g(done, "merged"))])
+            }
+            let heard: Option<(str, str, std.json.Value)> = if why.status == 400 || why.status == 409 { merge_heard(g(why.extra, "data")) } else { .None }
+            if heard.is_none() && !past_rules && (why.status == 400 || why.status == 403 || why.status == 405 || why.status == 422) { let waiting = merge_later(h, project, target, method)?; if !waiting.is_null() { return waiting } }
+            answer = heard ?? fail hub_rejection(why)
+        },
+    }
+    let end = Host.now() + 20000
+    while answer.0 == "pending" && !answer.1.is_empty() && Host.now() < end {
+        Host.sleep(1000)
+        let got = (try hub_get(h, "$path/merge-async/${seg(answer.1)}")).ok() ?? return merge_result("merging")
+        answer = merge_heard(got) ?? return merge_result("merging")
+    }
+    if answer.0 == "failed" {
+        if !past_rules { let waiting = merge_later(h, project, target, method)?; if !waiting.is_null() { return waiting } }
+        fail turned_down(if is_text(answer.2) { text(answer.2) } else { "GitHub could not merge the pull request" }, 422)
+    }
+    if answer.0 == "merged" { return merge_result("") }
+    if past_rules && answer.0 == "enqueued" { fail turned_down("The pull request is in the merge queue. Take it out of the queue first, then merge past the rules.", 409) }
+    merge_result(if answer.0 == "enqueued" { "queued" } else { "merging" })
+}
+
+// What became of a change whose answer was lost.
+pub fn hub_reconcile(work: Work) -> Settled needs { Host } fails { Fail } {
+    let h = hub_of(work.session)
+    let op = op_of(work.intent.kind)
+    let target = work.resolved.target.clone()
+    let input = work.intent.input.clone()
+    let project = g(target, "project")
+    let path = place_of(project)
+    let number = count(target, "number")
+    let lost = Settled { state: "outcome-unknown" }
+    let done = obj([])
+    if op == "create" {
+        let source = g(work.resolved.at, "source")
+        if gone(source) { return lost }
+        let (head, base) = (t(target, "head"), t(target, "base"))
+        let hits: Vec<std.json.Value> = []
+        for x in hub_rows(hub_get(h, "$path/pulls", [("state", "all"), ("head", "${t(source, "owner")}:$head"), ("base", base.clone()), ("per_page", "100")])?, "GitHub returned an invalid pull request list")? {
+            let pull = hub_target_pull(h, x, "GitHub returned an invalid pull request")?
+            if text(gg(pull, "head.ref")) == head && text(gg(pull, "base.ref")) == base && same_project(pull_project(pull), project) && same_project(pull_project(pull, "head"), source) { hits.push(pull) }
+        }
+        if hits.len() != 1 { return lost }
+        let stacked = undef()
+        if same_project(source, project) {
+            let found = count(hits[0], "number")
+            let stacks = (try hub_get(h, "$path/stacks", [("pull_request", "$found")])).ok() ?? undef()
+            if stacks.is_array() { stacked = if (arr(stacks).find { x => any_int(g(x, "number")) }).is_some() { b(true) } else { stacked_on_parent(h, project, found, base, gg(hits[0], "base.repo.default_branch")) } }
+        }
+        return Settled { state: "succeeded", result: created_result(g(hits[0], "number"), stacked) }
+    }
+    if one_of(op, ["comment", "review", "issue-comment", "thread-reply", "discussion-comment", "review-comment", "review-comment-update", "review-comment-delete", "review-discard", "update-branch", "rebase"]) { return lost }
+    if op == "discussion-update" {
+        let now = read_discussion(h, project, number)?
+        return settled(is_text(g(now, "title")) && is_text(g(now, "body")) && same(g(now, "title"), g(input, "title")) && (!has(input, "body") || same(g(now, "body"), g(input, "body"))), done)
+    }
+    if op == "issue-update" {
+        let now = hub_get(h, "$path/issues/$number")?
+        return settled(is_text(g(now, "title")) && same(g(now, "title"), g(input, "title")) && (!has(input, "body") || same(or(g(now, "body"), s("")), g(input, "body"))), done)
+    }
+    if talk_kind(op) {
+        let got = try hub_get(h, "$path/issues/comments/${show(g(input, "commentId"))}")
+        if op.ends_with("-update") { return settled(got is .Ok(x) && is_text(g(x, "body")) && same(g(x, "body"), g(input, "body")), done) }
+        return settled(got is .Err(why) && why.status == 404, done)
+    }
+    if op == "discussion-comment-update" || op == "discussion-comment-delete" {
+        let (state, node) = (try discussion_comment(h, t(input, "commentId"))).ok() ?? return lost
+        return settled(if op == "discussion-comment-delete" { state == "absent" } else { state == "found" && same(g(node, "body"), g(input, "body")) }, done)
+    }
+    if op == "discussion-state" {
+        let state = if flag(read_discussion(h, project, number)?, "closed") { "closed" } else { "open" }
+        return if state == t(input, "state") { settled(true, obj([("state", s(state))])) } else { not_applied() }
+    }
+    if op == "discussion-answer" { return settled(flag(need_discussion_comment(h, t(input, "commentId"), project, number)?, "isAnswer") == flag(input, "answer"), done) }
+    if op == "discussion-labels" { return settled(labels_fit([t(x, "name") for x in arr(gg(read_discussion(h, project, number)?, "labels.nodes"))], input), done) }
+    if op == "thread-resolve" { return settled(g(review_thread(h, t(input, "threadId"), project, number)?, "isResolved").as_bool() == g(input, "resolved").as_bool(), done) }
+    if op == "review-dismiss" {
+        let now = hub_get(h, "$path/pulls/$number/reviews/${show(g(input, "reviewId"))}")?
+        return settled(same(g(now, "id"), g(input, "reviewId")) && t(now, "state") == "DISMISSED", done)
+    }
+    if op == "labels" || op == "issue-labels" {
+        let rows = hub_rows(hub_get(h, "$path/issues/$number/labels", [("per_page", "100")])?, "GitHub returned an invalid label list")?
+        return settled((rows.find { x => !is_text(g(x, "name")) }).is_none() && labels_fit([t(x, "name") for x in rows], input), done)
+    }
+    if op == "reviewers" { return settled(same_names(requested_people(h, "$path/pulls/$number")?, words_in(g(input, "reviewers"))), done) }
+    if op == "issue-assignees" {
+        let people = g(hub_get(h, "$path/issues/$number")?, "assignees")
+        if !people.is_array() { fail hub_bad("GitHub returned invalid assignees") }
+        return settled(same_names(logins_of(people, "login"), words_in(g(input, "assignees"))), done)
+    }
+    if op == "issue-state" {
+        let now = hub_get(h, "$path/issues/$number")?
+        let state = t(now, "state")
+        if state != "open" && state != "closed" { return lost }
+        if state != t(input, "state") { return not_applied() }
+        return settled(!has(input, "reason") || t(now, "state_reason") == t(input, "reason"), obj([("state", s(state))]))
+    }
+    let pull = hub_target_pull(h, hub_get(h, "$path/pulls/$number")?, "GitHub returned an invalid pull request")?
+    let open = t(pull, "state") == "open"
+    if op == "merge" {
+        if flag(pull, "merged") || is_text(g(pull, "merged_at")) { return settled(true, merge_result("")) }
+        if flag(input, "bypassRules") { return lost }
+        let (now, _) = read_waiting(h, project, target)?
+        let (queued, auto) = (flag(now, "isInMergeQueue"), !gone(g(now, "autoMergeRequest")))
+        if flag(input, "cancel") { return settled(!queued && !auto, merge_result("cancelled")) }
+        return settled(queued || auto, merge_result(if queued { "queued" } else { "auto-merge" }))
+    }
+    if op == "state" { return if t(pull, "state") == t(input, "state") { settled(true, obj([("state", g(pull, "state"))])) } else { not_applied() } }
+    if op == "ready" || op == "draft" {
+        if flag(pull, "draft") == (op == "draft") { return settled(true, obj([(op.clone(), b(true))])) }
+        return if open { not_applied() } else { lost }
+    }
+    settled(op == "base" && same(gg(pull, "base.ref"), g(input, "base")), done)
+}
+priv fn labels_fit(rows: Vec<str>, input: std.json.Value) -> bool {
+    if has(input, "labels") { return same_names(rows, words_in(g(input, "labels"))) }
+    apart(words_in(g(input, "addLabels")), rows).is_empty() && (words_in(g(input, "removeLabels")).find { x => rows.contains(x) }).is_none()
+}
