@@ -25,6 +25,18 @@ if [[ $group == quota || $group == scm || $group == speech ]]; then
   fi
   # SCENE=<pattern> plays only the scenes of this name.
   [[ $group != scm ]] || scenes=scm-daily
+  if [[ $group == scm && -z ${PARITY_RECORD:-} && -z ${PARITY_PART:-} ]]; then
+    # Most of the time here is waiting, so shares of the scenes run side by side, each with a server of its own.
+    server=${PARITY_SERVER:-$(cd ../../.. && bun run --silent build:blood | grep '^/' | tail -1)}
+    [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
+    logs=$(mktemp -d); trap 'rm -rf -- "${logs:?}"' EXIT
+    rc=0 pids=()
+    for part in 0/3 1/3 2/3 watch; do PARITY_SERVER=$server PARITY_PART=$part bash daily.sh scm > "$logs/${part%/*}" 2>&1 & pids+=($!); done
+    for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+    cat "$logs"/*
+    grep -q 'requests in [1-9]' "$logs"/* || { echo 'Nothing was compared' >&2; exit 2; }
+    exit "$rc"
+  fi
   out=$(mktemp -d); stand=
   trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
   mode=replay; place=$(cd ../../.. && pwd -P); servers=(--alone)
@@ -38,7 +50,7 @@ if [[ $group == quota || $group == scm || $group == speech ]]; then
   # Logins out of the launch environment need a start of their own for each set of variables.
   kinds=(plain)
   [[ $group != quota ]] || kinds+=(folder token files)
-  [[ $group != scm ]] || kinds+=(watch)
+  [[ $group != scm ]] || { kinds+=(watch); [[ ${PARITY_PART:-} != watch ]] || kinds=(watch); [[ ${PARITY_PART:-} != */* ]] || kinds=(plain); }
   for kind in "${kinds[@]}"; do
     play=$scenes cases=cases/$group.jsonl more=()
     if [[ $kind == watch ]]; then play=scm-watch-daily cases=cases/scm-watch.jsonl more=(--managed)
@@ -49,6 +61,8 @@ if [[ $group == quota || $group == scm || $group == speech ]]; then
     # OpenCode itself starts after the server does.
     [[ $group != speech && $kind != watch ]] || sleep 15
     KEYS=$kind bun scenes.ts "$play" "$mode" "$cases" "$out/state.json" > "$out/one" || rc=$?
+    # A pattern may leave nothing for this share.
+    [[ -z ${PARITY_PART:-} || $rc != 2 ]] || rc=0
     tail -1 "$out/one"; cat "$out/one" >> "$out/play"
     kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; stand=
   done
