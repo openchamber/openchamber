@@ -289,7 +289,7 @@ priv fn durable_number(doc: std.json.Value, name: str) -> u64 {
     std.num.parse_u64(std.json.encode(value)) ?? 0
 }
 
-priv fn durable_lock(mut place: Durable) -> ProfileWriter needs { std.os.Libc } fails { std.os.Errno } {
+priv fn durable_lock(mut place: Durable) -> ProfileWriter needs { std.os.Libc, std.sys.Clock } fails { std.os.Errno } {
     let dir = std.os.DirFd.open_dir(place.profile.path)?
     errdefer dir.close_quiet()
     let folder = dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW)?
@@ -300,7 +300,16 @@ priv fn durable_lock(mut place: Durable) -> ProfileWriter needs { std.os.Libc } 
     let st = fd.fstat()?
     let pin = Profile { path: DURABLE_LOCK.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
     if !writer_stat(st, pin) || !ocdirlock.owned(fd.borrow(), st, 0o077) { fail std.os.Errno { code: std.os.EINVAL } }
-    std.os.flock(fd, .ExclusiveNonBlocking)?
+    // A killed server can leave a child behind for a moment that still holds its files.
+    for turn in 0..20 {
+        let held: Result<(), std.os.Errno> = try std.os.flock(fd, .ExclusiveNonBlocking)
+        if held is .Err(reason) {
+            if turn == 19 || reason.code != std.os.EAGAIN { fail std.os.Errno { code: reason.code } }
+            std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+            continue
+        }
+        break
+    }
     if !writer_stat(dir.fstatat(DURABLE_LOCK, std.os.AT_SYMLINK_NOFOLLOW)?, pin) { fail std.os.Errno { code: std.os.EINVAL } }
     place.lock = move pin
     ProfileWriter { dir, fd }

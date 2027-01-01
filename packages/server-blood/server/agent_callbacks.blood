@@ -60,8 +60,15 @@ priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Acces
     needs { DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     let call = match occaller.callback(body) { .Ok(value) => value, .Err(reason) => return call_reply(reason.clone()) }
     if call.directory.is_empty() && !call.session.is_empty() { call.directory = control_home(config, call.session) }
-    let starts = call.action == "session.create" || call.action == "session.send" || call.action == "session.fork"
-    if control_serves(call.action) && (call.session.is_empty() || !starts) {
+    // Work of the calling chat itself needs the records of its team.
+    let owned = queue_value(call.input, "ownWork") == .Bool(true) || queue_value(call.input, "returnResult") == .Bool(true) ||
+        call.action == "session.archive" || call.action == "session.stop"
+    if call.action == "projects.list" {
+        let listing = std.json.object()
+        listing.push("projects", project_rows(service_settings(config), config.root, chats_root(config)))
+        return call_reply(occaller.finish(call, .Success(listing.finish())))
+    }
+    if control_serves(call.action) && (call.session.is_empty() || !owned) {
         let answer = control_service(call, config, meta, pages, writes, queue)
         let .Text(text) = answer.body else { return answer }
         let data = std.json.Value.parse(text) ?? .Null

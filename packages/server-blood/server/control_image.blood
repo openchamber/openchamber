@@ -17,7 +17,7 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
     metadata: std.sync.Mutex<u64>, session_work: std.sync.Mutex<SessionWorkOwner>, quota: std.sync.Mutex<ocquota.Registry>,
     home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response needs { occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
     if call.caller is .Hub(_) && meta.route_id != 183 && call.action != "models.search" { return call_error(call, 403, "Owner access required") }
-    if meta.route_id == 182 && !(call.caller is .Hub(_)) && control_serves(call.action) {
+    if (meta.route_id == 183 || !(call.caller is .Hub(_))) && control_serves(call.action) {
         return control_service(call, launch, meta, pages, writes, queue)
     }
     let config = control_scoped(launch, call)
@@ -28,6 +28,12 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
     let project = field_text(call.input, "projectId").trim()
     let timed = (meta.route_id == 182 || meta.route_id == 183) && (call.action == "schedule.list" || call.action == "schedule.run" || timer_edit(call.action))
     let local_timer = timed && meta.route_id == 182 && field_text(queue_value(call.input,"target"),"kind") == "local"
+    if meta.route_id == 182 && call.action.starts_with("knowledge.") && !dir.is_empty() && !project.is_empty() {
+        return call_error(call, 400, "Provide only one of projectId or directory")
+    }
+    if meta.route_id == 182 && call.action.starts_with("knowledge.") && !dir.is_empty() && !ocdirlock.rooted(dir) {
+        return call_error(call, 400, "An absolute project or calling-session directory is required")
+    }
     if (!dir.is_empty() && dir != config.root && !(timed && timer_directory(config,dir))) || (!call.directory.is_empty() && call.directory != config.root) ||
         (!local_timer && !(call.input.get("target") ?? .Null).is_null()) { return call_error(call, 403, "Directory not authorized") }
     let folder_write = meta.route_id == 182 && (call.action == "folder.create" || call.action == "folder.move")
@@ -144,8 +150,7 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
         if !provider.is_empty() && provider != "builtin" { return call_error(call,503,"Browser provider unavailable") }
         return browser_call(call,meta,config,pages)
     }
-    if meta.route_id == 182 && call.action == "projects.list" && dir.is_empty() && project.is_empty() &&
-        owner_project_list(call, config, req.header("cookie").is_some()) {
+    if call.action == "projects.list" && config.supervised.is_none() && config.move_session.is_empty() && config.satellite.is_empty() {
         let listing = std.json.object()
         listing.push("projects", project_rows(doc, config.root, chats_root(config)))
         return call_data(call, listing.finish())

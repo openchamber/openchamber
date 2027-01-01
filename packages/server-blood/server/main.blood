@@ -901,7 +901,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
             }
             let reviewing = fork {
                 if review_enabled(config) {
-                    let file = std.path.join(config.profile.path, project_state(config,config.root,REVIEWS))
+                    let file = std.path.join(config.profile.path, REVIEWS)
                     let active = std.sys.Fs.exists(file) ?? false
                     loop {
                         if !active { let _ = review_wake.recv() ?? break }

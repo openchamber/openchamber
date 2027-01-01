@@ -76,6 +76,8 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
                 let (status, headers, body) = response.into_parts()
                 let mime = if e.seeded { "text/event-stream" } else { "application/json" }
                 ok = status == 200 && (headers.get("content-type") ?? "").starts_with(mime)
+                // The list only names chats to hide. Events do not wait for it.
+                let blind = !ok && !e.seeded
                 if ok && e.seeded {
                     e.since = now
                     e.connected_once = true
@@ -104,6 +106,11 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
                 e.opening = false
                 if ok { ok = feed_read(mut e.core, socket, body, now) }
                 e.handles.push_linear(move body)
+                if blind {
+                    e.seeded = true
+                    Events.end_read(mut e, now)
+                    ok = true
+                }
             }
             .ReadDone { chunk, .. } => {
                 e.fed = true

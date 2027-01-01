@@ -1,5 +1,12 @@
 namespace server
 
+// Sockets that follow one folder read OpenCode's event as it came.
+priv fn turn_unstamped(payload: std.json.Value) -> std.json.Value {
+    let data = payload.get("data") ?? .Null
+    if data.get_view("openchamberTurn").is_none() { return payload.clone() }
+    fork_replace(payload, "data", service_replace(data, "openchamberTurn", .None))
+}
+
 // Names in the event that ends a turn which message the turn answered. Windows
 // and paired machines read it from `openchamberTurn`.
 priv struct TurnStamps {

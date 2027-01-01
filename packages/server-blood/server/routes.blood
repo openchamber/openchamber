@@ -911,7 +911,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                     else { restore_device(fields, config, mut current) }
                 }
             }
-            if _meta.route_id != 2210 && _meta.route_id != SYSTEM_INFO && _meta.route_id != 1783 && config.web_session && req.header("cookie").is_some() {
+            if _meta.route_id != 2210 && _meta.route_id != SYSTEM_INFO && _meta.route_id != 1783 && !agent_callback(_meta.route_id) && config.web_session && req.header("cookie").is_some() {
                 let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
                 if local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") &&
                     !restore_browser(if (forward_proxy(_meta.route_id) || projection_route(_meta.route_id)) && fields.get("cookie").is_some() { forward_without_authorization(fields) } else { fields.clone() },

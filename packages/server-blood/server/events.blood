@@ -211,7 +211,7 @@ priv fn live_event(mut e: Events, delivery: ocevents.Delivery, payload: std.json
     for peer in mut e.sockets {
         if !peer.ready { continue }
         if !peer.folder.is_empty() {
-            if delivery.audience == peer.folder { event_frame(mut peer, delivery.scoped(payload)) }
+            if delivery.audience == peer.folder { event_frame(mut peer, delivery.scoped(turn_unstamped(payload))) }
             continue
         }
         if !peer.deltas.enabled { event_frame(mut peer, delivery.ws); continue }
@@ -325,6 +325,10 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
         let extra = "data: {\"directory\":${std.json.encode(accepted.directory)},\"payload\":${std.json.encode(busy)}}"
         if e.hub.accept(.Host, extra, placement) is .Some(delivery) {
             let heard = observe_event(pages, busy)
+            if turns_kept(config) {
+                let at = if accepted.directory == "global" { if placement.is_empty() { config.root.clone() } else { placement.clone() } } else { accepted.directory.clone() }
+                queue.with_mutex { mut owner => turn_event(mut owner.turns, busy, at, machine_time()) }
+            }
             live_event(mut e, delivery, busy, now)
             show_notices(mut e, heard.each, delivery.audience)
             show_notices(mut e, heard.changed)
@@ -349,14 +353,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     }
     if !config.inside.permission.is_empty() { pages.with_mutex { mut p => space_chat_seen(mut p,payload) } }
     linear_admitted(config,pages,payload,accepted.sse,now)
-    let follow_up = accepted.directory == config.root ||
-        (accepted.directory == "global" && global_follow_up(config, pages, payload))
-    if follow_up {
-        pages.with_mutex { mut p =>
-            if p.review_watching { review_observe(mut p,payload) }
-        }
-    } else if accepted.directory == "global" && event_farewell(payload) && review_enabled(config) &&
-        global_follow_up(config,pages,payload,true) {
+    if review_enabled(config) {
         pages.with_mutex { mut p => if p.review_watching { review_observe(mut p,payload) } }
     }
     if accepted.directory == config.root {

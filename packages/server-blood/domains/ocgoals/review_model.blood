@@ -63,7 +63,9 @@ priv fn run_json(run: ReviewRun, private_fields: bool) -> str {
         if run.send is .Some(send) {
             out.push("{\"sessionID\":${quoted(send.sessionID)},\"text\":${quoted(send.text)},\"context\":${std.json.encode(send.context)}")
             if send.messageID is .Some(id) {
-                out.push(",\"messageID\":${quoted(id)},\"contextIDs\":${std.json.encode(send.contextIDs)},\"afterIdleID\":${std.json.encode(send.afterIdleID)}")
+                out.push(",\"messageID\":${quoted(id)}")
+                if send.contextIDs is .Some(keys) { out.push(",\"contextIDs\":${std.json.encode(keys)}") }
+                out.push(",\"afterIdleID\":${std.json.encode(send.afterIdleID)}")
             }
             if send.settle is .Some(status) { out.push(",\"settle\":${quoted(status)}") }
             out.push("}")
@@ -200,7 +202,8 @@ priv fn new_run(body: std.json.Value, now: u64) -> ReviewRun fails { Reply } {
 }
 
 pub fn validate_start(body: std.json.Value, now: u64) -> Option<Reply> {
-    match new_run(body, now) {
+    let parsed = try new_run(body, now)
+    match parsed {
         .Ok(_) => .None,
         .Err(reply) => .Some(move reply),
     }

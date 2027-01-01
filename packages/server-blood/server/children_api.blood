@@ -158,7 +158,7 @@ priv fn children_get(config: Access, path: str) -> Option<(u64, str)> needs { ht
     req = req.with_header("accept", "application/json") ?? return .None
     req = req.with_header("accept-encoding", "identity") ?? return .None
     let response = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
-        connect_ms: 15000, headers_ms: 15000, idle_ms: 15000, total_ms: 15000,
+        connect_ms: 15000, headers_ms: 300000, idle_ms: 300000, total_ms: 300000,
     })) ?? return .None
     let status = response.status.to_u64()
     if status < 200 || status >= 300 { return .Some((status, "")) }

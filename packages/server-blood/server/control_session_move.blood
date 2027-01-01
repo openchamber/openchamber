@@ -8,6 +8,9 @@ priv fn control_session_move(req: http.Request, call: occaller.Call, config: Acc
     // The launcher pins the only movable session. It is not a caller identity.
     let id = field_text(call.input,"sessionId").trim()
     if id.is_empty() { return call_error(call,400,"sessionId is required") }
+    if (service_session(config,id) catch { ServiceStop { .. } => std.json.Value.Null }).get_view("location").is_none() {
+        return call_error(call,400,"The session has no directory to move from")
+    }
     if meta.route_id != 182 || call.action != "session.moveToWorktree" || !(call.caller is .Cli(_)) ||
         id != config.move_session || req.query().len != 0 || !config.git_writes ||
         pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) {

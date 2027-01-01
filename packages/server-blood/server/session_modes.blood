@@ -14,6 +14,8 @@ priv struct ModeWork {
     // Chats whose kept mode is being looked up.
     priv kept: Set<str> = Set.new()
     priv tell: bool = false
+    // The archive an older version kept in a file is still to be handed over.
+    priv archive: bool = true
 }
 
 priv const MODE_LINEAGE: u64 = 32
@@ -53,7 +55,7 @@ priv fn mode_event(mut p: Pages, payload: std.json.Value, directory: str) {
     p.modes.jobs.push(ModeJob { task, id, directory: folder })
 }
 
-priv fn mode_calls(w: ModeWork, now: u64) -> bool { !w.jobs.is_empty() || w.tell || w.runtime.due(now) }
+priv fn mode_calls(w: ModeWork, now: u64, online: bool = false) -> bool { (w.archive && online) || !w.jobs.is_empty() || w.tell || w.runtime.due(now) }
 
 priv fn mode_patch(mode: ocpermissions.Mode) -> std.json.Value {
     std.json.Value.parse("{\"permissions\":{\"mode\":\"${mode.name()}\"}}") ?? .Null
@@ -152,8 +154,10 @@ priv fn mode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
         let (jobs, tell) = pages.with_mutex { mut p =>
             (std.mem.take(mut p.modes.jobs), std.mem.replace(mut p.modes.tell, false) || p.modes.runtime.due(machine_time()))
         }
+        let archive = pages.with_mutex { mut p => p.connected && std.mem.replace(mut p.modes.archive, false) }
+        if archive { archive_migrate(opencode_here(config, pages)) }
         if jobs.is_empty() && !tell {
-            bells_rest(bells, .Modes, !pages.with_mutex({ mut p => mode_calls(p.modes, machine_time()) }), 20000000)
+            bells_rest(bells, .Modes, !pages.with_mutex({ mut p => mode_calls(p.modes, machine_time(), p.connected) }), 20000000)
             continue
         }
         let here = opencode_here(config, pages)

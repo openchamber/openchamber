@@ -177,6 +177,7 @@ priv fn control(node: bool, access: Access, body: std.json.Value, input: std.jso
     for tool in ["openchamber_terminal", "openchamber_actions"] {
         if listed(tool, action) { return refuse(403, "$action is available only to agents through the $tool tool", "") }
     }
+    if action == "secret.list" { return refuse(403, "secret.list is available only to agents through the openchamber_secret tool", "") }
     if hub && !access.allow_files && action == "lead.poolDetails" && (try input.get("artifactId")).is_ok() {
         return refuse(403, "The administrator turned off sharing squad attachments between machines.", "enterprise_mode")
     }
@@ -224,7 +225,10 @@ pub fn admit(route: Route, access: Access, body: str) -> Result<Call, Reply> {
     if access.cancelled { return refuse(499, "Request cancelled", "") }
     if body.len() > 1048576 { return refuse(413, "Request entity too large", "") }
     let payload = std.json.decode<std.json.Value>(body) ?? .Null
-    if !(payload is .Object { .. }) { return refuse(400, "Invalid request body", "") }
+    if !(payload is .Object { .. }) {
+        if route is .Agent { return refuse(400, "Invalid request body", "") }
+        payload = std.json.object().finish()
+    }
     let input = payload.get("input") ?? .Null
     if !(input is .Object { .. }) { input = std.json.object().finish() }
     if access.authority is .Plugin(invocation) {

@@ -1,14 +1,13 @@
 namespace server
 
-// Project-context streams are bearer-only. Recheck the ticket at delivery
-// and never queue a plan for a future connection.
+// Recheck the ticket at delivery and never queue a plan for a future connection.
 priv fn knowledge_show(pages:std.sync.Shared<std.sync.Mutex<Pages>>, frame:str) -> bool needs { http.SseHub, std.sys.Clock } {
     pages.with_mutex { mut p =>
         if p.admission.closed { return false }
         let now = std.sys.Clock.now()
         let sent = false
         p.browser_commands.beats.for_each { request, beat =>
-            if p.calls.lookup(beat.conn.slot) is .Some(ticket) && ticket.id == request && ticket.browser == 0 &&
+            if p.calls.lookup(beat.conn.slot) is .Some(ticket) && ticket.id == request &&
                 (ticket.until == 0 || ticket.until > now) && http.SseHub.push_to(beat.conn,http.SseFrame.data(frame.clone())) {
                 sent = true
             }
@@ -40,7 +39,7 @@ priv fn control_knowledge(call:occaller.Call, launch:Access, meta:http.RequestMe
     }
     let id = ocknowledge.project_id(config.root)
     let project = field_text(call.input,"projectId").trim()
-    if !project.is_empty() && project != id { return call_error(call,404,"Project not found: $project") }
+    if !project.is_empty() && project != id { return call_error(call,404,"Project not found") }
     if project.is_empty() && field_text(call.input,"directory").trim().is_empty() && call.directory.is_empty() {
         return call_error(call,400,"An absolute project or calling-session directory is required")
     }

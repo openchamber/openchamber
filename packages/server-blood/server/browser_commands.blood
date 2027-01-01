@@ -249,7 +249,7 @@ priv fn control_tick(mut p: Pages, notices: Vec<str>, scheduled: Vec<ScheduleNot
 
 priv fn browser_stream(meta: http.RequestMeta, req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Outcome needs { http.SseHub, std.sys.Random, std.sys.Clock } {
-    let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Abort)
+    let id = (std.Uuid.v4() ?? return .Abort).text()
     let args = parameters(req) ?? return .Reply(problem(400,"Invalid query"))
     let capable = false
     let fields = request_headers(req) ?? return .Abort

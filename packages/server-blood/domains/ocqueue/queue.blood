@@ -209,7 +209,6 @@ priv fn discard(mut q: Queue, i: u64, j: u64) {
 priv fn existing(q: Queue, session: str, item: Item) -> Option<str> fails { Error } {
     for r in q.state.receipts {
         if r.session != session { continue }
-        if item.client_key.is_some() && r.key == item.client_key { return .Some(r.id.clone()) }
         if r.id == item.id || r.message_id == item.message_id { fail .Conflict }
     }
     for d in q.state.doubts {

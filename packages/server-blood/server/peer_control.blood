@@ -107,6 +107,10 @@ priv fn peer_create(req: http.Request, call: occaller.Call, config: Access, meta
         .Ok(value) => value.clone(),
         .Err(reason) => return call_reply(occaller.finish(call,.Error(reason.clone()))),
     }
+    // A chat nobody over there owns is still told which computer it works on.
+    if remote.is_none() {
+        remote = .Some(RemoteWork { owner:ocdispatch.Remote { hub:peer.server_id.clone(),label:peer_label(config,peer.client_id),session:"" },own:false,returns:false })
+    }
     let snapshot = reader.with { mut state => state.read(ocsettings.Options { home:config.profile.path.clone(),cwd:config.root.clone() }) }
     if snapshot.settings == .Unavailable || snapshot.settings == .Invalid || snapshot.preferences == .Unavailable || snapshot.preferences == .Invalid {
         return call_error(call,503,"Settings unavailable")

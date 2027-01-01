@@ -282,7 +282,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
     }
     head.headers.remove("x-oc-signed-out")
     head.headers.remove("x-oc-no-etag")
-    if head.headers.get("cache-control") == .Some("no-store") && !web_private(ask.path) { head.headers.remove("cache-control") }
+    if head.headers.get("cache-control") == .Some("no-store") && (!web_private(ask.path) || (ask.path == "/api/permission-auto-accept" && head.status != 200)) { head.headers.remove("cache-control") }
     if web_squeezes(rules, ask, head.headers.get("content-type") ?? "", head.headers.get("cache-control") ?? "",
         head.headers.get("content-range").is_some()) { web_vary(mut head.headers, "Accept-Encoding") }
 }

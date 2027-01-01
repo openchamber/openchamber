@@ -3,7 +3,7 @@ namespace ocgoals
 @derive(Copy)
 pub enum ReviewError { Invalid, Storage, Denied }
 
-pub enum ReviewRotate { Rotated, Aborted, Failed }
+pub enum ReviewRotate { Rotated, Aborted, Failed, AlreadyRotated }
 
 pub struct ReviewNotice {
     pub original: str,
@@ -61,7 +61,7 @@ pub fn Reviews.open(data_dir: str, epoch: str, now: u64) -> Reviews needs { std.
         std.sys.IoError { .. } => fail .Storage,
     }
     let root = std.json.Value.parse_bytes(bytes.view_of()) ?? .Null
-    let revision = if root.is_object() { file_revision(root) } else { .None }
+    let revision = if root.is_object() { file_revision(root) } else { Option<u64>.None }
     let rows = field(root, "runs")
     if !root.is_object() || revision is .None || !rows.is_array() {
         let backup = "$path.corrupt-$now"
@@ -198,21 +198,22 @@ priv fn prune(mut s: Reviews) {
 }
 
 pub fn Reviews.start(mut s: Reviews, body: std.json.Value, now: u64) -> Reply needs { std.sys.Fs } {
-    let run = match new_run(body, now) {
+    let parsed = try new_run(body, now)
+    let run = match parsed {
         .Ok(value) => value,
         .Err(reason) => return reason,
     }
-    if s.holds(run.originalSessionID) { return error(409, "an auto-review is already running for this session") }
-    let candidate = s.clone()
     let original = run.originalSessionID.clone()
     let directory = run.directory.clone()
+    if s.holds(original) { return error(409, "an auto-review is already running for this session") }
+    let candidate = s.clone()
     let slot = ReviewSlot { run, due: if s.connected { .Some(now) } else { .None } }
     if locate(s, original) is .Some(i) { candidate.slots[i] = slot }
     else { candidate.slots.push(slot) }
     prune(mut candidate)
-    commit_reviews(mut candidate, original, directory, false) ?? return error(500, "Failed to start the auto-review")
+    commit_reviews(mut candidate, original.clone(), directory, false) ?? return error(500, "Failed to start the auto-review")
     s = move candidate
-    mutation(s, run.originalSessionID.clone())
+    mutation(s, original)
 }
 
 pub fn Reviews.remove(mut s: Reviews, original: str, now: u64) -> Reply needs { std.sys.Fs } {

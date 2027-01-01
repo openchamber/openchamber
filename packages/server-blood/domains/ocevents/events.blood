@@ -203,5 +203,5 @@ pub fn Hub.accept(mut h: Hub, owner: Owner, block: str, placement: str = "") -> 
 }
 
 pub fn Delivery.scoped(d: Delivery, payload: std.json.Value) -> str {
-    if d.directory == d.audience { d.ws.clone() } else { frame(payload, d.event_id, d.audience) }
+    frame(payload, d.event_id, d.audience)
 }

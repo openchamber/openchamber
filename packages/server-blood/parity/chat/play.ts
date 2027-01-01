@@ -79,8 +79,6 @@ export class Names {
       .replace(/queued-\d{13}-[a-z0-9]+/g, (all) => this.name('queued', all))
       .replace(/attachment-(\d{13}|queued|<queued)[-a-z0-9 >]*/g, (all) => this.name('attachment', all))
       .replace(/\b(msg|ses|frm|per|evt|prt)_(?!stub|scene)[A-Za-z0-9]{12,}\b/g, (all, kind: string) => this.name(kind, all))
-      // How much SQLite keeps in its log depends on when it last folded it in.
-      .replace(/("sizeBytes":)[1-9]\d*/g, '$1"<size>"')
       .replace(/\bevt_stub\d+/g, (all) => this.name('event', all))
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (all) => this.name('uuid', all))
       .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
@@ -91,7 +89,9 @@ export class Names {
     if (typeof value === 'number') return Math.abs(value - Date.now()) < 86_400_000 ? '<now>' : value;
     if (typeof value === 'string') return this.text(value);
     if (Array.isArray(value)) return value.map((item) => this.value(item));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries('blockedStreak' in value ? { ...value, id: '<goal>' } : value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([key, item]) => [this.text(key), key === 'durationMs' && typeof item === 'number' ? '<ms>' : this.value(item)]));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries('blockedStreak' in value ? { ...value, id: '<goal>' } : value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([key, item]) => [this.text(key), key === 'durationMs' && typeof item === 'number' ? '<ms>'
+      // How much SQLite keeps in its log depends on when it last folded it in.
+      : key === 'sizeBytes' && typeof item === 'number' && item > 0 ? '<size>' : this.value(item)]));
     return value;
   }
 }
@@ -186,6 +186,8 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
       if (login?.ok) {
         cookie = login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
         for (let wait = 0; wait < 100 && !stub.connected(); wait += 1) await Bun.sleep(50);
+        // The first look at the running chats and the notices of it are over by now.
+        await Bun.sleep(300);
         await socket('main', '/api/global/event/ws', 'owner', (line) => { gather.raw.push(line); });
         return;
       }
@@ -275,7 +277,9 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
   const reads: string[] = [];
   const took: Took[] = [];
   const waiting = new Map<string, Promise<Took>>();
-  const sent = () => writes().map((item) => `${item.method} ${item.path} ${JSON.stringify(item.body)}`);
+  // The new server names its prompts itself, so that a repeated request cannot arrive twice.
+  const plain = (item: { path: string; body?: unknown }) => { const { id: _id, ...rest } = item.body as Record<string, Json>; return rest; };
+  const sent = () => writes().map((item) => `${item.method} ${item.path} ${JSON.stringify(/\/prompt(\?|$)/.test(item.path) && item.body && typeof item.body === 'object' && !Array.isArray(item.body) ? plain(item) : item.body)}`);
   try {
     await start();
     // Both servers rewrite the profile of a new start. Scenes begin after that.
@@ -346,7 +350,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     if (process.env.PARITY_TIME) console.error(`${scene.id}: start ${(clock[1] as number) - (clock[0] as number)} ms, scene ${Date.now() - (clock[1] as number)} ms`);
     const tidy = (line: string) => JSON.stringify(names.value(parse(line)));
     // Background writers announce themselves when they are done, so their order against the turn is chance.
-    const aside = /"type":"(openchamber:session-metadata|openchamber:session-assist|session\.metadata\.updated|openchamber:session-todos)"|"phase":"idle"/;
+    const aside = /"type":"(openchamber:session-metadata|openchamber:session-assist|session\.metadata\.updated|openchamber:session-todos|openchamber:render-later\.updated)"|"phase":"idle"/;
     // So is the order of a queue against the events of OpenCode, but not the order of its own changes.
     const queued = /"type":"openchamber:message-queue/;
     const all = sent().map((line) => { const [method, where, ...rest] = line.split(' '); return names.text(clean(`${method} ${where} ${JSON.stringify(names.value(parse(rest.join(' '))))}`)); });

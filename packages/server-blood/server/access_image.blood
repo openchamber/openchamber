@@ -245,6 +245,8 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
         if name == "x-opencode-directory" || name == "x-opencode-directory-encoding" { continue }
         if forward_proxy(route) && (name.starts_with("x-opencode-") || name.starts_with("x-openchamber-")) &&
             name != RELAY_PROOF && name != RELAY_MARKER && !name.starts_with("x-openchamber-embedded-") { continue }
+        // The secret card asks whether its way here is protected.
+        if name == "x-forwarded-proto" && (route == 293 || route == 298) { continue }
         if name.starts_with("x-forwarded-") || name == "forwarded" || name == "x-real-ip" ||
             name == "cf-connecting-ip" || name == "true-client-ip" ||
             name.starts_with("x-opencode-") || name.starts_with("x-openchamber-") {
@@ -772,7 +774,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400, "Ambiguous credentials"))
         }
-        if !valid { return .Reply(problem(401, "Authentication required")) }
+        if !valid && hub(req, config).is_none() { return .Reply(problem(401, "Authentication required")) }
         return .Proceed
     }
     if req.route_id == 287 {
@@ -817,7 +819,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             if !valid && req.route_id >= 193 { return .Reply(problem(403, "Owner access required")) }
             return .Proceed
         }
-        if req.route_id == 183 && valid { return .Reply(problem(403, "Paired hub required")) }
+        if req.route_id == 183 && valid { return .Reply(problem(403, "This route accepts paired hub agent actions only.")) }
         if mcp_route(req.route_id) {
             if !valid && req.route_id >= 188 { return .Reply(problem(403, "Owner access required")) }
             return .Proceed

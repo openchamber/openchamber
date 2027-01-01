@@ -234,20 +234,22 @@ priv fn knowledge_sync(req: http.Request, meta: http.RequestMeta, config: Access
     // explicit request scope. knowledge_write checks the session in Core.
     let scope = if request_folder(req).is_empty() { project_for_folder(config, ask.directory) } else { config.clone() }
     if knowledge_refusal(scope, ask.session, ask.directory) is .Some(answer) { return answer }
-    let .Some(row) = queue_target(scope,ask.session) else {
-        if scope.checkout_pin.is_some() { return chat_foreign() }
-        return json(200, r#"{"synced":false}"#)
-    }
+    let found = queue_target(scope,ask.session)
+    if found.is_none() && scope.checkout_pin.is_some() { return chat_foreign() }
+    let row = found ?? std.json.object().finish()
     let done = knowledge_write(scope, meta, pages, ask, row)
     json(200, "{\"synced\":$done}")
 }
 
 priv fn knowledge_write(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     ask: ocknowledge.SyncRequest, row: std.json.Value) -> bool needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let standing = team_sync(config,row)
+    let known = field_text(row,"id") == ask.session
+    let standing = if known { team_sync(config,row) } else { true }
     let owner = knowledge_owner(config, ask.session)
-    let stored = ocknowledge.Metadata.Read { scope:owner.clone(),json:(row.get("metadata") ?? std.json.object().finish()).encode() }
-    let tools = render_guidance(config,row,"",pages)
+    let stored = if known {
+        ocknowledge.Metadata.Read { scope:owner.clone(),json:(row.get("metadata") ?? std.json.object().finish()).encode() }
+    } else { ocknowledge.Metadata.Missing }
+    let tools = if known { render_guidance(config,row,"",pages) } else { [] }
     let pinned = ocknowledge.pinned_text(owner, stored, ocknowledge.Sources { profile: config.profile.path.clone(),
         root: knowledge_root(config), now_ms: (std.sys.Clock.wall().ns / 1000000).to_u64(), checkout: true })
     let path = "/api/experimental/session/${ask.session}/instructions/entries"
@@ -273,7 +275,7 @@ priv fn knowledge_write(config: Access, meta: http.RequestMeta, pages: std.sync.
         if result is .Some(answer) && answer.status >= 200 && answer.status < 300 { continue }
         ok = false
     }
-    ok && standing && pinned.is_some()
+    ok && standing && (pinned.is_some() || !known)
 }
 
 priv fn knowledge_put(config: Access, path: str, value: str) -> Option<http.ClientRequest> {
@@ -307,7 +309,7 @@ priv fn knowledge_pin(req: http.Request, meta: http.RequestMeta, launch: Access,
     let saved = if result is .Some(answer) { answer.status == 204 } else { false }
     if !saved { return knowledge_reply(update.finish(owner, failed)) }
     let event = "{\"type\":\"openchamber:session-metadata\",\"properties\":{\"sessionID\":${std.json.encode(ask.session)},\"metadata\":${update.metadata}}}"
-    pages.with_mutex { mut p => p.routing_events.push(event.clone()) }
+    pages.with_mutex { mut p => p.folder_events.push((ask.directory.clone(), event.clone())) }
     knowledge_reply(update.finish(owner, .Success))
 }
 

@@ -231,6 +231,8 @@ priv fn control_submit(call: occaller.Call, input: std.json.Value, config: Acces
         if !home.is_empty() { folder = home }
     }
     let payload = control_payload(input, folder)
+    // A chat that writes to itself is not named as the sender.
+    if !call.session.is_empty() && (call.action != "session.send" || id != call.session) { payload = fork_replace(payload, "promptedBySessionId", .Str(call.session.clone())) }
     let started = machine_time()
     let result = std.json.Value.Null
     if create { result = service_create(config, meta, pages, payload, false)? } else {

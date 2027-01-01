@@ -375,10 +375,7 @@ priv fn Index.record(mut x: Index, row: std.json.DocNode, expected: str) -> bool
         }
         if meta.get("openchamber") is .Some(link) {
             kind = text(link, "kind")
-            let remote = kind == .Some("operator-child") && link.get("remoteOwner") is .Some(owner) &&
-                !(text(owner, "hub") ?? "").is_empty() && !(text(owner, "sessionId") ?? "").is_empty() &&
-                text(owner, "hubLabel").is_some()
-            if parent.is_empty() && !remote && (kind == .Some("workflow-agent") || kind == .Some("operator-child")) {
+            if parent.is_empty() && (kind == .Some("workflow-agent") || kind == .Some("operator-child")) {
                 parent = text(link, "parentID") ?? ""
             }
         }

@@ -1040,12 +1040,6 @@ priv fn queue_change_apply(mut q: QueueOwner, config: Access, id: str, op: Queue
     }
     let answer = std.json.object()
     if op is .Cancel(key) && q.web_receipts.contains("$id:$key") { return problem(409, "message was already sent") }
-    if op is .Add(item) && item.client_key is .Some(key) && q.web_receipts.lookup("$id:$key") is .Some(sent) {
-        answer.push("itemId", .Str(sent.clone()))
-        answer.push("revision", std.json.Value.from_u64(q.visible_revision))
-        answer.push("session", q.session(id))
-        return json(200, std.json.encode(answer.finish()))
-    }
     let next = q.queue.clone()
     queue_apply(mut next, id, q.root, op, mut answer) catch {
         ocqueue.Error.Missing => return problem(404, "queued message not found"),
