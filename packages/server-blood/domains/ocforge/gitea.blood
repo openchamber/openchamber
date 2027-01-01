@@ -1,0 +1,552 @@
+namespace ocforge
+
+// Reads and writes on Gitea and Forgejo, as gitea/resources.ts does them.
+pub struct Repo { raw: std.json.Value, project: std.json.Value }
+priv struct Net { primary: Repo, target: Repo, targets: Vec<Repo> }
+priv struct Found { target: Repo, raw: std.json.Value, request: std.json.Value, net: Net }
+pub fn Repo.same(a: Repo, other: Repo) -> bool { t(a.project, "id") == t(other.project, "id") }
+
+pub fn api_of(session: Session) -> Api { Api { provider: session.provider.clone(), origin: session.instance.clone(), token: session.token.clone() } }
+priv fn odd(message: str) -> Fail { provider_error(message) }
+priv fn missing(message: str) -> Fail { provider_error(message, 404) }
+priv fn repo_path(project: std.json.Value) -> str { "/repos/${component(t(project, "owner"))}/${component(t(project, "name"))}" }
+priv fn id_of(repo: Repo) -> i64 { int(g(repo.raw, "id")) ?? -1 }
+
+// The repository a remote address names on this host, or nothing.
+priv fn gitea_remote(raw: str, api: Api, ssh: str) -> Option<(str, str)> needs { Host } {
+    let value = trim(raw)
+    let home = parse_url(api.origin) ?? return .None
+    let path = ""
+    if !value.contains("://") {
+        let (user, host, rest) = scp_parts(value) ?? return .None
+        if rest.starts_with("/") { return .None }
+        let name = lower(host)
+        let address = if ssh.is_empty() { ("", 0u64) } else { ssh_address(ssh) ?? ("", 0) }
+        if name != lower(home.hostname) && !(address.0 == name && address.1 == 22) && !reaches(name, lower(home.hostname), .Some(user)) { return .None }
+        path = rest
+    } else {
+        let u = parse_url(value) ?? return .None
+        let web = u.protocol == "http:" || u.protocol == "https:"
+        if u.protocol == "http:" && home.protocol != "http:" || !web && u.protocol != "ssh:" && u.protocol != "git+ssh:" { return .None }
+        let address = if ssh.is_empty() { ("", 0u64) } else { ssh_address(ssh) ?? ("", 0) }
+        let port = if u.port.is_empty() { 22u64 } else { std.num.parse_u64(u.port) ?? 0 }
+        let hit = if web { lower(u.host()) == lower(home.host()) } else { lower(u.hostname) == lower(home.hostname) || address.0 == lower(u.hostname) && address.1 == port }
+        if !hit || web && (!u.username.is_empty() || !u.password.is_empty()) || !u.search.is_empty() || !u.hash.is_empty() { return .None }
+        path = unescape(u.path) ?? return .None
+    }
+    while path.starts_with("/") { path = tail(path, 1) }
+    while path.ends_with("/") { path = cut(path, 0, path.len() - 1) }
+    let parts: Vec<str> = []
+    for x in without_git(path).split("/") { if !x.is_empty() { parts.push(x.clone()) } }
+    if parts.len() != 2 { return .None }
+    for x in parts { if x == "." || x == ".." || !ssh_word(x, "_.-") { return .None } }
+    .Some((parts[0].clone(), parts[1].clone()))
+}
+priv fn show_repo(api: Api, path: str, remote: str = "") -> Repo needs { Host } fails { Fail } {
+    let raw = gitea_get(api, path)?
+    let project = if int(g(raw, "id")).is_some() { gitea_project(api, raw, remote) } else { undef() }
+    if is_undef(project) { fail odd("${label(api.provider)} returned an invalid repository") }
+    Repo { raw, project }
+}
+priv fn folder_repos(session: Session, directory: str, remote: str) -> Vec<Repo> needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let remotes = arr(Host.remotes(directory)?)
+    let order: Vec<str> = []
+    if !remote.is_empty() { order.push(remote.clone()) } else {
+        let tracking = Host.tracking(directory)
+        let lead = if spot(tracking, "/") is .Some(i) && i > 0 { cut(tracking, 0, i) } else { "" }
+        for name in [lead, "origin", "upstream"] { if !name.is_empty() && !order.contains(name) { order.push(name.clone()) } }
+        for x in remotes { if !t(x, "name").is_empty() && !order.contains(t(x, "name")) { order.push(t(x, "name")) } }
+    }
+    let seen: Vec<str> = []
+    let out: Vec<Repo> = []
+    for name in order {
+        for x in remotes {
+            if t(x, "name") != name { continue }
+            let push = if t(x, "pushUrl").is_empty() { t(x, "fetchUrl") } else { t(x, "pushUrl") }
+            let (owner, repo) = gitea_remote(push, api, session.ssh) ?? gitea_remote(t(x, "fetchUrl"), api, session.ssh) ?? break
+            if seen.contains(lower("$owner/$repo")) { break }
+            seen.push(lower("$owner/$repo"))
+            let item = show_repo(api, "/repos/${component(owner)}/${component(repo)}", name)?
+            let known = false
+            for y in out { if y.same(item) { known = true } }
+            if !known { out.push(item) }
+            break
+        }
+    }
+    if out.is_empty() { fail Fail { message: "No ${label(api.provider)} repository found for the repository remotes", code: "GITEA_NO_REPOSITORY", kind: "provider-error" } }
+    out
+}
+priv fn with_parents(api: Api, sources: Vec<Repo>, complete: bool) -> Vec<Repo> needs { Host } fails { Fail } {
+    let out = [x.clone() for x in sources]
+    for source in sources {
+        let parent = g(source.raw, "parent")
+        let .Some(id) = int(g(parent, "id")) else { continue }
+        let known = false
+        for x in out { if id_of(x) == id { known = true } }
+        if known { continue }
+        let more = show_repo(api, "/repositories/$id") catch { Fail { message, code, status, upstream, kind, .. } => {
+            if status == 401 || complete { fail Fail { message, code, status, upstream, kind } }
+            continue
+        } }
+        out.push(more)
+    }
+    out
+}
+priv fn network(session: Session, directory: str, project: std.json.Value, remote: str, complete: bool = false, linked: bool = false) -> Net needs { Host } fails { Fail } {
+    let api = api_of(session)
+    if linked && !gone(project) {
+        let one = show_repo(api, repo_path(project))?
+        return Net { primary: one.clone(), target: one.clone(), targets: [one] }
+    }
+    let primary = folder_repos(session, directory, remote)?[0].clone()
+    let targets = with_parents(api, [primary.clone()], complete || !gone(project))?
+    if gone(project) { return Net { primary, target: targets[0].clone(), targets } }
+    for x in targets {
+        if lower(t(x.project, "owner")) == lower(t(project, "owner")) && lower(t(x.project, "name")) == lower(t(project, "name")) { return Net { primary, target: x.clone(), targets } }
+    }
+    fail missing("${label(api.provider)} repository is outside the bound repository network")
+}
+priv fn need_pull(api: Api, raw: std.json.Value, project: std.json.Value) -> std.json.Value fails { Fail } {
+    let out = gitea_pull(api, raw, project)
+    if is_undef(out) { fail odd("${label(api.provider)} returned an invalid pull request") }
+    out
+}
+priv fn need_issue(api: Api, raw: std.json.Value, project: std.json.Value) -> std.json.Value fails { Fail } {
+    if !gone(g(raw, "pull_request")) { fail missing("${label(api.provider)} issue #${show(g(raw, "number"))} is a pull request") }
+    let out = gitea_issue(api, raw, project)
+    if is_undef(out) { fail odd("${label(api.provider)} returned an invalid issue") }
+    out
+}
+priv fn viewer_login(api: Api) -> str needs { Host } fails { Fail } {
+    let login = t(gitea_get(api, "/user")?, "login")
+    if login.is_empty() { fail odd("${label(api.provider)} returned an invalid current user") }
+    login
+}
+priv fn read_reviews(api: Api, path: str) -> Vec<std.json.Value> needs { Host } fails { Fail } { gitea_all(api, path, [], "${label(api.provider)} pull request has more reviews than OpenChamber reads")? }
+priv fn read_ci(api: Api, project: std.json.Value, sha: str) -> std.json.Value needs { Host } fails { Fail } {
+    if sha.is_empty() { return .Null }
+    let raw = gitea_get(api, "${repo_path(project)}/commits/${component(sha)}/status", [("limit", "50")]) catch { Fail { message, status, kind, .. } => {
+        if status == 401 { fail Fail { message, status, kind } }
+        return .Null
+    } }
+    gitea_ci(api, raw)
+}
+priv fn find_pull(session: Session, directory: str, number: u64, project: std.json.Value, remote: str, linked: bool = false) -> Found needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let net = network(session, directory, project, remote, true, linked)?
+    let rows: Vec<Repo> = if gone(project) { [x.clone() for x in net.targets] } else { [net.target.clone()] }
+    for target in rows {
+        let raw = gitea_get(api, "${repo_path(target.project)}/pulls/$number") catch { Fail { message, status, kind, .. } => { if status == 404 { continue }; fail Fail { message, status, kind } } }
+        if repo_id(g(raw, "base")) != id_of(target) { fail odd("${label(api.provider)} returned a pull request of another repository") }
+        let request = need_pull(api, raw, target.project)?
+        return Found { target: target.clone(), raw, request, net }
+    }
+    fail missing("${label(api.provider)} pull request #$number was not found")
+}
+// The fork a pull request comes from, or undefined.
+priv fn head_project(api: Api, raw: std.json.Value, target: Repo, targets: Vec<Repo>) -> std.json.Value needs { Host } fails { Fail } {
+    let id = repo_id(g(raw, "head"))
+    if id < 0 || id == id_of(target) { return undef() }
+    for x in targets { if id_of(x) == id { return x.project.clone() } }
+    let inside = gitea_project(api, gg(raw, "head.repo"))
+    if is_undef(inside) { show_repo(api, "/repositories/$id")?.project } else { inside }
+}
+priv struct BranchPull { raw: std.json.Value, history: std.json.Value }
+priv fn branch_hit(raw: std.json.Value, branch: str, ids: Vec<i64>, home: i64) -> bool { t(g(raw, "head"), "ref") == branch && ids.contains(repo_id(g(raw, "head"))) && repo_id(g(raw, "base")) == home }
+priv fn branch_pull(api: Api, target: Repo, branch: str, sources: Vec<Repo>) -> BranchPull needs { Host } fails { Fail } {
+    let ids = [id_of(x) for x in sources]
+    let home = id_of(target)
+    let closed: Vec<std.json.Value> = []
+    let path = "${repo_path(target.project)}/pulls"
+    let base = t(target.project, "defaultBranch")
+    if !base.is_empty() {
+        for source in sources {
+            let head = if id_of(source) == id_of(target) { component(branch) } else { "${component(t(source.project, "owner"))}:${component(branch)}" }
+            let raw = gitea_get(api, "$path/${component(base)}/$head") catch { Fail { message, status, kind, .. } => { if status == 404 { continue }; fail Fail { message, status, kind } } }
+            if branch_hit(raw, branch, ids, home) {
+                if t(raw, "state") == "open" { return BranchPull { raw, history: undef() } }
+                closed.push(raw)
+            }
+        }
+    }
+    for page in 1u64..6 {
+        let got = gitea_page(api, path, [("state", "open"), ("sort", "recentupdate")], page, 50)?
+        for raw in got.items { if branch_hit(raw, branch, ids, home) { return BranchPull { raw: raw.clone(), history: undef() } } }
+        if got.more { continue }
+        for raw in gitea_page(api, path, [("state", "closed"), ("sort", "recentupdate")], 1, 50)?.items { if branch_hit(raw, branch, ids, home) { closed.push(raw.clone()) } }
+        let history = undef()
+        for raw in closed { if is_undef(history) || count(raw, "number") > count(history, "number") { history = raw.clone() } }
+        return BranchPull { raw: undef(), history }
+    }
+    fail odd("${label(api.provider)} repository has more open pull requests than OpenChamber scans for a branch")
+}
+
+pub fn gitea_status(session: Session, directory: str, branch: str, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let sources = folder_repos(session, directory, remote)?
+    let targets = with_parents(api, sources, true)?
+    let first = sources[0].clone()
+    let chosen = undef()
+    let chosen_at = first.clone()
+    let history = undef()
+    let history_at = first.clone()
+    for target in targets {
+        let found = branch_pull(api, target, branch, sources)?
+        if !is_undef(found.raw) { chosen = found.raw.clone(); chosen_at = target.clone(); break }
+        if is_undef(history) && !is_undef(found.history) && repo_id(g(found.history, "head")) == id_of(first) { history = found.history.clone(); history_at = target.clone() }
+    }
+    if is_undef(chosen) { chosen = history; chosen_at = history_at }
+    let remote_name = nul(g(first.project, "remoteName"))
+    if is_undef(chosen) {
+        return obj([("identity", identity_of(api)), ("project", first.project.clone()), ("branch", s(branch)), ("changeRequest", .Null), ("resolvedRemoteName", remote_name), ("defaultBranch", nul(g(first.project, "defaultBranch")))])
+    }
+    let request = need_pull(api, chosen, chosen_at.project)?
+    let ci = read_ci(api, chosen_at.project, t(request, "headSha"))?
+    obj([("identity", identity_of(api)), ("project", chosen_at.project.clone()), ("branch", s(branch)), ("changeRequest", request.clone()), ("ci", ci), ("canMerge", b(t(request, "state") == "open" && flag(request, "mergeable"))),
+        ("resolvedRemoteName", remote_name), ("defaultBranch", nul(g(chosen_at.project, "defaultBranch")))])
+}
+
+pub struct Listing {
+    pub page: u64 = 1
+    pub query: str = ""
+    pub state: str = "open"
+    pub people: str = "any"
+    pub labels: Vec<str> = []
+}
+priv fn list_state(x: str) -> str { match x { "closed" => "closed", "merged" => "closed", "all" => "all", _ => "open" } }
+priv fn sent_labels(labels: Vec<str>) -> str { std.text.join(labels.filter { x => !x.contains(",") }, ",") }
+priv fn carries(item: std.json.Value, labels: Vec<str>) -> bool {
+    for name in labels {
+        let hit = false
+        for x in arr(g(item, "labels")) { if t(x, "name") == name { hit = true } }
+        if !hit { return false }
+    }
+    true
+}
+priv fn paged(items: Vec<std.json.Value>, page: u64, more: bool) -> std.json.Value { obj([("items", list(items)), ("page", n(page)), ("hasMore", b(more))]) }
+priv fn with_people(api: Api, move rows: Vec<(str, str)>, people: str) -> Vec<(str, str)> needs { Host } fails { Fail } {
+    if people == "created" { rows.push(("created_by", viewer_login(api)?)) }
+    if people == "assigned" { rows.push(("assigned_by", viewer_login(api)?)) }
+    rows
+}
+pub fn gitea_pulls(session: Session, directory: str, remote: str, ask: Listing) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let net = network(session, directory, .Null, remote)?
+    let target = net.targets[net.targets.len() - 1].clone()
+    let state = list_state(ask.state)
+    if ask.labels.is_empty() && ask.query.is_empty() && ask.people == "any" && ask.state != "merged" {
+        let got = gitea_page(api, "${repo_path(target.project)}/pulls", [("state", state), ("sort", "recentupdate")], ask.page, 20)?
+        let items: Vec<std.json.Value> = []
+        for raw in got.items { items.push(need_pull(api, raw, target.project)?) }
+        return paged(items, ask.page, got.more)
+    }
+    let labels = sent_labels(ask.labels)
+    let mine = ask.people == "reviewRequested"
+    let rows: Vec<(str, str)> = [("type", "pulls"), ("state", state), ("q", ask.query.clone())]
+    if mine { rows.push(("owner", t(target.project, "owner"))); rows.push(("review_requested", "true")) }
+    rows.push(("labels", labels))
+    if !mine { rows = with_people(api, rows, ask.people)? }
+    let got = gitea_page(api, if mine { "/repos/issues/search" } else { "${repo_path(target.project)}/issues" }, rows, ask.page, 20)?
+    let calls: Vec<Call> = []
+    for x in got.items { if carries(x, ask.labels) && (!mine || int(g(g(x, "repository"), "id")) == .Some(id_of(target))) { calls.push(Call { path: "${repo_path(target.project)}/pulls/${show(g(x, "number"))}" }) } }
+    let items: Vec<std.json.Value> = []
+    for one in gitea_many(api, calls, 4) {
+        let got_one = match one { .Ok(x) => x.value.clone(), .Err(why) => fail why.clone() }
+        if ask.state == "merged" && !flag(got_one, "merged") { continue }
+        items.push(need_pull(api, got_one, target.project)?)
+    }
+    paged(items, ask.page, got.more)
+}
+pub fn gitea_issues(session: Session, directory: str, remote: str, ask: Listing) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let net = network(session, directory, .Null, remote)?
+    let project = net.primary.project.clone()
+    let rows = with_people(api, [("type", "issues"), ("state", list_state(ask.state)), ("q", ask.query.clone()), ("labels", sent_labels(ask.labels))], ask.people)?
+    let got = gitea_page(api, "${repo_path(project)}/issues", rows, ask.page, 20)?
+    let items: Vec<std.json.Value> = []
+    for raw in got.items { if carries(raw, ask.labels) && gone(g(raw, "pull_request")) { items.push(need_issue(api, raw, project)?) } }
+    paged(items, ask.page, got.more)
+}
+
+priv fn read_comments(api: Api, project: std.json.Value, number: u64) -> Vec<std.json.Value> needs { Host } fails { Fail } {
+    let raw = gitea_get(api, "${repo_path(project)}/issues/$number/comments")?
+    if !raw.is_array() { fail odd("${label(api.provider)} returned an invalid comment list") }
+    arr(raw)
+}
+// Issues and pull requests that mention this one.
+priv fn references(api: Api, project: std.json.Value, number: u64) -> Vec<std.json.Value> needs { Host } {
+    let path = "${repo_path(project)}/issues/$number/timeline"
+    let first = gitea_page(api, path, [], 1, 50) ?? return []
+    let events = [x.clone() for x in first.items]
+    if first.more && first.total is .Some(total) {
+        let pages = (total + 49) / 50
+        for index in [if pages > 1 { pages - 1 } else { 0 }, pages] {
+            if index > 1 { let more = gitea_page(api, path, [], index, 50) ?? continue; for x in more.items { events.push(x.clone()) } }
+        }
+    }
+    let out: Vec<std.json.Value> = []
+    for entry in events {
+        let target = g(entry, "ref_issue")
+        let kind = t(entry, "type")
+        let url = t(target, "html_url")
+        if !one_of(kind, ["issue_ref", "pull_ref", "comment_ref"]) || !safe_int(g(target, "number"), -9007199254740991) || url.is_empty() { continue }
+        let comment = if kind == "comment_ref" { g(entry, "ref_comment") } else { undef() }
+        let when = if t(comment, "created_at").is_empty() { t(entry, "created_at") } else { t(comment, "created_at") }
+        let pull = kind == "pull_ref" || g(target, "pull_request").is_object()
+        if !pull && spot(url, "/pulls/") is .Some(i) && lead_number(tail(url, i + 7)) is .Some(rest) { pull = rest.1.is_empty() || one_of(cut(rest.1, 0, 1), ["?", "#", "/"]) }
+        let user = or(g(comment, "user"), g(entry, "user"))
+        let row = obj([("kind", s(if pull { "pull" } else { "issue" })), ("number", g(target, "number")), ("url", s(url)), ("createdAt", text_or_null(when)), ("title", filled_or_undef(target, "title")),
+            ("repo", filled_or_undef(g(target, "repository"), "full_name")), ("author", if t(user, "login").is_empty() { undef() } else { obj([("login", g(user, "login")), ("avatarUrl", filled_or_undef(user, "avatar_url"))]) })])
+        let at_row = out.len()
+        for i in 0..out.len() { if t(out[i], "url") == url { at_row = i } }
+        if at_row == out.len() { out.push(row) } else if when < t(out[at_row], "createdAt") { out[at_row] = row }
+    }
+    by_date(out, "createdAt")
+}
+priv fn with_references(v: std.json.Value, rows: Vec<std.json.Value>) -> std.json.Value { if rows.is_empty() { v.clone() } else { with(v, "references", list(rows)) } }
+
+pub struct ContextAsk {
+    pub number: u64
+    pub project: std.json.Value = .Null
+    pub diff: bool = false
+    pub checks: bool = false
+    pub timeline: bool = false
+    pub references: bool = false
+    pub revision: str = ""
+}
+pub fn gitea_context(session: Session, context: Context, ask: ContextAsk) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let title = label(api.provider)
+    let found = find_pull(session, context.directory, ask.number, ask.project, context.remote, context.linked)?
+    let request = found.request.clone()
+    let project = found.target.project.clone()
+    let repo = repo_path(project)
+    let url = t(request, "url")
+    let comments = read_comments(api, project, ask.number)?
+    let reviews = read_reviews(api, "$repo/pulls/${ask.number}/reviews")?
+    let diff = if ask.diff { gitea_text(api, "$repo/pulls/${ask.number}.diff")? } else { "" }
+    let changed = if ask.diff { gitea_all(api, "$repo/pulls/${ask.number}/files", [], "$title pull request has more changed files than OpenChamber reads")? } else { [] }
+    let ci = read_ci(api, project, t(request, "headSha"))?
+    let fork = head_project(api, found.raw, found.target, found.net.targets)?
+    let commits = Page {}
+    if ask.timeline { commits = gitea_page(api, "$repo/pulls/${ask.number}/commits", [("files", "false"), ("verification", "false")], 1, 50)? }
+    let links = if ask.timeline && ask.references { references(api, project, ask.number) } else { [] }
+    let viewer = viewer_login(api) ?? ""
+    let calls: Vec<Call> = []
+    for x in reviews { if int(g(x, "id")).is_some() && count(x, "comments_count") > 0 { calls.push(Call { path: "$repo/pulls/${ask.number}/reviews/${show(g(x, "id"))}/comments" }) } }
+    let notes: Vec<std.json.Value> = []
+    for one in gitea_many(api, calls, 4) {
+        let rows = match one { .Ok(x) => x.value.clone(), .Err(why) => fail why.clone() }
+        for x in arr(rows) { let row = gitea_review_comment(api, x, url); if !is_undef(row) { notes.push(row) } }
+    }
+    let talk: Vec<std.json.Value> = []
+    for x in comments {
+        let row = gitea_comment(api, x, url, viewer)
+        if is_undef(row) { fail odd("$title returned an invalid pull request comment") }
+        talk.push(row)
+    }
+    for x in reviews { let row = gitea_review_body(api, x, url); if !is_undef(row) { talk.push(row) } }
+    let patches = patches_by_file(diff)
+    let files: Vec<std.json.Value> = []
+    for x in changed {
+        let file = gitea_file(x)
+        if is_undef(file) { fail odd("$title returned an invalid changed file") }
+        for (path, patch) in patches { if path == t(file, "path") { file = with(file, "patch", s(patch)) } }
+        files.push(file)
+    }
+    if !is_undef(fork) { request = with(request, "headProject", fork) }
+    let out = obj([("identity", identity_of(api)), ("project", project), ("changeRequest", request.clone()), ("issueComments", list(by_date(talk, "createdAt"))), ("reviewComments", list(notes))])
+    out = spread(out, gitea_review_fields(api, reviews, g(found.raw, "requested_reviewers"), url))
+    let rights = g(found.target.raw, "permissions")
+    if g(rights, "admin").as_bool() is .Some(admin) { out = with(out, "canDismissReviews", b(admin && t(request, "state") == "open")) }
+    out = with(with(with(out, "files", list(files)), "diff", s(diff)), "ci", ci)
+    if g(rights, "push").as_bool() is .Some(push) { out = with(out, "branchWriteAccess", b(push)) }
+    if !ask.timeline { return out }
+    let rows: Vec<std.json.Value> = []
+    for x in commits.items { let row = gitea_commit(x); if !is_undef(row) { rows.push(row) } }
+    rows.reverse()
+    with(with(with_references(out, links), "commits", list(rows)), "commitsComplete", b(!commits.more))
+}
+pub fn gitea_issue_read(session: Session, context: Context, number: u64, project: std.json.Value, links: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let net = network(session, context.directory, project, context.remote, false, context.linked)?
+    let issue = need_issue(api, gitea_get(api, "${repo_path(net.target.project)}/issues/$number")?, net.target.project)?
+    if links { with_references(issue, references(api, net.target.project, number)) } else { issue }
+}
+pub fn gitea_issue_comments(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let net = network(session, context.directory, project, context.remote, false, context.linked)?
+    let issue = need_issue(api, gitea_get(api, "${repo_path(net.target.project)}/issues/$number")?, net.target.project)?
+    let comments = read_comments(api, net.target.project, number)?
+    let viewer = viewer_login(api) ?? ""
+    let out: Vec<std.json.Value> = []
+    for x in comments {
+        let row = gitea_comment(api, x, t(issue, "url"), viewer)
+        if is_undef(row) { fail odd("${label(api.provider)} returned an invalid issue comment") }
+        out.push(row)
+    }
+    list(out)
+}
+pub fn gitea_upstream(session: Session, directory: str, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let net = network(session, directory, .Null, remote)?
+    let .Some(parent) = int(g(g(net.primary.raw, "parent"), "id")) else { return obj([("identity", identity_of(api)), ("isFork", b(false)), ("upstream", .Null)]) }
+    let project = undef()
+    for x in net.targets { if id_of(x) == parent { project = x.project.clone() } }
+    if is_undef(project) { project = show_repo(api, "/repositories/$parent")?.project }
+    obj([("identity", identity_of(api)), ("isFork", b(true)), ("upstream", project)])
+}
+pub fn gitea_branches(session: Session, directory: str, project: std.json.Value, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let net = network(session, directory, project, remote, true)?
+    let out: Vec<std.json.Value> = []
+    for x in gitea_all(api, "${repo_path(net.target.project)}/branches", [], "${label(api.provider)} repository has more branches than OpenChamber reads")? {
+        if t(x, "name").is_empty() { fail odd("${label(api.provider)} returned an invalid branch") }
+        out.push(g(x, "name"))
+    }
+    list(out)
+}
+pub fn gitea_label_list(session: Session, directory: str, project: std.json.Value, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let net = network(session, directory, project, remote)?
+    gitea_labels(list(gitea_all(api, "${repo_path(net.target.project)}/labels")?))
+}
+priv fn repo_users(api: Api, project: std.json.Value, assignees: bool) -> Vec<std.json.Value> needs { Host } fails { Fail } {
+    if !assignees { return gitea_all(api, "${repo_path(project)}/collaborators")? }
+    let rows = gitea_get(api, "${repo_path(project)}/assignees")?
+    if !rows.is_array() { fail odd("${label(api.provider)} returned an invalid assignee list") }
+    arr(rows)
+}
+pub fn gitea_people(session: Session, directory: str, project: std.json.Value, remote: str, role: str) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let net = network(session, directory, project, remote)?
+    let out: Vec<std.json.Value> = []
+    for x in repo_users(api, net.target.project, role == "assignee")? {
+        let user = gitea_user(api, x)
+        if !is_undef(user) { out.push(obj([("id", g(user, "id")), ("login", g(user, "username")), ("avatarUrl", g(user, "avatarUrl"))])) }
+    }
+    list(out)
+}
+pub fn gitea_patch(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let found = find_pull(session, context.directory, number, project, context.remote, context.linked)?
+    let at_project = found.target.project.clone()
+    let patch = gitea_text(api_of(session), "${repo_path(at_project)}/pulls/$number.diff")?
+    obj([("patch", s(patch)), ("meta", obj([("owner", g(at_project, "owner")), ("repo", g(at_project, "name")), ("number", n(number))]))])
+}
+pub struct FileAsk {
+    pub number: u64
+    pub project: std.json.Value = .Null
+    pub path: str
+    pub previous: str = ""
+    pub status: str = ""
+    pub binary: bool = false
+    pub revision: str = ""
+}
+priv fn file_at(api: Api, project: std.json.Value, path: str, commit: str, binary: bool) -> str needs { Host } fails { Fail } {
+    let at_path = "${repo_path(project)}/raw/${std.text.join([component(x) for x in path.split("/")], "/")}"
+    let got = gitea_call(api, Call { path: at_path, query: [("ref", commit.clone())], wants: "bytes" })?
+    if binary { data_url(got.heard.body)? } else { full_text(got.heard.text())? }
+}
+pub fn gitea_file_pair(session: Session, context: Context, ask: FileAsk) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let found = find_pull(session, context.directory, ask.number, ask.project, context.remote, context.linked)?
+    let base = t(found.raw, "merge_base")
+    let head = t(g(found.raw, "head"), "sha")
+    if !is_sha(base) || !is_sha(head) { fail odd("${label(api.provider)} returned invalid pull request refs") }
+    let old = if ask.status == "A" { "" } else { file_at(api, found.target.project, if ask.previous.is_empty() { ask.path.clone() } else { ask.previous.clone() }, base, ask.binary)? }
+    let new = if ask.status == "D" { "" } else { file_at(api, found.target.project, ask.path, head, ask.binary)? }
+    obj([("original", s(old)), ("modified", s(new))])
+}
+priv fn ref_path(v: std.json.Value) -> str { "/repos/${component(t(v, "owner"))}/${component(t(v, "repo"))}" }
+// Short states of tracked pull requests and issues. One that fails is left out.
+pub fn gitea_live(session: Session, refs: Vec<std.json.Value>, issues: Vec<std.json.Value>) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let pulls: Vec<std.json.Value> = []
+    let heard = gitea_many(api, [Call { path: "${ref_path(x)}/pulls/${show(g(x, "number"))}" } for x in refs], 4)
+    for i in 0..refs.len() {
+        let raw = match heard[i] { .Ok(x) => x.value.clone(), .Err(why) => { if why.status == 401 { fail why.clone() }; continue } }
+        let open = t(raw, "state") == "open" && !flag(raw, "merged")
+        let ci = if open { read_ci(api, obj([("owner", g(refs[i], "owner")), ("name", g(refs[i], "repo"))]), t(g(raw, "head"), "sha"))? } else { std.json.Value.Null }
+        if !safe_int(g(raw, "number"), 0) { continue }
+        let state = gitea_pull_state(raw)
+        if state.is_empty() { state = "closed" }
+        let mergeable: Option<bool> = if state == "open" { g(raw, "mergeable").as_bool() } else { .None }
+        pulls.push(obj([("owner", g(refs[i], "owner")), ("repo", g(refs[i], "repo")), ("number", g(raw, "number")), ("state", s(state)), ("draft", b(flag(raw, "draft") || is_draft(t(raw, "title")))), ("title", s(t(raw, "title"))),
+            ("mergeable", if mergeable is .Some(x) { b(x) } else { .Null }), ("mergeableState", if mergeable is .Some(x) { s(if x { "clean" } else { "dirty" }) } else { .Null }),
+            ("checks", if state == "open" && !ci.is_null() { g(ci, "summary") } else { .Null }), ("headSha", filled_or_undef(g(raw, "head"), "sha")), ("base", filled_or_undef(g(raw, "base"), "ref"))]))
+    }
+    let rows: Vec<std.json.Value> = []
+    let more = gitea_many(api, [Call { path: "${ref_path(x)}/issues/${show(g(x, "number"))}" } for x in issues], 4)
+    for i in 0..issues.len() {
+        let raw = match more[i] { .Ok(x) => x.value.clone(), .Err(why) => { if why.status == 401 { fail why.clone() }; continue } }
+        if safe_int(g(raw, "number"), 0) { rows.push(obj([("owner", g(issues[i], "owner")), ("repo", g(issues[i], "repo")), ("number", g(raw, "number")), ("title", s(t(raw, "title"))), ("state", s(if t(raw, "state") == "open" { "open" } else { "completed" }))])) }
+    }
+    obj([("summaries", list(pulls)), ("issueSummaries", list(rows))])
+}
+
+priv fn review_person(v: std.json.Value) -> std.json.Value {
+    if !is_text(g(v, "login")) { return .Null }
+    obj([("login", g(v, "login")), ("avatarUrl", if is_text(g(v, "avatar_url")) { g(v, "avatar_url") } else { undef() })])
+}
+priv fn review_place(v: std.json.Value) -> std.json.Value {
+    let fresh = (g(v, "position").as_f64() ?? 0.0) > 0.0
+    obj([("path", g(v, "path")), ("side", s(if fresh { "new" } else { "old" })), ("line", if fresh { g(v, "position") } else { nul(g(v, "original_position")) }), ("startLine", .Null)])
+}
+pub fn gitea_review_state(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let found = find_pull(session, context.directory, number, project, context.remote)?
+    let path = "${repo_path(found.target.project)}/pulls/$number/reviews"
+    let reviews = read_reviews(api, path)?
+    let viewer = viewer_login(api)?
+    let head = g(g(found.raw, "head"), "sha")
+    let pending = pending_of(reviews, viewer)
+    let calls: Vec<Call> = []
+    if !is_undef(pending) { calls.push(Call { path: "$path/${show(g(pending, "id"))}/comments" }) }
+    for x in reviews { if t(x, "state") != "PENDING" && count(x, "comments_count") > 0 && !flag(x, "stale") { calls.push(Call { path: "$path/${show(g(x, "id"))}/comments" }) } }
+    let drafts: Vec<std.json.Value> = []
+    let threads: Vec<std.json.Value> = []
+    let heard = gitea_many(api, calls, 8)
+    for i in 0..heard.len() {
+        let rows = match heard[i] { .Ok(x) => x.value.clone(), .Err(why) => fail why.clone() }
+        if !rows.is_array() { fail odd("${label(api.provider)} returned invalid review comments") }
+        for x in arr(rows) {
+            let id = s(show(g(x, "id")))
+            if i == 0 && !is_undef(pending) { drafts.push(spread(review_place(x), obj([("id", id), ("body", g(x, "body")), ("author", review_person(g(x, "user")))]))); continue }
+            if !same(nul(g(x, "commit_id")), nul(head)) { continue }
+            threads.push(spread(review_place(x), obj([("id", id.clone()), ("resolved", b(truthy(g(x, "resolver")))), ("canReply", b(false)), ("canResolve", b(false)),
+                ("comments", list([obj([("id", id), ("body", g(x, "body")), ("createdAt", g(x, "created_at")), ("url", g(x, "html_url")), ("author", review_person(g(x, "user")))])]))])))
+        }
+    }
+    obj([("connected", b(true)), ("viewerIsAuthor", b(t(g(found.raw, "user"), "login") == viewer)), ("headSha", head),
+        ("draft", if is_undef(pending) { .Null } else { obj([("id", s(show(g(pending, "id")))), ("body", s(t(pending, "body"))), ("comments", list(drafts))]) }), ("threads", list(threads)), ("truncated", b(false))])
+}
+priv fn pending_of(reviews: Vec<std.json.Value>, viewer: str) -> std.json.Value {
+    for x in reviews { if t(x, "state") == "PENDING" && t(g(x, "user"), "login") == viewer { return x.clone() } }
+    undef()
+}
+
+pub fn gitea_head(session: Session, context: Context, number: u64) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let found = find_pull(session, context.directory, number, .Null, context.remote)?
+    let fork = head_project(api, found.raw, found.target, found.net.targets)?
+    let sha = lower(t(found.request, "headSha"))
+    if sha.len() != 40 || !all_hex(sha) { fail Fail { message: "${label(api.provider)} returned an invalid pull request head", code: "MALFORMED_PROVIDER_RESPONSE", kind: "provider-error" } }
+    obj([("project", short_project(found.target.project)), ("headSha", s(sha)), ("headBranch", g(found.request, "head")), ("headOwner", g(or(fork, found.target.project), "owner"))])
+}
+pub fn short_project(v: std.json.Value) -> std.json.Value { obj([("id", g(v, "id")), ("owner", g(v, "owner")), ("name", g(v, "name"))]) }
+pub fn gitea_source(session: Session, context: Context, number: u64, project: std.json.Value, expected: str, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let found = find_pull(session, context.directory, number, project, context.remote)?
+    let fork = head_project(api, found.raw, found.target, found.net.targets)?
+    let home = found.target.project.clone()
+    if t(home, "id") != t(project, "id") || lower(t(found.request, "headSha")) != lower(expected) { fail err("Change request head changed", "SOURCE_CONTROL_CHANGE_REQUEST_STALE", 409) }
+    let from = or(fork, home)
+    let u = parse_url(t(from, "cloneUrl")) ?? Url {}
+    let path = unescape(u.path) ?? ""
+    if path.starts_with("/") { path = tail(path, 1) }
+    if path.ends_with(".git") { path = cut(path, 0, path.len() - 4) }
+    if u.origin() != api.origin || path != "${t(from, "owner")}/${t(from, "name")}" { fail Fail { message: "${label(api.provider)} returned an invalid head repository endpoint", code: "MALFORMED_PROVIDER_RESPONSE", kind: "provider-error" } }
+    obj([("context", context.json()), ("sourceProject", short_project(from)), ("targetProject", short_project(home)), ("classification", s(if t(from, "id") == t(home, "id") { "same-repository" } else { "contributor-fork" })),
+        ("headSha", s(lower(expected))), ("headRef", s("refs/heads/${t(found.request, "head")}")), ("endpoint", g(from, "cloneUrl")), ("requestedRemoteName", s(remote))])
+}

@@ -1,0 +1,262 @@
+namespace ocforge
+
+// What a write asks for, checked and digested as standard-mutations.ts does it.
+pub struct Intent {
+    pub kind: str
+    pub input: std.json.Value
+    pub digest: std.json.Value
+}
+priv fn cap(provider: str, path: str) -> std.json.Value { gg(describe(provider), "capabilities.$path") }
+priv fn feature(provider: str, name: str) -> bool { gg(describe(provider), "features.$name").as_bool() == .Some(true) }
+
+pub const MUTATION_ROUTES: [(str, str); 37] = [
+    ("/pr/create", "changeRequests"), ("/pr/update", "changeRequests"), ("/pr/merge", "merge"), ("/pr/ready", "draftChangeRequests"), ("/pr/draft", "draftConversion"),
+    ("/pr/comment", "comments"), ("/pr/thread/start", "reviewThreads.start"), ("/pr/thread/reply", "reviewThreads.reply"), ("/pr/thread/resolve", "reviewThreads.resolve"),
+    ("/issues/comment", "comments"), ("/issues/update", "issues"), ("/pr/comment/update", "commentEdit"), ("/pr/comment/delete", "commentEdit"),
+    ("/issues/comment/update", "commentEdit"), ("/issues/comment/delete", "commentEdit"), ("/pr/state", "state"), ("/issues/state", "state"), ("/pr/labels", "labels"),
+    ("/issues/labels", "labels"), ("/issues/assignees", "issues"), ("/pr/reviewers", "reviewers"), ("/pr/review", "reviews"), ("/pr/review/dismiss", "reviewDismiss"),
+    ("/pr/review/comment", "reviewDrafts"), ("/pr/review/comment/update", "reviewDrafts"), ("/pr/review/comment/delete", "reviewDrafts"), ("/pr/review/discard", "reviewDrafts"),
+    ("/discussions/comment", "discussions"), ("/discussions/comment/update", "commentEdit"), ("/discussions/comment/delete", "commentEdit"), ("/discussions/state", "discussions"),
+    ("/discussions/answer", "discussions"), ("/discussions/labels", "discussions"), ("/discussions/update", "discussions"), ("/pr/base", "changeRequests"),
+    ("/pr/update-branch", "changeRequests"), ("/pr/rebase", "changeRequests")]
+
+pub fn standard_kind(provider: str, route: str) -> str {
+    match route {
+        "/pr/create" => "change-request-create", "/pr/update" => "change-request-update", "/pr/merge" => "change-request-merge", "/pr/ready" => "change-request-ready",
+        "/pr/draft" => "change-request-draft", "/pr/review" => "change-request-review", "/pr/review/comment" => "change-request-review-comment",
+        "/pr/review/comment/update" => "change-request-review-comment-update", "/pr/review/comment/delete" => "change-request-review-comment-delete",
+        "/pr/review/discard" => "change-request-review-discard", "/pr/comment" => "change-request-comment", "/issues/comment" => "issue-comment", "/issues/update" => "issue-update",
+        "/pr/comment/update" => "change-request-comment-update", "/issues/comment/update" => "issue-comment-update", "/pr/comment/delete" => "change-request-comment-delete",
+        "/issues/comment/delete" => "issue-comment-delete", "/pr/state" => "change-request-state", "/issues/state" => "issue-state", "/pr/labels" => "change-request-labels",
+        "/issues/labels" => "issue-labels", "/pr/reviewers" => "change-request-reviewers",
+        "/pr/base" => if feature(provider, "baseChange") { "change-request-base" } else { "" },
+        "/pr/update-branch" => if feature(provider, "updateBranch") { "change-request-update-branch" } else { "" },
+        "/pr/rebase" => if feature(provider, "rebase") { "change-request-rebase" } else { "" },
+        "/pr/review/dismiss" => if truthy(cap(provider, "reviewDismiss")) { "change-request-review-dismiss" } else { "" },
+        "/pr/thread/reply" => if truthy(cap(provider, "reviewThreads.reply")) { "change-request-thread-reply" } else { "" },
+        "/pr/thread/resolve" => if truthy(cap(provider, "reviewThreads.resolve")) { "change-request-thread-resolve" } else { "" },
+        "/issues/assignees" => if feature(provider, "issueAssignees") { "issue-assignees" } else { "" },
+        _ => "",
+    }
+}
+
+pub fn comment_text(provider: str, v: std.json.Value, required: bool) -> std.json.Value fails { Fail } {
+    if is_undef(v) && !required { return undef() }
+    if !is_text(v) || trim(text(v)).is_empty() || units(text(v)) > count(gg(describe(provider), "limits"), "commentMaxLength") {
+        fail mutation_err("body is required and must fit a ${label(provider)} comment")
+    }
+    v.clone()
+}
+pub fn name_list(v: std.json.Value, limit: u64) -> Vec<str> fails { Fail } {
+    let words = "labels or reviewers are invalid"
+    if !v.is_array() || v.len() > limit { fail mutation_err(words) }
+    let out: Vec<str> = []
+    for x in arr(v) {
+        if !is_text(x) || trim(text(x)).is_empty() || units(text(x)) > 256 { fail mutation_err(words) }
+        if !out.contains(text(x)) { out.push(text(x)) }
+    }
+    out.sort()
+    out
+}
+pub fn needs_number(context: Context) fails { Fail } { if count(context.target, "number") == 0 { fail mutation_err("target number is required") } }
+priv fn trimmed(input: std.json.Value, key: str) -> str { trim(t(input, key)) }
+pub fn thread_id(v: std.json.Value) -> str fails { Fail } {
+    let id = text(v)
+    if id.len() > 200 || !ssh_word(id, "_:.=-") { fail mutation_err("threadId is invalid") }
+    id
+}
+// Two digits of a whole-number field, or the string itself.
+priv fn id_text(v: std.json.Value) -> str { if is_text(v) { text(v) } else if safe_int(v, -9007199254740991) { show(v) } else { "" } }
+priv fn draft_comment_id(v: std.json.Value) -> str fails { Fail } {
+    let id = id_text(v)
+    if id.len() > 200 || !ssh_word(id, "_:=-") { fail mutation_err("commentId is invalid") }
+    id
+}
+pub fn review_position(provider: str, input: std.json.Value) -> std.json.Value fails { Fail } {
+    let path = g(input, "path")
+    let line = g(input, "line")
+    let start = g(input, "startLine")
+    let side = t(input, "side")
+    if text(path).is_empty() || units(text(path)) > 4096 { fail mutation_err("path is invalid") }
+    if is_undef(line) {
+        if !is_undef(start) || has(input, "side") { fail mutation_err("A comment on a whole file has no lines") }
+        if gg(describe(provider), "capabilities.reviewDrafts.fileComments").as_bool() != .Some(true) { fail mutation_err("This host comments on lines only, not on a whole file") }
+        return obj([("path", path)])
+    }
+    if side != "old" && side != "new" { fail mutation_err("side is invalid") }
+    let at_line = int(line) ?? 0
+    if at_line < 1 { fail mutation_err("line is invalid") }
+    if is_undef(start) { return obj([("path", path), ("side", s(side)), ("line", line)]) }
+    let from = int(start) ?? 0
+    if from < 1 || from >= at_line { fail mutation_err("startLine is invalid") }
+    obj([("path", path), ("side", s(side)), ("startLine", start), ("line", line)])
+}
+priv fn whole(kind: str, input: std.json.Value) -> Intent { Intent { kind: kind.clone(), input: input.clone(), digest: input.clone() } }
+
+priv fn votes_intent(provider: str, kind: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+    if has(input, "verdict") { fail mutation_err("${label(provider)} reviews are votes; update the app to review here") }
+    if count(context.target, "number") == 0 || t(context.target, "headSha").is_empty() { fail mutation_err("target number and head SHA are required") }
+    let votes = or(g(input, "votes"), obj([]))
+    let keys = names(votes)
+    if !votes.is_object() || keys.len() > 16 { fail mutation_err("votes are invalid") }
+    for key in keys {
+        let vote = int(g(votes, key)) ?? 99
+        if key.len() > 64 || !ssh_word(key, "_-") || !ssh_word(cut(key, 0, 1), "") || vote > 10 || vote < -10 { fail mutation_err("votes are invalid") }
+    }
+    let publish = !gone(cap(provider, "reviewDrafts")) && flag(input, "publishDrafts")
+    if !publish && keys.is_empty() && is_undef(g(input, "body")) { fail mutation_err("a vote or a message is required") }
+    let body = comment_text(provider, g(input, "body"), false)?
+    let digest = obj([("votes", votes.clone()), ("body", nul(body)), ("publishDrafts", if publish { b(true) } else { undef() })])
+    Intent { kind: kind.clone(), input: obj([("votes", votes), ("body", body)]), digest }
+}
+
+// The same checks for every service; GitHub and Gerrit add their own routes.
+pub fn standard_intent(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+    let kind = standard_kind(provider, route)
+    if kind.is_empty() { fail mutation_err("Source control mutation is unsupported") }
+    let target = context.target.clone()
+    let number = count(target, "number")
+    let title = trimmed(input, "title")
+    let body = if is_text(g(input, "body")) { g(input, "body") } else { undef() }
+    match route {
+        "/pr/create" => {
+            if title.is_empty() || t(target, "head").is_empty() || t(target, "base").is_empty() { fail mutation_err("title, target head, and target base are required") }
+            let draft = b(flag(input, "draft"))
+            let remote = trimmed(input, "remote")
+            let head = trimmed(input, "headRemote")
+            Intent { kind, input: obj([("title", s(title)), ("draft", draft.clone()), ("body", body.clone()), ("remote", text_or_undef(remote)), ("headRemote", text_or_undef(head))]),
+                digest: obj([("title", s(title)), ("body", nul(body)), ("draft", draft), ("remote", s(if remote.is_empty() { context.remote.clone() } else { remote.clone() })),
+                    ("headRemote", s(if head.is_empty() { context.remote.clone() } else { head.clone() }))]) }
+        },
+        "/pr/update" => {
+            if title.is_empty() || number == 0 { fail mutation_err("title and target number are required") }
+            Intent { kind, input: obj([("title", s(title)), ("body", body.clone())]), digest: obj([("title", s(title)), ("body", nul(body))]) }
+        },
+        "/pr/merge" => {
+            let method = t(input, "method")
+            let allowed = [text(x) for x in arr(cap(provider, "merge.methods"))]
+            if number == 0 || !one_of(method, allowed) { fail mutation_err("target number and merge method are required") }
+            if method == "submit" && t(target, "headSha").is_empty() { fail mutation_err("target head SHA is required to submit") }
+            whole(kind, obj([("method", s(method))]))
+        },
+        "/pr/ready" => { needs_number(context)?; whole(kind, obj([])) },
+        "/pr/draft" => { needs_number(context)?; whole(kind, obj([])) },
+        "/pr/review/discard" => { needs_number(context)?; whole(kind, obj([])) },
+        "/pr/review" => {
+            if t(describe(provider), "id") == "gerrit" { return votes_intent(provider, kind, input, context)? }
+            if has(input, "votes") { fail mutation_err("${label(provider)} reviews take a verdict, not votes") }
+            let verdict = t(input, "verdict")
+            let drafts = truthy(cap(provider, "reviewDrafts"))
+            if number == 0 || t(target, "headSha").is_empty() || !one_of(verdict, ["approve", "request-changes"]) && !(drafts && verdict == "comment") {
+                fail mutation_err("target number, head SHA and review verdict are required")
+            }
+            let words = comment_text(provider, g(input, "body"), false)?
+            Intent { kind, input: obj([("verdict", s(verdict)), ("body", words.clone())]), digest: obj([("verdict", s(verdict)), ("body", nul(words))]) }
+        },
+        "/pr/review/comment" => {
+            needs_number(context)?
+            if t(target, "headSha").is_empty() { fail mutation_err("target head SHA is required") }
+            let position = review_position(provider, input)?
+            let words = comment_text(provider, g(input, "body"), true)?
+            Intent { kind, input: obj([("position", position.clone()), ("body", words.clone())]), digest: with(position, "body", words) }
+        },
+        "/pr/review/comment/update" => {
+            needs_number(context)?
+            let id = draft_comment_id(g(input, "commentId"))?
+            whole(kind, obj([("commentId", s(id)), ("body", comment_text(provider, g(input, "body"), true)?)]))
+        },
+        "/pr/review/comment/delete" => { needs_number(context)?; whole(kind, obj([("commentId", s(draft_comment_id(g(input, "commentId"))?))])) },
+        "/pr/review/dismiss" => dismiss_intent(provider, kind, input, context)?,
+        "/pr/base" => {
+            needs_number(context)?
+            let base = trimmed(input, "base")
+            if base.is_empty() || units(base) > 256 { fail mutation_err("base is required and must fit 256 characters") }
+            whole(kind, obj([("base", s(base))]))
+        },
+        "/pr/update-branch" => head_intent(kind, input, context)?,
+        "/pr/rebase" => head_intent(kind, input, context)?,
+        "/pr/comment" => { needs_number(context)?; whole(kind, obj([("body", comment_text(provider, g(input, "body"), true)?)])) },
+        "/issues/comment" => { needs_number(context)?; whole(kind, obj([("body", comment_text(provider, g(input, "body"), true)?)])) },
+        "/issues/update" => {
+            needs_number(context)?
+            if title.is_empty() || units(title) > 256 { fail mutation_err("title is required and must fit 256 characters") }
+            if has(input, "body") && is_undef(body) { fail mutation_err("body must be a string") }
+            Intent { kind, input: obj([("title", s(title)), ("body", body.clone())]), digest: obj([("title", s(title)), ("body", nul(body))]) }
+        },
+        "/pr/thread/reply" => {
+            needs_number(context)?
+            let id = thread_id(g(input, "threadId"))?
+            whole(kind, obj([("threadId", s(id)), ("body", comment_text(provider, g(input, "body"), true)?)]))
+        },
+        "/pr/thread/resolve" => {
+            needs_number(context)?
+            let id = thread_id(g(input, "threadId"))?
+            if g(input, "resolved").as_bool().is_none() { fail mutation_err("resolved is required") }
+            whole(kind, obj([("threadId", s(id)), ("resolved", g(input, "resolved"))]))
+        },
+        "/issues/assignees" => { needs_number(context)?; named(kind, "assignees", name_list(g(input, "assignees"), count(g(describe(provider), "limits"), "reviewersMax"))?) },
+        "/pr/reviewers" => {
+            needs_number(context)?
+            let rows = name_list(g(input, "reviewers"), count(g(describe(provider), "limits"), "reviewersMax"))?
+            for id in rows { if if provider == "github" { broken_line(id) } else { !all_digits(id) } { fail mutation_err("reviewers are invalid") } }
+            named(kind, "reviewers", rows)
+        },
+        "/pr/labels" => { needs_number(context)?; named(kind, "labels", name_list(g(input, "labels"), count(g(describe(provider), "limits"), "labelsMax"))?) },
+        "/issues/labels" => { needs_number(context)?; named(kind, "labels", name_list(g(input, "labels"), count(g(describe(provider), "limits"), "labelsMax"))?) },
+        "/pr/state" => state_intent(provider, kind, input, context)?,
+        "/issues/state" => state_intent(provider, kind, input, context)?,
+        _ => {
+            // Every comment edit and removal.
+            needs_number(context)?
+            if !is_text(g(input, "commentId")) || trimmed(input, "commentId").is_empty() { fail mutation_err("commentId is required") }
+            if route.ends_with("/delete") { return whole(kind, obj([("commentId", g(input, "commentId"))])) }
+            whole(kind, obj([("commentId", g(input, "commentId")), ("body", comment_text(provider, g(input, "body"), true)?)]))
+        },
+    }
+}
+priv fn named(kind: str, field: str, rows: Vec<str>) -> Intent { Intent { kind: kind.clone(), input: obj([("names", texts(rows))]), digest: obj([(field.clone(), texts(rows))]) } }
+priv fn state_intent(provider: str, kind: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+    if count(context.target, "number") == 0 || !one_of(t(input, "state"), ["open", "closed"]) { fail mutation_err("target number and state are required") }
+    if has(input, "reason") { fail mutation_err("${label(provider)} closes without a reason") }
+    whole(kind, obj([("state", g(input, "state"))]))
+}
+priv fn head_intent(kind: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+    needs_number(context)?
+    let sha = trimmed(input, "expectedHeadSha")
+    if sha.len() != 40 || !all_hex(sha) { fail mutation_err("expectedHeadSha is required and must be a 40-character lowercase hex SHA") }
+    if has(context.target, "headSha") && t(context.target, "headSha") != sha { fail mutation_err("expectedHeadSha does not match the target head") }
+    whole(kind, obj([("expectedHeadSha", s(sha))]))
+}
+priv fn dismiss_intent(provider: str, kind: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+    needs_number(context)?
+    let title = label(provider)
+    let wanted = g(input, "dismissed")
+    if text(cap(provider, "reviewDismiss")) == "own" {
+        if has(input, "reviewId") || has(input, "message") { fail mutation_err("$title reviews are withdrawn without a review id or message") }
+        if wanted.as_bool() == .Some(false) { fail mutation_err("$title reviews cannot be undismissed") }
+        return whole(kind, obj([("dismissed", b(true))]))
+    }
+    let id = id_text(g(input, "reviewId"))
+    let odd = id.is_empty() || units(id) > 256 || trim(id) != id
+    for c in id.chars() { if c < 32 || c == 127 { odd = true } }
+    if odd { fail mutation_err("reviewId is required") }
+    if !is_undef(wanted) && wanted.as_bool().is_none() { fail mutation_err("dismissed is invalid") }
+    let dismissed = wanted.as_bool() != .Some(false)
+    if !dismissed && cap(provider, "reviewUndismiss").as_bool() != .Some(true) { fail mutation_err("$title reviews cannot be undismissed") }
+    let words = comment_text(provider, g(input, "message"), dismissed)?
+    Intent { kind: kind.clone(), input: obj([("reviewId", s(id)), ("dismissed", b(dismissed)), ("message", words.clone())]), digest: obj([("reviewId", s(id)), ("dismissed", b(dismissed)), ("message", nul(words))]) }
+}
+
+// JSON with sorted keys, the text every digest is made of.
+pub fn canonical(v: std.json.Value) -> str {
+    if v.is_array() { return "[${std.text.join([canonical(x) for x in arr(v)], ",")}]" }
+    if !v.is_object() { return dump(v) }
+    let keys = names(v)
+    keys.sort()
+    let parts: Vec<str> = []
+    for key in keys { let value = g(v, key); if !is_undef(value) { parts.push("${std.json.Value.Str(key.clone()).encode()}:${canonical(value)}") } }
+    "{${std.text.join(parts, ",")}}"
+}
+pub fn digest_of(intent: Intent, actor: std.json.Value, credential: std.json.Value, target: std.json.Value) -> str needs { Host } {
+    hex(Host.sha256(canonical(spread(obj([("kind", s(intent.kind)), ("actor", actor.clone()), ("credential", credential.clone()), ("target", target.clone())]), intent.digest))))
+}

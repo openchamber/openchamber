@@ -1,0 +1,8 @@
+namespace ocforge
+
+// Sends each write to the service that knows it.
+pub fn intent_of(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } { gitea_intent(provider, route, input, context)? }
+pub fn writes(provider: str, route: str) -> bool { !standard_kind(provider, route).is_empty() }
+pub fn resolve(work: Work) -> Resolved needs { Host } fails { Fail } { gitea_resolve(work)? }
+pub fn perform(work: Work) -> std.json.Value needs { Host } fails { Fail } { gitea_perform(work)? }
+pub fn reconcile(work: Work) -> Settled needs { Host } fails { Fail } { gitea_reconcile(work)? }

@@ -1,0 +1,207 @@
+namespace ocforge
+
+// Answers of Gitea and Forgejo in the app's own shape.
+pub fn place(api: Api) -> Vec<(str, std.json.Value)> { [("provider", s(api.provider)), ("instance", s(api.origin))] }
+pub fn identity_of(api: Api) -> std.json.Value { obj(place(api)) }
+pub fn filled_or_undef(v: std.json.Value, key: str) -> std.json.Value { text_or_undef(t(v, key)) }
+priv fn wip_end(title: str) -> u64 {
+    let x = lower(title)
+    let i: u64 = 0
+    while i < x.len() && x.byte(i) <= 32 { i += 1 }
+    let end = if x[i..].starts_with("wip:") { i + 4 } else if x[i..].starts_with("[wip]") { i + 5 } else { return 0 }
+    while end < x.len() && x.byte(end) <= 32 { end += 1 }
+    end
+}
+pub fn is_draft(title: str) -> bool { wip_end(title) > 0 }
+priv fn draft_title(title: str) -> str { if is_draft(title) { title.clone() } else { "WIP: $title" } }
+
+pub fn gitea_user(api: Api, v: std.json.Value) -> std.json.Value {
+    if !safe_int(g(v, "id"), 0) || t(v, "login").is_empty() { return undef() }
+    let rows = place(api)
+    for (key, value) in [("id", s(show(g(v, "id")))), ("username", g(v, "login")), ("avatarUrl", filled_or_undef(v, "avatar_url")), ("name", filled_or_undef(v, "full_name")), ("email", filled_or_undef(v, "email"))] { rows.push((key.clone(), value.clone())) }
+    obj(rows)
+}
+priv fn on_host(value: str, origin: str) -> str {
+    let u = parse_url(value) ?? return "\0"
+    if u.origin() != origin { return "\0" }
+    let path = unescape(u.path) ?? return "\0"
+    while path.starts_with("/") { path = tail(path, 1) }
+    while path.ends_with("/") { path = cut(path, 0, path.len() - 1) }
+    lower(without_git(path))
+}
+pub fn gitea_project(api: Api, v: std.json.Value, remote: str = "") -> std.json.Value {
+    let owner = t(g(v, "owner"), "login")
+    let name = t(v, "name")
+    let web = t(v, "html_url")
+    if !safe_int(g(v, "id"), 0) || name.is_empty() || owner.is_empty() || web.is_empty() { return undef() }
+    let expected = lower("$owner/$name")
+    if on_host(web, api.origin) != expected || !gone(g(v, "clone_url")) && on_host(t(v, "clone_url"), api.origin) != expected { return undef() }
+    let rows = place(api)
+    for (key, value) in [("id", s(show(g(v, "id")))), ("owner", s(owner)), ("name", s(name)), ("url", s(web)), ("cloneUrl", filled_or_undef(v, "clone_url")), ("sshUrl", filled_or_undef(v, "ssh_url")),
+        ("defaultBranch", filled_or_undef(v, "default_branch")), ("remoteName", text_or_undef(remote))] { rows.push((key.clone(), value.clone())) }
+    obj(rows)
+}
+priv fn no_hash(x: str) -> str { if x.starts_with("#") { tail(x, 1) } else { x.clone() } }
+pub fn gitea_labels(v: std.json.Value) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for x in arr(v) { if !t(x, "name").is_empty() { out.push(obj([("name", g(x, "name")), ("color", if t(x, "color").is_empty() { undef() } else { s(no_hash(t(x, "color"))) })])) } }
+    list(out)
+}
+pub fn repo_id(branch: std.json.Value) -> i64 {
+    if safe_int(g(branch, "repo_id"), 0) { return int(g(branch, "repo_id")) ?? -1 }
+    if safe_int(g(g(branch, "repo"), "id"), 0) { int(g(g(branch, "repo"), "id")) ?? -1 } else { -1 }
+}
+pub fn gitea_pull_state(v: std.json.Value) -> str { if flag(v, "merged") { "merged" } else { let x = t(v, "state"); if one_of(x, ["open", "closed"]) { x } else { "" } } }
+priv fn item_ok(v: std.json.Value) -> bool { safe_int(g(v, "number"), 0) && !t(v, "title").is_empty() && !t(v, "html_url").is_empty() }
+pub fn gitea_pull(api: Api, v: std.json.Value, project: std.json.Value) -> std.json.Value {
+    let state = gitea_pull_state(v)
+    let head = t(g(v, "head"), "ref")
+    let base = t(g(v, "base"), "ref")
+    if !item_ok(v) || state.is_empty() || head.is_empty() || base.is_empty() { return undef() }
+    let rows = place(api)
+    let owner = t(gg(v, "head.repo.owner"), "login")
+    let mergeable = g(v, "mergeable").as_bool()
+    for (key, value) in [("id", s("${t(project, "id")}#${show(g(v, "number"))}")), ("number", g(v, "number")), ("project", project.clone()), ("title", g(v, "title")), ("url", g(v, "html_url")),
+        ("state", s(state)), ("draft", b(flag(v, "draft") || is_draft(t(v, "title")))), ("base", s(base)), ("head", s(head)), ("body", if is_text(g(v, "body")) { g(v, "body") } else { undef() }),
+        ("headSha", filled_or_undef(g(v, "head"), "sha")), ("author", gitea_user(api, g(v, "user"))), ("createdAt", filled_or_undef(v, "created_at")), ("updatedAt", filled_or_undef(v, "updated_at")),
+        ("headLabel", if owner.is_empty() { undef() } else { s("$owner:$head") }), ("labels", gitea_labels(g(v, "labels")))] { rows.push((key.clone(), value.clone())) }
+    if state == "open" && mergeable is .Some(yes) { rows.push(("mergeable", b(yes))); rows.push(("mergeableState", s(if yes { "clean" } else { "dirty" }))) }
+    obj(rows)
+}
+pub fn gitea_issue(api: Api, v: std.json.Value, project: std.json.Value) -> std.json.Value {
+    if !item_ok(v) || !gone(g(v, "pull_request")) || !one_of(t(v, "state"), ["open", "closed"]) { return undef() }
+    let rows = place(api)
+    let people = undef()
+    if g(v, "assignees").is_null() { people = list([]) }
+    if g(v, "assignees").is_array() {
+        let users: Vec<std.json.Value> = []
+        for x in arr(g(v, "assignees")) { let user = gitea_user(api, x); if !is_undef(user) { users.push(user) } }
+        people = list(users)
+    }
+    for (key, value) in [("id", s("${t(project, "id")}#${show(g(v, "number"))}")), ("number", g(v, "number")), ("project", project.clone()), ("title", g(v, "title")), ("url", g(v, "html_url")),
+        ("state", g(v, "state")), ("body", if is_text(g(v, "body")) { g(v, "body") } else { undef() }), ("author", gitea_user(api, g(v, "user"))), ("assignees", people),
+        ("labels", gitea_labels(g(v, "labels"))), ("createdAt", filled_or_undef(v, "created_at")), ("updatedAt", filled_or_undef(v, "updated_at"))] { rows.push((key.clone(), value.clone())) }
+    obj(rows)
+}
+pub fn gitea_comment(api: Api, v: std.json.Value, fallback: str, viewer: str) -> std.json.Value {
+    if !safe_int(g(v, "id"), 0) || !is_text(g(v, "body")) { return undef() }
+    let mine = b(!viewer.is_empty() && t(g(v, "user"), "login") == viewer)
+    let rows = place(api)
+    for (key, value) in [("id", s(show(g(v, "id")))), ("url", either(g(v, "html_url"), s(fallback))), ("body", g(v, "body")), ("author", gitea_user(api, g(v, "user"))), ("canUpdate", mine.clone()), ("canDelete", mine),
+        ("createdAt", filled_or_undef(v, "created_at")), ("updatedAt", filled_or_undef(v, "updated_at"))] { rows.push((key.clone(), value.clone())) }
+    obj(rows)
+}
+priv fn gitea_review_comment(api: Api, v: std.json.Value, fallback: str) -> std.json.Value {
+    let out = gitea_comment(api, v, fallback, "")
+    if is_undef(out) || t(v, "path").is_empty() { return undef() }
+    let line = if count(v, "position") > 0 { count(v, "position") } else { count(v, "original_position") }
+    with(with(out, "path", g(v, "path")), "line", if line > 0 { n(line) } else { undef() })
+}
+priv fn gitea_review_body(api: Api, v: std.json.Value, fallback: str) -> std.json.Value {
+    if !safe_int(g(v, "id"), 0) || trim(t(v, "body")).is_empty() { return undef() }
+    let rows = place(api)
+    for (key, value) in [("id", s("review-${show(g(v, "id"))}")), ("url", either(g(v, "html_url"), s(fallback))), ("body", g(v, "body")), ("canUpdate", b(false)), ("canDelete", b(false)),
+        ("author", gitea_user(api, g(v, "user"))), ("createdAt", filled_or_undef(v, "submitted_at")), ("updatedAt", filled_or_undef(v, "updated_at"))] { rows.push((key.clone(), value.clone())) }
+    obj(rows)
+}
+// Oldest first, or newest first; equal dates keep their order.
+pub fn by_date(rows: Vec<std.json.Value>, key: str, newest: bool = false) -> Vec<std.json.Value> {
+    let keyed: Vec<(str, u64)> = []
+    for i in 0..rows.len() { keyed.push((t(rows[i], key), i)) }
+    keyed.sort_by { a, c => if a.0 == c.0 { a.1.cmp(c.1) } else if newest { c.0.cmp(a.0) } else { a.0.cmp(c.0) } }
+    [rows[x.1].clone() for x in keyed]
+}
+priv fn verdict_of(state: str) -> str { match state { "APPROVED" => "approved", "REQUEST_CHANGES" => "changes_requested", "COMMENT" => "commented", _ => "" } }
+priv fn gitea_reviewer_states(api: Api, reviews: Vec<std.json.Value>, requested: std.json.Value) -> std.json.Value {
+    let ids: Vec<str> = []
+    let users: Vec<std.json.Value> = []
+    let latest: Vec<str> = []
+    let opinion: Vec<str> = []
+    for review in by_date(reviews, "submitted_at") {
+        let user = gitea_user(api, g(review, "user"))
+        let state = t(review, "state")
+        let dismissed = flag(review, "dismissed") || state == "DISMISSED"
+        let now = if dismissed { "pending" } else { verdict_of(state) }
+        if is_undef(user) || now.is_empty() { continue }
+        let i = ids.len()
+        for k in 0..ids.len() { if ids[k] == t(user, "id") { i = k } }
+        if i == ids.len() { ids.push(t(user, "id")); users.push(user.clone()); latest.push(""); opinion.push("") }
+        users[i] = user
+        latest[i] = now.clone()
+        if dismissed { opinion[i] = "" } else if now != "commented" { opinion[i] = now }
+    }
+    let out: Vec<std.json.Value> = []
+    for i in 0..ids.len() { out.push(obj([("user", users[i].clone()), ("state", s(if opinion[i].is_empty() { latest[i].clone() } else { opinion[i].clone() }))])) }
+    for x in arr(requested) {
+        let user = gitea_user(api, x)
+        if is_undef(user) || ids.contains(t(user, "id")) { continue }
+        ids.push(t(user, "id"))
+        out.push(obj([("user", user), ("state", s("pending"))]))
+    }
+    list(out)
+}
+priv fn gitea_review_fields(api: Api, reviews: Vec<std.json.Value>, requested: std.json.Value, url: str) -> std.json.Value {
+    let reviewers: Vec<std.json.Value> = []
+    for x in arr(requested) { let user = gitea_user(api, x); if !is_undef(user) { reviewers.push(user) } }
+    let verdicts: Vec<std.json.Value> = []
+    let summaries: Vec<std.json.Value> = []
+    let broken = false
+    for review in reviews {
+        let state = t(review, "state")
+        let dismissed = flag(review, "dismissed")
+        let author = gitea_user(api, g(review, "user"))
+        if !dismissed && one_of(state, ["APPROVED", "REQUEST_CHANGES"]) {
+            verdicts.push(obj([("state", s(verdict_of(state))), ("url", s(text(either(g(review, "html_url"), s(url))))), ("createdAt", text_or_null(t(review, "submitted_at"))), ("author", author.clone())]))
+        }
+        if !safe_int(g(review, "id"), -9007199254740991) { broken = true; continue }
+        if state == "REQUEST_REVIEW" && !dismissed { continue }
+        let word = if dismissed || state == "DISMISSED" { "dismissed" } else if state == "PENDING" { "pending" } else { verdict_of(state) }
+        if word.is_empty() { broken = true; continue }
+        summaries.push(obj([("id", s(show(g(review, "id")))), ("state", s(word)), ("author", if is_undef(author) { .Null } else { obj([("login", g(author, "username")), ("avatarUrl", g(author, "avatarUrl"))]) }),
+            ("submittedAt", if is_text(g(review, "submitted_at")) { g(review, "submitted_at") } else { .Null })]))
+    }
+    let out = obj([("reviewers", list(reviewers)), ("verdicts", list(verdicts))])
+    if summaries.is_empty() && broken { return out }
+    with(with(out, "reviews", list(by_date(summaries, "submittedAt", true))), "reviewerStates", gitea_reviewer_states(api, reviews, requested))
+}
+priv fn gitea_commit(v: std.json.Value) -> std.json.Value {
+    if t(v, "sha").is_empty() { return undef() }
+    let commit = g(v, "commit")
+    let when = t(g(commit, "committer"), "date")
+    obj([("sha", g(v, "sha")), ("headline", s(t(commit, "message").split("\n")[0])), ("authorName", text_or_null(t(g(commit, "author"), "name"))),
+        ("committedAt", text_or_null(if when.is_empty() { t(v, "created") } else { when })), ("url", text_or_null(t(v, "html_url")))])
+}
+priv fn gitea_file(v: std.json.Value) -> std.json.Value {
+    if t(v, "filename").is_empty() { return undef() }
+    let status = match t(v, "status") { "added" => "added", "deleted" => "removed", "removed" => "removed", "renamed" => "renamed", _ => "modified" }
+    let out = obj([("path", g(v, "filename")), ("status", s(status))])
+    for key in ["additions", "deletions", "changes"] { if safe_int(g(v, key), 0) { out = with(out, key, g(v, key)) } }
+    out
+}
+pub fn gitea_ci(api: Api, v: std.json.Value) -> std.json.Value {
+    let rows = arr(g(v, "statuses"))
+    if rows.is_empty() { return .Null }
+    let success: u64 = 0
+    let failure: u64 = 0
+    let pending: u64 = 0
+    let total: u64 = 0
+    let runs: Vec<std.json.Value> = []
+    for x in rows {
+        if !x.is_object() { continue }
+        total += 1
+        let word = t(x, "status")
+        let bad = one_of(word, ["failure", "error", "warning"])
+        let good = one_of(word, ["success", "skipped"])
+        let waits = word == "pending"
+        if bad { failure += 1 } else if waits { pending += 1 } else if good { success += 1 }
+        let run = place(api)
+        let link = undef()
+        if !t(x, "target_url").is_empty() && parse_url(api.origin) is .Some(base) && resolve_url(base, t(x, "target_url")) is .Some(u) && (u.protocol == "http:" || u.protocol == "https:") { link = s(u.href()) }
+        for (key, value) in [("id", s(show(or(g(x, "id"), or(g(x, "context"), s("status")))))), ("name", s(if t(x, "context").is_empty() { "CI" } else { t(x, "context") })), ("status", s(if waits { "in_progress" } else { "completed" })),
+            ("conclusion", if good { s("success") } else if bad { s("failure") } else { .Null }), ("detailsUrl", link), ("output", if t(x, "description").is_empty() { undef() } else { obj([("title", g(x, "description"))]) }),
+            ("startedAt", filled_or_undef(x, "created_at")), ("completedAt", if waits { undef() } else { filled_or_undef(x, "updated_at") })] { run.push((key.clone(), value.clone())) }
+        runs.push(obj(run))
+    }
+    let state = if failure > 0 { "failure" } else if pending > 0 { "pending" } else if success > 0 { "success" } else { "unknown" }
+    obj([("summary", obj([("state", s(state)), ("total", n(total)), ("success", n(success)), ("failure", n(failure)), ("pending", n(pending))])), ("runs", list(runs))])
+}

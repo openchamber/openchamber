@@ -33,6 +33,8 @@ layer Host.Fake(files: std.sync.Shared<std.sync.Mutex<Map<str, str>>>): Host {
     fn enter(name: str) {}
     fn leave(name: str) {}
     fn settings() -> std.json.Value { .Null }
+    fn remotes(directory: str) -> std.json.Value fails { Fail } { list([]) }
+    fn tracking(directory: str) -> str { "" }
     fn repository(directory: str) -> std.json.Value fails { Fail } { .Null }
     fn ssh_name(alias: str, user: str) -> str { alias.clone() }
     fn ssh_key(reference: str) -> Option<str> { .None }

@@ -38,7 +38,7 @@ priv fn gitea_refused(api: Api, h: Heard) -> Fail {
     Fail { message: if said.is_empty() { "${label(api.provider)} request failed with status ${h.status}" } else { said }, status: h.status, kind }
 }
 
-pub fn gitea_call(api: Api, call: Call) -> Got needs { Host } fails { Fail } {
+priv fn gitea_ask(api: Api, call: Call) -> Ask fails { Fail } {
     let base = "${api.origin}/api/${api.root}v1/"
     let path = call.path.clone()
     while path.starts_with("/") { path = tail(path, 1) }
@@ -52,22 +52,50 @@ pub fn gitea_call(api: Api, call: Call) -> Got needs { Host } fails { Fail } {
     if !api.token.is_empty() { headers.push(("authorization", "token ${api.token}")) }
     let body: Option<Vec<u8>> = .None
     if call.sends { body = .Some(std.bytes.of_str(dump(call.body))); headers.push(("content-type", "application/json")) }
+    Ask { url, method: call.method.clone(), headers, body, ms: 15000, redirect: "manual" }
+}
+// None asks for another attempt.
+priv fn gitea_heard(api: Api, call: Call, move h: Heard, final: bool) -> Option<Got> fails { Fail } {
+    if !h.error.is_empty() { if final { fail network_fail(h) }; return .None }
+    if h.status >= 300 && h.status < 400 { fail provider_error("${label(api.provider)} answered with a redirect; requests stay on the instance", h.status) }
+    if h.ok() {
+        if call.wants != "json" || h.status == 204 || h.body.is_empty() { return .Some(Got { heard: h }) }
+        let value = h.json() ?? fail provider_error(json_fault(h.text()))
+        return .Some(Got { value, heard: h })
+    }
+    if final || h.status != 429 && h.status != 502 { fail gitea_refused(api, h) }
+    .None
+}
+pub fn gitea_call(api: Api, call: Call) -> Got needs { Host } fails { Fail } {
+    let ask = gitea_ask(api, call)?
     let attempts: u64 = if call.method == "GET" { 3 } else { 1 }
     for attempt in 1..attempts + 1 {
-        let h = Host.send(Ask { url: url.clone(), method: call.method.clone(), headers: headers.clone(), body: body.clone(), ms: 15000, redirect: "manual" })
-        if h.error.is_empty() {
-            if h.status >= 300 && h.status < 400 { fail provider_error("${label(api.provider)} answered with a redirect; requests stay on the instance", h.status) }
-            if h.ok() {
-                if call.wants != "json" || h.status == 204 || h.body.is_empty() { return Got { heard: h } }
-                let value = h.json() ?? fail provider_error(json_fault(h.text()))
-                return Got { value, heard: h }
-            }
-            if attempt == attempts || h.status != 429 && h.status != 502 { fail gitea_refused(api, h) }
-        } else if attempt == attempts { fail network_fail(h) }
+        if gitea_heard(api, call, Host.send(ask), attempt == attempts)? is .Some(got) { return got }
         Host.sleep((1u64 << attempt) * 250)
     }
     fail provider_error("fetch failed")
 }
+// Reads sent together; each keeps its own failure.
+pub fn gitea_many(api: Api, calls: Vec<Call>, width: u64) -> Vec<Result<Got, Fail>> needs { Host } {
+    let out: Vec<Result<Got, Fail>> = []
+    let from: u64 = 0
+    while from < calls.len() {
+        let to = std.num.min(calls.len(), from + width)
+        let asks: Vec<Ask> = []
+        for i in from..to { asks.push(gitea_ask(api, calls[i]) ?? Ask { url: "" }) }
+        let heard = Host.send_all(asks)
+        for i in from..to {
+            let h = heard[i - from].clone()
+            // Another attempt goes alone: it is rare and has to wait first.
+            let again = !h.error.is_empty() || h.status == 429 || h.status == 502
+            if again { Host.sleep(500); out.push(try gitea_call(api, calls[i])) }
+            else { out.push(try gitea_judged(api, calls[i], h)) }
+        }
+        from = to
+    }
+    out
+}
+priv fn gitea_judged(api: Api, call: Call, h: Heard) -> Got fails { Fail } { gitea_heard(api, call, h.clone(), true)? ?? fail provider_error("fetch failed") }
 pub fn gitea_get(api: Api, path: str, query: Vec<(str, str)> = []) -> std.json.Value needs { Host } fails { Fail } {
     gitea_call(api, Call { path: path.clone(), query: query.clone() })?.value
 }

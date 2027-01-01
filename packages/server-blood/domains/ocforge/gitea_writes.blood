@@ -1,0 +1,385 @@
+namespace ocforge
+
+pub fn gitea_intent(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+    let out = standard_intent(provider, route, input, context)?
+    if route == "/pr/review/dismiss" {
+        let id = t(out.input, "reviewId")
+        if !all_digits(id) || id.starts_with("0") || id.len() > 16 { fail mutation_err("reviewId is required") }
+    }
+    if route == "/pr/review" && t(out.input, "verdict") == "request-changes" && !has(out.input, "body") { fail mutation_err("body is required and must fit a ${label(provider)} comment") }
+    out
+}
+priv fn changed_err(api: Api, key: str, before: bool = false) -> Fail { Fail { message: "${label(api.provider)} pull request $key changed", code: "SOURCE_CONTROL_MUTATION_TARGET_MISMATCH", status: 409, unapplied: before } }
+priv fn expect(api: Api, wanted: std.json.Value, actual: std.json.Value, keys: Vec<str>, before: bool = false) fails { Fail } {
+    for key in keys { if has(wanted, key) && !same(g(wanted, key), nul(g(actual, key))) { fail changed_err(api, key, before) } }
+}
+pub fn write_target_of(context: Context, project: std.json.Value, request: std.json.Value) -> std.json.Value {
+    obj([("repositoryId", s(context.repository)), ("bindingRevision", n(context.revision)), ("primaryRemote", s(context.remote)), ("project", short_project(project)),
+        ("number", g(request, "number")), ("head", g(request, "head")), ("base", g(request, "base")), ("headSha", g(request, "headSha"))])
+}
+priv fn placed_at(repo: Repo, number: std.json.Value) -> std.json.Value { obj([("repoId", g(repo.raw, "id")), ("owner", g(repo.project, "owner")), ("name", g(repo.project, "name")), ("number", number.clone())]) }
+pub fn gitea_resolve(work: Work) -> Resolved needs { Host } fails { Fail } {
+    let api = api_of(work.session)
+    let context = work.context.clone()
+    let title = label(api.provider)
+    let wanted = context.target.clone()
+    let project = g(wanted, "project")
+    if work.replay && work.intent.kind != "change-request-create" {
+        let held = work.resolved.target.clone()
+        return Resolved { at: obj([("repoId", n(std.num.parse_u64(t(g(held, "project"), "id")) ?? 0)), ("owner", gg(held, "project.owner")), ("name", gg(held, "project.name")), ("number", g(held, "number"))]), target: held }
+    }
+    if work.intent.kind == "change-request-create" {
+        let remote = t(work.intent.input, "remote")
+        if !remote.is_empty() && remote != context.remote { fail err("$title mutation remote does not match the bound primary remote", "SOURCE_CONTROL_MUTATION_REMOTE_MISMATCH", 409) }
+        let head = t(work.intent.input, "headRemote")
+        let net = network(work.session, context.directory, project, context.remote, true)?
+        let source = net.primary.clone()
+        if !head.is_empty() && head != context.remote {
+            source = folder_repos(work.session, context.directory, head)?[0].clone()
+            let inside = false
+            for x in net.targets { if x.same(source) { inside = true } }
+            if !inside { fail err("$title mutation head remote is outside the bound repository network", "SOURCE_CONTROL_MUTATION_REMOTE_MISMATCH", 409) }
+        }
+        return Resolved { at: obj([("sourceRepoId", g(source.raw, "id")), ("sourceOwner", g(source.project, "owner")), ("repoId", g(net.target.raw, "id")), ("owner", g(net.target.project, "owner")), ("name", g(net.target.project, "name"))]),
+            target: write_target_of(context, net.target.project, obj([("head", g(wanted, "head")), ("base", g(wanted, "base"))])) }
+    }
+    let number = count(wanted, "number")
+    if work.intent.kind.starts_with("issue-") {
+        if has(wanted, "head") || has(wanted, "base") || has(wanted, "headSha") { fail mutation_err("$title issue target is invalid") }
+        let net = network(work.session, context.directory, project, context.remote)?
+        let issue = need_issue(api, gitea_get(api, "${repo_path(net.target.project)}/issues/$number")?, net.target.project)?
+        return Resolved { at: placed_at(net.target, g(issue, "number")), target: write_target_of(context, net.target.project, obj([("number", g(issue, "number"))])) }
+    }
+    let found = find_pull(work.session, context.directory, number, project, context.remote)?
+    expect(api, wanted, found.request, ["number", "head", "base", "headSha"])?
+    Resolved { at: placed_at(found.target, g(found.request, "number")), target: write_target_of(context, found.target.project, found.request) }
+}
+
+priv fn written_project(api: Api, spot_at: std.json.Value) -> std.json.Value {
+    let rows = place(api)
+    for (key, value) in [("id", s(show(g(spot_at, "repoId")))), ("owner", g(spot_at, "owner")), ("name", g(spot_at, "name")), ("url", s("${api.origin}/${t(spot_at, "owner")}/${t(spot_at, "name")}"))] { rows.push((key.clone(), value.clone())) }
+    obj(rows)
+}
+priv fn target_pull(api: Api, spot_at: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let raw = gitea_get(api, "${repo_path(spot_at)}/pulls/${show(g(spot_at, "number"))}")?
+    if repo_id(g(raw, "base")) != (int(g(spot_at, "repoId")) ?? -2) { fail odd("${label(api.provider)} returned a pull request outside the resolved mutation target") }
+    raw
+}
+priv fn pending_review(api: Api, path: str, viewer: str) -> std.json.Value needs { Host } fails { Fail } { pending_of(read_reviews(api, path)?, viewer) }
+priv fn pending_comments(api: Api, path: str, viewer: str) -> Vec<std.json.Value> needs { Host } fails { Fail } {
+    let pending = pending_review(api, path, viewer)?
+    if is_undef(pending) { return [] }
+    let rows = gitea_get(api, "$path/${show(g(pending, "id"))}/comments")?
+    if !rows.is_array() { fail odd("${label(api.provider)} returned invalid review comments") }
+    arr(rows)
+}
+priv fn has_comment(rows: Vec<std.json.Value>, id: str) -> bool { for x in rows { if show(g(x, "id")) == id { return true } }; false }
+// A comment must belong to the item the write names.
+priv fn own_comment(api: Api, spot_at: std.json.Value, wanted: std.json.Value, id: str) needs { Host } fails { Fail } {
+    let raw = gitea_get(api, "${repo_path(spot_at)}/issues/comments/${component(id)}")?
+    let href = if t(raw, "issue_url").is_empty() { t(raw, "pull_request_url") } else { t(raw, "issue_url") }
+    let u = parse_url(href) ?? Url {}
+    let parts = [unescape(x) ?? "" for x in u.path.split("/")]
+    if !parts.is_empty() && parts[parts.len() - 1].is_empty() { parts.truncate(parts.len() - 1) }
+    if u.origin() != api.origin || parts.len() != 5 || !one_of(parts[3], ["issues", "pulls"]) || parts[4] != show(g(wanted, "number")) ||
+        lower(parts[1]) != lower(t(spot_at, "owner")) || lower(parts[2]) != lower(t(spot_at, "name")) { fail err("Comment is not on this ${label(api.provider)} issue", "SOURCE_CONTROL_MUTATION_TARGET_INVALID", 409) }
+}
+priv fn learn(mut into: Vec<(str, str)>, rows: Vec<std.json.Value>) { for x in rows { if int(g(x, "id")).is_some() && is_text(g(x, "login")) { into.push((show(g(x, "id")), t(x, "login"))) } } }
+priv fn assignee_logins(api: Api, spot_at: std.json.Value, wanted: Vec<str>) -> Vec<str> needs { Host } fails { Fail } {
+    if wanted.is_empty() { return [] }
+    let known: Vec<(str, str)> = []
+    learn(mut known, arr(g(gitea_get(api, "${repo_path(spot_at)}/issues/${show(g(spot_at, "number"))}")?, "assignees")))
+    let lacks = false
+    for x in wanted { if all_digits(x) && is_undef(named_in(known, x)) { lacks = true } }
+    if lacks { learn(mut known, repo_users(api, spot_at, true)?) }
+    let out: Vec<str> = []
+    for x in wanted {
+        let login = text(named_in(known, x))
+        if login.is_empty() && !all_digits(x) { login = x.clone() }
+        if login.is_empty() { fail provider_error("${label(api.provider)} user $x cannot be assigned in this repository", 422) }
+        out.push(login)
+    }
+    out
+}
+priv fn named_in(rows: Vec<(str, str)>, id: str) -> std.json.Value {
+    let out = undef()
+    for (key, value) in rows { if key == id { out = s(value) } }
+    out
+}
+priv fn same_people(issue: std.json.Value, logins: Vec<str>) -> bool {
+    let rows = arr(g(issue, "assignees"))
+    if rows.len() != logins.len() { return false }
+    for x in rows { if !logins.contains(t(x, "username")) { return false } }
+    true
+}
+priv fn words_of(v: std.json.Value) -> Vec<str> { [text(x) for x in arr(g(v, "names"))] }
+priv fn done_empty() -> std.json.Value { obj([]) }
+
+pub fn gitea_perform(work: Work) -> std.json.Value needs { Host } fails { Fail } {
+    let api = api_of(work.session)
+    let title = label(api.provider)
+    let input = work.intent.input.clone()
+    let spot_at = work.resolved.at.clone()
+    let wanted = work.resolved.target.clone()
+    let repo = repo_path(spot_at)
+    let number = show(g(spot_at, "number"))
+    let project = written_project(api, spot_at)
+    let pull = "$repo/pulls/$number"
+    let reviews = "$pull/reviews"
+    let outside = "$title returned a pull request outside the resolved mutation target"
+    match work.route {
+        "/pr/create" => {
+            let fork = !same(g(spot_at, "sourceRepoId"), g(spot_at, "repoId"))
+            let head = t(wanted, "head")
+            let name = t(input, "title")
+            let raw = gitea_send(api, "POST", "$repo/pulls", obj([("head", s(if fork { "${t(spot_at, "sourceOwner")}:$head" } else { head })), ("base", g(wanted, "base")), ("title", s(if flag(input, "draft") { draft_title(name) } else { name })), ("body", g(input, "body"))]))?
+            if repo_id(g(raw, "base")) != (int(g(spot_at, "repoId")) ?? -2) || repo_id(g(raw, "head")) != (int(g(spot_at, "sourceRepoId")) ?? -2) { fail odd(outside) }
+            let request = need_pull(api, raw, project)?
+            expect(api, wanted, request, ["head", "base"])?
+            obj([("number", g(request, "number"))])
+        },
+        "/pr/update" => {
+            let raw = gitea_send(api, "PATCH", pull, obj([("title", g(input, "title")), ("body", g(input, "body"))]))?
+            if repo_id(g(raw, "base")) != (int(g(spot_at, "repoId")) ?? -2) { fail odd(outside) }
+            expect(api, wanted, need_pull(api, raw, project)?, ["number"])?
+            done_empty()
+        },
+        "/issues/update" => {
+            let issue = need_issue(api, gitea_send(api, "PATCH", "$repo/issues/$number", obj([("title", g(input, "title")), ("body", g(input, "body"))]))?, project)?
+            expect(api, wanted, issue, ["number"])?
+            if t(issue, "title") != t(input, "title") || has(input, "body") && t(issue, "body") != t(input, "body") { fail odd("$title returned an unexpected issue title or body") }
+            done_empty()
+        },
+        "/pr/merge" => {
+            let sha = t(wanted, "headSha")
+            gitea_send(api, "POST", "$pull/merge", obj([("Do", g(input, "method")), ("head_commit_id", text_or_undef(sha))])) catch { Fail { message, status, kind, .. } => {
+                if (status == 409 || status == 405) && !sha.is_empty() {
+                    let current = target_pull(api, spot_at) ?? undef()
+                    if !is_undef(current) && t(g(current, "head"), "sha") != sha { fail changed_err(api, "headSha", true) }
+                }
+                fail Fail { message, status, kind }
+            } }
+            obj([("merged", b(flag(target_pull(api, spot_at)?, "merged")))])
+        },
+        "/pr/ready" => {
+            let current = need_pull(api, target_pull(api, spot_at)?, project)?
+            expect(api, wanted, current, ["number", "headSha"], true)?
+            if !flag(current, "draft") { return obj([("ready", b(true))]) }
+            let name = t(current, "title")
+            let next = need_pull(api, gitea_send(api, "PATCH", pull, obj([("title", s(tail(name, wip_end(name))))]))?, project)?
+            obj([("ready", b(!flag(next, "draft")))])
+        },
+        "/pr/draft" => {
+            let current = need_pull(api, target_pull(api, spot_at)?, project)?
+            expect(api, wanted, current, ["number", "headSha"], true)?
+            if flag(current, "draft") { return obj([("draft", b(true))]) }
+            let next = need_pull(api, gitea_send(api, "PATCH", pull, obj([("title", s(draft_title(t(current, "title"))))]))?, project)?
+            obj([("draft", g(next, "draft"))])
+        },
+        "/pr/review" => {
+            let current = target_pull(api, spot_at)?
+            let sha = t(wanted, "headSha")
+            if t(g(current, "head"), "sha") != sha { fail changed_err(api, "headSha") }
+            let verdict = t(input, "verdict")
+            let event = match verdict { "approve" => "APPROVED", "request-changes" => "REQUEST_CHANGES", _ => "COMMENT" }
+            let pending = pending_review(api, reviews, viewer_login(api)?)?
+            let said_any = has(input, "body")
+            if is_undef(pending) && verdict == "comment" && !said_any { fail provider_error("A review with no comments needs text", 422) }
+            if !is_undef(pending) && verdict != "comment" && t(pending, "commit_id") != sha { fail provider_error("This review draft was started on an older commit. Send it as a comment, then give your verdict.", 409) }
+            let body = s(t(input, "body"))
+            let raw = if is_undef(pending) { gitea_send(api, "POST", reviews, obj([("event", s(event)), ("commit_id", s(sha)), ("body", body)]))? }
+                else { gitea_send(api, "POST", "$reviews/${show(g(pending, "id"))}", obj([("event", s(event)), ("body", body)]))? }
+            if int(g(raw, "id")).is_none() { fail odd("$title returned an invalid review") }
+            obj([("commented", b(said_any))])
+        },
+        "/pr/review/comment" => {
+            let position = g(input, "position")
+            let fresh = t(position, "side") == "new"
+            let note = obj([("path", g(position, "path")), ("body", g(input, "body")), ("new_position", if fresh { g(position, "line") } else { n(0) }), ("old_position", if fresh { n(0) } else { g(position, "line") })])
+            let raw = gitea_send(api, "POST", reviews, obj([("event", s("PENDING")), ("commit_id", g(wanted, "headSha")), ("body", s("")), ("comments", list([note]))]))?
+            if int(g(raw, "id")).is_none() { fail odd("$title returned an invalid review comment") }
+            done_empty()
+        },
+        "/pr/review/comment/update" => {
+            let id = t(input, "commentId")
+            if !has_comment(pending_comments(api, reviews, viewer_login(api)?)?, id) { fail err("Review comment is not a draft of yours on this pull request", "SOURCE_CONTROL_MUTATION_TARGET_INVALID", 409) }
+            if !gitea_send(api, "PATCH", "$repo/issues/comments/${component(id)}", obj([("body", g(input, "body"))]))?.is_object() { fail provider_error("This $title version cannot edit a review comment", 422) }
+            done_empty()
+        },
+        "/pr/review/comment/delete" => {
+            let id = t(input, "commentId")
+            let viewer = viewer_login(api)?
+            if !has_comment(pending_comments(api, reviews, viewer)?, id) { fail err("Review comment is not a draft of yours on this pull request", "SOURCE_CONTROL_MUTATION_TARGET_INVALID", 409) }
+            gitea_send(api, "DELETE", "$repo/issues/comments/${component(id)}")?
+            if has_comment(pending_comments(api, reviews, viewer)?, id) { fail provider_error("This $title version cannot remove one review comment; discard the review instead", 422) }
+            done_empty()
+        },
+        "/pr/review/discard" => {
+            let pending = pending_review(api, reviews, viewer_login(api)?)?
+            if is_undef(pending) { fail provider_error("There is no review draft on this pull request", 409) }
+            gitea_send(api, "DELETE", "$reviews/${show(g(pending, "id"))}")?
+            done_empty()
+        },
+        "/pr/review/dismiss" => {
+            gitea_send(api, "POST", "$reviews/${component(t(input, "reviewId"))}/${if flag(input, "dismissed") { "dismissals" } else { "undismissals" }}", obj([("message", g(input, "message"))]))?
+            done_empty()
+        },
+        "/pr/base" => {
+            let request = need_pull(api, gitea_send(api, "PATCH", pull, obj([("base", g(input, "base"))]))?, project)?
+            expect(api, wanted, request, ["number"])?
+            if t(request, "base") != t(input, "base") { fail odd("Gitea returned an unexpected pull request base") }
+            done_empty()
+        },
+        "/pr/update-branch" => {
+            let current = need_pull(api, target_pull(api, spot_at)?, project)?
+            expect(api, obj([("number", g(wanted, "number")), ("headSha", g(input, "expectedHeadSha"))]), current, ["number", "headSha"], true)?
+            gitea_send(api, "POST", "$pull/update?style=merge")?
+            done_empty()
+        },
+        "/issues/assignees" => {
+            let logins = assignee_logins(api, spot_at, words_of(input))?
+            let issue = need_issue(api, gitea_send(api, "PATCH", "$repo/issues/$number", obj([("assignees", texts(logins))]))?, project)?
+            if show(g(issue, "number")) != number { fail odd("$title answered an issue outside the resolved mutation target") }
+            if !same_people(issue, logins) { fail odd("$title answered an unexpected assignee set") }
+            done_empty()
+        },
+        "/pr/reviewers" => set_reviewers(api, spot_at, words_of(input))?,
+        "/pr/labels" => set_labels(api, spot_at, words_of(input))?,
+        "/issues/labels" => set_labels(api, spot_at, words_of(input))?,
+        "/pr/state" => set_state(api, spot_at, t(input, "state"), "pull request")?,
+        "/issues/state" => set_state(api, spot_at, t(input, "state"), "issue")?,
+        "/pr/comment" => add_comment(api, spot_at, input)?,
+        "/issues/comment" => add_comment(api, spot_at, input)?,
+        _ => {
+            let id = t(input, "commentId")
+            own_comment(api, spot_at, wanted, id)?
+            let path = "$repo/issues/comments/${component(id)}"
+            if work.route.ends_with("/update") {
+                if t(gitea_send(api, "PATCH", path, obj([("body", g(input, "body"))]))?, "body") != t(input, "body") { fail odd("$title returned an unexpected comment body") }
+                return done_empty()
+            }
+            gitea_send(api, "DELETE", path)?
+            gitea_get(api, path) catch { Fail { message, status, kind, .. } => { if status == 404 { return done_empty() }; fail Fail { message, status, kind } } }
+            fail odd("$title kept a comment it was asked to delete")
+        },
+    }
+}
+priv fn add_comment(api: Api, spot_at: std.json.Value, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let raw = gitea_send(api, "POST", "${repo_path(spot_at)}/issues/${show(g(spot_at, "number"))}/comments", obj([("body", g(input, "body"))]))?
+    if int(g(raw, "id")).is_none() { fail odd("${label(api.provider)} returned an invalid comment") }
+    done_empty()
+}
+priv fn set_state(api: Api, spot_at: std.json.Value, state: str, what: str) -> std.json.Value needs { Host } fails { Fail } {
+    let raw = gitea_send(api, "PATCH", "${repo_path(spot_at)}/issues/${show(g(spot_at, "number"))}", obj([("state", s(state))]))?
+    if int(g(raw, "number")) != int(g(spot_at, "number")) || t(raw, "state") != state { fail odd("${label(api.provider)} returned an unexpected $what state") }
+    obj([("state", s(state))])
+}
+priv fn set_labels(api: Api, spot_at: std.json.Value, wanted: Vec<str>) -> std.json.Value needs { Host } fails { Fail } {
+    let ids: Vec<std.json.Value> = []
+    if !wanted.is_empty() {
+        let rows = gitea_all(api, "${repo_path(spot_at)}/labels")?
+        for name in wanted {
+            let id = undef()
+            for x in rows { if is_undef(id) && t(x, "name") == name && int(g(x, "id")).is_some() { id = g(x, "id") } }
+            if is_undef(id) { fail provider_error("${label(api.provider)} label \"$name\" does not exist in this repository", 422) }
+            ids.push(id)
+        }
+    }
+    if !gitea_send(api, "PUT", "${repo_path(spot_at)}/issues/${show(g(spot_at, "number"))}/labels", obj([("labels", list(ids))]))?.is_array() { fail odd("${label(api.provider)} returned an invalid label list") }
+    done_empty()
+}
+priv fn set_reviewers(api: Api, spot_at: std.json.Value, ids: Vec<str>) -> std.json.Value needs { Host } fails { Fail } {
+    let title = label(api.provider)
+    let raw = target_pull(api, spot_at)?
+    let pull = "${repo_path(spot_at)}/pulls/${show(g(spot_at, "number"))}"
+    let known: Vec<(str, str)> = []
+    let current: Vec<str> = []
+    for x in arr(g(raw, "requested_reviewers")) { if int(g(x, "id")).is_some() && is_text(g(x, "login")) { known.push((show(g(x, "id")), t(x, "login"))); current.push(t(x, "login")) } }
+    for x in repo_users(api, spot_at, false)? { if int(g(x, "id")).is_some() && is_text(g(x, "login")) { known.push((show(g(x, "id")), t(x, "login"))) } }
+    let wanted: Vec<str> = []
+    for id in ids {
+        let login = text(named_in(known, id))
+        if login.is_empty() { fail provider_error("$title user $id cannot review in this repository", 422) }
+        wanted.push(login)
+    }
+    let add = wanted.filter { x => !current.contains(x) }
+    let drop = current.filter { x => !wanted.contains(x) }
+    if !drop.is_empty() {
+        let reviews = read_reviews(api, "$pull/reviews")?
+        let busy: Vec<str> = []
+        for login in drop {
+            let hit = false
+            for x in reviews { if t(g(x, "user"), "login") == login && one_of(t(x, "state"), ["APPROVED", "REQUEST_CHANGES", "COMMENT"]) && !flag(x, "dismissed") { hit = true } }
+            if hit { busy.push(login.clone()) }
+        }
+        if !busy.is_empty() { fail Fail { message: "${std.text.join(busy, ", ")} already reviewed this pull request; $title keeps reviewers who reviewed", code: "GITEA_REVIEWER_HAS_REVIEWED", status: 400, kind: "provider-error" } }
+    }
+    if !add.is_empty() { gitea_send(api, "POST", "$pull/requested_reviewers", obj([("reviewers", texts(add))]))?; () }
+    if !drop.is_empty() { gitea_send(api, "DELETE", "$pull/requested_reviewers", obj([("reviewers", texts(drop))]))?; () }
+    done_empty()
+}
+
+priv fn settled(ok: bool, result: std.json.Value) -> Settled { if ok { Settled { state: "succeeded", result: result.clone() } } else { Settled { state: "outcome-unknown" } } }
+pub fn not_applied() -> Settled { Settled { state: "failed", result: obj([("failureStatus", n(409)), ("failureCode", s("SOURCE_CONTROL_MUTATION_NOT_APPLIED"))]) } }
+// Whether a write whose answer was lost took place.
+pub fn gitea_reconcile(work: Work) -> Settled needs { Host } fails { Fail } {
+    let found = gitea_resolve(work)?
+    let spot_at = found.at.clone()
+    let api = api_of(work.session)
+    let input = work.intent.input.clone()
+    let repo = repo_path(spot_at)
+    let number = show(g(spot_at, "number"))
+    let project = written_project(api, spot_at)
+    match work.route {
+        "/pr/create" => {
+            let hits: Vec<std.json.Value> = []
+            for page in 1u64..6 {
+                let got = gitea_page(api, "$repo/pulls", [("state", "all"), ("sort", "recentupdate")], page, 50)?
+                for raw in got.items {
+                    if t(g(raw, "head"), "ref") == t(found.target, "head") && t(g(raw, "base"), "ref") == t(found.target, "base") && repo_id(g(raw, "head")) == (int(g(spot_at, "sourceRepoId")) ?? -2) && repo_id(g(raw, "base")) == (int(g(spot_at, "repoId")) ?? -2) { hits.push(raw.clone()) }
+                }
+                if !got.more { return if hits.len() == 1 { settled(true, obj([("number", g(hits[0], "number"))])) } else { Settled { state: "outcome-unknown" } } }
+            }
+            Settled { state: "outcome-unknown" }
+        },
+        "/pr/merge" => if t(need_pull(api, target_pull(api, spot_at)?, project)?, "state") == "merged" { settled(true, obj([("merged", b(true))])) } else { not_applied() },
+        "/pr/ready" => if flag(need_pull(api, target_pull(api, spot_at)?, project)?, "draft") { not_applied() } else { settled(true, obj([("ready", b(true))])) },
+        "/pr/draft" => if flag(need_pull(api, target_pull(api, spot_at)?, project)?, "draft") { settled(true, obj([("draft", b(true))])) } else { not_applied() },
+        "/pr/review/dismiss" => {
+            let id = t(input, "reviewId")
+            let raw = gitea_get(api, "$repo/pulls/$number/reviews/${component(id)}")?
+            let gone_now = flag(raw, "dismissed") || t(raw, "state") == "DISMISSED"
+            settled(show(g(raw, "id")) == id && (gone_now || g(raw, "dismissed").as_bool() == .Some(false)) && gone_now == flag(input, "dismissed"), done_empty())
+        },
+        "/issues/update" => {
+            let issue = need_issue(api, gitea_get(api, "$repo/issues/$number")?, project)?
+            settled(t(issue, "title") == t(input, "title") && (!has(input, "body") || t(issue, "body") == t(input, "body")), done_empty())
+        },
+        "/pr/state" => state_settled(gitea_get(api, "$repo/pulls/$number")?, t(input, "state")),
+        "/issues/state" => state_settled(gitea_get(api, "$repo/issues/$number")?, t(input, "state")),
+        "/pr/labels" => settled(same_names([t(x, "name") for x in arr(g(gitea_get(api, "$repo/pulls/$number")?, "labels"))], words_of(input)), done_empty()),
+        "/issues/labels" => settled(same_names([t(x, "name") for x in arr(g(gitea_get(api, "$repo/issues/$number")?, "labels"))], words_of(input)), done_empty()),
+        "/pr/reviewers" => settled(same_names([show(g(x, "id")) for x in arr(g(gitea_get(api, "$repo/pulls/$number")?, "requested_reviewers"))], words_of(input)), done_empty()),
+        "/pr/base" => settled(t(need_pull(api, target_pull(api, spot_at)?, project)?, "base") == t(input, "base"), done_empty()),
+        "/issues/assignees" => settled(same_people(need_issue(api, gitea_get(api, "$repo/issues/$number")?, project)?, assignee_logins(api, spot_at, words_of(input))?), done_empty()),
+        _ => {
+            if !work.route.contains("/review/") && work.route.ends_with("/comment/update") {
+                let raw = gitea_get(api, "$repo/issues/comments/${component(t(input, "commentId"))}") ?? .Null
+                return settled(t(raw, "body") == t(input, "body"), done_empty())
+            }
+            if !work.route.contains("/review/") && work.route.ends_with("/comment/delete") {
+                gitea_get(api, "$repo/issues/comments/${component(t(input, "commentId"))}") catch { Fail { status, .. } => return settled(status == 404, done_empty()) }
+            }
+            Settled { state: "outcome-unknown" }
+        },
+    }
+}
+priv fn same_names(rows: Vec<str>, wanted: Vec<str>) -> bool {
+    if rows.len() != wanted.len() { return false }
+    for x in rows { if !wanted.contains(x) { return false } }
+    true
+}
+priv fn state_settled(raw: std.json.Value, wanted: str) -> Settled {
+    let now = if flag(raw, "merged") { "merged" } else { t(raw, "state") }
+    if now == wanted { settled(true, obj([("state", s(wanted))])) } else if now == "open" || now == "closed" { not_applied() } else { Settled { state: "outcome-unknown" } }
+}
