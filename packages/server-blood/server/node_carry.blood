@@ -1,0 +1,167 @@
+namespace server
+
+// Terminals and uploads of another machine, as sockets.ts and the streamed
+// requests of dispatcher.ts in the old server. Blood decides who may ask and
+// what the machine is asked; Go (space_io.go) then carries the bytes both ways.
+
+// A preview has its own way, see node_preview.blood.
+priv fn node_carried(req: http.Request, fields: http.ClientHeaders) -> bool {
+    if fields.get("upgrade").is_none() { return upload_route(req.route_id) && node_dispatched(req) }
+    if std.text.ascii_lower_str(std.text.from_utf8_slice(req.path()) ?? "") == "/api/dev-tunnel" { return false }
+    for folder in node_named_folders(req) { if node_rooted(folder) { return true } }
+    false
+}
+
+priv fn node_carry_deny(r: NodeRefusal, ws: bool) -> http.Intercept {
+    if ws { socket_refusal(r.status,r.code,r.message) } else { .Reply(json_plain(r.status,node_fault_text(r))) }
+}
+
+// The old server wrote these on the bare socket, past everything that dresses an answer.
+priv fn socket_refusal(status: u16, code: str, message: str) -> http.Intercept {
+    .Reply(http.Response { status, content_type: "application/json; charset=utf-8", headers: "X-Oc-Raw-Error: 1\r\nConnection: close\r\n",
+        body: .Text("{\"error\":${std.json.encode(message)},\"code\":${std.json.encode(code)}}") })
+}
+
+priv fn node_handshake(req: http.Request, fields: http.ClientHeaders) -> bool {
+    let key = (fields.get("sec-websocket-key") ?? "").trim()
+    let version = fields.get("sec-websocket-version") ?? ""
+    let raw = std.enc.base64_decode_vec(key,.Standard) ?? return false
+    req.method() == .Get && std.text.ascii_lower_str(fields.get("upgrade") ?? "") == "websocket" && key.len() == 24 && raw.len() == 16 &&
+        (version == "13" || version == "8")
+}
+
+// The same for a socket to a space, which shares its words with the requests.
+priv fn socket_bare(req: http.Request, move taken: http.Intercept) -> http.Intercept {
+    let fields = request_headers(req) ?? return move taken
+    if fields.get("upgrade").is_none() { return move taken }
+    match move taken {
+        .Reply(answer) => .Reply(answer.with_header("X-Oc-Raw-Error","1").with_header("Connection","close")),
+        other => move other,
+    }
+}
+
+// What the machine is asked. None when a header cannot go on.
+priv fn node_carry_wire(req: http.Request, fields: http.ClientHeaders, id: str, target: str, peer: MachinePeer, ws: bool) -> Result<str,NodeRefusal> {
+    let bad = NodeRefusal { status: 400, code: "invalid_request", message: "Invalid headers" }
+    let query = node_query_wire(id,req,target,[],.None) ?? return .Err(node_outside())
+    let wire = "${http.method_name(req.method())} $target$query HTTP/1.1\r\nHost: 127.0.0.1:27600\r\nAccept-Encoding: identity\r\nAuthorization: Bearer ${peer.token}\r\nX-Openchamber-Bridge-Check: 1\r\n"
+    if ws {
+        // The old server opened a socket of its own and told the machine nothing else.
+        wire.push("Connection: Upgrade\r\nUpgrade: websocket\r\nOrigin: http://127.0.0.1:${peer.port}\r\nSec-WebSocket-Version: 13\r\n")
+        for name in ["sec-websocket-key","sec-websocket-protocol"] {
+            let value = (fields.get(name) ?? "").trim()
+            if !value.is_empty() { wire.push("$name: $value\r\n") }
+        }
+        wire.push("\r\n")
+        return .Ok(wire)
+    }
+    for entry in fields.entries() {
+        let name = std.text.ascii_lower_str(entry.name)
+        if node_dropped_header(name) || name == "expect" || name == "content-length" || name == "transfer-encoding" || name == "accept-encoding" { continue }
+        let value = std.text.from_utf8_slice(entry.value.view_of()) ?? return .Err(bad)
+        if value.contains("\r") || value.contains("\n") { return .Err(bad) }
+        wire.push("$name: $value\r\n")
+    }
+    let raw = fields.get("x-opencode-directory") ?? ""
+    if !raw.is_empty() {
+        let own = node_own_path(id,forward_decode_directory(raw,fields.get("x-opencode-directory-encoding"))) ?? return .Err(node_outside())
+        wire.push("x-opencode-directory: ")
+        std.enc.push_percent(mut wire,own,.Component)
+        wire.push("\r\nx-opencode-directory-encoding: uri\r\n")
+    }
+    if req.head.chunked { wire.push("Transfer-Encoding: chunked\r\n") }
+    else if fields.get("content-length").is_some() { wire.push("Content-Length: ${req.head.content_length}\r\n") }
+    wire.push("\r\n")
+    .Ok(wire)
+}
+
+// The machine the folders of a request name, when they name one and only it.
+priv fn node_carry_machine(req: http.Request) -> Option<str> {
+    let id = ""
+    for folder in node_named_folders(req) {
+        let (other,_) = node_folder_parts(folder)?
+        if other.is_empty() || !id.is_empty() && other != id { return .None }
+        id = other.clone()
+    }
+    if id.is_empty() { .None } else { .Some(id) }
+}
+
+priv fn node_carry(meta: http.RequestMeta, req: http.Request, fields: http.ClientHeaders, config: Access, scope: Access, rules: WebRules,
+    session: std.sync.Mutex<BrowserSession>, captures: std.sync.Mutex<Map<u32,SpaceHead>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Intercept
+    needs { occrypt.Crypto, std.sys.Stdio, AccountGate, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native, SpaceIO, ocrepo.Native } {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let ws = fields.get("upgrade").is_some()
+    if fields.get_all("x-opencode-directory").len() > 1 {
+        let twice = NodeRefusal { status: 400, code: "invalid_directory_header", message: "x-opencode-directory header must appear at most once" }
+        return node_carry_deny(twice,ws)
+    }
+    let target = path.clone()
+    if ws {
+        if !node_enterprise(config).0 { return socket_refusal(403,"enterprise_mode",NODE_MACHINES_BLOCKED) }
+        if node_carry_machine(req).is_none() { return node_carry_deny(node_outside(),ws) }
+        if !node_handshake(req,fields) { return socket_refusal(400,"invalid_websocket_handshake","This is not a WebSocket handshake.") }
+        target = std.text.ascii_lower_str(path)
+        if target != "/api/terminal/ws" { return socket_refusal(404,"node_socket_unknown","No socket of a machine answers at this path.") }
+    }
+    let state = scope_state(pages,fields.clone(),meta.conn_id)
+    let (verdict,browser) = space_entry(meta,req,fields,config,scope,ws,session,state)
+    if move verdict is .Reply(answer) {
+        if !ws || hub(req,config).is_some() { return socket_bare(req,.Reply(move answer)) }
+        if answer.status == 401 { return socket_refusal(401,"unauthorized","UI authentication required") }
+        return socket_refusal(403,"forbidden","Invalid origin")
+    }
+    if !ws {
+        if place_archive_guard(req,config) is .Some(refusal) { return .Reply(refusal) }
+        if node_dispatch_refusal(req,path,config) is .Some(r) { return node_carry_deny(r,ws) }
+    }
+    let id = node_carry_machine(req) ?? return node_carry_deny(node_outside(),ws)
+    let away = node_refused("node_unreachable","The machine cannot be reached right now")
+    let missing = node_refused("node_not_found","There is no such machine.")
+    let book = machine_book(config) ?? return node_carry_deny(if machines_absent(config) { missing } else { away },ws)
+    if machine_named(book.rows,id).is_none() { return node_carry_deny(missing,ws) }
+    let peer = machine_known(pages,book,id) ?? return node_carry_deny(away,ws)
+    if !ws { target = node_read_path("POST",path) ?? return node_carry_deny(NodeRefusal { status: 400, code: "invalid_path", message: "Invalid machine request path." },ws) }
+    let wire = match node_carry_wire(req,fields,id,target,peer,ws) { .Ok(text) => text.clone(), .Err(r) => return node_carry_deny(r,ws) }
+    let ask = web_ask(meta,req)
+    let head = SpaceHead { id, serial: meta.request_id, browser, wire, ws, body: !ws && (req.head.chunked || fields.get("content-length").is_some()),
+        expect: fields.get("expect").is_some(), port: peer.port,
+        extra: if ws { [] } else { space_extra(rules,ask) },
+        squeeze: !ws && web_squeezes(rules,ask,"application/json","",false) }
+    captures.with { mut m => m.insert(meta.conn_id.slot,head.clone()) }
+    .Take
+}
+
+// ---- Live updates for a desktop window whose server wants headers of its own ----
+
+priv fn realtime_asked(req: http.Request, config: Access) -> bool {
+    if !config.desktop_channel || req.method() != .Get { return false }
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let ws = (request_headers(req) ?? return false).get("upgrade").is_some()
+    if ws { path == "/api/openchamber/realtime-proxy/ws" } else { std.text.ascii_lower_str(path) == "/api/openchamber/realtime-proxy/sse" }
+}
+
+// Only a window of this computer's own server may ask. Go then learns from the
+// desktop app which server that window shows, see realtime_proxy.go.
+priv fn realtime_carry(meta: http.RequestMeta, req: http.Request, fields: http.ClientHeaders, config: Access, scope: Access, rules: WebRules,
+    session: std.sync.Mutex<BrowserSession>, captures: std.sync.Mutex<Map<u32,SpaceHead>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Intercept
+    needs { occrypt.Crypto, std.sys.Stdio, AccountGate, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native, SpaceIO, ocrepo.Native } {
+    let ws = fields.get("upgrade").is_some()
+    let state = scope_state(pages,fields.clone(),meta.conn_id)
+    let (verdict,browser) = space_entry(meta,req,fields,config,scope,ws,session,state)
+    let refused: Option<u16> = if move verdict is .Reply(answer) { .Some(if answer.status == 401 { 401 } else { 403 }) }
+        // A page of another site could otherwise read this window's live updates. A missing origin counts as another one.
+        else if !sc_origin_allowed(fields,config.allow_dev_origins,saved_public_origin(config)) { .Some(403) } else { .None }
+    if refused is .Some(status) {
+        let signed = status != 401
+        if ws { return .Reply(http.Response { status: if signed { 403 } else { 401 }, content_type: "", headers: "X-Oc-Raw-Error: 1\r\nConnection: close\r\n", body: .Empty }) }
+        return .Reply(json_plain(if signed { 403 } else { 401 },if signed { "{\"error\":\"Realtime proxy origin is not allowed\"}" } else { "{\"error\":\"UI authentication required\"}" }))
+    }
+    let target = ""
+    for (key,value) in forward_query(std.text.from_utf8_slice(req.query()) ?? "") { if key == "url" && target.is_empty() { target = value.clone() } }
+    let headers = space_wire_headers(fields,ws) ?? return .Reply(problem(400,"Invalid headers"))
+    let ask = web_ask(meta,req)
+    let head = SpaceHead { id: "", serial: meta.request_id, browser, wire: "GET / HTTP/1.1\r\n$headers\r\n", ws, body: false, expect: false,
+        realtime: true, target, extra: if ws { [] } else { space_extra(rules,ask) }, squeeze: !ws && web_squeezes(rules,ask,"application/json","",false) }
+    captures.with { mut m => m.insert(meta.conn_id.slot,head.clone()) }
+    .Take
+}

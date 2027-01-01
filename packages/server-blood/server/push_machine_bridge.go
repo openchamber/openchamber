@@ -305,6 +305,10 @@ func (b *machineBridge) rewrite(p *httputil.ProxyRequest) {
 		// The second is this server itself, not the window.
 		h["User-Agent"] = nil
 	}
+	if h.Get("Origin") != "" {
+		// A terminal says it comes from the machine itself, whose address only the bridge knows.
+		h.Set("Origin", map[bool]string{true: "https://", false: "http://"}[b.secure]+b.authority)
+	}
 	h.Set("Accept-Encoding", "identity")
 	for name, value := range b.route.Headers {
 		if h.Get(name) == "" {

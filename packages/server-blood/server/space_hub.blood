@@ -263,6 +263,9 @@ priv fn space_upper_drive(path: str) -> str {
 
 // path.resolve of an absolute path. A relative one names no project.
 priv fn space_resolved(path: str) -> str {
+    if std.os.target() is .Windows {
+        return if ocdirlock.rooted(path) { ocdirlock.normalized(ocdirlock.wire(path)) } else { path.clone() }
+    }
     if !path.starts_with("/") { return path.clone() }
     let out: Vec<str> = []
     for part in path.split("/") {

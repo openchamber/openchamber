@@ -46,7 +46,7 @@ priv fn task_scope(config: Access, input: std.json.Value, context: str) -> str
     }
     if folder.is_empty() { folder = octasks.trim(context) }
     if folder.is_empty() { fail task_refused(400, "projectId or directory is required") }
-    let place = std.path.normalize(if folder.starts_with("/") { folder } else { std.path.join(config.root, folder) })
+    let place = std.path.normalize(if ocdirlock.rooted(folder) { ocdirlock.wire(folder) } else { ocdirlock.wire(std.path.join(config.root, folder)) })
     let scopes = saved_projects(config)
     for (scope, path) in scopes { if task_same_path(path, place) { return scope.clone() } }
     if task_under(chats_root(config), place) || task_under(tree_real(chats_root(config)), place) { return task_chats(config) }
