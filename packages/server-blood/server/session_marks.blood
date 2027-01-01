@@ -96,7 +96,14 @@ priv fn marks_change(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     match provide { MarksGate() } { try work_owner(config, 60000000000) } {
         .Ok(held) => {
             defer release_results(move held)
-            marks_change_held(config, pages, id, folder, closes, decide)?
+            let before = std.json.Value.Null
+            let done = marks_change_held(config, pages, id, folder, closes, { current =>
+                before = current.clone()
+                decide(current)
+            })?
+            let (after, changed) = done
+            if changed { remote_taken(config, pages, id, before, after) }
+            done
         },
         .Err(reason) => {
             // Another writer would lose its change to this one.

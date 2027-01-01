@@ -80,11 +80,16 @@ priv layer ContextGate(config: Access, queue: std.sync.Shared<std.sync.Mutex<Que
     }
 }
 
-priv fn context_available(config: Access, id: str) -> bool needs { std.sys.Fs, std.os.Libc, DispatchGate } {
+priv fn context_available(config: Access, id: str) -> bool needs { std.sys.Clock, std.sys.Fs, std.os.Libc, DispatchGate } {
     if !dispatch_allowed(config) || !work_id(id) { return false }
-    let lock = result_owner(config) ?? return false
-    defer release_results(move lock)
-    !lock.file.fork_pending && !lock.file.quarantined.contains(id)
+    // Several loops save something about a chat the moment its turn ends. The lock is theirs for
+    // as long as one request to OpenCode takes, and giving up here drops the work for good.
+    for _ in 0..80 {
+        let lock = result_owner(config) ?? { std.sys.Clock.sleep(std.time.Duration { ns: 25000000 }); continue }
+        defer release_results(move lock)
+        return !lock.file.fork_pending && !lock.file.quarantined.contains(id)
+    }
+    false
 }
 
 priv layer SessionContext(config: Access, session: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>):

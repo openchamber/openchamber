@@ -33,7 +33,7 @@ priv fn remote_entries(config: Access) -> std.json.Value needs { std.sys.Fs,std.
 
 priv fn follow_remote(config: Access, stub: http.ClientStubConfig) needs { ocrepo.Native, std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
     let watch = RemoteWatch {}
-    provide { ReturnGate,http.Client.Stub(stub.clone()) } { remote_pass(config,mut watch) }
+    let _ = provide { ReturnGate,http.Client.Stub(stub.clone()) } { remote_pass(config,mut watch) }
 }
 
 test "a finished remote turn enters its hub's outbox once, even if the journal lost the acknowledgement" {

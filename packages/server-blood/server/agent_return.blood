@@ -313,7 +313,6 @@ priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     let watch = ReturnWatch {}
     let remote = RemoteWatch {}
     let team = TeamWatch {}
-    let box = outbox_size(config)
     loop {
         match move stop.recv_timeout(1000000000) {
             .Err(.Timeout) => (),
@@ -323,11 +322,12 @@ priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
             if !dispatch_allowed(config) { continue }
             team_pass(config,mut team)
             if config.server_id.is_empty() { continue }
-            remote_pass(config,mut remote,pages.with_mutex({ mut p => std.mem.take(mut p.remote_ended) }))
-            // The computer that waits for this work reads it on this notice.
-            let size = outbox_size(config)
-            if size > box { pages.with_mutex { mut p => node_control_queue(mut p,"{\"type\":\"openchamber:dispatch.outbox\",\"properties\":{}}") } }
-            box = size
+            let wrote = remote_pass(config,mut remote,pages.with_mutex({ mut p => std.mem.take(mut p.remote_ended) }))
+            if !wrote.is_empty() {
+                pages.with_mutex { mut p =>
+                    for hub in wrote { p.socket_events.push("{\"type\":\"openchamber:dispatch.outbox\",\"properties\":{\"hub\":${std.json.encode(hub)}}}") }
+                }
+            }
             return_pass(config,queue,mut watch,pages.with_mutex { mut p => std.mem.replace(mut p.node_events.outboxes,Set.new<str>()) })
         }
     }

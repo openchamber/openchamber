@@ -97,15 +97,70 @@ priv fn typed(v: std.json.Value, key: str, words: bool) -> bool {
     field.is_null() || field.as_f64().is_some() || words && field.is_str()
 }
 
-priv fn nano_valid(quota: std.json.Value) -> bool {
-    if quota.is_null() { return true }
-    if !quota.is_object() || !typed(quota, "percentUsed", false) { return false }
-    for key in ["used", "limit", "resetAt"] {
-        if !typed(quota, key, true) { return false }
-    }
+// People see what the old server's checker said about the answer, word for word.
+priv fn misfit(path: Vec<str>, expected: str, got: std.json.Value) -> std.json.Value {
+    let kind = if got.is_null() { "null" } else if got.is_array() { "array" } else if got.is_object() { "object" }
+        else if got.is_str() { "string" } else if got.as_bool().is_some() { "boolean" } else { "number" }
+    let out = std.json.object()
+    out.push("expected", .Str(expected.clone()))
+    out.push("code", .Str("invalid_type"))
+    out.push("path", std.json.Value.parse(std.json.encode(path)) ?? .Null)
+    out.push("message", .Str("Invalid input: expected $expected, received $kind"))
+    out.finish()
+}
+
+priv fn listed(rows: Vec<std.json.Value>) -> std.json.Value {
+    let out: Vec<str> = []
+    for row in rows { out.push(row.encode()) }
+    std.json.Value.parse("[${std.text.join(out, ",")}]") ?? .Null
+}
+
+// A number, and with `words` also a text. Nothing at all is fine.
+priv fn nano_number(mut found: Vec<std.json.Value>, at: Vec<str>, v: std.json.Value, key: str, words: bool) {
+    if typed(v, key, words) { return }
+    let path = at.clone()
+    path.push(key.clone())
+    let got = pick(v, key)
+    if !words { found.push(misfit(path, "number", got)); return }
+    let out = std.json.object()
+    out.push("code", .Str("invalid_union"))
+    out.push("errors", listed([listed([misfit([], "number", got)]), listed([misfit([], "string", got)])]))
+    out.push("path", std.json.Value.parse(std.json.encode(path)) ?? .Null)
+    out.push("message", .Str("Invalid input"))
+    found.push(out.finish())
+}
+
+priv fn nano_object(mut found: Vec<std.json.Value>, path: Vec<str>, v: std.json.Value) -> bool {
+    if v.is_null() { return false }
+    if !v.is_object() { found.push(misfit(path, "object", v)) }
+    v.is_object()
+}
+
+priv fn nano_quota(mut found: Vec<std.json.Value>, key: str, quota: std.json.Value) {
+    if !nano_object(mut found, [key.clone()], quota) { return }
+    nano_number(mut found, [key.clone()], quota, "percentUsed", false)
+    nano_number(mut found, [key.clone()], quota, "used", true)
+    nano_number(mut found, [key.clone()], quota, "limit", true)
     let limits = pick(quota, "limits")
-    let degraded = quota.get_view("degraded").is_none() || pick(quota, "degraded").as_bool().is_some()
-    degraded && (limits.is_null() || limits.is_object() && typed(limits, "daily", true) && typed(limits, "monthly", true))
+    if nano_object(mut found, [key.clone(), "limits"], limits) {
+        for name in ["daily", "monthly"] { nano_number(mut found, [key.clone(), "limits"], limits, name, true) }
+    }
+    nano_number(mut found, [key.clone()], quota, "resetAt", true)
+    if quota.get_view("degraded") is .Some(flag) { if flag.as_bool().is_none() { found.push(misfit([key.clone(), "degraded"], "boolean", flag)) } }
+}
+
+priv fn nano_misfits(doc: std.json.Value) -> Vec<std.json.Value> {
+    let found: Vec<std.json.Value> = []
+    if !doc.is_object() { return [misfit([], "object", doc)] }
+    let state = pick(doc, "state")
+    if !state.is_null() && !state.is_str() { found.push(misfit(["state"], "string", state)) }
+    if nano_object(mut found, ["period"], pick(doc, "period")) { nano_number(mut found, ["period"], pick(doc, "period"), "currentPeriodEnd", true) }
+    let limits = pick(doc, "limits")
+    if nano_object(mut found, ["limits"], limits) {
+        for name in ["dailyInputTokens", "weeklyInputTokens"] { nano_number(mut found, ["limits"], limits, name, false) }
+    }
+    for key in ["dailyInputTokens", "weeklyInputTokens", "daily", "monthly"] { nano_quota(mut found, key, pick(doc, key)) }
+    found
 }
 
 priv fn nano_gpt(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
@@ -113,13 +168,11 @@ priv fn nano_gpt(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
     let limits = pick(doc, "limits")
     let cycle = pick(doc, "period")
     let current = doc.get_view("dailyInputTokens").is_some()
-    let valid = doc.is_object() && (limits.is_null() || limits.is_object()) && (cycle.is_null() || cycle.is_object()) &&
-        typed(limits, "dailyInputTokens", false) && typed(limits, "weeklyInputTokens", false) && typed(cycle, "currentPeriodEnd", true) &&
-        (pick(doc, "state").is_null() || pick(doc, "state").is_str())
-    for key in ["dailyInputTokens", "weeklyInputTokens", "daily", "monthly"] {
-        if !nano_valid(pick(doc, key)) { valid = false }
+    let wrong = nano_misfits(doc)
+    if !wrong.is_empty() {
+        let text = listed(wrong).encode()
+        return .Err(failed(std.json.format_pretty(text) ?? text))
     }
-    if !valid { return .Err(failed("Invalid response from provider")) }
     let state = if pick(doc, "state").is_null() { "active" } else { text(doc, "state") }
     let rows: Vec<Row> = []
     for name in ["daily", "weekly", "monthly"] {
@@ -261,7 +314,7 @@ priv fn kimi_percent(v: std.json.Value) -> Option<f64> {
 priv fn kimi_counted(doc: std.json.Value, at: At) -> Vec<Row> {
     let rows: Vec<Row> = []
     let usage = pick(doc, "usage")
-    if usage.is_object() {
+    if usage.is_object() || usage.is_array() {
         put_window(mut rows, "weekly", Window { used: kimi_percent(usage), reset: epoch(pick(usage, "resetTime"), at) })
     }
     let limits = pick(doc, "limits")
@@ -293,7 +346,7 @@ priv fn kimi_counted(doc: std.json.Value, at: At) -> Vec<Row> {
 
 priv fn kimi_rows(doc: std.json.Value, at: At) -> Vec<Row> {
     let usages = pick(doc, "usages")
-    if !usages.is_object() { return kimi_counted(doc, at) }
+    if !(usages.is_object() || usages.is_array()) { return kimi_counted(doc, at) }
     let rows: Vec<Row> = []
     for key in ["limit_5h", "limit_7d", "limit_month_total"] {
         let entry = pick(usages, key)
@@ -441,7 +494,7 @@ priv fn neuralwatt(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
     let allowance = pick(pick(doc, "key"), "allowance")
     let credits = number(pick(pick(doc, "balance"), "credits_remaining_usd"))
     let rows: Vec<Row> = []
-    if plan.is_object() {
+    if !plan.is_null() {
         let window = Window { reset: epoch(pick(plan, "kwh_reset_date"), at) }
         if window.reset.is_none() { window.reset = epoch(pick(plan, "current_period_end"), at) }
         let included = number(pick(plan, "kwh_included")) ?? 0.0
@@ -452,7 +505,7 @@ priv fn neuralwatt(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
         let name = text(plan, "plan").trim()
         put_window(mut rows, if name.is_empty() { "plan_limit" } else { name }, move window)
     }
-    if allowance.is_object() {
+    if !allowance.is_null() {
         let spent = number(pick(allowance, "spent_usd"))
         // The remaining balance can run out before the key's own allowance.
         let cap = number(pick(allowance, "limit_usd"))
@@ -707,7 +760,7 @@ priv fn codex(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
         put_window(mut rows, "credits_balance", move window)
     }
     let control = pick(pick(doc, "spend_control"), "individual_limit")
-    if control.is_object() {
+    if truthy(control) {
         let dollars = text(control, "unit") == "usd"
         let window = Window { used: number(pick(control, "used_percent")) }
         if number(pick(control, "used")) is .Some(used) {

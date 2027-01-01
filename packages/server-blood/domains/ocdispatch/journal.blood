@@ -50,6 +50,11 @@ pub struct Live {
     pub work_known: bool = false,
     pub at_cursor: bool = false,
     pub folded: bool = false,
+    // What the turn cost, its own last words and how full the chat is.
+    pub assignment: std.json.Value = .Null,
+    pub context: str = "",
+    pub reply: str = "",
+    pub chosen_by_auto: bool = false,
 }
 
 pub struct Post {
@@ -62,7 +67,7 @@ pub struct Post {
 
 pub fn Journal.new() -> Journal { Journal { entries: [], revision: 1 } }
 
-priv fn Journal.advance(mut journal: Journal) {
+fn Journal.advance(mut journal: Journal) {
     journal.revision = next_revision(journal.revision)
 }
 
@@ -74,6 +79,8 @@ pub struct Pending {
     pub saved_turn: str,
     pub watching: bool,
     pub held: bool = false,
+    // It waits for its own work, and this was already told.
+    pub waiting: bool = false,
     pub watch_end: bool,
     pub provider: Option<Provider> = .None,
     pub remote: Option<Remote> = .None,
@@ -84,7 +91,8 @@ pub fn Journal.pending(journal: Journal) -> Vec<Pending> {
     for e in journal.entries {
         let watching = if e.standing is .Some(state) { state.watching } else { false }
         let held = if e.standing is .Some(state) { state.held.is_some() } else { false }
-        out.push(Pending { held, parent: e.parent.clone(), child: e.child.clone(), cursor: e.cursor.clone(), follow: e.follow,
+        let waiting = if e.standing is .Some(state) { state.waiting.is_some() && !held } else { false }
+        out.push(Pending { held, waiting, parent: e.parent.clone(), child: e.child.clone(), cursor: e.cursor.clone(), follow: e.follow,
             saved_turn: e.idle.clone(), watching, watch_end: e.watch_end, provider: e.provider.clone(), remote: e.remote.clone() })
     }
     move out
@@ -227,7 +235,7 @@ priv fn answer(l: Live, state: str) -> str {
     "$failure\n\nIts last reply:\n$body"
 }
 
-priv fn envelope(l: Live, state: str, status: str, silent: bool, notice: str, wait: Option<Measure> = .None, once: bool = false) -> str {
+priv fn envelope(l: Live, state: str, status: str, silent: bool, notice: str, wait: Option<Measure> = .None, once: bool = false, passed: Vec<str> = []) -> str {
     let meta = std.json.object()
     meta.push("source", .Str("openchamber-session"))
     meta.push("sessionID", .Str(l.child.clone()))
@@ -238,6 +246,7 @@ priv fn envelope(l: Live, state: str, status: str, silent: bool, notice: str, wa
     let title = if l.title == "" { "Dispatched session" } else { l.title.clone() }
     let body = answer(l, state)
     let attr = ""
+    if !passed.is_empty() && status != "waiting" && !l.provider_failure { body = "${std.text.join(passed,"\n\n")}\n\n$body" }
     if status != "" {
         attr = " status=\"$status\""
         meta.push("status", .Str(status.clone()))
@@ -261,9 +270,19 @@ priv fn envelope(l: Live, state: str, status: str, silent: bool, notice: str, wa
         }
         body = if l.provider_failure { l.failure.clone() } else { "$prefix\n\n$body" }
     }
+    if l.chosen_by_auto { meta.push("chosenByAuto", .Bool(true)) }
+    if !l.assignment.is_null() { meta.push("assignment", l.assignment.clone()) }
+    if status == "" && !once && !l.at_cursor && l.turn != "" {
+        meta.push("lastReply", .Str(if capped(l.reply,1999) is .Some(start) && capped(l.reply,2000).is_some() { "${std.text.trim_end(start)}…" } else { l.reply.clone() }))
+    }
     if notice != "" {
         if l.at_cursor { body = notice.clone() }
         else { body.push("\n\n$notice") }
+    }
+    if l.context != "" {
+        // Right after the status, or first.
+        let at = std.text.find(body,"\n") ?? 0
+        body = if at != 0 && body.starts_with("Status: ") { "${body[0..at]}\n${l.context}${body[at..body.len()]}" } else { "${l.context}\n$body" }
     }
     if l.asked || (status == "waiting" && l.blocked) || notice != "" { meta.push("wakesLead", .Bool(true)) }
     let out = std.json.object()
@@ -334,9 +353,36 @@ pub fn Journal.tick(mut journal: Journal, live: Live) -> Option<Post> {
         }
         if live.previous != row.cursor || !live.message.starts_with("msg_") { continue }
         if live.at_cursor && row.follow && row.cursor != "" && live.turn == "" {
-            let .Some(before) = row.standing else { return .None }
-            if !before.watching { return .None }
+            let before = (row.standing?).clone()
             let next = before.clone()
+            if before.waiting.is_some() && before.held.is_none() && !before.watching {
+                let found = rest(mut next,live)
+                if found is .Alone && next.waiting is .Some(old) {
+                    let wait = old.clone()
+                    wait.checked = true
+                    next.reminder = live.message.clone()
+                    next.reason = "nothing-runs"
+                    next.question = "You reported waiting for: ${wait.reason}, but nothing you started is running now that would wake you. Check what happened and report where things stand."
+                    next.waiting = .Some(move wait)
+                    next.empty_since = .None
+                }
+                if next != before {
+                    row.standing = .Some(next.clone())
+                    journal.revision = next_revision(journal.revision)
+                }
+                if !(found is .Asks) { return .None }
+                let wait = next.waiting?
+                let told = "Status: waiting\n${text(live.report,"summary")}\nWaiting for: ${wait.reason}"
+                if wait.minutes is .Some(n) { told.push(" (about $n min)") }
+                told.push("\n\nSomething it runs waits on an answer or an approval right now.")
+                row.watch_end = true
+                row.silent = false
+                row.idle = row.cursor.clone()
+                row.message = live.message.clone()
+                row.outgoing = envelope(live,"completed","waiting",false,told,.Some(wait.clone()))
+                return .Some(post(row))
+            }
+            if !before.watching { return .None }
             let ready = grace_elapsed(mut next,live)
             if ready {
                 next.watching = false
@@ -369,10 +415,21 @@ pub fn Journal.tick(mut journal: Journal, live: Live) -> Option<Post> {
         }
         let notice = ""
         let wait: Option<Measure> = if status == "waiting" { report_wait(live.report) } else { .None }
-        if row.follow && row.standing is .Some(before) {
+        let passed: Vec<str> = []
+        if row.follow && row.standing is .Some(saved) {
+            let before = saved.clone()
             let next = before.clone()
+            if status == "" && state == "completed" && before.quiet(live) {
+                if next.passed.len() == 3 { let _ = try next.passed.remove(0) }
+                next.passed.push(answer(live,state))
+                row.standing = .Some(move next)
+                row.cursor = live.turn.clone()
+                journal.revision = next_revision(journal.revision)
+                return .None
+            }
             let send = !remind(mut next,live,state,status) && transition(mut next,live,state,status,mut notice)
             if send && status == "waiting" { wait = next.waiting.clone() }
+            if send && status != "waiting" && !live.asked { passed = std.mem.take(mut next.passed) }
             if next != before {
                 row.standing = .Some(move next)
                 journal.revision = next_revision(journal.revision)
@@ -385,7 +442,7 @@ pub fn Journal.tick(mut journal: Journal, live: Live) -> Option<Post> {
         if status == "done" || status == "failed" { row.provider = .None }
         row.idle = live.turn.clone()
         row.message = live.message.clone()
-        row.outgoing = envelope(live, state, status, silent,notice,wait,!row.follow)
+        row.outgoing = envelope(live, state, status, silent,notice,wait,!row.follow,passed)
         return .Some(post(row))
     }
     .None
