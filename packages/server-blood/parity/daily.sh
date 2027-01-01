@@ -16,7 +16,7 @@ if [[ $group == quota ]]; then
   # stand-in for OpenCode and one for the providers. PARITY_SERVER names a built server.
   #   PARITY_RECORD=<old checkout> daily.sh quota   writes the answers of the old server again
   export RUN=daily PARITY_VERSION=2.12.1
-  scenes=roles,notices,usage,logins,resets,saved,providers
+  scenes=roles,notices,updates,keys,usage,logins,resets,saved,providers
   out=$(mktemp -d); stand=
   trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
   mode=replay; place=$(cd ../../.. && pwd -P); servers=(--alone)
@@ -26,10 +26,18 @@ if [[ $group == quota ]]; then
     [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
     servers+=("blood=$server")
   fi
-  bun stand.ts "$out/state.json" "$place" --world "${servers[@]}" > "$out/log" 2>&1 < /dev/null & stand=$!
-  for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
-  rc=0; bun scenes.ts "$scenes" "$mode" "cases/$group.jsonl" "$out/state.json" > "$out/play" || rc=$?
-  tail -1 "$out/play"
+  rc=0
+  # Logins out of the launch environment need a start of their own for each set of variables.
+  for kind in plain folder token files; do
+    play=$scenes cases=cases/$group.jsonl more=()
+    if [[ $kind != plain ]]; then play=keys cases=cases/$group-$kind.jsonl; mapfile -t more < <(bun scenes/keys.ts "$kind"); fi
+    rm -f "$out/state.json"
+    bun stand.ts "$out/state.json" "$place" --world "${more[@]}" "${servers[@]}" > "$out/log" 2>&1 < /dev/null & stand=$!
+    for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
+    KEYS=$kind bun scenes.ts "$play" "$mode" "$cases" "$out/state.json" > "$out/one" || rc=$?
+    tail -1 "$out/one"; cat "$out/one" >> "$out/play"
+    kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; stand=
+  done
   # One line per difference with the first scene that shows it, the most frequent first.
   awk -F '\t' '$1 == "DIFFERENT" { place = substr($3, 1, 240); if (!count[place]++) first[place] = $2 } END { for (place in count) printf "%7d %s  [%s]\n", count[place], place, first[place] }' "$out/play" | sort -rn | head -40
   [[ -z $accept ]] || { grep '^DIFFERENT' "$out/play" | cut -f2-; } > "cases/$group.accepted.tsv" || :
