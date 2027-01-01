@@ -487,9 +487,10 @@ from `packages/server-blood`.
 The installer uses `integration/guest-launch/package.go` to copy the
 manifest, panel and service, and pin the catalog digest.
 `integration/cli-native-package/build.sh` compiles the Linux CLI with GCC and
-Go, without `packages/web`. The archive includes the same executable as
+Blood, without `packages/web`. The archive includes the same executable as
 `bin/openchamber` and `bin/openchamber-native`. `SHA256SUMS` covers both and
-`libexec/oc-session-cli`. Use the private bin directory to select this CLI.
+`libexec/oc-cli-commands`, which answers every command except serve, stop,
+restart, status and logs. Use the private bin directory to select this CLI.
 `check.mjs` runs start, status, logs, projects, restart and stop with an empty PATH.
 With reviewed guest packages the installer copies `bun` next to
 `libexec/server` and includes it in the checksum manifest. Blood resolves

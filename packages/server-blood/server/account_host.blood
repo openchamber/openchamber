@@ -84,7 +84,7 @@ priv fn accounts_open(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     input.push("api", .Str(config.image.api.clone()))
     input.push("relay", .Str(config.image.relay.clone()))
     input.push("version", .Str(config.version.clone()))
-    input.push("name", .Str(server_label()))
+    input.push("name", .Str(server_label(config)))
     input.push("kind", .Str(if config.desktop_embedded { "desktop" } else { "server" }))
     input.push("platform", .Str(match std.os.target() { .MacOs => "macos", .Windows => "windows", _ => "linux" }))
     LoginIO.host_start(input.finish().encode()) == 1

@@ -477,7 +477,7 @@ priv fn move_take_step(work: MoveWork, owner: str, input: std.json.Value, hub: s
             let patch = std.enc.base64_str(std.bytes.of_str(field_text(source.state, "patch")).view_of(), .Standard)
             let text = move_stringify(squad_fields([("exported", source.exported.clone()), ("state", move_set(source.state, "patch", .Str(patch))), ("identity", .Str(source.identity.clone())),
                 ("relative", .Str(relative)), ("digest", .Str(move_hash(move_stringify(source.exported)))),
-                ("origin", squad_fields([("serverId", .Str(work.config.server_id.clone())), ("label", .Str(server_label()))]))]))
+                ("origin", squad_fields([("serverId", .Str(work.config.server_id.clone())), ("label", .Str(server_label(work.config)))]))]))
             squad_fields([("sealed", .Str(move_seal(work.config, proof, hub, "capture", operation, text)?))])
         },
         "prepare" => {

@@ -101,13 +101,20 @@ type syncTxn struct {
 	round                       *checkRound
 }
 
+// Root in a container works on the files of the person who mounted them, as web did.
+func syncMine(stat *syscall.Stat_t) bool {
+	return os.Geteuid() == 0 || stat.Uid == uint32(os.Geteuid())
+}
+
+// The profile can be a container volume of another owner or lie on a disk without modes. Web asked for neither,
+// and the server closes its own files at start.
 func syncPrivate(file *os.File, mode os.FileMode) bool {
 	info, err := file.Stat()
-	if err != nil || info.Mode() != mode {
+	if err != nil || info.Mode().Type() != mode.Type() {
 		return false
 	}
 	stat := info.Sys().(*syscall.Stat_t)
-	return stat.Uid == uint32(os.Geteuid()) && (mode.IsDir() || stat.Nlink == 1)
+	return mode.IsDir() || syncMine(stat) && stat.Nlink == 1
 }
 
 func syncOpenAt(dir *os.File, name string, flags int) (*os.File, error) {

@@ -6,7 +6,7 @@ priv fn configured_chats() -> str needs { std.sys.Env, std.sys.Fs } {
     let path = if ocdirlock.rooted(value) { value } else {
         std.path.join(ocdirlock.wire(ocdirlock.resolve(".") ?? return ""), value)
     }
-    ocdirlock.admitted(std.path.normalize(path))
+    ocdirlock.admitted(ocdirlock.clean(path))
 }
 
 priv fn chats_root(config: Access) -> str {

@@ -26,9 +26,7 @@ pub struct Layers {
 pub fn ancestors(from: str, stop: str) -> Vec<str> {
     let result: Vec<str> = []
     if from.is_empty() { return result }
-    let current = std.path.normalize(from)
-    // normalize reads //server/share as /server/share.
-    if std.os.target() is .Windows && from.starts_with("//") { current = "/$current" }
+    let current = ocdirlock.clean(from)
     loop {
         result.push(current.clone())
         if current == stop || current == "/" { break }
@@ -45,7 +43,7 @@ pub fn worktree_of(from: str) -> str needs { std.sys.Fs } {
     for folder in ancestors(from, "") {
         if exists(std.path.join(folder, ".git")) { return folder.clone() }
     }
-    std.path.normalize(from)
+    ocdirlock.clean(from)
 }
 
 pub fn project_file(directory: str) -> str needs { std.sys.Fs } {

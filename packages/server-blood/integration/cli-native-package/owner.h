@@ -59,22 +59,4 @@ static inline bool oc_owner(const char *bindir) {
         !lstat(config, &s) && S_ISREG(s.st_mode);
 }
 
-// The caller must also pin the PID and verify its profile log inode.
-static inline bool oc_owner_exe(const char *bindir, const char *exe) {
-    char root[PATH_MAX], previous[PATH_MAX], resolved[PATH_MAX];
-    struct stat live, installed;
-    if (oc_global_npm(bindir,root)) {
-        return realpath(exe,resolved) &&
-            oc_release_root(resolved, "/lib/node_modules/@openchamber/web/node_modules/@openchamber/" OC_NPM_COMPONENT "/libexec/npm-owner", previous) &&
-            !strcmp(root,previous) && !stat(exe,&live) && !stat(resolved,&installed) &&
-            live.st_dev == installed.st_dev && live.st_ino == installed.st_ino;
-    }
-    return oc_owner(bindir) &&
-        oc_release_root(bindir, "/lib/node_modules/@openchamber/native/bin", root) &&
-        realpath(exe, resolved) &&
-        oc_release_root(resolved, "/lib/node_modules/@openchamber/native/libexec/npm-owner", previous) &&
-        !strcmp(root, previous) && !stat(exe, &live) && !stat(resolved, &installed) &&
-        live.st_dev == installed.st_dev && live.st_ino == installed.st_ino;
-}
-
 #endif

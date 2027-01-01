@@ -86,8 +86,7 @@ priv fn save_space_settings(path: str, dev: u64, inode: u64, expected: std.json.
             std.sys.stat_gid(old.st) != std.sys.stat_gid(latest.st) { fail Refused {} }
         ocdirlock.rename_at(dir,temp,dir,SETTINGS)?
     } else {
-        dir.link_at_bytes(std.bytes.of_str(temp),dir,std.bytes.of_str(SETTINGS),0)?
-        dir.unlink_at(temp,0)?
+        ocdirlock.rename_new_at(dir,temp,dir,SETTINGS)?
     }
     dir.sync()?
     let current = profile_dir(path,dev,inode)?

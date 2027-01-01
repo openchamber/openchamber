@@ -132,7 +132,8 @@ priv fn turn_event(mut t: TurnWork, payload: std.json.Value, directory: str, now
     }
 }
 
-// Folders whose last turn ended long enough ago that their files and branches have settled.
+// Folders whose last turn ended long enough ago that their files and branches have settled. Only windows hear of them,
+// through `control_events`: the sockets that carry every event never did.
 priv fn turn_settled(mut t: TurnWork, now: u64) -> Vec<str> {
     let out: Vec<str> = []
     for (folder, due) in t.settling.entries() { if due <= now { out.push(folder.clone()) } }

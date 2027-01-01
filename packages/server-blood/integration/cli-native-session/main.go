@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -75,6 +77,31 @@ func waitSeconds(value string) int {
 		return int(n)
 	}
 	return 0
+}
+
+// The server keeps Windows paths with forward slashes and the stored spelling.
+func localDirectory(path string) string {
+	if runtime.GOOS != "windows" || path == "" {
+		return path
+	}
+	plain := strings.ReplaceAll(path, "\\", "/")
+	if abs, err := filepath.Abs(filepath.FromSlash(plain)); err == nil {
+		if real, err := filepath.EvalSymlinks(abs); err == nil {
+			abs = real
+		}
+		plain = strings.ReplaceAll(abs, "\\", "/")
+	}
+	if len(plain) >= 2 && plain[1] == ':' {
+		plain = strings.ToUpper(plain[:1]) + plain[1:]
+	}
+	return plain
+}
+
+func sameLocalDirectory(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(localDirectory(a), localDirectory(b))
+	}
+	return a == b
 }
 
 func parse() *command {
@@ -186,6 +213,7 @@ func parse() *command {
 	for _, s := range []*string{&c.directory, &c.id, &title, &name, &project, &prompt, &role} {
 		*s = strings.TrimSpace(*s)
 	}
+	c.directory = localDirectory(c.directory)
 	if (set["port"] || set["p"]) && (c.port < 1 || c.port > 65535) {
 		c.fail(2, "Provide a local --port from 1 to 65535.")
 	}
@@ -321,19 +349,6 @@ func parse() *command {
 }
 
 func (c *command) connect() {
-	c.token = os.Getenv("OPENCHAMBER_LOCAL_TOKEN")
-	if c.token != "" {
-		if len(c.token) < 32 || strings.ContainsAny(c.token, "\r\n") {
-			c.fail(1, "Local authorization required.")
-		}
-		c.client = local
-		if c.port == 0 {
-			target := c.managedTarget()
-			c.port = target.Port
-			c.client = target.client()
-		}
-		return
-	}
 	c.connectAuto()
 }
 
@@ -346,7 +361,7 @@ var forkID = regexp.MustCompile(`^ses_[A-Za-z0-9_-]{1,252}$`)
 
 func (c *command) forkChild(r object) bool {
 	id := text(r, "sessionId")
-	return forkID.MatchString(id) && id != c.id && text(r, "directory") == c.directory
+	return forkID.MatchString(id) && id != c.id && sameLocalDirectory(text(r, "directory"), c.directory)
 }
 
 func (c *command) request(ctx context.Context, action string, input object) object {
@@ -434,7 +449,7 @@ func (c *command) request(ctx context.Context, action string, input object) obje
 
 func (c *command) read(ctx context.Context, action string, input object) object {
 	r := c.request(ctx, "session."+action, input)
-	if text(r, "sessionId") != c.id || text(r, "directory") != c.directory {
+	if text(r, "sessionId") != c.id || !sameLocalDirectory(text(r, "directory"), c.directory) {
 		c.fail(1, "Mismatched session response.")
 	}
 	switch text(child(r, "sessionStatus"), "type") {
@@ -488,7 +503,7 @@ func (c *command) run() object {
 	}
 	r := c.request(ctx, "session."+c.action, c.input)
 	id := text(r, "sessionId")
-	targetOK := id != "" && (c.id == "" || c.id == id) && text(r, "directory") == c.directory
+	targetOK := id != "" && (c.id == "" || c.id == id) && sameLocalDirectory(text(r, "directory"), c.directory)
 	if c.action == "fork" {
 		targetOK = c.forkChild(r) && text(r, "action") == "fork" && text(r, "sourceSessionId") == c.id && r["partial"] != true
 	}

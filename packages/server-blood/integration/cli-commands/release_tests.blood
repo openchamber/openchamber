@@ -1,0 +1,20 @@
+namespace occli
+
+test "release tree picks the install folder for each package manager" {
+    assert release_tree("/prefix/lib/node_modules/@openchamber/web", "npm") == "/prefix/lib/node_modules/@openchamber/web"
+    assert release_tree("/prefix/lib/node_modules/@openchamber/web", "yarn") == "/prefix/lib/node_modules"
+    assert release_tree("/prefix/lib/node_modules/@openchamber/web", "bun") == "/prefix/lib/node_modules"
+    assert release_tree("/prefix/lib/node_modules/@openchamber/web", "pnpm") == "/prefix/lib/node_modules"
+    assert release_tree("/home/u/.local/share/pnpm/global/5/node_modules/@openchamber/web", "pnpm") == "/home/u/.local/share/pnpm/global"
+    assert release_tree("/home/u/.local/share/pnpm/global/v10/node_modules/@openchamber/web", "pnpm") == "/home/u/.local/share/pnpm/global"
+    assert release_tree("/home/u/.local/share/pnpm/global/5/node_modules/@openchamber/web", "npm") == "/home/u/.local/share/pnpm/global/5/node_modules/@openchamber/web"
+    assert release_tree("/plain/path", "pnpm") == "/plain/path"
+}
+
+test "retained release sibling paths and scripts match the old layout" {
+    let release = open_retained_release("/prefix/lib/node_modules/@openchamber/web", "npm")
+    assert release.tree == "/prefix/lib/node_modules/@openchamber/web"
+    assert release.previous == "/prefix/lib/node_modules/@openchamber/.web.openchamber-previous"
+    assert release.lock.path == "/prefix/lib/node_modules/@openchamber/.web.openchamber-lock"
+    assert release.sibling_prefix == "/prefix/lib/node_modules/@openchamber/.web.openchamber-"
+}

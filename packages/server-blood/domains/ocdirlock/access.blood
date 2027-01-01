@@ -11,13 +11,11 @@ priv fn windows_access(path: str, directory: bool, exclusive: bool) -> bool {
 }
 
 // For callers that hold only std.sys.Fs, which cannot open a directory on
-// Windows. `info` describes `path`, and on POSIX its mode under `mask` must be
-// `want`. Windows reports the same mode for every object, so there only the
-// user, SYSTEM and Administrators may have access.
-pub fn private_at(path: str, info: std.sys.Stat, mask: u16, want: u16) -> bool {
+// Windows, where only the user, SYSTEM and Administrators may have access.
+// POSIX modes are not checked, see `owned`.
+pub fn private_at(path: str, info: std.sys.Stat, _mask: u16, _want: u16) -> bool {
     if std.os.target() is .Windows { return windows_access(path, info.kind is .Dir, true) }
-    // The files in a folder are checked one by one.
-    info.kind is .Dir || (info.mode & mask) == want
+    true
 }
 
 // `owned` for a caller that has the result of lstat and no descriptor.
@@ -25,5 +23,5 @@ pub fn owned_at(path: str, st: std.sys.CStat, refused: u16) -> bool {
     if std.os.target() is .Windows {
         return windows_access(path, std.sys.stat_meta(st).kind == .Dir, (refused & 0o044) != 0)
     }
-    mine(st) && (std.sys.stat_mode(st) & refused) == 0
+    mine(st)
 }

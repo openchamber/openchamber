@@ -1,0 +1,746 @@
+namespace occli
+
+// Saved tunnel profiles and the files the old CLI kept beside them. The same JSON layout and
+// permission bits let profiles written by one program be read and changed by the other.
+
+pub const TUNNEL_PROFILES_VERSION: u64 = 1
+pub const MAX_TOKEN_FILE_BYTES: u64 = 8 * 1024
+
+pub struct TunnelProfile {
+    pub id: str
+    pub name: str
+    pub provider: str
+    pub mode: str
+    pub hostname: str
+    pub token: str
+    pub created_at: f64
+    pub updated_at: f64
+}
+
+pub struct TunnelProfilesStore {
+    pub profiles: Vec<TunnelProfile>
+}
+
+pub fn data_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    match std.sys.Env.var("OPENCHAMBER_DATA_DIR") {
+        .Some(value) => {
+            let trimmed = value.trim()
+            if !trimmed.is_empty() { return resolve_input_path(trimmed.clone()) }
+        }
+        .None => {}
+    }
+    std.path.normalize(std.path.join(std.path.join(current_home(), ".config"), "openchamber"))
+}
+
+pub fn tunnel_profiles_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    std.path.join(data_dir(), "tunnel-profiles.json")
+}
+
+pub fn legacy_cloudflare_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    std.path.join(data_dir(), "cloudflare-managed-remote-tunnels.json")
+}
+
+priv fn tunnel_cli_state_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    std.path.join(data_dir(), "tunnel-cli-state.json")
+}
+
+pub fn normalize_profile_provider(value: Option<str>) -> str {
+    match value {
+        .Some(text) => std.text.lower(text.trim()),
+        .None => "",
+    }
+}
+
+pub fn normalize_profile_mode(value: Option<str>) -> str {
+    match value {
+        .Some(text) => std.text.lower(text.trim()),
+        .None => "",
+    }
+}
+
+pub fn normalize_profile_name(value: Option<str>) -> str {
+    match value {
+        .Some(text) => text.trim().clone(),
+        .None => "",
+    }
+}
+
+pub fn normalize_profile_hostname(value: Option<str>) -> str {
+    match value {
+        .Some(text) => text.trim().clone(),
+        .None => "",
+    }
+}
+
+pub fn normalize_profile_token(value: Option<str>) -> str {
+    match value {
+        .Some(text) => text.trim().clone(),
+        .None => "",
+    }
+}
+
+pub fn format_number(value: f64) -> str {
+    let text = ""
+    std.text.push_f64_shortest_compact(mut text, value)
+    text
+}
+
+pub fn now_ms() -> f64 needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    (ns / 1000000).to_f64()
+}
+
+pub fn new_uuid() -> str needs { std.sys.Random } {
+    let raw = std.sys.Random.bytes(16) ?? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    raw[6] = (raw[6] & 15) | 64
+    raw[8] = (raw[8] & 63) | 128
+    let h = std.enc.hex_str(raw)
+    "${h[0..8]}-${h[8..12]}-${h[12..16]}-${h[16..20]}-${h[20..32]}"
+}
+
+priv fn suggest_profile_name_from_hostname(hostname: Option<str>) -> str {
+    let normalized = normalize_profile_hostname(hostname)
+    if normalized.is_empty() { return "prod-main" }
+    let dot = normalized.find(".") catch { NotFound => normalized.len() }
+    let first = if dot == 0 { normalized.clone() } else { normalized[0..dot].clone() }
+    let out = ""
+    for i in 0..first.len() {
+        let c = first.byte(i)
+        let allowed = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+            || (c >= '0' && c <= '9') || c == '-' || c == '_'
+        if allowed {
+            out.push(first[i..i + 1].clone())
+        } else {
+            out.push("-")
+        }
+    }
+    let collapsed = ""
+    for i in 0..out.len() {
+        let c = out.byte(i)
+        if c == '-' && collapsed.ends_with("-") { continue }
+        collapsed.push(out[i..i + 1].clone())
+    }
+    let start: u64 = 0
+    while start < collapsed.len() && collapsed.byte(start) == '-' { start += 1 }
+    let end: u64 = collapsed.len()
+    while end > start && collapsed.byte(end - 1) == '-' { end -= 1 }
+    if end <= start { return "prod-main" }
+    let trimmed = collapsed[start..end].clone()
+    if trimmed.is_empty() { return "prod-main" }
+    trimmed
+}
+
+pub fn mask_token(token: str) -> str {
+    if token.is_empty() { return "***" }
+    let len = token.len()
+    if len <= 4 {
+        let stars = ""
+        for _ in 0..len { stars.push("*") }
+        return stars
+    }
+    let star_count = if len - 4 > 4 { len - 4 } else { 4 }
+    let stars = ""
+    for _ in 0..star_count { stars.push("*") }
+    "${stars}${token[len - 4..len]}"
+}
+
+pub fn format_profile_token_status(token: str, show_secrets: bool) -> str {
+    let trimmed = token.trim()
+    if trimmed.is_empty() { return "token:missing" }
+    if show_secrets { return "token:${trimmed}" }
+    "token:present"
+}
+
+pub fn profile_display_token(token: str, show_secrets: bool) -> str {
+    if show_secrets { token.clone() } else { mask_token(token) }
+}
+
+pub fn read_text_optional(path: str) -> Option<str> needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return Option.None,
+        std.Malformed { .. } => return Option.None,
+    }
+    Option.Some(raw)
+}
+
+pub fn stat_optional(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch {
+        std.sys.IoError { .. } => return Option.None,
+    }
+    Option.Some(st)
+}
+
+priv fn read_last_managed_local_config_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    let path = tunnel_cli_state_path()
+    let raw = read_text_optional(path) ?? return ""
+    let parsed = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return "" }
+    if !parsed.is_object() { return "" }
+    let field = parsed.get("lastManagedLocalConfigPath") catch { NotFound { .. } => return "" }
+    match field.as_str() {
+        .Some(value) => value.trim().clone(),
+        .None => "",
+    }
+}
+
+priv fn parent_dir_optional(path: str) -> Option<str> {
+    let parent = std.path.parent(path) catch { NotFound { .. } => return Option.None }
+    Option.Some(parent)
+}
+
+priv fn write_last_managed_local_config_path(config_path: str) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let trimmed = config_path.trim()
+    if trimmed.is_empty() { return }
+    let path = tunnel_cli_state_path()
+    let existing = read_text_optional(path) ?? ""
+    let parsed = std.json.Value.parse(existing) catch { std.json.Bad { .. } => std.json.Value.Null }
+    let out = "{\n"
+    let wrote_last = false
+    let wrote_updated = false
+    match parsed {
+        .Object { keys, values } => {
+            let count = std.num.min(keys.len(), values.len())
+            for i in 0..count {
+                let key = keys.get(i)
+                if key == "lastManagedLocalConfigPath" {
+                    out.push("  \"lastManagedLocalConfigPath\": ${json_quote(trimmed)},\n")
+                    wrote_last = true
+                } else if key == "updatedAt" {
+                    out.push("  \"updatedAt\": ${format_number(now_ms())},\n")
+                    wrote_updated = true
+                } else {
+                    out.push("  ${json_quote(key)}: ${values.get(i).encode()},\n")
+                }
+            }
+        }
+        _ => {}
+    }
+    if !wrote_last {
+        out.push("  \"lastManagedLocalConfigPath\": ${json_quote(trimmed)},\n")
+    }
+    if !wrote_updated {
+        out.push("  \"updatedAt\": ${format_number(now_ms())},\n")
+    }
+    let body = out[0..out.len() - 2].clone()
+    let text = "${body}\n}"
+    let parent = parent_dir_optional(path.clone()) ?? ""
+    if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
+    write_whole_file(path, text, 0o644)?
+}
+
+priv fn ensure_parent(path: str) needs { std.sys.Fs } {
+    let parent = std.path.parent(path) catch { NotFound { .. } => return }
+    if parent.is_empty() || parent == "/" { return }
+    std.sys.Fs.make_dir_all(parent) ?? ()
+}
+
+pub fn write_private_file(path: str, text: str, mode: u32) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_whole_file(path, text, mode)?
+}
+
+pub fn write_whole_file(path: str, text: str, mode: u32) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_parent(path.clone())
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, mode)?
+    let written = try std.sys.Fs.write_all(fd, std.bytes.of_str(text))
+    let closed = try std.sys.Fs.close(move fd)
+    written?
+    closed?
+}
+
+pub fn io_error_message(path: str, kind: std.sys.IoKind) -> str {
+    let code = match kind {
+        .NotFound => "ENOENT",
+        .Denied => "EACCES",
+        .Exists => "EEXIST",
+        .NotDir => "ENOTDIR",
+        .IsDir => "EISDIR",
+        .NotPermitted => "EPERM",
+        _ => "EIO",
+    }
+    "${code}: ${kind.message()}, open '${path}'"
+}
+
+pub fn read_token_from_file_safely(token_file_path: str) -> str needs { std.sys.Fs } fails { CliError } {
+    let absolute = resolve_input_path(token_file_path)
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(absolute.clone())) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound {
+                return fail CliError { message: "Token file '${absolute}' not found.", exit_code: 1 }
+            }
+            if kind is .Denied {
+                return fail CliError { message: "Token file '${absolute}' is not readable. Check file permissions.", exit_code: 1 }
+            }
+            return fail CliError { message: io_error_message(absolute.clone(), kind), exit_code: 1 }
+        }
+    }
+    let real = std.path.resolve(absolute.clone()) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound {
+                return fail CliError { message: "Token file '${absolute}' not found.", exit_code: 1 }
+            }
+            if kind is .Denied {
+                return fail CliError { message: "Token file '${absolute}' is not readable. Check file permissions.", exit_code: 1 }
+            }
+            return fail CliError { message: io_error_message(absolute.clone(), kind), exit_code: 1 }
+        }
+    }
+    if !(st.kind is .File) {
+        return fail CliError { message: "Token file '${absolute}' must be a regular file.", exit_code: 1 }
+    }
+    if st.len == 0 {
+        return fail CliError { message: "Token file '${absolute}' is empty.", exit_code: 1 }
+    }
+    if st.len > MAX_TOKEN_FILE_BYTES {
+        return fail CliError { message: "Token file '${absolute}' is too large (max ${MAX_TOKEN_FILE_BYTES} bytes).", exit_code: 1 }
+    }
+    let bytes = std.sys.Fs.read(real.clone()) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .Denied {
+                return fail CliError { message: "EACCES: permission denied, open '${real}'", exit_code: 1 }
+            }
+            if kind is .NotFound {
+                return fail CliError { message: "ENOENT: no such file or directory, open '${real}'", exit_code: 1 }
+            }
+            return fail CliError { message: "EIO: i/o error, open '${real}'", exit_code: 1 }
+        }
+    }
+    for i in 0..bytes.len() {
+        if bytes[i] == 0 {
+            return fail CliError { message: "Token file '${absolute}' appears to be binary. Use a plain text token file.", exit_code: 1 }
+        }
+    }
+    let raw = std.text.from_utf8_lossy(bytes)
+    let value = raw.trim()
+    if value.is_empty() {
+        return fail CliError { message: "Token file '${absolute}' is empty.", exit_code: 1 }
+    }
+    value.clone()
+}
+
+pub fn resolve_token(options: Options) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let has_stdin = options.token_stdin
+    let has_file = normalize_profile_token(options.token_file).len() > 0
+    let has_flag = normalize_profile_token(options.token).len() > 0
+    let sources: Vec<str> = []
+    if has_stdin { sources.push("stdin") }
+    if has_file { sources.push("file") }
+    if has_flag { sources.push("flag") }
+    if sources.len() > 1 {
+        return fail CliError {
+            message: "Multiple token sources specified (${std.text.join(sources, ", ")}). Use only one of --token, --token-file, or --token-stdin.",
+            exit_code: 1,
+        }
+    }
+    if has_stdin {
+        let bytes = std.bytes.Bytes.with_capacity(65536)
+        let count = std.sys.Stdio.read_in(mut bytes) catch {
+            std.sys.IoError { .. } => return fail CliError { message: "Could not read token from stdin.", exit_code: 1 }
+        }
+        let limit = if count > 65536 { 65536 } else { count }
+        let slice = bytes.view_range(0, limit)
+        let value = std.text.from_utf8_lossy(slice).trim().clone()
+        if value.is_empty() {
+            return fail CliError { message: "No token received from stdin.", exit_code: 1 }
+        }
+        return .Some(value)
+    }
+    if has_file {
+        let file_path = options.token_file ?? ""
+        return .Some(read_token_from_file_safely(file_path)?)
+    }
+    if has_flag {
+        return .Some(normalize_profile_token(options.token))
+    }
+    match options.token {
+        .Some(value) => .Some(value.trim().clone()),
+        .None => .None,
+    }
+}
+
+pub fn profile_json_text(profile: TunnelProfile, show_secrets: bool, prefix: str) -> str {
+    let token = profile_display_token(profile.token.clone(), show_secrets)
+    let lines: Vec<str> = [
+        "{",
+        "  \"id\": ${json_quote(profile.id)},",
+        "  \"name\": ${json_quote(profile.name)},",
+        "  \"provider\": ${json_quote(profile.provider)},",
+        "  \"mode\": ${json_quote(profile.mode)},",
+        "  \"hostname\": ${json_quote(profile.hostname)},",
+        "  \"token\": ${json_quote(token)},",
+        "  \"createdAt\": ${format_number(profile.created_at)},",
+        "  \"updatedAt\": ${format_number(profile.updated_at)}",
+        "}",
+    ]
+    indent_lines(std.text.join(lines, "\n"), prefix)
+}
+
+pub fn profile_json_inline(profile: TunnelProfile, show_secrets: bool, base_indent: str) -> str {
+    let token = profile_display_token(profile.token.clone(), show_secrets)
+    let inner = "${base_indent}  "
+    let lines: Vec<str> = [
+        "{",
+        "${inner}\"id\": ${json_quote(profile.id)},",
+        "${inner}\"name\": ${json_quote(profile.name)},",
+        "${inner}\"provider\": ${json_quote(profile.provider)},",
+        "${inner}\"mode\": ${json_quote(profile.mode)},",
+        "${inner}\"hostname\": ${json_quote(profile.hostname)},",
+        "${inner}\"token\": ${json_quote(token)},",
+        "${inner}\"createdAt\": ${format_number(profile.created_at)},",
+        "${inner}\"updatedAt\": ${format_number(profile.updated_at)}",
+        "${base_indent}}",
+    ]
+    std.text.join(lines, "\n")
+}
+
+pub fn indent_lines(text: str, prefix: str) -> str {
+    if prefix.is_empty() { return text.clone() }
+    let out = ""
+    let at_line_start = true
+    for i in 0..text.len() {
+        if at_line_start {
+            out.push(prefix)
+            at_line_start = false
+        }
+        out.push(text[i..i + 1].clone())
+        if text.byte(i) == '\n' { at_line_start = true }
+    }
+    out
+}
+
+pub fn profiles_json_payload(profiles: Vec<TunnelProfile>, show_secrets: bool) -> str {
+    let out = "{\n  \"status\": \"ok\",\n  \"profiles\": ["
+    if profiles.is_empty() {
+        out.push("]\n}\n")
+        return out
+    }
+    out.push("\n")
+    for i in 0..profiles.len() {
+        out.push(profile_json_text(profiles[i].clone(), show_secrets, "    "))
+        if i + 1 < profiles.len() { out.push(",\n") } else { out.push("\n") }
+    }
+    out.push("  ]\n}\n")
+    out
+}
+
+priv fn text_field(item: std.json.Value, key: str) -> Option<str> {
+    let value = item.get(key) catch { NotFound { .. } => return .None }
+    match value {
+        .Str { value } => .Some(value.clone()),
+        _ => .None,
+    }
+}
+
+priv fn timestamp_field(item: std.json.Value, key: str) -> Option<f64> {
+    let value = item.get(key) catch { NotFound { .. } => return .None }
+    if !value.is_number() { return .None }
+    match value.as_f64() {
+        .Some(number) => if number.is_finite() { .Some(number) } else { .None },
+        .None => .None,
+    }
+}
+
+priv fn profile_from_value(item: std.json.Value) -> Option<TunnelProfile> needs { std.sys.Clock, std.sys.Random } {
+    if !item.is_object() { return .None }
+    let id = match item.get("id") catch { NotFound { .. } => std.json.Value.Null } {
+        .Str { value } => {
+            let trimmed = value.trim()
+            if trimmed.is_empty() { new_uuid() } else { trimmed.clone() }
+        }
+        _ => new_uuid(),
+    }
+    let provider = normalize_profile_provider(text_field(item, "provider"))
+    let mode = normalize_profile_mode(text_field(item, "mode"))
+    let name = normalize_profile_name(text_field(item, "name"))
+    let hostname = normalize_profile_hostname(text_field(item, "hostname"))
+    let token = normalize_profile_token(text_field(item, "token"))
+    if provider.is_empty() || mode.is_empty() || name.is_empty() || hostname.is_empty() || token.is_empty() {
+        return .None
+    }
+    let created = timestamp_field(item, "createdAt") ?? now_ms()
+    let updated = timestamp_field(item, "updatedAt") ?? now_ms()
+    .Some(TunnelProfile {
+        id,
+        name,
+        provider,
+        mode,
+        hostname,
+        token,
+        created_at: created,
+        updated_at: updated,
+    })
+}
+
+pub fn sanitize_profiles_value(data: std.json.Value) -> TunnelProfilesStore needs { std.sys.Clock, std.sys.Random } {
+    let profiles: Vec<TunnelProfile> = []
+    if !data.is_object() { return TunnelProfilesStore { profiles } }
+    let list = data.get("profiles") catch { NotFound { .. } => return TunnelProfilesStore { profiles } }
+    if !list.is_array() { return TunnelProfilesStore { profiles } }
+    let seen: Vec<str> = []
+    for i in 0..list.len() {
+        let item = list.at(i) catch { NotFound { .. } => continue }
+        let .Some(profile) = profile_from_value(item) else { continue }
+        let key = "${profile.provider}::${std.text.lower(profile.name.clone())}"
+        if seen.contains(key.clone()) { continue }
+        seen.push(key)
+        profiles.push(profile)
+    }
+    TunnelProfilesStore { profiles }
+}
+
+pub fn profiles_data_json(profiles: Vec<TunnelProfile>) -> str {
+    let out = "{\n  \"version\": 1,\n  \"profiles\": ["
+    if profiles.is_empty() {
+        out.push("]\n}")
+        return out
+    }
+    out.push("\n")
+    for i in 0..profiles.len() {
+        let p = profiles[i]
+        let lines: Vec<str> = [
+            "    {",
+            "      \"id\": ${json_quote(p.id)},",
+            "      \"name\": ${json_quote(p.name)},",
+            "      \"provider\": ${json_quote(p.provider)},",
+            "      \"mode\": ${json_quote(p.mode)},",
+            "      \"hostname\": ${json_quote(p.hostname)},",
+            "      \"token\": ${json_quote(p.token)},",
+            "      \"createdAt\": ${format_number(p.created_at)},",
+            "      \"updatedAt\": ${format_number(p.updated_at)}",
+            "    }",
+        ]
+        out.push(std.text.join(lines, "\n"))
+        if i + 1 < profiles.len() { out.push(",\n") } else { out.push("\n") }
+    }
+    out.push("  ]\n}")
+    out
+}
+
+pub fn legacy_pairs_json(profiles: Vec<TunnelProfile>) -> str needs { std.sys.Clock } {
+    let tunnels: Vec<TunnelProfile> = []
+    for profile in profiles {
+        if profile.provider == "cloudflare" && profile.mode == "managed-remote" {
+            tunnels.push(profile.clone())
+        }
+    }
+    let out = "{\n  \"version\": 1,\n  \"tunnels\": ["
+    if tunnels.is_empty() {
+        out.push("]\n}")
+        return out
+    }
+    out.push("\n")
+    for i in 0..tunnels.len() {
+        let p = tunnels[i]
+        let updated = if p.updated_at.is_finite() { p.updated_at } else { now_ms() }
+        let lines: Vec<str> = [
+            "    {",
+            "      \"id\": ${json_quote(p.id)},",
+            "      \"name\": ${json_quote(p.name)},",
+            "      \"hostname\": ${json_quote(p.hostname)},",
+            "      \"token\": ${json_quote(p.token)},",
+            "      \"updatedAt\": ${format_number(updated)}",
+            "    }",
+        ]
+        out.push(std.text.join(lines, "\n"))
+        if i + 1 < tunnels.len() { out.push(",\n") } else { out.push("\n") }
+    }
+    out.push("  ]\n}")
+    out
+}
+
+pub fn read_tunnel_profiles_disk(should_warn: bool) -> TunnelProfilesStore needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    let path = tunnel_profiles_path()
+    if should_warn { warn_if_unsafe_file_permissions(path.clone()) }
+    let raw = read_text_optional(path) ?? return TunnelProfilesStore { profiles: [] }
+    let parsed = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return TunnelProfilesStore { profiles: [] } }
+    sanitize_profiles_value(parsed)
+}
+
+pub fn warn_if_unsafe_file_permissions(file_path: str) -> () needs { std.sys.Fs, std.sys.Stdio } {
+    let st = stat_optional(file_path.clone()) ?? return
+    let perms = st.mode.to_u32() & 0o777
+    if (perms & 0o077) != 0 {
+        let a = (perms >> 6) & 7
+        let b = (perms >> 3) & 7
+        let c = perms & 7
+        let octal = "${a}${b}${c}"
+        std.sys.Stdio.eprintln("Warning: Profile file '${file_path}' has permissions ${octal} (should be 600). Other users may be able to read tunnel tokens. Fix with: chmod 600 '${file_path}'")
+    }
+}
+
+pub fn write_tunnel_profiles(profiles: Vec<TunnelProfile>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { CliError } {
+    let sanitized = sanitize_store_value(profiles)
+    let path = tunnel_profiles_path()
+    write_private_file(path, profiles_data_json(sanitized.profiles), 0o600) catch {
+        std.sys.IoError { kind, .. } => return fail CliError { message: io_error_message(tunnel_profiles_path(), kind), exit_code: 1 }
+    }
+}
+
+pub fn write_managed_remote_pairs(profiles: Vec<TunnelProfile>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { CliError } {
+    let sanitized = sanitize_store_value(profiles)
+    let path = legacy_cloudflare_path()
+    write_private_file(path, legacy_pairs_json(sanitized.profiles), 0o600) catch {
+        std.sys.IoError { kind, .. } => return fail CliError { message: io_error_message(legacy_cloudflare_path(), kind), exit_code: 1 }
+    }
+}
+
+pub fn sanitize_store_value(profiles: Vec<TunnelProfile>) -> TunnelProfilesStore needs { std.sys.Random } {
+    let out: Vec<TunnelProfile> = []
+    let seen: Vec<str> = []
+    for profile in profiles {
+        let provider = std.text.lower(profile.provider.trim())
+        let mode = std.text.lower(profile.mode.trim())
+        let name = profile.name.trim().clone()
+        let hostname = profile.hostname.trim().clone()
+        let token = profile.token.trim().clone()
+        if provider.is_empty() || mode.is_empty() || name.is_empty() || hostname.is_empty() || token.is_empty() {
+            continue
+        }
+        let key = "${provider}::${std.text.lower(name.clone())}"
+        if seen.contains(key.clone()) { continue }
+        seen.push(key)
+        let id = if profile.id.trim().is_empty() { new_uuid() } else { profile.id.trim().clone() }
+        out.push(TunnelProfile {
+            id,
+            name,
+            provider,
+            mode,
+            hostname,
+            token,
+            created_at: profile.created_at,
+            updated_at: profile.updated_at,
+        })
+    }
+    TunnelProfilesStore { profiles: out }
+}
+
+priv fn read_legacy_managed_remote_entries() -> Vec<TunnelProfile> needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let path = legacy_cloudflare_path()
+    let raw = read_text_optional(path) ?? return []
+    let parsed = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return [] }
+    if !parsed.is_object() { return [] }
+    let tunnels = parsed.get("tunnels") catch { NotFound { .. } => return [] }
+    if !tunnels.is_array() { return [] }
+    let out: Vec<TunnelProfile> = []
+    for i in 0..tunnels.len() {
+        let item = tunnels.at(i) catch { NotFound { .. } => continue }
+        if !item.is_object() { continue }
+        let id = match item.get("id") catch { NotFound { .. } => std.json.Value.Null } {
+            .Str { value } => {
+                let trimmed = value.trim()
+                if trimmed.is_empty() { new_uuid() } else { trimmed.clone() }
+            }
+            _ => new_uuid(),
+        }
+        let name = normalize_profile_name(text_field(item, "name"))
+        let hostname = normalize_profile_hostname(text_field(item, "hostname"))
+        let token = normalize_profile_token(text_field(item, "token"))
+        if name.is_empty() || hostname.is_empty() || token.is_empty() { continue }
+        let updated = timestamp_field(item, "updatedAt")
+        let created = match updated { .Some(value) => value, .None => now_ms() }
+        let changed = match updated { .Some(value) => value, .None => now_ms() }
+        out.push(TunnelProfile {
+            id,
+            name,
+            provider: "cloudflare",
+            mode: "managed-remote",
+            hostname,
+            token,
+            created_at: created,
+            updated_at: changed,
+        })
+    }
+    out
+}
+
+priv fn make_unique_profile_name(provider: str, desired_name: str, existing: [TunnelProfile]) -> str {
+    let normalized = desired_name.trim().clone()
+    if normalized.is_empty() { return "" }
+    let lower = std.text.lower(normalized.clone())
+    let names: Vec<str> = []
+    for entry in existing {
+        if entry.provider == provider { names.push(std.text.lower(entry.name.clone())) }
+    }
+    if !names.contains(lower.clone()) { return normalized }
+    let index: u64 = 2
+    while true {
+        let candidate = "${normalized}-${index}"
+        if !names.contains(std.text.lower(candidate.clone())) { return candidate }
+        index += 1
+    }
+    normalized
+}
+
+pub fn ensure_tunnel_profiles_migrated(should_warn: bool, dry_run: bool) -> TunnelProfilesStore needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    let current = read_tunnel_profiles_disk(should_warn)
+    if !current.profiles.is_empty() { return current }
+    let legacy = read_legacy_managed_remote_entries()
+    if legacy.is_empty() { return current }
+    let migrated_profiles: Vec<TunnelProfile> = []
+    for entry in legacy {
+        let unique_name = make_unique_profile_name(entry.provider.clone(), entry.name.clone(), migrated_profiles)
+        migrated_profiles.push(TunnelProfile {
+            id: entry.id.clone(),
+            name: unique_name,
+            provider: entry.provider.clone(),
+            mode: entry.mode.clone(),
+            hostname: entry.hostname.clone(),
+            token: entry.token.clone(),
+            created_at: entry.created_at,
+            updated_at: entry.updated_at,
+        })
+    }
+    let migrated = sanitize_store_value(migrated_profiles)
+    if dry_run { return migrated }
+    let profiles_copy = migrated.profiles.clone()
+    write_tunnel_profiles(profiles_copy.clone()) ?? return migrated
+    write_managed_remote_pairs(profiles_copy) ?? return migrated
+    migrated
+}
+
+pub fn resolve_profile_by_name(profiles: [TunnelProfile], profile_name: str, provider: Option<str>) -> Result<TunnelProfile, str> {
+    let normalized_name = std.text.lower(profile_name.trim())
+    let normalized_provider = normalize_profile_provider(provider)
+    let matches: Vec<TunnelProfile> = []
+    for entry in profiles {
+        if std.text.lower(entry.name.clone()) != normalized_name { continue }
+        if !normalized_provider.is_empty() && entry.provider != normalized_provider { continue }
+        matches.push(entry.clone())
+    }
+    if matches.is_empty() {
+        return .Err("No tunnel profile found for name '${profile_name}'. Run 'openchamber tunnel profile list'.")
+    }
+    if matches.len() > 1 {
+        return .Err("Profile name '${profile_name}' exists for multiple providers. Use --provider <id>.")
+    }
+    .Ok(matches[0].clone())
+}
+
+pub fn find_profile_index(profiles: [TunnelProfile], provider: str, name: str) -> Option<u64> {
+    let lower = std.text.lower(name.trim())
+    for i in 0..profiles.len() {
+        let entry = profiles[i]
+        if entry.provider == provider && std.text.lower(entry.name.clone()) == lower {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn redacted_profile_json_payload(profile: TunnelProfile, show_secrets: bool) -> str {
+    let token = profile_display_token(profile.token.clone(), show_secrets)
+    let lines: Vec<str> = [
+        "{",
+        "  \"status\": \"ok\",",
+        "  \"profile\": {",
+        "    \"id\": ${json_quote(profile.id)},",
+        "    \"name\": ${json_quote(profile.name)},",
+        "    \"provider\": ${json_quote(profile.provider)},",
+        "    \"mode\": ${json_quote(profile.mode)},",
+        "    \"hostname\": ${json_quote(profile.hostname)},",
+        "    \"token\": ${json_quote(token)},",
+        "    \"createdAt\": ${format_number(profile.created_at)},",
+        "    \"updatedAt\": ${format_number(profile.updated_at)}",
+        "  }",
+        "}",
+    ]
+    "${std.text.join(lines, "\n")}\n"
+}

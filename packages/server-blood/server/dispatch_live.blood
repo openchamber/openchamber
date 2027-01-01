@@ -373,7 +373,7 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
         }
         if (child.parent != entry.parent && (entry.follow || !child.parent.is_empty())) || child.archived && (followed || entry.remote.is_some()) {
             if entry.remote.is_some() && entry.follow && !child.archived {
-                let notice = "Taken over on ${server_label()}: the user works in this session there now, so its answers no longer come here."
+                let notice = "Taken over on ${server_label(config)}: the user works in this session there now, so its answers no longer come here."
                 let last = ocdispatch.Parting { title: child.title.clone(), chosen_by_auto: if entry.remote is .Some(remote) { remote.auto } else { false } }
                 if entry.saved_turn.is_empty() && dispatch_history(config,entry.child,entry.cursor) is .Some(rows) {
                     let live = ocdispatch.Live { child: entry.child.clone(), parent: entry.parent.clone(), owner: "", allowed: true, idle: true,

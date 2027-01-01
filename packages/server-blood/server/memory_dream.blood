@@ -141,7 +141,7 @@ priv fn dream_find(config: Access, settings: std.json.Value) -> Option<DreamTurn
         let folder = dream_text(rows[i], "path")
         if folder.is_empty() || folder_trust(config, folder, false, "").is_some() { continue }
         let own = !listed && i + 1 == rows.len()
-        let id = ocknowledge.project_id(std.path.normalize(folder))
+        let id = ocknowledge.project_id(ocdirlock.clean(folder))
         for root in [chats.clone(), "${config.profile.path}/chats", "${config.options.home}/.config/openchamber/chats"] {
             if forward_inside(folder, root) { id = ocknowledge.project_id(root) }
         }

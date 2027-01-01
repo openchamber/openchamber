@@ -858,13 +858,21 @@ priv fn ext_after_name(stat: str) -> str {
     parts[parts.len() - 1].clone()
 }
 
+priv fn ext_process_gone(pid: u64) -> bool needs { std.sys.Process } {
+    std.sys.Process.kill(pid, 0) catch { std.os.Errno { code } => return code == std.os.ESRCH }
+    false
+}
+
 priv fn ext_pid_alive(pid: u64) -> bool needs { std.sys.Fs, std.sys.Process } {
     if std.os.target() is .Linux {
-        let stat = std.sys.Fs.read_text("/proc/$pid/stat") ?? return false
+        let stat = std.sys.Fs.read_text("/proc/$pid/stat") catch {
+            std.sys.IoError { .. } => return !ext_process_gone(pid),
+            std.Malformed { .. } => return !ext_process_gone(pid),
+        }
         let state = ext_after_name(stat).trim()
         return !state.starts_with("Z") && !state.starts_with("X")
     }
-    (try std.sys.Process.kill(pid, 0)).is_ok()
+    !ext_process_gone(pid)
 }
 
 // The parent and the service token of a process, .None when they cannot be read.

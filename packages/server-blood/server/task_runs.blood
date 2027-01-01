@@ -252,7 +252,7 @@ priv fn task_in_git(config: Access, folder: str) -> bool needs { SessionTrees, s
     let top = SessionTrees.git(folder, ["rev-parse", "--show-toplevel"])
     if top.code == 0 {
         let root = top.out.trim()
-        return root.is_empty() || root != "/" && root != std.path.normalize(config.options.home)
+        return root.is_empty() || root != "/" && root != ocdirlock.clean(config.options.home)
     }
     let said = top.err.trim()
     if top.code == 128 {

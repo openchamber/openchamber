@@ -50,7 +50,7 @@ if (checkingInputs) {
   const images = await workflowImages(stage);
   const cli = (await imageHash(join(stage, 'openchamber-native'))).toString('hex');
   images.push(`${cli}  bin/openchamber-native`, `${cli}  bin/openchamber`);
-  for (const name of ['npm-owner', 'oc-session-cli']) {
+  for (const name of ['npm-owner', 'oc-cli-commands']) {
     images.push(`${(await imageHash(join(stage, name))).toString('hex')}  libexec/${name}`);
   }
   if (mode === 'account') {
@@ -165,7 +165,7 @@ for (const name of tools) {
 if (profile !== undefined) await workflowImages(join(root, 'libexec'));
 assert.ok(libraries.has('libcrypto.so.3'));
 if (profile !== undefined) {
-  for (const file of ['libexec/npm-owner', 'bin/openchamber-native', 'libexec/oc-session-cli']) {
+  for (const file of ['libexec/npm-owner', 'bin/openchamber-native', 'libexec/oc-cli-commands']) {
     copyFileSync(join(stage, basename(file)), join(root, file));
     files.push(file);
   }

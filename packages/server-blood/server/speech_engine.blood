@@ -10,15 +10,18 @@ priv struct VoiceEngine {
     idle: u64 = 0,
 }
 
-priv linear struct VoiceChild { id: str, child: std.sys.IoChild }
+// `spoke` once it has answered.
+priv linear struct VoiceChild { id: str, child: std.sys.IoChild, spoke: bool = false }
 
 // Resting processes. The scope that provides this ends whatever is left.
 priv shareable service VoiceProcs {
     fn take(id: str) -> Option<VoiceChild>;
     fn keep(move owned: VoiceChild);
+    /// Writes why an engine stopped to the log of the server.
+    fn note(text: str);
 }
 
-priv layer VoiceProcesses: VoiceProcs needs { std.sys.Process } {
+priv layer VoiceProcesses: VoiceProcs needs { std.sys.Process, std.sys.Stdio } {
     let list: std.sync.Mutex<Vec<VoiceChild>> = std.sync.Mutex.new(Vec.new_linear<VoiceChild>())
     defer voice_shutdown(move list)
 
@@ -33,6 +36,7 @@ priv layer VoiceProcesses: VoiceProcs needs { std.sys.Process } {
         move next
     }
     fn keep(move owned: VoiceChild) { list.with { mut all => all.push_linear(move owned) } }
+    fn note(text: str) { std.sys.Stdio.eprintln("[speech] $text") }
 }
 
 priv fn voice_shutdown(move list: std.sync.Mutex<Vec<VoiceChild>>) needs { std.sys.Process } {
@@ -40,7 +44,7 @@ priv fn voice_shutdown(move list: std.sync.Mutex<Vec<VoiceChild>>) needs { std.s
 }
 
 priv fn voice_kill(move owned: VoiceChild) needs { std.sys.Process } {
-    let VoiceChild { id: _, child } = move owned
+    let VoiceChild { id: _, child, spoke: _ } = move owned
     std.sys.IoChild.abort(move child)
 }
 
@@ -73,8 +77,9 @@ priv fn voice_launch(config: Access, model: SpeechModel) -> Option<VoiceLaunch> 
 // The engine and its weights are compared with the digest built into the
 // server before every start. An engine changed earlier never runs. Neither the
 // project, PATH nor the request chooses the interpreter or its environment.
-priv fn voice_engine_start(launch: VoiceLaunch) -> Result<VoiceChild, VoiceReply> needs { std.sys.Fs, std.sys.Process } {
+priv fn voice_engine_start(launch: VoiceLaunch) -> Result<VoiceChild, VoiceReply> needs { VoiceProcs, std.sys.Fs, std.sys.Process, std.os.Libc } {
     if launch.tree is .Some(tree) {
+        if (try speech_tree_verify(tree, launch.dir)).is_err() { speech_tree_repair(launch.dir) }
         try { speech_tree_verify(tree, launch.dir)? } catch { e => return .Err(.Changed(speech_tree_message(e))) }
     }
     let cmd = std.sys.command("${launch.dir}/${launch.python}")
@@ -87,9 +92,11 @@ priv fn voice_engine_start(launch: VoiceLaunch) -> Result<VoiceChild, VoiceReply
     cmd.env = .Some(env)
     cmd.cwd = launch.dir.clone()
     let options = std.sys.SpawnOptions.piped()
-    options.stderr = .Null
     options.own_group = true
-    let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { .. } => return .Err(.Failed("Speech engine is unavailable or busy")) }
+    let child = std.sys.spawn_io(cmd, options) catch { e => {
+        VoiceProcs.note("${launch.id}: ${io_fault("start of the engine", e)}")
+        return .Err(.Failed("Speech engine is unavailable or busy"))
+    } }
     .Ok(VoiceChild { id: launch.id.clone(), child })
 }
 
@@ -123,11 +130,11 @@ priv fn voice_ask(id: str, launch: Option<VoiceLaunch>, line: str, pages: std.sy
     let (reply, kept) = match voice_child(launch, VoiceProcs.take(id)) {
         .Err(refused) => (move refused, false),
         .Ok(owned) => {
-            let answer = voice_answer(mut owned.child, line, pages, limit, id == SPEECH_WORKER)
+            let answer = voice_answer(mut owned.child, line, pages, limit, id, !owned.spoke)
             // The process stays only after a whole answer.
             let whole = answer is .Line(_)
             let stay = whole && pages.with_mutex { mut p => !(p.voice_files.engines.lookup(id) ?? VoiceEngine {}).closed }
-            if stay { VoiceProcs.keep(move owned) } else { voice_kill(move owned) }
+            if stay { owned.spoke = true; VoiceProcs.keep(move owned) } else { voice_kill(move owned) }
             (move answer, stay)
         }
     }
@@ -141,7 +148,7 @@ priv fn voice_ask(id: str, launch: Option<VoiceLaunch>, line: str, pages: std.sy
 }
 
 // A resting process may have died since the last sentence.
-priv fn voice_child(launch: Option<VoiceLaunch>, move kept: Option<VoiceChild>) -> Result<VoiceChild, VoiceReply> needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
+priv fn voice_child(launch: Option<VoiceLaunch>, move kept: Option<VoiceChild>) -> Result<VoiceChild, VoiceReply> needs { VoiceProcs, std.os.Libc, std.sys.Fs, std.sys.Process } {
     if move kept is .Some(old) {
         if (try old.child.try_wait()) is .Ok(.None) { return .Ok(move old) }
         voice_kill(move old)
@@ -152,20 +159,22 @@ priv fn voice_child(launch: Option<VoiceLaunch>, move kept: Option<VoiceChild>) 
 priv const VOICE_REFUSED: str = "Speech engine could not synthesize this text"
 priv const VOICE_STOPPED: str = "Speech engine stopped before returning audio"
 
-priv fn voice_answer(mut child: std.sys.IoChild, line: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, limit: u64, worker: bool) -> VoiceReply needs { std.sys.Clock } {
+priv fn voice_answer(mut child: std.sys.IoChild, line: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, limit: u64, id: str, fresh: bool) -> VoiceReply needs { VoiceProcs, std.sys.Clock } {
+    let worker = id == SPEECH_WORKER
     let said = std.bytes.Bytes.new()
-    if (try child.write_all("$line\n")).is_err() { return .Failed(if worker { speech_worker_end(mut child, mut said) } else { VOICE_STOPPED }) }
+    if (try child.write_all("$line\n")).is_err() { return .Failed(if worker { speech_worker_end(mut child, mut said) } else { voice_ended(mut child, mut said, id, line, fresh) }) }
     let start = std.sys.Clock.now()
     let out = std.bytes.Bytes.new()
     while std.sys.Clock.now() - start < limit {
         if pages.with_mutex({ mut p => p.dispatch_closed }) { return .Gone }
         // Warnings of the engine must not fill the pipe.
-        if worker { let _ = child.read_stderr_within(mut said, 1) ?? 0 }
+        let _ = child.read_stderr_within(mut said, 1) ?? 0
+        if said.len() > 65536 { said.copy_within(0, said.len() - 4096, 4096); said.truncate(4096) }
         let count = child.read_stdout_within(mut out, 100000000) catch {
             std.sys.IoError { kind: .TimedOut, .. } => continue,
             std.sys.IoError { .. } => 0,
         }
-        if count == 0 { return .Failed(if worker { speech_worker_end(mut child, mut said) } else { VOICE_STOPPED }) }
+        if count == 0 { return .Failed(if worker { speech_worker_end(mut child, mut said) } else { voice_ended(mut child, mut said, id, line, fresh) }) }
         if out.view_of()[out.len() - 1] != 10 { continue }
         out.truncate(out.len() - 1)
         // Python ends a line with both on Windows.
@@ -173,6 +182,38 @@ priv fn voice_answer(mut child: std.sys.IoChild, line: str, pages: std.sync.Shar
         return .Line(std.bytes.Bytes.into_vec(move out))
     }
     .Failed(if worker { "Dictation worker request timed out" } else { VOICE_STOPPED })
+}
+
+// The page only learns that the engine stopped, as in packages/web. The log gets
+// the reason of an engine that never answered. Later stderr may come from an
+// earlier request, whose text is no longer known here.
+priv fn voice_ended(mut child: std.sys.IoChild, mut said: std.bytes.Bytes, id: str, line: str, fresh: bool) -> str needs { VoiceProcs, std.sys.Clock } {
+    let (status, text) = speech_child_end(mut child, mut said)
+    VoiceProcs.note(if fresh { "$id stopped ($status): ${voice_reason(text, line)}" } else { "$id stopped ($status) after earlier answers" })
+    VOICE_STOPPED
+}
+
+// The last line of stderr without paths, or nothing of it when it shares a word
+// with the spoken text.
+priv fn voice_reason(text: str, line: str) -> str {
+    let last = ""
+    let rows: u64 = 0
+    for row in text.lines() { if !row.trim().is_empty() { last = row.trim().clone(); rows += 1 } }
+    if last.is_empty() { return "no stderr" }
+    // The start of a longer line was cut off, perhaps inside a word.
+    if rows == 1 && text.len() > 400 { return "(hidden)" }
+    let asked = std.json.Value.parse_bytes(std.bytes.of_str(line)) ?? .Null
+    let spoken = if asked is .List { items } && items.len() > 0 && items[0] is .Str { value: first } { first.clone() } else { line.clone() }
+    let low = std.text.lower(last)
+    let word = ""
+    for c in "${std.text.lower(spoken)} ".chars() {
+        if std.text.is_alphanumeric(c) { std.text.push_scalar(mut word, c); continue }
+        if word.len() >= 3 && low.contains(word) { return "(hidden)" }
+        word = ""
+    }
+    let parts: Vec<str> = []
+    for part in last.split(" ") { parts.push(if part.contains("/") || part.contains("\\") { "(path)" } else { part.clone() }) }
+    std.text.join(parts, " ")
 }
 
 priv fn voice_engine_close(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) needs { VoiceProcs, std.sys.Process } {
@@ -197,8 +238,8 @@ priv fn voice_engines_rest(pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u
 
 // engine-threads.ts: at most eight, fewer inside a container with a CPU quota,
 // and two when the quota cannot be read.
-priv fn voice_threads() -> u64 needs { std.sys.Fs } {
-    if !(std.os.target() is .Linux) { return 8 }
+priv fn voice_threads() -> u64 needs { std.sys.Fs, std.os.Libc } {
+    if !(std.os.target() is .Linux) { return std.num.max(1, std.num.min(8, std.os.cpu_count())) }
     std.num.min(voice_cpus(std.sys.Fs.read_text("/proc/self/status") ?? ""), voice_quota({ path => std.sys.Fs.read_text(path) ?? "" }))
 }
 
@@ -236,7 +277,7 @@ priv fn voice_quota(read: (str) -> str) -> u64 {
 }
 
 priv fn voice_limit(root: str, path: str, unified: bool, read: (str) -> str) -> Option<u64> {
-    let dir = std.path.normalize("$root/.$path")
+    let dir = ocdirlock.clean("$root/.$path")
     let limit: u64 = 8
     let seen = false
     loop {

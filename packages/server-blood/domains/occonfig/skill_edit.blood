@@ -8,17 +8,17 @@ priv fn readable(path: str) -> bool needs { std.sys.Fs } { !path.contains("\0") 
 
 // A skill below `base`, in `skills` or in the older `skill`.
 priv fn skill_spot(base: str, name: str) -> SkillSpot needs { std.sys.Fs } {
-    let plural = std.path.normalize("$base/skills/$name/SKILL.md")
+    let plural = ocdirlock.clean("$base/skills/$name/SKILL.md")
     let found = readable(plural)
     if !found {
-        let old = std.path.normalize("$base/skill/$name/SKILL.md")
+        let old = ocdirlock.clean("$base/skill/$name/SKILL.md")
         if readable(old) { return SkillSpot { path: old, exists: true } }
     }
     SkillSpot { path: plural, exists: found }
 }
 
 priv fn outer_spot(base: str, source: str, name: str) -> SkillSpot needs { std.sys.Fs } {
-    let path = std.path.normalize("$base/.$source/skills/$name/SKILL.md")
+    let path = ocdirlock.clean("$base/.$source/skills/$name/SKILL.md")
     SkillSpot { exists: readable(path), path }
 }
 
@@ -176,7 +176,7 @@ priv fn within_skill(dir: str, path: std.json.Value) -> str needs { std.sys.Fs }
     let root = node_real(dir)?
     let .Some(child) = path.as_str() else { fail Failure { message: "The skill file path must be a string" } }
     let child_path = wire_path(child)
-    let target = std.path.normalize(if rooted_path(child_path) { child_path } else { "$root/$child_path" })
+    let target = ocdirlock.clean(if rooted_path(child_path) { child_path } else { "$root/$child_path" })
     if target == root { return target }
     if !inside(target, root) || target[root.len() + 1..target.len()].starts_with("..") { fail Failure { message: DENIED } }
     target
@@ -250,8 +250,8 @@ priv fn skill_target(p: SkillPaths, name: str) -> str needs { std.sys.Fs } {
 
 // The folder of a skill below `base`, the older one when only it exists.
 priv fn skill_dir(base: str, name: str) -> str needs { std.sys.Fs } {
-    let plural = std.path.normalize("$base/skills/$name")
-    let old = std.path.normalize("$base/skill/$name")
+    let plural = ocdirlock.clean("$base/skills/$name")
+    let old = ocdirlock.clean("$base/skill/$name")
     if exists(old) && !exists(plural) { old } else { plural }
 }
 
@@ -281,7 +281,7 @@ pub fn create_skill(p: SkillPaths, name: str, body: std.json.Value, in_project: 
     if !held.is_empty() { fail Failure { message: "Skill $name already exists at $held" } }
     let agents = text(body, "source") == "agents"
     let base = if in_project { p.files.directory.clone() } else { p.home.clone() }
-    let dir = if agents { std.path.normalize("$base/.agents/skills/$name") }
+    let dir = if agents { ocdirlock.clean("$base/.agents/skills/$name") }
         else { skill_dir(if in_project { "$base/.opencode" } else { p.files.config.clone() }, name) }
     let path = if agents { "$dir/SKILL.md" } else { skill_spot(if in_project { "$base/.opencode" } else { p.files.config.clone() }, name).path }
     let fields = entries_of(body)
@@ -303,7 +303,7 @@ pub fn update_skill(p: SkillPaths, name: str, updates: std.json.Value) -> Reply 
     let asked = js_trim(text(updates, "targetPath"))
     if !asked.is_empty() {
         let target = wire_path(asked)
-        asked = std.path.normalize(if rooted_path(target) { target } else { "${p.cwd}/$target" })
+        asked = ocdirlock.clean(if rooted_path(target) { target } else { "${p.cwd}/$target" })
         if !readable(asked) { asked = "" }
     }
     let path = if asked.is_empty() { skill_target(p, name) } else { asked }

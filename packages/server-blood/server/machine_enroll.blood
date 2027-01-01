@@ -67,7 +67,7 @@ priv fn enroll_client(reply: MachineSaid, token: str, fault: MachineFault) -> Re
 // Trades what the person gave for a key of this computer's own.
 priv fn enroll_obtain(config: Access, way: MachineWay, key: MachineKey, relay: bool) -> Result<(str,str),MachineFault>
     needs { http.Client, std.sys.Fs } {
-    let label = server_label()
+    let label = server_label(config)
     let hub = std.json.Value.Str(config.server_id.clone())
     match key {
         .Pairing(id,secret) => {

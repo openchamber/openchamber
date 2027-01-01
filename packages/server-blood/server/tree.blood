@@ -95,7 +95,8 @@ priv fn tree_owner_instance(config: Access) -> str {
 priv fn tree_host() -> str needs { std.sys.Env, std.sys.Fs } {
     let told = std.sys.Env.hostname() ?? ""
     if !told.trim().is_empty() { return told.trim() }
-    (std.sys.Fs.read_text("/proc/sys/kernel/hostname") ?? "localhost").trim()
+    if std.os.target() is .Linux { return (std.sys.Fs.read_text("/proc/sys/kernel/hostname") ?? "localhost").trim() }
+    "localhost"
 }
 
 priv fn tree_network_message(code: str) -> str {
@@ -236,20 +237,21 @@ priv fn tree_record_hydration(common: str, config: Access, parts: Vec<ocgitnet.H
 
 priv struct TreeShell { code: i32, out: str, err: str }
 
-priv fn tree_shell(root: str, command: str, extra: Vec<str>) -> TreeShell needs { std.sys.Process, std.sys.Env } {
-    let cmd = std.sys.command("/bin/bash")
+priv fn tree_shell(root: str, command: str, extra: Vec<str>) -> TreeShell needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let cmd = std.sys.command(if std.os.target() is .Windows { "cmd.exe" } else { "/bin/bash" })
     cmd.cwd = root.clone()
-    cmd.args = ["-lc", command.clone()]
+    if std.os.target() is .Windows { cmd.args = ["/c", command.clone()] } else { cmd.args = ["-lc", command.clone()] }
+    let temp = if std.os.target() is .Windows { ext_windows_temp() } else { std.sys.Env.var("TMPDIR") ?? "/tmp" }
     let env: Vec<str> = [
         "PATH=/usr/local/bin:/usr/bin:/bin",
         "HOME=${git_home()}",
-        "TMPDIR=${std.sys.Env.var("TMPDIR") ?? "/tmp"}",
+        "TMPDIR=$temp",
         "LANG=C.UTF-8", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0",
     ]
     for item in extra { env.push(item.clone()) }
     cmd.env = .Some(env)
     cmd.timeout_ns = 300000000000
-    let output = std.sys.Process.run_status(cmd) ?? return TreeShell { code: -1, out: "", err: "" }
+    let output = std.sys.Process.run_status(host_ready(cmd)) ?? return TreeShell { code: -1, out: "", err: "" }
     let code: i32 = 1
     if output.status == .Code(0) { code = 0 } else if output.status is .Code(value) { code = value.to_i32() }
     TreeShell { code, out: output.stdout.clone(), err: output.stderr.clone() }

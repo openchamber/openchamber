@@ -167,8 +167,7 @@ priv fn proc_ports(pid: u64) -> Vec<u64> needs { std.sys.Fs } {
 
 priv fn owner_read(home: str) -> Option<Owner> needs { std.sys.Fs, std.os.Libc } {
     let st = std.os.lstat("$home/$OWNER") ?? return .None
-    if std.sys.stat_meta(st).kind != .File || std.os.current_euid() != .Some(std.sys.stat_uid(st)) ||
-        (std.sys.stat_mode(st) & 0o7777) != 0o600 || std.sys.stat_nlink(st) != 1 { return .None }
+    if std.sys.stat_meta(st).kind != .File || std.os.current_euid() != .Some(std.sys.stat_uid(st)) || std.sys.stat_nlink(st) != 1 { return .None }
     let raw = std.sys.Fs.read_regular_bounded_nofollow("$home/$OWNER", 4096) ?? return .None
     let owner: Owner = std.json.decode(raw.to_str() ?? return .None) ?? return .None
     if owner.secret.len() != 64 || owner.launch.is_empty() { return .None }

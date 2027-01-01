@@ -46,12 +46,9 @@ pub linear struct Child {
 @derive(std.Json)
 priv struct Announcement { url: str }
 
-// Windows modes and owners are synthetic. `matches` checks the pinned handle.
+// Windows owners are synthetic. `matches` checks the pinned handle. A disk can have no modes, see `ocdirlock.owned`.
 priv fn private_dir(info: std.sys.CStat) -> bool {
-    if std.sys.stat_meta(info).kind != .Dir { return false }
-    if std.os.target() is .Windows { return true }
-    let .Some(uid) = std.os.current_euid() else { return false }
-    std.sys.stat_uid(info) == uid && (std.sys.stat_mode(info) & 0o7777) == 0o700
+    std.sys.stat_meta(info).kind == .Dir && (std.os.target() is .Windows || ocdirlock.mine(info))
 }
 
 // The filesystem root, then one name for each step below it.

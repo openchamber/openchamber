@@ -217,9 +217,7 @@ func acctWrite(path string, raw []byte) {
 	temp := file.Name()
 	defer os.Remove(temp)
 	_, err = file.Write(raw)
-	if err == nil {
-		err = file.Chmod(0600)
-	}
+	_ = file.Chmod(0600) // A disk without modes refuses this.
 	if err == nil {
 		err = file.Sync()
 	}

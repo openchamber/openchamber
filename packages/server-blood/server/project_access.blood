@@ -103,7 +103,7 @@ priv fn folder_open(config: Access, folder: str) -> bool needs { std.sys.Fs } {
 // The folder a caller wrote, under its real path. Empty when it is no folder of this computer.
 priv fn folder_real(config: Access, path: str) -> str needs { std.sys.Fs } {
     if folder_open(config, path) { return path.clone() }
-    if folder_fixed(config) || !ocdirlock.rooted(path) || path.contains("\0") || folder_away(std.path.normalize(path)) { return "" }
+    if folder_fixed(config) || !ocdirlock.rooted(path) || path.contains("\0") || folder_away(ocdirlock.clean(path)) { return "" }
     let real = resolved_path(path)
     if folder_open(config, real) { real } else { "" }
 }
@@ -111,7 +111,7 @@ priv fn folder_real(config: Access, path: str) -> str needs { std.sys.Fs } {
 // Why the folder a caller named cannot be used.
 priv fn folder_error(path: str) -> str needs { std.sys.Fs, std.os.Libc } {
     if path.trim().is_empty() { return "Directory parameter is required" }
-    let plain = std.path.normalize(path)
+    let plain = ocdirlock.clean(path)
     if plain == "/nodes" || plain.starts_with("/nodes/") {
         return "A directory under /nodes/ belongs to another machine and is named in the query or the directory header of a request to it"
     }
@@ -673,7 +673,9 @@ priv fn worktree_primary(path: str) -> str needs { std.sys.Fs } {
     std.path.parent(common) ?? ""
 }
 
-priv fn inside(path: str, root: str) -> bool { path == root || path.starts_with("$root/") }
+priv fn inside(path: str, root: str) -> bool {
+    path == root || if root.ends_with("/") { path.len() > root.len() && path.starts_with(root) } else { path.starts_with("$root/") }
+}
 
 // Open folders can contain each other. A chat belongs to the innermost one.
 priv fn project_nearest(roots: Vec<str>, path: str) -> str {

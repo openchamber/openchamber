@@ -172,7 +172,7 @@ priv fn node_read(req: http.Request, meta: http.RequestMeta, config: Access, pag
         live.reported = reported
         let activity = ocnodes.activity(ocnodes.Resources {},.None)
         if request.caller is .Owner {
-            let local = machine_info()
+            let local = machine_info(config)
             let settings = machine_settings(config,reader) ?? return problem(503,"Settings unavailable")
             local.resources = machine_metrics(config,pages,settings,local.cores,false)
             let sessions = node_sessions(config,pages,meta)
@@ -196,7 +196,7 @@ priv fn node_read(req: http.Request, meta: http.RequestMeta, config: Access, pag
         peer.guard("/api/openchamber/node/status", request.directories) ?? return transit()
     }
     if refusal(config, config.root, false) is .Some(answer) { return answer }
-    let local = machine_info()
+    let local = machine_info(config)
     local.version = config.version.clone()
     local.models = machine_catalog_models(config,pages,pairs.contains(("confirm","1"))) ?? []
     local.sessions = node_sessions(config, pages, meta) ?? return problem(503, "Session state unavailable")

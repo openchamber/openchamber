@@ -41,8 +41,9 @@ The server pins the signed workflow pair. Signing it again invalidates those
 pins. The standalone server starts managed Core with the adjacent Node and
 uses the native npm update owner only under a private owner installation.
 Both direct and public npm installations run the signed `bin/openchamber`
-from the component beside its server. The identical `bin/openchamber-native`
-handles discovery for `libexec/oc-session-cli`. Public npm updates on macOS
+from the component beside its server. `bin/openchamber-native` is the same
+file. `libexec/oc-cli-commands` answers every command except serve, stop,
+restart, status and logs. Public npm updates on macOS
 require stopping the server and installing the new package with npm.
 The Account supervisor belongs to the separate Account build below.
 

@@ -117,10 +117,10 @@ func (c *configSync) check() error {
 }
 
 func configRead(dir *os.File, name string) ([]byte, os.FileMode, error) {
-	return configReadFile(dir, name, 0022)
+	return configReadFile(dir, name)
 }
 
-func configReadFile(dir *os.File, name string, refused os.FileMode) ([]byte, os.FileMode, error) {
+func configReadFile(dir *os.File, name string) ([]byte, os.FileMode, error) {
 	f, err := syncOpenAt(dir, name, syscall.O_RDONLY)
 	if errors.Is(err, syscall.ENOENT) {
 		return nil, 0, nil
@@ -130,11 +130,11 @@ func configReadFile(dir *os.File, name string, refused os.FileMode) ([]byte, os.
 	}
 	defer f.Close()
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Mode()&refused != 0 || st.Size() > 5000000 {
+	if err != nil || !st.Mode().IsRegular() || st.Size() > 5000000 {
 		return nil, 0, accountUnavailable
 	}
 	stat := st.Sys().(*syscall.Stat_t)
-	if stat.Nlink != 1 || stat.Uid != uint32(os.Geteuid()) {
+	if stat.Nlink != 1 || !syncMine(stat) {
 		return nil, 0, accountUnavailable
 	}
 	body, err := io.ReadAll(io.LimitReader(f, 5000001))
@@ -163,7 +163,7 @@ func (c *configSync) child(parent *os.File, name string, create bool) (*os.File,
 		return nil, err
 	}
 	st, e := f.Stat()
-	if e != nil || st.Mode()&0022 != 0 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+	if e != nil || !syncMine(st.Sys().(*syscall.Stat_t)) {
 		f.Close()
 		return nil, accountUnavailable
 	}
@@ -422,11 +422,6 @@ func (c *configSync) store(root *os.File, path string, old, next *syncItem) erro
 	if err := c.check(); err != nil {
 		return err
 	}
-	refused := os.FileMode(0022)
-	if root == c.p.t.profile {
-		// Nobody else can enter the profile. Web leaves its files to the umask.
-		refused = 0
-	}
 	parts := strings.Split(path, "/")
 	d := root
 	for _, part := range parts[:len(parts)-1] {
@@ -439,7 +434,7 @@ func (c *configSync) store(root *os.File, path string, old, next *syncItem) erro
 	}
 	name := parts[len(parts)-1]
 	fd := int(d.Fd())
-	before, mode, err := configReadFile(d, name, refused)
+	before, mode, err := configReadFile(d, name)
 	if err != nil || (before == nil) != (old == nil) || old != nil && (!bytes.Equal(before, old.Body) || (mode&0111 != 0) != (old.Meta["executable"] == true)) {
 		return syncChanged
 	}
@@ -477,7 +472,7 @@ func (c *configSync) store(root *os.File, path string, old, next *syncItem) erro
 			return closeErr
 		}
 	}
-	current, m, e := configReadFile(d, name, refused)
+	current, m, e := configReadFile(d, name)
 	if e != nil || m != mode || (current == nil) != (before == nil) || !bytes.Equal(before, current) || c.check() != nil {
 		return syncChanged
 	}

@@ -235,7 +235,7 @@ priv fn transfer(scope: Scope, call: occaller.Call, run: (octree.Command) -> Opt
     if !ocdirlock.accepted(scope.journal) || scope.journal == scope.tree.journal || scope.source.common_dir != req.common ||
         scope.journal == "${scope.tree.journal}.pending" || scope.tree.journal == "${scope.journal}.pending" ||
         !ocrepo.current(scope.source) || !ocrepo.current(scope.tree.checkout) ||
-        (if std.os.target() is .Windows { !ocdirlock.absolute(scope.directory) } else { std.path.normalize(scope.directory) != scope.directory }) ||
+        (if std.os.target() is .Windows { !ocdirlock.absolute(scope.directory) } else { ocdirlock.clean(scope.directory) != scope.directory }) ||
         (scope.directory != scope.source.root && !scope.directory.starts_with("${scope.source.root}/")) { fail denied() }
     let current = session_location(scope,call,run)?
     let rec: Record = if std.sys.Fs.exists(scope.journal) ?? fail problem() {
