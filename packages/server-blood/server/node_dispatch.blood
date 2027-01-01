@@ -168,7 +168,7 @@ priv fn node_dispatched(req: http.Request) -> bool {
 // Whoever may use this server may use its machines. Another machine may not
 // come through it to a third one.
 priv fn node_admission(req: http.Request, fields: http.ClientHeaders, config: Access, session: BrowserSession) -> http.ExchangeHeadVerdict
-    needs { std.sys.Clock, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, std.sys.Clock, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc } {
     if authorized(fields,config.token) || browser_authorized(fields,session,false) { return .Proceed }
     if fields.get("cookie").is_some() && browser_authorized(forward_without_authorization(fields),session,false) { return .Proceed }
     if hub(req,config).is_some() { return if space_route(req.route_id) || relay_route(req.route_id) { .Proceed } else { .Reply(settings_plain(transit(),trust_route(req.route_id))) } }
@@ -187,7 +187,7 @@ priv fn node_enterprise(config: Access) -> (bool,bool) needs { occapabilities.Id
 // None when this server answers itself. `wait` lets it look for a machine or a
 // session, which takes time, so the reactor asks without it.
 priv fn node_dispatch(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, asked: std.sync.Channel<u8>) -> Option<http.Outcome>
-    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { occrypt.Crypto, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let path = std.text.from_utf8_slice(req.path()) ?? return .None
     let id = match node_aim(req,path,pages) {
         .Here => return .None,

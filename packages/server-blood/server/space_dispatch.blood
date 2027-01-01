@@ -123,7 +123,7 @@ priv fn space_wire_headers(fields: http.ClientHeaders, ws: bool) -> Option<str> 
 // The gate of check_head, for a socket that leaves before it is asked.
 priv fn space_entry(meta: http.RequestMeta, req: http.Request, fields: http.ClientHeaders, config: Access, scope: Access, ws: bool,
     session: std.sync.Mutex<BrowserSession>, state: ScopeState) -> (http.ExchangeHeadVerdict, u64)
-    needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let stale = key_stale(req,config)
     key_passed(req,config)
@@ -166,7 +166,7 @@ priv fn space_extra(rules: WebRules, ask: WebAsk) -> Vec<Vec<str>> {
 
 priv fn space_intercept(meta: http.RequestMeta, req: http.Request, config: Access, scope: Access, rules: WebRules, session: std.sync.Mutex<BrowserSession>,
     captures: std.sync.Mutex<Map<u32,SpaceHead>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Intercept
-    needs { std.sys.Stdio, AccountGate, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native, SpaceIO, ocrepo.Native } {
+    needs { occrypt.Crypto, std.sys.Stdio, AccountGate, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native, SpaceIO, ocrepo.Native } {
     if !pages.with_mutex({ mut p => p.spaces_on }) { return .Pass }
     let fields = request_headers(req) ?? return .Pass
     let ws = fields.get("upgrade").is_some()
@@ -235,7 +235,7 @@ priv fn space_take(head: SpaceHead, move detached: http.DetachedConn, pages: std
 priv fn space_route(route: u32) -> bool { route >= 460 && route <= 489 }
 
 priv fn space_reply(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, hub: SpaceHub) -> http.Response
-    needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
+    needs { occrypt.Crypto, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
     if meta.route_id == 465 {
         let rows: Vec<std.json.Value> = []
         for entry in space_archive_list(hub.data) { rows.push(space_archive_listed_json(entry)) }

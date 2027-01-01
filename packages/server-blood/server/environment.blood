@@ -24,7 +24,7 @@ priv fn environment_routes(mut b: http.RouterBuilder) fails { http.RouteConflict
 }
 
 priv fn environment_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if req.route_id != 1747 { return session_project_admit(req, fields, config, valid) }
     if (config.shell_token.len() < 32 && config.limit_token.len() < 32) || (config.shell_token == config.token && !config.token.is_empty()) { return .Reply(problem(404, "Not found")) }
     if fields.get("cookie").is_some() || fields.get("origin").is_some() ||
@@ -396,7 +396,7 @@ priv fn environment_agent(config: Access, pages: std.sync.Shared<std.sync.Mutex<
 }
 
 priv layer EnvironmentWorker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry): http.WorkerHandler
-    needs { http.WorkerHandler, http.Client, ProjectFiles, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna, ocpairing.Native, ocrepo.Native, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, octerminal.ProcessTable, std.os.Libc } {
+    needs { occrypt.Crypto, http.WorkerHandler, http.Client, ProjectFiles, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, occapabilities.Idna, ocpairing.Native, ocrepo.Native, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, octerminal.ProcessTable, std.os.Libc } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         if node_dispatched(req) || (meta.route_id == 1960 && !file_here(req, config)) {
             return http.WorkerHandler.handle(meta, mut req, body)
@@ -477,7 +477,7 @@ priv fn environment_forget(pages: std.sync.Shared<std.sync.Mutex<Pages>>) {
 }
 
 priv fn environment_reload(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let key = match environment_key(req, config) { .Ok(found) => found, .Err(answer) => return answer }
     environment_forget(pages)
     let .Some(file) = environment_load(config) else { return project_environment_view(req, meta, config, pages) }
@@ -506,7 +506,7 @@ priv fn environment_writes_secret(value: std.json.Value) -> bool {
 // The worker holds `writes`, the lock Account sync takes for its whole round.
 // The file is compared again right before the rename.
 priv fn environment_save(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let key = match environment_key(req, config) { .Ok(found) => found, .Err(answer) => return answer }
     let body = if session_project_json(req) { std.text.from_utf8_slice(req.body_bytes()) ?? "" } else { "" }
     // Web refuses a typed secret over a plain connection before judging the update.

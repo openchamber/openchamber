@@ -278,7 +278,7 @@ priv fn draft_choose(job: DraftJob, config: Access, pages: std.sync.Shared<std.s
 }
 
 priv fn legacy_slots(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { occapabilities.Idna,ocpairing.Native,std.sys.Fs,std.os.Libc,std.sys.Clock,http.Client } {
+    needs { occrypt.Crypto, occapabilities.Idna,ocpairing.Native,std.sys.Fs,std.os.Libc,std.sys.Clock,http.Client } {
     let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     let total = (body.get("total") ?? .Null).as_u64() ?? 0
     if !answer_unique(body) || total < 1 || total > 64 {

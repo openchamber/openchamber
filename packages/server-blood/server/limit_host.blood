@@ -96,7 +96,7 @@ priv fn limit_status(reply: oclimit.Reply) -> http.Response {
 // The reactor keeps queued reports off the blocking worker pool. A worker
 // doing an activation never has to wait for another worker to settle a lease.
 priv fn limit_drain(mut p: Pages, config: Access, mut out: Vec<http.OffloadResult<http.Outcome>>)
-    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    needs { occrypt.Crypto, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
     let replies = std.mem.replace(mut p.limits.replies,[])
     for reply in move replies { out.push(move reply) }
     let done: Vec<u64> = []
@@ -120,7 +120,7 @@ priv fn limit_drain(mut p: Pages, config: Access, mut out: Vec<http.OffloadResul
 }
 
 priv layer LimitLane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.WorkerLane
-    needs { http.WorkerLane, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    needs { occrypt.Crypto, http.WorkerLane, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
     fn is_active() -> bool { http.WorkerLane.is_active() }
     fn is_closed() -> bool { http.WorkerLane.is_closed() }
     fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }

@@ -115,12 +115,12 @@ priv fn plan_show(mut streams: Map<u64,ToolStream>, session: str, plan: std.json
     count
 }
 
-priv fn plan_take(mut streams: Map<u64,ToolStream>, client: str, session: str, key: str, now: u64) -> Option<PlanGrant> {
+priv fn plan_take(mut streams: Map<u64,ToolStream>, client: str, session: str, key: str, now: u64) -> Option<PlanGrant> needs { occrypt.Crypto } {
     if key.is_empty() { return .None }
     let found: Option<u64> = .None
     streams.for_each { id, stream =>
         if stream.client == client && stream.session == session && stream.plan is .Some(grant) &&
-            std.crypto.ct_eq(grant.key,key) && now < grant.until { found = .Some(id) }
+            occrypt.same(grant.key,key) && now < grant.until { found = .Some(id) }
     }
     let id = found?
     let stream = streams.remove(id)?
@@ -140,7 +140,7 @@ priv fn plan_text(launch: Access, grant: PlanGrant) -> Option<str> needs { Proje
 }
 
 priv fn plan_read(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { ProjectFiles, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, ProjectFiles, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let denied = problem(403,"This session has no grant for that plan.")
     let identity = tool_hub(req.header("authorization") ?? "",config,relayed(req,config)) ?? return denied
     let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return denied
@@ -155,7 +155,7 @@ priv fn plan_read(req: http.Request, config: Access, pages: std.sync.Shared<std.
 /// A paired hub's own requests to this machine. None leaves the request to
 /// the admission of local windows.
 priv fn view_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool, restricted: bool) -> Option<http.ExchangeHeadVerdict>
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let id = req.route_id
     if id != TOOL_PLAN && !(id >= 651 && id <= 654) { return .None }
     if valid || restricted {
@@ -171,7 +171,7 @@ priv fn view_admit(req: http.Request, config: Access, fields: http.ClientHeaders
 
 /// The same routes on the server that owns the session.
 priv fn view_here(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
-    needs { ProjectFiles, http.SseHub, http.Client, std.sys.Random, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, ProjectFiles, http.SseHub, http.Client, std.sys.Random, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if meta.route_id == TOOL_PLAN { return .Reply(plan_read(req,config,pages)) }
     if meta.route_id == 410 {
         return match tool_home(config,pages,req.param(0) ?? "") {

@@ -3,7 +3,7 @@ namespace server
 priv const PREVIEW_MACHINE: str = "server-peer-b-identity"
 
 priv layer PreviewApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { PreviewIO, DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, PreviewIO, DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Post,"/api/openchamber/nodes/preview-listeners",NODE_PREVIEW)?
         b.add(http.Method.Get,"/api/dev-servers",831)?

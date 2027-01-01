@@ -324,7 +324,7 @@ priv fn t_secret_key(version: str) -> PluginSecretKey {
 }
 
 test "markers, bindings and resolution" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -412,7 +412,7 @@ test "markers, bindings and resolution" {
 }
 
 test "linux availability and tool failures" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -463,7 +463,7 @@ test "linux availability and tool failures" {
 }
 
 test "macos keychain encoding and commands" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -518,7 +518,7 @@ test "macos keychain encoding and commands" {
 }
 
 test "windows dpapi files" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -574,7 +574,7 @@ priv fn t_mount_bad(base: str, data: str, credential: str) needs { std.sys.Env, 
 }
 
 test "mounted credential validation and encryption" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""

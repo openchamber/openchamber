@@ -64,7 +64,7 @@ priv fn post(mut s: State, input: std.json.Value, generic: bool, send: Request -
     Reply { body: "{\"connected\":true,\"posted\":true,\"commentId\":${std.json.encode(comment_id)}}" }
 }
 
-pub fn event(mut s: State, payload: str, send: Request -> Response) -> Option<Reply> {
+pub fn event(mut s: State, payload: str, send: Request -> Response) -> Option<Reply> needs { occrypt.Crypto } {
     if s.stopped { return .None }
     let .Some(input) = status_input(parse(payload)) else { return .None }
     .Some(tracker(mut s,"sessionStatus.post",input,send))

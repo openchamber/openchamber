@@ -82,10 +82,8 @@ priv fn provider_account(config: Access, id: str) -> Option<std.json.Value> need
 }
 
 // Keyed, so the revision cannot confirm a guessed key or header value.
-priv fn provider_seal(key: Vec<u8>, data: str) -> str {
-    let mac = std.bytes.Bytes.zeroed(32)
-    std.crypto.hmac_sha256_into(std.enc.hex_str(key), std.bytes.of_str(data), mut mac.slice_mut(0, 32))
-    std.enc.hex_str(mac.view_of())
+priv fn provider_seal(key: Vec<u8>, data: str) -> str needs { occrypt.Crypto } {
+    std.enc.hex_32(occrypt.hmac_sha256(std.bytes.of_str(std.enc.hex_str(key)), std.bytes.of_str(data)))
 }
 
 // Lives as long as the server, like the web server's revision key.
@@ -97,7 +95,7 @@ priv fn provider_label_key(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Vec
 }
 
 priv fn provider_sources(call: ProviderCall, id: str, paired: bool, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { http.Client, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, http.Client, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let fallback = "Failed to get provider sources"
     let found = ocproviderconfig.source(call.paths, id) catch { occonfig.Failure { message, .. } => return problem(500, message) }
     let signed = if id == "claude-code" { claude_cli_signed_in(call.config) } else {
@@ -187,7 +185,7 @@ priv fn provider_remove(req: http.Request, call: ProviderCall, id: str, writes: 
 }
 
 priv fn provider_labels(call: ProviderCall, id: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let key = provider_label_key(pages)
     let found = ocproviderconfig.labels(call.paths, id, { data => provider_seal(key, data) }) catch { occonfig.Failure { .. } => return web_send_status(409) }
     let .Some(view) = found else { return web_send_status(404) }
@@ -196,7 +194,7 @@ priv fn provider_labels(call: ProviderCall, id: str, pages: std.sync.Shared<std.
 
 priv fn provider_config_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, models: std.sync.Mutex<ModelsCache>, models_turn: std.sync.Mutex<bool>, reader: std.sync.Mutex<ocsettings.Reader>, order: (str, str) -> Ordering) -> http.Response
-    needs { FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Dns, std.sys.Fs, std.os.Libc } {
     let route = meta.route_id
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
     // Another machine may still turn a provider off here unless the policy locks it.

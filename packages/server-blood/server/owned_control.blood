@@ -34,7 +34,7 @@ priv layer ReadSession(read:WindowRead, config:Access): LeadAux, DispatchGate
 }
 
 priv fn human_render(config:Access, read:WindowRead, req:http.Request) -> Option<http.Response>
-    needs { LaunchImage, ocorchestrator.Native, ocsquad.Files, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock,
+    needs { occrypt.Crypto, LaunchImage, ocorchestrator.Native, ocsquad.Files, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock,
         ocsessionmembership.Wire, ocruntimebinding.Wire, ochandoff.Channel, ocunlockedsource.Wire } {
     let body = std.text.from_utf8_slice(req.body_bytes()) ?? return .None
     let settings = config.clone()
@@ -61,7 +61,7 @@ priv fn human_render(config:Access, read:WindowRead, req:http.Request) -> Option
 }
 
 priv fn human_rejection(config:Access,req:http.Request) -> Option<http.Response>
-    needs { ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ocruntimebinding.Wire, ochandoff.Channel, std.sys.Fs, std.sys.Clock } {
+    needs { occrypt.Crypto, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ocruntimebinding.Wire, ochandoff.Channel, std.sys.Fs, std.sys.Clock } {
     let fields = request_headers(req)?
     if !window_candidate(req,fields) { return .None }
     let parts = fields.get("authorization")?.split(" ")

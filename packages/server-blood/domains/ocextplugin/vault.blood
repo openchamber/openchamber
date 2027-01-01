@@ -421,7 +421,7 @@ priv fn mounted_record(vault: Vault, key: PluginSecretKey) -> Result<(Vec<u8>, s
     .Ok((identity.clone(), node_join(vault.directory, "$h.sealed")))
 }
 
-priv fn mounted_get(vault: Vault, key: PluginSecretKey) -> Result<Option<str>, VaultFailure> needs { std.sys.Fs } {
+priv fn mounted_get(vault: Vault, key: PluginSecretKey) -> Result<Option<str>, VaultFailure> needs { occrypt.Crypto, std.sys.Fs } {
     let (identity, file) = mounted_record(vault, key)?
     let raw = std.sys.Fs.read(file) catch {
         std.sys.IoError { kind: .NotFound, .. } => return .Ok(.None),
@@ -434,21 +434,17 @@ priv fn mounted_get(vault: Vault, key: PluginSecretKey) -> Result<Option<str>, V
     let sealed = std.bytes.Bytes.new()
     sealed.push_bytes(bytes.view_of()[28..bytes.len()])
     sealed.push_bytes(bytes.view_of()[12..28])
-    let plain = std.bytes.Bytes.new()
-    std.crypto.aes_gcm_open(key_bytes.view_of(), bytes.view_of()[0..12], identity.view_of(), sealed.view_of(), mut plain) catch {
-        _ => return .Err(storage_error("Could not read encrypted plugin secret.")),
-    }
+    let plain = occrypt.aes_gcm_open(key_bytes.view_of(), bytes.view_of()[0..12], identity.view_of(), sealed.view_of()) ??
+        return .Err(storage_error("Could not read encrypted plugin secret."))
     .Ok(.Some(std.text.from_utf8_lossy(plain.view_of())))
 }
 
-priv fn mounted_set(vault: Vault, key: PluginSecretKey, value: str) -> Result<(), VaultFailure> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+priv fn mounted_set(vault: Vault, key: PluginSecretKey, value: str) -> Result<(), VaultFailure> needs { occrypt.Crypto, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let (identity, file) = mounted_record(vault, key)?
     let iv = std.sys.Random.bytes(12) ?? return .Err(plain_error("Could not get random bytes"))
     let key_bytes = std.enc.hex_decode_vec(vault.key_hex.clone()) ?? return .Err(plain_error("Invalid plugin secret key"))
-    let sealed = std.bytes.Bytes.new()
-    std.crypto.aes_gcm_seal(key_bytes.view_of(), iv.view_of(), identity.view_of(), std.bytes.of_str(value).view_of(), mut sealed) catch {
-        _ => return .Err(plain_error("Could not encrypt plugin secret")),
-    }
+    let sealed = occrypt.aes_gcm_seal(key_bytes.view_of(), iv.view_of(), identity.view_of(), std.bytes.of_str(value).view_of()) ??
+        return .Err(plain_error("Could not encrypt plugin secret"))
     let file_bytes = std.bytes.Bytes.new()
     file_bytes.push_bytes(iv.view_of())
     file_bytes.push_bytes(sealed.view_of()[sealed.len() - 16..sealed.len()])
@@ -467,7 +463,7 @@ priv fn mounted_delete(vault: Vault, key: PluginSecretKey) -> Result<(), VaultFa
     .Ok(())
 }
 
-pub fn vault_get(vault: Vault, key: PluginSecretKey) -> Result<Option<str>, VaultFailure> needs { std.sys.Fs, Tool } {
+pub fn vault_get(vault: Vault, key: PluginSecretKey) -> Result<Option<str>, VaultFailure> needs { occrypt.Crypto, std.sys.Fs, Tool } {
     if !vault.available { return .Err(storage_error("Protected plugin secret storage is unavailable: ${vault.reason}")) }
     match vault.backend.clone() {
         "mounted" => mounted_get(vault, key),
@@ -478,7 +474,7 @@ pub fn vault_get(vault: Vault, key: PluginSecretKey) -> Result<Option<str>, Vaul
     }
 }
 
-pub fn vault_set(vault: Vault, key: PluginSecretKey, value: str) -> Result<(), VaultFailure> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Tool } {
+pub fn vault_set(vault: Vault, key: PluginSecretKey, value: str) -> Result<(), VaultFailure> needs { occrypt.Crypto, std.sys.Fs, std.sys.Clock, std.sys.Random, Tool } {
     if !vault.available { return .Err(storage_error("Protected plugin secret storage is unavailable: ${vault.reason}")) }
     match vault.backend.clone() {
         "mounted" => mounted_set(vault, key, value),
@@ -501,7 +497,7 @@ pub fn vault_delete(vault: Vault, key: PluginSecretKey) -> Result<(), VaultFailu
 }
 
 // `fields` is the object of field id to version, in the order to report them.
-pub fn unreadable_fields(vault: Vault, guest_id: str, installation_id: str, fields: std.json.Value) -> Vec<str> needs { std.sys.Fs, Tool } {
+pub fn unreadable_fields(vault: Vault, guest_id: str, installation_id: str, fields: std.json.Value) -> Vec<str> needs { occrypt.Crypto, std.sys.Fs, Tool } {
     let unreadable: Vec<str> = []
     if vault.version_prefix.is_empty() { return unreadable }
     for field_id in ocext.names(fields) {
@@ -606,7 +602,7 @@ pub fn write_bindings(data_dir: str, bindings: Vec<Binding>) -> Result<(), str> 
     .Ok(())
 }
 
-pub fn resolve_markers(target: str, options: std.json.Value, vault: Option<Vault>, bindings: Vec<Binding>) -> ResolvedOptions needs { std.sys.Fs, Tool } {
+pub fn resolve_markers(target: str, options: std.json.Value, vault: Option<Vault>, bindings: Vec<Binding>) -> ResolvedOptions needs { occrypt.Crypto, std.sys.Fs, Tool } {
     let empty_options = std.json.object().finish()
     if options.is_null() { return ResolvedOptions { options: empty_options } }
     if !options.is_object() { return ResolvedOptions { options: options.clone() } }
@@ -655,7 +651,7 @@ pub fn resolve_markers(target: str, options: std.json.Value, vault: Option<Vault
     ResolvedOptions { options: resolved, revision: .Some(digest) }
 }
 
-pub fn runtime_resolve(target: str, options: std.json.Value, provided: Option<Vault>) -> ResolvedOptions needs { std.sys.Fs, std.sys.Env, Tool } {
+pub fn runtime_resolve(target: str, options: std.json.Value, provided: Option<Vault>) -> ResolvedOptions needs { occrypt.Crypto, std.sys.Fs, std.sys.Env, Tool } {
     if options.is_null() { return ResolvedOptions { options: std.json.object().finish() } }
     if !options.is_object() { return ResolvedOptions { options: options.clone() } }
     let has_marker = false

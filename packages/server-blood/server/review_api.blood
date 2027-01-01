@@ -521,7 +521,7 @@ priv fn review_admit_message(config: Access, pages: std.sync.Shared<std.sync.Mut
 priv fn review_post(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, scope: Access, job: ocgoals.ReviewProbe,
     delivery: ocgoals.ReviewDelivery) -> Option<ReviewPost>
-    needs { std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, occapabilities.Idna, ocrepo.Native, ProjectFiles, std.sys.Process, std.sys.Fs, std.os.Libc, http.Client, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, occapabilities.Idna, ocrepo.Native, ProjectFiles, std.sys.Process, std.sys.Fs, std.os.Libc, http.Client, std.sys.Clock, std.sys.Random } {
     for message in delivery.context {
         if message.id.is_empty() {
             return .Some(ReviewPost { status: 0, detail: "Cannot read properties of undefined (reading '${message.index}')" })
@@ -544,7 +544,7 @@ priv fn review_post(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 }
 
 priv fn review_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, occapabilities.Idna, ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Random } {
+    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, occapabilities.Idna, ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Random } {
     if !review_enabled(config) { return }
     let probe = reviews.with_mutex { mut owner => review_step(config, pages, queue, mut owner) }
     let .Some(job) = probe else { return }

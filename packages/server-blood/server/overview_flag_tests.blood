@@ -5,7 +5,7 @@ priv const OVERVIEW_TOKEN: str = "overview-test-token-0123456789abcdef"
 
 // From the launch environment to the settings a client reads.
 priv fn overview_reported(base: str, value: Option<str>) -> str
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocpairing.Native, ImageData } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocpairing.Native, ImageData } {
     let env = std.sys.EnvMap.empty().set("OPENCHAMBER_LOCAL_DIRECTORY", "$base-root") ?? return "environment"
     env = env.set("OPENCHAMBER_LOCAL_PROFILE", base) ?? return "environment"
     env = env.set("OPENCHAMBER_LOCAL_TOKEN", OVERVIEW_TOKEN) ?? return "environment"
@@ -23,7 +23,7 @@ priv fn overview_reported(base: str, value: Option<str>) -> str
 }
 
 test "the settings answer offers Overview only for the launch values web accepts" {
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ImageData } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ImageData } {
         let base = "/tmp/opencode/oc-profile-${std.enc.hex_str(std.sys.Random.bytes(6)?)}"
         defer {
             let _ = try std.sys.Fs.remove_tree(base)

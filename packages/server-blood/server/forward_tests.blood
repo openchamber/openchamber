@@ -49,7 +49,7 @@ priv fn forward_pipe(move outcome: http.Outcome) -> Option<http.ClientRequest> {
 }
 
 test "every method, body and allowed header reaches the fake OpenCode, and the path is canonical" {
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
         let config = forward_test_config("/")
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
@@ -140,7 +140,7 @@ priv fn pipe_chunk(conn: http.ConnId, meta: http.RequestMeta, text: str, done: b
 }
 
 test "a streamed answer passes through piece by piece and leaving cancels the upstream" {
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
         let config = forward_test_config("/")
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
@@ -188,7 +188,7 @@ test "a streamed answer passes through piece by piece and leaving cancels the up
 }
 
 test "failed forwarded opens answer JSON 503 and 504, and mark a refused prompt" {
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
         let config = forward_test_config("/")
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
@@ -233,7 +233,7 @@ test "failed forwarded opens answer JSON 503 and 504, and mark a refused prompt"
 
 test "forwarded addresses require login, keep hubs off nodes and config, and let a cookie beat a bad bearer" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
         let home_dir = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("forward-auth")? }
@@ -307,7 +307,7 @@ test "forwarded addresses require login, keep hubs off nodes and config, and let
 
 test "forward refuses an untrusted folder and passes an unconfirmed trusted one" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
         let fixture = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("forward-trust")? }
@@ -348,7 +348,7 @@ test "forward refuses an untrusted folder and passes an unconfirmed trusted one"
 
 test "a hub reads providers and models as OpenCode answers them" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
         let home_dir = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("forward-catalog")? }
@@ -458,7 +458,7 @@ priv fn tcp_probe_server(probe: std.sync.Shared<std.sync.Mutex<TcpProbe>>)
 
 test "a real TCP upstream is closed when the client leaves" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, http.LiteralLookup, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks,
+    provide { occrypt.Crypto, octls.Sys, octls.Live, http.LiteralLookup, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks,
         occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
         scope {
         let probe = std.sync.Shared.new_mutex(TcpProbe {})
@@ -516,7 +516,7 @@ test "a real TCP upstream is closed when the client leaves" {
 
 test "guest plugin secret options are cut only from the plugin package that stores them" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, http.Client.Stub(forward_stub_config()) } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
         let home_dir = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-forward-guest")? }
@@ -593,14 +593,16 @@ test "a new worktree is waited for by the journal kept beside the worktrees" {
 }
 
 test "the dictation socket of a server without a password asks for no key" {
-    let config = Access { port: 4321, token: "owner", root: "/", upstream: 0 }
-    config.open_ui = true
-    let fields = http.ClientHeaders.new()
-    fields.set("host", "127.0.0.1:4321")?
-    fields.set("authorization", "Bearer oc_client_revoked")?
-    assert open_losing(fields, config, BrowserSession {}, 442) == "authorization"
-    assert open_losing(fields, config, BrowserSession {}, 2).is_empty()
-    assert open_losing(fields, config, BrowserSession { stale: true }, 2) == "authorization"
+    provide { occrypt.Crypto } {
+        let config = Access { port: 4321, token: "owner", root: "/", upstream: 0 }
+        config.open_ui = true
+        let fields = http.ClientHeaders.new()
+        fields.set("host", "127.0.0.1:4321")?
+        fields.set("authorization", "Bearer oc_client_revoked")?
+        assert open_losing(fields, config, BrowserSession {}, 442) == "authorization"
+        assert open_losing(fields, config, BrowserSession {}, 2).is_empty()
+        assert open_losing(fields, config, BrowserSession { stale: true }, 2) == "authorization"
+    }
 }
 
 test "the themes and notification switches a profile lacks are written once, and chosen ones stay" {

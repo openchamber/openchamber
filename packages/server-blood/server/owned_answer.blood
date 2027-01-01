@@ -41,7 +41,7 @@ priv fn answer_registration(config: Access, host: OwnedHost, receiver: CoreCall)
 }
 
 priv fn owned_answer_http(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, req: http.Request) -> http.Response
-    needs { CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, OwnedDispatchContext } {
+    needs { occrypt.Crypto, CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, OwnedDispatchContext } {
     let (action, op): (str, ocanswers.Op) = match req.route_id {
         290 => ("render.later", .Later), 291 => ("secret.fields", .Fields),
         292 => ("render.answer", .Answer), 293 => ("secret.answer", .Secret),

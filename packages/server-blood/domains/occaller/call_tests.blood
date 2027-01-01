@@ -1,32 +1,36 @@
 namespace occaller
 
 test "a board item alias never selects the owner and user-only lead reads stay out of agent tools" {
-    let payload = r#"{"tool":"openchamber","sessionID":"s","messageID":"m","callID":"c","input":{"action":"lead.board","sessionId":"ses_other"}}"#
-    let access = Access { same_machine:true, child_token:"first", authorization:"Bearer first",
-        authority:.Plugin(Invocation { session:"s",message:"m",call_id:"c",directory:"/one",tool:"openchamber" }) }
-    let .Ok(call) = admit(.Agent,access,payload) else { assert(false); return }
-    assert(call.session == "s" && text(call.input,"item") == "ses_other" && call.input.get_view("sessionId").is_none())
-    for action in ["lead.boardView","lead.readReview"] {
-        assert(admit(.Agent,access,payload.replace("lead.board",action)).is_err())
+    provide { occrypt.Crypto } {
+        let payload = r#"{"tool":"openchamber","sessionID":"s","messageID":"m","callID":"c","input":{"action":"lead.board","sessionId":"ses_other"}}"#
+        let access = Access { same_machine:true, child_token:"first", authorization:"Bearer first",
+            authority:.Plugin(Invocation { session:"s",message:"m",call_id:"c",directory:"/one",tool:"openchamber" }) }
+        let .Ok(call) = admit(.Agent,access,payload) else { assert(false); return }
+        assert(call.session == "s" && text(call.input,"item") == "ses_other" && call.input.get_view("sessionId").is_none())
+        for action in ["lead.boardView","lead.readReview"] {
+            assert(admit(.Agent,access,payload.replace("lead.board",action)).is_err())
+        }
+        let input = std.json.Value.parse(r#"{"judged":"ses_one, squad_two/check"}"#)?
+        let .Ok(args) = arguments(input,"lead.board","openchamber",false) else { assert(false); return }
+        assert(args.get("judged")?.len() == 2)
     }
-    let input = std.json.Value.parse(r#"{"judged":"ses_one, squad_two/check"}"#)?
-    let .Ok(args) = arguments(input,"lead.board","openchamber",false) else { assert(false); return }
-    assert(args.get("judged")?.len() == 2)
 }
 
 test "a callback loses authority when its child is replaced or the turn ends" {
-    let payload = r#"{"tool":"openchamber","sessionID":"s","messageID":"m","callID":"c","input":{"action":"session.send","sessionId":"target","prompt":"ok"}}"#
-    let access = Access { same_machine: true, child_token: "first", authorization: "Bearer first",
-        authority: .Plugin(Invocation { session: "s", message: "m", call_id: "c", directory: "/one", tool: "openchamber" }) }
-    let .Ok(call) = admit(.Agent, access, payload) else { assert(false); return }
-    assert call.session == "s" && text(call.input, "sessionId") == "target"
-    assert admit(.Control, access, payload).is_err()
-    access.child_token = "second"
-    let .Err(stale) = admit(.Agent, access, payload) else { assert(false); return }
-    assert stale.status == 401
-    access.authorization = "Bearer second"
-    access.cancelled = true
-    assert admit(.Agent, access, payload).is_err()
+    provide { occrypt.Crypto } {
+        let payload = r#"{"tool":"openchamber","sessionID":"s","messageID":"m","callID":"c","input":{"action":"session.send","sessionId":"target","prompt":"ok"}}"#
+        let access = Access { same_machine: true, child_token: "first", authorization: "Bearer first",
+            authority: .Plugin(Invocation { session: "s", message: "m", call_id: "c", directory: "/one", tool: "openchamber" }) }
+        let .Ok(call) = admit(.Agent, access, payload) else { assert(false); return }
+        assert call.session == "s" && text(call.input, "sessionId") == "target"
+        assert admit(.Control, access, payload).is_err()
+        access.child_token = "second"
+        let .Err(stale) = admit(.Agent, access, payload) else { assert(false); return }
+        assert stale.status == 401
+        access.authorization = "Bearer second"
+        access.cancelled = true
+        assert admit(.Agent, access, payload).is_err()
+    }
 }
 
 test "lastAssistant selects one reply even with a page limit" {
@@ -66,26 +70,28 @@ test "squad reads default to unit, preserve explicit pages and extract nested me
 }
 
 test "a worker cannot substitute the owner, tool, or assignment" {
-    let payload = r#"{"tool":"openchamber","sessionID":"s","messageID":"m","callID":"c","poolFence":"f","input":{"action":"squad.status","squadId":"group"}}"#
-    let access = Access { same_machine: true, child_token: "first", authorization: "Bearer first",
-        authority: .Plugin(Invocation { session: "s", message: "m", call_id: "c", directory: "/one", tool: "openchamber",
-            worker: true, fence: "f", squad: "group" }) }
-    let writes: u64 = 0
-    for body in [payload.replace("\"s\"", "\"owner\""), payload.replace("openchamber", "openchamber_report"),
-        payload.replace("squad.status", "lead.poolDetails"), payload.replace("group", "other"),
-        payload.replace("\"f\"", "\"old\""), payload.replace("squad.status", "squad.stop")] {
-        if admit(.Agent, access, body) is .Ok(_) { writes += 1 }
+    provide { occrypt.Crypto } {
+        let payload = r#"{"tool":"openchamber","sessionID":"s","messageID":"m","callID":"c","poolFence":"f","input":{"action":"squad.status","squadId":"group"}}"#
+        let access = Access { same_machine: true, child_token: "first", authorization: "Bearer first",
+            authority: .Plugin(Invocation { session: "s", message: "m", call_id: "c", directory: "/one", tool: "openchamber",
+                worker: true, fence: "f", squad: "group" }) }
+        let writes: u64 = 0
+        for body in [payload.replace("\"s\"", "\"owner\""), payload.replace("openchamber", "openchamber_report"),
+            payload.replace("squad.status", "lead.poolDetails"), payload.replace("group", "other"),
+            payload.replace("\"f\"", "\"old\""), payload.replace("squad.status", "squad.stop")] {
+            if admit(.Agent, access, body) is .Ok(_) { writes += 1 }
+        }
+        assert writes == 0
+        assert admit(.Agent, access, payload).is_ok()
+        let implicit = payload.replace(",\"squadId\":\"group\"", "")
+        let .Ok(call) = admit(.Agent, access, implicit) else { assert(false); return }
+        assert text(call.input, "squadId") == "group"
+        let peer = payload.replace("squad.status","squad.message").replace("\"group\"",r#""Build","squad":{"text":"Need sum"}"#)
+        let .Ok(send) = admit(.Agent,access,peer) else { assert(false); return }
+        assert text(send.input,"squadId") == "group"
+        assert text(send.input.get("squad") ?? .Null,"peer") == "Build"
+        assert admit(.Agent,access,peer.replace("\"f\"","\"old\"")).is_err()
     }
-    assert writes == 0
-    assert admit(.Agent, access, payload).is_ok()
-    let implicit = payload.replace(",\"squadId\":\"group\"", "")
-    let .Ok(call) = admit(.Agent, access, implicit) else { assert(false); return }
-    assert text(call.input, "squadId") == "group"
-    let peer = payload.replace("squad.status","squad.message").replace("\"group\"",r#""Build","squad":{"text":"Need sum"}"#)
-    let .Ok(send) = admit(.Agent,access,peer) else { assert(false); return }
-    assert text(send.input,"squadId") == "group"
-    assert text(send.input.get("squad") ?? .Null,"peer") == "Build"
-    assert admit(.Agent,access,peer.replace("\"f\"","\"old\"")).is_err()
 }
 
 test "agent actions keep search pagination, nullable sidebar targets and wake options" {
@@ -113,14 +119,16 @@ test "agent actions keep search pagination, nullable sidebar targets and wake op
 }
 
 test "partial failure preserves the created resource and CLI status" {
-    let .Ok(call) = admit(.Control, Access { authority: .Cli("client") }, r#"{"action":"session.fork"}"#) else {
-        assert(false)
-        return
+    provide { occrypt.Crypto } {
+        let .Ok(call) = admit(.Control, Access { authority: .Cli("client") }, r#"{"action":"session.fork"}"#) else {
+            assert(false)
+            return
+        }
+        let reply = finish(call, .Error(Failure { status: 409, message: "Busy", partial_action: "forked", session: "s", directory: "/one" }))
+        let value = std.json.decode<std.json.Value>(reply.body) ?? .Null
+        assert reply.status == 409 && text(value, "sessionId") == "s" && text(value, "error") == "Busy"
+        assert (value.get("partial") ?? .Null).as_bool() == .Some(true)
     }
-    let reply = finish(call, .Error(Failure { status: 409, message: "Busy", partial_action: "forked", session: "s", directory: "/one" }))
-    let value = std.json.decode<std.json.Value>(reply.body) ?? .Null
-    assert reply.status == 409 && text(value, "sessionId") == "s" && text(value, "error") == "Busy"
-    assert (value.get("partial") ?? .Null).as_bool() == .Some(true)
 }
 
 test "each removed digest field points to its replacement and an empty news list still reaches the lead" {

@@ -1,1 +1,1 @@
-Package { name: "oclinear", deps: [Dep { name: "octrackers" }] }
+Package { name: "oclinear", deps: [Dep { name: "occrypt", allow_ffi: true }, Dep { name: "octrackers" }] }

@@ -47,7 +47,7 @@ priv fn sb_ssh_start(config: Access) needs { std.sys.Fs, std.os.Libc, std.sys.Ra
 // Called over a private pipe by the profile owner for each new SSH connection.
 // The terminal never supplies the credential, OpenCode address or key path.
 priv fn sb_ssh_resolve(original: Access, query: str) -> Option<str>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, FetchNative, http.Client } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, FetchNative, http.Client } {
     let input = std.json.Value.parse(query) ?? return .None
     let config = original.clone()
     let port = (input.get("port") ?? .Null).as_u64()?

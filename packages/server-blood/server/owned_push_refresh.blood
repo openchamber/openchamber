@@ -47,7 +47,7 @@ priv fn owned_push_lookup(config: Access, row: OwnedPush) -> Option<PushLookup>
 // membership, device proof, policy, account epoch, head and expiry. Anything
 // that changed drops the registration, a temporary failure keeps it parked.
 priv fn owned_push_restore(config: Access, mut host: OwnedHost)
-    needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
+    needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
         ocruntimebinding.Wire, ocunlockedsource.Wire, ochandoff.Channel, ocsessionmembership.Wire } {
     if host.parked.is_empty() || !ochandoff.has_unlock() || !ochandoff.has_managed_host() ||
         !ochandoff.has_membership() || !ochandoff.has_binding() || config.supervised.is_none() ||

@@ -35,7 +35,7 @@ priv fn terminal_callback(req: http.Request) -> bool {
 
 // The call of a request to the tools address, with the folder of its session.
 priv fn ask_call(req: http.Request, meta: http.RequestMeta, given: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Result<(Access, occaller.Call), http.Response>
-    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, http.Client, std.sys.Fs, std.os.Libc } {
     if !agent_signed(req, meta, given, pages) { return .Err(json(401, r#"{"error":"Unauthorized"}"#)) }
     let config = opencode_here(given, pages)
     let call = match occaller.callback(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null) { .Ok(value) => value, .Err(reason) => return .Err(call_reply(reason.clone())) }
@@ -45,7 +45,7 @@ priv fn ask_call(req: http.Request, meta: http.RequestMeta, given: Access, pages
 }
 
 priv fn terminal_called(req: http.Request, meta: http.RequestMeta, given: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry) -> http.Response
-    needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    needs { occrypt.Crypto, http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     match ask_call(req, meta, given, pages) {
         .Ok((config, call)) => call_reply(local_terminal(config, call, reg)),
         .Err(answer) => answer,
@@ -53,7 +53,7 @@ priv fn terminal_called(req: http.Request, meta: http.RequestMeta, given: Access
 }
 
 priv fn ask_called(req: http.Request, meta: http.RequestMeta, given: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let call = match ask_call(req, meta, given, pages) { .Ok((_, call)) => call, .Err(answer) => return .Reply(answer) }
     let id = meta.request_id
     let now = std.sys.Clock.now()

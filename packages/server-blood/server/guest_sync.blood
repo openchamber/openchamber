@@ -64,7 +64,7 @@ priv fn portable_view(c: LocalCatalog) -> Option<str> needs { std.sys.Fs } {
 }
 
 priv fn portable_change(mut c: LocalCatalog, mut host: ocservicehost.Host, mut owner: GuestOwner, row: PortableRow) -> bool
-    needs { GuestFiles, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, GuestFiles, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random, occapabilities.Idna } {
     let rows = c.rows.clone()
     let found = false
     for item in mut rows {
@@ -100,7 +100,7 @@ priv shareable service PortableGuests {
 
 priv layer PortableHost(guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mutex<LocalCatalog>,
     db: std.sync.Mutex<Vec<ocservicehost.Host>>): PortableGuests
-    needs { GuestFiles, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, GuestFiles, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random, occapabilities.Idna } {
     fn transact(input: str) -> str {
         let request = std.json.decode<PortableView>(input) ?? return ""
         guests.with { mut owner =>
@@ -122,7 +122,7 @@ priv layer PortableHost(guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mute
 
 priv fn portable_service(guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mutex<LocalCatalog>,
     db: std.sync.Mutex<Vec<ocservicehost.Host>>)
-    needs { GuestFiles, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, GuestFiles, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random, occapabilities.Idna } {
     provide { PortableHost(guests,state,db) } { portable_loop() }
 }
 
