@@ -34,7 +34,7 @@ const calm = (text: string, server: Server) => text.replaceAll(new RegExp(`:${ne
   .replaceAll(/connect\?t=[\w-]+/g, 'connect?t=<token>').replaceAll(/oc_tunnel_session=[^;]{8,}/g, 'oc_tunnel_session=<session>')
   .replaceAll(/oc_ui_session_<port>=[^;]{8,}/g, 'oc_ui_session_<port>=<session>')
   .replaceAll(/"timestamp":"[^"]+"/g, '"timestamp":"<now>"').replaceAll(/\b1[789]\d{11}\b/g, '0').replaceAll(/oc_url_[\w-]+/g, '<url token>')
-  .replaceAll(/"(challenge|requestId|id|secret|fingerprint|token|pairingId)":"[^"]{9,}"/g, '"$1":"<random>"')
+  .replaceAll(/"(challenge|requestId|id|tunnelId|secret|fingerprint|token|pairingId)":"[^"]{9,}"/g, '"$1":"<random>"')
   .replaceAll(/<!doctype html>[\s\S]*<pre>(.*)<\/pre>[\s\S]*/gi, 'error page: $1')
   // The old page quotes the parser, which names the engine.
   .replaceAll(/error page: (SyntaxError: .*|Bad Request)/g, 'error page: broken body').replaceAll(/"(bootstrapExpiresAt|expiresInMs|remainingMs)":\d+/g, '"$1":0')

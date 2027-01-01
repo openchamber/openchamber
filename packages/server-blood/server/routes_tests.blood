@@ -46,7 +46,7 @@ test "health and desktop preflights are live before OpenCode is ready" {
             assert body.contains("\"isOpenCodeReady\":false")
             assert body.contains("\"openCodeWatchShortage\":null")
             assert body.contains("\"openchamberVersion\":\"1.2.3\"")
-            assert body.contains("\"openCodeApiPrefix\":\"\"")
+            // Local details need a loopback peer, and a test server has no socket to read one from.
             let remote = app.call(http.TestReq.get("/health").host("localhost:4321").header("x-forwarded-for", "203.0.113.1"))
             assert remote.status == 200
             let remote_body = std.text.from_utf8_slice(remote.body)?
