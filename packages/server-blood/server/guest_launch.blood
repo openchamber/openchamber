@@ -202,7 +202,7 @@ priv fn guest_state(config: Access) -> Option<Profile> needs { std.sys.Fs, std.s
     let parent = std.os.DirFd.open_dir(base) ?? return .None
     defer parent.close_quiet()
     let st = parent.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
-    if std.os.current_euid() != .Some(std.sys.stat_uid(st)) || (config.durable.home.is_empty() && (std.sys.stat_mode(st) & 0o022) != 0) { return .None }
+    if !ocdirlock.mine(st) || (config.durable.home.is_empty() && (std.sys.stat_mode(st) & 0o022) != 0) { return .None }
     parent.mkdir_at_bytes(std.bytes.of_str(".openchamber-guest-owner"),0o700) catch {
         std.os.Errno { code } => { if code != std.os.EEXIST { return .None } }
     }

@@ -62,27 +62,10 @@ directory of the npm release to compare all exports.
 
 Stop the JS server and back up the profile before replacing the package.
 Keep the same `OPENCHAMBER_DATA_DIR` or the default `~/.config/openchamber`.
-The profile must belong to you and have mode `0700`. Its parents and the
-installation path must be owned by you or root without group or other
-write access. A private profile alone does not protect it from replacement
-through a writable parent.
-
-With `umask 002`, older installations can have mode `0775` on both
-`~/.config` and the npm directories. The CLI and embedded API identify the
-first writable directory at startup. Check ownership and contents before
-removing group and other write access on a directory you control. If a
-parent is intentionally shared, restore a trusted backup under a private
-parent and set `OPENCHAMBER_DATA_DIR` to the restored profile. Keep HOME
-private too. For a shared npm tree, install into a fresh private prefix:
-
-```sh
-(umask 077 && npm install -g --prefix "$HOME/openchamber-npm" \
-  --allow-scripts=@openchamber/web @openchamber/web)
-"$HOME/openchamber-npm/bin/openchamber" start
-```
-
-Changing the umask only affects new files and directories. Startup never
-changes permissions to make an existing path pass these checks.
+Any folder the JS server accepted works, including one with group access,
+a container volume of another owner or a restored copy without file modes.
+At startup the server takes group and other access away from its own files
+again, and from the profile folder unless it holds your home.
 
 ## Windows npm
 

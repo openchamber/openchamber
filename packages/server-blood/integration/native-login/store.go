@@ -32,7 +32,7 @@ func (f loginFiles) directory() *os.File {
 		return nil
 	}
 	var st syscall.Stat_t
-	if syscall.Fstat(fd, &st) != nil || uint64(st.Dev) != f.dev || st.Ino != f.ino || st.Uid != uint32(os.Geteuid()) || st.Mode&07777 != 0700 {
+	if syscall.Fstat(fd, &st) != nil || uint64(st.Dev) != f.dev || st.Ino != f.ino {
 		syscall.Close(fd)
 		return nil
 	}
@@ -49,7 +49,7 @@ func loginRead(dir *os.File, name string) ([]byte, bool) {
 	file := os.NewFile(uintptr(fd), name)
 	defer file.Close()
 	var st syscall.Stat_t
-	if syscall.Fstat(fd, &st) != nil || st.Nlink != 1 || st.Uid != uint32(os.Geteuid()) || st.Mode != syscall.S_IFREG|0600 || st.Size <= 0 || st.Size > 16<<20 {
+	if syscall.Fstat(fd, &st) != nil || st.Nlink != 1 || os.Geteuid() != 0 && st.Uid != uint32(os.Geteuid()) || st.Mode != syscall.S_IFREG|0600 || st.Size <= 0 || st.Size > 16<<20 {
 		return nil, false
 	}
 	data, err := io.ReadAll(io.LimitReader(file, st.Size+1))

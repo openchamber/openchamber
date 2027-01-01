@@ -66,10 +66,8 @@ priv fn windows_directory(path: str, refused: u16) -> Profile needs { std.os.Lib
 priv fn private_directory(path: str) -> Profile needs { std.sys.Fs, std.os.Libc } {
     if directory(path).is_empty() { return Profile {} }
     if std.os.target() is .Windows { return windows_directory(path, 0o077) }
-    let .Some(uid) = std.os.current_euid() else { return Profile {} }
     let info = std.os.lstat(path) catch { std.os.Errno { .. } => return Profile {} }
-    if std.sys.stat_uid(info) != uid || (std.sys.stat_mode(info) & 0o7777) != 0o700 ||
-        std.sys.stat_meta(info).kind != std.sys.FileKind.Dir { return Profile {} }
+    if std.sys.stat_meta(info).kind != std.sys.FileKind.Dir { return Profile {} }
     Profile { path: path.clone(), dev: std.sys.stat_dev(info), inode: std.sys.stat_ino(info) }
 }
 
@@ -101,7 +99,7 @@ priv fn writer_close(move writer: ProfileWriter) needs { std.os.Libc } {
 // Windows modes are synthetic. Callers also check the open handle.
 priv fn private_file(st: std.sys.CStat) -> bool {
     if std.os.target() is .Windows { return std.sys.stat_ino(st) != 0 }
-    std.os.current_euid() == .Some(std.sys.stat_uid(st)) && (std.sys.stat_mode(st) & 0o7777) == 0o600
+    ocdirlock.mine(st) && (std.sys.stat_mode(st) & 0o7777) == 0o600
 }
 
 // A file the old server may have written or a backup restored. It asked nothing of the rights,

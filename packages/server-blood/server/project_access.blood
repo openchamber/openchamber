@@ -56,7 +56,7 @@ priv fn project_grants(profile: str) -> Option<ProjectGrants> needs { std.sys.Fs
         .Err(reason) => return if reason.code == std.os.ENOENT { .Some(ProjectGrants {}) } else { .None },
     }
     if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 ||
-        std.os.current_euid() != .Some(std.sys.stat_uid(st)) { return .None }
+        !ocdirlock.mine(st) { return .None }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(file, 262144) ?? return .None
     let doc: ProjectGrants = std.json.decode(bytes.to_str() ?? return .None) ?? return .None
     if doc.version != 1 || doc.projects.len() > PROJECT_LIMIT { return .None }
