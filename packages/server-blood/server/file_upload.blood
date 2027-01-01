@@ -14,6 +14,7 @@ priv const UPLOAD_SLOT: u32 = 0x80000000
 
 priv struct UploadHead {
     id: u64,
+    ask: WebAsk = WebAsk {},
     path: str = "",
     // Set for a chat attachment, see attachment.blood.
     attachment: bool = false,
@@ -99,6 +100,7 @@ priv fn upload_admit(fields: http.ClientHeaders, config: Access, valid: bool) ->
 priv fn upload_head(meta: http.RequestMeta, req: http.Request, fields: http.ClientHeaders, config: Access) -> UploadHead {
     let head = UploadHead {
         id: meta.request_id,
+        ask: web_ask(meta, req),
         octets: std.text.ascii_lower_str(fields.get("content-type") ?? "").starts_with("application/octet-stream"),
         chunked: req.head.chunked,
         length: req.head.content_length,
@@ -277,13 +279,21 @@ priv fn upload_invite(fd: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Clock 
     upload_send(fd, go)
 }
 
-priv fn upload_reply(said: UploadAnswer, attachment: bool, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.bytes.Bytes needs { std.sys.Clock } {
+priv fn upload_reply(said: UploadAnswer, attachment: bool, rules: WebRules, ask: WebAsk,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.bytes.Bytes needs { std.sys.Clock } {
     if said.status >= 400 {
         pages.with_mutex { mut p => p.diagnostics.response(diagnostic_clock(), "POST", ocdiagnostics.route(upload_operation(attachment)), said.status.to_u64()) }
     }
     let out = std.bytes.Bytes.new()
     let date = http.date_header(std.sys.Clock.wall())
-    let answer = http.Response { status: said.status, content_type: said.kind.clone(), headers: said.headers.clone(), body: .Text(said.body.clone()) }
+    let parsed: Option<http.ClientHeaders> = try http.from_fetch_headers(said.headers)
+    let headers = parsed ?? http.ClientHeaders.new()
+    if !said.kind.is_empty() { headers.set("content-type", said.kind) ?? () }
+    let head = http.ResponseHead { status: said.status, headers }
+    web_head(rules, ask, mut head)
+    let http.ResponseHead { status, headers } = head
+    let base = http.Response { status, content_type: "", headers: "", body: .Text(said.body.clone()) }
+    let answer = http.With.apply_headers(headers, base) ?? http.Response { status, content_type: said.kind.clone(), headers: said.headers.clone(), body: .Text(said.body.clone()) }
     http.write_response(mut out, answer, date, true, .Full)
     out
 }
@@ -345,7 +355,7 @@ priv fn upload_store(fd: std.os.Fd, head: UploadHead, mut body: UploadBody, mut 
 }
 
 // Returns the socket when the client may still be sending.
-priv fn upload_serve(move job: UploadJob, config: Access, limit: u64, root: Option<ocfiles.Root>, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+priv fn upload_serve(move job: UploadJob, config: Access, rules: WebRules, limit: u64, root: Option<ocfiles.Root>, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> Option<UploadExit> needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let UploadJob { head, fd, early } = move job
     let body = UploadBody { chunked: head.chunked, left: head.length, raw: early }
@@ -355,7 +365,7 @@ priv fn upload_serve(move job: UploadJob, config: Access, limit: u64, root: Opti
         if head.attachment { upload_relay(fd, head, mut body, mut invited, config, pinned, pages) }
         else { upload_store(fd, head, mut body, mut invited, config, limit, pinned, pages) }
     } else { .Some(upload_said(403, "Directory not authorized")) }
-    let told = if answer is .Some(said) { upload_send(fd, upload_reply(said, head.attachment, pages)) } else { false }
+    let told = if answer is .Some(said) { upload_send(fd, upload_reply(said, head.attachment, rules, head.ask.clone(), pages)) } else { false }
     // A browser reads the answer only after its whole body went out. Closing
     // earlier would turn "already exists" into a network error.
     while told && invited && !body.done && upload_next(fd, mut body, head.id, pages) {}
@@ -368,11 +378,11 @@ priv fn upload_serve(move job: UploadJob, config: Access, limit: u64, root: Opti
 }
 
 priv fn upload_loop(ready: std.sync.Channel<UploadJob>, gone: std.sync.Channel<UploadExit>, idle: std.sync.Atomic<u64>, config: Access,
-    limit: u64, root: Option<ocfiles.Root>, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    rules: WebRules, limit: u64, root: Option<ocfiles.Root>, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     while true {
         let job = ready.recv() catch { std.sync.ChannelClosed { .. } => return }
-        if upload_serve(move job, config, limit, root, pages) is .Some(exit) {
+        if upload_serve(move job, config, rules, limit, root, pages) is .Some(exit) {
             match move gone.try_send(move exit) {
                 .Ok(_) => (),
                 .Err(failed) => match move failed {

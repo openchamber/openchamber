@@ -51,6 +51,19 @@ priv layer OriginBase(config: Access): http.Exchange
     }
 }
 
+priv layer InterceptBase: http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/api/intercepted", 7)?
+    }
+    fn intercepting() -> bool { true }
+    fn intercept(_meta: http.RequestMeta, _req: http.Request) -> http.Intercept {
+        .Reply(http.Response.text(403, "blocked"))
+    }
+    fn handle(_meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        .Reply(http.Response.text(200, "passed"))
+    }
+}
+
 test "WebAnswer adds an ETag and answers a matching If-None-Match with 304" {
     let rules = WebRules { ended: WEB_TEST_COOKIE }
     provide { AnswerBase, WebAnswer(rules) } {
@@ -111,7 +124,9 @@ test "WebAnswer gives settings writes the JSON body express.json gave them" {
         for path in ["/api/config/model-visibility", "/api/config/skills-catalog-settings",
             "/api/behavior/settings", "/api/config/provider-icon/one", "/api/config/provider-account-switch/one"] {
             let reply = app.call(http.TestReq.put(path).host("localhost:4321").header("content-type", "text/plain").body_text("x"))
-            assert reply.status == 200 && std.text.from_utf8_slice(reply.body)? == "{}"
+            assert reply.status == 200 && std.text.from_utf8_slice(reply.body)? == "null"
+            let empty = app.call(http.TestReq.put(path).host("localhost:4321").header("content-type", "application/json").body_text(""))
+            assert empty.status == 200 && std.text.from_utf8_slice(empty.body)? == "{}"
         }
     }
 }
@@ -182,5 +197,36 @@ test "origins refuse a foreign write, not a foreign read, and keep the WebSocket
             assert socket.status == 403
             assert std.text.from_utf8_slice(socket.body)?.contains("Cross-origin request denied")
         }
+    }
+}
+
+test "WebAnswer forwards intercept and gives its refusal the usual headers" {
+    let rules = WebRules { ended: WEB_TEST_COOKIE }
+    provide { InterceptBase, WebAnswer(rules) } {
+        let app = http.TestServer.new()?
+        let refused = app.call(http.TestReq.get("/api/intercepted").host("localhost:4321")
+            .header("origin", "openchamber-ui://app"))
+        assert refused.status == 403
+        assert std.text.from_utf8_slice(refused.body)? == "blocked"
+        assert refused.header("access-control-allow-origin") == .Some("openchamber-ui://app")
+        assert refused.header("x-content-type-options") == .Some("nosniff")
+        assert refused.header("referrer-policy") == .Some("same-origin")
+    }
+}
+
+test "an upload answer carries the same headers as any other answer" {
+    provide { std.sys.Host } {
+        let rules = WebRules { ended: WEB_TEST_COOKIE }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let ask = WebAsk { id: 1, path: "/api/fs/upload", origin: "openchamber-ui://app" }
+        let raw = upload_reply(upload_said(403, "Directory not authorized"), false, rules, ask, pages)
+        let text = std.text.from_utf8_slice(raw.view_of()) ?? ""
+        assert text.contains("access-control-allow-origin: openchamber-ui://app")
+        assert text.contains("access-control-allow-credentials: true")
+        assert text.contains("x-content-type-options: nosniff")
+        assert text.contains("referrer-policy: same-origin")
+        assert text.contains("Cache-Control: no-store")
+        assert text.contains("\"error\":\"Directory not authorized\"")
     }
 }

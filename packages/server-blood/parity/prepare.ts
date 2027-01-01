@@ -51,7 +51,15 @@ for (const body of ['{"locale":"en"}', '{"locale":"uk"}']) {
   await Bun.sleep(1200);
 }
 const baseline: Catalog['baseline'] = {};
-for (const file of group.state) baseline[file] = JSON.stringify(await read(file), (key, value) => (key === 'updatedAt' ? 1700000000000 : value), 2);
+for (const file of group.state) {
+  let value: Json;
+  try { value = await read(file); }
+  catch {
+    if (file !== 'cloudflare-managed-remote-tunnels.json') throw new Error(`Missing state file ${file}`);
+    value = { version: 1, tunnels: [] };
+  }
+  baseline[file] = JSON.stringify(value, (key, value) => (key === 'updatedAt' ? 1700000000000 : value), 2);
+}
 const catalog: Catalog = { keys, values: Object.fromEntries(Object.entries(values).filter(([key]) => wanted.has(key))), bodies, schemas, background: [...background], ignored: {}, baseline };
 // Which values does the old server keep? One request carries a value of many keys.
 const fields = group.routes.find((route) => route.body === 'fields');

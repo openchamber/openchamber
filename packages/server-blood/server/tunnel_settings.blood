@@ -50,6 +50,16 @@ priv fn tunnel_ids(book: TunnelBook) -> Vec<str> {
     ids
 }
 
+priv fn tunnel_write(mut book: TunnelBook, move entries: Vec<TunnelPreset>, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    let value = "{\"version\":1,\"tunnels\":${std.json.encode(entries)}}"
+    if value.len() > 16777216 { return false }
+    let edit = AgentEdit { before: book.file.clone(), after: .Some(value) }
+    if !agent_publish(config,meta,pages,edit,.None) { return false }
+    book.entries = entries
+    true
+}
+
 priv fn tunnel_save(mut book: TunnelBook, next: TunnelPreset, config: Access, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
     let entries: Vec<TunnelPreset> = []
@@ -57,11 +67,69 @@ priv fn tunnel_save(mut book: TunnelBook, next: TunnelPreset, config: Access, me
         if row.hostname != next.hostname && row.id != next.id { entries.push(row.clone()) }
     }
     entries.push(next.clone())
-    let value = "{\"version\":1,\"tunnels\":${std.json.encode(entries)}}"
-    if value.len() > 16777216 { return false }
-    let edit = AgentEdit { before: book.file.clone(), after: .Some(value) }
-    if !agent_publish(config,meta,pages,edit,.None) { return false }
-    book.entries = entries
+    tunnel_write(mut book, entries, config, meta, pages)
+}
+
+priv fn tunnel_settings_presets(settings: std.json.Value) -> std.json.Value {
+    let managed = settings.get("managedRemoteTunnelPresets") ?? .Null
+    let raw = if managed.is_null() { settings.get("namedTunnelPresets") ?? .Null } else { managed }
+    ocsettings.remote_presets(raw)
+}
+
+// Settings saves copy tunnel presets and tokens into the managed remote tunnel
+// file before writing settings, as web did.
+pub fn tunnel_settings_sync(update: std.json.Value, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    let presets_seen = update.get_view("managedRemoteTunnelPresets").is_some()
+    let tokens_seen = update.get_view("managedRemoteTunnelPresetTokens").is_some()
+    if !presets_seen && !tokens_seen { return true }
+    let book = tunnel_book(config.profile.path, now) ?? return false
+    let presets = if presets_seen { ocsettings.remote_presets(update.get("managedRemoteTunnelPresets") ?? .Null) }
+        else {
+            let .Some(file) = agent_file("${config.profile.path}/settings.json") else { return false }
+            let doc = std.json.Value.parse(file.raw ?? "{}") ?? return false
+            tunnel_settings_presets(doc)
+        }
+    if presets_seen {
+        let entries: Vec<TunnelPreset> = []
+        for i in 0..presets.len() {
+            let preset = presets.at(i) ?? continue
+            let id = field_text(preset,"id")
+            let name = field_text(preset,"name")
+            let host = field_text(preset,"hostname")
+            for row in book.entries {
+                if row.id == id || row.hostname == host {
+                    entries.push(TunnelPreset { id, name, hostname: host, token: row.token.clone(), updatedAt: row.updatedAt })
+                    break
+                }
+            }
+        }
+        if !tunnel_write(mut book, entries, config, meta, pages) { return false }
+    }
+    if tokens_seen {
+        let tokens = ocsettings.remote_tokens(update.get("managedRemoteTunnelPresetTokens") ?? .Null)
+        if tokens is .Object { keys, .. } {
+            for i in 0..keys.len() {
+                let id = keys.get(i).clone()
+                let token = field_text(tokens, id).trim()
+                if token.is_empty() { continue }
+                let found: Option<std.json.Value> = .None
+                for j in 0..presets.len() {
+                    let preset = presets.at(j) ?? continue
+                    if field_text(preset,"id") == id { found = .Some(preset); break }
+                }
+                let .Some(preset) = found else { continue }
+                let next = TunnelPreset { id: field_text(preset,"id"), name: field_text(preset,"name"),
+                    hostname: field_text(preset,"hostname"), token, updatedAt: now }
+                let entries: Vec<TunnelPreset> = []
+                for row in book.entries {
+                    if row.id != next.id && row.hostname != next.hostname { entries.push(row.clone()) }
+                }
+                entries.push(next.clone())
+                if !tunnel_write(mut book, entries, config, meta, pages) { return false }
+            }
+        }
+    }
     true
 }
 

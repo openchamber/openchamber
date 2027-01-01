@@ -85,9 +85,10 @@ priv fn choice_save(config: Access, meta: http.RequestMeta, pages: std.sync.Shar
     }
     let .Some(files) = choice_files(config, icons) else { return bad }
     let before = files.values.clone()
+    let dropped = false
     if icons {
-        if choice.is_null() { let _ = files.values.shift_remove(id) } else { files.values.insert(id.clone(), choice.clone()) }
-        if files.values.len() > std.num.max(before.len(), 256) || (id == "__proto__" && !choice.is_null()) {
+        if choice.is_null() { let _ = files.values.shift_remove(id) } else if id == "__proto__" { dropped = true } else { files.values.insert(id.clone(), choice.clone()) }
+        if files.values.len() > std.num.max(before.len(), 256) {
             return problem(409, "Provider icon was not saved")
         }
     } else if choice.as_bool() == .Some(true) { files.values.insert(id.clone(), .Null) } else { let _ = files.values.shift_remove(id) }
@@ -97,6 +98,7 @@ priv fn choice_save(config: Access, meta: http.RequestMeta, pages: std.sync.Shar
     let .Some(docs) = occomposer.profile_documents(files.source, key, next, now) else { return bad }
     if !valid_profile(config) || !call_live(pages, meta) { return problem(401, "Authentication required") }
     if !icon_commit_docs(dir, files.settings, files.preferences, docs) { return bad }
+    if dropped { return web_send_status(409) }
     choice_reply(files.values, id, icons)
 }
 
@@ -105,9 +107,9 @@ priv fn provider_choice(req: http.Request, meta: http.RequestMeta, config: Acces
     if config.supervised.is_some() || !config.satellite.is_empty() { return problem(404, "Not found") }
     let icons = meta.route_id <= 1773
     let id = ""
-    std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "Invalid provider ID")
+    std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return web_send_status(400)
     if icons { id = id.trim() }
-    if id.is_empty() || icon_units(id) > (if icons { 128 } else { 256 }) { return problem(400, "Invalid provider ID") }
+    if id.is_empty() || icon_units(id) > (if icons { 128 } else { 256 }) { return web_send_status(400) }
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
     if req.method() == http.Method.Get {
         let .Some(files) = choice_files(config, icons) else { return problem(500, "Failed to read provider setting") }
@@ -116,9 +118,10 @@ priv fn provider_choice(req: http.Request, meta: http.RequestMeta, config: Acces
     if !web_json_request(meta.route_id, req.header("content-type") ?? "") {
         return problem(415, "Expected application/json")
     }
-    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-    let choice = body.get(if icons { "icon" } else { "enabled" }) ?? return problem(400, "Invalid provider setting")
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return web_send_status(400)
+    if !body.is_object() { return web_send_status(400) }
+    let choice = body.get(if icons { "icon" } else { "enabled" }) ?? return web_send_status(400)
     let valid = if icons { choice.is_null() || provider_icon(choice.as_str() ?? "") } else { choice.is_bool() }
-    if !valid || body.len() != 1 { return problem(400, "Invalid provider setting") }
+    if !valid || body.len() != 1 { return web_send_status(400) }
     choice_save(config, meta, pages, id, choice)
 }

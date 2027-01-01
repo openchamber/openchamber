@@ -115,10 +115,11 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     let upload_root = ocfiles.Root.pin(config.root)
     let upload_max = upload_limit(std.sys.Env.var("OPENCHAMBER_FS_UPLOAD_MAX_BYTES") ?? "")
     let rules = web_rules(config)
+    let upload_rules = web_rules(config)
     provide { Managed(children), Routes(version, config, blocked, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), EnvironmentWorker(config, pages, reg), WebWork(rules), http.WorkerLane.FromPool(pool), http.LiteralLookup, http.PipeLane.Live(http.PipeConfig { client }), MovePipe(config), Projected(pages, config) } {
         scope {
             let previews = fork { preview_loop(pages,queue,bells) }
-            let lanes = fork { upload_lanes(uploads, config, upload_max, upload_root, pages) }
+            let lanes = fork { upload_lanes(uploads, config, upload_rules, upload_max, upload_root, pages) }
             let decoder = fork {
                 if config.native_voice { decode_loop("${config.profile.path}/speech-models", voice, bells) }
             }

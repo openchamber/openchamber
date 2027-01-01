@@ -5,7 +5,7 @@ priv fn skill_catalog_route(route: u32) -> bool { route == 1670 || route == 1671
 
 priv fn catalog_reply(move reply: ocskills.Reply) -> http.Response { json(reply.status.to_u16(), move reply.json) }
 
-priv fn catalog_status(code: u16) -> http.Response { http.Response.text(code, http.reason(code)) }
+priv fn catalog_status(code: u16) -> http.Response { web_send_status(code) }
 
 priv fn catalog_directory(req: http.Request, config: Access) -> str fails { http.Response } {
     let .Some(params) = parameters(req) else { fail problem(400, "Invalid query") }
@@ -154,7 +154,7 @@ priv fn skill_catalog_request(req: http.Request, meta: http.RequestMeta, config:
     if route == 1677 {
         let .Some(rows) = ocsettings.catalog_update(body, ocskills.public_source) else { return catalog_status(400) }
         if !reader.save_catalogs(config.profile.dev, config.profile.inode, rows, ocskills.public_source) { return catalog_status(500) }
-        return http.Response.no_content()
+        return web_send_status(204)
     }
     let .Some(custom) = catalog_custom(config, mut reader) else {
         if route == 1676 { return catalog_status(500) }

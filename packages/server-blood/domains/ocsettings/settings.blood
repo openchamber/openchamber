@@ -1,5 +1,8 @@
 namespace ocsettings
 
+// This server cannot apply a saved outbound proxy yet; turn on when it can.
+pub const OUTBOUND_PROXY_SAVE: bool = false
+
 @derive(Copy, std.Eq)
 pub enum Status { Missing, Blank, Invalid, Unavailable, Valid }
 

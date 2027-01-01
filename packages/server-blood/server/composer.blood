@@ -5,7 +5,7 @@ priv fn composer_route(id: u32) -> bool { (id >= 150 && id <= 164 && id != 153) 
 priv fn composer_reply(move result: occomposer.Reply) -> http.Response {
     if result.json.is_empty() {
         let status = result.status.to_u16()
-        return http.Response.text(status, http.reason(status))
+        return web_send_status(status)
     }
     json(result.status.to_u16(), move result.json)
 }

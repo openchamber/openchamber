@@ -7,6 +7,8 @@ namespace server
 priv const WEB_ORIGINS: [str; 4] = ["openchamber-ui://app", "capacitor://localhost", "http://localhost", "https://localhost"]
 priv const WEB_CORS_HEADERS: str = "Content-Type,Authorization,Accept,X-Requested-With,Cache-Control,X-OpenCode-Directory,X-OpenCode-Directory-Encoding,Ngrok-Skip-Browser-Warning,CF-Access-Client-Id,CF-Access-Client-Secret,X-OpenChamber-Surface,X-OpenChamber-Provider,X-OpenChamber-Model,X-OpenChamber-Part-Shells,X-OpenChamber-Roots-Only,X-OpenChamber-Machine-Head,X-OpenChamber-Settings-Global"
 priv const WEB_SQUEEZE_FROM: u64 = 1024
+// Big bodies are compressed on a worker thread, not on the thread that reads sockets.
+priv const WEB_INLINE_GZIP: u64 = 262144
 
 priv struct WebRules {
     frames: str = "",
@@ -165,10 +167,11 @@ priv fn web_sign_in(rules: WebRules, ask: WebAsk, move res: http.Response) -> ht
 }
 
 // Everything that needs the whole body: res.send() of Express, then compression.
-priv fn web_reply(rules: WebRules, ask: WebAsk, move given: http.Response) -> http.Response {
+priv fn web_reply(rules: WebRules, ask: WebAsk, move given: http.Response, gzip_cap: u64) -> http.Response {
     let res = web_sign_in(rules, ask, move given)
-    if res.body is .SizedEmpty(_) || res.body.is_empty() || res.status < 200 || res.status == 204 || res.status == 304 { return res }
-    if res.header("etag").is_none() && res.header("content-range").is_none() && res.header("content-encoding").is_none() {
+    if res.body is .SizedEmpty(_) || res.body.is_empty() || res.status < 200 || res.status == 304 { return res }
+    if res.header("etag").is_none() && res.header("content-range").is_none() && res.header("content-encoding").is_none() &&
+        res.header("x-oc-no-etag").is_none() {
         let hash = std.enc.base64_str(std.crypto.sha1(res.body.as_bytes()), .StandardNoPad)
         let size = res.body.len()
         res = res.with_header("ETag", "W/\"${web_hex(size)}-$hash\"")
@@ -179,7 +182,9 @@ priv fn web_reply(rules: WebRules, ask: WebAsk, move given: http.Response) -> ht
         res.body = .Empty
         return res
     }
-    if !ask.head && res.body.len() >= WEB_SQUEEZE_FROM && web_takes_gzip(ask.codings) && res.header("content-encoding").is_none() &&
+    if res.status == 204 { return res }
+    if !ask.head && res.body.len() >= WEB_SQUEEZE_FROM && (gzip_cap == 0 || res.body.len() <= gzip_cap) &&
+        web_takes_gzip(ask.codings) && res.header("content-encoding").is_none() &&
         web_squeezes(rules, ask, res.content_type, res.header("cache-control") ?? "", res.header("content-range").is_some()) {
         let small = std.compress.gzip.compress(res.body.as_bytes())
         res.body = .Bytes(move small)
@@ -267,6 +272,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, mut head: http.ResponseHead) {
         head.headers.set("set-cookie", rules.ended) ?? ()
     }
     head.headers.remove("x-oc-signed-out")
+    head.headers.remove("x-oc-no-etag")
     if head.headers.get("cache-control") == .Some("no-store") && !web_private(ask.path) { head.headers.remove("cache-control") }
     if web_squeezes(rules, ask, head.headers.get("content-type") ?? "", head.headers.get("cache-control") ?? "",
         head.headers.get("content-range").is_some()) { web_vary(mut head.headers, "Accept-Encoding") }
@@ -325,19 +331,30 @@ priv fn web_put_body(mut req: http.Request, text: str) {
     req.body_span = std.bytes.Span { off: at.to_u32(), len: text.len().to_u32() }
 }
 
+// Express sendStatus: the reason phrase is the body, and its hash the ETag.
+priv fn web_send_status(status: u16) -> http.Response {
+    http.Response { status, content_type: if status == 204 { "" } else { "text/plain; charset=utf-8" }, headers: "",
+        body: .Text(http.reason(status)) }
+}
+
 // The page of finalhandler. The old one also named the source lines of the
 // server, which is not repeated.
 priv fn web_broken(status: u16) -> http.Response {
     http.Response { status, content_type: "text/html; charset=utf-8",
-        headers: "Content-Security-Policy: default-src 'none'\r\nX-Content-Type-Options: nosniff\r\n",
+        headers: "Content-Security-Policy: default-src 'none'\r\nX-Content-Type-Options: nosniff\r\nX-Oc-No-Etag: 1\r\n",
         body: .Text("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>${http.reason(status)}</pre>\n</body>\n</html>\n") }
 }
 
-// Gives the handler what express.json would: {} without a JSON body, no byte
-// order mark, every key once. Broken JSON never reaches a handler.
+// Gives the handler what express.json would: no byte order mark, every key
+// once. The settings save treats a missing body as {}, the others let their
+// schema refuse it. Broken JSON never reaches a handler.
 priv fn web_body(mut req: http.Request) -> Option<http.Response> {
     if !web_json(req.route_id) { return .None }
-    if !web_json_typed(req.header("content-type") ?? "") || req.body_bytes().is_empty() {
+    if !web_json_typed(req.header("content-type") ?? "") {
+        web_put_body(mut req, if req.route_id == 851 { "{}" } else { "null" })
+        return .None
+    }
+    if req.body_bytes().is_empty() {
         web_put_body(mut req, "{}")
         return .None
     }
@@ -355,13 +372,19 @@ priv fn web_body(mut req: http.Request) -> Option<http.Response> {
 // The connection carries one request at a time, so its slot names the request.
 priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange } {
     let asks: std.sync.Mutex<Map<u32, WebAsk>> = std.sync.Mutex.new(Map.new())
+    fn intercepting() -> bool { http.Exchange.intercepting() }
+    fn intercept(meta: http.RequestMeta, req: http.Request) -> http.Intercept {
+        let ask = web_ask(meta, req)
+        asks.with { mut list => list.insert(meta.conn_id.slot, ask) }
+        http.Exchange.intercept(meta, req)
+    }
     fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         let ask = web_ask(meta, req)
         asks.with { mut list => list.insert(meta.conn_id.slot, ask.clone()) }
         if req.method() == http.Method.Options && web_origin(ask.origin, rules.dev) { return .Reply(http.Response.no_content()) }
         let verdict = http.Exchange.check_head(meta, req)
         match move verdict {
-            .Reply(answer) => .Reply(web_reply(rules, ask, move answer)),
+            .Reply(answer) => .Reply(web_reply(rules, ask, move answer, WEB_INLINE_GZIP)),
             .Proceed => .Proceed,
             .ProceedNoContinue => .ProceedNoContinue,
         }
@@ -370,10 +393,10 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange } {
         let ask = web_ask(meta, req)
         asks.with { mut list => list.insert(meta.conn_id.slot, ask.clone()) }
         if req.method() == http.Method.Options && web_origin(ask.origin, rules.dev) { return .Reply(http.Response.no_content()) }
-        if web_body(mut req) is .Some(answer) { return .Reply(web_reply(rules, ask, answer)) }
+        if web_body(mut req) is .Some(answer) { return .Reply(web_reply(rules, ask, answer, WEB_INLINE_GZIP)) }
         let out = http.Exchange.handle(meta, mut req, body)
         match move out {
-            .Reply(answer) => .Reply(web_reply(rules, ask, move answer)),
+            .Reply(answer) => .Reply(web_reply(rules, ask, move answer, WEB_INLINE_GZIP)),
             other => other,
         }
     }
@@ -396,10 +419,10 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange } {
 priv layer WebWork(rules: WebRules): http.WorkerHandler needs { http.WorkerHandler } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         let ask = web_ask(meta, req)
-        if web_body(mut req) is .Some(answer) { return .Reply(web_reply(rules, ask, answer)) }
+        if web_body(mut req) is .Some(answer) { return .Reply(web_reply(rules, ask, answer, 0)) }
         let out = http.WorkerHandler.handle(meta, mut req, body)
         match move out {
-            .Reply(answer) => .Reply(web_reply(rules, ask, move answer)),
+            .Reply(answer) => .Reply(web_reply(rules, ask, move answer, 0)),
             other => other,
         }
     }

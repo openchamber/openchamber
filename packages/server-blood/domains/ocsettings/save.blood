@@ -19,6 +19,22 @@ priv fn per_surface(key: str) -> bool {
     }
 }
 
+// Authority-bearing settings require their own owner and validation.
+// Keep instance and membership changes behind their own owners. A malformed
+// catalog must not turn a replacement into a partial list or deletion.
+pub fn local_update(update: std.json.Value, owned: bool, registered: str -> bool) -> bool {
+    if !owned && update.get_view("skillCatalogs").is_none() { return true }
+    for key in keys_of(update) {
+        if key == "skillCatalogs" {
+            let rows = field(update,key)
+            let .Some(clean) = records(key,rows) else { return false }
+            if clean.len() != rows.len() { return false }
+        } else if owned && (key == "projects" || key == "activeProjectId" || (CATALOG_WRITES && project_key(key))) {
+            continue
+        } else if !registered(key) { return false }
+    }
+    true
+}
 priv fn instance_option(key: str) -> bool {
     match key {
         "nodeIcon" => true,

@@ -193,7 +193,7 @@ priv fn managed_local_request(req:http.Request, meta:http.RequestMeta, config:Ac
         14 => {
             let reader = settings_reader(config)
             defer { let _ = reader.into_inner() }
-            settings(req,config,reader)
+            settings(req,meta,config,pages,reader)
         },
         821 | 822 | 823 | 824 => {
             let reader = ocsettings.Reader.new(config.profile.path)

@@ -185,12 +185,12 @@ if [[ $scope == domains ]]; then cd domains; fi
 if [[ ${1:-} == test ]]; then
   # Tests use fixed names below /tmp/opencode, where other people keep work.
   # Each run gets its own empty folder in that place and removes only that one.
-  if command -v bwrap >/dev/null && [[ $PWD/ != /tmp/opencode/* && $cache/ != /tmp/opencode/* && $BLOOD != /tmp/opencode/* ]]; then
+  if command -v bwrap >/dev/null && bwrap --dev-bind / / true >/dev/null 2>&1 && [[ $PWD/ != /tmp/opencode/* && $cache/ != /tmp/opencode/* && $BLOOD != /tmp/opencode/* ]]; then
     mkdir -p /tmp/opencode
     own=$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/openchamber/test-tmp.XXXXXXXX")
+    trap 'rm -rf -- "$own"' EXIT INT TERM
     rc=0
     bwrap --dev-bind / / --bind "$own" /tmp/opencode --setenv TMPDIR /tmp/opencode "$BLOOD" --db "$cache/$scope" "$@" || rc=$?
-    rm -rf -- "$own"
     exit "$rc"
   fi
   exec "$BLOOD" --db "$cache/$scope" "$@"

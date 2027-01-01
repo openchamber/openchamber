@@ -19,7 +19,7 @@ priv layer SettingsClient(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pag
         if meta.route_id != 14 { return .Abort }
         let reader = settings_reader(config)
         defer { let _ = reader.into_inner() }
-        .Reply(settings(req,config,reader))
+        .Reply(settings(req,meta,config,pages,reader))
     }
 }
 
