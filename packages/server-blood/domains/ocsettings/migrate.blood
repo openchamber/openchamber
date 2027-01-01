@@ -72,9 +72,9 @@ priv fn migrate_rooted(path: str) -> bool {
 }
 
 priv fn migrate_path_resolve(value: str, cwd: str) -> str {
-    if migrate_rooted(value) { return std.path.normalize(value) }
-    if cwd.is_empty() { return std.path.normalize("/$value") }
-    std.path.normalize(std.path.join(cwd, value))
+    if migrate_rooted(value) { return ocdirlock.clean(value) }
+    if cwd.is_empty() { return ocdirlock.clean("/$value") }
+    ocdirlock.clean(std.path.join(cwd, value))
 }
 
 priv fn migrate_normalize_dir(raw: str, home: str) -> str {
@@ -86,7 +86,7 @@ priv fn migrate_normalize_dir(raw: str, home: str) -> str {
     if value == "~" { return home.clone() }
     if value.starts_with("~/") || value.starts_with("~\\") {
         let rest = value[2..value.len()].clone()
-        let joined = std.path.normalize(std.path.join(home, rest.clone()))
+        let joined = ocdirlock.clean(std.path.join(home, rest.clone()))
         if !rest.is_empty() && (rest.ends_with("/") || rest.ends_with("\\")) && joined != "/" && !joined.ends_with("/") {
             return "$joined/"
         }
@@ -584,7 +584,7 @@ priv fn migrate_sanitize_projects(input: std.json.Value, options: Options) -> Op
         let normalized_path = ""
         if !raw.is_empty() {
             let expanded = migrate_normalize_dir(raw, home)
-            let abs = if migrate_rooted(expanded) { std.path.normalize(expanded) } else { migrate_path_resolve(expanded, options.cwd) }
+            let abs = if migrate_rooted(expanded) { ocdirlock.clean(expanded) } else { migrate_path_resolve(expanded, options.cwd) }
             let real = migrate_canonical(abs)
             normalized_path = migrate_persisted_path(real, home, false)
         }
@@ -683,12 +683,12 @@ priv fn migrate_is_chat_directory(profile: str, home: str, cwd: str, configured:
         let resolved = if migrate_rooted(env_chats) { env_chats } else {
             if cwd.is_empty() { "/$env_chats" } else { std.path.join(cwd, env_chats) }
         }
-        roots.push(std.path.normalize(resolved))
+        roots.push(ocdirlock.clean(resolved))
     }
     let real_candidate = migrate_canonical(candidate)
     for root in roots {
         if root.is_empty() { continue }
-        let resolved = std.path.normalize(root)
+        let resolved = ocdirlock.clean(root)
         for base in [resolved.clone(), migrate_canonical(resolved)] {
             if base.is_empty() { continue }
             if migrate_inside(base, candidate) || migrate_inside(base, real_candidate) { return true }
@@ -1174,17 +1174,24 @@ priv fn migrate_read_doc(path: str) -> Option<std.json.Value> needs { std.sys.Fs
     .None
 }
 
+priv fn migrate_process_gone(pid: u64) -> bool needs { std.sys.Process } {
+    std.sys.Process.kill(pid, 0) catch { std.os.Errno { code } => return code == std.os.ESRCH }
+    false
+}
+
 priv fn migrate_dead_pid(pid: u64) -> bool needs { std.sys.Fs, std.sys.Process } {
     if pid == 0 || pid > 2147483647 { return true }
     if std.os.target() is .Linux {
-        let raw = std.sys.Fs.read_text("/proc/$pid/stat") catch { _ => return true }
+        let raw = std.sys.Fs.read_text("/proc/$pid/stat") catch {
+            std.sys.IoError { .. } => return migrate_process_gone(pid),
+            std.Malformed { .. } => return migrate_process_gone(pid),
+        }
         let parts = raw.split(")")
         let tail = parts[parts.len() - 1].trim()
         if tail.starts_with("Z") || tail.starts_with("X") { return true }
         return false
     }
-    std.sys.Process.kill(pid, 0) catch { _ => return true }
-    false
+    migrate_process_gone(pid)
 }
 
 priv fn migrate_decimal(text: str) -> bool {

@@ -40,7 +40,7 @@ pub fn check(root: str) -> Response needs { std.sys.Fs, std.sys.Env } {
 }
 
 pub fn toplevel(root: str, directory: str) -> Response needs { std.sys.Fs, std.sys.Env } {
-    if std.path.normalize(directory) != directory || (directory != root && !directory.starts_with("$root/")) {
+    if ocdirlock.clean(directory) != directory || (directory != root && !directory.starts_with("$root/")) {
         return Response { code: 403, body: r#"{"error":"Directory outside authorized root"}"# }
     }
     read_root(root, .Top(directory.clone()))

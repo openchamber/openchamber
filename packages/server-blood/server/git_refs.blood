@@ -260,7 +260,7 @@ priv fn refs_apply(bound: ocrepo.Checkout, body: std.json.Value, config: Access,
             if field_text(state, "repoRoot") != bound.root { return problem(403, "Integration not authorized") }
             let tmp = field_text(state, "tempWorktreePath")
             if !tmp.starts_with("$temp_parent/oc-integrate-") || (std.path.parent(tmp) ?? "") != temp_parent ||
-                std.path.normalize(tmp) != tmp || directory(tmp).is_empty() { return changed }
+                ocdirlock.clean(tmp) != tmp || directory(tmp).is_empty() { return changed }
             let .Some(co) = repo_bind(tmp) else { return changed }
             if !refs_registered(ctx, co) || field_text(record, "admin") != co.git_dir ||
                 contributor_checkout(config,co) != .Some(ContributorPin {}) { return changed }

@@ -138,18 +138,22 @@
           blood-cli = if pkgs.stdenv.hostPlatform.isDarwin then self.packages.${system}.openchamber.core else pkgs.stdenv.mkDerivation {
             pname = "openchamber-blood-cli";
             inherit version src;
-            nativeBuildInputs = [ self.packages.${system}.blood pkgs.jq ];
+            nativeBuildInputs = [ self.packages.${system}.blood pkgs.clang pkgs.jq ];
+            BLOOD_LIBLLVM = self.packages.${system}.blood.llvm;
             buildInputs = [ pkgs.libsodium ];
             buildPhase = ''
-              export HOME="$TMPDIR"
+              export HOME="$TMPDIR" XDG_CACHE_HOME="$TMPDIR/cache"
+              # The commands use packages the server already pins, and a build has no network.
+              install -d -m 700 "$XDG_CACHE_HOME/blood/v1"
+              cp -R --no-preserve=mode ${inputs.packages} "$XDG_CACHE_HOME/blood/v1/pkgs"
               export LIBRARY_PATH="${pkgs.lib.getDev pkgs.libsodium}/lib:${pkgs.lib.getLib pkgs.libsodium}/lib"
               mkdir cli
               bash packages/server-blood/integration/cli-native-package/build.sh "$PWD/cli"
-              test "$(cli/openchamber-native --version)" = "${version}"
             '';
             installPhase = ''
               install -Dm755 cli/openchamber-native "$out/bin/openchamber-native"
               install -Dm755 cli/oc-cli-commands "$out/libexec/oc-cli-commands"
+              test "$("$out/bin/openchamber-native" --version)" = "${version}"
             '';
           };
           blood-packages = inputs.packages;

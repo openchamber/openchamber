@@ -123,7 +123,7 @@ priv fn git_current(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
 
 
 priv fn git_live_remote(root: str, args: Vec<str>) -> Option<str>
-    needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
     let cmd = std.sys.command("/usr/bin/git")
     cmd.cwd = root.clone()
     cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=${git_home()}", "LC_ALL=C",
@@ -139,7 +139,7 @@ priv fn git_live_local_url(url: str) -> bool {
 }
 
 priv fn git_live_local_remotes(root: str) -> Vec<(str, str)>
-    needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
     let list: Vec<(str, str)> = []
     let raw = git_live_remote(root, ["remote", "-v"]) ?? return list
     for line in raw.lines() {
@@ -152,7 +152,7 @@ priv fn git_live_local_remotes(root: str) -> Vec<(str, str)>
 }
 
 priv fn git_live_local_heads(root: str, name: str) -> Option<Vec<str>>
-    needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
     let raw = git_live_remote(root, ["ls-remote", "--heads", "--", name.clone()]) ?? return .None
     let names: Vec<str> = []
     for line in raw.lines() {

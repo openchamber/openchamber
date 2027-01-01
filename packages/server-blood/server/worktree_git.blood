@@ -100,10 +100,10 @@ priv fn tree_dir(path: str) -> bool needs { std.sys.Fs } {
     info.kind is .Dir
 }
 
-priv fn tree_real(path: str) -> str needs { std.sys.Fs } { ocdirlock.wire(ocdirlock.resolve(path) ?? std.path.normalize(path)) }
+priv fn tree_real(path: str) -> str needs { std.sys.Fs } { ocdirlock.wire(ocdirlock.resolve(path) ?? ocdirlock.clean(path)) }
 
 priv fn tree_from(base: str, path: str) -> str {
-    std.path.normalize(if ocdirlock.rooted(path) { path.clone() } else { "$base/$path" })
+    ocdirlock.clean(if ocdirlock.rooted(path) { path.clone() } else { "$base/$path" })
 }
 
 priv fn tree_target(raw: str) -> str needs { std.sys.Fs, std.sys.Env } {

@@ -340,7 +340,7 @@ priv fn git_net_record_value(config: Access, full: std.json.Value, credential: s
 }
 
 priv fn git_ssh_local(original: Access, body: std.json.Value, mut candidates: Map<str,SbCandidate>) -> http.Response
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, http.Client } {
+    needs { std.sys.Stdio, occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, http.Client } {
     let bad = r#"{"code":"INVALID_REQUEST","error":"Invalid managed SSH inventory request"}"#
     if !body.is_object() { return plain_json(400, bad) }
     let operation = field_text(body,"operation")
@@ -657,7 +657,7 @@ priv fn git_net_legacy(req: http.Request, config: Access) -> http.Response
 }
 
 priv fn git_net_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: GitNetOwner) -> http.Response
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, FetchNative, ocrepo.Native, http.Client } {
+    needs { std.sys.Stdio, occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, FetchNative, ocrepo.Native, http.Client } {
     let route = git_net_route_id(req.route_id)
     let body = git_net_body(req)
     let id = req.param(0) ?? ""

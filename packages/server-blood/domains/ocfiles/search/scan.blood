@@ -95,7 +95,7 @@ priv fn start_scan(root: str, path: str, options: Options, content: bool, cancel
 {
     check_cancel(cancel)?
     let dir = folder(root, path)?
-    let base = std.path.normalize(std.path.join(root, path))
+    let base = ocdirlock.clean(std.path.join(root, path))
     let rules = Rules { content }
     let parent: u64 = 0
     if options.respect_gitignore {

@@ -363,5 +363,5 @@ priv fn account_redeem(req: http.Request, config: Access, pages: std.sync.Shared
     }
     pages.with_mutex { mut p => p.account_machines.redeemed = 0 }
     for client in issued.replacedClientIds { ended.push(client.clone()) }
-    json(200,"{\"ok\":true,\"server\":{\"label\":${std.json.encode(server_label())},\"url\":${std.json.encode("http://${req.header("host") ?? ""}")},\"fingerprint\":null},\"client\":${std.json.encode(issued.client)},\"clientToken\":${std.json.encode(issued.clientToken)}}")
+    json(200,"{\"ok\":true,\"server\":{\"label\":${std.json.encode(server_label(config))},\"url\":${std.json.encode("http://${req.header("host") ?? ""}")},\"fingerprint\":null},\"client\":${std.json.encode(issued.client)},\"clientToken\":${std.json.encode(issued.clientToken)}}")
 }

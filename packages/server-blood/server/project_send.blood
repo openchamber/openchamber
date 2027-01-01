@@ -121,7 +121,7 @@ priv fn legacy_clean_path(value: str) -> str {
 // An absolute path without "..", a last slash or a drive's own slashes.
 priv fn project_whole(value: str) -> str {
     let path = ocdirlock.wire(value)
-    if path.starts_with("/") { path = std.path.normalize(path) }
+    if path.starts_with("/") { path = ocdirlock.clean(path) }
     else if std.os.target() is .Windows { path = ocdirlock.wire(std.path.normalize_in(.Windows, path)) }
     while path.len() > 1 && path.ends_with("/") && !path.ends_with(":/") { path = path[0..path.len() - 1].clone() }
     path
@@ -336,7 +336,7 @@ priv fn project_origin(directory: str) -> Result<ProjectOrigin, ProjectRefusal>
 priv fn project_folder(config: Access, value: str) -> Result<str, ProjectRefusal> needs { std.sys.Fs, std.sys.Env } {
     let wrong = project_refusal("invalid_directory", "Name a project folder on this computer", 400)
     if value.trim().is_empty() || value.contains("\0") { return .Err(wrong) }
-    let folder = resolved_path(folder_real(config, std.path.normalize(file_path(value, tree_home()))))
+    let folder = resolved_path(folder_real(config, ocdirlock.clean(file_path(value, tree_home()))))
     if folder.is_empty() { .Err(wrong) } else { .Ok(folder) }
 }
 
@@ -629,7 +629,7 @@ priv fn project_clone_there(work: ProjectSend, pages: std.sync.Shared<std.sync.M
     let name = project_repo_name(origin.identity)
     for attempt in 1..6 {
         let leaf = if attempt == 1 { "$name" } else { "$name-$attempt" }
-        let destination = std.path.normalize("${home.replace("\\", "/")}/projects/$leaf")
+        let destination = ocdirlock.clean("${home.replace("\\", "/")}/projects/$leaf")
         let request = project_clone_request(origin, profiles, field_text(settings, "defaultGitIdentityId"), destination)
         let planned = match project_ask(work, pages, "POST", "/api/git/network-operations", request) { .Ok(found) => found, .Err(fault) => return .Err(project_lost(work, fault)) }
         if planned.status == 400 && std.text.ascii_lower_str(project_said(planned)).contains("already exists") { continue }

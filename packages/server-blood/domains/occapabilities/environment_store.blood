@@ -290,7 +290,7 @@ pub fn shell_request(body: str, home: str) -> Option<ShellRequest> {
         else if ocdirlock.rooted(folder) { place = folder.clone() }
         else if ocdirlock.rooted(root) { place = "$root/$folder" }
     }
-    .Some(ShellRequest { directory: if place.is_empty() { "" } else { std.path.normalize(ocdirlock.wire(place)) }, env: list })
+    .Some(ShellRequest { directory: if place.is_empty() { "" } else { ocdirlock.clean(ocdirlock.wire(place)) }, env: list })
 }
 
 /// Only the names whose value differs from what OpenCode built.
