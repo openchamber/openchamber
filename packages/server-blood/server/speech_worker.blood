@@ -103,7 +103,7 @@ priv fn worker_text(request: std.json.Value, mut engines: Map<str, u64>) -> Resu
             let e = std.ffi.CStr.from_str(worker_file(request, 2)) ?? return .Err("Invalid model path")
             let f = std.ffi.CStr.from_str(worker_file(request, 3)) ?? return .Err("Invalid model path")
             let engine = Transcribe.open(a, b, c, d, e, f, hint, voice_threads().to_i32(), if contextual { 1 } else { 0 })
-            if engine == 0 { return .Err("Please check your config!") }
+            if engine == 0 { return .Err("Failed to create offline recognizer") }
             engines.insert(key.clone(), engine)
         }
         let pcm = std.enc.base64_decode_vec(field_text(request, "pcm"), .Standard) ?? return .Err("Unsupported audio payload in dictation worker")
@@ -183,7 +183,7 @@ priv fn worker_speech(request: std.json.Value, mut engines: Map<str, u64>) -> Re
             let folder = std.ffi.CStr.from_str(dir) ?? return .Err("Invalid model path")
             let file = std.ffi.CStr.from_str(worker_file(request, 0)) ?? return .Err("Invalid model path")
             let voice = Sherpa.open(kind, folder, file, voice_threads().to_i32())
-            if voice == 0 { return .Err("sherpa-onnx OfflineTts is unavailable") }
+            if voice == 0 { return .Err("Failed to create offline TTS") }
             if voice == 1 { return .Err("Local TTS model names no espeak-ng voice in its metadata") }
             engines.insert(dir.clone(), voice)
         }

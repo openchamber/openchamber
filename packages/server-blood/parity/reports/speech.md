@@ -34,7 +34,7 @@ Callers: the owner, a paired phone, another machine, nobody, a wrong key. Provid
 
 ## Kept apart from the old server
 
-- Recognition, Kokoro and Piper run in a copy of the server itself instead of a Node process. A crash reads `Dictation worker exited (code null, signal …)` in both, with other words of the engine after it.
+- Recognition, Kokoro and Piper run in a copy of the server itself instead of a Node process. A crash reads `Dictation worker exited (code null, signal …)` in both, with other words of the engine after it. A model the engine refuses reads `Failed to create offline recognizer` in both, and the old server added its whole configuration.
 - The correction of a dictation asks OpenCode for its models each time. The old server kept the list for 30 seconds.
 - At most four downloads run at once, and four dictations through servers. More wait their turn. The old server had no limit.
 - For a few seconds after a start, until OpenCode answers, the lists of providers and voice models are 503 here.

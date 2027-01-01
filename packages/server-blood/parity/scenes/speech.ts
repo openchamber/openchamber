@@ -261,9 +261,10 @@ const small = 'POST /api/experimental/generate/text';
 const title = { 'GET /api/agent/title': { json: { location, data: { id: 'title', model: { providerID: 'stub', id: 'alpha' } } } }, 'GET /api/model': list([{ id: 'alpha', modelID: 'alpha', providerID: 'stub', name: 'Alpha', enabled: true, status: 'active', cost: [{ input: 1, output: 2, cache: { read: 0, write: 0 } }], limit: { context: 1000, output: 100 }, capabilities: { tools: true, input: ['text'], output: ['text'] }, variants: [], time: { released: 0 } }]), 'GET /api/provider': list([provider('stub')]) };
 for (const [name, answer] of Object.entries({ good: { json: { data: { text: ' Hello, there! ' } } }, 'too long': { json: { data: { text: 'x'.repeat(40) } } }, 'too short': { json: { data: { text: 'Hi' } } }, empty: { json: { data: { text: '' } } }, 'an error': { status: 500, json: {} } }))
   add(`corrected, ${name}`, { skip: '^GET /api/model$', core: { ...title, [small]: answer }, world: heardWorld, steps: [ws([start({ ...remote(), correct: true, language: 'en' }), ...talked])] });
-// Without a model the local dictation starts to fetch it.
-add('local dictation without a model', { steps: [ws([start({ provider: 'local', localModel: v2 }), { pause: 500 }, start({ provider: 'local', localModel: v2 }), { pause: 500 }, chunk(0, tone(0.2)), { pause: 100 }]), status] });
-add('local dictation by itself', { steps: [ws([start(), { pause: 400 }, start({}), { pause: 200 }, start('x'), { pause: 100 }]), status] });
+// Without a model the local dictation starts to fetch it. A failure is told once, so each scene begins anew.
+const drop = (id: string): Step => ({ method: 'DELETE', target: `/api/dictation/models/${id}` });
+add('local dictation without a model', { steps: [drop(v2), ws([start({ provider: 'local', localModel: v2 }), { pause: 500 }, start({ provider: 'local', localModel: v2 }), { pause: 500 }, chunk(0, tone(0.2)), { pause: 100 }]), status] });
+add('local dictation by itself', { steps: [drop('parakeet-ultra-int8'), ws([start(), { pause: 400 }, start({}), { pause: 200 }, start('x'), { pause: 100 }]), status] });
 add('local dictation fetches', { world: { [v2url]: { base64: packed } }, steps: [ws([start({ localModel: v2 }), { pause: 900 }]), status, { method: 'DELETE', target: `/api/dictation/models/${v2}` }] });
 // Files with the right names and the wrong content.
 const aloud = (model: string): Step => post('/api/dictation/tts/speak', { text: 'Hello', model });
