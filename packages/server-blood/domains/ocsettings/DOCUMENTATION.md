@@ -25,8 +25,9 @@ resolve path aliases. It migrates values in memory only. Blank files stay
 in place, so there is no `settingsFilesSetAside` notification.
 
 `overview` and `outbound_proxy` come from the caller. The server sets `overview`
-from `OPENCHAMBER_OVERVIEW_ENABLED` at launch. The proxy flag stays
-off on mobile and VS Code. This projection targets the web test instance.
+from `OPENCHAMBER_OVERVIEW_ENABLED` at launch. The proxy flag reports support
+on GET, and the response keeps it false on mobile and VS Code while all surfaces
+may save `outboundProxyUrl`. This projection targets the web test instance.
 Desktop environment fields, policy overrides, credential management,
 watching, preference seeding and general settings saves belong outside this reader. The
 hostname parser follows WHATWG URL normalization; proxy addresses support

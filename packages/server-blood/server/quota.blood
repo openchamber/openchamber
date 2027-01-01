@@ -12,7 +12,7 @@ priv fn quota_entries(config: Access) -> std.json.Value needs { http.Client, std
 
 priv fn control_usage(call: occaller.Call, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
-    needs { std.tasks.Tasks, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { std.tasks.Tasks, http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
     let id = field_text(call.input, "providerId").trim()
     let known = quota.with { mut registry => registry.usage_page() }
     if !id.is_empty() {
@@ -49,7 +49,7 @@ priv fn quota_guard(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 
 priv layer CoreBalance(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, until: u64): UsageBalance
-    needs { std.tasks.Tasks, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { std.tasks.Tasks, http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
     fn read(a: ocquota.Adapter) -> BalanceResult {
         quota_provider(a.id, meta, config, pages, quota, reader, 0, false, until)
     }
@@ -57,7 +57,7 @@ priv layer CoreBalance(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 
 priv fn quota_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, id: str) -> http.Response
-    needs { std.tasks.Tasks, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { std.tasks.Tasks, http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
     if quota_guard(config, pages, meta, reader, false) is .Some(answer) { return answer }
     let known = quota.with { mut registry => registry.usage_page() }
     let entries = quota_entries(config)

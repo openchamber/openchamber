@@ -51,7 +51,8 @@ priv layer NativeOffers: AccountOffers needs { LoginIO } {
     }
 }
 
-priv fn account_service(config: Access, op: str, fields: Vec<(str,std.json.Value)>) -> std.json.Value needs { AccountOffers } {
+priv fn account_service(config: Access, op: str, fields: Vec<(str,std.json.Value)>) -> std.json.Value
+    needs { AccountOffers, std.sys.Fs, occapabilities.Idna } {
     let input = std.json.Value.parse(login_wire(config,op,"")) ?? return .Null
     for (name,value) in fields { input = push_change(input,name,value.clone()) }
     AccountOffers.ask(input.encode())

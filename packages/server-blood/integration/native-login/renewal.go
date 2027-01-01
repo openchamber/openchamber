@@ -154,6 +154,7 @@ func loginFetch(api, token string, beat []byte, pending []loginPending, refresh,
 // take every worker. As in Web, an owner's refresh then asks for itself: an
 // answer from before the request says nothing about the service now.
 func loginPrepareRenewal(q loginWire) {
+	setLoginProxy(q.Proxy)
 	for range 3 {
 		if loginPrepareOnce(q) {
 			return

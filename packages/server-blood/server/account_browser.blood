@@ -475,6 +475,7 @@ priv layer KeptBrowser(req: http.Request, config: Access, pages: std.sync.Shared
         let lost = BrowserAnswer { status: 0, body: "" }
         let input = std.json.object()
         input.push("API", .Str(step.api.clone()))
+        input.push("Proxy", .Str(account_proxy(config, step.api.clone())))
         input.push("Token", .Str(step.token.clone()))
         input.push("Method", .Str(method.clone()))
         input.push("Path", .Str(path.clone()))

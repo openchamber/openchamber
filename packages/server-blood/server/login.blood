@@ -8,7 +8,9 @@ priv fn passkey_status(req: http.Request, config: Access) -> http.Response
         return problem(503, "Passkey storage is unavailable")
     }
     let host = req.header("host") ?? return problem(400, "Invalid host")
-    let ctx = passkey_context(config, host, .Direct, .Anonymous)
+    let proxy_origin = ""
+    if request_headers(req) is .Some(fields) { proxy_origin = request_proxy_origin(fields, config) }
+    let ctx = passkey_context(config, host, .Direct, .Anonymous, proxy_origin)
     let result = ocpasskey.status_readonly(config.profile.path, config.ui_password, ctx)
     if config.password_configured && !valid_profile(config) { return problem(503, "Passkey storage is unavailable") }
     json(result.status, move result.body)

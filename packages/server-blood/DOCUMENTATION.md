@@ -1141,7 +1141,13 @@ returns the results in provider order, even if one times out.
 Both routes share a pending balance read for the same login. Neither stores
 a finished balance for later calls. If the login changes during a read,
 `usage.read` reports that provider as unavailable and keeps the other result.
-There is no outbound proxy here.
+Provider requests use the shared outbound proxy decision: the saved
+`outboundProxyUrl` or the launch `https_proxy`, `HTTP_PROXY` and `all_proxy`,
+obeying `no_proxy`; enterprise mode ignores the saved value. Loopback and
+`no_proxy` destinations connect directly. A request with a proxy goes through
+one Go fetch-module call that verifies TLS, follows no redirects and reads at
+most 1 MiB; a direct request stays on the Blood HTTP client. An invalid proxy
+is an error and never a direct connection.
 
 The managed Core registers `openchamber_usage` when the usage tool is
 enabled at launch. `usage.read` and quota watches use the direct provider
@@ -1360,13 +1366,15 @@ may take 64 MiB for a scan and 256 MiB for an install, counting a file again for
 every folder that names it. A scan over a limit answers 400. An install skips
 the skills that no longer fit and keeps their earlier copies.
 
-A read without a chosen identity uses the saved `outboundProxyUrl`, or
-`https_proxy` and `all_proxy` of the launch environment, and obeys `no_proxy`.
-Enterprise mode ignores the saved one. A proxy that cannot be used is an error
-and never a direct connection. Without a port the address means 443 for an HTTPS
-proxy and 1080 for any other, as in Git. The proxy resolves names, so private DNS answers
-cannot be refused there. A chosen account and the anonymous identity connect
-directly, as in web.
+A read without a chosen identity uses the same shared outbound proxy decision
+as models metadata, account service requests and quota provider requests: the
+saved `outboundProxyUrl`, or `https_proxy`, `all_proxy` and `HTTP_PROXY` of the
+launch environment, and obeys `no_proxy`. Enterprise mode ignores the saved
+one, and loopback or bypassed addresses connect directly. A proxy that cannot
+be used is an error and never a direct connection. Without a port the address
+means 443 for an HTTPS proxy and 1080 for any other, as in Git. The proxy
+resolves names, so private DNS answers cannot be refused there. A chosen
+account and the anonymous identity connect directly, as in web.
 
 A selected identity is read from the web account stores and goes with every
 request. A missing, expired or refused one answers 401 and never becomes an

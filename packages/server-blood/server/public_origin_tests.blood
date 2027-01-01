@@ -210,3 +210,27 @@ test "passkeys receive the normalized saved public origin live and refuse anothe
         assert refused.status == 400
     }
 }
+
+test "passkeys use the admitted reverse proxy origin and keep direct origins" {
+    provide { std.sys.Host, std.os.Libc, ocpasskey.Native, ocuisecret.Native } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-passkey-proxy")?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let pin = private_directory(path)
+        let config = Access { root: path.clone(), port: 4321, token: "owner", upstream: 0, profile: pin,
+            web_session: true, ui_password: "01234567890123456789012345678901", proxy_allowed: true }
+        std.sys.write_text(public_origin_file(config), r#"{"publicOrigin":"https://public.example"}"#)?
+        let proxied = public_origin_headers("127.0.0.1:4321", "https://public.example", "https", "public.example")
+        assert request_proxy_origin(proxied, config) == "https://public.example"
+        let ctx = passkey_context(config, "127.0.0.1:4321", .Direct, .Local, request_proxy_origin(proxied, config))
+        assert ctx.origin == "https://public.example" && ctx.public_origin == "https://public.example"
+        // A forwarded host alone never changes the origin.
+        let foreign = public_origin_headers("127.0.0.1:4321", "https://evil.example", "https", "evil.example")
+        assert request_proxy_origin(foreign, config) == ""
+        let direct = passkey_context(config, "127.0.0.1:4321", .Direct, .Local, request_proxy_origin(foreign, config))
+        assert direct.origin == "http://127.0.0.1:4321" && direct.public_origin == "https://public.example"
+        let plain = public_origin_headers("127.0.0.1:4321", "http://public.example", "http", "public.example")
+        assert request_proxy_origin(plain, config) == ""
+        assert passkey_context(config, "127.0.0.1:4321", .Direct, .Local, "").origin == "http://127.0.0.1:4321"
+    }
+}

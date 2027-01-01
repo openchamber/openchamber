@@ -30,7 +30,7 @@ priv fn download_package(config: Access, source: ReleaseSource) -> Option<Packag
     if repo.address() != source.url && repo.address() != "${source.url}.git" { return .None }
     repo.branch = source.name.clone()
     let identity: std.json.Value = if source.identity.is_empty() { .Null } else { .Str(source.identity.clone()) }
-    let account = skill_identity(config,identity,source.url,"") ?? return .None
+    let account = skill_identity(config,identity,source.url) ?? return .None
     let d = skill_download(config,repo,account,"extension",20,1) ?? return .None
     defer skill_close(d)
     let bytes = std.bytes.Bytes.zeroed(40)

@@ -3,7 +3,7 @@ namespace server
 priv const CURSOR_FIXTURE: str = "fixture.eyJzdWIiOiJhdXRofGFsaWNlIiwiZXhwIjoyMDAwMDAwMDAwfQ.test"
 
 test "Cursor refresh writes only the selected profile, reuses fresh access and rejects a replaced login" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, FetchNative, occapabilities.Idna } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
         provide { std.sys.Env.Fixed(move env) } {
@@ -30,7 +30,7 @@ test "Cursor refresh writes only the selected profile, reuses fresh access and r
                 http.ClientStubCtrl.on_get("/api/usage-summary", 200, r#"{"individualUsage":{"overall":{"enabled":true,"used":100,"limit":500}}}"#)
                 for _i in 0..2 {
                     let src = QuotaSources { entries: quota_json("[]"), login: cursor_login(config) }
-                    let result = quota_fetch(a, config, src, at, quota) { ask => quota_send(ask, 15000) }
+                    let result = quota_fetch(a, config, src, at, quota) { ask => quota_send(ask, 15000, config) }
                     assert(result is .Success(_))
                 }
                 let _ = std.sync.Mutex.into_inner(move quota)
@@ -82,11 +82,11 @@ test "xAI sends the five-byte request only with fresh active OAuth and honors th
             matcher: .Url { url: "https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig" },
             reply: .Ok { status: 200, headers, body: [13, 0, 0, 200, 65] } })
         provide { http.Client.Stub(move stub) } {
-            let result = provide { std.sys.Host, std.os.Libc } {
+            let result = provide { std.sys.Host, std.os.Libc, FetchNative, occapabilities.Idna } {
                 let quota = std.sync.Mutex.new(ocquota.Registry.new())
                 let config = Access { port: 4321, token: "", root: "", upstream: 0 }
                 let a = ocquota.Adapter { id: "xai", name: "xAI", aliases: [] }
-                let answer = quota_fetch(a, config, QuotaSources { entries: entries.clone(), login: login.clone() }, at, quota) { ask => quota_send(ask, 15000) }
+                let answer = quota_fetch(a, config, QuotaSources { entries: entries.clone(), login: login.clone() }, at, quota) { ask => quota_send(ask, 15000, config) }
                 let _ = std.sync.Mutex.into_inner(move quota)
                 answer
             }

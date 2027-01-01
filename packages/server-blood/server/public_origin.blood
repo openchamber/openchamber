@@ -56,6 +56,16 @@ priv fn live_proxy_origin(config: Access) -> str needs { std.sys.Fs } {
     public_origin_setting(config)
 }
 
+// The origin of a request admitted by the reverse-proxy branch of local(), or "".
+// The forwarded host alone is never trusted: it must be the live proxy origin.
+priv fn request_proxy_origin(fields: http.ClientHeaders, config: Access) -> str needs { std.sys.Fs } {
+    if !config.web_session || config.ui_password.is_empty() || fields.get("authorization").is_some() ||
+        fields.get("x-forwarded-proto") != .Some("https") || fields.get("x-forwarded-host").is_none() { return "" }
+    let origin = live_proxy_origin(config)
+    if origin.is_empty() || origin != "https://${fields.get("x-forwarded-host") ?? ""}" { return "" }
+    origin
+}
+
 // POST /api/push/subscribe remembers the first valid browser origin.
 priv fn push_remember_origin(config: Access, raw: str) -> bool needs { std.sys.Fs, std.os.Libc } {
     let origin = raw.trim()

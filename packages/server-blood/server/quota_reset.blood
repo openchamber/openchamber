@@ -93,7 +93,7 @@ priv fn grant_reason(reason: str) -> bool {
 
 priv fn quota_reset_use(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, zone: str) -> http.Response
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocusage.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocusage.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
     let id = req.param(0) ?? ""
     if ocquota.resets_refusal(id) is .Some(reply) { return json(reply.status, reply.body.clone()) }
     let spend = meta.route_id == 1298
@@ -138,7 +138,7 @@ priv fn quota_reset_use(req: http.Request, meta: http.RequestMeta, config: Acces
     if quota_guard(config, pages, meta, reader, true) is .Some(answer) { return answer }
     provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let ask = reset_ask(login, claude)
-        let usage = quota_send(ask, 10000)
+        let usage = quota_send(ask, 10000, config)
         if !claude && quota_status(usage.read) == 401 &&
             field_text(quota_body(usage.read).get("error") ?? .Null, "type") == "rejected_by_access_enforcement" {
             let cli = codex_file(config)
@@ -146,7 +146,7 @@ priv fn quota_reset_use(req: http.Request, meta: http.RequestMeta, config: Acces
                 if quota_guard(config, pages, meta, reader, true) is .Some(answer) { return answer }
                 login = cli
                 ask = reset_ask(login, false)
-                usage = quota_send(ask, 10000)
+                usage = quota_send(ask, 10000, config)
             }
         }
         let status = quota_status(usage.read)
@@ -165,7 +165,7 @@ priv fn quota_reset_use(req: http.Request, meta: http.RequestMeta, config: Acces
             let inventory = std.json.Value.Null
             if !claude && ocquota.codex_credits(doc) > 0 {
                 ask.url = CREDITS_URL
-                let result = quota_send(ask, 5000)
+                let result = quota_send(ask, 5000, config)
                 if quota_status(result.read) == 200 { inventory = quota_body(result.read) }
             }
             if quota_guard(config, pages, meta, reader, true) is .Some(answer) { return answer }
@@ -179,7 +179,7 @@ priv fn quota_reset_use(req: http.Request, meta: http.RequestMeta, config: Acces
             let grant = ocquota.claude_grant(doc, kind, model, at)
             if grant.is_empty() { return reset_refused("No reset of this kind can be used right now. Refresh usage and try again.") }
             ask.url = "https://api.anthropic.com/api/oauth/profile"
-            let profile = quota_send(ask, 10000)
+            let profile = quota_send(ask, 10000, config)
             if quota_status(profile.read) != 200 { return reset_failed() }
             let data = quota_body(profile.read)
             let org = field_text(data.get("organization") ?? .Null, "uuid")
@@ -197,7 +197,7 @@ priv fn quota_reset_use(req: http.Request, meta: http.RequestMeta, config: Acces
             ask.body = .Some("{\"redeem_request_id\":\"$fresh\"}")
         }
         ask.ms = 25000
-        let answer = quota_send(ask, 25000)
+        let answer = quota_send(ask, 25000, config)
         quota.with { mut r => r.after_reset(id) }
         reset_verdict(claude, answer.read, quota, claim, repeated)
     }

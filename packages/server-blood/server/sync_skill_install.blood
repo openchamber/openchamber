@@ -71,9 +71,10 @@ priv fn sync_skill_refusals(d: SkillDownload, plans: Vec<ocskills.Plan>) -> ocsk
 }
 
 // One repository at one commit, with the files of these skills. Always call skill_close on it.
-priv fn sync_skill_fetch(config: Access, group: Vec<SkillWant>, proxy: str, seconds: u64) -> Option<SkillDownload>
-    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+priv fn sync_skill_fetch(config: Access, group: Vec<SkillWant>, seconds: u64) -> Option<SkillDownload>
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let repo = sync_skill_repository(group[0].repo)?
+    let proxy = git_proxy_raw(config, repo.address())
     let commit = group[0].commit.clone()
     // This reader knows SHA-1 repositories only.
     if commit.len() != 40 { return .None }
@@ -136,9 +137,7 @@ priv fn managed_skill_installs(config: Access, gate: std.sync.Shared<std.sync.Mu
     }
     if wants.is_empty() { return false }
     defer writer.with_mutex { mut host => host.installing = false }
-    let env = config.policy ?? return false
-    let reader = ocsettings.Reader.new(config.profile.path)
-    let proxy = skill_proxy(config,env,mut reader)
+    let _env = config.policy ?? return false
     let until = std.sys.Clock.now() + SKILL_SECONDS * 1000000000
     let seen: Vec<str> = []
     let placed = false
@@ -150,7 +149,7 @@ priv fn managed_skill_installs(config: Access, gate: std.sync.Shared<std.sync.Mu
         for want in wants { if "${want.repo} ${want.commit}" == place { group.push(want.clone()) } }
         let now = std.sys.Clock.now()
         if now + 1000000000 > until || !owned_live(gate) || native_account_blocked(config) { break }
-        let .Some(download) = sync_skill_fetch(config,group,proxy,(until - now) / 1000000000) else { continue }
+        let .Some(download) = sync_skill_fetch(config,group,(until - now) / 1000000000) else { continue }
         defer skill_close(download)
         let some = writer.with_mutex { mut _host =>
             let any = false

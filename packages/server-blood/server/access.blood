@@ -134,6 +134,7 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         password_configured: !password.is_empty(),
         proxy_origin: if proxy_allowed { browser_proxy_env() } else { "" },
         proxy_allowed,
+        proxy_env: outbound_proxy_env(),
         cli_ui: direct,
         open_ui: direct && password.is_empty(),
         web_session: (direct || !password.is_empty()) && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() &&

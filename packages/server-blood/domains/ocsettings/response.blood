@@ -279,7 +279,7 @@ priv fn response(data: Map<str, std.json.Value>, options: Options, migrated: boo
     out.insert("overviewFeatureAvailable", .Bool(options.overview))
     let surface = trim(options.surface)
     if options.outbound_proxy {
-        out.insert("outboundProxySupported", .Bool(OUTBOUND_PROXY_SAVE && surface != "mobile" && surface != "vscode"))
+        out.insert("outboundProxySupported", .Bool(surface != "mobile" && surface != "vscode"))
     }
     out.insert("securityScopedBookmarks", list_value([]))
     out.insert("pinnedDirectories", list_value([]))

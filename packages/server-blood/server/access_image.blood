@@ -126,6 +126,7 @@ priv struct Access {
     chats_root: str = "",
     proxy_origin: str = "",
     proxy_allowed: bool = false,
+    proxy_env: OutboundProxyEnv = OutboundProxyEnv {},
     relay_ms: u64 = RELAY_TIMEOUT_MS,
     session_ms: u64 = 43200000,
     trusted_ms: u64 = 604800000,
@@ -205,10 +206,8 @@ priv fn lan_key(fields: http.ClientHeaders, config: Access) -> bool {
 
 priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str) -> bool needs { std.sys.Fs } {
     // The reverse-proxy branch is the only reader of proxy_origin here.
-    let proxy_origin = if config.web_session && !config.ui_password.is_empty() &&
-        fields.get("authorization").is_none() && fields.get("x-forwarded-proto") == .Some("https") &&
-        fields.get("x-forwarded-host").is_some() { live_proxy_origin(config) } else { "" }
-    let proxy = !proxy_origin.is_empty() && proxy_origin == "https://${fields.get("x-forwarded-host") ?? ""}"
+    let proxy_origin = request_proxy_origin(fields, config)
+    let proxy = !proxy_origin.is_empty()
     if proxy && route == 33 && fields.get("origin") != .Some(proxy_origin.clone()) { return false }
     for key in ["host", "authorization", "origin", "sec-fetch-site", "last-event-id", "sec-websocket-key", "sec-websocket-version", "x-opencode-directory", "x-opencode-directory-encoding", "x-openchamber-part-shells", "content-type"] {
         if fields.get_all(key).len() > 1 { return false }

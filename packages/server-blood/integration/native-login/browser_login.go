@@ -478,14 +478,15 @@ func (l *browserLease) redeem(code, verifier, name, platform string) map[string]
 }
 
 type browserCall struct {
-	Op, Account, API, Device, Token, Sign, Enc, Key string
-	Code, Verifier, Name, Platform                  string
-	Keys, Callbacks                                 []string
-	Since                                           uint64
-	Lan                                             string
+	Op, Account, API, Proxy, Device, Token, Sign, Enc, Key string
+	Code, Verifier, Name, Platform                         string
+	Keys, Callbacks                                        []string
+	Since                                                  uint64
+	Lan                                                    string
 }
 
 func browserExchange(q browserCall) any {
+	setLoginProxy(q.Proxy)
 	switch q.Op {
 	case "addresses":
 		return map[string]any{"url": browserLanURL(), "addresses": browserAddresses()}

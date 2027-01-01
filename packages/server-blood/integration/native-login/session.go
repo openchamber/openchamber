@@ -203,7 +203,11 @@ func loginDial(parent context.Context, api, token string) (*loginChannel, int) {
 	req.Header.Set("Sec-WebSocket-Version", "13")
 	req.Header.Set("Sec-WebSocket-Key", key)
 	req.Header.Set("Sec-WebSocket-Protocol", "openchamber.channel, token."+token)
-	client := http.Client{Transport: &http.Transport{DisableCompression: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client, ok := loginClientFor()
+	if !ok {
+		cancel()
+		return nil, 0
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		cancel()
@@ -268,8 +272,49 @@ func (c *loginChannel) listen(notice func()) {
 	}
 }
 
+// The resolved proxy of the account call in progress. Empty means direct.
+var loginProxy atomic.Pointer[string]
+
+func setLoginProxy(proxy string) { loginProxy.Store(&proxy) }
+
+func currentLoginProxy() string {
+	if value := loginProxy.Load(); value != nil {
+		return *value
+	}
+	return ""
+}
+
+// Kept as a variable so tests can supply their own TLS roots and dialer.
 var loginClient = &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DisableCompression: true},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+// A proxy that cannot be used returns false and never connects directly.
+func loginClientFor() (*http.Client, bool) {
+	via, ok := outboundProxyURL(currentLoginProxy())
+	if !ok {
+		return nil, false
+	}
+	if via == nil {
+		return loginClient, true
+	}
+	if loginClient == nil {
+		return nil, false
+	}
+	var base *http.Transport
+	if loginClient.Transport == nil {
+		base = http.DefaultTransport.(*http.Transport)
+	} else {
+		base, ok = loginClient.Transport.(*http.Transport)
+		if !ok {
+			return nil, false
+		}
+	}
+	tr := base.Clone()
+	tr.Proxy = http.ProxyURL(via)
+	client := *loginClient
+	client.Transport = tr
+	return &client, true
+}
 
 func loginHTTP(ctx context.Context, api, token, method, path string, body []byte) (int, []byte, error) {
 	u, err := url.ParseRequestURI(path)
@@ -294,7 +339,11 @@ func loginSend(ctx context.Context, origin, token, method, path string, body []b
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", kind)
 	}
-	resp, err := loginClient.Do(req)
+	client, ok := loginClientFor()
+	if !ok {
+		return 0, nil, accountUnavailable
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, accountUnavailable
 	}

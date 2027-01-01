@@ -5,19 +5,26 @@ namespace server
 // here is safe on the reactor. See SEAM in account_login.blood.
 priv const ACCOUNT_CURRENT: i32 = 1
 
-priv fn account_gate(input: std.json.Value) -> std.json.Value needs { AccountGate } {
+priv fn account_proxy(config: Access, api: str) -> str needs { std.sys.Fs, occapabilities.Idna } {
+    outbound_proxy_raw(config, api)
+}
+
+priv fn account_gate(config: Access, input: std.json.Value) -> std.json.Value
+    needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
+    let with_proxy = sync_set(input, "proxy", .Str(account_proxy(config, config.image.api.clone())))
     let cap: u64 = 1048576
     let output = std.bytes.Bytes.zeroed(cap)
-    let n = AccountGate.call(input.encode(),mut output.slice_mut(0,cap))
+    let n = AccountGate.call(with_proxy.encode(),mut output.slice_mut(0,cap))
     if n == 0 || n > cap { return .Null }
     std.json.Value.parse_bytes(output.view_of()[0..n]) ?? .Null
 }
 
-priv fn account_ask(op: str, fields: Vec<(str,str)>) -> std.json.Value needs { AccountGate } {
+priv fn account_ask(config: Access, op: str, fields: Vec<(str,str)>) -> std.json.Value
+    needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
     let input = std.json.object()
     input.push("op",.Str(op.clone()))
     for (name,value) in fields { input.push(name,.Str(value.clone())) }
-    account_gate(input.finish())
+    account_gate(config, input.finish())
 }
 
 // 0 ended, 1 current, 2 a check is running, 3 the browser was removed.
@@ -35,7 +42,7 @@ priv struct AccountTarget {
 
 priv fn account_login_target(config: Access) -> Option<AccountTarget> needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
     if config.image.api.is_empty() || native_account_blocked(config) { return .None }
-    let data = account_ask("target",[])
+    let data = account_ask(config,"target",[])
     let target = AccountTarget { api: field_text(data,"api"), instance: field_text(data,"instance"), account: field_text(data,"account"),
         epoch: sync_get(data,"epoch").as_u64()? }
     if target.api != config.image.api || target.instance.is_empty() || target.account.is_empty() { return .None }
@@ -72,12 +79,12 @@ priv fn browser_membership(config: Access, account: str, device: str, sign_pub: 
     input.push("device",.Str(device.clone()))
     input.push("sign",.Str(sign_pub.clone()))
     input.push("cached",.Bool(!fresh))
-    let reply = account_gate(input.finish())
+    let reply = account_gate(config, input.finish())
     if reply.is_object() { reply } else { closed }
 }
 
-priv fn browser_revision(_config: Access, account: str) -> u64 needs { AccountGate } {
-    sync_get(account_ask("revision",[("account",account.clone())]),"revision").as_u64() ?? 0
+priv fn browser_revision(config: Access, account: str) -> u64 needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
+    sync_get(account_ask(config,"revision",[("account",account.clone())]),"revision").as_u64() ?? 0
 }
 
 priv fn browser_vouch(config: Access, account: str, device: str, since: u64) -> bool
@@ -88,7 +95,7 @@ priv fn browser_vouch(config: Access, account: str, device: str, since: u64) -> 
     input.push("account",.Str(account.clone()))
     input.push("device",.Str(device.clone()))
     input.push("since",std.json.Value.from_u64(since))
-    account_gate(input.finish()) == .Bool(true)
+    account_gate(config, input.finish()) == .Bool(true)
 }
 
 // The browser's device at the account service. key_id is "" until the
@@ -100,26 +107,27 @@ priv struct BrowserDevice {
     key_id: str,
 }
 
-priv fn browser_device_find(_config: Access, account: str, api: str, key_ids: Vec<str>) -> Option<BrowserDevice> needs { AccountGate } {
+priv fn browser_device_find(config: Access, account: str, api: str, key_ids: Vec<str>) -> Option<BrowserDevice>
+    needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
     if key_ids.is_empty() { return .None }
     let input = std.json.object()
     input.push("op",.Str("find"))
     input.push("account",.Str(account.clone()))
     input.push("api",.Str(api.clone()))
     input.push("keys",std.json.Value.parse(std.json.encode(key_ids)) ?? .Null)
-    let row = account_gate(input.finish())
+    let row = account_gate(config, input.finish())
     if field_text(row,"id").is_empty() { return .None }
     .Some(BrowserDevice { id: field_text(row,"id"), token: field_text(row,"token"), key_id: field_text(row,"key_id") })
 }
 
-priv fn browser_device_save(_config: Access, account: str, key_id: str, device: BrowserDevice, api: str, enc_pub: str, sign_pub: str) -> bool
-    needs { AccountGate } {
-    account_ask("save",[("account",account.clone()),("key",key_id.clone()),("device",device.id.clone()),("token",device.token.clone()),
+priv fn browser_device_save(config: Access, account: str, key_id: str, device: BrowserDevice, api: str, enc_pub: str, sign_pub: str) -> bool
+    needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
+    account_ask(config,"save",[("account",account.clone()),("key",key_id.clone()),("device",device.id.clone()),("token",device.token.clone()),
         ("api",api.clone()),("enc",enc_pub.clone()),("sign",sign_pub.clone())]) == .Bool(true)
 }
 
-priv fn browser_device_drop(_config: Access, account: str, key_id: str) -> bool needs { AccountGate } {
-    account_ask("drop",[("account",account.clone()),("key",key_id.clone())]) == .Bool(true)
+priv fn browser_device_drop(config: Access, account: str, key_id: str) -> bool needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
+    account_ask(config,"drop",[("account",account.clone()),("key",key_id.clone())]) == .Bool(true)
 }
 
 // Call last, after browser_vouch. The UI cookie is signed, so the reactor
