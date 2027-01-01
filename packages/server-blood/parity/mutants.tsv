@@ -89,3 +89,11 @@ extension_model_ungranted	extensions	server/ext_work.blood	if !ocext.granted(gue
 extension_watch_blind	extensions	server/ext_watch.blood	if row.seen == now && row.reported != now {	if false {
 extension_store_open	extensions	domains/ocext/files.blood	put_new(temporary, text, 0o600)	put_new(temporary, text, 0o644)
 extension_page_origins	extensions	server/ext_routes.blood	if ocext.granted(guest).contains("origins") {	if true {
+lead_brief_unheard	leads	server/lead_review.blood	if !known || text == now { return }	if known || text == now { return }
+lead_step_compaction_late	leads	server/lead_sleep.blood	STEP_TOKENS: u64 = 160000	STEP_TOKENS: u64 = 960000
+squad_ending_untold	leads	domains/ocsquad/coordinator.blood	note(mut p,s,"","result",message)	let _ = message
+hub_agents_let_in	leads	server/pairing.blood	{ return req.method() != .Post }	{ return false }
+lead_recovery_late	leads	server/lead_clock.blood	q.team_due = 0; q.squad_due = 0; q.hurry = true	q.hurry = false
+lead_last_words_lost	leads	domains/oclead/reports.blood	["title","assignment","lastReply","wait"]	["title","assignment","wait"]
+lead_idle_at_once	leads	domains/oclead/board_items.blood	w.since + 120000 > now	w.since + 1 > now
+review_runs_on	leads	server/lead_review.blood	if p.lead_reviews.owner == owner { p.lead_reviews.stopped = true }	if p.lead_reviews.owner == "" { p.lead_reviews.stopped = true }
