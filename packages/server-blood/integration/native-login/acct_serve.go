@@ -30,6 +30,7 @@ type acctFacts struct {
 	OpenCode string `json:"opencode"`
 	Auth     string `json:"auth"`
 	Active   int    `json:"active"`
+	Chats    int64  `json:"chats"`
 }
 type acctCall struct {
 	acctFacts
@@ -692,6 +693,7 @@ func (r *acctRuntime) facts(f acctFacts) {
 	r.sync.policy = acctPolicy{f.Sync, f.Secrets}
 	r.openCode.Store(&acctOpenCode{f.OpenCode, f.Auth})
 	r.host.Active = f.Active
+	r.chatEdits.Store(f.Chats)
 	if r.blocked != f.Blocked {
 		r.blocked = f.Blocked
 		r.policyChanged()

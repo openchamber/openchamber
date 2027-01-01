@@ -1,15 +1,33 @@
 namespace server
 
-priv fn folders(req: http.Request, dir: str, now: u64, mut events: Vec<str>) -> http.Response needs { std.sys.Fs } fails { ocfolders.Error } {
+// What other machines of the account say about their chats. It lives in
+// memory and joins the stored folders on the way out.
+priv struct FolderView {
+    priv machines: std.json.Value = .Null,
+    priv revision: f64 = 0.0,
+    // Folders the account syncs. Forgetting them would delete them everywhere.
+    priv kept: Vec<str> = [],
+}
+
+priv fn folders(req: http.Request, dir: str, now: u64, view: FolderView, mut events: Vec<str>) -> http.Response needs { std.sys.Fs } fails { ocfolders.Error } {
     let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid folder request")
     if req.route_id == 52 {
         folder_notice(mut events,ocfolders.merge(dir, raw, now)?)
         return json(200, r#"{"success":true}"#)
     }
-    let snapshot = if req.route_id == 51 { ocfolders.read(dir)? } else { ocfolders.apply(dir, ocfolders.parse(raw)?, now, [])? }
+    let snapshot = if req.route_id == 51 { ocfolders.read(dir)? } else { ocfolders.apply(dir, ocfolders.parse(raw)?, now, view.kept)? }
     folder_notice(mut events,snapshot)
     let fields: Map<str, std.json.Value> = std.json.decode(snapshot.json) ?? return problem(500, "Invalid folder snapshot")
-    fields.insert("exists", .Bool(snapshot.exists))
+    if view.revision > 0.0 {
+        if !snapshot.exists {
+            fields.insert("foldersMap", std.json.object().finish())
+            fields.insert("collapsedFolderIds", queue_list([]))
+        }
+        let at = (fields.get_view("updatedAt") ?? .Null).as_f64() ?? 0.0
+        fields.insert("updatedAt", std.json.Value.parse(std.json.encode(if at > view.revision { at } else { view.revision })) ?? .Null)
+        if !view.machines.is_null() { fields.insert("machineSessions", view.machines.clone()) }
+    }
+    fields.insert("exists", .Bool(snapshot.exists || view.revision > 0.0))
     json(200, std.json.encode(fields))
 }
 
@@ -68,16 +86,18 @@ priv fn drafts(req: http.Request, dir: str, now: u64) -> http.Response needs { s
         body: .Bytes(move blob.bytes) }
 }
 
-priv fn local_state(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv const DRAFTS_TURN: str = "session-drafts"
+
+priv fn local_state(req: http.Request, config: Access, view: FolderView = FolderView {}) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let events: Vec<str> = []
-    local_state_events(req,config,mut events)
+    local_state_events(req,config,view,mut events)
 }
 
-priv fn local_state_events(req: http.Request, config: Access, mut events: Vec<str>) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn local_state_events(req: http.Request, config: Access, view: FolderView, mut events: Vec<str>) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
     let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
     if req.route_id <= 53 {
-        return folders(req, config.profile.path, now,mut events) catch {
+        return folders(req, config.profile.path, now, view, mut events) catch {
             ocfolders.Error.Invalid(message) => problem(400, message.clone()),
             ocfolders.Error.TooLarge(message) => problem(413, message.clone()),
             ocfolders.Error.Corrupt(message) => problem(500, message.clone()),

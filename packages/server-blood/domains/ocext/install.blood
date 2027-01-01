@@ -13,6 +13,9 @@ pub struct Wanted {
     pub origin: std.json.Value = .Null
     // The source for another machine, known before the checkout for an archive.
     pub portable: std.json.Value = .Null
+    // Set for an extension of the account: it never takes the place of another
+    // one, and its caller holds the checkouts.
+    pub wish: Option<Wish> = .None
 }
 
 pub fn failed(code: str, id: str = "") -> Installed {
@@ -53,10 +56,12 @@ priv fn install_staged(place: Place, mut memory: Memory, staging: str, wanted: W
     let .Guest { guest } = checked else { return .Some(not_inspected(checked)) }
     let id = text(guest, "id")
     if reserved_id(id) { return .Some(failed("reserved-id")) }
+    if wanted.wish is .Some(wish) { if text(wish.item, "id") != id { return .Some(failed("id-mismatch")) } }
     let blocked = blocked_by_policy(guest, wanted.source, text(wanted.origin, "url"), place.policy)
     if !blocked.is_empty() { return .Some(.Failed { code: "enterprise-mode", id: "", reason: "", required: "", capabilities: blocked }) }
     let wish = wanted.clone()
     if wanted.source == "git" { wish.portable = git_source(root, text(wanted.origin, "url"), text(wanted.origin, "ref")) }
+    if wanted.wish.is_some() { return .Some(publish(place, mut memory, guest, root, wish) ?? broken) }
     let token = take_checkouts(place)
     if token.is_empty() { return .Some(broken) }
     let result = publish(place, mut memory, guest, root, wish)
@@ -79,7 +84,9 @@ priv fn publish(place: Place, mut memory: Memory, guest: std.json.Value, staged:
         let code = uninstall_locked(place, mut memory, id, true)?
         if !code.is_empty() { return .Some(failed(code)) }
     }
-    std.sys.Fs.remove_tree(target) ?? return .None
+    if wanted.wish.is_some() {
+        if (try std.sys.Fs.lstat(target)).is_ok() { return .Some(failed("checkout-exists")) }
+    } else { std.sys.Fs.remove_tree(target) ?? return .None }
     std.sys.Fs.rename(staged, target) ?? return .None
     let result = register(place, mut memory, guest, real(target) ?? target, wanted)
     if !(result is .Some(.Done { .. })) { std.sys.Fs.remove_tree(target) ?? () }
@@ -157,6 +164,13 @@ priv fn register(place: Place, mut memory: Memory, guest: std.json.Value, root: 
         entry.push("id", .Str(id.clone()))
         entry.push("source", wanted.portable)
         next = put(next, "portableSources", root, entry.finish())
+    }
+    if wanted.wish is .Some(wish) {
+        let .Some(joined) = wished_store(next, wish, guest, root) else {
+            let _ = store_close(turn, .None)
+            return .Some(failed("changed"))
+        }
+        next = joined
     }
     if !store_close(turn, .Some(next.clone())) { return .None }
     .Some(.Done { guest: fresh_row(guest, root, wanted.source, next, false, field(section(next, "guestFolders"), id)), replaced: clash })

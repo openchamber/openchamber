@@ -138,12 +138,17 @@ func (r *acctRuntime) session(o *loginOwner, e *acctEntry, lease *acctLease) *lo
 func (r *acctRuntime) inner(c acctCall) any {
 	var q struct {
 		Account, From, To, Nonce string
+		NS, ID, Attachment       string
 		Wire                     json.RawMessage
 	}
 	json.Unmarshal([]byte(c.Body), &q)
 	switch c.Path {
 	case "answer":
 		r.answered([]byte(c.Body))
+	case "edited":
+		r.syncChanged(q.NS, true)
+	case "open-draft":
+		return r.openDraft(q.ID, q.Attachment)
 	case "waiting":
 		type waiting struct {
 			Account string   `json:"account"`

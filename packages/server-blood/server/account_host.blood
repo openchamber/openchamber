@@ -41,7 +41,8 @@ priv fn account_facts(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     if port == 0 { port = config.upstream; auth = config.upstream_auth.clone() }
     out.push("opencode", .Str(if port == 0 { "" } else { "http://127.0.0.1:$port" }))
     out.push("auth", .Str(auth))
-    out.push("active", std.json.Value.from_u64(pages.with_mutex { mut p => p.account_active }))
+    out.push("active", std.json.Value.from_u64(pages.with_mutex { mut p => p.activity.busy() }))
+    out.push("chats", std.json.Value.from_u64(pages.with_mutex { mut p => p.chat_edits }))
     move out
 }
 
@@ -91,16 +92,21 @@ priv fn accounts_open(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
 
 /// Runs until the server stops.
 priv fn local_account_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    _turn: std.sync.Mutex<u64>, stop: std.sync.Channel<u8>)
-    needs { std.sys.Stdio, std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client } {
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, stop: std.sync.Channel<u8>)
+    needs { FetchNative, std.sys.Process, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client } {
     if !account_hosted(config) || !accounts_open(config, pages) { return }
     defer LoginIO.host_stop()
     scope {
         let machines = fork { provision_loop(config, pages, stop) }
-        let asks = fork { account_asks(config, pages, stop) }
+        let jobs = std.sync.Channel.new<str>(16)
+        defer jobs.release()
+        let asks = fork { account_asks(config, pages, queue, jobs, stop) }
+        let extensions = fork { account_extensions(config, pages, jobs) }
         defer {
             std.tasks.Task.join_ok<()>(move machines)
             std.tasks.Task.join_ok<()>(move asks)
+            jobs.close()
+            std.tasks.Task.join_ok<()>(move extensions)
         }
         let sent = ""
         loop {
@@ -116,35 +122,114 @@ priv fn local_account_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex
     }
 }
 
-priv fn account_asks(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>)
+priv fn account_asks(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, jobs: std.sync.Channel<str>, stop: std.sync.Channel<u8>)
     needs { std.sys.Stdio, LoginIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     loop {
         match move stop.recv_timeout(1000000) {
             .Err(.Timeout) => (),
             _ => break,
         }
+        let edits = pages.with_mutex { mut p => std.mem.replace(mut p.account_edits, Set.new()) }
+        for name in edits.items_view() {
+            let edit = std.json.object()
+            edit.push("ns", .Str(name.clone()))
+            let _ = account_inner(config, pages, "edited", edit.finish())
+        }
         let raw = account_taken(LoginIO.host_next(500))
         for line in (std.text.from_utf8_slice(raw.view_of()) ?? "").split("\n") {
             if line.is_empty() { continue }
-            if !line.starts_with("{\"type\":") { account_asked(config, pages, std.json.Value.parse(line) ?? continue); continue }
+            if line.starts_with("{\"call\":\"ask\"") && line.contains("\"op\":\"extension") { let _ = jobs.send(line.clone()); continue }
+            if !line.starts_with("{\"type\":") { account_asked(config, pages, queue, std.json.Value.parse(line) ?? continue); continue }
             pages.with_mutex { mut p => let _ = queue_window_event(mut p, line, true) }
         }
     }
 }
 
-priv fn account_asked(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, ask: std.json.Value)
+// Installing an extension can take minutes, so it has its own line.
+priv fn account_extensions(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, jobs: std.sync.Channel<str>)
+    needs { LoginIO, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, std.sys.Env, occapabilities.Idna } {
+    let env = worker_env()
+    loop {
+        let line = jobs.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let ask = std.json.Value.parse(line) ?? continue
+        let value = ask.get("value") ?? .Null
+        let answer: std.json.Value = .Null
+        provide { ExtHost(config, pages, env) } {
+            let place = ext_place(config)
+            if field_text(ask, "op") == "extensions" {
+                if ocext.portable_extensions(place) is .Some(rows) {
+                    let list: Vec<std.json.Value> = []
+                    for row in rows { list.push(queue_list([.Str(ocext.source_key(row.get("source") ?? .Null)), row.clone()])) }
+                    answer = queue_list(list)
+                }
+            } else {
+                let memory = ext_memory(pages)
+                let done = ocext.import_extension(place, mut memory, field_text(value, "key"), value.get("before") ?? .Null, value.get("item") ?? .Null)
+                ext_settle(pages, memory)
+                if done.result == "applied" && !done.id.is_empty() {
+                    if !done.active { ext_stop(pages, done.id) }
+                    if done.active { ext_activated(pages, done.id) } else { ext_deactivated(pages, done.id) }
+                }
+                let out = std.json.object()
+                out.push("result", .Str(done.result.clone()))
+                out.push("reason", .Str(done.reason.clone()))
+                answer = out.finish()
+            }
+        }
+        let out = std.json.object()
+        out.push("id", ask.get("id") ?? .Null)
+        out.push("value", answer)
+        let _ = account_inner(config, pages, "answer", out.finish())
+    }
+}
+
+priv fn account_asked(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ask: std.json.Value)
     needs { std.sys.Stdio, LoginIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     let kind = field_text(ask, "call")
     if kind == "ask" {
         let value = ask.get("value") ?? .Null
         let out = std.json.object()
         out.push("id", ask.get("id") ?? .Null)
-        out.push("value", .Bool(match field_text(ask, "op") {
-            "profile" => ocsettings.readable_profile(value, occomposer.profile_key),
-            "plugin-switches" => !config.managed || switch_refresh(config),
-            _ => false,
-        }))
+        out.push("value", match field_text(ask, "op") {
+            "profile" => .Bool(ocsettings.readable_profile(value, occomposer.profile_key)),
+            "plugin-switches" => .Bool(!config.managed || switch_refresh(config)),
+            "memory-turn" => { page_wait(pages, MEMORY_TURN); .Bool(true) },
+            "memory-flagged" => if ocmemory.flags(std.json.decode<Vec<str>>(value.encode()) ?? []) is .Some(marks) {
+                std.json.Value.parse(std.json.encode(marks)) ?? .Null
+            } else { .Null },
+            "swap" => .Bool(match field_text(value, "name") {
+                "sessions-directories.json" => queue.with_mutex { mut _owner => account_swap(config, value) },
+                "session-drafts.json" => {
+                    page_wait(pages, DRAFTS_TURN)
+                    let done = account_swap(config, value)
+                    page_done(pages, DRAFTS_TURN)
+                    done
+                },
+                _ => false,
+            }),
+            _ => .Null,
+        })
         let _ = account_inner(config, pages, "answer", out.finish())
+        return
+    }
+    if kind == "memory-done" { page_done(pages, MEMORY_TURN); return }
+    if kind == "told" {
+        let project = field_text(ask, "project")
+        if field_text(ask, "kind") == "context" { project_context_told(pages, config.profile.path, project) }
+        else {
+            pages.with_mutex { mut p =>
+                if project.is_empty() { p.global_memory_changed = true } else { project_memory_event(mut p, project) }
+            }
+        }
+        return
+    }
+    if kind == "folders" {
+        let kept = std.json.decode<Vec<str>>((ask.get("kept") ?? .Null).encode()) ?? []
+        pages.with_mutex { mut p =>
+            let told = (ask.get("revision") ?? .Null).as_f64() ?? 0.0
+            p.folder_view = FolderView { machines: ask.get("machines") ?? .Null, kept,
+                revision: if told > p.folder_view.revision { told } else { p.folder_view.revision } }
+        }
         return
     }
     if kind == "sweep" { pages.with_mutex { mut p => p.provision.sweep.wanted = true }; return }
@@ -159,6 +244,20 @@ priv fn account_asked(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         }
     }
     if !ended.is_empty() { pages.with_mutex { mut p => for id in ended { p.ended_clients.push(id.clone()) } } }
+}
+
+// Writes a file of this server for the sync, unless it changed since it was read.
+priv fn account_swap(config: Access, value: std.json.Value) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return false }
+    let path = "${config.profile.path}/${field_text(value, "name")}"
+    let now: Option<str> = match try std.sys.Fs.read_regular_bounded_nofollow(path, std.u64.MAX) {
+        .Ok(raw) => .Some(raw.to_str() ?? return false),
+        .Err(std.sys.IoError { kind: .NotFound, .. }) => .None,
+        .Err(_) => return false,
+    }
+    let before = value.get("before") ?? .Null
+    if before.as_str() != now { return false }
+    (try std.sys.write_text(path, field_text(value, "next"))).is_ok()
 }
 
 priv fn account_answer(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, move input: std.json.ObjectBuilder) -> Option<http.Response>
@@ -221,6 +320,15 @@ priv fn account_inner(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     let answer = account_answer(config, pages, move input) ?? return .Null
     let .Text(body) = answer.body else { return .Null }
     std.json.Value.parse(body) ?? .Null
+}
+
+priv fn account_draft_opened(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, draft: str, attachment: str) -> bool
+    needs { LoginIO, std.sys.Fs, occapabilities.Idna } {
+    if !account_hosted(config) { return false }
+    let ask = std.json.object()
+    ask.push("id", .Str(draft.clone()))
+    ask.push("attachment", .Str(attachment.clone()))
+    account_inner(config, pages, "open-draft", ask.finish()) == .Bool(true)
 }
 
 // Express knows its addresses in any letter case, the router here only as written.

@@ -143,7 +143,11 @@ priv struct Pages {
     priv consent: ConsentBook = ConsentBook {},
     priv account_machines: AccountMachines = AccountMachines {},
     // Chats working now. Kinds that upload when idle wait for none.
-    priv account_active: u64 = 0,
+    // Kinds of data a person just edited here, for the sync of the account.
+    priv account_edits: Set<str> = Set.new(),
+    // Grows when a chat is added, renamed, pinned, moved or removed.
+    priv chat_edits: u64 = 0,
+    priv folder_view: FolderView = FolderView {},
     priv provision: ProvisionBook = ProvisionBook {},
     // Upload sockets taken from the reactor and not closed yet.
     priv uploads_open: u64 = 0,

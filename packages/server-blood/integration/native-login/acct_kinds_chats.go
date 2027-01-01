@@ -1169,7 +1169,6 @@ func (r *acctRuntime) foldersKind(at acctPlace) *acctAdapter {
 // when somebody opens it.
 const (
 	acctDraftsFile = "session-drafts.json"
-	acctDraftLimit = 25 << 20
 )
 
 var acctDraftID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$`)
@@ -1442,7 +1441,7 @@ func acctRelative(root, directory string) string {
 
 func acctLocalOnly(row acctJSONMap) bool {
 	size, _ := row["size"].(float64)
-	return row["kind"] == "path" || size > acctDraftLimit
+	return row["kind"] == "path" || size > acctItemLimit
 }
 
 // path.win32.basename: both separators count.
@@ -1645,7 +1644,7 @@ func (r *acctRuntime) draftsKind() *acctAdapter {
 		for _, row := range attached {
 			entry, _ := row.(acctJSONMap)
 			size, _ := entry["size"].(float64)
-			if entry == nil || entry["kind"] != "data" || !acctAttachmentGood(entry) || size > acctDraftLimit {
+			if entry == nil || entry["kind"] != "data" || !acctAttachmentGood(entry) || size > acctItemLimit {
 				return nil, "rejected", "invalid draft item"
 			}
 			id := entry["id"].(string)
@@ -1849,7 +1848,7 @@ func (r *acctRuntime) draftsKind() *acctAdapter {
 				return acctResultOf(op.key, "deferred", "draft attachment not declared")
 			case body == nil && r.opening[at.id] == 0:
 				return acctResultOf(op.key, "deferred", "lazy")
-			case op.item.ContentType != syncFileType || len(op.item.Body) > acctDraftLimit || len(op.item.Meta) > 0:
+			case op.item.ContentType != syncFileType || len(op.item.Body) > acctItemLimit || len(op.item.Meta) > 0:
 				return acctResultOf(op.key, "rejected", "invalid draft attachment body")
 			case float64(len(op.item.Body)) != size:
 				return acctResultOf(op.key, "deferred", "draft attachment size has changed")
@@ -1924,4 +1923,25 @@ func (r *acctRuntime) identityOf(project string) string {
 		return id.(string)
 	}
 	return project
+}
+
+// Loads what a draft from another machine still waits for. False when nothing was waiting.
+func (r *acctRuntime) openDraft(id, attachment string) bool {
+	_, drafts := r.draftStore()
+	held := acctRowAt(acctRows(acctRowAt(drafts, id), "attachments"), attachment)
+	if r.sync.sched == nil || held == nil || held["pending"] != true {
+		return false
+	}
+	if r.opening == nil {
+		r.opening = map[string]int{}
+	}
+	r.opening[id]++
+	defer func() {
+		if r.opening[id]--; r.opening[id] <= 0 {
+			delete(r.opening, id)
+		}
+	}()
+	r.syncChanged("drafts", false)
+	r.sync.engine.syncSpace("drafts", false)
+	return true
 }

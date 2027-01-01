@@ -801,7 +801,11 @@ func acctCopyPlain(from, to string, top bool) {
 
 // What only the rest of the server can do or knows. It answers through the
 // internal call "answer"; no answer in time counts as none.
-func (r *acctRuntime) consult(op string, value any) (out any) {
+func (r *acctRuntime) consult(op string, value any) any {
+	return r.consultFor(30*time.Second, op, value)
+}
+
+func (r *acctRuntime) consultFor(wait time.Duration, op string, value any) (out any) {
 	r.asked++
 	id := r.asked
 	done := make(chan any, 1)
@@ -813,7 +817,7 @@ func (r *acctRuntime) consult(op string, value any) (out any) {
 	r.await(func() {
 		select {
 		case out = <-done:
-		case <-time.After(30 * time.Second):
+		case <-time.After(wait):
 		}
 	})
 	delete(r.asks, id)

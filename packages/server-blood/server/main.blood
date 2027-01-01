@@ -964,7 +964,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
             }
             let account_stop = std.sync.Channel.new<u8>(1)
             defer account_stop.release()
-            let account = fork { local_account_loop(config,pages,account_turn,account_stop) }
+            let account = fork { local_account_loop(config,pages,queue,account_stop) }
             defer {
                 account_stop.close()
                 std.tasks.Task.join_ok<()>(move account)

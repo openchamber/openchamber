@@ -256,9 +256,7 @@ priv fn ext_clone(url: str, name: str, identity: str, staging: str) -> str needs
     let .Some(ran) = ocext.Host.git_network(url, identity, args, 60000) else { return "clone-failed" }
     if ran.ok { return "" }
     ocext.Host.warn("[guests] git network command failed")
-    let low = std.text.ascii_lower_str(ran.err)
-    for mark in ["authentication failed", "could not read username", "could not read password", "invalid username or password", "invalid username or token",
-        "http basic: access denied", "permission denied (publickey"] { if low.contains(mark) { return "clone-auth-failed" } }
+    if ocext.auth_failure(ran.err) { return "clone-auth-failed" }
     "clone-failed"
 }
 

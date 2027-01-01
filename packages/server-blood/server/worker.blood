@@ -604,9 +604,19 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         }
         if meta.route_id >= 51 && meta.route_id <= 57 {
             if meta.route_id == 52 || meta.route_id == 53 {
-                return queue.with_mutex { mut q => http.Outcome.Reply(local_state_events(req,config,mut q.events)) }
+                let view = pages.with_mutex { mut p => p.folder_view.clone() }
+                return queue.with_mutex { mut q => http.Outcome.Reply(local_state_events(req,config,view,mut q.events)) }
             }
-            return writes.with { mut _guard => http.Outcome.Reply(local_state(req, config)) }
+            let view = pages.with_mutex { mut p => p.folder_view.clone() }
+            let changes = meta.route_id == 55 || meta.route_id == 56
+            if changes { page_wait(pages, DRAFTS_TURN) }
+            let reply = writes.with { mut _guard => local_state(req, config, view) }
+            if changes { page_done(pages, DRAFTS_TURN) }
+            // An attachment from another machine is loaded when somebody opens it.
+            if meta.route_id == 57 && reply.status == 404 && account_draft_opened(config, pages, req.param(0) ?? "", req.param(1) ?? "") {
+                reply = local_state(req, config)
+            }
+            return .Reply(move reply)
         }
         if opencode_upgrade_route(meta.route_id) { return .Reply(opencode_upgrade(req, config, pages)) }
         if meta.route_id == 809 { return .Reply(zen_models_response()) }

@@ -1,0 +1,288 @@
+namespace ocext
+
+// Extensions of an account, as sync-store.ts of the old server lists and
+// imports them. An item is { id, source, disabled, approval }.
+
+/// What a change from another machine asks of an install.
+pub struct Wish {
+    pub key: str
+    // The item this machine had when the change was compared, .Null for none.
+    pub before: std.json.Value = .Null
+    pub item: std.json.Value
+}
+
+pub struct Imported {
+    // applied, changed, deferred or rejected
+    pub result: str
+    pub reason: str = ""
+    // The extension that starts or stops with the change.
+    pub id: str = ""
+    pub active: bool = false
+}
+
+priv fn imported(result: str, reason: str = "") -> Imported { Imported { result: result.clone(), reason: reason.clone() } }
+
+priv fn absolute_either(path: str) -> bool {
+    path.starts_with("/") || path.starts_with("\\") ||
+        (path.len() > 2 && std.text.is_ascii_alpha(path.byte(0)) && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\'))
+}
+
+// An approval with a path of one machine says nothing on another.
+priv fn portable_approval(approval: std.json.Value) -> std.json.Value {
+    if !approval.is_object() { return .Null }
+    let scope = field(approval, "scope")
+    let paths = strings(field(scope, "filesystem"))
+    for path in strings(field(field(scope, "service"), "exec")) { paths.push(path.clone()) }
+    for path in paths { if absolute_either(path) { return .Null } }
+    approval.clone()
+}
+
+pub fn source_key(source: std.json.Value) -> str {
+    if text(source, "type") == "zip" { return "zip_${text(source, "digest")}" }
+    "git_${digest_text(list([field(source, "url"), field(source, "ref")]).encode())}"
+}
+
+priv struct Kept { root: str, item: std.json.Value }
+
+priv fn kept_entries(store: std.json.Value, pending: bool = false) -> Option<Vec<Kept>> {
+    let out: Vec<Kept> = []
+    for root in strings(field(store, "paths")) {
+        let saved = field(section(store, "portableSources"), root)
+        let id = text(saved, "id")
+        let source = field(saved, "source")
+        if !saved.is_object() || text(section(store, "sources"), root) != text(source, "type") { continue }
+        if !pending && is_true(section(store, "pendingSyncRemovals"), id) { continue }
+        if is_true(saved, "pinPending") { return .None }
+        let item = std.json.object()
+        item.push("id", .Str(id.clone()))
+        item.push("source", source)
+        item.push("disabled", .Bool(is_true(section(store, "disabledGuests"), id)))
+        item.push("approval", portable_approval(field(section(store, "syncApprovals"), id)))
+        out.push(Kept { root: root.clone(), item: item.finish() })
+    }
+    .Some(move out)
+}
+
+priv fn unpinned(store: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for root in strings(field(store, "paths")) {
+        let saved = field(section(store, "portableSources"), root)
+        if field(section(store, "gitOrigins"), root).is_object() && (!saved.is_object() || is_true(saved, "pinPending")) { out.push(root.clone()) }
+    }
+    out
+}
+
+/// None when the store cannot be read, a pin stays unknown or a source is there twice.
+pub fn portable_extensions(place: Place) -> Option<Vec<std.json.Value>> needs { std.sys.Fs, std.sys.Random, Host } {
+    let store = read_store(place.file)?
+    if !unpinned(store).is_empty() {
+        let token = take_checkouts(place)
+        if token.is_empty() { return .None }
+        let done = pin_extensions(place)
+        give_checkouts(place, token)
+        if !done { return .None }
+        store = read_store(place.file)?
+    }
+    let out: Vec<std.json.Value> = []
+    let keys: Vec<str> = []
+    for entry in kept_entries(store)? {
+        let key = source_key(field(entry.item, "source"))
+        if keys.contains(key) { return .None }
+        keys.push(key)
+        out.push(entry.item.clone())
+    }
+    .Some(move out)
+}
+
+priv fn pin_extensions(place: Place) -> bool needs { std.sys.Fs, std.sys.Random, Host } {
+    let _ = recover_checkouts(place, true)
+    let .Some(turn) = store_open(place.file) else { return false }
+    let next = turn.store.clone()
+    let changed = false
+    for root in unpinned(turn.store) {
+        let origin = field(section(turn.store, "gitOrigins"), root)
+        if is_true(field(section(turn.store, "portableSources"), root), "pinPending") { continue }
+        let .Guest { guest } = inspect(root) else { continue }
+        let source = git_source(root, text(origin, "url"), text(origin, "ref"))
+        if !source.is_object() { continue }
+        next = pinned(next, root, text(guest, "id"), source)
+        changed = true
+    }
+    store_close(turn, if changed { .Some(next) } else { .None })
+}
+
+// The item as this server would write it. None when it is not valid.
+priv fn clean_item(key: str, item: std.json.Value) -> Option<std.json.Value> {
+    if !item.is_object() || !panel_id(text(item, "id")) || field(item, "disabled").as_bool().is_none() || !has(item, "approval") { return .None }
+    let source = source_of(field(item, "source"))?
+    let approval = field(item, "approval")
+    if !approval.is_null() { approval = approval_of(approval)? }
+    let out = std.json.object()
+    out.push("id", field(item, "id"))
+    out.push("source", source)
+    out.push("disabled", field(item, "disabled"))
+    out.push("approval", approval)
+    let clean = out.finish()
+    if !occonfig.same(clean, item) || source_key(source) != key || !occonfig.same(portable_approval(approval), approval) { return .None }
+    if text(source, "type") == "zip" {
+        let bytes = std.enc.base64_decode_vec(text(source, "archive"), .Standard) ?? return .None
+        if digest_bytes(bytes.view_of()) != text(source, "digest") { return .None }
+    }
+    .Some(clean)
+}
+
+// The store with the switch and the approval of the item. An approval only
+// counts for the very files and rights it was given for.
+priv fn synced_store(store: std.json.Value, item: std.json.Value, guest: std.json.Value, root: str) -> std.json.Value needs { std.sys.Fs } {
+    let id = text(item, "id")
+    let approval = field(item, "approval")
+    let scope = grant_scope(guest)
+    let wanted = requested(guest)
+    js_sort(mut wanted)
+    let given = strings(field(approval, "granted"))
+    let sorted = given.clone()
+    js_sort(mut sorted)
+    let approved = approval.is_object() && sorted == wanted && occonfig.same(scope, field(approval, "scope")) &&
+        (package_digest(root) ?? "") == text(approval, "digest")
+    let next = store.clone()
+    if approval.is_object() || portable_approval(field(section(store, "syncApprovals"), id)).is_object() {
+        next = with_grants(next, id, if approved { given } else { [] }, if approved { scope } else { .Null })
+        next = if approval.is_object() { put(next, "syncApprovals", id, approval) } else { drop(next, "syncApprovals", id) }
+        next = if approved { put(next, "importedApprovals", id, .Bool(true)) } else { drop(next, "importedApprovals", id) }
+    }
+    next = if is_true(item, "disabled") { put(next, "disabledGuests", id, .Bool(true)) } else { drop(next, "disabledGuests", id) }
+    drop(next, "pendingSyncRemovals", id)
+}
+
+priv fn synced_active(store: std.json.Value, item: std.json.Value, guest: std.json.Value) -> bool {
+    if is_true(item, "disabled") { return false }
+    let id = text(item, "id")
+    let held = effective_grants(strings(field(section(store, "capabilityGrants"), id)), field(section(store, "capabilityScopes"), id), grant_scope(guest))
+    for name in requested(guest) { if !held.contains(name) { return false } }
+    true
+}
+
+// The store an install of a synced extension writes. None when this machine changed meanwhile.
+priv fn wished_store(store: std.json.Value, wish: Wish, guest: std.json.Value, root: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let held: std.json.Value = .Null
+    for entry in kept_entries(store)? {
+        if entry.root != root && source_key(field(entry.item, "source")) == wish.key { held = entry.item.clone() }
+    }
+    if !occonfig.same(held, wish.before) { return .None }
+    .Some(synced_store(store, wish.item, guest, root))
+}
+
+/// Takes over one change of the account. `item` is .Null for a removal.
+pub fn import_extension(place: Place, mut memory: Memory, key: str, before: std.json.Value, item: std.json.Value) -> Imported
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
+    let digest = if key.starts_with("git_") || key.starts_with("zip_") { key[4..key.len()].clone() } else { "" }
+    let clean: std.json.Value = .Null
+    if !item.is_null() { clean = clean_item(key, item) ?? return imported("rejected", "Invalid extension source or approval") }
+    if !lower_hex(digest, 64) { return imported("rejected", "Invalid extension source or approval") }
+    let token = take_checkouts(place)
+    if token.is_empty() { return imported("deferred", "The extensions of this machine are busy") }
+    let done = import_locked(place, mut memory, Wish { key: key.clone(), before: before.clone(), item: clean })
+    give_checkouts(place, token)
+    done ?? imported("deferred", "The extensions of this machine cannot be read")
+}
+
+priv fn import_locked(place: Place, mut memory: Memory, wish: Wish) -> Option<Imported>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
+    let turn = store_open(place.file)?
+    let (next, done) = import_stored(place, turn.store, wish)
+    let moved = next.is_some()
+    let written = store_close(turn, next)
+    if moved && !written { return .None }
+    if done is .Some(result) { return .Some(result) }
+    install_wished(place, mut memory, wish)
+}
+
+// .None for the result: the extension is not here yet and has to be installed.
+priv fn import_stored(place: Place, store: std.json.Value, wish: Wish) -> (Option<std.json.Value>, Option<Imported>) needs { std.sys.Fs } {
+    let .Some(rows) = kept_entries(store, true) else { return (.None, .Some(imported("deferred", "The extension Git checkout pin could not be resolved"))) }
+    let current: Option<Kept> = .None
+    for row in rows { if current.is_none() && source_key(field(row.item, "source")) == wish.key { current = .Some(Kept { root: row.root.clone(), item: row.item.clone() }) } }
+    let visible: std.json.Value = .Null
+    if current is .Some(row) { if !is_true(section(store, "pendingSyncRemovals"), text(row.item, "id")) { visible = row.item.clone() } }
+    if !occonfig.same(visible, wish.before) { return (.None, .Some(imported("changed"))) }
+    let .Some(row) = current else { return (.None, if wish.item.is_null() { .Some(imported("applied")) } else { .None }) }
+    if visible.is_null() && wish.item.is_null() { return (.None, .Some(imported("applied"))) }
+    let id = text(row.item, "id")
+    if wish.item.is_null() {
+        // The person decides here whether the extension really goes.
+        let next = put(put(store, "disabledGuests", id, .Bool(true)), "pendingSyncRemovals", id, .Bool(true))
+        return (.Some(next), .Some(Imported { result: "applied", id }))
+    }
+    if text(wish.item, "id") != id { return (.None, .Some(imported("deferred", "This source is installed with a different extension ID"))) }
+    let .Guest { guest } = inspect(row.root, place.version, true) else { return (.None, .Some(imported("deferred", "The installed extension is unavailable"))) }
+    if text(guest, "id") != id { return (.None, .Some(imported("deferred", "The installed extension is unavailable"))) }
+    let source = field(wish.item, "source")
+    if !blocked_by_policy(guest, text(source, "type"), text(source, "url"), place.policy).is_empty() {
+        return (.None, .Some(imported("deferred", "Extension install blocked by enterprise policy")))
+    }
+    if !occonfig.same(field(row.item, "source"), source) {
+        return (.None, .Some(imported("deferred", "The local extension is on a different revision than the account")))
+    }
+    let next = synced_store(store, wish.item, guest, row.root)
+    let active = synced_active(next, wish.item, guest)
+    (.Some(next), .Some(Imported { result: "applied", id, active }))
+}
+
+priv fn install_wished(place: Place, mut memory: Memory, wish: Wish) -> Option<Imported>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
+    let source = field(wish.item, "source")
+    let wanted = Wanted { source: text(source, "type"), wish: .Some(wish) }
+    let staging = new_staging(place)
+    let code = ""
+    if wanted.source == "zip" {
+        let bytes = std.enc.base64_decode_vec(text(source, "archive"), .Standard) ?? []
+        if staging.is_empty() || !extract_zip(bytes.view_of(), staging) { code = "extract-failed" }
+        wanted.portable = source
+    } else {
+        let origin = std.json.object()
+        origin.push("url", field(source, "url"))
+        if !field(source, "ref").is_null() { origin.push("ref", field(source, "ref")) }
+        wanted.origin = origin.finish()
+        code = if staging.is_empty() { "clone-failed" } else { clone_commit(text(source, "url"), text(source, "ref"), text(source, "commit"), staging) }
+    }
+    if !code.is_empty() {
+        if !staging.is_empty() { std.sys.Fs.remove_tree(staging) ?? () }
+        return .Some(imported("deferred", "Extension install failed: $code"))
+    }
+    match install_copied(place, mut memory, staging, wanted)? {
+        .Done { .. } => {
+            let id = text(wish.item, "id")
+            let store = read_store(place.file)?
+            let active = if inspect("${place.copies()}/$id") is .Guest { guest } { synced_active(store, wish.item, guest) } else { false }
+            .Some(Imported { result: "applied", id, active })
+        },
+        .Failed { code, .. } => .Some(if code == "changed" { imported("changed") }
+            else if code == "enterprise-mode" { imported("deferred", "Extension install blocked by enterprise policy") }
+            else { imported("deferred", "Extension install failed: $code") }),
+    }
+}
+
+pub fn auth_failure(err: str) -> bool {
+    let low = std.text.ascii_lower_str(err)
+    for mark in ["authentication failed", "could not read username", "could not read password", "invalid username or password", "invalid username or token",
+        "http basic: access denied", "permission denied (publickey"] { if low.contains(mark) { return true } }
+    false
+}
+
+// Exactly the named commit, and only when the address still leads to it.
+priv fn clone_commit(url: str, name: str, commit: str, staging: str) -> str needs { Host } {
+    let failure = "clone-failed"
+    if !commit_id(commit) { return failure }
+    let start: Vec<str> = ["init", "--quiet", "--template="]
+    if commit.len() == 64 { start.push("--object-format=sha256") }
+    start.push(staging.clone())
+    if !Host.git(start, 60000).ok { return failure }
+    let fetched = Host.git_network(url, "", ["-C", staging.clone(), "fetch", "--depth=1", "--no-tags", "--", url.clone(), commit.clone()], 60000) ?? return failure
+    if !fetched.ok { return if auth_failure(fetched.err) { "clone-auth-failed" } else { failure } }
+    let head = Host.git(["-C", staging.clone(), "rev-parse", "FETCH_HEAD"], 60000)
+    if !head.ok || head.out.trim() != commit { return failure }
+    let trusted = Host.git_network(url, "", ["-C", staging.clone(), "fetch", "--no-tags", "--", url.clone(), if name.is_empty() { "HEAD" } else { name.clone() }], 60000) ?? return failure
+    if !trusted.ok { return if auth_failure(trusted.err) { "clone-auth-failed" } else { failure } }
+    if !Host.git(["-C", staging.clone(), "merge-base", "--is-ancestor", commit.clone(), "FETCH_HEAD"], 60000).ok { return failure }
+    if Host.git(["-C", staging.clone(), "checkout", "--quiet", "--detach", commit.clone()], 60000).ok { "" } else { failure }
+}
