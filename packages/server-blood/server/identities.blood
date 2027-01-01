@@ -150,7 +150,9 @@ priv fn identity_part(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     }
     if record.step == 2 {
         page_wait(pages, MEMORY_TURN)
+        let turn = store_turn(config.profile.path, MEMORY_TURN)
         let answer = ocmemory.adopt(config.profile.path, record.from, record.id, machine_time())
+        store_done(turn)
         page_done(pages, MEMORY_TURN)
         return answer
     }
@@ -216,6 +218,8 @@ priv fn identity_used(folders: Vec<str>, except: u64, folder: str) -> bool {
 
 priv fn identities_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, rows: std.json.Value)
     needs { ProjectFiles, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let turn = store_turn(config.profile.path, "project-identities", 60000)
+    defer store_done(turn)
     let file = "${config.profile.path}/project-identities.json"
     let saved = std.sys.Fs.exists(file) ?? return
     let raw = ""

@@ -90,7 +90,7 @@ priv fn move_text(state: MoveState) -> str {
         ("jobs", move_object(state.jobs)), ("participants", move_object(state.participants))]).encode()
 }
 
-priv layer MoveBook(config: Access): MoveWriters needs { PushDisk, std.sys.Fs, std.os.Libc } {
+priv layer MoveBook(config: Access): MoveWriters needs { std.sys.Clock, PushDisk, std.sys.Fs, std.os.Libc } {
     let held: std.sync.Mutex<MoveMemory> = move_memory(config)
     fn enter(session: str) -> MoveGate {
         if session.is_empty() { return .Free }
@@ -114,7 +114,12 @@ priv layer MoveBook(config: Access): MoveWriters needs { PushDisk, std.sys.Fs, s
     fn save(edit: MoveEdit) -> bool {
         held.with { mut m =>
             if m.broken { return false }
-            let next = m.state.clone()
+            // Another server of this profile may have written since.
+            let turn = store_turn(config.profile.path, "session-moves")
+            defer store_done(turn)
+            let stored = if edit is .Confirm { MoveMemory { state: m.state.clone() } } else { move_journal(config.profile.path) }
+            if stored.broken { m.broken = true; return false }
+            let next = stored.state.clone()
             let text = ""
             match edit {
                 .Job(op, job) => next.jobs.insert(op.clone(), job.clone()),

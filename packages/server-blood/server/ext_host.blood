@@ -35,6 +35,8 @@ priv struct ExtState {
     checks: Map<str, ExtCheck> = Map.new(),
     signins: Vec<ExtSignin> = [],
     held: Vec<str> = [],
+    // Locks that other servers of the profile see, by the same names.
+    turns: Map<str, i32> = Map.new(),
     services: ExtServices = ExtServices {},
     panels: ExtPanels = ExtPanels {},
     duties: ExtDuties = ExtDuties {},

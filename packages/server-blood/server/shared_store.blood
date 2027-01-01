@@ -1,0 +1,38 @@
+namespace server
+
+// Several servers can work on one profile (places.blood). Whoever changes a
+// file they share reads and writes it under its turn, or the later write would
+// drop the change of the other server. The old server had no such turn.
+priv const TURN_WAIT_MS: u64 = 5000
+priv const GUEST_STORE_TURN: str = "guest-storage"
+priv const CHANNELS_TURN: str = "notification-channels"
+
+// The descriptor of the lock, or -1. A change without a turn is still made, as
+// before, when the folder cannot be locked or its holder does not answer.
+priv fn store_turn(profile: str, name: str, wait_ms: u64 = TURN_WAIT_MS) -> i32 needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    store_wait(profile, name, wait_ms).0
+}
+
+// Also says whether another holder had it before.
+priv fn store_wait(profile: str, name: str, wait_ms: u64) -> (i32, bool) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if profile.is_empty() { return (-1, false) }
+    let folder = "$profile/turns"
+    if !(std.sys.Fs.exists(folder) ?? true) {
+        let dir = std.os.DirFd.open_dir(profile) ?? return (-1, false)
+        defer dir.close_quiet()
+        ocdirlock.make_private(dir, "turns") ?? ()
+    }
+    let fd = std.os.open("$folder/$name", std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC | std.os.o_nofollow(), 0o600) ?? return (-1, false)
+    let waited = false
+    let deadline = std.sys.Clock.now() + wait_ms * 1000000
+    while (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() {
+        waited = true
+        if std.sys.Clock.now() >= deadline { std.os.close_quiet(move fd); return (-1, true) }
+        std.sys.Clock.sleep(std.time.millis(3))
+    }
+    (std.os.into_raw(move fd), waited)
+}
+
+priv fn store_done(turn: i32) needs { std.os.Libc } {
+    if turn >= 0 { ocdirlock.release(std.os.from_raw(turn)) }
+}

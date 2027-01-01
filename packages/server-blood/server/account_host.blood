@@ -290,9 +290,12 @@ priv fn account_asked(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
 }
 
 // Writes a file of this server for the sync, unless it changed since it was read.
-priv fn account_swap(config: Access, value: std.json.Value) -> bool needs { std.sys.Fs, std.os.Libc } {
+priv fn account_swap(config: Access, value: std.json.Value) -> bool needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) { return false }
-    let path = "${config.profile.path}/${field_text(value, "name")}"
+    let name = field_text(value, "name")
+    let path = "${config.profile.path}/$name"
+    let turn = store_turn(config.profile.path, if name == "session-drafts.json" { DRAFTS_TURN } else { FOLDERS_TURN })
+    defer store_done(turn)
     let now: Option<str> = match try std.sys.Fs.read_regular_bounded_nofollow(path, std.u64.MAX) {
         .Ok(raw) => .Some(raw.to_str() ?? return false),
         .Err(std.sys.IoError { kind: .NotFound, .. }) => .None,

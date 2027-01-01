@@ -87,6 +87,7 @@ priv fn drafts(req: http.Request, dir: str, now: u64) -> http.Response needs { s
 }
 
 priv const DRAFTS_TURN: str = "session-drafts"
+priv const FOLDERS_TURN: str = "session-folders"
 
 priv fn local_state(req: http.Request, config: Access, view: FolderView = FolderView {}) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let events: Vec<str> = []
@@ -96,6 +97,9 @@ priv fn local_state(req: http.Request, config: Access, view: FolderView = Folder
 priv fn local_state_events(req: http.Request, config: Access, view: FolderView, mut events: Vec<str>) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
     let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    let turn = if req.route_id == 51 || req.route_id == 54 || req.route_id > 56 { -1 }
+        else { store_turn(config.profile.path, if req.route_id <= 53 { FOLDERS_TURN } else { DRAFTS_TURN }) }
+    defer store_done(turn)
     if req.route_id <= 53 {
         return folders(req, config.profile.path, now, view, mut events) catch {
             ocfolders.Error.Invalid(message) => problem(400, message.clone()),

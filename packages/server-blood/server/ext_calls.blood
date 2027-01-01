@@ -536,7 +536,9 @@ priv fn ext_call(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
         "instructions.set" => {
             if ext_needs(guest, "instructions") is .Some(refused) { return refused.clone() }
             ext_hold(pages, "instructions")
+            let turn = store_turn(config.profile.path, "instructions")
             let saved = ocextwork.instructions_set(config.profile.path, id, ocext.field(input, "directory").as_str(), ocext.text(input, "text"))
+            store_done(turn)
             ext_release(pages, "instructions")
             if !saved { return ext_session_fault(500, "") }
             ext_ok(ocext.one("saved", .Bool(true)))

@@ -42,6 +42,8 @@ priv fn follow_written(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
     }
     follow_turn(pages)
     defer follow_release(pages)
+    let turn = store_turn(config.profile.path, "github-merge-follow")
+    defer store_done(turn)
     let step = ocforge.follow_after(follow_read(config), notice, item, home, machine_time())?
     if !step.changed { return }
     if !forge_save(config, FOLLOW_FILE, ocforge.follow_text(step.entries)) { fail ocforge.err("The followed pull requests were not saved") }
@@ -54,6 +56,8 @@ priv fn follow_heard(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     follow_turn(pages)
     defer follow_release(pages)
+    let turn = store_turn(config.profile.path, "github-merge-follow")
+    defer store_done(turn)
     let entries = follow_read(config)
     let changed = false
     let news: Vec<ocforge.FollowNews> = []

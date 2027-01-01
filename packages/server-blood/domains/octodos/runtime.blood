@@ -22,6 +22,8 @@ pub struct Runtime {
     priv dir: str,
     priv revision: u64,
     priv records: Map<str, Record>,
+    // Gone here since the last write. Another server of the profile writes the same file.
+    priv dropped: Set<str> = Set.new(),
     priv verified: Set<str>,
     priv calls: Map<str, Call>,
     priv flags: Map<str, bool>,
@@ -43,8 +45,8 @@ priv fn stored(item: std.json.DocNode) -> Option<Record> {
     .Some(Record { directory, todos, checkedThrough, updatedAt })
 }
 
-priv fn Runtime.load(mut r: Runtime) -> Load needs { std.sys.Fs } {
-    let bytes = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(r.dir, "session-todos.json"), std.u64.MAX) catch {
+priv fn kept(dir: str, mut records: Map<str, Record>) -> Load needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir, "session-todos.json"), std.u64.MAX) catch {
         std.sys.IoError { kind: .NotFound, .. } => return .Missing,
         std.sys.IoError { .. } => return .Unavailable,
     }
@@ -58,7 +60,7 @@ priv fn Runtime.load(mut r: Runtime) -> Load needs { std.sys.Fs } {
     while fields.next(sessions) is .Some(entry) {
         let id = entry.key_str()
         if valid(id) && stored(entry.value) is .Some(record) {
-            r.records.insert(id, move record)
+            records.insert(id, move record)
         }
     }
     .Present
@@ -69,8 +71,9 @@ pub fn Runtime.start(data_dir: str, now_ms: u64) -> Runtime needs { std.sys.Fs }
         dir: data_dir.clone(), revision: now_ms, records: Map.new(), verified: Set.new(),
         calls: Map.new(), flags: Map.new(), observed: Set.new(), loaded: .Missing,
     }
-    let state = r.load()
-    r.loaded = state
+    let records: Map<str, Record> = Map.new()
+    r.loaded = kept(data_dir, mut records)
+    r.records = move records
     r
 }
 
@@ -81,8 +84,18 @@ priv fn schedule(mut r: Runtime, now: u64) {
 priv fn Runtime.save(mut r: Runtime) needs { std.sys.Fs } fails { std.sys.IoError } {
     if r.dirty.is_none() { return }
     std.sys.Fs.make_dir_all(r.dir)?
+    let theirs: Map<str, Record> = Map.new()
+    let _ = kept(r.dir, mut theirs)
+    for id in theirs.keys_view() {
+        let .Some(record) = theirs.lookup(id) else { continue }
+        if r.dropped.contains(id) { continue }
+        if r.records.get_view(id) is .Some(ours) && ours.updatedAt >= record.updatedAt { continue }
+        r.records.insert(id.clone(), move record)
+    }
+    r.trim()
     let data = "{\"version\":1,\"sessions\":${std.json.encode(r.records)}}"
     std.sys.write_text(std.path.join(r.dir, "session-todos.json"), data)?
+    r.dropped = Set.new()
     r.dirty = .None
 }
 
@@ -132,6 +145,7 @@ priv fn Runtime.trim(mut r: Runtime) {
             }
         }
         let _ = r.records.shift_remove(oldest)
+        let _ = r.dropped.insert(oldest.clone())
         let _ = r.verified.remove(oldest)
     }
 }
@@ -167,6 +181,7 @@ priv fn Runtime.invalidate(mut r: Runtime, id: str, deleted: bool, now: u64) {
     schedule(mut r, now)
     if deleted {
         let _ = r.records.shift_remove(id)
+        let _ = r.dropped.insert(id.clone())
         return
     }
     record.checkedThrough = .None

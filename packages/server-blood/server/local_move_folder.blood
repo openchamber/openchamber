@@ -40,7 +40,7 @@ priv fn move_folder_plan(config: Access, call: occaller.Call, id: str) -> Result
 }
 
 priv fn move_folder_commit(config: Access, session: str, path: str, plan: std.json.Value, mut q: QueueOwner) -> std.json.Value
-    needs { ModelCollation, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    needs { std.os.Libc, ModelCollation, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let failed = squad_fields([("folderError",.Str("The session moved but its sidebar folder could not be updated."))])
     if path.is_empty() { return failed }
     let snapshot = ocfolders.read(config.profile.path) ?? return failed
@@ -74,6 +74,8 @@ priv fn move_folder_commit(config: Access, session: str, path: str, plan: std.js
     changes.push(squad_fields([("type",.Str("unassign")),("scopeKey",root.clone()),("sessionIds",queue_list([.Str(session.clone())]))]))
     changes.push(squad_fields([("type",.Str("assign")),("scopeKey",root),("folderId",.Str(id.clone())),("sessionIds",queue_list([.Str(member)]))]))
     let batch = ocfolders.parse(squad_fields([("changes",queue_list(changes))]).encode()) ?? return failed
+    let turn = store_turn(config.profile.path,FOLDERS_TURN)
+    defer store_done(turn)
     let saved = ocfolders.apply(config.profile.path,batch,now,[]) ?? return failed
     folder_notice(mut q.events,saved)
     squad_fields([("folder",squad_fields([("id",.Str(id)),("name",.Str(label))]))])
