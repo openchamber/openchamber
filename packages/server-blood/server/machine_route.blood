@@ -1,0 +1,234 @@
+namespace server
+
+// The ways to another machine. Each is a port on this computer whose far end
+// push_machine_bridge.go has checked by the name of the machine.
+
+priv struct MachineFault {
+    code: str,
+    error: str,
+    status: u64 = 0,
+}
+
+priv fn machine_fault(code: str, error: str, status: u64 = 0) -> MachineFault { MachineFault { code: code.clone(), error: error.clone(), status } }
+
+priv struct MachineWay {
+    index: u64,
+    port: u16,
+    pass: str,
+    server: str,
+    version: str = "",
+}
+
+priv struct MachineChoice {
+    way: Option<MachineWay> = .None,
+    faults: Vec<MachineFault> = [],
+    // The ways that failed, in the order of `faults`.
+    failed: Vec<u64> = [],
+}
+
+// A failure that ends the search says more than a dead address beside it.
+priv fn machine_refusal(code: str) -> bool {
+    code == "node_refused" || code == "server_mismatch" || code == "https_required" || code == "relay_not_allowed"
+}
+
+priv fn machine_relay_allowed(config: Access, url: str) -> bool needs { occapabilities.Idna, std.sys.Fs } {
+    let env = config.policy ?? return false
+    let policy = env.relay(config.relay_pin)
+    !policy.enterprise || policy.url == .Some(url.clone())
+}
+
+// `user@host:port`, as the person wrote it.
+priv fn machine_destination(raw: str) -> Option<(str,str,str)> {
+    let host = raw.trim()
+    let user = ""
+    let port = ""
+    if host.contains("@") {
+        let at = host.find("@") ?? return .None
+        user = host[0..at].clone()
+        host = host[at + 1..host.len()].clone()
+        if user.is_empty() || !machine_word(user) { return .None }
+    }
+    let tail = ""
+    if host.starts_with("[") {
+        let close = host.find("]") ?? return .None
+        tail = host[close + 1..host.len()].clone()
+        host = host[1..close].clone()
+        if host.is_empty() { return .None }
+        for c in host.chars() {
+            if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' || c == ':' || c == '.') { return .None }
+        }
+        if !tail.is_empty() && !tail.starts_with(":") { return .None }
+    } else {
+        if host.contains(":") {
+            let at = host.find(":") ?? return .None
+            tail = host[at..host.len()].clone()
+            host = host[0..at].clone()
+        }
+        if host.is_empty() || !machine_word(host) { return .None }
+    }
+    if host.starts_with("-") { return .None }
+    if !tail.is_empty() {
+        if tail.len() < 2 || tail.len() > 6 { return .None }
+        for c in tail[1..tail.len()].chars() { if c < '0' || c > '9' { return .None } }
+        let n = std.num.parse_u64(tail[1..tail.len()]) ?? return .None
+        if n == 0 || n > 65535 { return .None }
+        port = "$n"
+    }
+    .Some((user,host,port))
+}
+
+priv fn machine_word(text: str) -> bool {
+    for c in text.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+// The sockets of shared connections live beside the list of machines. ssh
+// refuses a longer socket name than this.
+priv fn machine_control(config: Access) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    if std.os.target() is .Windows { return .None }
+    let dir = "${config.profile.path}/nodes/ssh"
+    if dir.len() + 41 > 100 { return .None }
+    if !(std.sys.Fs.exists(dir) ?? return .None) {
+        std.os.mkdir("${config.profile.path}/nodes",0o700) catch { _ => () }
+        std.os.mkdir(dir,0o700) catch { _ => return .None }
+    }
+    .Some(dir)
+}
+
+priv fn machine_ssh(config: Access, destination: str, options: Vec<str>, command: str) -> Option<Vec<str>> needs { std.sys.Fs, std.os.Libc } {
+    let (user,host,port) = machine_destination(destination)?
+    let args: Vec<str> = ["-o","BatchMode=yes","-o","StrictHostKeyChecking=accept-new","-o","ConnectTimeout=10","-o","ServerAliveInterval=15"]
+    if machine_control(config) is .Some(dir) {
+        for part in ["-o","ControlMaster=auto","-o","ControlPath=$dir/%C","-o","ControlPersist=60"] { args.push(part.clone()) }
+    }
+    if !user.is_empty() { args.push("-l"); args.push(user) }
+    if !port.is_empty() { args.push("-p"); args.push(port) }
+    for option in options { args.push(option.clone()) }
+    args.push("--")
+    args.push(host)
+    if !command.is_empty() { args.push(command.clone()) }
+    .Some(args)
+}
+
+priv fn machine_texts(list: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for text in list { out.push(.Str(text.clone())) }
+    .List { items: out.items }
+}
+
+// A saved way, as the bridge takes it.
+priv fn machine_wire(config: Access, route: std.json.Value) -> Result<std.json.Value,MachineFault>
+    needs { DesktopChannel, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let kind = field_text(route,"kind")
+    let wire = std.json.object()
+    if kind == "direct" {
+        let url = public_origin_url(field_text(route,"url"))
+        if url.is_empty() { return .Err(machine_fault("invalid_url","Use an address such as http://192.168.1.20:3000")) }
+        wire.push("kind",.Str("direct"))
+        wire.push("url",.Str(url))
+        if route.get_view("headers") is .Some(headers) { wire.push("headers",headers.to_owned()) }
+        return .Ok(wire.finish())
+    }
+    if kind == "ssh" {
+        let port = queue_value(route,"port").as_u64() ?? 0
+        let .Some(args) = machine_ssh(config,field_text(route,"destination"),["-W","127.0.0.1:$port"],"") else {
+            return .Err(machine_fault("invalid_destination","Use user@host or host, with an optional :port"))
+        }
+        wire.push("kind",.Str("ssh"))
+        wire.push("host",.Str("127.0.0.1:$port"))
+        wire.push("args",machine_texts(args))
+        return .Ok(wire.finish())
+    }
+    if kind == "forward" {
+        let host = field_text(route,"hostId")
+        let port: u64 = if config.embedded_forward && !host.trim().is_empty() && host.len() <= 200 { (embedded_call("forward",host) ?? .Null).as_u64() ?? 0 } else { 0 }
+        if port == 0 { return .Err(machine_fault("ssh_not_connected","Connect this machine over SSH in the desktop app to see its sessions here")) }
+        wire.push("kind",.Str("direct"))
+        wire.push("url",.Str("http://127.0.0.1:$port"))
+        return .Ok(wire.finish())
+    }
+    if !machine_relay_allowed(config,field_text(route,"relayUrl")) {
+        return .Err(machine_fault("relay_not_allowed","The administrator allows the relay only on the organization's own relay"))
+    }
+    .Ok(route.clone())
+}
+
+priv fn machine_native(config: Access, op: str, server: str, token: str, body: std.json.Value) -> std.json.Value needs { PushDisk, std.sys.Fs } {
+    let fields = push_change(relay_input("",server,relay_revision(),config.version),"key",.Str(token.clone()))
+    relay_call(-1,op,push_change(fields,"body",body.clone()))
+}
+
+// The best of several ways. `expected` names the servers they may lead to. A
+// new machine is asked with the words of adding it.
+priv fn machine_choose(config: Access, routes: Vec<std.json.Value>, expected: Vec<str>, token: str = "", relay: bool = true, enroll: bool = false) -> MachineChoice
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let choice = MachineChoice {}
+    let wires: Vec<std.json.Value> = []
+    let places: Vec<u64> = []
+    for i in 0..routes.len() {
+        if !relay && field_text(routes[i],"kind") == "relay" { continue }
+        match machine_wire(config,routes[i]) {
+            .Ok(wire) => { wires.push(wire.clone()); places.push(i) },
+            .Err(fault) => { choice.faults.push(fault.clone()); choice.failed.push(i) },
+        }
+    }
+    if wires.is_empty() { return choice }
+    let ask = std.json.object()
+    ask.push("routes",.List { items: wires.items })
+    ask.push("expected",machine_texts(expected))
+    ask.push("relay",.Bool(relay))
+    ask.push("enroll",.Bool(enroll))
+    let reply = machine_native(config,"machine-choose",if enroll { config.server_id.clone() } else { "" },token,ask.finish())
+    let rows = queue_value(reply,"failures")
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        choice.faults.push(machine_fault(field_text(row,"code"),field_text(row,"error")))
+        choice.failed.push(places.get_cloned(queue_value(row,"index").as_u64() ?? continue) ?? continue)
+    }
+    let won = queue_value(reply,"winner")
+    if won.is_object() {
+        choice.way = .Some(MachineWay { index: places.get_cloned(queue_value(won,"index").as_u64() ?? 0) ?? 0,
+            port: (queue_value(won,"port").as_u64() ?? 0).to_u16(), pass: field_text(won,"pass"),
+            server: field_text(won,"serverId"), version: field_text(won,"version") })
+    }
+    choice
+}
+
+// Lets a key through the port that a way already has.
+priv fn machine_trust(config: Access, route: std.json.Value, server: str, token: str) needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Ok(wire) = machine_wire(config,route) else { return }
+    let _ = machine_native(config,"machine-bridge",server,token,push_change(.Null,"route",wire))
+}
+
+// Ends the tunnel of a machine that is gone, or wakes one that waits.
+priv fn machine_tunnel(config: Access, routes: std.json.Value, op: str) needs { PushDisk, std.sys.Fs } {
+    for i in 0..routes.len() {
+        let route = routes.at(i) ?? continue
+        if field_text(route,"kind") == "relay" { let _ = machine_native(config,op,"","",push_change(.Null,"route",route)) }
+    }
+}
+
+priv struct MachineSaid {
+    status: u64,
+    data: std.json.Value,
+    cookie: str = "",
+}
+
+// A request that says why it failed.
+priv fn machine_ask(way: MachineWay, method: str, path: str, token: str, cookie: str, body: std.json.Value, wait: u64) -> Result<MachineSaid,MachineFault>
+    needs { http.Client } {
+    let late = machine_fault("node_unreachable","The machine did not answer in time")
+    let url = "http://127.0.0.1:${way.port}$path"
+    let call = if method == "POST" { http.ClientRequest.post(url) } else if method == "DELETE" { http.ClientRequest.delete(url) } else { http.ClientRequest.get(url) }
+    if !body.is_null() { call = call.with_json_body(body.encode()) }
+    call = call.with_header("X-Openchamber-Bridge",way.pass) ?? return .Err(late)
+    if !token.is_empty() { call = call.with_header("Authorization","Bearer $token") ?? return .Err(late) }
+    if !cookie.is_empty() { call = call.with_header("Cookie",cookie) ?? return .Err(late) }
+    let .Ok(reply) = try http.Client.execute(call.with_max_response_bytes(8388608).with_timeout(http.ClientTimeout { total_ms: wait })) else { return .Err(late) }
+    let data = std.json.Value.parse_bytes(reply.body) ?? std.json.Value.Null
+    if reply.status == 599 && reply.headers.get("x-openchamber-bridge").is_some() { return .Err(machine_fault(field_text(data,"code"),field_text(data,"error"))) }
+    let given = (reply.headers.get("set-cookie") ?? "").split(";")[0].trim()
+    .Ok(MachineSaid { status: reply.status.to_u64(), data, cookie: if given.contains("=") { given } else { "" } })
+}

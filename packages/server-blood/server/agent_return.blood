@@ -157,14 +157,10 @@ priv fn return_send(config: Access, link: AgentLink, path: str, body: Option<str
     let lost = agent_issue(503,"The machine did not answer in time","node_unreachable")
     if !dispatch_allowed(config) || !machine_current(config,link.machine.book) { return .Err(lost) }
     let peer = link.peer
-    if peer.port == 0 {
-        let .Some(answer) = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,path,body) else { return .Err(lost) }
-        return agent_answer(answer.status,answer.data)
-    }
-    if !machine_answers(peer.port,peer.server_id) { return .Err(agent_issue(503,"A different OpenChamber answers on this route now","server_mismatch")) }
     let url = "http://127.0.0.1:${peer.port}$path"
     let request = if body is .Some(data) { http.ClientRequest.post(url).with_json_body(data) } else { http.ClientRequest.get(url) }
-    let .Ok(signed) = try request.with_header("Authorization","Bearer ${peer.token}") else { return .Err(lost) }
+    let .Ok(named) = try request.with_header("Authorization","Bearer ${peer.token}") else { return .Err(lost) }
+    let .Ok(signed) = try named.with_header("Accept","application/json") else { return .Err(lost) }
     let .Ok(reply) = try http.Client.execute(signed.with_max_response_bytes(8388608).with_timeout(http.ClientTimeout { total_ms:ms })) else { return .Err(lost) }
     agent_answer(reply.status.to_u64(),std.json.Value.parse_bytes(reply.body) ?? .Null)
 }
@@ -274,11 +270,11 @@ priv fn return_pause(watch: ReturnWatch, now: u64, failures: u64) -> u64 {
     if now < watch.fresh + 1800000 { 3000 } else { 15000 }
 }
 
-priv fn return_pass(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut watch: ReturnWatch)
+priv fn return_pass(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut watch: ReturnWatch, told: Set<str>)
     needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native,
         occapabilities.Idna,DesktopChannel,PushDisk } {
     let book = return_book(config) ?? return
-    if book.rows.is_empty() { return }
+    if book.rows.is_empty() && told.is_empty() { return }
     let now = machine_time()
     let raw = book.encode()
     if raw != watch.registry {
@@ -290,7 +286,7 @@ priv fn return_pass(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
     let machines = machine_book(config) ?? return
     for row in machines.rows {
         let id = field_text(row,"id")
-        if !book.expects(id) || now < (watch.due.lookup(id) ?? 0) || machine_named(machines.rows,id).is_none() { continue }
+        if (!told.contains(id) && (!book.expects(id) || now < (watch.due.lookup(id) ?? 0))) || machine_named(machines.rows,id).is_none() { continue }
         let machine = AgentMachine { book:machines.clone(),id:id.clone(),name:field_text(row,"name") }
         let done = match agent_link(config,machine) {
             .Ok(link) => {
@@ -313,10 +309,11 @@ priv fn return_pass(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
 priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     stop: std.sync.Channel<u8>)
     needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native,occapabilities.Idna,DesktopChannel,PushDisk } {
-    if !config.managed || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() { return }
+    if !schedule_core(config) || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() { return }
     let watch = ReturnWatch {}
     let remote = RemoteWatch {}
     let team = TeamWatch {}
+    let box = outbox_size(config)
     loop {
         match move stop.recv_timeout(1000000000) {
             .Err(.Timeout) => (),
@@ -327,7 +324,11 @@ priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
             team_pass(config,mut team)
             if config.server_id.is_empty() { continue }
             remote_pass(config,mut remote)
-            return_pass(config,queue,mut watch)
+            // The computer that waits for this work reads it on this notice.
+            let size = outbox_size(config)
+            if size > box { pages.with_mutex { mut p => node_control_queue(mut p,"{\"type\":\"openchamber:dispatch.outbox\",\"properties\":{}}") } }
+            box = size
+            return_pass(config,queue,mut watch,pages.with_mutex { mut p => std.mem.replace(mut p.node_events.outboxes,Set.new<str>()) })
         }
     }
 }

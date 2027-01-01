@@ -60,6 +60,12 @@ priv fn remote_unfollow(mut owner: ResultOwner, config: Access, work: RemoteWork
     let _ = save_results(mut owner,config)
 }
 
+priv fn outbox_size(config: Access) -> u64 needs { std.sys.Fs,std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return 0
+    defer dir.close_quiet()
+    (result_raw(dir,OUTBOX) ?? "").len()
+}
+
 // The caller holds the lock of this profile.
 priv fn outbox_put(config: Access, dir: std.os.DirFd, entry: std.json.Value, now: u64) -> bool needs { std.sys.Fs,std.os.Libc } {
     let raw = result_raw(dir,OUTBOX) ?? return false

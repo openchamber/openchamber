@@ -70,7 +70,7 @@ priv fn workflow_peer(config:Access,book:MachineBook,id:str) -> Option<MachinePe
 priv fn workflow_send(config:Access,book:MachineBook,peer:MachinePeer,path:str,body:Option<str>) -> Option<MachineAnswer>
     needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,PushDisk } {
     if !dispatch_allowed(config) || !machine_current(config,book) { return .None }
-    let answer = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,path,body)?
+    let answer = machine_request(peer,path,body)?
     if !dispatch_allowed(config) || !machine_current(config,book) || !answer_unique(answer.data) { return .None }
     .Some(answer)
 }
@@ -93,7 +93,7 @@ priv fn workflow_machine(config:Access,node:str,model:str) -> Option<ocplacement
     let models = std.json.decode<Vec<str>>(queue_value(peer.status,"models").encode()) ?? []
     if model.contains("#") && models.contains(model.split("#")[0]) { models.push(model.clone()) }
     let node_row = machine_named(book.rows,id)?
-    .Some(ocplacement.Machine { id,route:field_text(peer.relay,"kind"),identity,folders,models,free:0,online:true,
+    .Some(ocplacement.Machine { id,route:field_text(peer.route,"kind"),identity,folders,models,free:0,online:true,
         allowed:queue_value(node_row,"agents") != .Bool(false),included:true,ready:true,squad:false })
 }
 

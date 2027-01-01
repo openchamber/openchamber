@@ -96,6 +96,8 @@ priv struct Access {
     embedded_guests: str = "",
     embedded_updates: bool = false,
     embedded_forward: bool = false,
+    // The package a machine without OpenChamber gets. Empty is this version.
+    node_install: str = "",
     embedded_network: bool = false,
     desktop_notify: bool = false,
     systemd_unit: str = "",
@@ -611,7 +613,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     if upload_route(req.route_id) { return upload_admit(fields, config, valid) }
     if file_change_route(req.route_id) {
-        let paired_save = !valid && node_save(req) && config.managed && config.queue_root.is_empty() &&
+        let paired_save = !valid && node_save(req) && schedule_core(config) && config.queue_root.is_empty() &&
             req.query().len == 0 && directory_present(req) && request_folder(req) == config.root &&
             node_save_allowed(config) && carried_hub(req, fields, config).is_some()
         return file_admit(fields, config, valid || paired_save)
@@ -659,7 +661,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400, "Ambiguous credentials"))
         }
-        if !valid && req.route_id == 881 && directory_present(req) && config.managed && carried_hub(req, fields, config) is .Some(peer) {
+        if !valid && req.route_id == 881 && directory_present(req) && schedule_core(config) && carried_hub(req, fields, config) is .Some(peer) {
             peer.guard(path,[config.root.clone()]) ?? return .Reply(transit())
             return .Proceed
         }
@@ -1008,7 +1010,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         let scoped_read = node_project_read(req) && !(req.route_id >= 2251 && req.route_id <= 2253) &&
             config.checkout_pin.is_none() && ((directory_present(req) && request_folder(req) == config.root) ||
                 (node_session_lookup(req) && !directory_present(req) && req.query().len == 0)) &&
-            config.managed && config.supervised.is_none() && config.satellite.is_empty() && config.move_session.is_empty()
+            schedule_core(config) && config.supervised.is_none() && config.satellite.is_empty() && config.move_session.is_empty()
         if !signin && !scoped_read && !paired_create(req,config) {
             return .Reply(problem(403, "Owner access required"))
         }

@@ -52,7 +52,8 @@ export type Sent = {
   headers: Record<string, string>; sha256: string; length: number; cancelled?: boolean;
 };
 
-export function startStub() {
+// `more` answers reads of this stand beside the common ones.
+export function startStub(more: Record<string, unknown> = {}) {
   const log: Sent[] = [];
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0, idleTimeout: 0,
@@ -162,7 +163,7 @@ export function startStub() {
         return new Response(connected, { headers: { 'content-type': 'text/event-stream' } });
       }
 
-      const answer = answers[url.pathname];
+      const answer = more[url.pathname] ?? answers[url.pathname];
       if (answer !== undefined && request.method === 'GET') return finish(json(answer));
       if (request.method === 'GET') return finish(json({ location, data: [] }));
 

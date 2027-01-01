@@ -55,7 +55,7 @@ priv fn node_session_answer(route: u32, id: str, doc: std.json.Value) -> std.jso
 /// A write that a paired hub sends to a chat in the project this server opened.
 priv fn paired_session(req: http.Request, config: Access) -> bool
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    if !node_session_write(req) || !config.managed || config.supervised.is_some() || !config.satellite.is_empty() ||
+    if !node_session_write(req) || !schedule_core(config) || config.supervised.is_some() || !config.satellite.is_empty() ||
         !config.move_session.is_empty() || config.checkout_pin.is_some() || req.header("cookie").is_some() ||
         req.header("origin").is_some() || !directory_present(req) || config.root.is_empty() ||
         request_folder(req) != config.root || !valid_profile(config) || node_session_query(req, config.root).is_none() { return false }
@@ -124,7 +124,7 @@ priv fn node_session_deliver(port: u16, token: str, path: str, body: Option<str>
 
 // A lost answer does not say whether the machine took the write, so nothing
 // here repeats it. The client decides, as it does for a local chat.
-priv fn node_session_send(req: http.Request, config: Access) -> http.Outcome
+priv fn node_session_send(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
     needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     if machine_action_guard(req, config) is .Some(answer) { return .Reply(answer) }
     if !node_oauth_scope(req, request_headers(req) ?? return .Reply(transit())) { return .Reply(transit()) }
@@ -143,10 +143,10 @@ priv fn node_session_send(req: http.Request, config: Access) -> http.Outcome
     }
     let denied = problem(403, "Machine not authorized")
     let book = machine_book(config) ?? return .Reply(denied)
-    let peer = verified_machine(config, id) ?? return .Reply(denied)
+    let peer = verified_machine(config,pages,id) ?? return .Reply(denied)
     if !machine_current(config, book) { return .Reply(denied) }
     let method = if req.method() == .Delete { "DELETE" } else if req.method() == .Put { "PUT" } else { "POST" }
-    let reply = machine_request(config, peer.port, peer.relay, peer.server_id, peer.token, path, body, false, false, root, method)
+    let reply = machine_request(peer, path, body, false, false, root, 0, method)
         ?? return .Reply(node_session_lost())
     let status = reply.status
     if !machine_current(config, book) { return .Reply(denied) }

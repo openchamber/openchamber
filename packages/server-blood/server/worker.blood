@@ -143,7 +143,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if fence < 0 { return .Reply(move_writer_denied(fence)) }
         defer move_writer_leave(fence)
         if node_session_write(req) {
-            if request_folder(req).starts_with("/nodes/") { return queue_answer(output, meta, node_session_send(req, config)) }
+            if request_folder(req).starts_with("/nodes/") { return queue_answer(output, meta, node_session_send(req, config, pages)) }
             if node_session_ended(req, config, pages) { return .Reply(problem(401, "Authentication required")) }
         }
         if node_view(req) { return node_view_send(req,meta,config,pages) }
@@ -280,7 +280,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         }
         if meta.route_id == 413 { return .Reply(local_manual(req,meta,config,pages,queue)) }
         if meta.route_id == NODE_PREVIEW { return .Reply(node_preview_request(req,meta,config,pages)) }
-        if node_preview_away(req) { return .Reply(node_preview_servers(req,config)) }
+        if node_preview_away(req) { return .Reply(node_preview_servers(req,config,pages)) }
         if meta.route_id == 831 { return .Reply(preview_http(pages,config,meta)) }
         if local_timer_route(meta.route_id) { return .Reply(local_timer_http(req,meta,config,pages,queue)) }
         if voice_download_route(meta.route_id) { return .Reply(voice_download_http(req, meta, config, pages)) }
@@ -529,8 +529,8 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             if meta.route_id == 1907 { return .Reply(machine_patch(req,meta,config,pages)) }
             if meta.route_id == 1910 { return .Reply(legacy_slots(req,meta,config,pages)) }
             if meta.route_id == 1908 { return .Reply(machine_icon_write(req,config,reader)) }
-            if meta.route_id == 1903 || meta.route_id == 1904 { return .Reply(node_satellite_reply(config, pages, machine_manage(req, meta, config, pages))) }
-            if meta.route_id == 1900 || meta.route_id == 1902 { return .Reply(machine_link(req, meta, config, pages)) }
+            if meta.route_id == 1903 || meta.route_id == 1904 { return .Reply(node_satellite_reply(config, pages, machine_manage(req, meta, config, pages, refreshes))) }
+            if meta.route_id == 1900 || meta.route_id == 1902 { return .Reply(machine_link(req, meta, config, pages, refreshes)) }
             if account_machine_route(meta.route_id) { return .Reply(account_machines_request(req, meta, config, pages)) }
             if meta.route_id == 1929 { return .Reply(workflow_machine_host(req,meta,config,pages)) }
             if outbox_route(meta.route_id) { return .Reply(outbox_request(req,meta,config)) }

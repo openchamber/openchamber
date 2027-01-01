@@ -305,12 +305,9 @@ priv fn node_wait_request(req: http.Request, config: Access, pages: std.sync.Sha
         path.push("/sessions/$session")
     }
     path.push(node_wait_query(folder,parameters(req) ?? return transit(),stopping) ?? return transit())
-    let peer = verified_machine(config,id) ?? return away
+    let peer = verified_machine(config,pages,id) ?? return away
     if !machine_current(config,book) { return away }
-    let (status,data) = if peer.port == 0 {
-        let reply = machine_request(config,0,peer.relay,peer.server_id,peer.token,path,.None,stopping) ?? return away
-        (reply.status.to_u16(),reply.data.clone())
-    } else {
+    let (status,data) = {
         let url = "http://127.0.0.1:${peer.port}$path"
         let call = if stopping { http.ClientRequest.delete(url) } else { http.ClientRequest.get(url) }
         call = call.with_header("Authorization","Bearer ${peer.token}") ?? return away
@@ -340,7 +337,16 @@ priv fn node_control_queue(mut p: Pages, frame: str) {
 
 // The notices that cross between paired machines. A new one needs its type
 // here and its own case in node_control_import.
-priv fn node_control_type(kind: str) -> bool { kind == WAITS_UPDATED || kind == GUESTS_CHANGED || kind == GUEST_SERVICE_EVENT }
+priv fn node_control_type(kind: str) -> bool {
+    match kind {
+        "openchamber:extension-waits.updated" | "openchamber:guests-changed" | "openchamber:guest-service-event" |
+        "openchamber:message-queue.updated" | "openchamber:auto-review.updated" | "openchamber:terminal-sessions-changed" |
+        "openchamber:node.status" | "openchamber:dispatch.outbox" | "openchamber:worktree-changed" | "openchamber:project-context-changed" |
+        "openchamber:settings-changed" | "openchamber:lead-overview-changed" | "openchamber:lead-brief-changed" |
+        "openchamber:routing.safety-skipped" => true,
+        _ => false,
+    }
+}
 
 priv fn node_control_publish(mut p: Pages, notices: Vec<str>) {
     if !node_control_open(p) { return }
@@ -352,14 +358,103 @@ priv fn node_control_publish(mut p: Pages, notices: Vec<str>) {
 }
 
 // Checks a machine's notice and hands it to the open windows.
-priv fn node_control_import(mut p: Pages, node: str, payload: std.json.Value, here: Set<str> = Set.new()) needs { std.sys.Clock } {
-    let event: Option<str> = match field_text(payload,"type") {
+priv fn node_control_import(mut p: Pages, node: str, payload: std.json.Value, here: Set<str> = Set.new(), binding: str = "") needs { std.sys.Clock } {
+    let kind = field_text(payload,"type")
+    let data = queue_value(payload,"properties")
+    let event: Option<str> = match kind {
         "openchamber:extension-waits.updated" => node_wait_update(p,node,payload,here),
         "openchamber:guests-changed" => .Some(node_signal(node,"node-guests-changed")),
         "openchamber:guest-service-event" => node_guest_event(mut p,node,payload,std.sys.Clock.now()),
+        "openchamber:terminal-sessions-changed" => .Some(node_signal(node,"terminal-sessions-changed")),
+        "openchamber:message-queue.updated" => node_queue_update(p,node,data,here),
+        "openchamber:auto-review.updated" => node_review_update(p,node,data,here),
+        "openchamber:project-context-changed" => {
+            let project = field_text(data,"projectId")
+            if project.is_empty() || data.get_view("nodeId").is_some() { return }
+            .Some(node_notice(kind,[("nodeId",.Str(node.clone())),("projectId",.Str(project))]))
+        }
+        "openchamber:lead-overview-changed" | "openchamber:lead-brief-changed" => {
+            let session = field_text(data,"sessionId")
+            if session.is_empty() || p.node_events.claims.lookup(session) != .Some(node.clone()) { return }
+            .Some(node_notice(kind,[("sessionId",.Str(session))]))
+        }
+        "openchamber:routing.safety-skipped" => {
+            let session = field_text(data,"sessionId")
+            let error = queue_value(data,"error").as_str() ?? return
+            if session.is_empty() || p.node_events.claims.lookup(session) != .Some(node.clone()) { return }
+            .Some(node_notice(kind,[("sessionId",.Str(session)),("error",.Str(enroll_cut(error,300)))]))
+        }
+        "openchamber:node.status" => { node_status_accept(mut p,node,binding,data); return }
+        "openchamber:dispatch.outbox" => { let _ = p.node_events.outboxes.insert(node.clone()); return }
+        "openchamber:worktree-changed" => { let _ = p.node_events.hurry.insert(node.clone()); return }
+        "openchamber:settings-changed" => {
+            let keys = queue_value(data,"changedKeys")
+            for i in 0..keys.len() {
+                let key = (keys.at(i) ?? .Null).as_str() ?? return
+                if node_sidebar_key(key) { let _ = p.node_events.hurry.insert(node.clone()) }
+            }
+            return
+        }
         _ => .None,
     }
     if event is .Some(frame) { node_window_notice(mut p,frame) }
+}
+
+priv fn node_notice(kind: str, fields: Vec<(str,std.json.Value)>) -> str { "{\"type\":\"$kind\",\"properties\":${squad_fields(fields).encode()}}" }
+
+// The settings a machine's part of the sidebar follows.
+priv fn node_sidebar_key(key: str) -> bool {
+    key == "sidebarSections" || key == "sidebarHiddenSections" || key == "sidebarShowPinnedSection" || key == "sidebarShowWorkSection" || key == "sessionWorkEnabled"
+}
+
+priv fn node_number(row: std.json.Value, key: str) -> bool { queue_value(row,key).as_f64().is_some() }
+
+priv fn node_queue_update(p: Pages, node: str, data: std.json.Value, here: Set<str>) -> Option<str> {
+    let row = queue_value(data,"session")
+    let sending = queue_value(row,"sendingId")
+    let session = queue_value(row,"sessionId").as_str()?
+    if !node_number(data,"revision") || queue_value(row,"directory").as_str().is_none() || !queue_value(row,"items").is_array() ||
+        row.get_view("sendingId").is_none() || (!sending.is_null() && sending.as_str().is_none()) ||
+        session.is_empty() || node_session_foreign(p,node,session,here) { return .None }
+    let keyed = squad_fields([("sessionId",.Str(session.clone())),("directory",queue_value(node_keyed(node,row,"directory"),"directory")),
+        ("items",queue_value(row,"items")),("sendingId",sending)])
+    .Some(node_notice("openchamber:message-queue.updated",[("revision",queue_value(data,"revision")),("nodeId",.Str(node.clone())),("session",keyed)]))
+}
+
+priv fn node_review_update(p: Pages, node: str, data: std.json.Value, here: Set<str>) -> Option<str> {
+    let session = field_text(data,"originalSessionID")
+    let folder = field_text(data,"directory")
+    let run = queue_value(data,"run")
+    if !node_number(data,"revision") || session.is_empty() || folder.is_empty() || data.get_view("run").is_none() || node_session_foreign(p,node,session,here) { return .None }
+    if !run.is_null() {
+        let states: Vec<str> = ["running","clean","disputed","limit","failed","stopped"]
+        let steps: Vec<str> = ["handoff","review","implement"]
+        let review = field_text(run,"reviewSessionID")
+        if !states.contains(field_text(run,"status")) || !steps.contains(field_text(run,"step")) || queue_value(run,"round").as_u64().is_none() ||
+            (queue_value(run,"maxRounds").as_u64() ?? 0) == 0 || !node_number(run,"startedAt") || !node_number(run,"updatedAt") ||
+            field_text(run,"originalSessionID") != session || field_text(run,"directory") != folder || review.is_empty() || node_session_foreign(p,node,review,here) { return .None }
+        let out = std.json.object()
+        for key in ["originalSessionID","reviewSessionID","directory","status","step","round","maxRounds","startedAt","updatedAt"] { out.push(key.clone(),queue_value(run,key)) }
+        if queue_value(run,"error").as_str() is .Some(error) { out.push("error",.Str(enroll_cut(error,2000))) }
+        run = node_keyed(node,out.finish(),"directory")
+    }
+    let keyed = node_keyed(node,squad_fields([("directory",.Str(folder))]),"directory")
+    .Some(node_notice("openchamber:auto-review.updated",[("revision",queue_value(data,"revision")),("originalSessionID",.Str(session)),
+        ("directory",queue_value(keyed,"directory")),("run",run),("nodeId",.Str(node.clone()))]))
+}
+
+// A machine that says how it is needs no check to ask.
+priv fn node_status_accept(mut p: Pages, node: str, binding: str, status: std.json.Value) needs { std.sys.Clock } {
+    let sample = p.machine_live.samples.get_cloned(binding) ?? return
+    if !(sample.seen.reach is .Online) || !machine_status_valid(status) || field_text(status,"serverId") != sample.seen.server_id { return }
+    let icon = sample.seen.icon.clone()
+    machine_observe(mut sample.seen,std.json.Value.parse(sample.seen.route_key) ?? .Null,status)
+    sample.seen.checked_ms = machine_time()
+    sample.status = status.clone()
+    let changed = sample.seen.icon.is_some() && sample.seen.icon != icon
+    if sample.seen.icon.is_none() { sample.seen.icon = icon }
+    p.machine_live.samples.insert(binding.clone(),move sample)
+    if changed { node_stream_notice(mut p,node,"list") }
 }
 
 // Open control streams only. The replayed event stream would repeat an old

@@ -68,7 +68,7 @@ priv layer WriteApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         admission(req, project_access(req, config), BrowserSession {})
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        if request_folder(req).starts_with("/nodes/") { return node_session_send(req, config) }
+        if request_folder(req).starts_with("/nodes/") { return node_session_send(req, config, pages) }
         if node_session_ended(req, config, pages) { return .Reply(problem(401, "Authentication required")) }
         pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot, CallTicket { id: meta.request_id, browser: 0, until: 0 }) }
         let forwarded = (forward_copy(meta.route_id) && meta.route_id != 31 && meta.route_id != 32) || meta.route_id == 32

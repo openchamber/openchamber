@@ -1,13 +1,14 @@
 namespace server
 
-// Only an existing verified route may carry the hub's credential. Neither an
-// address in the request nor a desktop window's device key grants hub access.
+// A machine that has just been verified. `port` is the way to it, which
+// carries the hub's key to this machine alone.
 priv struct MachinePeer {
     id: str,
     server_id: str,
     client_id: str,
     port: u16,
-    relay: std.json.Value = .Null,
+    // The way it was reached by.
+    route: std.json.Value = .Null,
     token: str,
     status: std.json.Value = .Null,
 }
@@ -42,13 +43,77 @@ priv fn machine_book(config: Access) -> Option<MachineBook>
     .Some(MachineBook { registry, secrets, rows, credentials, hidden })
 }
 
+// Whether what a request started from still holds. When the machine was last
+// seen changes by itself and says nothing.
 priv fn machine_current(config: Access, book: MachineBook) -> bool
     needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
     let store = node_store(config) ?? return false
     if !store.hubs_allowed { return false }
     let dir = std.os.DirFd.open_dir_nofollow("${store.profile}/nodes") ?? return false
     defer dir.close_quiet()
-    (result_raw(dir, "nodes.json") ?? "") == book.registry && (result_raw(dir, "credentials.json") ?? "") == book.secrets
+    let registry = result_raw(dir, "nodes.json") ?? return false
+    if (result_raw(dir, "credentials.json") ?? return false) != book.secrets { return false }
+    registry == book.registry || machine_settled(registry) == machine_settled(book.registry)
+}
+
+priv fn machine_settled(raw: str) -> str {
+    let doc = std.json.Value.parse(raw) ?? return ""
+    let nodes = queue_value(doc,"nodes")
+    let rows: Vec<std.json.Value> = []
+    for i in 0..nodes.len() { rows.push(push_change(push_change(nodes.at(i) ?? .Null,"lastSeenAt",.Null),"last",.Null)) }
+    push_change(doc,"nodes",.List { items: rows.items }).encode()
+}
+
+// Changes the list of machines. Other writers hold the lock for a moment only.
+priv fn machine_change(config: Access, work: (mut MachineBook) -> bool) -> bool
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !machine_prepare(config) { return false }
+    let dir = std.os.DirFd.open_dir_nofollow("${config.profile.path}/nodes") ?? return false
+    defer dir.close_quiet()
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let until = std.sys.Clock.now() + 10000000000
+    let lock = loop {
+        if (try dir.open_at_bytes(std.bytes.of_str("registry.lock"), flags, 0o600)) is .Ok(fd) { break fd }
+        if std.sys.Clock.now() >= until { return false }
+        std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
+    }
+    defer std.os.close_quiet(move lock)
+    defer { dir.unlink_at("registry.lock", 0) ?? () }
+    let book = machine_book(config) ?? return false
+    if !work(mut book) { return false }
+    machine_store(config,dir,book)
+}
+
+// A token alone is unusable: every read also takes the client from the
+// published record. So the tokens go first.
+priv fn machine_store(config: Access, dir: std.os.DirFd, book: MachineBook) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let doc = std.json.Value.parse(book.registry) ?? return false
+    let rows = book.rows.clone()
+    for row in book.hidden { rows.push(row.clone()) }
+    let data = service_keep(doc,"nodes",.List { items: rows.items })
+    let wire = std.json.format_pretty(data.encode()) ?? return false
+    let secrets = std.json.format_pretty(book.credentials.encode()) ?? return false
+    let same = std.json.Value.parse(book.secrets) ?? return false
+    if wire.len() > 16777216 || secrets.len() > 16777216 { return false }
+    if same.encode() != book.credentials.encode() && !checkpoint(dir, config, "credentials.json", book.secrets, secrets) { return false }
+    if data.encode() == doc.encode() || checkpoint(dir, config, "nodes.json", book.registry, wire) { return true }
+    if result_raw(dir, "nodes.json") == .Some(book.registry.clone()) {
+        let _ = checkpoint(dir, config, "credentials.json", secrets, book.secrets)
+    }
+    false
+}
+
+// Replaces a field where it stands, so a file keeps the order of its keys.
+priv fn service_keep(doc: std.json.Value, key: str, move value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let found = false
+    if doc is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) == key { found = true; out.push(key,value.clone()) } else { out.push(keys.get(i),values.get(i)) }
+        }
+    }
+    if !found { out.push(key,value) }
+    out.finish()
 }
 
 priv fn machine_named(rows: Vec<std.json.Value>, id: str, removing: bool = false) -> Option<std.json.Value> {
@@ -61,15 +126,6 @@ priv fn machine_named(rows: Vec<std.json.Value>, id: str, removing: bool = false
     found
 }
 
-priv fn machine_port(url: str, config: Access) -> Option<u16> {
-    let prefix = "http://127.0.0.1:"
-    if !url.starts_with(prefix) { return .None }
-    let n = std.num.parse_u64(url[prefix.len()..url.len()]) ?? return .None
-    if n == 0 || n > 65535 || url != "$prefix$n" || n == config.port.to_u64() ||
-        n == config.upstream.to_u64() || n == config.classifier.to_u64() { return .None }
-    .Some(n.to_u16())
-}
-
 priv fn machine_http(port: u16, token: str, path: str, body: Option<str>, polling: bool = false, wait: u64 = 0) -> Option<http.ClientResponse>
     needs { http.Client } {
     let url = "http://127.0.0.1:$port$path"
@@ -78,22 +134,14 @@ priv fn machine_http(port: u16, token: str, path: str, body: Option<str>, pollin
         write.with_json_body(data)
     } else { http.ClientRequest.get(url) }
     if !token.is_empty() { req = req.with_header("Authorization", "Bearer $token") ?? return .None }
+    if path == MACHINE_ICON || path.starts_with("/api/openchamber/node/outbox") { req = req.with_header("Accept","application/json") ?? return .None }
     let transfer = path == "/api/openchamber/node/projects/clone" || path == "/api/openchamber/node/projects/files/sealed-copy"
-    // A Windows action must verify the live peer and fetch project metadata.
-    // Use the enrollment and file-key budget, not the sampler's short timeout.
-    let timeout: u64 = if wait != 0 { wait } else if transfer { 60000 } else if !polling && std.os.target() is .Windows { 15000 } else { 1500 }
-    try http.Client.execute(req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout { total_ms: timeout }))
-}
-
-// A verified machine can be held through several slow requests, and another
-// server may take its forwarded SSH port meanwhile. Ask again before the token.
-priv fn machine_answers(port: u16, server: str, polling: bool = false) -> bool needs { http.Client } {
-    (machine_identity(port,polling) ?? return false) == server
+    let timeout: u64 = if wait != 0 { wait } else if transfer { 60000 } else if polling { 5000 } else { 15000 }
+    try http.Client.execute(req.with_max_response_bytes(8388608).with_timeout(http.ClientTimeout { total_ms: timeout }))
 }
 
 priv fn machine_json(peer: MachinePeer, path: str, body: Option<str>) -> Option<std.json.Value>
     needs { http.Client } {
-    if peer.port == 0 || !machine_answers(peer.port,peer.server_id) { return .None }
     let reply = machine_http(peer.port, peer.token, path, body)?
     if reply.status < 200 || reply.status >= 300 { return .None }
     let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
@@ -101,176 +149,112 @@ priv fn machine_json(peer: MachinePeer, path: str, body: Option<str>) -> Option<
     .Some(move doc)
 }
 
-priv fn machine_identity(port: u16, polling: bool = false, wait: u64 = 0) -> Option<str> needs { http.Client } {
-    let reply = machine_http(port, "", "/health", .None, polling, wait)?
-    if reply.status != 200 { return .None }
-    let health = std.json.Value.parse_bytes(reply.body) ?? return .None
-    let id = field_text(health, "serverId")
-    if !answer_unique(health) || id.is_empty() { return .None }
-    .Some(move id)
-}
-
 priv struct MachineAnswer {
     status: u64,
     data: std.json.Value,
 }
 
-priv fn machine_request(config: Access, port: u16, relay: std.json.Value, server: str, token: str, path: str,
-    body: Option<str>, deleting: bool = false, polling: bool = false, directory: str = "", method: str = "") -> Option<MachineAnswer>
-    needs { PushDisk, std.sys.Fs, occapabilities.Idna, http.Client } {
-    if port != 0 && !machine_answers(port,server,polling) { return .None }
-    machine_deliver(config,port,relay,server,token,path,body,deleting,polling,directory,0,method)
+priv fn machine_request(peer: MachinePeer, path: str, body: Option<str>, deleting: bool = false, polling: bool = false,
+    directory: str = "", wait: u64 = 0, method: str = "") -> Option<MachineAnswer> needs { http.Client } {
+    if !method.is_empty() { return node_session_deliver(peer.port,peer.token,path,body,directory,method) }
+    let reply = if deleting {
+        let request = http.ClientRequest.delete("http://127.0.0.1:${peer.port}$path").with_header("Authorization","Bearer ${peer.token}") ?? return .None
+        http.Client.execute(request.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout { total_ms: if wait != 0 { wait } else { 15000 } })) ?? return .None
+    } else { machine_http(peer.port,peer.token,path,body,polling,wait)? }
+    .Some(MachineAnswer { status: reply.status.to_u64(), data: std.json.Value.parse_bytes(reply.body) ?? .Null })
 }
 
-// For the probe and enrollment, which have just asked the port themselves. Relay checks the name
-// inside its own encrypted channel.
-priv fn machine_deliver(config: Access, port: u16, relay: std.json.Value, server: str, token: str, path: str,
-    body: Option<str>, deleting: bool = false, polling: bool = false, directory: str = "", wait: u64 = 0, method: str = "") -> Option<MachineAnswer>
-    needs { PushDisk, std.sys.Fs, occapabilities.Idna, http.Client } {
-    if port != 0 {
-        if !method.is_empty() { return node_session_deliver(port,token,path,body,directory,method) }
-        let reply = if deleting {
-            let request = http.ClientRequest.delete("http://127.0.0.1:$port$path").with_header("Authorization","Bearer $token") ?? return .None
-            http.Client.execute(request.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout { total_ms: if wait != 0 { wait } else { 1500 } })) ?? return .None
-        } else { machine_http(port,token,path,body,polling,wait)? }
-        return .Some(MachineAnswer { status: reply.status.to_u64(), data: std.json.Value.parse_bytes(reply.body) ?? .Null })
-    }
-    let url = field_text(relay,"relayUrl")
-    let policy = config.policy?.relay(config.relay_pin)
-    if !url.starts_with("wss://127.0.0.1:") || (policy.enterprise && policy.url.is_none()) ||
-        (policy.url ?? url.clone()) != url { return .None }
-    let frame = machine_frame(relay,token,path,body,deleting,directory,method)?
-    let fields = relay_input("",server,relay_revision(),config.version)
-    let result = relay_call(-1,"machine",push_change(fields,"body",frame))
-    .Some(MachineAnswer { status: (result.get("status") ?? .Null).as_u64()?, data: result.get("data") ?? return .None })
+priv fn machine_status_valid(status: std.json.Value) -> bool {
+    if queue_value(status,"v").as_u64() != .Some(1) || !queue_value(status,"capabilities").is_array() { return false }
+    for key in ["serverId","name","version","platform"] { if queue_value(status,key).as_str().is_none() { return false } }
+    let slots = queue_value(status,"slots")
+    for key in ["total","busy","free"] { if queue_value(slots,key).as_f64().is_none() { return false } }
+    true
 }
 
-priv fn machine_frame(relay: std.json.Value, token: str, path: str, body: Option<str>, deleting: bool, directory: str, method: str) -> Option<std.json.Value> {
-    let request = std.json.object()
-    request.push("route",relay)
-    request.push("path",.Str(path.clone()))
-    request.push("token",.Str(token.clone()))
-    if !directory.is_empty() { request.push("directory",.Str(ocproxy.encode_directory(directory,false))) }
-    request.push("method",.Str(if !method.is_empty() { method.clone() } else if deleting { "DELETE" } else if path == MACHINE_ICON { "PUT" }
-        else if body.is_some() { "POST" } else { "GET" }))
-    if body is .Some(data) { request.push("data",std.json.Value.parse(data) ?? return .None) }
-    .Some(request.finish())
+priv fn machine_last(status: std.json.Value) -> std.json.Value {
+    squad_fields([("version",queue_value(status,"version")),("platform",queue_value(status,"platform")),("capabilities",queue_value(status,"capabilities"))])
 }
 
-// Without confirm, a nonzero `until` gives each request the time left instead
-// of the usual short timeout.
-priv fn machine_probe(config: Access, book: MachineBook, id: str, mut seen: ocnodes.Observation, removing: bool = false, polling: bool = false, confirm: bool = false, until: u64 = 0, selected: str = "") -> Option<MachinePeer>
+// What a status answer tells about the machine.
+priv fn machine_observe(mut seen: ocnodes.Observation, route: std.json.Value, status: std.json.Value) {
+    seen.route = .Some(field_text(route,"kind"))
+    seen.route_key = route.encode()
+    seen.error = .None
+    seen.error_code = .None
+    if status.is_null() { seen.reach = .NeedsUpdate; return }
+    seen.reach = .Online
+    seen.slots = try std.json.decode<ocnodes.Slots>(queue_value(status,"slots").encode())
+    seen.models = try std.json.decode<Vec<str>>(queue_value(status,"models").encode())
+    seen.running = queue_value(status,"running").as_u64()
+    seen.version = field_text(status,"version")
+    seen.platform = field_text(status,"platform")
+    seen.icon = ocsettings.machine_icon(queue_value(status,"icon"))
+    seen.capabilities = std.json.decode<Vec<str>>(queue_value(status,"capabilities").encode()) ?? []
+    seen.agents_off = std.json.decode<Vec<str>>(queue_value(status,"agentsOff").encode()) ?? []
+    let resources = queue_value(status,"resources")
+    seen.resources.memoryAvailable = queue_value(resources,"memoryAvailable").as_u64()
+    seen.resources.diskFree = queue_value(resources,"diskFree").as_u64()
+    let cpu = queue_value(resources,"cpuLoad").as_f64() ?? -1.0
+    if cpu >= 0.0 { seen.resources.cpuLoad = .Some(cpu) }
+    seen.reports = std.json.decode<Vec<ocnodes.Report>>(queue_value(status,"satellite").encode()) ?? []
+}
+
+priv fn machine_failed(mut seen: ocnodes.Observation, fault: MachineFault) {
+    seen.reach = if machine_refusal(fault.code) { .Refused } else { .Unreachable }
+    seen.route = .None
+    seen.error_code = .Some(fault.code.clone())
+    seen.error = .Some(fault.error.clone())
+}
+
+// Finds the way to a machine and asks its status there. A way that answers
+// with something else leaves the search to the others. `confirm` asks one
+// known way, and `until` bounds the time.
+priv fn machine_probe(config: Access, book: MachineBook, id: str, mut seen: ocnodes.Observation, polling: bool = false, confirm: bool = false,
+    until: u64 = 0, selected: str = "", relay: bool = true) -> Option<MachinePeer>
     needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
-    let row = machine_named(book.rows, id, removing)?
+    let row = machine_named(book.rows, id)?
     let server = field_text(row, "serverId")
     let client = field_text(row, "clientId")
-    if server.is_empty() || server == config.server_id || client.is_empty() { return .None }
+    if server.is_empty() || client.is_empty() { return .None }
     seen.server_id = server.clone()
     seen.client_id = client.clone()
-    let token = field_text(book.credentials.get(id) ?? .Null, "token")
-    if !token.starts_with("oc_client_") || token.len() != 53 || !safe_id(token) { return .None }
-    let routes = row.get("routes") ?? return .None
-    let start = std.sys.Clock.now()
-    for i in 0..routes.len() {
-        if std.sys.Clock.now() - start > 3000000000 || (confirm && std.sys.Clock.now() >= until) { break }
-        let route = routes.at_view(i) ?? continue
-        if (route.get("headers") ?? .Null).len() != 0 { continue }
-        let kind = field_text(route, "kind")
-        if confirm && route.encode() != selected { continue }
-        let wait = if confirm || until == 0 { 0 } else { machine_left(until) ?? break }
-        if kind == "relay" && !field_text(route,"relayUrl").starts_with("wss://127.0.0.1:") { continue }
-        let url = if kind == "forward" && config.embedded_forward {
-            let host = field_text(route, "hostId")
-            if host.trim().is_empty() || host.len() > 200 { continue }
-            seen.error_code = .Some("ssh_not_connected")
-            seen.error = .Some("Connect the SSH host to see its sessions")
-            let result = embedded_call("forward",host) ?? continue
-            let n = result.as_u64() ?? continue
-            "http://127.0.0.1:$n"
-        } else if kind == "direct" { field_text(route, "url") } else if kind == "relay" { "" } else { continue }
-        let port: u16 = if kind == "relay" { 0 } else { machine_port(url,config) ?? continue }
-        seen.error_code = .Some("node_unreachable")
-        seen.error = .Some("The machine did not answer")
-        if port != 0 && (machine_identity(port,polling,wait) ?? continue) != server {
-            seen.error_code = .Some("server_mismatch")
-            seen.error = .Some("A different OpenChamber answers on this route now")
-            continue
-        }
-        if !machine_current(config, book) { return .None }
-        if confirm && std.sys.Clock.now() >= until { return .None }
-        let endpoint = if confirm { "/api/openchamber/node/status?confirm=1" } else { "/api/openchamber/node/status" }
-        let reply = machine_deliver(config,port,route,server,token,endpoint,.None,false,polling,"",wait) ?? continue
-        if reply.status == 404 {
-            seen.reach = .NeedsUpdate
-            seen.route = .Some(kind.clone())
-            seen.error_code = .Some("needs_update")
-            seen.error = .Some("Update OpenChamber on the machine")
-            return .None
-        }
-        if reply.status == 401 || reply.status == 403 {
-            seen.reach = .Refused
-            seen.error_code = .Some("node_refused")
-            seen.error = .Some("The machine refused the hub's token")
-            return .None
-        }
-        if reply.status != 200 { continue }
-        let status = reply.data
-        if !answer_unique(status) || (status.get("v") ?? .Null).as_u64() != .Some(1) { continue }
-        if field_text(status, "serverId") != server {
-            seen.error_code = .Some("server_mismatch")
-            seen.error = .Some("A different OpenChamber answered the status request")
-            continue
-        }
-        let slots = std.json.decode<ocnodes.Slots>(std.json.encode(status.get("slots") ?? .Null)) ?? continue
-        seen.models = try std.json.decode<Vec<str>>(std.json.encode(status.get("models") ?? .Null))
-        seen.running = (status.get("running") ?? .Null).as_u64()
-        seen.version = field_text(status,"version")
-        seen.platform = field_text(status,"platform")
-        seen.icon = ocsettings.machine_icon(status.get("icon") ?? .Null)
-        seen.capabilities = std.json.decode<Vec<str>>((status.get("capabilities") ?? .Null).encode()) ?? []
-        seen.agents_off = std.json.decode<Vec<str>>((status.get("agentsOff") ?? .Null).encode()) ?? []
-        let resources = status.get("resources") ?? .Null
-        seen.resources.memoryAvailable = (resources.get("memoryAvailable") ?? .Null).as_u64()
-        seen.resources.diskFree = (resources.get("diskFree") ?? .Null).as_u64()
-        let cpu = (resources.get("cpuLoad") ?? .Null).as_f64() ?? -1.0
-        if cpu >= 0.0 { seen.resources.cpuLoad = .Some(cpu) }
-        let reports = std.json.decode<Vec<ocnodes.Report>>(std.json.encode(status.get("satellite") ?? .Null)) ?? []
-        let peer = MachinePeer { id: id.clone(), server_id: server.clone(), client_id: client.clone(), port, relay: route.to_owned(), token: token.clone(), status }
-        if !machine_current(config, book) { return .None }
-        if confirm && std.sys.Clock.now() >= until { return .None }
-        let answer = machine_deliver(config,port,route,server,token,"/api/client-auth/clients",.None,false,polling,"",wait)?
-        if answer.status != 200 || !answer_unique(answer.data) { return .None }
-        let clients = answer.data.get("clients") ?? return .None
-        if !clients.is_array() || clients.len() != 1 { return .None }
-        let own = clients.at(0) ?? return .None
-        if field_text(own, "id") != client || field_text(own, "clientKind") != "hub" || !machine_current(config, book) {
-            seen.reach = .Refused
-            seen.error_code = .Some("node_refused")
-            seen.error = .Some("The machine did not confirm the linked hub")
-            return .None
-        }
-        seen.reach = .Online
-        seen.route_key = route.encode()
-        seen.route = .Some(kind.clone())
-        seen.error = .None
-        seen.error_code = .None
-        seen.slots = .Some(slots)
-        let root = field_text(peer.status, "projectRoot")
-        if !root.is_empty() && !root.contains("\\") && !root.starts_with("/nodes/") && !root.starts_with("/spaces/") &&
-            (root.starts_with("/") || (root.len() >= 3 && root.byte(1) == 58 && root.byte(2) == 47)) {
-            let project = std.json.object()
-            let path = if root.starts_with("/") { root.clone() } else { "/$root" }
-            project.push("directory", .Str("/nodes/$id$path"))
-            project.push("path", .Str(root.clone()))
-            project.push("name", .Str(std.path.file_name(root) ?? root.clone()))
-            project.push("identity", .Null)
-            project.push("defaultBranch", .Null)
-            project.push("worktrees", std.json.Value.parse("[]") ?? .Null)
-            seen.projects = .Some([project.finish()])
-        }
-        seen.reports = move reports
-        return .Some(move peer)
+    let token = field_text(queue_value(book.credentials,id), "token")
+    let left: Vec<std.json.Value> = []
+    let saved = queue_value(row,"routes")
+    for i in 0..saved.len() {
+        let route = saved.at(i) ?? continue
+        if !confirm || route.encode() == selected { left.push(route) }
     }
+    let faults: Vec<MachineFault> = []
+    while !left.is_empty() {
+        if until != 0 && std.sys.Clock.now() >= until { break }
+        let choice = machine_choose(config,left,[server.clone()],token,relay)
+        for fault in choice.faults { faults.push(fault.clone()) }
+        let .Some(way) = choice.way else { break }
+        let route = left[way.index].clone()
+        if !machine_current(config, book) { return .None }
+        let wait: u64 = if until != 0 { machine_left(until) ?? break } else if field_text(route,"kind") == "relay" { 15000 } else { 5000 }
+        let next: Vec<std.json.Value> = []
+        for i in 0..left.len() { if i != way.index && !choice.failed.contains(i) { next.push(left[i].clone()) } }
+        left = next
+        if token.is_empty() { faults.push(machine_fault("node_refused","The hub holds no token for this machine")); continue }
+        let reply = match machine_ask(way,"GET",if confirm { "/api/openchamber/node/status?confirm=1" } else { "/api/openchamber/node/status" },token,"",.Null,wait) {
+            .Ok(value) => value,
+            .Err(fault) => { faults.push(fault.clone()); continue }
+        }
+        if reply.status == 404 { machine_observe(mut seen,route,.Null); return .None }
+        if reply.status == 401 || reply.status == 403 { faults.push(machine_fault("node_refused","The machine no longer accepts the hub's token; add it again")); continue }
+        if reply.status != 200 || !machine_status_valid(reply.data) { faults.push(machine_fault("node_unreachable","The machine answered its status with ${reply.status}")); continue }
+        if field_text(reply.data,"serverId") != server { faults.push(machine_fault("server_mismatch","A different OpenChamber answered the status request")); continue }
+        if !machine_current(config, book) || (until != 0 && std.sys.Clock.now() >= until) { return .None }
+        machine_observe(mut seen,route,reply.data)
+        return .Some(MachinePeer { id: id.clone(), server_id: server.clone(), client_id: client.clone(), port: way.port, route: route.clone(), token: token.clone(), status: reply.data.clone() })
+    }
+    let chosen: Option<MachineFault> = .None
+    for fault in faults { if chosen.is_none() && machine_refusal(fault.code) { chosen = .Some(fault.clone()) } }
+    if chosen.is_none() && !faults.is_empty() { chosen = .Some(faults[faults.len() - 1].clone()) }
+    if chosen is .Some(fault) { machine_failed(mut seen,fault) }
     .None
 }
 
@@ -293,6 +277,9 @@ priv struct MachineSample {
     seen: ocnodes.Observation,
     due: u64,
     retry: u64,
+    folders_at: u64 = 0,
+    port: u16 = 0,
+    status: std.json.Value = .Null,
 }
 
 priv struct MachineLive {
@@ -310,6 +297,10 @@ priv struct MachineLive {
     sampler: ocnodes.Sampler = ocnodes.Sampler {},
     samples: Map<str,MachineSample> = Map.new(),
     busy: Set<str> = Set.new(),
+    // Why a saved window could not become a machine.
+    failures: Map<str,MachineFault> = Map.new(),
+    // Machines just added, whose second way is still to be read.
+    fresh: Set<str> = Set.new(),
 }
 
 priv fn machine_binding(book: MachineBook, id: str) -> Option<str> {
@@ -320,15 +311,33 @@ priv fn machine_binding(book: MachineBook, id: str) -> Option<str> {
     .Some(std.enc.hex_32(std.crypto.sha256(std.json.encode(parts))))
 }
 
+// `demand` is a person looking: it may open the relay. Without it a machine
+// known only through the relay is left alone, so no tunnel stays up for nothing.
 priv fn machine_sample(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, book: MachineBook,
     id: str, key: str, background: bool, force: bool = false, demand: bool = false) -> Option<ocnodes.Observation>
     needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let now = std.sys.Clock.now()
+    let routes = queue_value(machine_named(book.rows,id) ?? .Null,"routes")
+    let only = routes.len() > 0
+    let has = false
+    for i in 0..routes.len() { if field_text(routes.at(i) ?? .Null,"kind") == "relay" { has = true } else { only = false } }
+    let old: Option<MachineSample> = pages.with_mutex { mut p => p.machine_live.samples.get_cloned(key) }
+    let was = ""
+    let folders_at: u64 = 0
+    let held = machine_seen(id)
+    if old is .Some(sample) {
+        if sample.seen.route is .Some(name) { was = name.clone() }
+        folders_at = sample.folders_at
+        held = sample.seen.clone()
+    }
+    let relay = force || demand || (old.is_none() && only) || (!was.is_empty() && was != "relay")
+    if !relay && only { return .None }
     let retry: u64 = pages.with_mutex { mut p =>
         let delay: u64 = 15000000000
         if demand && p.machine_live.started.get_view(key) is .Some(at) && now < at + 9900000000 { return 0 }
         if p.machine_live.samples.get_view(key) is .Some(sample) {
-            if !force && (sample.seen.reach is .Refused || now < sample.due) { return 0 }
+            if force && !demand && sample.seen.reach is .Unreachable && p.machine_live.started.get_view(key) is .Some(at) && now < at + 2000000000 { return 0 }
+            if !force && now < sample.due { return 0 }
             delay = sample.retry
         }
         if !p.machine_live.busy.insert(key.clone()) { return 0 }
@@ -337,120 +346,234 @@ priv fn machine_sample(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
     }
     if retry == 0 {
         if background { return .None }
-        return pages.with_mutex { mut p =>
-            let .Some(sample) = p.machine_live.samples.get_view(key) else { return .None }
-            if sample.seen.reach is .Refused || now < sample.due { return .Some(sample.seen.clone()) }
-            .None
+        // Somebody asks this machine already, and the answer serves both.
+        while pages.with_mutex({ mut p => p.machine_live.busy.contains(key) }) && std.sys.Clock.now() < now + 25000000000 {
+            std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
         }
+        return pages.with_mutex { mut p => .Some((p.machine_live.samples.get_cloned(key) ?? return .None).seen.clone()) }
     }
     defer { pages.with_mutex { mut p => let _ = p.machine_live.busy.remove(key) } }
     if !machine_current(config,book) { return .None }
     let seen = machine_seen(id)
-    if machine_probe(config,book,id,mut seen,false,true) is .Some(peer) {
-        machine_folders(config,peer,mut seen)
-    }
-    if seen.error_code.is_none() && !(seen.reach is .Online) { return .None }
-    if !machine_current(config,book) { return .None }
-    seen.checked_ms = machine_time()
-    if background || force || seen.reach is .Refused || seen.reach is .Online {
-        let online = seen.reach is .Online
-        let delay: u64 = if online { 10000000000 } else { retry }
-        let due = std.sys.Clock.now() + delay
-        let next = if online { 15000000000 } else { std.num.min(retry * 2,300000000000) }
-        pages.with_mutex { mut p =>
-            // An unread report says nothing. Projects and chats stay in place while a machine is offline.
-            if seen.chats_roots.is_none() && p.machine_live.samples.get_view(key) is .Some(old) {
-                seen.chats_roots = old.seen.chats_roots.clone()
-                if seen.chats_roots.is_some() { seen.projects = old.seen.projects.clone() }
-            }
-            p.machine_live.samples.insert(key.clone(),MachineSample { seen: seen.clone(), due, retry: next })
+    seen.projects = held.projects.clone()
+    seen.chats_roots = held.chats_roots.clone()
+    seen.sidebar = held.sidebar.clone()
+    let port: u16 = 0
+    let status = std.json.Value.Null
+    if machine_probe(config,book,id,mut seen,true,false,0,"",relay) is .Some(peer) {
+        port = peer.port
+        status = peer.status.clone()
+        if (force && !demand) || folders_at == 0 || now >= folders_at + 60000000000 {
+            machine_folders(peer,mut seen)
+            folders_at = std.sys.Clock.now()
         }
     }
+    let found = seen.reach is .Online || seen.reach is .NeedsUpdate
+    if (seen.error_code.is_none() && !found) || !machine_current(config,book) { return .None }
+    let at = std.sys.Clock.now()
+    if was == "relay" && !relay && !found {
+        pages.with_mutex { mut p =>
+            let sample = p.machine_live.samples.get_cloned(key) ?? return
+            sample.due = at + 300000000000
+            p.machine_live.samples.insert(key.clone(),move sample)
+        }
+        return .None
+    }
+    seen.checked_ms = machine_time()
+    let now_relay = seen.route == .Some("relay")
+    let steady: u64 = if pages.with_mutex({ mut p => p.node_events.controls.contains(id) }) { 60000000000 } else { 10000000000 }
+    let due = at + (if now_relay && has { 300000000000 } else if found { steady } else { retry })
+    let next = if found { 15000000000 } else { std.num.min(retry * 2,300000000000) }
+    pages.with_mutex { mut p =>
+        let same = if p.machine_live.samples.get_view(key) is .Some(sample) { machine_same(sample.seen,seen) } else { false }
+        p.machine_live.samples.insert(key.clone(),MachineSample { seen: seen.clone(), due, retry: next, folders_at, port, status: status.clone() })
+        if !same || (force && !demand) { node_stream_notice(mut p,id,"list") }
+    }
+    machine_remember(config,seen,queue_value(machine_named(book.rows,id) ?? .Null,"last"))
     .Some(move seen)
 }
 
-priv fn machine_manage(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+// Whether windows would read the same list again.
+priv fn machine_same(a: ocnodes.Observation, b: ocnodes.Observation) -> bool {
+    machine_reach(a) == machine_reach(b) && a.route == b.route && a.chats_roots == b.chats_roots && std.json.encode(a.projects) == std.json.encode(b.projects) &&
+        a.sidebar.encode() == b.sidebar.encode()
+}
+
+priv fn machine_reach(seen: ocnodes.Observation) -> str {
+    match seen.reach { .Online => "online", .Unreachable => "unreachable", .NeedsUpdate => "needs_update", .Refused => "refused" }
+}
+
+// The list of machines keeps when each was last seen, to a minute.
+priv fn machine_remember(config: Access, seen: ocnodes.Observation, last: std.json.Value)
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !(seen.reach is .Online || seen.reach is .NeedsUpdate) { return }
+    let fresh = last.clone()
+    if seen.reach is .Online {
+        fresh = squad_fields([("version",.Str(seen.version.clone())),("platform",.Str(seen.platform.clone())),("capabilities",machine_texts(seen.capabilities))])
+        if seen.icon is .Some(icon) { fresh = push_change(fresh,"icon",.Str(icon.clone())) }
+    }
+    let book = machine_book(config) ?? return
+    let row = machine_named(book.rows,seen.id) ?? return
+    let recent = false
+    if (try std.time.parse_rfc3339(field_text(row,"lastSeenAt"))) is .Ok(at) { recent = std.sys.Clock.wall().ns - at.ns < 60000000000 }
+    if recent && machine_same_last(queue_value(row,"last"),fresh) { return }
+    let _ = machine_change(config) { mut book =>
+        for row in mut book.rows {
+            if field_text(row,"id") != seen.id { continue }
+            if field_text(row,"clientId") != seen.client_id { return false }
+            row = service_keep(service_keep(row,"lastSeenAt",.Str(machine_stamp())),"last",fresh.clone())
+            return true
+        }
+        false
+    }
+}
+
+priv fn machine_same_last(a: std.json.Value, b: std.json.Value) -> bool {
+    for key in ["version","platform","capabilities","icon"] { if queue_value(a,key).encode() != queue_value(b,key).encode() { return false } }
+    a.is_object() && b.is_object()
+}
+
+priv fn machine_stamp() -> str needs { std.sys.Clock } {
+    let ms = machine_time()
+    let stamp = std.time.format_rfc3339(std.time.Timestamp { ns: ms.to_i64() * 1000000 })
+    "${stamp[0..19]}.${"${1000 + ms % 1000}"[1..4]}Z"
+}
+
+priv fn machine_nowhere() -> http.Response { json(404, r#"{"error":"There is no such machine","code":"node_not_found"}"#) }
+
+priv fn machine_answer_fault(fault: MachineFault) -> http.Response {
+    let status: u16 = match fault.code {
+        "invalid_link" | "invalid_url" | "invalid_destination" | "invalid_command" | "https_required" | "own_server" => 400,
+        "wrong_password" | "password_required" => 401,
+        "password_refused_here" | "refused_by_policy" | "relay_not_allowed" | "pairing_refused" => 403,
+        "pairing_rate_limited" => 429,
+        "server_mismatch" | "machine_key_changed" | "needs_update" | "hub_held_by_another_device" => 409,
+        "ssh_not_connected" | "node_unreachable" => 503,
+        "nodes_failed" => 500,
+        _ => 502,
+    }
+    node_failure(status,fault.code,fault.error)
+}
+
+// One machine as the list shows it now.
+priv fn machine_shown(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<std.json.Value>
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let book = machine_book(config)?
+    machine_named(machine_views(config,machine_cached(config,pages,book))?,id,true)
+}
+
+priv fn machine_manage(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, refreshes: std.sync.Channel<u8>)
     -> http.Response needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
-    let missing = json(404, r#"{"error":"There is no such machine","code":"node_not_found"}"#)
-    let conflict = problem(409, "Machine configuration changed")
-    let id = req.param(0) ?? return missing
-    let query = std.text.from_utf8_slice(req.query()) ?? return problem(400, "Invalid query")
-    if !query.is_empty() && !(req.route_id == 1904 && query == "pending=1") { return problem(400, "Invalid query") }
-    let live = cold_nodes()
-    let views = machine_views(config, live) ?? return problem(503, "Machine configuration unavailable")
-    let target = machine_named(views,id,req.route_id == 1904) ?? return missing
-    let book = machine_book(config) ?? return conflict
-    let entry = machine_named(book.rows,id,req.route_id == 1904) ?? return conflict
-    if field_text(entry,"serverId") != field_text(target,"serverId") { return conflict }
+    let id = req.param(0) ?? return machine_nowhere()
+    if !ph_hex(id,12) { return machine_nowhere() }
+    let book = machine_book(config) ?? return machine_nowhere()
     if req.route_id == 1903 {
-        if machine_binding(book,id) is .Some(key) {
-            if machine_sample(config,pages,book,id,key,false,true) is .Some(seen) {
-                // The machine ended this access, as after a sign-out on either
-                // side. The account may let this computer in again.
-                if field_text(entry,"source") == "account" && seen.reach is .Refused && seen.error_code == .Some("node_refused") &&
-                    account_renew(config,pages,meta,id,field_text(entry,"serverId")) {
-                    book = machine_book(config) ?? return conflict
-                    let renewed = machine_binding(book,id) ?? return conflict
-                    seen = machine_sample(config,pages,book,id,renewed,false,true) ?? return conflict
-                }
-                live.observations.push(move seen)
-                live.now_ms = machine_time()
-                target = machine_named(machine_views(config,live) ?? return conflict,id) ?? return conflict
+        let row = machine_named(book.rows,id) ?? std.json.Value.Null
+        let refused = true
+        let linked = !field_text(row,"clientId").is_empty() && !field_text(row,"serverId").is_empty()
+        if linked && machine_binding(book,id) is .Some(key) {
+            let before = pages.with_mutex { mut p =>
+                p.node_events.wanted.insert(id.clone(),std.sys.Clock.now() + 300000000000)
+                p.machine_live.started.lookup(key) ?? 0
+            }
+            if std.sys.Clock.now() >= before + 2000000000 { machine_tunnel(config,queue_value(row,"routes"),"machine-wake") }
+            if machine_sample(config,pages,book,id,key,false,true) is .Some(seen) { refused = seen.reach is .Refused }
+            else { refused = false }
+        }
+        let node: Option<std.json.Value> = if refused { machine_link_id(config,pages,id,refreshes) } else { .None }
+        if node.is_none() && linked { node = machine_shown(config,pages,id) }
+        let .Some(shown) = node else { return machine_nowhere() }
+        if field_text(shown,"source") == "account" && field_text(shown,"reach") == "refused" && field_text(shown,"errorCode") == "node_refused" {
+            // The machine ended this access, as after a sign-out on either
+            // side. The account may let this computer in again.
+            if account_renew(config,pages,meta,id,field_text(shown,"serverId")) {
+                book = machine_book(config) ?? return machine_nowhere()
+                if machine_binding(book,id) is .Some(key) { let _ = machine_sample(config,pages,book,id,key,false,true) }
+                shown = machine_shown(config,pages,id) ?? shown
             }
         }
-        if !call_live(pages,meta) || !machine_current(config,book) { return conflict }
-        return json(200, "{\"node\":${target.encode()}}")
+        return json(200, "{\"node\":${shown.encode()}}")
     }
-    let pending = query == "pending=1"
+    let entry = machine_named(book.rows,id,true) ?? return machine_nowhere()
+    let pending = false
+    for (key,value) in parameters(req) ?? [] { if key == "pending" && value == "1" { pending = true } }
     let skipped = json(200,r#"{"removed":false,"revoked":false}"#)
-    let rows: Vec<std.json.Value> = []
-    if pending && (field_text(entry,"removal") != "pending" || (entry.get("windows") ?? .Null).len() != 0) { return skipped }
-    for row in book.rows {
-        if field_text(row,"id") != id { rows.push(row.clone()) }
+    if pending && (field_text(entry,"removal") != "pending" || queue_value(entry,"windows").len() != 0) { return skipped }
+    let linked = !field_text(entry,"clientId").is_empty() && !field_text(entry,"serverId").is_empty()
+    let revoked = if linked { machine_revoke(config,entry,field_text(queue_value(book.credentials,id),"token")) } else { true }
+    if pending && !revoked { return skipped }
+    machine_tunnel(config,queue_value(entry,"routes"),"machine-retire")
+    if !machine_change(config,{ mut book =>
+        book.rows = book.rows.filter { row => field_text(row,"id") != id }
+        book.credentials = push_change(book.credentials,id,.Null)
+        true
+    }) { return problem(500,"The machine record could not be changed") }
+    pages.with_mutex { mut p =>
+        let _ = p.machine_live.failures.remove(id)
+        p.node_events.reload = true
+        node_stream_notice(mut p,id,"list")
     }
-    if !call_live(pages,meta) { return conflict }
-    let revoked = field_text(entry,"clientId").is_empty() || field_text(entry,"serverId").is_empty()
-    if !revoked {
-        let seen = machine_seen(id)
-        if machine_probe(config,book,id,mut seen,true) is .Some(peer) {
-            if !safe_id(peer.client_id) || !call_live(pages,meta) || !machine_current(config,book) { return conflict }
-            if machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,"/api/client-auth/clients/${peer.client_id}",.None,true) is .Some(reply) {
-                revoked = reply.status == 200 || reply.status == 404
-            }
+    json(200,"{\"removed\":true,\"revoked\":${std.json.encode(revoked)}}")
+}
+
+// The machine forgets this computer over the first way that reaches it.
+priv fn machine_revoke(config: Access, row: std.json.Value, token: str) -> bool
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    if token.is_empty() { return false }
+    let routes = queue_value(row,"routes")
+    for i in 0..routes.len() {
+        let way = machine_choose(config,[routes.at(i) ?? continue],[field_text(row,"serverId")],token).way ?? continue
+        if machine_ask(way,"DELETE","/api/client-auth/clients/${ocproxy.encode_directory(field_text(row,"clientId"),false)}",token,"",.Null,ENROLL_MS) is .Ok(reply) {
+            if reply.status == 200 || reply.status == 404 { return true }
         }
     }
-    if pending && !revoked { return skipped }
-    let credentials = std.json.decode<Map<str,std.json.Value>>(book.credentials.encode()) ?? return conflict
-    let _ = credentials.remove(id)
-    book.credentials = std.json.Value.parse(std.json.encode(credentials)) ?? return conflict
-    book.rows = move rows
-    if !call_live(pages,meta) || !machine_publish(config,book) { return conflict }
-    json(200,"{\"removed\":true,\"revoked\":${std.json.encode(revoked)}}")
+    false
+}
+
+// Four at a time, so a machine that does not answer holds up no other.
+priv fn machine_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, book: MachineBook, ids: std.sync.Channel<str>, demand: bool)
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    loop {
+        let .Ok(id) = ids.try_recv() else { break }
+        if pages.with_mutex({ mut p => p.admission.closed }) { break }
+        let key = machine_binding(book,id) ?? continue
+        let _ = machine_sample(config,pages,book,id,key,true,demand,demand)
+    }
+}
+
+priv fn machine_spread(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, book: MachineBook, ids: Vec<str>, demand: bool)
+    needs { std.tasks.Tasks, DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    if ids.is_empty() { return }
+    let queue = std.sync.Channel.new<str>(ids.len())
+    defer queue.release()
+    for id in ids { let _ = queue.try_send(id.clone()) }
+    scope {
+        let a = fork { machine_lane(config,pages,book,queue,demand) }
+        let b = fork { machine_lane(config,pages,book,queue,demand) }
+        let c = fork { machine_lane(config,pages,book,queue,demand) }
+        machine_lane(config,pages,book,queue,demand)
+        std.tasks.Task.join_ok<()>(move a)
+        std.tasks.Task.join_ok<()>(move b)
+        std.tasks.Task.join_ok<()>(move c)
+    }
 }
 
 priv fn machine_watch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
-    needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     let seeded = false
     while !queue.with_mutex({ mut q => q.stopped }) {
         if !seeded { seeded = seed_machine_icon(config) }
         account_machines_tick(config,pages)
         let active = Set.new<str>()
         if machine_book(config) is .Some(book) {
-            let views = machine_views(config,cold_nodes()) ?? []
-            let rows = book.rows.clone()
-            let changed = false
-            for view in views {
-                if (view.get("linked") ?? .Null) != .Bool(true) { continue }
+            let ids: Vec<str> = []
+            for view in machine_views(config,cold_nodes()) ?? [] {
+                if queue_value(view,"linked") != .Bool(true) || !queue_value(view,"removal").is_null() { continue }
                 let id = field_text(view,"id")
-                let key = machine_binding(book,id) ?? continue
-                if !active.insert(key.clone()) { continue }
-                if queue.with_mutex({ mut q => q.stopped }) { return }
-                if machine_sample(config,pages,book,id,key,true) is .Some(seen) {
-                    if remember_machine_icon(mut rows,seen) { changed = true }
-                }
+                if active.insert(machine_binding(book,id) ?? continue) { ids.push(id) }
             }
-            if changed { let _ = machine_save(config,book,move rows) }
+            machine_spread(config,pages,book,ids,false)
         }
         pages.with_mutex { mut p =>
             let stale: Vec<str> = []
@@ -464,161 +587,407 @@ priv fn machine_watch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             }
             for key in expired { let _ = p.machine_live.started.remove(key) }
         }
-        match move ready.recv_timeout(5000000000) {
-            .Err(.Timeout) => (),
-            _ => return,
-        }
-    }
-}
-
-priv fn verified_machine(config: Access, id: str) -> Option<MachinePeer>
-    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
-    let book = machine_book(config)?
-    let view = machine_named(machine_views(config, cold_nodes())?, id)?
-    if (view.get("linked") ?? .Null) != .Bool(true) { return .None }
-    let seen = machine_seen(id)
-    machine_probe(config, book, id, mut seen)
-}
-
-priv fn machine_observations(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    book: MachineBook, views: Vec<std.json.Value>, wanted: str) -> ocnodes.Live
-    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
-    let live = cold_nodes()
-    let start = std.sys.Clock.now()
-    for view in views {
-        let id = field_text(view, "id")
-        if !wanted.is_empty() && id != wanted { continue }
-        if !call_live(pages, meta) || std.sys.Clock.now() - start > 3000000000 { break }
-        let key = machine_binding(book,id) ?? continue
-        let seen = machine_sample(config,pages,book,id,key,false) ?? continue
-        live.observations.push(move seen)
-    }
-    live.now_ms = machine_time()
-    live
-}
-
-// Join a desktop window to an already approved hub only when both use the
-// same verified route. Moving credentials requires a separate device exchange.
-priv fn machine_join(config: Access, book: MachineBook, from: std.json.Value, peer: MachinePeer) -> bool
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
-    let id = field_text(from, "id")
-    if field_text(from, "source") != "desktop" || !field_text(from, "clientId").is_empty() ||
-        book.credentials.get_view(id).is_some() || (from.get("satellite") ?? .Null).len() != 0 ||
-        (from.get("extensionChatPermissions") ?? .Null).len() != 0 || from.get_view("fileKey").is_some() { return false }
-    let expected = field_text(from, "serverId")
-    if !expected.is_empty() && expected != peer.server_id { return false }
-    let windows = std.json.decode<Vec<std.json.Value>>(std.json.encode(from.get("windows") ?? .Null)) ?? return false
-    if windows.is_empty() { return false }
-    let target = machine_named(book.rows, peer.id) ?? return false
-    let merged = std.json.decode<Vec<std.json.Value>>(std.json.encode(target.get("windows") ?? .Null)) ?? []
-    for window in windows {
-        let host = field_text(window, "hostId")
-        let api = field_text(window, "apiUrl")
-        let url = if api.is_empty() { field_text(window, "url") } else { api }
-        if host.is_empty() || window.get_view("ssh").is_some() || window.get_view("relay").is_some() ||
-            machine_port(url, config) != .Some(peer.port) { return false }
-        for old in merged { if field_text(old, "hostId") == host { return false } }
-        merged.push(window.clone())
-    }
-    let rows: Vec<std.json.Value> = []
-    for row in book.rows {
-        let key = field_text(row, "id")
-        if key == id { continue }
-        if key != peer.id {
-            rows.push(row.clone())
-            continue
-        }
-        let fields = std.json.decode<Map<str, std.json.Value>>(std.json.encode(row)) ?? return false
-        fields.insert("windows", .List { items: merged.clone().items })
-        rows.push(std.json.Value.parse(std.json.encode(fields)) ?? return false)
-    }
-    machine_save(config, book, move rows)
-}
-
-priv fn machine_save(config: Access, book: MachineBook, move rows: Vec<std.json.Value>) -> bool
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
-    let next = std.json.decode<Map<str, std.json.Value>>(book.registry) ?? return false
-    for row in book.hidden { rows.push(row.clone()) }
-    next.insert("nodes", .List { items: rows.items })
-    let data = std.json.encode(next)
-    if data.len() > 16777216 { return false }
-    let dir = std.os.DirFd.open_dir_nofollow("${config.profile.path}/nodes") ?? return false
-    defer dir.close_quiet()
-    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
-    let lock = dir.open_at_bytes(std.bytes.of_str("registry.lock"), flags, 0o600) ?? return false
-    defer std.os.close_quiet(move lock)
-    defer { dir.unlink_at("registry.lock", 0) ?? () }
-    machine_current(config, book) && checkpoint(dir, config, "nodes.json", book.registry, data)
-}
-
-priv fn machine_link(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
-    let bad = json(400, r#"{"error":"Name a machine","code":"invalid_request"}"#)
-    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return bad
-    if !body.is_object() || !answer_unique(body) || req.query().len != 0 { return bad }
-    let id = field_text(body, "id")
-    if body.get_view("id").is_some() {
-        if id.len() != 12 { return bad }
-        for c in id.chars() { if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return bad } }
-    }
-    let denied = json(403, r#"{"code":"node_refused","error":"An approved hub connection is required"}"#)
-    let empty = json(200, r#"{"node":null}"#)
-    let views = machine_views(config, cold_nodes()) ?? return problem(503, "Machine configuration unavailable")
-    if req.route_id == 1902 {
-        let invite = machine_invite(config, body) ?? return json(400, r#"{"code":"invalid_link","error":"A local computer invitation is required"}"#)
-        if !machine_prepare(config) { return problem(503, "Machine storage unavailable") }
-        let book = machine_book(config) ?? return denied
-        let updated = false
-        for view in views {
-            if field_text(view, "serverId") == invite.server && (view.get("linked") ?? .Null) == .Bool(true) { updated = true }
-        }
-        // Enrollment already checked the server and its hub grant. A second
-        // background-budget probe can time out before the pairing reply.
-        let end = EnrollEnd {}
-        let seen = machine_enroll(config, .Some(meta), pages, invite, mut book, mut end) ?? return if end.left { machine_grant_left() }
-            else { json(403, r#"{"code":"pairing_refused","error":"The machine did not confirm the invitation"}"#) }
-        let selected = seen.id.clone()
-        let live = cold_nodes()
-        live.observations.push(move seen)
-        let shown = machine_views(config, live) ?? return denied
-        let node = machine_named(shown, selected) ?? return denied
-        if !call_live(pages, meta) || !machine_current(config, book) { return denied }
-        return json(if updated { 200 } else { 201 }, "{\"node\":${node.encode()},\"updated\":${std.json.encode(updated)}}")
-    }
-    if views.is_empty() || (!id.is_empty() && machine_named(views, id).is_none()) { return empty }
-    let book = machine_book(config) ?? return denied
-    let live = machine_observations(config, meta, pages, book, views, "")
-    let selected = id.clone()
-    for view in views {
-        let key = field_text(view, "id")
-        if !id.is_empty() && key != id { continue }
-        if (view.get("linked") ?? .Null) == .Bool(true) { continue }
-        let from = machine_named(book.rows, key) ?? return denied
-        let joined = false
-        for seen in live.observations {
-            if !(seen.reach is .Online) { continue }
-            let .Some(peer) = verified_machine(config, seen.id) else { continue }
-            if !call_live(pages, meta) { return problem(401, "Unauthorized") }
-            if machine_join(config, book, from, peer) {
-                selected = seen.id.clone()
-                joined = true
-                break
+        // A machine that told of a change is read at once.
+        for _ in 0..25 {
+            match move ready.recv_timeout(200000000) {
+                .Err(.Timeout) => (),
+                _ => return,
+            }
+            let hurry = pages.with_mutex { mut p => std.mem.replace(mut p.node_events.hurry,Set.new<str>()).items_view().to_vec() }
+            if hurry.is_empty() { continue }
+            let book = machine_book(config) ?? continue
+            for id in hurry {
+                let key = machine_binding(book,id) ?? continue
+                let _ = machine_sample(config,pages,book,id,key,true,true)
             }
         }
-        if !joined {
-            let invite = machine_window(config, book, from) ?? return denied
-            let end = EnrollEnd {}
-            let seen = machine_enroll(config, .Some(meta), pages, invite, mut book, mut end) ?? return if end.left { machine_grant_left() } else { denied }
-            selected = seen.id.clone()
-            live = cold_nodes()
-            live.observations.push(move seen)
-            continue
-        }
-        book = machine_book(config) ?? return denied
     }
-    if !call_live(pages, meta) || !machine_current(config, book) { return denied }
-    if id.is_empty() { return empty }
-    let current = machine_views(config, live) ?? return denied
-    let node = machine_named(current, selected) ?? return denied
-    json(200, "{\"node\":${std.json.encode(node)}}")
+}
+
+// The way the last check found, without asking anybody.
+priv fn machine_known(pages: std.sync.Shared<std.sync.Mutex<Pages>>, book: MachineBook, id: str) -> Option<MachinePeer> {
+    let row = machine_named(book.rows,id)?
+    let key = machine_binding(book,id)?
+    let sample = pages.with_mutex({ mut p => p.machine_live.samples.get_cloned(key) })?
+    if !(sample.seen.reach is .Online) || sample.port == 0 { return .None }
+    .Some(MachinePeer { id: id.clone(), server_id: field_text(row,"serverId"), client_id: field_text(row,"clientId"), port: sample.port,
+        route: std.json.Value.parse(sample.seen.route_key) ?? .Null, token: field_text(queue_value(book.credentials,id),"token"), status: sample.status.clone() })
+}
+
+// A machine that was away is looked for again.
+priv fn verified_machine(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<MachinePeer>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let book = machine_book(config)?
+    let key = machine_binding(book,id)?
+    for again in [false,true] {
+        if again { let _ = machine_sample(config,pages,book,id,key,false,false,true) }
+        let held: Option<MachineSample> = pages.with_mutex { mut p => p.machine_live.samples.get_cloned(key) }
+        if machine_known(pages,book,id) is .Some(peer) { return .Some(peer) }
+        if held is .Some(sample) { if sample.seen.reach is .Refused { return .None } }
+    }
+    .None
+}
+
+// The record that already stands for the same server and still works.
+priv fn machine_twin(pages: std.sync.Shared<std.sync.Mutex<Pages>>, book: MachineBook, row: std.json.Value, server: str) -> Option<str> {
+    for other in book.rows {
+        let id = field_text(other,"id")
+        if id == field_text(row,"id") || field_text(other,"serverId") != server || field_text(other,"clientId").is_empty() { continue }
+        if !machine_shut(pages,book,id) { return .Some(id) }
+    }
+    .None
+}
+
+priv fn machine_shut(pages: std.sync.Shared<std.sync.Mutex<Pages>>, book: MachineBook, id: str) -> bool {
+    let key = machine_binding(book,id) ?? return false
+    pages.with_mutex { mut p => if p.machine_live.samples.get_view(key) is .Some(sample) { sample.seen.reach is .Refused } else { false } }
+}
+
+// Only a window holds a key that can link a machine again.
+priv fn machine_unlinked(pages: std.sync.Shared<std.sync.Mutex<Pages>>, book: MachineBook, row: std.json.Value) -> bool {
+    if queue_value(row,"windows").len() == 0 { return false }
+    field_text(row,"clientId").is_empty() || field_text(row,"serverId").is_empty() || machine_shut(pages,book,field_text(row,"id"))
+}
+
+// New ways go first and the relay last. A machine has one relay.
+priv fn merge_routes(fresh: Vec<std.json.Value>, old: std.json.Value) -> Vec<std.json.Value> {
+    let all = fresh.clone()
+    let relay = false
+    for route in fresh { if field_text(route,"kind") == "relay" { relay = true } }
+    for i in 0..old.len() {
+        let route = old.at(i) ?? continue
+        if (relay && field_text(route,"kind") == "relay") || fresh.contains(route) { continue }
+        all.push(route)
+    }
+    let out: Vec<std.json.Value> = []
+    for route in all { if field_text(route,"kind") != "relay" { out.push(route.clone()) } }
+    for route in all { if field_text(route,"kind") == "relay" { out.push(route.clone()) } }
+    out
+}
+
+priv fn machine_same_key(a: std.json.Value, b: std.json.Value) -> bool { field_text(a,"x") == field_text(b,"x") && field_text(a,"y") == field_text(b,"y") }
+
+// Saves an added machine. `record` names the row of the window it came from.
+// Two rows of one server become one.
+priv fn machine_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, made: MachineNew, record: str) -> Result<(str,bool),MachineFault>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let fault = machine_fault("nodes_failed","The machine record is not valid, so it was not saved")
+    let kept = ""
+    let updated = false
+    let done = machine_change(config) { mut book =>
+        // The same machine added by hand takes over the row an account once made.
+        for row in book.hidden { if field_text(row,"serverId") == made.server { book.rows.push(row.clone()) } }
+        book.hidden = book.hidden.filter { row => field_text(row,"serverId") != made.server }
+        let target = std.json.Value.Null
+        let same = std.json.Value.Null
+        for row in book.rows {
+            if !record.is_empty() && field_text(row,"id") == record { target = row.clone() }
+            else if same.is_null() && field_text(row,"serverId") == made.server { same = row.clone() }
+        }
+        let joined = !field_text(same,"clientId").is_empty() && !field_text(same,"serverId").is_empty()
+        let old = if !same.is_null() && (target.is_null() || joined) { same.clone() } else { target.clone() }
+        let gone = if !same.is_null() && (target.is_null() || joined) { target.clone() } else { same.clone() }
+        for row in [old.clone(),gone.clone()] {
+            if row.is_null() || queue_value(row,"fileKey").is_null() { continue }
+            if field_text(row,"serverId") != made.server || (!made.file_key.is_null() && !machine_same_key(queue_value(row,"fileKey"),made.file_key)) {
+                fault = machine_key_changed(field_text(row,"name"))
+                return false
+            }
+        }
+        updated = !field_text(old,"clientId").is_empty() && !field_text(old,"serverId").is_empty()
+        let row = old.clone()
+        if old.is_null() {
+            let id = ""
+            while id.is_empty() {
+                id = std.enc.hex_str(std.sys.Random.bytes(6) ?? return false)
+                for other in book.rows { if field_text(other,"id") == id { id = "" } }
+            }
+            let name = enroll_cut(made.name,80)
+            row = squad_fields([("id",.Str(id)),("name",.Str(if name.is_empty() { "Machine" } else { name })),("auto",.Bool(true)),("agents",.Bool(false)),
+                ("satellite",machine_texts([])),("addedAt",.Str(machine_stamp()))])
+        }
+        let id = field_text(row,"id")
+        let gone_id = field_text(gone,"id")
+        for (key,value) in [("serverId",std.json.Value.Str(made.server.clone())),("routes",std.json.Value.List { items: merge_routes(made.routes,queue_value(old,"routes")).items }),
+            ("clientId",.Str(made.client.clone())),("source",.Str(made.source.clone())),("lastSeenAt",.Str(machine_stamp())),("last",made.last.clone())] {
+            row = service_keep(row,key,value.clone())
+        }
+        let key = if !made.file_key.is_null() { made.file_key.clone() } else if !queue_value(old,"fileKey").is_null() { queue_value(old,"fileKey") } else { queue_value(gone,"fileKey") }
+        if !key.is_null() { row = service_keep(row,"fileKey",key) }
+        let windows: Vec<std.json.Value> = []
+        let hosts: Vec<str> = []
+        for from in [old.clone(),gone.clone()] {
+            let list = queue_value(from,"windows")
+            for i in 0..list.len() {
+                let window = list.at(i) ?? continue
+                if hosts.contains(field_text(window,"hostId")) { continue }
+                hosts.push(field_text(window,"hostId"))
+                windows.push(window)
+            }
+        }
+        if !windows.is_empty() { row = service_keep(row,"windows",.List { items: windows.items }) }
+        row = push_change(row,"hubLink",.Null)
+        if field_text(old,"serverId") != made.server { row = push_change(row,"extensionChatPermissions",.Null) }
+        let secrets = queue_value(queue_value(book.credentials,gone_id),"windows")
+        let own = queue_value(queue_value(book.credentials,id),"windows")
+        if own is .Object { keys, values } { for i in 0..keys.len() { secrets = push_change(secrets,keys.get(i),values.get(i).clone()) } }
+        if !gone_id.is_empty() { book.credentials = push_change(book.credentials,gone_id,.Null) }
+        let entry = squad_fields([("token",.Str(made.token.clone()))])
+        if secrets.len() > 0 { entry = push_change(entry,"windows",secrets) }
+        book.credentials = service_keep(book.credentials,id,entry)
+        let rows: Vec<std.json.Value> = []
+        for other in book.rows {
+            let name = field_text(other,"id")
+            if name == id { rows.push(row.clone()) } else if gone_id.is_empty() || name != gone_id { rows.push(other.clone()) }
+        }
+        if old.is_null() { rows.push(row.clone()) }
+        book.rows = move rows
+        kept = id.clone()
+        true
+    }
+    if !done || kept.is_empty() { return .Err(fault) }
+    // What the machine just said stands as its first sample.
+    let book = machine_book(config) ?? return .Err(fault)
+    machine_trust(config,made.route,made.server,made.token)
+    let seen = machine_seen(kept)
+    seen.server_id = made.server.clone()
+    seen.client_id = made.client.clone()
+    machine_observe(mut seen,made.route,made.status)
+    seen.checked_ms = machine_time()
+    let key = machine_binding(book,kept) ?? return .Err(fault)
+    let now = std.sys.Clock.now()
+    pages.with_mutex { mut p =>
+        let _ = p.machine_live.failures.remove(kept)
+        if !made.status.is_null() { let _ = p.machine_live.fresh.insert(kept.clone()) }
+        p.node_events.wanted.insert(kept.clone(),now + 300000000000)
+        p.node_events.reload = true
+        node_stream_notice(mut p,kept,"list")
+        p.machine_live.samples.insert(key.clone(),MachineSample { seen: seen.clone(), due: now + 10000000000, retry: 15000000000, port: if made.status.is_null() { 0 } else { made.port }, status: made.status.clone() })
+    }
+    .Ok((kept,updated))
+}
+
+// After a machine was added: its projects, and the relay it can be reached
+// through when this network is not there.
+priv fn machine_settle(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    for id in pages.with_mutex({ mut p => std.mem.replace(mut p.machine_live.fresh,Set.new<str>()).items_view().to_vec() }) {
+        let book = machine_book(config) ?? return
+        let key = machine_binding(book,id) ?? continue
+        let sample = pages.with_mutex({ mut p => p.machine_live.samples.get_cloned(key) }) ?? continue
+        let seen = sample.seen.clone()
+        let row = machine_named(book.rows,id) ?? continue
+        let token = field_text(queue_value(book.credentials,id),"token")
+        machine_remember(config,seen,queue_value(row,"last"))
+        let route = std.json.Value.parse(seen.route_key) ?? continue
+        let way = machine_choose(config,[route.clone()],[seen.server_id.clone()],token).way ?? continue
+        machine_folders(MachinePeer { id: id.clone(), server_id: seen.server_id.clone(), client_id: seen.client_id.clone(), port: way.port, token: token.clone() },mut seen)
+        let at = std.sys.Clock.now()
+        pages.with_mutex { mut p =>
+            let held = p.machine_live.samples.get_cloned(key) ?? return
+            held.seen.projects = seen.projects.clone()
+            held.seen.chats_roots = seen.chats_roots.clone()
+            held.seen.sidebar = seen.sidebar.clone()
+            held.folders_at = at
+            p.machine_live.samples.insert(key.clone(),move held)
+            node_stream_notice(mut p,id,"list")
+        }
+        if field_text(route,"kind") == "relay" { continue }
+        let relay = std.json.Value.Null
+        if machine_ask(way,"GET","/api/client-auth/connection/candidates",token,"",.Null,ENROLL_MS) is .Ok(reply) {
+            let rows: std.json.Value = if reply.status == 200 { queue_value(reply.data,"candidates") } else { .Null }
+            for i in 0..rows.len() {
+                let item = rows.at(i) ?? continue
+                if !relay.is_null() || field_text(item,"type") != "relay" || field_text(item,"serverId") != seen.server_id { continue }
+                relay = invitation_relay(seen.server_id,field_text(item,"relayUrl"),queue_value(item,"hostEncPubJwk"))
+            }
+        }
+        let saved = queue_value(row,"routes")
+        for i in 0..saved.len() { if relay.is_null() && field_text(saved.at(i) ?? .Null,"kind") == "relay" { relay = saved.at(i) ?? .Null } }
+        if relay.is_null() || !machine_relay_allowed(config,field_text(relay,"relayUrl")) { continue }
+        let _ = machine_change(config) { mut book =>
+            for row in mut book.rows {
+                if field_text(row,"id") != id || field_text(row,"clientId") != seen.client_id { continue }
+                row = service_keep(row,"routes",.List { items: merge_routes([relay.clone()],queue_value(row,"routes")).items })
+                return true
+            }
+            false
+        }
+        pages.with_mutex { mut p =>
+            // The same pairing with one more way keeps what is known.
+            let held = p.machine_live.samples.remove(key) ?? return
+            if machine_book(config) is .Some(now) { if machine_binding(now,id) is .Some(next) { p.machine_live.samples.insert(next,held.clone()) } }
+        }
+        let _ = machine_choose(config,[relay.clone()],[seen.server_id.clone()],token)
+    }
+}
+
+// Turns one saved window into a machine. Nothing is thrown away on a failure:
+// the list shows why.
+priv fn machine_link_one(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<str>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    let book = machine_book(config)?
+    let row = machine_named(book.rows,id,true)?
+    if !machine_unlinked(pages,book,row) { return .None }
+    let fault = match enroll_window(config,pages,book,row) {
+        .Ok(.Made(made)) => match machine_keep(config,pages,made,id) { .Ok((kept,_)) => return .Some(kept), .Err(reason) => reason },
+        .Ok(.Joins(target)) => {
+            if machine_absorb(config,id,target) { pages.with_mutex { mut p => let _ = p.machine_live.failures.remove(id) }; return .Some(target) }
+            machine_fault("nodes_failed","The machine record could not be changed")
+        }
+        .Err(reason) => reason,
+    }
+    pages.with_mutex { mut p => p.machine_live.failures.insert(id.clone(),fault.clone()) }
+    let old = fault.code == "needs_update"
+    if old != (field_text(row,"hubLink") == "needs_update") {
+        let _ = machine_change(config) { mut book =>
+            for row in mut book.rows { if field_text(row,"id") == id { row = push_change(row,"hubLink",if old { .Str("needs_update") } else { .Null }) } }
+            true
+        }
+    }
+    .None
+}
+
+// The windows of a second row move to the machine they already belong to.
+priv fn machine_absorb(config: Access, from: str, into: str) -> bool needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    machine_change(config) { mut book =>
+        let source = machine_named(book.rows,from,true) ?? return false
+        let target = machine_named(book.rows,into,true) ?? return false
+        let secrets = queue_value(queue_value(book.credentials,from),"windows")
+        let moving = queue_value(source,"windows")
+        for i in 0..moving.len() {
+            let window = moving.at(i) ?? continue
+            let host = field_text(window,"hostId")
+            let list: Vec<std.json.Value> = []
+            let held = queue_value(target,"windows")
+            for n in 0..held.len() { if field_text(held.at(n) ?? .Null,"hostId") != host { list.push(held.at(n) ?? continue) } }
+            list.push(window.clone())
+            target = push_change(service_keep(target,"windows",.List { items: list.items }),"removal",.Null)
+            let secret = queue_value(secrets,host)
+            if !secret.is_null() {
+                let entry = queue_value(book.credentials,into)
+                book.credentials = service_keep(book.credentials,into,push_change(entry,"windows",push_change(queue_value(entry,"windows"),host,secret.clone())))
+            }
+            target = service_keep(target,"routes",.List { items: merge_routes(window_routes(window,secret),queue_value(target,"routes")).items })
+        }
+        let rows: Vec<std.json.Value> = []
+        for row in book.rows {
+            let id = field_text(row,"id")
+            if id == into { rows.push(target.clone()) } else if id != from { rows.push(row.clone()) }
+        }
+        book.rows = move rows
+        book.credentials = push_change(book.credentials,from,.Null)
+        true
+    }
+}
+
+// One change of the machines at a time, as they can be asked for together.
+priv fn machine_turn(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + 600000000000
+    while !pages.with_mutex({ mut p => p.machine_live.busy.insert("change") }) {
+        if std.sys.Clock.now() >= until { return false }
+        std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
+    }
+    true
+}
+
+priv fn machine_turn_end(pages: std.sync.Shared<std.sync.Mutex<Pages>>) { pages.with_mutex { mut p => let _ = p.machine_live.busy.remove("change") } }
+
+// Links the saved windows that are no machines yet: one of them, or all.
+priv fn machine_link_id(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, wanted: str, refreshes: std.sync.Channel<u8>) -> Option<std.json.Value>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    if !machine_turn(pages) { return .None }
+    defer machine_turn_end(pages)
+    let book = machine_book(config)?
+    let host = ""
+    for row in book.rows {
+        let id = field_text(row,"id")
+        if (!wanted.is_empty() && id != wanted) || !machine_unlinked(pages,book,row) { continue }
+        if host.is_empty() { host = field_text(queue_value(row,"windows").at(0) ?? .Null,"hostId") }
+        let _ = machine_link_one(config,pages,id)
+    }
+    let _ = refreshes.try_send(3)
+    if wanted.is_empty() { return .None }
+    let now = machine_book(config)?
+    for row in now.rows {
+        let match_ = field_text(row,"id") == wanted
+        let windows = queue_value(row,"windows")
+        for i in 0..windows.len() { if !host.is_empty() && field_text(windows.at(i) ?? .Null,"hostId") == host { match_ = true } }
+        if match_ { return machine_shown(config,pages,field_text(row,"id")) }
+    }
+    .None
+}
+
+priv fn machine_add(config: Access, body: std.json.Value) -> Option<Result<MachineNew,MachineFault>>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let method = field_text(body,"method")
+    if method == "pairing" {
+        let link = field_text(body,"link").trim()
+        if link.is_empty() || link.len() > 16384 { return .None }
+        return .Some(enroll_pairing(config,link))
+    }
+    if method == "password" {
+        let url = field_text(body,"url").trim()
+        let given = queue_value(body,"password")
+        let password = given.as_str() ?? ""
+        if url.is_empty() || url.len() > 2000 || (!given.is_null() && given.as_str().is_none()) || password.len() > 1000 { return .None }
+        let origin = public_origin_url(url)
+        if origin.is_empty() { return .Some(.Err(machine_fault("invalid_url","Use an address such as http://192.168.1.20:3000"))) }
+        return .Some(enroll_one(config,enroll_direct(origin),[],.Password(password),"password"))
+    }
+    if method == "ssh" {
+        let destination = field_text(body,"destination").trim()
+        let port = queue_value(body,"port").as_u64() ?? return .None
+        let given = queue_value(body,"command")
+        let command = (given.as_str() ?? "").trim()
+        let install = queue_value(body,"install")
+        if destination.is_empty() || destination.len() > 300 || port == 0 || port > 65535 || (!given.is_null() && given.as_str().is_none()) ||
+            command.len() > 300 || (body.get_view("install").is_some() && !install.is_bool()) { return .None }
+        let spec = if config.node_install.is_empty() { "@openchamber/web@${config.version}" } else { config.node_install.clone() }
+        return .Some(enroll_ssh(config,destination,port,command,install == .Bool(true),spec))
+    }
+    .None
+}
+
+priv fn machine_link(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, refreshes: std.sync.Channel<u8>)
+    -> http.Response needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? std.json.Value.Null
+    if req.route_id == 1900 {
+        let bad = json(400, r#"{"error":"Name a machine","code":"invalid_request"}"#)
+        if (!body.is_object() && req.body_bytes().len != 0) || !answer_unique(body) { return bad }
+        let id = field_text(body, "id")
+        if body.get_view("id").is_some() && !ph_hex(id,12) { return bad }
+        let node = machine_link_id(config,pages,id,refreshes) ?? std.json.Value.Null
+        return json(200, "{\"node\":${node.encode()}}")
+    }
+    let bad = json(400, r#"{"error":"Name a pairing link, an address, or an SSH destination","code":"invalid_request"}"#)
+    if !machine_turn(pages) { return problem(503, "Another machine is still being added") }
+    defer machine_turn_end(pages)
+    let made = match machine_add(config,body) ?? return bad { .Ok(value) => value, .Err(fault) => return machine_answer_fault(fault) }
+    if !enroll_live(pages,.Some(meta)) { return problem(401, "Unauthorized") }
+    let (id,updated) = match machine_keep(config,pages,made,"") { .Ok(value) => value, .Err(fault) => return machine_answer_fault(fault) }
+    let _ = refreshes.try_send(3)
+    let node = machine_shown(config,pages,id) ?? return problem(503, "Machine configuration unavailable")
+    json(if updated { 200 } else { 201 }, "{\"node\":${node.encode()},\"updated\":${std.json.encode(updated)}}")
+}
+
+// Replaces the rows a caller has read. Somebody else's change in between wins.
+priv fn machine_save(config: Access, book: MachineBook, move rows: Vec<std.json.Value>) -> bool
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    machine_change(config) { mut now =>
+        if !machine_current(config,book) { return false }
+        let next: Vec<std.json.Value> = []
+        for row in rows {
+            let out = row.clone()
+            let was = machine_named(book.rows,field_text(row,"id"),true) ?? .Null
+            let live = machine_named(now.rows,field_text(row,"id"),true) ?? .Null
+            // Only what the caller changed is written over what was seen since.
+            for key in ["lastSeenAt","last"] {
+                if !live.is_null() && queue_value(row,key).encode() == queue_value(was,key).encode() { out = service_keep(out,key,queue_value(live,key)) }
+            }
+            next.push(out)
+        }
+        now.rows = move next
+        true
+    }
 }

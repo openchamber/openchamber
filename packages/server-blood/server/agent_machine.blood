@@ -131,11 +131,6 @@ priv fn agent_send(config:Access,link:AgentLink,path:str,body:Option<str>) -> Re
     }
     let lost = agent_issue(503,"The machine did not answer in time","node_unreachable")
     let peer = link.peer
-    if peer.port == 0 {
-        let .Some(answer) = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,path,body) else { return .Err(lost) }
-        return agent_answer(answer.status,answer.data)
-    }
-    if !machine_answers(peer.port,peer.server_id) { return .Err(agent_issue(503,"A different OpenChamber answers on this route now","server_mismatch")) }
     let url = "http://127.0.0.1:${peer.port}$path"
     let request = if body is .Some(data) { http.ClientRequest.post(url).with_json_body(data) } else { http.ClientRequest.get(url) }
     let .Ok(signed) = try request.with_header("Authorization","Bearer ${peer.token}") else { return .Err(lost) }

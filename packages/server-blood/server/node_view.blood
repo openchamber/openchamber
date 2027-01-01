@@ -258,16 +258,9 @@ priv fn node_view_send(req: http.Request, meta: http.RequestMeta, config: Access
     let book = machine_book(config) ?? return .Reply(away)
     if machine_named(book.rows,id).is_none() { return .Reply(node_failure(404,"node_not_found","There is no such machine.")) }
     let binding = machine_binding(book,id) ?? return .Reply(away)
-    let peer = verified_machine(config,id) ?? return .Reply(away)
+    let peer = verified_machine(config,pages,id) ?? return .Reply(away)
     if !machine_current(config,book) { return .Reply(away) }
     let body: Option<str> = if req.method() == .Post { .Some(std.text.from_utf8_slice(req.body_bytes()) ?? return .Reply(problem(400,"Invalid JSON"))) } else { .None }
-    if peer.port == 0 {
-        if route == 410 || route == 654 { return .Reply(node_failure(503,"node_unreachable","Direct connection required")) }
-        let reply = machine_request(config,0,peer.relay,peer.server_id,peer.token,path,body) ?? return .Reply(away)
-        if reply.status == 401 { return .Reply(view_refused()) }
-        if reply.status < 200 || (reply.status >= 300 && reply.status < 400) || reply.status > 599 { return .Reply(node_failure(502,"node_redirected","The machine sent an unusable answer.")) }
-        return .Reply(json(reply.status.to_u16(),reply.data.encode()))
-    }
     let url = "http://127.0.0.1:${peer.port}$path"
     let call = if body is .Some(text) { http.ClientRequest.post(url).with_json_body(text) } else { http.ClientRequest.get(url) }
     call = call.with_header("Authorization","Bearer ${peer.token}") ?? return .Reply(away)

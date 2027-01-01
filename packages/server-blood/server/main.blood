@@ -545,6 +545,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                 config.embedded_network = std.sys.Env.var("OPENCHAMBER_EMBEDDED_NETWORK") == .Some("1")
                 config.embedded_updates = std.sys.Env.var("OPENCHAMBER_EMBEDDED_UPDATES") == .Some("1")
                 config.embedded_forward = std.sys.Env.var("OPENCHAMBER_EMBEDDED_FORWARD") == .Some("1")
+                config.node_install = (std.sys.Env.var("OPENCHAMBER_NODE_INSTALL_SPEC") ?? "").trim()
                 config.embedded_guests = path_env("OPENCHAMBER_EMBEDDED_GUESTS") ?? ""
                 if !config.embedded_guests.is_empty() {
                     provide { ImageData } {

@@ -126,7 +126,7 @@ test "pairing waits for a machine that just started and takes back access it doe
                 if at.name == "old" {
                     assert body.contains("\"name\":\"Studio\"")
                     let .Some(book) = machine_book(config) else { assert false; return }
-                    assert verified_machine(config,field_text(book.rows[0],"id")).is_none()
+                    assert verified_machine(config,pages,field_text(book.rows[0],"id")).is_none()
                 }
             } }
         } }

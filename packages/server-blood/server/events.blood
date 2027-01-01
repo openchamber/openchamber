@@ -322,6 +322,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
             }
         }
     }
+    pages.with_mutex { mut p => node_event_publish(mut p,payload) }
     let admission = pages.with_mutex { mut p => p.quiet.admit(payload, now / 1000000) }
     // Core can send a session delta or completion with no location. Bind
     // just the directory delivery to the same placement checked at admission.
@@ -349,9 +350,6 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     if admission.settled is .Some(end) { lead_sleep_settled(pages, queue, end) }
     if !admission.forward { return }
     let .Some(delivery) = e.hub.accept(.Host, block, placement) else { return }
-    if delivery.audience == config.root {
-        pages.with_mutex { mut p => node_event_publish(mut p,config.root,payload) }
-    }
     let heard = observe_event(pages, payload)
     pages.with_mutex { mut p => goal_observe(mut p,payload) }
     if !config.inside.permission.is_empty() { pages.with_mutex { mut p => space_chat_seen(mut p,payload) } }

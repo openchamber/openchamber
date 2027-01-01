@@ -48,7 +48,7 @@ priv struct ProjectReceipt {
 // Only called after the native adapter verified the proof against the server ID.
 // A changed encryption key needs a new pairing even with a valid signature.
 priv fn project_pin_key(config: Access, peer: MachinePeer, proof: std.json.Value) -> bool
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let book = machine_book(config) ?? return false
     let node = machine_named(book.rows, peer.id) ?? return false
     if field_text(node, "serverId") != peer.server_id || field_text(node, "clientId") != peer.client_id ||
@@ -84,7 +84,7 @@ priv fn project_destination(path: str) -> bool {
 }
 
 priv fn project_match(config: Access, root: ocfiles.Root, peer: MachinePeer, identity: str, rows: std.json.Value) -> http.Response
-    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, http.Client } {
+    needs { std.sys.Clock, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, http.Client } {
     let checkouts: Vec<str> = []
     for i in 0..rows.len() {
         let .Some(row) = rows.at_view(i) else { continue }
@@ -512,7 +512,7 @@ priv fn project_send(req: http.Request, meta: http.RequestMeta, access: Access,
         return json(200, "{\"projects\":[${std.text.join(projects, ",")}],\"chatsRoots\":${chats_report(config)}}")
     }
     let id = req.param(0) ?? return problem(400, "Missing machine")
-    let peer = verified_machine(config, id) ?? return problem(409, "Machine connection not verified")
+    let peer = verified_machine(config,pages,id) ?? return problem(409, "Machine connection not verified")
     let projects = machine_json(peer, "/api/openchamber/node/projects", .None) ?? return problem(409, "Project list unavailable")
     let rows = projects.get("projects") ?? .Null
     if !rows.is_array() || rows.len() > 4096 { return problem(409, "Invalid project list") }
@@ -580,7 +580,7 @@ priv fn project_send(req: http.Request, meta: http.RequestMeta, access: Access,
         envelope = .Some(move wire)
     }
     if cloned || envelope.is_some() {
-        let current = verified_machine(config, id) ?? return problem(409, "Machine connection lost")
+        let current = verified_machine(config,pages,id) ?? return problem(409, "Machine connection lost")
         if current.server_id != peer.server_id || current.client_id != peer.client_id || !call_live(pages, meta) {
             return problem(409, "Machine connection changed")
         }
@@ -604,7 +604,7 @@ priv fn project_send(req: http.Request, meta: http.RequestMeta, access: Access,
         if machine_action_guard(req, config) is .Some(answer) { return answer }
         if !project_source_current(config, root) { return problem(403, "Project not authorized") }
         if network {
-            let linked = verified_machine(config, id) ?? return problem(409, "Machine connection lost")
+            let linked = verified_machine(config,pages,id) ?? return problem(409, "Machine connection lost")
             if linked.client_id != current.client_id || linked.server_id != current.server_id ||
                 clone_source_url(root.path) != .Some(url.clone()) || refusal(config, root.path, false).is_some() {
                 return problem(409, "Project transfer authorization changed")

@@ -172,7 +172,7 @@ priv fn node_background(id: u32) -> bool {
 priv fn node_background_allowed(req: http.Request, config: Access) -> bool
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let route = req.route_id
-    if !node_background(route) || !config.managed || config.supervised.is_some() || !config.queue_root.is_empty() ||
+    if !node_background(route) || !schedule_core(config) || config.supervised.is_some() || !config.queue_root.is_empty() ||
         config.checkout_pin.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() ||
         req.header("cookie").is_some() || req.header("x-openchamber-settings-global").is_some() { return false }
     let peer = hub(req,config) ?? return false
@@ -286,7 +286,7 @@ priv fn paired_create(req: http.Request, config: Access) -> bool
 
 priv fn paired_here(req: http.Request, config: Access) -> bool
     needs { std.sys.Fs,std.os.Libc,occapabilities.Idna,ocpairing.Native,std.sys.Clock } {
-    if !node_create(req) || !config.managed || config.supervised.is_some() || !config.satellite.is_empty() ||
+    if !node_create(req) || !schedule_core(config) || config.supervised.is_some() || !config.satellite.is_empty() ||
         !config.move_session.is_empty() || !directory_present(req) || request_folder(req) != config.root ||
         !valid_profile(config) || !session_project_json(req) || req.query().len != 0 { return false }
     let peer = hub(req,config) ?? return false
@@ -516,24 +516,7 @@ priv fn node_oauth(req: http.Request, config: Access, pages: std.sync.Shared<std
     }
     let denied = problem(403, "Machine not authorized")
     let book = machine_book(config) ?? return .Reply(denied)
-    let peer = verified_machine(config, id) ?? return .Reply(denied)
-    if peer.port == 0 {
-        if node_background(req.route_id) || req.route_id == 184 { return node_relay_background(req,config,book,peer,root,path) }
-        if !creating { return .Reply(problem(503, "Direct connection required")) }
-        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Reply(problem(400,"Invalid JSON"))
-        let wire = node_create_body(folder,root,body) ?? return .Reply(problem(403,"Directory not authorized"))
-        if wire.len() > 65536 { return .Reply(problem(413,"Request too large")) }
-        if root.is_empty() || !machine_current(config,book) { return .Reply(denied) }
-        let result = machine_request(config,0,peer.relay,peer.server_id,peer.token,path,.Some(wire),false,false,root)
-            ?? return .Reply(problem(502,"Machine unavailable"))
-        if !machine_current(config,book) { return .Reply(denied) }
-        if result.status == 200 || result.status == 201 {
-            if !result.data.is_object() { return .Reply(problem(502,"Invalid machine answer")) }
-            return .Reply(json(result.status.to_u16(),node_answer(id,return_view(config,id,result.data)).encode()))
-        }
-        if result.status >= 400 && result.status <= 599 { return .Reply(json(result.status.to_u16(),result.data.encode())) }
-        return .Reply(problem(502,"Machine unavailable"))
-    }
+    let peer = verified_machine(config,pages,id) ?? return .Reply(denied)
     let url = "http://127.0.0.1:${peer.port}$path"
     let request = if creating {
         let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Reply(problem(400,"Invalid JSON"))
