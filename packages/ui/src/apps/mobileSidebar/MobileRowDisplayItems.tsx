@@ -16,6 +16,8 @@ export const MobileRowDisplayItems: React.FC<{ hasMachines: boolean }> = ({ hasM
   const setDetailedZoneRows = useSessionDisplayStore((state) => state.setDetailedZoneRows);
   const groupWorktreeSessions = useSessionDisplayStore((state) => state.groupWorktreeSessions);
   const setGroupWorktreeSessions = useSessionDisplayStore((state) => state.setGroupWorktreeSessions);
+  const showEmptyWorktrees = useSessionDisplayStore((state) => state.showEmptyWorktrees);
+  const setShowEmptyWorktrees = useSessionDisplayStore((state) => state.setShowEmptyWorktrees);
   const worktreeNameByBranch = useSessionDisplayStore((state) => state.worktreeNameByBranch);
   const setWorktreeNameByBranch = useSessionDisplayStore((state) => state.setWorktreeNameByBranch);
   const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
@@ -48,6 +50,10 @@ export const MobileRowDisplayItems: React.FC<{ hasMachines: boolean }> = ({ hasM
       {item('group-worktrees', 'sessions.sidebar.header.displayMode.groupWorktreeSessions', groupWorktreeSessions, () => {
         setGroupWorktreeSessions(!groupWorktreeSessions);
         void updateDesktopSettings({ sidebarGroupWorktreeSessions: !groupWorktreeSessions });
+      })}
+      {item('empty-worktrees', 'sessions.sidebar.header.displayMode.showEmptyWorktrees', showEmptyWorktrees, () => {
+        setShowEmptyWorktrees(!showEmptyWorktrees);
+        void updateDesktopSettings({ sidebarShowEmptyWorktrees: !showEmptyWorktrees });
       })}
       {item('branch-names', 'sessions.sidebar.header.displayMode.worktreeNameByBranch', worktreeNameByBranch, () => {
         setWorktreeNameByBranch(!worktreeNameByBranch);

@@ -73,7 +73,8 @@ Invariants:
   The worktree's own pin stays reachable from those rows: `worktreePin` on the
   row adds "Pin worktree to" beside the session's "Pin to" (`worktreePin.ts`),
   and neither changes the other.
-  Empty groups remain available for drafts and workspace actions.
+  Empty groups remain available for drafts and workspace actions, unless "Show
+  empty worktrees" is off (`list/useVisibleWorktreeSections.ts`).
   `list/sessionRowProjection.ts` owns their pin, folder and draft projections;
   `sessionRowFolders.ts` owns timeline folder projection and whole-work selection.
 

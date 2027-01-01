@@ -105,6 +105,8 @@ export function SidebarHeader(props: Props): React.ReactNode {
   const setDetailedZoneRows = useSessionDisplayStore((state) => state.setDetailedZoneRows);
   const groupWorktreeSessions = useSessionDisplayStore((state) => state.groupWorktreeSessions);
   const setGroupWorktreeSessions = useSessionDisplayStore((state) => state.setGroupWorktreeSessions);
+  const showEmptyWorktrees = useSessionDisplayStore((state) => state.showEmptyWorktrees);
+  const setShowEmptyWorktrees = useSessionDisplayStore((state) => state.setShowEmptyWorktrees);
   const worktreeNameByBranch = useSessionDisplayStore((state) => state.worktreeNameByBranch);
   const setWorktreeNameByBranch = useSessionDisplayStore((state) => state.setWorktreeNameByBranch);
   const projectSortOrder = useSessionDisplayStore((state) => state.projectSortOrder);
@@ -207,6 +209,10 @@ export function SidebarHeader(props: Props): React.ReactNode {
       {toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.groupWorktreeSessions', icon: 'worktree' }, groupWorktreeSessions, () => {
         setGroupWorktreeSessions(!groupWorktreeSessions);
         void updateDesktopSettings({ sidebarGroupWorktreeSessions: !groupWorktreeSessions });
+      })}
+      {toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.showEmptyWorktrees', icon: 'eye' }, showEmptyWorktrees, () => {
+        setShowEmptyWorktrees(!showEmptyWorktrees);
+        void updateDesktopSettings({ sidebarShowEmptyWorktrees: !showEmptyWorktrees });
       })}
       {toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.worktreeNameByBranch', icon: 'git-branch' }, worktreeNameByBranch, () => {
         setWorktreeNameByBranch(!worktreeNameByBranch);
