@@ -1,0 +1,186 @@
+namespace server
+
+priv const WEB_TEST_COOKIE: str = "oc_ui_session_4321=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+
+priv fn web_test_big() -> str {
+    let out = ""
+    for _ in 0..80 { out.push("0123456789abcdefghijklmnopqrstuvwxyz") }
+    out
+}
+
+priv layer AnswerBase: http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/hello", 1)?
+        b.add(http.Method.Get, "/big", 2)?
+        b.add(http.Method.Get, "/api/small", 3)?
+        b.add(http.Method.Get, "/api/locked", 4)?
+        b.add(http.Method.Get, "/api/status", 5)?
+        b.add(http.Method.Get, "/api/fs/home", 6)?
+        b.add(http.Method.Put, "/api/config/settings", 851)?
+        b.add(http.Method.Put, "/api/config/model-visibility", 151)?
+        b.add(http.Method.Put, "/api/config/skills-catalog-settings", 1677)?
+        b.add(http.Method.Put, "/api/behavior/settings", 1653)?
+        b.add(http.Method.Put, "/api/config/provider-icon/{provider}", 1773)?
+        b.add(http.Method.Put, "/api/config/provider-account-switch/{provider}", 1775)?
+    }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let route = req.route_id
+        if route == 1 { return .Reply(http.Response.text(200, "hello")) }
+        if route == 2 { return .Reply(http.Response.text(200, web_test_big())) }
+        if route == 3 { return .Reply(http.Response.text(200, "small")) }
+        if route == 4 { return .Reply(http.Response { status: 401, content_type: "application/json; charset=utf-8", headers: "",
+            body: .Text(r#"{"error":"Authentication required"}"#) }) }
+        if route == 5 { return .Reply(json(200, r#"{"ok":true}"#)) }
+        if route == 6 { return .Reply(json(200, r#"{"ok":true}"#)) }
+        .Reply(http.Response.text(200, std.text.from_utf8_slice(req.body_bytes()) ?? ""))
+    }
+}
+
+priv layer OriginBase(config: Access): http.Exchange
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/health", 1)?
+        b.add(http.Method.Put, "/api/config/settings", 851)?
+    }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        admission(req, config, BrowserSession {})
+    }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if req.route_id == 851 { return .Reply(http.Response.text(200, std.text.from_utf8_slice(req.body_bytes()) ?? "")) }
+        .Reply(http.Response.text(200, "ok"))
+    }
+}
+
+test "WebAnswer adds an ETag and answers a matching If-None-Match with 304" {
+    let rules = WebRules { ended: WEB_TEST_COOKIE }
+    provide { AnswerBase, WebAnswer(rules) } {
+        let app = http.TestServer.new()?
+        let first = app.call(http.TestReq.get("/hello").host("localhost:4321"))
+        assert first.status == 200
+        assert std.text.from_utf8_slice(first.body)? == "hello"
+        let tags = first.headers_all("etag")
+        assert tags.len() == 1
+        let tag = tags[0].clone()
+        assert !tag.is_empty() && tag.starts_with("W/")
+        let again = app.call(http.TestReq.get("/hello").host("localhost:4321").header("if-none-match", tag.clone()))
+        assert again.status == 304
+        assert again.body.is_empty()
+    }
+}
+
+test "WebAnswer squeezes only bodies above 1024 bytes and only when gzip is accepted" {
+    let rules = WebRules { ended: WEB_TEST_COOKIE }
+    provide { AnswerBase, WebAnswer(rules) } {
+        let app = http.TestServer.new()?
+        let plain = app.call(http.TestReq.get("/big").host("localhost:4321"))
+        assert plain.status == 200
+        assert !plain.has_header("content-encoding")
+        let zipped = app.call(http.TestReq.get("/big").host("localhost:4321").header("accept-encoding", "gzip"))
+        assert zipped.header("content-encoding") == .Some("gzip")
+        let unpacked = std.compress.gzip.decompress(zipped.body, 100000) ?? []
+        assert std.text.from_utf8_slice(unpacked)? == web_test_big()
+        let refused = app.call(http.TestReq.get("/big").host("localhost:4321").header("accept-encoding", "gzip;q=0"))
+        assert !refused.has_header("content-encoding")
+        let small = app.call(http.TestReq.get("/api/small").host("localhost:4321").header("accept-encoding", "gzip"))
+        assert !small.has_header("content-encoding")
+        assert std.text.from_utf8_slice(small.body)? == "small"
+    }
+}
+
+test "WebAnswer gives settings writes the JSON body express.json gave them" {
+    let rules = WebRules { ended: WEB_TEST_COOKIE }
+    provide { AnswerBase, WebAnswer(rules) } {
+        let app = http.TestServer.new()?
+        let base = http.TestReq.put("/api/config/settings").host("localhost:4321")
+        let wrong = app.call(base.clone().header("content-type", "text/plain").body_text("not json"))
+        assert wrong.status == 200 && std.text.from_utf8_slice(wrong.body)? == "{}"
+        let empty = app.call(base.clone().header("content-type", "application/json").body_text(""))
+        assert empty.status == 200 && std.text.from_utf8_slice(empty.body)? == "{}"
+        let bom = app.call(base.clone().header("content-type", "application/json")
+            .body_text("\u{feff}{\"a\":1}"))
+        assert bom.status == 200 && std.text.from_utf8_slice(bom.body)? == "{\"a\":1}"
+        let twice = app.call(base.clone().header("content-type", "application/json")
+            .body_text(r#"{"a":1,"a":2}"#))
+        assert twice.status == 200 && std.text.from_utf8_slice(twice.body)? == r#"{"a":2}"#
+        let broken = app.call(base.clone().header("content-type", "application/json").body_text("{"))
+        assert broken.status == 400
+        let kind = broken.header("content-type") ?? ""
+        assert kind.starts_with("text/html")
+        let page = std.text.from_utf8_slice(broken.body) ?? ""
+        assert page.starts_with("<!DOCTYPE html>")
+        for path in ["/api/config/model-visibility", "/api/config/skills-catalog-settings",
+            "/api/behavior/settings", "/api/config/provider-icon/one", "/api/config/provider-account-switch/one"] {
+            let reply = app.call(http.TestReq.put(path).host("localhost:4321").header("content-type", "text/plain").body_text("x"))
+            assert reply.status == 200 && std.text.from_utf8_slice(reply.body)? == "{}"
+        }
+    }
+}
+
+test "WebAnswer writes the sign-in refusal in the old words and ends the cookie" {
+    let rules = WebRules { ended: WEB_TEST_COOKIE }
+    provide { AnswerBase, WebAnswer(rules) } {
+        let app = http.TestServer.new()?
+        let plain = app.call(http.TestReq.get("/api/locked").host("localhost:4321").header("accept", "text/html"))
+        assert plain.status == 401
+        assert std.text.from_utf8_slice(plain.body)? == "Authentication required"
+        assert plain.header("set-cookie") == .Some(WEB_TEST_COOKIE)
+        let json = app.call(http.TestReq.get("/api/locked").host("localhost:4321").header("accept", "application/json"))
+        assert json.status == 401
+        assert std.text.from_utf8_slice(json.body)? == r#"{"error":"UI authentication required","locked":true}"#
+        assert json.header("set-cookie") == .Some(WEB_TEST_COOKIE)
+        assert !json.has_header("x-oc-signed-out")
+        let shared = app.call(http.TestReq.get("/api/status").host("localhost:4321"))
+        assert !shared.has_header("cache-control")
+        let cached = app.call(http.TestReq.get("/api/fs/home").host("localhost:4321"))
+        assert cached.header("cache-control") == .Some("no-store")
+    }
+}
+
+test "WebAnswer puts CORS on app origins only and handles their preflight" {
+    let rules = WebRules { ended: WEB_TEST_COOKIE }
+    provide { AnswerBase, WebAnswer(rules) } {
+        let app = http.TestServer.new()?
+        let own = app.call(http.TestReq.get("/hello").host("localhost:4321").header("origin", "openchamber-ui://app"))
+        assert own.status == 200
+        assert own.header("access-control-allow-origin") == .Some("openchamber-ui://app")
+        assert own.header("access-control-allow-credentials") == .Some("true")
+        let android = app.call(http.TestReq.get("/hello").host("localhost:4321").header("origin", "https://localhost"))
+        assert android.header("access-control-allow-origin") == .Some("https://localhost")
+        let foreign = app.call(http.TestReq.get("/hello").host("localhost:4321").header("origin", "https://evil.example"))
+        assert foreign.status == 200
+        assert !foreign.has_header("access-control-allow-origin")
+        let ask = app.call(http.TestReq.options("/hello").host("localhost:4321").header("origin", "openchamber-ui://app")
+            .header("access-control-request-method", "PUT").header("access-control-request-headers", "authorization, x-token"))
+        assert ask.status == 204
+        assert ask.header("access-control-allow-origin") == .Some("openchamber-ui://app")
+        assert ask.header("access-control-allow-headers") == .Some("authorization, x-token")
+        let other = app.call(http.TestReq.options("/hello").host("localhost:4321").header("origin", "https://evil.example")
+            .header("access-control-request-method", "PUT"))
+        assert other.status != 204
+        assert !other.has_header("access-control-allow-origin")
+    }
+}
+
+test "origins refuse a foreign write, not a foreign read, and keep the WebSocket rule" {
+    let config = Access { root: "/root", port: 4321, token: "owner", upstream: 0 }
+    let rules = WebRules { ended: WEB_TEST_COOKIE }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+        provide { OriginBase(config), WebAnswer(rules) } {
+            let app = http.TestServer.new()?
+            let read = app.call(http.TestReq.get("/health").host("localhost:4321").header("origin", "https://evil.example")
+                .header("sec-fetch-site", "cross-site"))
+            assert read.status == 200
+            let write = app.call(http.TestReq.put("/api/config/settings").host("localhost:4321")
+                .header("origin", "https://evil.example").header("sec-fetch-site", "cross-site").body_json(r#"{"a":1}"#))
+            assert write.status == 403
+            assert std.text.from_utf8_slice(write.body)?.contains("Cross-origin request denied")
+            let bearer = app.call(http.TestReq.put("/api/config/settings").host("localhost:4321")
+                .header("origin", "https://evil.example").bearer("owner").body_json(r#"{"a":1}"#))
+            assert bearer.status == 200
+            let socket = app.call(http.TestReq.get("/health").host("localhost:4321").header("upgrade", "websocket")
+                .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==").header("origin", "https://evil.example"))
+            assert socket.status == 403
+            assert std.text.from_utf8_slice(socket.body)?.contains("Cross-origin request denied")
+        }
+    }
+}

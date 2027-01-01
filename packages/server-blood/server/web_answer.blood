@@ -1,0 +1,407 @@
+namespace server
+
+// What Express and its middleware did around every handler of the old server:
+// headers, ETag, compression, the words of a refused sign-in and how a JSON
+// body is read. One place for all addresses, handlers do not repeat it.
+
+priv const WEB_ORIGINS: [str; 4] = ["openchamber-ui://app", "capacitor://localhost", "http://localhost", "https://localhost"]
+priv const WEB_CORS_HEADERS: str = "Content-Type,Authorization,Accept,X-Requested-With,Cache-Control,X-OpenCode-Directory,X-OpenCode-Directory-Encoding,Ngrok-Skip-Browser-Warning,CF-Access-Client-Id,CF-Access-Client-Secret,X-OpenChamber-Surface,X-OpenChamber-Provider,X-OpenChamber-Model,X-OpenChamber-Part-Shells,X-OpenChamber-Roots-Only,X-OpenChamber-Machine-Head,X-OpenChamber-Settings-Global"
+priv const WEB_SQUEEZE_FROM: u64 = 1024
+
+priv struct WebRules {
+    frames: str = "",
+    // Development pages on any local port may call this server.
+    dev: bool = false,
+    squeeze: bool = true,
+    squeeze_api: bool = true,
+    // The Set-Cookie that ends a browser session, empty without a password.
+    ended: str = "",
+}
+
+// Same browser write rule as the old common-request-middleware: app origins,
+// a same-host http(s) origin, or a missing Origin pass; cross-site does not.
+priv fn web_write_origin(fields: http.ClientHeaders, dev: bool) -> bool {
+    let origin = fields.get("origin")
+    if origin is .Some(value) && web_origin(value, dev) { return true }
+    if fields.get("sec-fetch-site") == .Some("cross-site") { return false }
+    let .Some(origin_value) = origin else { return true }
+    let forwarded = (fields.get("x-forwarded-host") ?? "").split(",")[0].trim()
+    let host = if forwarded.is_empty() { (fields.get("host") ?? "").trim() } else { forwarded.clone() }
+    if host.is_empty() { return false }
+    let authority = std.text.ascii_lower_str(host)
+    origin_value == "https://$authority" || origin_value == "http://$authority"
+}
+
+// What the answer needs to know about its request.
+priv struct WebAsk {
+    id: u64 = 0,
+    path: str = "",
+    read: bool = false,
+    head: bool = false,
+    accept: str = "",
+    codings: str = "",
+    known: str = "",
+    reload: bool = false,
+    origin: str = "",
+    wanted: str = "",
+}
+
+priv fn web_flag(name: str) -> str needs { std.sys.Env } { std.text.ascii_lower_str((std.sys.Env.var(name) ?? "").trim()) }
+priv fn web_on(name: str) -> bool needs { std.sys.Env } {
+    let value = web_flag(name)
+    value == "1" || value == "true"
+}
+
+// "*" or http(s)://host with an optional port, as in the old server.
+priv fn web_frame(source: str) -> bool {
+    if source == "*" { return true }
+    let lower = std.text.ascii_lower_str(source)
+    let rest = if lower.starts_with("https://") { lower[8..lower.len()].clone() }
+        else if lower.starts_with("http://") { lower[7..lower.len()].clone() } else { return false }
+    let parts = rest.split(":")
+    if parts.len() > 2 || parts[0].is_empty() { return false }
+    for c in parts[0].chars() { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-') { return false } }
+    if parts.len() == 1 || parts[1] == "*" { return true }
+    if parts[1].is_empty() || parts[1].len() > 5 { return false }
+    for c in parts[1].chars() { if !(c >= '0' && c <= '9') { return false } }
+    true
+}
+
+priv fn web_rules(config: Access) -> WebRules needs { std.sys.Env } {
+    let dev = (std.sys.Env.var("OPENCHAMBER_ELECTRON_DEV") ?? "") == "1" || (std.sys.Env.var("OPENCHAMBER_ALLOW_DEV_ORIGINS") ?? "") == "1"
+    let frames = "frame-ancestors 'self' openchamber-ui://app capacitor://localhost https://localhost"
+    if dev { frames.push(" http://127.0.0.1:* http://localhost:*") }
+    for part in (std.sys.Env.var("OPENCHAMBER_FRAME_ANCESTORS") ?? "").replace(",", " ").replace("\t", " ").replace("\n", " ").split(" ") {
+        if web_frame(part) { frames.push(" $part") }
+    }
+    let desktop = config.runtime == "desktop"
+    let api = web_flag("OPENCHAMBER_COMPRESS_API")
+    let off = api == "0" || api == "false"
+    WebRules {
+        frames, dev, squeeze: !desktop,
+        squeeze_api: !web_on("OPENCHAMBER_SKIP_API_COMPRESSION") && !off,
+        ended: if config.web_session && !config.open_ui {
+            "oc_ui_session_${config.port}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+        } else { "" },
+    }
+}
+
+// Apps whose pages come from their own origin.
+priv fn web_origin(origin: str, dev: bool) -> bool {
+    for known in WEB_ORIGINS { if origin == known { return true } }
+    if !dev { return false }
+    for prefix in ["http://localhost:", "https://localhost:", "http://127.0.0.1:", "https://127.0.0.1:"] {
+        if !origin.starts_with(prefix) || origin.len() == prefix.len() { continue }
+        let digits = true
+        for c in origin[prefix.len()..origin.len()].chars() { if !(c >= '0' && c <= '9') { digits = false } }
+        if digits { return true }
+    }
+    false
+}
+
+priv fn web_ask(meta: http.RequestMeta, req: http.Request) -> WebAsk {
+    let read = req.method() == http.Method.Get || req.method() == http.Method.Head
+    let cache = std.text.ascii_lower_str(req.header("cache-control") ?? "")
+    let reload = false
+    for part in cache.split(",") { if part.trim() == "no-cache" { reload = true } }
+    WebAsk {
+        id: meta.request_id, path: std.text.from_utf8_slice(req.path()) ?? "", read, head: req.method() == http.Method.Head,
+        accept: req.header("accept") ?? "", codings: req.header("accept-encoding") ?? "",
+        known: if read { req.header("if-none-match") ?? "" } else { "" }, reload,
+        origin: req.header("origin") ?? "", wanted: req.header("access-control-request-headers") ?? "",
+    }
+}
+
+// Only answers a browser can keep in a smaller form.
+priv fn web_squeezable(kind: str) -> bool {
+    let name = std.text.ascii_lower_str(kind.split(";")[0].trim())
+    name.starts_with("text/") && name != "text/event-stream" || name == "application/json" || name == "application/javascript" ||
+        name == "application/xml" || name == "application/wasm" || name == "image/svg+xml" || name == "font/ttf" || name == "font/otf" ||
+        name.ends_with("+json") || name.ends_with("+xml") || name.ends_with("+text")
+}
+
+priv fn web_squeezes(rules: WebRules, ask: WebAsk, kind: str, cache: str, ranged: bool) -> bool {
+    let api = ask.path == "/api" || ask.path.starts_with("/api/")
+    let stream = false
+    for event in ["/api/event", "/api/global/event", "/api/notifications/stream", "/api/openchamber/events", "/api/openchamber/realtime-proxy/sse"] {
+        if ask.path == event { stream = true }
+    }
+    rules.squeeze && (!api || rules.squeeze_api) && !stream && !ranged && !ask.accept.contains("text/event-stream") &&
+        web_squeezable(kind) && !std.text.ascii_lower_str(cache).contains("no-transform")
+}
+
+priv fn web_takes_gzip(codings: str) -> bool {
+    for raw in codings.split(",") {
+        let parts = raw.split(";")
+        if !parts[0].trim().eq_ignore_ascii_case("gzip") { continue }
+        if parts.len() == 1 { return true }
+        let q = parts[1].trim()
+        return !(q == "q=0" || q == "q=0.0" || q == "q=0.00" || q == "q=0.000")
+    }
+    false
+}
+
+// Both sides may carry the weak mark.
+priv fn web_known(known: str, tag: str) -> bool {
+    if known.trim() == "*" { return true }
+    let plain = tag.replace("W/", "")
+    for part in known.split(",") { if part.trim().replace("W/", "") == plain { return true } }
+    false
+}
+
+// Handlers name a missing sign-in in several ways. The old server had one gate
+// and one answer for all of /api, and it ended the cookie that did not count.
+priv fn web_sign_in(rules: WebRules, ask: WebAsk, move res: http.Response) -> http.Response {
+    if res.status != 401 || !ask.path.starts_with("/api/") { return res }
+    let .Text(text) = res.body else { return res }
+    if text != r#"{"error":"Authentication required"}"# && text != r#"{"error":"UI authentication required","locked":true}"# &&
+        text != r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"# { return res }
+    let out = if ask.accept.contains("application/json") {
+        http.Response { status: 401, content_type: "application/json; charset=utf-8", headers: "",
+            body: .Text(r#"{"error":"UI authentication required","locked":true}"#) }
+    } else { http.Response.text(401, "Authentication required") }
+    // Routes.on_send drops every cookie it does not know, web_head puts this one back.
+    if rules.ended.is_empty() { out } else { out.with_header("X-Oc-Signed-Out", "1") }
+}
+
+// Everything that needs the whole body: res.send() of Express, then compression.
+priv fn web_reply(rules: WebRules, ask: WebAsk, move given: http.Response) -> http.Response {
+    let res = web_sign_in(rules, ask, move given)
+    if res.body is .SizedEmpty(_) || res.body.is_empty() || res.status < 200 || res.status == 204 || res.status == 304 { return res }
+    if res.header("etag").is_none() && res.header("content-range").is_none() && res.header("content-encoding").is_none() {
+        let hash = std.enc.base64_str(std.crypto.sha1(res.body.as_bytes()), .StandardNoPad)
+        let size = res.body.len()
+        res = res.with_header("ETag", "W/\"${web_hex(size)}-$hash\"")
+    }
+    if ask.read && !ask.reload && !ask.known.is_empty() && res.status < 300 && web_known(ask.known, res.header("etag") ?? "") {
+        res.status = 304
+        res.content_type = ""
+        res.body = .Empty
+        return res
+    }
+    if !ask.head && res.body.len() >= WEB_SQUEEZE_FROM && web_takes_gzip(ask.codings) && res.header("content-encoding").is_none() &&
+        web_squeezes(rules, ask, res.content_type, res.header("cache-control") ?? "", res.header("content-range").is_some()) {
+        let small = std.compress.gzip.compress(res.body.as_bytes())
+        res.body = .Bytes(move small)
+        res = res.with_header("Content-Encoding", "gzip")
+    }
+    res
+}
+
+priv fn web_hex(value: u64) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let rest = value
+    loop {
+        let at = rest % 16
+        out = "${digits[at..at + 1]}$out"
+        rest = rest / 16
+        if rest == 0 { break }
+    }
+    out
+}
+
+// Answers the old server asked browsers not to keep. Everything else had no
+// Cache-Control. Compare with Cache-Control in packages/web/server/lib.
+priv fn web_private(path: str) -> bool {
+    for prefix in ["/api/openchamber-account", "/api/openchamber/nodes", "/api/openchamber/node/", "/api/client-auth/", "/api/quota/",
+        "/api/fs/", "/api/git/", "/api/source-control/", "/api/guests", "/api/guest-files/", "/api/browser-control/", "/api/desktop/",
+        "/api/config/themes/", "/api/provider/", "/api/integration/", "/api/mcp/", "/api/session-drafts/", "/api/push/", "/api/preview/",
+        "/api/openchamber/sessions/", "/api/secrets"] {
+        if path.starts_with(prefix) { return true }
+    }
+    path == "/api/openchamber/update-shells" || path == "/api/permission-auto-accept" || !path.starts_with("/api/")
+}
+
+priv fn web_vary(mut headers: http.ClientHeaders, name: str) {
+    let old = headers.get("vary") ?? ""
+    for part in old.split(",") { if part.trim() == "*" || part.trim().eq_ignore_ascii_case(name) { return } }
+    headers.set("vary", if old.is_empty() { name } else { "$old, $name" }) ?? ()
+}
+
+// The requested names, when every one is a plain header name.
+priv fn web_wanted(value: str) -> Option<str> {
+    let out: Vec<str> = []
+    for raw in value.split(",") {
+        let name = raw.trim()
+        if name.is_empty() || name == "*" { return .None }
+        for c in name.chars() {
+            if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' { continue }
+            let plain = false
+            for token in "!#$%&'*+.^_`|~-".chars() { if token == c { plain = true } }
+            if !plain { return .None }
+        }
+        out.push(name.clone())
+    }
+    .Some(std.text.join(out, ", "))
+}
+
+priv fn web_cors(rules: WebRules, ask: WebAsk, mut headers: http.ClientHeaders) {
+    if !web_origin(ask.origin, rules.dev) {
+        // Sandboxed pages have the origin "null" and keep their own answer.
+        if headers.get("access-control-allow-origin") != .Some("null") { headers.remove("access-control-allow-origin") }
+        return
+    }
+    let names = WEB_CORS_HEADERS.clone()
+    if ask.origin == "openchamber-ui://app" && !ask.wanted.is_empty() { if web_wanted(ask.wanted) is .Some(list) { names = list.clone() } }
+    headers.set("access-control-allow-origin", ask.origin) ?? ()
+    headers.set("access-control-allow-credentials", "true") ?? ()
+    headers.set("access-control-allow-methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS") ?? ()
+    headers.set("access-control-allow-headers", names) ?? ()
+    headers.set("access-control-expose-headers", "content-length,content-encoding,x-next-cursor,x-openchamber-error,x-file-encoding,x-openchamber-file-type") ?? ()
+    headers.set("access-control-max-age", "7200") ?? ()
+    web_vary(mut headers, "Origin")
+    web_vary(mut headers, "Access-Control-Request-Headers")
+}
+
+priv fn web_head(rules: WebRules, ask: WebAsk, mut head: http.ResponseHead) {
+    head.headers.set("x-robots-tag", "noindex, nofollow") ?? ()
+    if !ask.path.starts_with("/api/preview/proxy/") {
+        // A handler that set its own value meant it.
+        for (name, value) in [("x-content-type-options", "nosniff"), ("referrer-policy", "same-origin"), ("content-security-policy", rules.frames.clone())] {
+            if head.headers.get(name).is_none() { head.headers.set(name, value) ?? () }
+        }
+    }
+    web_cors(rules, ask, mut head.headers)
+    if head.status == 401 && !rules.ended.is_empty() && ask.path.starts_with("/api/") && head.headers.get("x-oc-signed-out").is_some() {
+        head.headers.set("set-cookie", rules.ended) ?? ()
+    }
+    head.headers.remove("x-oc-signed-out")
+    if head.headers.get("cache-control") == .Some("no-store") && !web_private(ask.path) { head.headers.remove("cache-control") }
+    if web_squeezes(rules, ask, head.headers.get("content-type") ?? "", head.headers.get("cache-control") ?? "",
+        head.headers.get("content-range").is_some()) { web_vary(mut head.headers, "Accept-Encoding") }
+}
+
+// Addresses whose handler reads its body the way express.json gave it. A group
+// joins once its handlers were compared: some refuse a body they do not expect.
+priv fn web_json(route: u32) -> bool {
+    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775
+}
+
+priv fn web_json_typed(kind: str) -> bool { kind.split(";")[0].trim().eq_ignore_ascii_case("application/json") }
+
+// The settings writes read their body the way express.json did: any content
+// type reaches the handler and web_body gives it {} when it is not JSON.
+priv fn web_json_request(route: u32, kind: str) -> bool { web_json(route) || web_json_typed(kind) }
+
+// JSON.parse keeps the last of two equal keys, at the place of the first.
+priv fn web_twice(value: std.json.Value) -> bool {
+    match value {
+        .Object { keys, values } => {
+            let seen: Set<str> = Set.new()
+            for i in 0..keys.len() { if !seen.insert(keys[i].clone()) || web_twice(values[i]) { return true } }
+            false
+        },
+        .List { items } => { for i in 0..items.len() { if web_twice(items[i]) { return true } }; false },
+        _ => false,
+    }
+}
+
+priv fn web_once(value: std.json.Value) -> std.json.Value {
+    match value {
+        .Object { keys, values } => {
+            let last: Map<str, u64> = Map.new()
+            for i in 0..keys.len() { last.insert(keys[i].clone(), i) }
+            let done: Set<str> = Set.new()
+            let out = std.json.object()
+            for i in 0..keys.len() {
+                if !done.insert(keys[i].clone()) { continue }
+                out.push(keys[i], web_once(values[last.lookup(keys[i]) ?? i]))
+            }
+            out.finish()
+        },
+        .List { items } => {
+            let out: Vec<std.json.Value> = []
+            for i in 0..items.len() { out.push(web_once(items[i])) }
+            .List { items: out.items }
+        },
+        _ => value.clone(),
+    }
+}
+
+priv fn web_put_body(mut req: http.Request, text: str) {
+    let at = req.rx.len()
+    req.rx.push_str(text)
+    req.body_span = std.bytes.Span { off: at.to_u32(), len: text.len().to_u32() }
+}
+
+// The page of finalhandler. The old one also named the source lines of the
+// server, which is not repeated.
+priv fn web_broken(status: u16) -> http.Response {
+    http.Response { status, content_type: "text/html; charset=utf-8",
+        headers: "Content-Security-Policy: default-src 'none'\r\nX-Content-Type-Options: nosniff\r\n",
+        body: .Text("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>${http.reason(status)}</pre>\n</body>\n</html>\n") }
+}
+
+// Gives the handler what express.json would: {} without a JSON body, no byte
+// order mark, every key once. Broken JSON never reaches a handler.
+priv fn web_body(mut req: http.Request) -> Option<http.Response> {
+    if !web_json(req.route_id) { return .None }
+    if !web_json_typed(req.header("content-type") ?? "") || req.body_bytes().is_empty() {
+        web_put_body(mut req, "{}")
+        return .None
+    }
+    let bytes = req.body_bytes()
+    if bytes.len >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+        req.body_span.off += 3
+        req.body_span.len -= 3
+    }
+    let value = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Some(web_broken(400))
+    if !value.is_object() && !value.is_array() { return .Some(web_broken(400)) }
+    if web_twice(value) { web_put_body(mut req, web_once(value).encode()) }
+    .None
+}
+
+// The connection carries one request at a time, so its slot names the request.
+priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange } {
+    let asks: std.sync.Mutex<Map<u32, WebAsk>> = std.sync.Mutex.new(Map.new())
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        let ask = web_ask(meta, req)
+        asks.with { mut list => list.insert(meta.conn_id.slot, ask.clone()) }
+        if req.method() == http.Method.Options && web_origin(ask.origin, rules.dev) { return .Reply(http.Response.no_content()) }
+        let verdict = http.Exchange.check_head(meta, req)
+        match move verdict {
+            .Reply(answer) => .Reply(web_reply(rules, ask, move answer)),
+            .Proceed => .Proceed,
+            .ProceedNoContinue => .ProceedNoContinue,
+        }
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        let ask = web_ask(meta, req)
+        asks.with { mut list => list.insert(meta.conn_id.slot, ask.clone()) }
+        if req.method() == http.Method.Options && web_origin(ask.origin, rules.dev) { return .Reply(http.Response.no_content()) }
+        if web_body(mut req) is .Some(answer) { return .Reply(web_reply(rules, ask, answer)) }
+        let out = http.Exchange.handle(meta, mut req, body)
+        match move out {
+            .Reply(answer) => .Reply(web_reply(rules, ask, move answer)),
+            other => other,
+        }
+    }
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        http.Exchange.on_send(meta, mut head)
+        let ask = asks.with { mut list => list.lookup(meta.conn_id.slot) ?? WebAsk {} }
+        web_head(rules, if ask.id == meta.request_id { ask } else { WebAsk {} }, mut head)
+    }
+    fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
+        asks.with { mut list =>
+            if list.lookup(meta.conn_id.slot) is .Some(ask) && ask.id == meta.request_id { let _ = list.remove(meta.conn_id.slot) }
+        }
+        http.Exchange.on_close(meta, reason)
+    }
+    ..
+}
+
+// The same around handlers that run in the pool, so hashing and compression
+// never hold up the thread that reads the sockets.
+priv layer WebWork(rules: WebRules): http.WorkerHandler needs { http.WorkerHandler } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        let ask = web_ask(meta, req)
+        if web_body(mut req) is .Some(answer) { return .Reply(web_reply(rules, ask, answer)) }
+        let out = http.WorkerHandler.handle(meta, mut req, body)
+        match move out {
+            .Reply(answer) => .Reply(web_reply(rules, ask, move answer)),
+            other => other,
+        }
+    }
+    ..
+}

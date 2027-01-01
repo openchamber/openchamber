@@ -182,7 +182,19 @@ fi
   source distribution/clang.sh
 } >&2
 if [[ $scope == domains ]]; then cd domains; fi
-if [[ ${1:-} == test ]]; then exec "$BLOOD" --db "$cache/$scope" "$@"; fi
+if [[ ${1:-} == test ]]; then
+  # Tests use fixed names below /tmp/opencode, where other people keep work.
+  # Each run gets its own empty folder in that place and removes only that one.
+  if command -v bwrap >/dev/null && [[ $PWD/ != /tmp/opencode/* && $cache/ != /tmp/opencode/* && $BLOOD != /tmp/opencode/* ]]; then
+    mkdir -p /tmp/opencode
+    own=$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/openchamber/test-tmp.XXXXXXXX")
+    rc=0
+    bwrap --dev-bind / / --bind "$own" /tmp/opencode --setenv TMPDIR /tmp/opencode "$BLOOD" --db "$cache/$scope" "$@" || rc=$?
+    rm -rf -- "$own"
+    exit "$rc"
+  fi
+  exec "$BLOOD" --db "$cache/$scope" "$@"
+fi
 "$BLOOD" --db "$cache/server-store" build server.main --dev -o "$work/server.new" >&2
 output=$work/server
 if [[ ${1:-} == --account-loopback ]]; then output=$work/server-account; fi

@@ -34,7 +34,7 @@ priv fn composer_ordered(req: http.Request, config: Access, mut reader: ocsettin
     }
     let data: Option<std.json.Value> = .None
     if !req.body_bytes().is_empty() {
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        if !web_json_request(route, req.header("content-type") ?? "") {
             return problem(415, "Expected application/json")
         }
         data = .Some(request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")))

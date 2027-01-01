@@ -166,7 +166,7 @@ test "a permission reply, a cancelled form, a shell command and a generated text
                     let answer = app.call(answer_req(call, auth))
                     assert answer.status == 401
                 }
-                told(app.call(answer_req(call, owner).header("origin", "https://example.invalid")), 403, "Cross-origin")
+                told(app.call(answer_req(call, "").header("origin", "https://example.invalid")), 403, "Cross-origin")
                 told(app.call(answer_req(call, browser).header("authorization", "Bearer $owner")), 401, "")
                 // The folder in the header or the query is not the one the chat works in.
                 for auth in [owner.clone(), phone.clone()] {

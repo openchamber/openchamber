@@ -199,7 +199,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Put, "/api/openchamber/spaces/switch", 489, warm)?
         b.add_with_plan(http.Method.Get, "/api/config/settings", 14, read)?
         if SETTINGS_SAVE {
-            b.add_with_plan(http.Method.Put, "/api/config/settings", 851, http.BodyPlan.Worker { max_bytes: .Some(1048576) })?
+            b.add_with_plan(http.Method.Put, "/api/config/settings", 851, http.BodyPlan.Worker { max_bytes: .Some(52428800) })?
         }
         b.add_with_plan(http.Method.Get, "/api/fs/list", 15, read)?
         b.add_with_plan(http.Method.Get, "/api/fs/stat", 16, read)?
@@ -887,10 +887,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
 
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         let label = ocdiagnostics.route(std.text.from_utf8_slice(req.path()) ?? "")
-        let android = req.header("origin") == .Some(ANDROID_ORIGIN) &&
-            request_headers(req) is .Some(headers) && local(headers, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "")
         if pages.with_mutex({ mut p =>
-            if android { let _ = p.android_requests.insert(_meta.request_id) }
             p.diagnostic_routes.insert(_meta.request_id,(http.method_name(req.method()),label.clone()))
             p.admission.closed
         }) { return .Reply(problem(503, "Server stopping")) }
@@ -1010,7 +1007,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             }
             if static_route(meta.route_id) { let _ = p.shell_requests.remove(meta.request_id) }
             let _ = p.diagnostic_routes.remove(meta.request_id)
-            let _ = p.android_requests.remove(meta.request_id)
             if meta.route_id == 18 || meta.route_id == 1783 { chat_close(mut p, meta.request_id) }
             if p.calls.lookup(meta.conn_id.slot) is .Some(ticket) && ticket.id == meta.request_id {
                 let _ = p.calls.remove(meta.conn_id.slot)
@@ -1034,7 +1030,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             head.headers.set("cache-control","no-store") ?? ()
             head.headers.set("referrer-policy","no-referrer") ?? ()
         }
-        let browser_probe = _meta.route_id == 3 && head.headers.get("x-oc-browser-probe").is_some()
         head.headers.remove("x-oc-browser-probe")
         for name in ["set-cookie", "www-authenticate", "clear-site-data", "location", "access-control-allow-origin", "access-control-allow-credentials"] {
             if _meta.route_id == 1348 && status == 302 && (name == "location" || name == "set-cookie") { continue }
@@ -1045,33 +1040,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         if (_meta.route_id == 341 || _meta.route_id == 343 || (_meta.route_id == 1783 && (status < 300 || status == 416))) && head.headers.get("content-security-policy").is_some() {
             head.headers.set("access-control-allow-origin", "null") ?? ()
-        }
-        let chat = (desktop_chat_options(_meta.route_id) && status == 200) || ((_meta.route_id == 2 || desktop_chat(_meta.route_id, "")) && pages.with_mutex({ mut p =>
-            let .Some(ticket) = p.calls.lookup(_meta.conn_id.slot) else { return false }
-            ticket.id == _meta.request_id && ticket.desktop_chat
-        }))
-        if pages.with_mutex({ mut p => p.android_requests.contains(_meta.request_id) }) {
-            head.headers.set("access-control-allow-origin", ANDROID_ORIGIN) ?? ()
-            head.headers.set("access-control-allow-credentials", "true") ?? ()
-            head.headers.set("access-control-allow-methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS") ?? ()
-            head.headers.set("access-control-allow-headers", "Content-Type,Authorization,Accept,X-Requested-With,Cache-Control,X-OpenCode-Directory,X-OpenCode-Directory-Encoding,Ngrok-Skip-Browser-Warning,CF-Access-Client-Id,CF-Access-Client-Secret,X-OpenChamber-Surface,X-OpenChamber-Provider,X-OpenChamber-Model,X-OpenChamber-Part-Shells,X-OpenChamber-Roots-Only,X-OpenChamber-Machine-Head,X-OpenChamber-Settings-Global") ?? ()
-            head.headers.set("access-control-expose-headers", "content-length,content-encoding,x-next-cursor,x-openchamber-error,x-file-encoding,x-openchamber-file-type") ?? ()
-            head.headers.set("access-control-max-age", "7200") ?? ()
-            head.headers.set("vary", "Origin, Access-Control-Request-Headers") ?? ()
-        } else if !browser_probe && head.headers.get("set-cookie").is_none() && (chat || desktop_request(_meta.route_id) || desktop_preflight(_meta.route_id)) && config.supervised.is_none() {
-            head.headers.set("access-control-allow-origin", "openchamber-ui://app") ?? ()
-            head.headers.set("cache-control", "no-store") ?? ()
-            // The session probe, URL grants and event stream use credentials: include. Admission
-            // rejects every Cookie on this origin and still requires the bearer.
-            if _meta.route_id == 3 || _meta.route_id == 904 || _meta.route_id == 1800 || _meta.route_id == 1997 ||
-                _meta.route_id == 407 || _meta.route_id == 2410 || _meta.route_id == 410 || _meta.route_id == 2132 {
-                head.headers.set("access-control-allow-credentials", "true") ?? ()
-            }
-            if desktop_preflight(_meta.route_id) {
-                let save = SETTINGS_SAVE && _meta.route_id == 901
-                head.headers.set("access-control-allow-methods", if save { "GET, PUT" } else { desktop_method(_meta.route_id) }) ?? ()
-                head.headers.set("access-control-allow-headers", if save || _meta.route_id == 910 || _meta.route_id == 2602 { "authorization,content-type" } else { "authorization" }) ?? ()
-            }
         }
         if machine_action(_meta.route_id) || node_satellite_route(_meta.route_id) || _meta.route_id == 654 || _meta.route_id == 13 || extension_route(_meta.route_id) || git_net_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
             _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || repo_route(_meta.route_id) || git_diff_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50 {

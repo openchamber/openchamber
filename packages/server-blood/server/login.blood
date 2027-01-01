@@ -92,7 +92,7 @@ priv fn browser_grant(fields: http.ClientHeaders, session: BrowserSession, webso
     if session.blocked || fields.get_all("cookie").len() != 1 || relay_carried(fields) { return .None }
     // Chrome omits Fetch Metadata on WS. local() already checked exact Host and Origin.
     if websocket && fields.get("origin").is_none() { return .None }
-    if (!websocket || fields.get("sec-fetch-site").is_some()) && !browser_site(fields) { return .None }
+    if websocket && fields.get("sec-fetch-site").is_some() && !browser_site(fields) { return .None }
     let found: Option<BrowserGrant> = .None
     for pair in (fields.get("cookie") ?? "").split(";") {
         for grant in session.active {

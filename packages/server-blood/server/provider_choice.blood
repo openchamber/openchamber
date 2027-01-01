@@ -114,7 +114,7 @@ priv fn provider_choice(req: http.Request, meta: http.RequestMeta, config: Acces
         let .Some(files) = choice_files(config, icons) else { return problem(500, "Failed to read provider setting") }
         return choice_reply(files.values, id, icons)
     }
-    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+    if !web_json_request(meta.route_id, req.header("content-type") ?? "") {
         return problem(415, "Expected application/json")
     }
     let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")

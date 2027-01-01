@@ -88,7 +88,9 @@ test "Account and Sync accept only the same-origin owner session or owner token"
                 assert app.call(browser.clone().header("cookie","owner=expired")).status == 401
                 assert app.call(browser.clone().header("cookie","owner=session")).status == 204
                 assert app.call(browser.clone().header("cookie","owner=session").bearer("owner")).status == 400
-                assert app.call(local_req.clone().header("cookie","owner=session").header("sec-fetch-site","cross-site")).status == 403
+                let cross = local_req.clone().header("cookie","owner=session").header("sec-fetch-site","cross-site")
+                if req.req_method() is http.Method.Get { assert app.call(cross).status == 204 }
+                else { assert app.call(cross).status == 403 }
             }
         }
     }

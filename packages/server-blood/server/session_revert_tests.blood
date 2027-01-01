@@ -181,7 +181,7 @@ test "a paired device controls sessions it can open, and nobody else gains acces
                 for body in [r#"{"resume":true}"#, r#"{"text":"","resume":true}"#, r#"{"text":"a","resume":"yes"}"#, r#"{"text":"a","resume":null}"#, "[]"] {
                     told(app.call(control_as(http.TestReq.post(into).body_json(body), auth)), 400, "Expected a session message")
                 }
-                let foreign = control_as(http.TestReq.post(into).body_json(LEAD_REPLY), auth).header("origin", "https://evil.example").header("sec-fetch-site", "cross-site")
+                let foreign = control_as(http.TestReq.post(into).body_json(LEAD_REPLY), "").header("origin", "https://evil.example").header("sec-fetch-site", "cross-site")
                 assert app.call(foreign).status == 403
             }
             control_untouched()
@@ -231,7 +231,7 @@ test "a paired device controls sessions it can open, and nobody else gains acces
                 }
             }
             for call in [release.clone(), unlink.clone()] {
-                let foreign = control_as(call, phone).header("origin", "https://evil.example").header("sec-fetch-site", "cross-site")
+                let foreign = control_as(call, "").header("origin", "https://evil.example").header("sec-fetch-site", "cross-site")
                 assert app.call(foreign).status == 403
                 told(app.call(control_as(call, phone).header("x-opencode-directory", "/another")), 403, "Directory not authorized")
             }

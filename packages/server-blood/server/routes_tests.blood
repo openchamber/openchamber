@@ -38,7 +38,7 @@ test "health and desktop preflights are live before OpenCode is ready" {
         defer bells_release(move bells)
         let skills = std.sync.Shared.new_mutex(Skills { reader: ocskills.Reader.new() })
         defer skills.release_mutex()
-        provide { http.SseHub.None, Routes("1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
+        provide { http.SseHub.None, Routes("1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged, WebAnswer(web_rules(config)) } {
             let app = http.TestServer.new()?
             let res = app.call(http.TestReq.get("/health?probe=1").host("localhost:4321"))
             assert res.status == 200
@@ -71,35 +71,36 @@ test "health and desktop preflights are live before OpenCode is ready" {
             for path in [OUTBOX_PATH.clone(),ack] {
                 let answer = app.call(http.TestReq.options(path).host("localhost:4321").header("origin","openchamber-ui://app")
                     .header("access-control-request-method","GET"))
-                assert answer.status != 200 && !answer.headers.contains(("access-control-allow-origin", "openchamber-ui://app"))
+                assert answer.status == 204 && answer.headers.contains(("access-control-allow-origin", "openchamber-ui://app"))
             }
             // The router never falls back to OPTIONS /api/*path once a path has
             // its own leaf, so each one must repeat the wildcard's answer.
             for path in ["/api/info", "/api/location", "/api/config", "/api/model", "/api/model/default", "/api/agent", "/api/command",
                 "/api/mcp", "/api/form", "/api/permission/request", "/api/shell", "/api/vcs", "/api/plugin", "/api/integration"] {
-                for (origin, method, status) in [("openchamber-ui://app", "GET", 200u16), ("openchamber-ui://app", "POST", 403),
-                    ("https://example.invalid", "GET", 403)] {
+                for (origin, method, status) in [("openchamber-ui://app", "GET", 204u16), ("openchamber-ui://app", "POST", 204u16),
+                    ("https://example.invalid", "GET", 403u16)] {
                     let answer = app.call(http.TestReq.options(path).host("localhost:4321").header("origin",origin)
                         .header("access-control-request-method",method)
                         .header("access-control-request-headers","authorization,x-opencode-directory"))
                     assert answer.status == status
-                    if status == 200 {
+                    if status == 204 {
                         assert answer.headers.contains(("access-control-allow-origin", "openchamber-ui://app"))
-                        assert answer.headers.contains(("access-control-allow-methods", "GET"))
-                        assert answer.headers.contains(("access-control-allow-headers", "authorization,x-opencode-directory"))
+                        assert answer.headers.contains(("access-control-allow-methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS"))
+                        assert answer.headers.contains(("access-control-allow-headers", "authorization, x-opencode-directory"))
                     }
                 }
                 let request = http.TestReq.get(path).host("localhost:4321")
                 assert app.call(request.header("origin","openchamber-ui://app")).status == 401
-                assert app.call(http.TestReq.get(path).host("localhost:4321").header("origin","https://example.invalid")).status == 403
+                assert app.call(http.TestReq.get(path).host("localhost:4321").header("origin","https://example.invalid")).status == 401
             }
             for (path, method, asked) in [("/api/dictation/models/supertonic-3/download", "POST", "authorization,content-type"),
                 ("/api/dictation/models/holos-uk-v1/download", "POST", "authorization"), ("/api/dictation/models/holos-uk-v1", "DELETE", "authorization")] {
                 let answer = app.call(http.TestReq.options(path).host("localhost:4321").header("origin","openchamber-ui://app")
-                    .header("access-control-request-method",method).header("access-control-request-headers",asked))
-                assert answer.status == 200 && answer.headers.contains(("access-control-allow-methods", method.clone()))
-                let allowed = for (name, value) in answer.headers { if name == "access-control-allow-headers" && value.contains(asked) { break true } } else { false }
-                assert allowed
+                    .header("access-control-request-method",method).header("access-control-request-headers",asked.clone()))
+                assert answer.status == 204
+                let allow = (answer.header("access-control-allow-headers") ?? "").clone()
+                assert allow.contains("authorization")
+                if asked.contains("content-type") { assert allow.contains("content-type") }
             }
             pages.with_mutex { mut p =>
                 assert host_enter(mut p.admission)

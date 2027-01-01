@@ -79,7 +79,7 @@ priv fn check_change(root: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
         sent(http.TestReq.post(path).host("localhost:4321").body_json(body), 401, "Authentication required")
         sent(http.TestReq.post(path).host("localhost:4321").bearer("wrong").body_json(body), 401, "Authentication required")
         sent(http.TestReq.post(path).host("localhost:4321").bearer(TEST_TOKEN).header("content-type", "text/plain").body_text(body), 415, "application/json")
-        sent(post(action, body).header("origin", "http://evil.test"), 403, "Cross-origin")
+        sent(http.TestReq.post(path).host("localhost:4321").header("origin", "http://evil.test").body_json(body), 403, "Cross-origin")
         sent(post(action, body).header("x-opencode-directory", "/tmp/opencode"), 403, "Directory not authorized")
         sent(post(action, body), 401, "Authentication required")
     }

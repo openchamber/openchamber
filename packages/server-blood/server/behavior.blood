@@ -11,7 +11,7 @@ priv fn behavior_admit(req: http.Request, fields: http.ClientHeaders, config: Ac
     }
     if !valid { return .Reply(problem(401, "Authentication required")) }
     if req.method() == http.Method.Put &&
-        !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        !web_json_request(req.route_id, fields.get("content-type") ?? "") {
         return .Reply(problem(415, "Expected application/json"))
     }
     .Proceed

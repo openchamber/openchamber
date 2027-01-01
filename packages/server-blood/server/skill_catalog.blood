@@ -124,7 +124,7 @@ priv fn catalog_open(req: http.Request, meta: http.RequestMeta, config: Access, 
         if route != 1673 && env.policy().enterpriseMode {
             fail json(403, r#"{"error":"Configuration changes are disabled","code":"enterprise_mode"}"#)
         }
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        if !web_json_request(route, req.header("content-type") ?? "") {
             fail problem(415, "Expected application/json")
         }
         body = std.json.Value.parse_bytes(req.body_bytes()) ?? fail problem(400, "Invalid JSON")
@@ -154,7 +154,7 @@ priv fn skill_catalog_request(req: http.Request, meta: http.RequestMeta, config:
     if route == 1677 {
         let .Some(rows) = ocsettings.catalog_update(body, ocskills.public_source) else { return catalog_status(400) }
         if !reader.save_catalogs(config.profile.dev, config.profile.inode, rows, ocskills.public_source) { return catalog_status(500) }
-        return http.Response.text(204, "")
+        return http.Response.no_content()
     }
     let .Some(custom) = catalog_custom(config, mut reader) else {
         if route == 1676 { return catalog_status(500) }

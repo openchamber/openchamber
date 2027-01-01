@@ -47,7 +47,9 @@ test "routing settings save, reload and refuse strangers" {
             let app = http.TestServer.new()?
             assert app.call(routing_get()).status == 401
             assert app.call(routing_owner().header("cookie", "a=b")).status == 400
-            assert app.call(routing_owner().header("origin", "http://evil.test")).status == 403
+            assert app.call(routing_get().header("origin", "http://evil.test")).status == 401
+            assert app.call(routing_get().header("origin", "http://evil.test").bearer("secret")).status == 200
+            assert app.call(http.TestReq.put("/api/routing").host("localhost:4321").header("origin", "http://evil.test").body_json("{}")).status == 403
             let first = app.call(routing_owner())
             assert first.status == 200
             let state = std.json.Value.parse_bytes(first.body)?
