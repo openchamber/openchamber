@@ -1,6 +1,7 @@
 // Plays the scenes of enterprise mode and of connected devices on both servers and compares what they did.
 //   bun devices/run.ts <old checkout> <server binary> [--only <regexp>] [--jobs 4] [--out found.json]
 //     --pair old-old        what differs is noise
+//     --accepted <list.tsv>  differences somebody decided about: patterns of the scene, the step and the values, then why
 //     --record <cases.json> keeps what the old server did,  --replay <cases.json> plays only the new one against that
 import { spawn, spawnSync } from 'bun';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -9,6 +10,7 @@ import path from 'node:path';
 import { scenes } from './scene.ts';
 import './enterprise.ts';
 import './device.ts';
+import './relay.ts';
 
 const [checkout = '', binary = '', ...rest] = process.argv.slice(2);
 const option = (name: string) => { const at = rest.indexOf(name); return at < 0 ? undefined : rest[at + 1]; };
@@ -45,7 +47,7 @@ const play = async (kind: string, name: string, number: number): Promise<Played>
   const out = path.join(work, `${number}.json`);
   const child = spawn(['unshare', '-rn', 'sh', '-c', 'ip link set lo up; exec bun "$@"', 'sh', path.join(import.meta.dir, 'play.ts'), kind, kind === 'old' ? old : blood, name, out],
     { env: { ...process.env, OLD_CHECKOUT: old, PATH: `${path.join(work, 'sbin')}:${process.env.PATH ?? ''}` }, stdout: 'ignore', stderr: 'pipe' });
-  const timer = setTimeout(() => child.kill('SIGKILL'), 400_000);
+  const timer = setTimeout(() => child.kill('SIGKILL'), Number(process.env.PATIENCE ?? 400) * 1000);
   const said = new Response(child.stderr).text();
   await child.exited;
   // Something the scene started may outlive it and keep the pipe open.
@@ -88,6 +90,14 @@ await Promise.all(Array.from({ length: Number(option('--jobs') ?? 4) }, async ()
     }
   }
 }));
+// A pattern that finds nothing any more is a line to remove.
+const rules = option('--accepted') ? readFileSync(option('--accepted') as string, 'utf8').split('\n').filter((line) => line && !line.startsWith('#')).map((line) => {
+  const [scene = '', label = '', values = ''] = line.split('\t');
+  return { line, scene: new RegExp(scene), label: new RegExp(label), values: new RegExp(values, 's'), used: 0 };
+}) : [];
+const decided = (row: Found) => { const rule = rules.find((item) => item.scene.test(row.scene) && item.label.test(row.label) && item.values.test(`${row.old} => ${row.now}`)); if (rule) rule.used += 1; return rule !== undefined; };
+found.splice(0, found.length, ...found.filter((row) => !decided(row)));
+if (!option('--only')) for (const rule of rules) if (rule.used === 0) found.push({ scene: 'the list of decisions', label: rule.line, old: 'found nothing', now: 'remove the line' });
 rmSync(work, { recursive: true, force: true });
 if (record) writeFileSync(record, `${JSON.stringify(Object.fromEntries(Object.entries(recorded).sort(([a], [b]) => (a < b ? -1 : 1))))}\n`);
 const out = option('--out');

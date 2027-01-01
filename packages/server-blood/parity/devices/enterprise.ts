@@ -98,7 +98,7 @@ export const areas: Record<string, Ask[]> = {
     get('/api/openchamber/node/status', 'hub'), get('/api/openchamber/node/outbox', 'hub'), get('/api/openchamber/node/projects', 'hub'), put('/api/openchamber/node/satellite/projects', { projects: [] }, 'hub'), get('/api/openchamber/node/projects/files/key', 'hub'), post('/api/openchamber/node/projects/files', {}, 'hub'), put('/api/openchamber/node/slots', { slots: 1 }, 'hub'),
     get('/api/openchamber/node/update-check', 'hub'), post('/api/openchamber/node/workflow-agent', {}, 'hub'), get('/api/openchamber/node/secret/fields', 'hub'), post('/api/openchamber/node/secret/answer', {}, 'hub'), post('/api/openchamber/node/control', { action: 'projects.list' }, 'hub'), post('/api/openchamber/node/control', { action: 'projects.list' }, 'quiet'),
     get('/api/browser-control/uploads/x/0', 'hub'), post('/api/openchamber/session-move/peer', {}, 'hub')],
-  webhooks: [post('/api/hooks/none', {}, 'none'), post('/api/hooks/none', {}), post('/api/hooks/none', {}, 'hub'), get('/api/openchamber/workflows/saved'), get('/api/openchamber/workflows'), post('/api/openchamber/workflows/start', {}), post('/api/openchamber/workflows/saved/triggers', {}), post('/api/openchamber/workflows/saved/webhook/secret', {}), post('/api/openchamber/workflows/saved/webhook/github', {}), post('/api/openchamber/workflows/saved/webhook/rotate', {})],
+  webhooks: [post('/api/hooks/AAAAAAAAAAAAAAAAAAAAAA', {}, 'none'), post('/api/hooks/none', {}), post('/api/hooks/none', {}, 'hub'), get('/api/openchamber/workflows/saved'), get('/api/openchamber/workflows'), post('/api/openchamber/workflows/start', {}), post('/api/openchamber/workflows/saved/triggers', {}), post('/api/openchamber/workflows/saved/webhook/secret', {}), post('/api/openchamber/workflows/saved/webhook/github', {}), post('/api/openchamber/workflows/saved/webhook/rotate', {})],
   extensions: [get('/api/guests'), post('/api/guests/install', { url: 'https://github.com/lab/lab' }), post('/api/guests', { path: '/p/project' }), get('/api/config/skills/catalog'), get('/api/config/skills/catalog/source?sourceId=anthropic')],
   updates: [get('/api/openchamber/update-check?appType=web&installId=lab-install&currentVersion=2.0.0&platform=linux&arch=x64&instanceMode=local'), get('/api/openchamber/update-check?appType=web&installId=lab-install&reportUsage=false'), get('/api/openchamber/update-check', 'hub'), post('/api/openchamber/update-install', {}, 'hub'), get('/api/opencode/upgrade-status'), get('/api/openchamber/update-shells')],
   permissions: [get('/api/permission-auto-accept'), put('/api/permission-auto-accept/sessions/ses_parity', { mode: 'auto' }), put('/api/permission-auto-accept/sessions/ses_parity', { mode: 'ask' }), put('/api/permission-auto-accept/default', { mode: 'auto' }), put('/api/config/settings', { permissionDefaultMode: 'auto' }), put('/api/config/settings', { permissionDefaultMode: 'ask' })],
@@ -135,11 +135,11 @@ for (const [name, [variables, file]] of Object.entries(launches)) {
 }
 
 // Where the server listens. The command line and the server both have a say.
-const binds: Record<string, string[]> = { 'every address': ['--host', '0.0.0.0'], 'one address': ['--host', LAN], 'this machine': ['--host', '127.0.0.1'] };
-for (const [bind, args] of Object.entries(binds)) {
+const binds: Record<string, [string[], Record<string, string>?]> = { 'every address': [['--host', '0.0.0.0']], 'one address': [['--host', LAN]], 'this machine': [['--host', '127.0.0.1']], 'the address of a variable': [[], { OPENCHAMBER_HOST: '0.0.0.0' }] };
+for (const [bind, [args, address]] of Object.entries(binds)) {
   for (const [name, [variables, file]] of Object.entries({ 'no policy': [{}], on: [{}, ON], 'on, network': [{}, { ...ON, allowNetworkAccess: true }], broken: [{}, '{'], ...Object.fromEntries(['variable 1', 'variable with network', 'file over variables', 'broken file over variables'].map((key) => [key, launches[key]])) } as typeof launches)) {
     scene({ name: `listen on ${bind}, ${name}`, start: false, ...(file === undefined ? {} : { policy: file }), steps: async (run) => {
-      const up = await run.start(args, variables);
+      const up = await run.start(args, { ...variables, ...address });
       run.note('started', up);
       if (!up) { run.note('ended', await run.exit() !== 0); return; }
       for (const from of ['127.0.0.1', LAN]) for (const as of ['none', 'phone', 'hub', 'page']) await run.step(`${from} ${as}`, { path: '/auth/session', as, from });

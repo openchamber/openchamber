@@ -15,6 +15,7 @@ import { LAN, PORT, scenes, type Answer, type Ask, type Role, type Run, type Sce
 import { bearers, files } from './seed.ts';
 import './enterprise.ts';
 import './device.ts';
+import './relay.ts';
 
 process.umask(0o077);
 const [kind = '', place = '', wanted = '', out = ''] = process.argv.slice(2);
@@ -58,7 +59,7 @@ let child: Subprocess | undefined;
 let began = 0;
 const log = () => readFileSync(at('log'), 'utf8').slice(began);
 const start: Run['start'] = async (args = scene.args ?? [], env = scene.env ?? {}) => {
-  const version = (JSON.parse(readFileSync(path.join(process.env.OLD_CHECKOUT ?? installed, 'package.json'), 'utf8')) as { version: string }).version;
+  const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join(process.env.OLD_CHECKOUT ?? installed, 'package.json'), 'utf8')) as { version: string }).version;
   // Only what a person's shell holds. Whatever else the server needs, its own command has to give it.
   const all: Record<string, string> = { PATH: '/p/tools:/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp',
     OPENCHAMBER_DATA_DIR: '/p/data', OPENCODE_BINARY: '/p/tools/opencode', OPENCHAMBER_UI_PASSWORD: PASSWORD, OPENCHAMBER_SKIP_ONBOARDING: '1', NODE_EXTRA_CA_CERTS: world.ca,
@@ -70,7 +71,7 @@ const start: Run['start'] = async (args = scene.args ?? [], env = scene.env ?? {
   writeFileSync(at('resolv'), '');
   if (!existsSync(at('log'))) writeFileSync(at('log'), '');
   began = readFileSync(at('log'), 'utf8').length;
-  child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--dir', '/etc', ...kept.flatMap((name) => ['--ro-bind', name, name]),
+  child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--unshare-uts', '--hostname', 'parity-lab', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--dir', '/etc', ...kept.flatMap((name) => ['--ro-bind', name, name]),
     '--ro-bind', at('nsswitch'), '/etc/nsswitch.conf', '--ro-bind', at('resolv'), '/etc/resolv.conf', ...world.binds(0), '--bind', at('etc'), '/etc/openchamber',
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', here, here,
     ...(kind === 'blood' ? ['--ro-bind', installed, '/opt/openchamber'] : ['--ro-bind', installed, installed]), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
@@ -94,7 +95,11 @@ const start: Run['start'] = async (args = scene.args ?? [], env = scene.env ?? {
 };
 spawnSync(['ln', '-s', 'p/log', at('log')]);
 writeFileSync(at('p/log'), '');
-const stop: Run['stop'] = async () => { const mine = child; child = undefined; if (!mine) return; mine.kill('SIGTERM'); await Promise.race([mine.exited, Bun.sleep(8000)]); mine.kill('SIGKILL'); await mine.exited;
+const stop: Run['stop'] = async () => { const mine = child; child = undefined; if (!mine) return;
+  // bwrap would end at once and take the server with it. The server itself gets the signal, as from a service manager.
+  let last = [mine.pid];
+  for (let next = last; next.length > 0;) { last = next; next = next.flatMap((pid) => spawnSync(['pgrep', '-P', String(pid)]).stdout.toString().split('\n').filter(Boolean).map(Number)).filter((pid) => /bwrap|cli\.js|libexec\/server|openchamber/.test(readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').slice(0, 2).join(' '))); }
+  for (const pid of last) process.kill(pid, 'SIGTERM'); await Promise.race([mine.exited, Bun.sleep(8000)]); mine.kill('SIGKILL'); await mine.exited;
   // Its children may hold the port for a moment longer, and the next start must not take them for the new server.
   for (let i = 0; i < 100 && await ask({ path: '/health', as: 'none' }).then(() => true, () => false); i += 1) await Bun.sleep(50);
 };
@@ -157,7 +162,7 @@ const open: Run['open'] = (to, as, options = {}) => new Promise<Stream>((done) =
   request.on('error', () => { stream.ended = true; done(stream); });
   request.end();
 });
-const until: Run['until'] = async (check, seconds = 10) => { for (let i = 0; i < seconds * 20; i += 1) { if (await check()) return true; await Bun.sleep(50); } return false; };
+const until: Run['until'] = async (check, seconds = 10) => { const end = performance.now() + seconds * 1000; while (performance.now() < end) { if (await check()) return true; await Bun.sleep(50); } return false; };
 const run: Run = { kind: kind as Run['kind'], note, step, ask, open, until, policy, start, stop, file: write, keys, cookie: () => cookie,
   exit: async () => { const code = await Promise.race([child?.exited, Bun.sleep(8000).then(() => null)]); return code ?? null; },
   seen: (name) => { try { return readFileSync(at('p', name), 'utf8'); } catch { return ''; } },
