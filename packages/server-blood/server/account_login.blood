@@ -49,39 +49,27 @@ priv struct AccountVisit {
     secure: bool,
 }
 
-priv fn account_visit(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<AccountVisit>
-    needs { TunnelIO, occapabilities.Idna, std.sys.Fs } {
+priv fn account_visit(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<AccountVisit>
+    needs { std.sys.Clock, std.sys.Fs } {
     let fields = request_headers(req)?
     let path = std.text.from_utf8_slice(req.path()) ?? return .None
-    let host = fields.get("host")?
-    if fields.get("authorization").is_some() || fields.get_all("cookie").len() > 1 { return .None }
-    if local(fields,config,req.route_id,path) {
-        if fields.get("x-forwarded-host").is_some() { return .Some(AccountVisit { origin: live_proxy_origin(config), tunnel: false, secure: true }) }
-        return .Some(AccountVisit { origin: "http://$host", tunnel: false, secure: false })
-    }
-    // The same head as remote_head, which serves the rest of the tunnel host.
-    for key in ["host","origin","sec-fetch-site"] { if fields.get_all(key).len() > 1 { return .None } }
-    for header in fields.entries() {
-        let key = std.text.ascii_lower_str(header.name)
-        if key == "forwarded" || key.starts_with("x-forwarded-") || key.starts_with("x-openchamber-") || key.starts_with("x-opencode-") ||
-            key == "x-real-ip" || key == "cf-connecting-ip" || key == "true-client-ip" { return .None }
-    }
-    let origin = "https://$host"
-    let site = fields.get("sec-fetch-site") ?? "none"
-    let back = req.route_id == ACCOUNT_CALLBACK && fields.get("sec-fetch-mode") == .Some("navigate") && fields.get("sec-fetch-dest") == .Some("document")
-    if (fields.get("origin") ?? origin) != origin || (site != "none" && site != "same-origin" && !back) { return .None }
-    if tunnel_enterprise(config) || TunnelIO.running() != 1 { return .None }
-    let active = pages.with_mutex { mut p => if p.tunnel is .Some(owner) { owner.url == origin } else { false } }
-    if active { .Some(AccountVisit { origin, tunnel: true, secure: true }) } else { .None }
+    let scope = scope_state(pages, fields.clone(), meta.conn_id)
+    let tunnel = scope.scope is .Tunnel || scope.scope is .UnknownPublic
+    if !tunnel && !local(fields,config,req.route_id,path) { return .None }
+    // What the browser calls this page. The start compares it with the advertised addresses.
+    let named = request_proxy_origin(fields,config)
+    if named.is_empty() { named = "http://${fields.get("host") ?? ""}" }
+    let origin = if sc_url_origin(named) is .Some(parsed) { parsed.origin.clone() } else { "" }
+    .Some(AccountVisit { origin, tunnel, secure: sc_secure_request(fields) })
 }
 
 priv fn account_page_head(meta: http.RequestMeta, req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.ExchangeHeadVerdict needs { TunnelIO, occapabilities.Idna, std.sys.Fs } {
+    -> http.ExchangeHeadVerdict needs { std.sys.Clock, std.sys.Fs } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     if disabled_account(path,config) is .Some(answer) { return .Reply(answer) }
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Reply(problem(404,"Not found")) }
     // The start itself says that the address of this page is not advertised.
-    if meta.route_id != ACCOUNT_START && account_visit(req,config,pages).is_none() { return .Reply(problem(403,"Cross-origin request denied")) }
+    if meta.route_id != ACCOUNT_START && account_visit(req,meta,config,pages).is_none() { return .Reply(problem(403,"Cross-origin request denied")) }
     let open = pages.with_mutex { mut p =>
         if p.admission.closed { return false }
         p.calls.insert(meta.conn_id.slot,CallTicket { id: meta.request_id, browser: 0, until: 0 })
@@ -242,11 +230,11 @@ priv fn account_take(mut state: AccountLoginState, id: str, now: u64) -> Option<
     if now < item.until { .Some(item) } else { .None }
 }
 
-priv fn account_login_start(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+priv fn account_login_start(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { AccountGate, TunnelIO, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let target = account_login_target(config) ?? return json(404,r#"{"error":"account_login_unavailable"}"#).with_header("Cache-Control","no-store")
     let foreign = json(400,r#"{"error":"account_login_origin_not_advertised"}"#).with_header("Cache-Control","no-store")
-    let visit = account_visit(req,config,pages) ?? return foreign
+    let visit = account_visit(req,meta,config,pages) ?? return foreign
     if !account_origins(config,pages,lan_origins(config)).contains(visit.origin) { return foreign }
     let failed = problem(503,"Sign-in unavailable")
     let (id,state,verifier) = (account_random(24) ?? return failed,account_random(24) ?? return failed,account_random(32) ?? return failed)
@@ -287,9 +275,9 @@ priv fn account_login_ended(back: str, code: str, cookie: str) -> http.Response 
     account_redirect(account_return(back,"account_login_error",code),cookie)
 }
 
-priv fn account_login_callback(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+priv fn account_login_callback(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { AccountGate, TunnelIO, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
-    let visit = account_visit(req,config,pages) ?? return problem(403,"Cross-origin request denied")
+    let visit = account_visit(req,meta,config,pages) ?? return problem(403,"Cross-origin request denied")
     let cleared = account_cookie("",0,visit.secure)
     let id = ""
     for raw in (req.header("cookie") ?? "").split(";") {
@@ -331,7 +319,7 @@ priv fn account_login_callback(req: http.Request, config: Access, pages: std.syn
 
 priv fn account_login_page(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { ocpasskey.Native, AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
-    if meta.route_id == ACCOUNT_START { return account_login_start(req,config,pages) }
-    if meta.route_id == ACCOUNT_CALLBACK { return account_login_callback(req,config,pages) }
+    if meta.route_id == ACCOUNT_START { return account_login_start(req,meta,config,pages) }
+    if meta.route_id == ACCOUNT_CALLBACK { return account_login_callback(req,meta,config,pages) }
     browser_step_page(req,meta,config,pages)
 }

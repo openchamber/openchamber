@@ -5,8 +5,10 @@ priv fn revert_host(config: Access) -> bool {
 }
 
 priv fn installed() -> Vec<str> {
-    ["api.health.v1", "api.raw-file.v1", "realtime.sse.v1", "realtime.websocket.global-events.v1",
-        "terminal.websocket.v1", "api.message-part-shells.v1", "api.cold-message-window.v1"]
+    ["api.health.v1", "api.runtime-url.v1", "api.raw-file.v1", "api.notifications.emit.v1",
+        "realtime.sse.v1", "realtime.websocket.global-events.v1", "terminal.websocket.v1",
+        "api.message-part-shells.v1", "api.cold-message-window.v1", "api.session-index.v1",
+        "api.session-roots-only.v1"]
 }
 
 priv struct RewindProbe {
@@ -38,9 +40,8 @@ priv fn capabilities(route: u32, config: Access, rewind: std.sync.Mutex<RewindPr
     needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, http.Client } {
     if route == 140 {
         let features = installed()
-        if config.upstream != 0 { features.push("api.session-roots-only.v1") }
         return json(200, occapabilities.version(occapabilities.Server {
-            version: config.version.clone(), runtime: "blood", started_at: config.started.clone(), server_id: config.server_id.clone(),
+            version: config.version.clone(), runtime: config.runtime.clone(), started_at: config.started.clone(), server_id: config.server_id.clone(),
             capabilities: features,
             rewind: rewind.with { mut cache => rewind_support(config, mut cache) },
         }))

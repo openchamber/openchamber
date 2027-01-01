@@ -180,7 +180,7 @@ pub fn Store.device(store: Store, token: str, relay: bool, approved_only: bool =
 }
 
 /// Whether this client's own key would work right now. For something issued to it earlier.
-pub fn Store.live(store: Store, client_id: str, push: bool = false) -> bool
+pub fn Store.live(store: Store, client_id: str, push: bool = false, machine: bool = false) -> bool
     needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
 {
     let dir = locked(store.profile)?
@@ -189,7 +189,7 @@ pub fn Store.live(store: Store, client_id: str, push: bool = false) -> bool
     let at = now()
     for row in rows {
         if text(row, "id") == client_id {
-            return (!push || !flag(row, "localOnly")) && trim(text(row, "clientKind")) != "hub" &&
+            return (!push || !flag(row, "localOnly")) && (trim(text(row, "clientKind")) == "hub") == machine && (!machine || store.hubs_allowed) &&
                 !text(row, "tokenHash").is_empty() && opens(store, row, at, rows) && !closed_to(store, dir, row)
         }
     }

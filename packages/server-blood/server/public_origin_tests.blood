@@ -234,3 +234,27 @@ test "passkeys use the admitted reverse proxy origin and keep direct origins" {
         assert passkey_context(config, "127.0.0.1:4321", .Direct, .Local, "").origin == "http://127.0.0.1:4321"
     }
 }
+
+test "unconfigured forwarded host follows the old request origin rules" {
+    provide { std.sys.Host, std.os.Libc, ocpasskey.Native, ocuisecret.Native } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-forwarded-origin")?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let pin = private_directory(path)
+        let config = Access { root: path.clone(), port: 4321, token: "owner", upstream: 0, profile: pin,
+            web_session: true, ui_password: "01234567890123456789012345678901", proxy_allowed: true }
+        assert(live_proxy_origin(config).is_empty() && public_origin_setting(config).is_empty())
+        let proxied = public_origin_headers("127.0.0.1:4321", "https://chamber.example", "https", "chamber.example")
+        assert(request_proxy_origin(proxied, config) == "https://chamber.example")
+        let ctx = passkey_context(config, "127.0.0.1:4321", .Direct, .Local, request_proxy_origin(proxied, config))
+        assert(ctx.origin == "https://chamber.example" && ctx.public_origin == "")
+        assert(local(proxied, config, 1, "/api/project"))
+        let proto_only = scope_fields([("host", "box.example:4321"), ("x-forwarded-proto", "https, http")])
+        assert(request_proxy_origin(proto_only, config) == "https://box.example:4321")
+        let host_only = scope_fields([("host", "127.0.0.1:4321"), ("x-forwarded-host", "chamber.example:8443, proxy.example")])
+        assert(request_proxy_origin(host_only, config) == "http://chamber.example:8443")
+        let direct = scope_fields([("host", "127.0.0.1:4321")])
+        assert(request_proxy_origin(direct, config) == "")
+        assert(passkey_context(config, "127.0.0.1:4321", .Direct, .Local, request_proxy_origin(direct, config)).origin == "http://127.0.0.1:4321")
+    }
+}

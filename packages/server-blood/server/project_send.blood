@@ -193,6 +193,88 @@ priv fn project_subfolders(config: Access, root: ocfiles.Root) -> Vec<ProjectSub
     folders
 }
 
+priv fn legacy_project_files(req: http.Request, config: Access) -> http.Response
+    needs { std.sys.Fs, std.os.Libc } {
+    let invalid = json(400, r#"{"error":"Name the project folder and the files, each with a relative path and base64 content","code":"invalid_request"}"#)
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid
+    if !body.is_object() { return invalid }
+    let directory = field_text(body, "directory").trim()
+    let files = body.get("files") ?? .Null
+    if directory.is_empty() || directory.len() > 4096 || !files.is_array() || files.len() == 0 || files.len() > 100 { return invalid }
+    for i in 0..files.len() {
+        let file = files.at(i) ?? return invalid
+        if !file.is_object() { return invalid }
+        let path = field_text(file, "path")
+        let content = (file.get("content") ?? .Null).as_str() ?? return invalid
+        if path.is_empty() || path.len() > 1000 || content.len() > 1398104 { return invalid }
+        let mode = file.get("mode") ?? .Null
+        if !mode.is_null() && !(mode.is_number() && mode.as_u64() is .Some(v) && v <= 4095) { return invalid }
+    }
+    let lower = std.text.ascii_lower_str(directory).replace("\\","/")
+    while lower.len() > 1 && lower.starts_with("/") { lower = lower[1..lower.len()].clone() }
+    if lower == "nodes" || lower.starts_with("nodes/") || lower == "spaces" || lower.starts_with("spaces/") {
+        return json(400, r#"{"error":"A hub writes only into this machine's own projects","code":"no_transit"}"#)
+    }
+    let roots = project_roots(config)
+    if !roots.contains(directory) { return json(404, r#"{"error":"That folder is not a project on this machine","code":"project_not_found"}"#) }
+    json(200, r#"{"written":[],"kept":[]}"#)
+}
+
+priv fn node_projects_local(config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some(settings) = machine_settings(config, reader) else { return problem(503, "Settings unavailable") }
+    let rows = settings.get("projects") ?? .Null
+    let projects: Vec<str> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let path = field_text(row, "path").replace("\\", "/")
+        if path.is_empty() { continue }
+        let name = field_text(row, "label").trim()
+        if name.is_empty() {
+            let parts = path.split("/")
+            name = parts[parts.len() - 1].clone()
+        }
+        let id = field_text(row, "id")
+        let has_git = match (try std.os.lstat("$path/.git")) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+        let item = std.json.object()
+        item.push("directory", .Str(path.clone()))
+        if !id.is_empty() { item.push("projectId", .Str(id.clone())) }
+        item.push("name", .Str(name.clone()))
+        let icon = field_text(row, "icon")
+        if !icon.is_empty() { item.push("icon", .Str(icon.clone())) }
+        let color = field_text(row, "color")
+        if !color.is_empty() { item.push("color", .Str(color.clone())) }
+        item.push("identity", .Null)
+        item.push("identityUnread", .Bool(!has_git))
+        item.push("defaultBranch", .Null)
+        item.push("worktrees", std.json.Value.parse("[]") ?? .Null)
+        projects.push(item.finish().encode())
+    }
+    let sections = settings.get("sidebarSections") ?? .Null
+    let hidden: Vec<str> = []
+    let hidden_rows = settings.get("sidebarHiddenSections") ?? .Null
+    if hidden_rows.is_array() {
+        for i in 0..hidden_rows.len() {
+            let value = (hidden_rows.at(i) ?? .Null).as_str() ?? continue
+            hidden.push(value.clone())
+        }
+    }
+    if (settings.get("sidebarShowPinnedSection") ?? .Bool(true)) == .Bool(false) && !hidden.contains("pinned") { hidden.push("pinned") }
+    if ((settings.get("sidebarShowWorkSection") ?? .Bool(true)) == .Bool(false) ||
+        (settings.get("sessionWorkEnabled") ?? .Bool(true)) == .Bool(false)) && !hidden.contains("work") { hidden.push("work") }
+    let sidebar = std.json.object()
+    sidebar.push("sections", if sections.is_array() { sections } else { std.json.Value.parse("[]") ?? .Null })
+    sidebar.push("hiddenSections", std.json.Value.parse(std.json.encode(hidden)) ?? .Null)
+    let out = std.json.object()
+    out.push("projects", std.json.Value.parse("[${std.text.join(projects, ",")}]") ?? .Null)
+    out.push("sidebar", sidebar.finish())
+    out.push("chatsRoots", std.json.Value.parse(chats_report(config)) ?? .Null)
+    json(200, out.finish().encode())
+}
+
 priv fn project_send(req: http.Request, meta: http.RequestMeta, access: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<FileWrites>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
     needs { DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, http.Client } {
@@ -229,6 +311,8 @@ priv fn project_send(req: http.Request, meta: http.RequestMeta, access: Access,
     }
     if source != launch.path && !project_source_current(config, root) { return problem(403, "Project not authorized") }
     if refusal(config, root.path, false) is .Some(answer) { return answer }
+    if req.route_id == 1923 { return node_projects_local(config, reader) }
+    if req.route_id == 2671 || req.route_id == 2672 { return legacy_project_files(req, config) }
     if req.route_id == 1927 { return checkout_receive(req, meta, config, pages, reader) }
     let empty = std.json.object().finish()
     // The sender may have opened a folder inside its repository.

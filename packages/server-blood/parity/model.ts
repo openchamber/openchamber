@@ -1,4 +1,6 @@
 import { settings } from './groups/settings.ts';
+import { signin } from './groups/signin.ts';
+import { roles } from './fixtures.ts';
 import { bodiesOf, candidates } from './values.ts';
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
@@ -7,18 +9,21 @@ export type Route = { method: string; path: string; query?: Record<string, strin
   // Old source that answers it. `file@handler` counts only the registration of this method and path in the file.
   code: string[] };
 export type Group = { name: string; sources: string[]; registry?: string; state: string[]; routes: Route[];
+  // Roles and frames this group exercises. Left out, settings keeps its first five roles and the plain frame.
+  auths?: string[]; frames?: string[];
   // How to look at a state file, so that one setting has one name in every place.
   view?: (file: string, content: Json) => Json };
-export const groups: Record<string, Group> = { settings };
+export const groups: Record<string, Group> = { settings, signin };
 
 // What the search needs to know about one group, prepared once by prepare.ts.
 export type Catalog = { keys: string[]; values: Record<string, Json[]>; bodies: Record<string, Json[]>; schemas: number; background: string[]; ignored: Record<string, number[]>; baseline: Record<string, string> };
 
 // Small numbers only: tear shrinks them to 0, and entry 0 is the simplest value.
-export type Act = { r: number; q: number; p: number; a: number; w: number; f: { k: number; v: number }[] };
-export type Call = { method: string; route: string; target: string; auth: string; headers: Record<string, string>; body: string | null; fields: string[]; shape: string; odd: boolean };
+export type Act = { r: number; q: number; p: number; a: number; w: number; f: { k: number; v: number }[]; fr?: number };
+export type Call = { method: string; route: string; target: string; auth: string; frame?: string; headers: Record<string, string>; body: string | null; fields: string[]; shape: string; odd: boolean };
 
-export const auths = ['owner', 'none', 'wrong cookie', 'foreign origin', 'no origin'];
+export const defaultAuths = ['owner', 'none', 'wrong cookie', 'foreign origin', 'no origin'];
+export const auths = [...roles];
 // Requests that break the frame around the body, not the values inside it.
 // The first word groups them: every body without a JSON type is one way of asking.
 const wraps: [string, (body: string) => { body: string | null; type?: string; method?: string }][] = [
@@ -87,12 +92,15 @@ export function decode(group: Group, catalog: Catalog, table: Record<string, Jso
   const framed = route.method === 'GET' ? (act.w % wraps.length >= 15 ? make(body) : { body: null }) : make(body);
   const headers: Record<string, string> = {};
   if (framed.type) headers['content-type'] = framed.type;
-  const auth = auths[act.a % auths.length] ?? 'owner';
+  const roleList = group.auths ?? defaultAuths;
+  const auth = roleList[act.a % roleList.length] ?? 'owner';
+  const frameList = group.frames ?? ['plain'];
+  const frame = frameList[(act.fr ?? 0) % frameList.length] ?? 'plain';
   // One oddity names the request. A second one would only split the same cause.
   const framedOdd = route.method === 'GET' ? act.w % wraps.length >= 15 : name !== 'plain' && name !== 'charset';
   if (shape === '' && framedOdd) shape = route.body === 'fields' && ['key twice', 'prototype key'].includes(name) ? 'a value the old server ignores' : name;
   if (shape === '' && auth !== 'owner') shape = auth;
   if (shape === '' && route.body === 'fields' && fields.length > 0) shape = ignored ? 'a value the old server ignores' : 'values the old server saves';
-  return { method: 'method' in framed && framed.method ? framed.method : route.method, route: `${route.method} ${route.path}`, target, auth, headers, body: framed.body, fields, shape, odd: shape !== '' && !shape.startsWith('values the') };
+  return { method: 'method' in framed && framed.method ? framed.method : route.method, route: `${route.method} ${route.path}`, target, auth, frame, headers, body: framed.body, fields, shape, odd: shape !== '' && !shape.startsWith('values the') };
 }
-export const show = (call: Call) => `${call.method} ${call.target}${call.auth === 'owner' ? '' : ` as ${call.auth}`}${call.body === null ? '' : ` ${call.body.length > 300 ? `${call.body.slice(0, 300)}… (${call.body.length})` : call.body}`}`;
+export const show = (call: Call) => `${call.method} ${call.target}${call.frame && call.frame !== 'plain' ? ` in ${call.frame}` : ''}${call.auth === 'owner' ? '' : ` as ${call.auth}`}${call.body === null ? '' : ` ${call.body.length > 300 ? `${call.body.slice(0, 300)}… (${call.body.length})` : call.body}`}`;

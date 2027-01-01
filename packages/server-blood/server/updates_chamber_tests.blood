@@ -50,3 +50,33 @@ test "channel order and OpenCode release floors" {
     assert(update_target("1.2.3;exit").is_empty())
     assert(!update_canary("1.2.3-canary.4."))
 }
+
+
+test "a failed npm lookup keeps the old error words and install stays unavailable" {
+    let feed = std.json.Value.parse(r#"{"npmError":"Unable to read the latest version from the npm registry (EAI_AGAIN)"}"#) ?? .Null
+    let host = UpdateRuntime { version:"1.0.0", manager:"manual" }
+    let query = std.json.Value.parse(r#"{"currentVersion":"1.0.0"}"#) ?? .Null
+    provide { NativePin } {
+        let reply = update_dispatch(host,feed,801,query)
+    assert reply.status == 200
+        assert reply.body == r#"{"available":false,"currentVersion":"1.0.0","error":"Unable to read the latest version from the npm registry (EAI_AGAIN)"}"#
+        assert update_dispatch(host,feed,803,query).status == 400
+    }
+}
+
+test "a local update stub and npm registry feed the update check" {
+    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/api/update", 200, r#"{"latestVersion":"2.0.0","updateAvailable":true,"releaseNotes":"new","nextSuggestedCheckInSec":60}"#)
+        http.ClientStubCtrl.on_get("/@openchamber%2Fweb", 200, r#"{"dist-tags":{"latest":"2.0.0","canary":"2.1.0-canary.1.1"}}"#)
+        let config = Access { root:"/", port:1, token:"owner", upstream:0, update_api_url:"http://127.0.0.1:9/api/update", npm_registry:"http://127.0.0.1:9" }
+        let host = UpdateRuntime { version:"1.0.0", manager:"manual" }
+        let query = std.json.Value.parse(r#"{"currentVersion":"1.0.0"}"#) ?? .Null
+        let feed = update_network_feed("",config,host,801,query,true)
+        assert update_text(update_field(feed,"tags"),"latest") == "2.0.0"
+        assert update_text(update_field(feed,"remote"),"latestVersion") == "2.0.0"
+        assert update_text(update_field(feed,"remote"),"releaseNotes") == "new"
+        assert update_field(feed,"remote").get_view("nextSuggestedCheckInSec").is_some()
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2
+    }
+}

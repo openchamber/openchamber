@@ -23,6 +23,7 @@ priv struct Pages {
     priv published: Map<u64,(str,str)> = Map.new(),
     priv shell_requests: Set<u64> = Set.new(),
     priv tunnel: Option<TunnelOwner> = .Some(TunnelOwner {}),
+    connect_rates: ConnectRates = ConnectRates {},
     local_events: Map<u64, LocalEvents> = Map.new(),
     shared_events: SharedEvents = SharedEvents {},
     priv desktop_token: str = "",

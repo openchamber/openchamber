@@ -62,7 +62,7 @@ priv fn push_session(config: Access, req: http.Request, port: u16) -> Option<(st
         (acknowledgement && fields.get("origin").is_some() && browser_site(fields))
     if !config.web_session || !web_available(config) || fields.get("authorization").is_some() ||
         fields.get_all("cookie").len() != 1 || !same_site { return .None }
-    let prefix = "oc_ui_session_${port}="
+    let prefix = "${sc_session_cookie_name(fields)}="
     for raw in (fields.get("cookie") ?? "").split(";") {
         let pair = raw.trim()
         if !pair.starts_with(prefix) { continue }

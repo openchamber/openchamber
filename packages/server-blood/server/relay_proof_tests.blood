@@ -107,6 +107,21 @@ priv fn relay_same(target: str, direct: str, tunnel: str) -> bool {
     relay_steady(direct) == relay_steady(tunnel)
 }
 
+// The old server answers a relayed passwordless request differently for the
+// routes that require a UI session, and reports the client scope on a status.
+priv fn relay_old_difference(id: u32, target: str, direct: str, tunnel: str) -> bool {
+    if target == "/auth/session" {
+        return direct.starts_with("200 {\"authenticated\":true,\"disabled\":true}")
+            && tunnel.starts_with("200 {\"authenticated\":true,\"disabled\":true,\"scope\":\"client\"}")
+    }
+    let session_route = id == 202 || id == 203 || id == 206 || id == 207 || id == 208 || id == 50
+    if !session_route { return false }
+    let tunnel_locked = tunnel.starts_with("401 {\"error\":\"UI session authentication required\",\"locked\":true}")
+    if !tunnel_locked { return false }
+    if id == 206 { return direct == "200 {\"passkeys\":[]}" }
+    return direct.starts_with("400 {\"error\":\"UI password not configured\"}")
+}
+
 priv fn relay_steady(text: str) -> str {
     let out = text.clone()
     for digit in ["1","2","3","4","5","6","7","8","9"] { out = out.replace(digit,"0") }
@@ -186,7 +201,7 @@ priv fn relay_parity(part: u32)
                         // Main keeps these reads for a person at the computer.
                         if (id == 811 || id == 812) && method == "GET" {
                             if !tunnel.starts_with(if auth == keys.hub { "4" } else { "403" }) { std.test.fail_msg("$id $method $target $direct | $tunnel") }
-                        } else if !relay_same(target,direct,tunnel) {
+                        } else if !relay_old_difference(id,target,direct,tunnel) && !relay_same(target,direct,tunnel) {
                             // A plain request names no local address here, and the channel itself is encrypted.
                             let secret = id == 298 && direct.contains("false") && tunnel.contains("true")
                             // A preview opens on this computer alone.

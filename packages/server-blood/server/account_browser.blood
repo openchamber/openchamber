@@ -514,7 +514,7 @@ priv fn browser_step_routes(mut b: http.RouterBuilder) fails { http.RouteConflic
 // right they have, and browser_step checks it before anything else.
 priv fn browser_step_page(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { ocpasskey.Native, AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
-    let visit = account_visit(req, config, pages) ?? return problem(403, "Cross-origin request denied")
+    let visit = account_visit(req, meta, config, pages) ?? return problem(403, "Cross-origin request denied")
     let op = match meta.route_id {
         2631 => BrowserOp.Read,
         2632 => BrowserOp.Cancel,

@@ -18,6 +18,8 @@ priv struct WebRules {
     squeeze_api: bool = true,
     // The Set-Cookie that ends a browser session, empty without a password.
     ended: str = "",
+    // The request's cookie name and Secure flag follow its host headers.
+    clear_session: bool = false,
 }
 
 // Same browser write rule as the old common-request-middleware: app origins,
@@ -38,6 +40,7 @@ priv fn web_write_origin(fields: http.ClientHeaders, dev: bool) -> bool {
 priv struct WebAsk {
     id: u64 = 0,
     path: str = "",
+    route: u32 = 0,
     read: bool = false,
     head: bool = false,
     accept: str = "",
@@ -46,6 +49,9 @@ priv struct WebAsk {
     reload: bool = false,
     origin: str = "",
     wanted: str = "",
+    host: str = "",
+    forwarded_host: str = "",
+    forwarded_proto: str = "",
 }
 
 priv fn web_flag(name: str) -> str needs { std.sys.Env } { std.text.ascii_lower_str((std.sys.Env.var(name) ?? "").trim()) }
@@ -82,9 +88,8 @@ priv fn web_rules(config: Access) -> WebRules needs { std.sys.Env } {
     WebRules {
         frames, dev, squeeze: !desktop,
         squeeze_api: !web_on("OPENCHAMBER_SKIP_API_COMPRESSION") && !off,
-        ended: if config.web_session && !config.open_ui {
-            "oc_ui_session_${config.port}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
-        } else { "" },
+        ended: "",
+        clear_session: config.web_session && !config.open_ui,
     }
 }
 
@@ -92,7 +97,8 @@ priv fn web_rules(config: Access) -> WebRules needs { std.sys.Env } {
 priv fn web_origin(origin: str, dev: bool) -> bool {
     for known in WEB_ORIGINS { if origin == known { return true } }
     if !dev { return false }
-    for prefix in ["http://localhost:", "https://localhost:", "http://127.0.0.1:", "https://127.0.0.1:"] {
+    for prefix in ["http://localhost:", "https://localhost:", "http://127.0.0.1:", "https://127.0.0.1:",
+        "http://openchamber-preview.localhost:", "https://openchamber-preview.localhost:"] {
         if !origin.starts_with(prefix) || origin.len() == prefix.len() { continue }
         let digits = true
         for c in origin[prefix.len()..origin.len()].chars() { if !(c >= '0' && c <= '9') { digits = false } }
@@ -107,10 +113,12 @@ priv fn web_ask(meta: http.RequestMeta, req: http.Request) -> WebAsk {
     let reload = false
     for part in cache.split(",") { if part.trim() == "no-cache" { reload = true } }
     WebAsk {
-        id: meta.request_id, path: std.text.from_utf8_slice(req.path()) ?? "", read, head: req.method() == http.Method.Head,
+        id: meta.request_id, path: std.text.from_utf8_slice(req.path()) ?? "", route: meta.route_id, read, head: req.method() == http.Method.Head,
         accept: req.header("accept") ?? "", codings: req.header("accept-encoding") ?? "",
         known: if read { req.header("if-none-match") ?? "" } else { "" }, reload,
         origin: req.header("origin") ?? "", wanted: req.header("access-control-request-headers") ?? "",
+        host: req.header("host") ?? "", forwarded_host: req.header("x-forwarded-host") ?? "",
+        forwarded_proto: req.header("x-forwarded-proto") ?? "",
     }
 }
 
@@ -151,6 +159,13 @@ priv fn web_known(known: str, tag: str) -> bool {
     false
 }
 
+// Routes whose auth refused in the route itself before the old /api gate.
+// They answered JSON even to a caller that did not name JSON.
+priv fn web_sign_in_json_route(route: u32) -> bool {
+    route == 1805 || route == 1806 || route == 1807 || route == 44 || route == 45 || route == 42 || route == 167 ||
+        route == 1809 || route == 1810 || (route >= 206 && route <= 208) || route == 811 || route == 812 || route == 2621 || route == 2622
+}
+
 // Handlers name a missing sign-in in several ways. The old server had one gate
 // and one answer for all of /api, and it ended the cookie that did not count.
 priv fn web_sign_in(rules: WebRules, ask: WebAsk, move res: http.Response) -> http.Response {
@@ -158,16 +173,21 @@ priv fn web_sign_in(rules: WebRules, ask: WebAsk, move res: http.Response) -> ht
     let .Text(text) = res.body else { return res }
     if text != r#"{"error":"Authentication required"}"# && text != r#"{"error":"UI authentication required","locked":true}"# &&
         text != r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"# { return res }
-    let out = if ask.accept.contains("application/json") {
+    let removed = res.header("x-oc-account-removed").is_some()
+    let out = if web_sign_in_json_route(ask.route) || ask.accept.contains("application/json") {
         http.Response { status: 401, content_type: "application/json; charset=utf-8", headers: "",
             body: .Text(r#"{"error":"UI authentication required","locked":true}"#) }
     } else { http.Response.text(401, "Authentication required").with_content_type("text/plain; charset=utf-8") }
     // Routes.on_send drops every cookie it does not know, web_head puts this one back.
-    if rules.ended.is_empty() { out } else { out.with_header("X-Oc-Signed-Out", "1") }
+    if rules.ended.is_empty() && !rules.clear_session { out } else {
+        let marked = out.with_header("X-Oc-Signed-Out", "1")
+        if removed { marked.with_header("X-Oc-Account-Removed", "1") } else { marked }
+    }
 }
 
 // Everything that needs the whole body: res.send() of Express, then compression.
 priv fn web_reply(rules: WebRules, ask: WebAsk, move given: http.Response, gzip_cap: u64) -> http.Response {
+    if given.header("x-oc-raw-error").is_some() { return given }
     let res = web_sign_in(rules, ask, move given)
     if res.body is .SizedEmpty(_) || res.body.is_empty() || res.status < 200 || res.status == 304 { return res }
     if res.header("etag").is_none() && res.header("content-range").is_none() && res.header("content-encoding").is_none() &&
@@ -266,6 +286,13 @@ priv fn web_cors(rules: WebRules, ask: WebAsk, forwarded: bool, mut headers: htt
 }
 
 priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.ResponseHead) {
+    if head.headers.get("x-oc-raw-error").is_some() {
+        head.headers.remove("x-oc-raw-error")
+        head.headers.remove("x-oc-signed-out")
+        head.headers.remove("x-oc-account-removed")
+        head.headers.remove("x-oc-no-etag")
+        return
+    }
     head.headers.set("x-robots-tag", "noindex, nofollow") ?? ()
     if !ask.path.starts_with("/api/preview/proxy/") {
         // A handler that set its own value meant it.
@@ -274,14 +301,26 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
         }
     }
     web_cors(rules, ask, forwarded, mut head.headers)
-    if head.status == 401 && !rules.ended.is_empty() && ask.path.starts_with("/api/") && head.headers.get("x-oc-signed-out").is_some() {
-        head.headers.set("set-cookie", rules.ended) ?? ()
+    if head.status == 401 && (rules.clear_session || !rules.ended.is_empty()) && ask.path.starts_with("/api/") && head.headers.get("x-oc-signed-out").is_some() {
+        let cookie = if !rules.ended.is_empty() { rules.ended.clone() }
+            else { sc_ui_clear_cookie_for(ask.host.clone(), ask.forwarded_host.clone(), ask.forwarded_proto.clone()) }
+        head.headers.set("set-cookie", cookie) ?? ()
+        // The gate said nothing about caching.
+        head.headers.remove("cache-control")
+        if head.headers.get("x-oc-account-removed").is_some() {
+            let first = ask.forwarded_proto.split(",")[0].trim()
+            let secure = std.text.ascii_lower_str(first) == "https"
+            let ended = "oc_account_ended=browser_removed; Path=/auth/session; HttpOnly; SameSite=Strict; Max-Age=600"
+            let line = if secure { "$ended; Secure" } else { ended }
+            head.headers.append("set-cookie", line) ?? ()
+        }
     }
     head.headers.remove("x-oc-signed-out")
+    head.headers.remove("x-oc-account-removed")
     head.headers.remove("x-oc-no-etag")
     if head.headers.get("cache-control") == .Some("no-store") && !web_private(ask.path) { head.headers.remove("cache-control") }
     if web_squeezes(rules, ask, head.headers.get("content-type") ?? "", head.headers.get("cache-control") ?? "",
-        head.headers.get("content-range").is_some()) { web_vary(mut head.headers, "Accept-Encoding") }
+        head.headers.get("content-range").is_some()) && ask.path != "/robots.txt" { web_vary(mut head.headers, "Accept-Encoding") }
 }
 
 // Addresses whose handler reads its body the way express.json gave it. A group

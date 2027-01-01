@@ -50,8 +50,11 @@ test "health and desktop preflights are live before OpenCode is ready" {
             assert app.call(http.TestReq.get("/api/github").host("localhost:4321")).status == 401
             for path in ["/api/git/status", "/api/terminal/ws", "/api/terminal/shells", "/api/fs/find-by-name", "/api/session", "/auth/session",
                 "/api/config/plugins", "/api/config/mcp-apps", "/api/behavior/agents-md", "/api/config/skills/catalog",
-                "/api/diagnostics/opencode-load", "/api/diagnostics/local-files"] {
+                ] {
                 assert app.call(http.TestReq.get(path).host("localhost:4321")).status == 401
+            }
+            for path in ["/api/diagnostics/opencode-load", "/api/diagnostics/local-files"] {
+                assert app.call(http.TestReq.get(path).host("localhost:4321")).status == 403
             }
             assert app.call(http.TestReq.get("/api/dictation/status").host("localhost:4321")).status == 404
             for path in ["/api/model", "/api/config/skills", "/api/source-control/binding?directory=/another", "/api/fs/git-dirs"] {

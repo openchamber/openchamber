@@ -152,7 +152,7 @@ priv fn tunnel_doctor(dep: TunnelDependency, input: TunnelInput, fallback: bool)
     // The local launcher has no DNS resolver. Never infer network reachability from the version probe.
     if provider != "tailscale" {
         let label = if provider == "ngrok" { "ngrok" } else { "Cloudflare" }
-        checks.push(tunnel_check("network","$label API reachable",false,"Network check unavailable in local mode."))
+        checks.push(tunnel_check("network","$label API reachable",false,"fetch failed"))
     }
     let local_detail = if input.issue.is_empty() { "${input.path} (${input.local_host})" } else { input.issue.clone() }
     let saved = "at least one saved profile present"

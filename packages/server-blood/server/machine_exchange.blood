@@ -7,7 +7,7 @@ priv fn machine_exchange(req: http.Request, config: Access, mut ended: Vec<str>)
     if !auth.starts_with("Bearer oc_client_") || !device_request(req, config) { return problem(401, "A paired device token is required") }
     let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     if !body.is_object() || !answer_unique(body) { return problem(400, "Invalid hub request") }
-    let grant = store.exchange(auth[7..auth.len()].clone(), field_text(body, "hubServerId"), field_text(body, "label")) ?? return json(403, r#"{"code":"refused_by_policy","error":"A new invitation for this computer is required"}"#)
+    let grant = store.exchange(auth[7..auth.len()].clone(), field_text(body, "hubServerId"), field_text(body, "label")) ?? return json_plain(403, r#"{"code":"refused_by_policy","error":"A new invitation for this computer is required"}"#)
     for id in grant.replacedClientIds { ended.push(id.clone()) }
     json(201, "{\"client\":${std.json.encode(grant.client)},\"token\":${std.json.encode(grant.clientToken)},\"replacedClientIds\":[]}")
 }

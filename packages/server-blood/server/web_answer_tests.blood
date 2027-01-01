@@ -195,7 +195,7 @@ test "origins refuse a foreign write, not a foreign read, and keep the WebSocket
             let socket = app.call(http.TestReq.get("/health").host("localhost:4321").header("upgrade", "websocket")
                 .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==").header("origin", "https://evil.example"))
             assert socket.status == 403
-            assert std.text.from_utf8_slice(socket.body)?.contains("Cross-origin request denied")
+            assert std.text.from_utf8_slice(socket.body)? == "Invalid origin"
         }
     }
 }
@@ -228,5 +228,37 @@ test "an upload answer carries the same headers as any other answer" {
         assert text.contains("referrer-policy: same-origin")
         assert text.contains("Cache-Control: no-store")
         assert text.contains("\"error\":\"Directory not authorized\"")
+    }
+}
+priv layer SignInBase: http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/api/client-auth/clients", 1805)?
+        b.add(http.Method.Patch, "/api/client-auth/clients/{id}", 1808)?
+        b.add(http.Method.Post, "/api/client-auth/clients/hub-exchange", 1901)?
+    }
+    fn handle(_meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let route = _req.route_id
+        if route == 1901 { return .Reply(problem(401, "Authentication required")) }
+        let locked = if route == 1805 { r#"{"error":"UI authentication required","locked":true}"# }
+            else { r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"# }
+        .Reply(http.Response { status: 401, content_type: "application/json; charset=utf-8", headers: "",
+            body: .Text(locked) })
+    }
+}
+
+test "auth inside a route keeps its JSON for every accept header; the gate stays plain" {
+    let rules = WebRules { ended: WEB_TEST_COOKIE }
+    provide { SignInBase, WebAnswer(rules) } {
+        let app = http.TestServer.new()?
+        let clients = app.call(http.TestReq.get("/api/client-auth/clients").host("localhost:4321"))
+        assert clients.status == 401
+        assert std.text.from_utf8_slice(clients.body)? == r#"{"error":"UI authentication required","locked":true}"#
+        assert clients.header("content-type") == .Some("application/json; charset=utf-8")
+        assert clients.header("set-cookie") == .Some(WEB_TEST_COOKIE)
+        assert !clients.has_header("cache-control")
+        let patch = app.call(http.TestReq.patch("/api/client-auth/clients/x").host("localhost:4321"))
+        assert patch.status == 401 && std.text.from_utf8_slice(patch.body)? == "Authentication required"
+        let exchange = app.call(http.TestReq.post("/api/client-auth/clients/hub-exchange").host("localhost:4321"))
+        assert exchange.status == 401 && std.text.from_utf8_slice(exchange.body)? == "Authentication required"
     }
 }

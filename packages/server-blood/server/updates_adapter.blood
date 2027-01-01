@@ -1,6 +1,6 @@
 namespace server
 
-priv fn update_route(id: u32) -> bool { id >= 801 && id <= 807 }
+priv fn update_route(id: u32) -> bool { id >= 801 && id <= 808 }
 
 priv fn update_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
@@ -70,9 +70,171 @@ priv fn embedded_update(install: bool, poll: bool) -> http.Response needs { Desk
         .with_header("X-OpenChamber-Embedded-Restart",update_text(reply,"ticket"))
 }
 
+priv fn update_shells_response(config: Access) -> http.Response needs { LaunchImage } {
+    let state = if !config.managed || config.external_core || config.upstream != 0 || config.skip_opencode_start { "idle" } else { "unknown" }
+    let unit = config.systemd_unit.clone()
+    let unit_json = if unit.is_empty() { "null" } else { std.json.encode(unit) }
+    json(200, "{\"pid\":${LaunchImage.pid()},\"unit\":$unit_json,\"state\":\"$state\"}")
+}
+
+priv fn zen_models_response() -> http.Response {
+    http.Response { status: 200, content_type: "application/json; charset=utf-8", headers: "Cache-Control: public, max-age=300\r\n",
+        body: .Text("{\"models\":[]}") }
+}
+
+priv struct NpmTags {
+    ok: bool = false
+    latest: str = ""
+    canary: str = ""
+    error: str = ""
+}
+
+priv fn npm_registry_url(base: str) -> str {
+    let url = base.trim()
+    let cut = url.len()
+    for suffix in ["?", "#"] {
+        match (try url.find(suffix)) {
+            .Ok(at) => if at < cut { cut = at },
+            .Err(_) => (),
+        }
+    }
+    url = url[0..cut].clone()
+    while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
+    "$url/@openchamber%2Fweb"
+}
+
+priv fn update_api_fetch(url: str, payload: str) -> std.json.Value needs { http.Client } {
+    if !(url.starts_with("http://") || url.starts_with("https://")) { return .Null }
+    let request = http.ClientRequest.post(url).with_json_body(payload)
+    let request = request.with_header("Accept", "application/json") ?? return .Null
+    let reply = http.Client.execute(request.with_max_response_bytes(4194304).with_timeout(http.ClientTimeout {
+        connect_ms: 10000, headers_ms: 10000, idle_ms: 10000, total_ms: 10000 })) catch {
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => return .Null,
+    }
+    if reply.status < 200 || reply.status >= 300 { return .Null }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Null
+    if !doc.is_object() { return .Null }
+    doc
+}
+
+priv fn npm_fetch_tags(base: str) -> NpmTags needs { http.Client } {
+    let url = npm_registry_url(base)
+    if !(url.starts_with("http://") || url.starts_with("https://")) { return NpmTags { error: "Unable to read the latest version from the npm registry (Error)" } }
+    let request = http.ClientRequest.get(url).with_header("Accept", "application/json") ?? return NpmTags { error: "Unable to read the latest version from the npm registry (Error)" }
+    let reply = http.Client.execute(request.with_max_response_bytes(4194304).with_timeout(http.ClientTimeout {
+        connect_ms: 10000, headers_ms: 10000, idle_ms: 10000, total_ms: 10000 })) catch {
+        http.ClientError.Request { kind: http.RequestError.Dns { .. }, .. } =>
+            return NpmTags { error: "Unable to read the latest version from the npm registry (EAI_AGAIN)" },
+        http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } =>
+            return NpmTags { error: "Unable to read the latest version from the npm registry (TimeoutError)" },
+        http.ClientError.Request { kind: http.RequestError.Connect { .. }, .. } =>
+            return NpmTags { error: "Unable to read the latest version from the npm registry (ECONNREFUSED)" },
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } =>
+            return NpmTags { error: "Unable to read the latest version from the npm registry (Error)" },
+    }
+    if reply.status != 200 { return NpmTags { error: "Unable to read the latest version from the npm registry (HTTP ${reply.status})" } }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return NpmTags { error: "Unable to read the latest version from the npm registry (SyntaxError)" }
+    if !doc.is_object() { return NpmTags { error: "Unable to read the latest version from the npm registry (SyntaxError)" } }
+    let tags = doc.get("dist-tags") ?? .Null
+    if !tags.is_object() { return NpmTags { error: "Unable to read the latest version from the npm registry (SyntaxError)" } }
+    NpmTags { ok: true, latest: update_text(tags, "latest"), canary: update_text(tags, "canary") }
+}
+
+priv fn update_host_platform() -> str {
+    match std.os.target() {
+        .Linux => "linux",
+        .MacOs => "macos",
+        .Windows => "windows",
+        _ => "web",
+    }
+}
+
+priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime, route: u32, query: std.json.Value, web: bool)
+    -> std.json.Value needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let requested = if route == 803 { host.version.clone() } else { update_text(query, "currentVersion").trim() }
+    let current = if requested.is_empty() { host.version.clone() } else { requested }
+    let app = update_text(query, "appType").trim()
+    let app_type = if app == "desktop-electron" || app == "vscode" || app == "mobile-capacitor" { app.clone() } else { "web" }
+    let trusted = app_type != "web"
+    let platform_value = update_text(query, "platform").trim()
+    let host_platform = update_host_platform()
+    let platform = if trusted && (platform_value == "macos" || platform_value == "windows" || platform_value == "linux" || platform_value == "web" || platform_value == "android" || platform_value == "ios") {
+        platform_value.clone()
+    } else { host_platform }
+    let arch_value = update_text(query, "arch").trim()
+    let arch = if trusted && (arch_value == "arm64" || arch_value == "x64" || arch_value == "unknown") { arch_value.clone() } else { "x64" }
+    let class = update_text(query, "deviceClass").trim()
+    let ua = std.text.ascii_lower_str(user_agent)
+    let inferred = if ua.is_empty() { "unknown" } else if ua.contains("ipad") || ua.contains("tablet") { "tablet" }
+        else if ua.contains("mobi") || ua.contains("android") || ua.contains("iphone") { "mobile" } else { "desktop" }
+    let device_class = if class.is_empty() { inferred } else if class == "mobile" || class == "tablet" || class == "desktop" || class == "unknown" { class.clone() } else { "unknown" }
+    let report_raw = std.text.ascii_lower_str(update_text(query, "reportUsage").trim())
+    let report = !(report_raw == "false" || report_raw == "0" || report_raw == "no")
+    let channel = if current.contains("-canary.") { "canary" } else { "stable" }
+    let payload = std.json.object()
+    payload.push("appType", .Str(app_type.clone()))
+    payload.push("deviceClass", .Str(device_class.clone()))
+    payload.push("platform", .Str(platform.clone()))
+    payload.push("arch", .Str(arch.clone()))
+    payload.push("channel", .Str(channel.clone()))
+    payload.push("currentVersion", .Str(current.clone()))
+    if report {
+        let install = update_text(query, "installId").trim()
+        payload.push("installId", .Str(if install.is_empty() { "00000000-0000-4000-8000-000000000000" } else { install.clone() }))
+    }
+    let mode = update_text(query, "instanceMode").trim()
+    payload.push("instanceMode", .Str(if mode.is_empty() { "unknown" } else { mode.clone() }))
+    payload.push("reportUsage", .Bool(report))
+    let remote = update_api_fetch(config.update_api_url, payload.finish().encode())
+    let remote_row: std.json.Value = .Null
+    let needs_tags = false
+    if remote.is_object() {
+        let latest = update_text(remote, "latestVersion")
+        if !latest.is_empty() && !(update_order(latest, current.clone(), "notes") is .Less) {
+            let newer = update_order(latest, current.clone(), "notes") is .Greater
+            let available = (remote.get("updateAvailable") ?? .Null) == .Bool(true) && newer
+            let row = std.json.object()
+            row.push("latestVersion", .Str(latest.clone()))
+            row.push("updateAvailable", .Bool(available))
+            let notes = update_text(remote, "releaseNotes")
+            if !notes.is_empty() { row.push("releaseNotes", .Str(notes.clone())) }
+            let link = update_text(remote, "releaseNotesUrl")
+            if !link.is_empty() { row.push("releaseNotesUrl", .Str(link.clone())) }
+            let next = remote.get("nextSuggestedCheckInSec") ?? .Null
+            if next.is_number() { row.push("nextSuggestedCheckInSec", next) }
+            remote_row = row.finish()
+            needs_tags = available && web
+        } else {
+            needs_tags = true
+        }
+    } else {
+        needs_tags = true
+    }
+    let server_channel = host.channel == "canary" || (host.channel != "stable" && current.contains("-canary."))
+    if server_channel { needs_tags = true }
+    let tags: std.json.Value = .Null
+    let npm_error = ""
+    if needs_tags {
+        let got = npm_fetch_tags(config.npm_registry)
+        if !got.ok { npm_error = got.error.clone() }
+        else {
+            let row = std.json.object()
+            row.push("latest", .Str(got.latest.clone()))
+            row.push("canary", .Str(got.canary.clone()))
+            tags = row.finish()
+        }
+    }
+    let feed = std.json.object()
+    if tags.is_object() { feed.push("tags", tags) }
+    if remote_row.is_object() { feed.push("remote", remote_row) }
+    if !npm_error.is_empty() { feed.push("npmError", .Str(npm_error.clone())) }
+    feed.finish()
+}
+
 priv fn update_request(req: http.Request, config: Access) -> http.Response
     needs { DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let route = req.route_id
+    if route == 808 { return update_shells_response(config) }
     let .Some(params) = parameters(req) else { return problem(400,"Invalid query") }
     let fields = std.json.object()
     for (key,value) in params {
@@ -117,6 +279,9 @@ priv fn update_request(req: http.Request, config: Access) -> http.Response
         }
     }
     let web = route == 801 && update_text(query,"appType").trim() == "web"
+    if (route == 801 || route == 803) && feed.is_null() && !host.enterprise_hub && !host.desktop {
+        feed = update_network_feed(req.header("user-agent") ?? "", config, host, route, query, update_text(query,"appType").trim().is_empty() || update_text(query,"appType").trim() == "web")
+    }
     if config.embedded_updates && !host.enterprise_hub && (web || route == 803) {
         return embedded_update(route == 803, update_text(query,"updateStatus") == "true")
     }

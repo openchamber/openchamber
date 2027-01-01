@@ -42,12 +42,11 @@ priv fn restore_browser(fields: http.ClientHeaders, config: Access, mut current:
     if relay_carried(fields) { return true }
     // request_headers drops a gateway's cookie beside a device key.
     if fields.get("cookie").is_none() { return true }
-    if fields.get_all("cookie").len() != 1 || fields.get("authorization").is_some() { return false }
+    if fields.get_all("cookie").len() != 1 { return false }
     // Open loopback grants live only in browser_grant's in-memory registry.
     if config.open_ui { return true }
-    if websocket && fields.get("origin").is_none() { return true }
-    if websocket && fields.get("sec-fetch-site").is_some() && !browser_site(fields) { return true }
-    let name = "oc_ui_session_${config.port}="
+    let _ = websocket
+    let name = "${sc_session_cookie_name(fields)}="
     let cookie = ""
     for raw in (fields.get("cookie") ?? "").split(";") {
         let pair = raw.trim()
@@ -117,18 +116,13 @@ priv fn issue_web(req: http.Request, fields: http.ClientHeaders, config: Access,
         if !forget_browser(config, current, old.id) { return problem(503, "Session unavailable") }
         expire_browsers(mut current, now, old.id)
     }
-    remember_browser(mut current, "oc_ui_session_${config.port}=${session.token}", session, wall, now)
-    current.retry = 0
-    json(200, r#"{"authenticated":true}"#).with_header("Set-Cookie",
-        web_cookie(config, session.token, ttl, wall, fields.get("x-forwarded-proto") == .Some("https")))
+    remember_browser(mut current, "${sc_session_cookie_name(fields)}=${session.token}", session, wall, now)
+    json(200, r#"{"authenticated":true}"#).with_header("Set-Cookie", web_cookie_for(fields, session.token, ttl, wall))
 }
 
-priv fn web_cookie(config: Access, token: str, ttl: u64, wall: u64, https: bool) -> str {
+priv fn web_cookie_for(fields: http.ClientHeaders, token: str, ttl: u64, wall: u64) -> str {
     let age = ttl / 1000
-    let line = http.date_header(std.time.Timestamp { ns: (wall / 1000 + age).to_i64() * 1000000000 })
-    let expires = std.text.from_utf8_slice(line[6..35]) ?? ""
-    let secure = if https { "; Secure" } else { "" }
-    "oc_ui_session_${config.port}=$token; Path=/; HttpOnly; SameSite=Strict$secure; Max-Age=$age; Expires=$expires"
+    sc_cookie(sc_session_cookie_name(fields), token, age, sc_secure_request(fields), "Strict", wall, wall / 1000)
 }
 
 // A cookie never counts next to a relay proof. Whether the proof is right is
@@ -141,23 +135,11 @@ priv const ACCOUNT_REMOVED: str = "oc_account_ended=browser_removed"
 // session cookie is gone, so the page can still say it after a reload.
 priv fn web_locked(fields: http.ClientHeaders, config: Access, session: BrowserSession) -> http.Response {
     let removed = session.account_state == 3
-    let sent = false
-    let held = false
-    for pair in (fields.get("cookie") ?? "").split(";") {
-        if pair.trim() == ACCOUNT_REMOVED { sent = true }
-        if pair.trim().starts_with("oc_ui_session_${config.port}=") { held = true }
-    }
+    let sent = sc_cookie_has(fields, "oc_account_ended", "browser_removed")
     let ended = if removed || sent { r#","ended":"browser_removed""# } else { "" }
     let locked = json(401, "{\"authenticated\":false,\"locked\":true,\"accountLogin\":{\"available\":${session.account_ready}$ended}}")
         .with_header("X-OC-Browser-Probe", "1")
-    // A probe started before login can arrive after the password
-    // response. Never expire a cookie that the probe did not send.
-    if held { locked = clear_cookie(config, move locked) }
-    if !removed && !sent { return locked }
-    let secure = if fields.get("x-forwarded-proto") == .Some("https") { "; Secure" } else { "" }
-    let value = if removed { "$ACCOUNT_REMOVED; Path=/auth/session; HttpOnly; SameSite=Strict; Max-Age=600$secure" }
-        else { "oc_account_ended=; Path=/auth/session; HttpOnly; SameSite=Strict; Max-Age=0$secure" }
-    locked.with_added_header("Set-Cookie", value)
+    clear_cookie(config, fields, move locked, removed, true)
 }
 
 // The account this request's browser session belongs to.

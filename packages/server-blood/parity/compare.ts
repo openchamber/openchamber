@@ -1,7 +1,9 @@
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import type { Call, Catalog, Group, Json } from './model.ts';
 import type { Server } from './stand.ts';
+import { cookieNameFor, frameOf, sessionToken, tokens, type Frame } from './fixtures.ts';
 
 // Headers that say nothing about behaviour. Everything else is compared.
 export const quietHeaders: Record<string, string> = {
@@ -18,15 +20,37 @@ export type Seen = { reply: Reply; files: Record<string, Json>; modes: Record<st
 export type Diff = { name: string; old: string; now: string; key: string };
 
 const near = (value: number) => Math.abs(value - Date.now()) < 86_400_000;
+// Values that are random by nature get a stable name, so old against old stays quiet:
+// - every kind of *Port and the key port: each server and its OpenCode stand-in has its own;
+// - rate-limit reset seconds and near timestamps: they follow the clock;
+// - machine metrics under resources: they are read from the machine while it runs;
+// - events: the diagnostic journal holds each server's own request history and timing;
+// - signature: ECDSA signs the same message differently every time;
+// - single-use tokens, secrets, challenges, request ids, random client/pairing ids and pairing fingerprints.
 const calm = (value: Json, own: Server): Json => {
+  // A port of this stand differs between its servers, like the server URL did in strings.
   if (typeof value === 'number') return near(value) ? '<now ms>' : near(value * 1000) ? '<now s>' : value;
   if (typeof value === 'string') {
     if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) && near(Date.parse(value))) return '<now iso>';
+    // Rate-limit headers and dates in seconds move with the clock.
+    if (/^\d{10}$/.test(value) && near(Number(value) * 1000)) return '<now s>';
     return value.replaceAll(own.url, '<server>').replaceAll(new URL(own.url).port, '<port>').replaceAll(/run\/instances\/\d+-[0-9a-f-]{36}/g, 'run/instances/<id>').replaceAll(/linux:[0-9a-f-]{36}:\d+/g, 'linux:<process>').replaceAll(/damaged-\d{4}-[\dTZ-]+/g, 'damaged-<now>');
   }
   if (Array.isArray(value)) return value.map((item) => calm(item, own));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === 'pid' && typeof item === 'number' ? '<pid>'
-    : key === 'token' && typeof item === 'string' && /^[\w-]{43}$/.test(item) ? '<secret>' : calm(item, own)]));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key,
+    key === 'pid' && typeof item === 'number' ? '<pid>'
+      : (key === 'port' || /Port$/.test(key)) && typeof item === 'number' ? '<port>'
+      : ['cpuLoad', 'memoryAvailable', 'memoryTotal', 'diskFree', 'diskTotal'].includes(key) && typeof item === 'number' ? '<machine metric>'
+      : key === 'events' && Array.isArray(item) ? '<events>'
+      : key === 'signature' && typeof item === 'string' ? '<signature>'
+      : (key === 'token' || key === 'clientToken') && typeof item === 'string' && (/^[\w-]{43}$/.test(item) || /^oc_(?:client|url)_/.test(item)) ? '<secret>'
+      : key === 'secret' && typeof item === 'string' ? '<secret>'
+      : key === 'challenge' && typeof item === 'string' ? '<challenge>'
+      : key === 'requestId' && typeof item === 'string' ? '<requestId>'
+      : key === 'fingerprint' && typeof item === 'string' && /^[0-9A-F]{4}-[0-9A-F]{4}$/.test(item) ? '<fingerprint>'
+      : key === 'id' && typeof item === 'string' && /^[0-9a-f]{24}$/.test(item) ? '<client id>'
+      : key === 'id' && typeof item === 'string' && /^pair_[0-9a-f]{24}$/.test(item) ? '<pairing id>'
+      : calm(item, own)]));
   return value;
 };
 const parse = (text: string): { value: Json; text: boolean } => {
@@ -64,6 +88,32 @@ const walk = (root: string, at = '', out = new Map<string, string>()) => {
   }
   return out;
 };
+
+const send = (server: Server, method: string, target: string, headers: Record<string, string>, body: string | null): Promise<{ status: number; headers: Record<string, string>; text: string }> =>
+  new Promise((resolve, reject) => {
+    const url = new URL(server.url);
+    const payload = body === null ? null : Buffer.from(body, 'utf8');
+    const list = { ...headers };
+    if (payload !== null) list['content-length'] = String(payload.length);
+    else if (method !== 'GET' && method !== 'HEAD') list['content-length'] = '0';
+    const request = http.request({ hostname: url.hostname, port: Number(url.port), path: target, method, headers: list, agent: false }, (response) => {
+      const chunks: Buffer[] = [];
+      response.on('data', (chunk) => chunks.push(chunk as Buffer));
+      response.on('end', () => {
+        const out: Record<string, string> = {};
+        for (const [name, value] of Object.entries(response.headers)) {
+          if (value === undefined) continue;
+          const text = Array.isArray(value) ? value.join(', ') : String(value);
+          out[name.toLowerCase()] = text;
+        }
+        resolve({ status: response.statusCode ?? 0, headers: out, text: Buffer.concat(chunks).toString('utf8') });
+      });
+    });
+    request.setTimeout(20_000, () => request.destroy(new Error(`timeout on ${method} ${target}`)));
+    request.on('error', reject);
+    if (payload !== null) request.write(payload);
+    request.end();
+  });
 
 export class Pair {
   private marks = new Map<string, Map<string, string>>();
@@ -112,17 +162,38 @@ export class Pair {
     renameSync(`${file}.parity.tmp`, file);
   }
   async ask(server: Server, call: Call): Promise<Seen> {
-    const headers: Record<string, string> = { ...call.headers, 'accept-encoding': 'identity' };
-    if (call.auth !== 'none') headers.cookie = call.auth === 'wrong cookie' ? server.cookie.replace(/=.{8}/g, '=wrongwro') : server.cookie;
-    if (call.auth === 'foreign origin') Object.assign(headers, { origin: 'https://elsewhere.invalid', 'sec-fetch-site': 'cross-site' });
-    else if (call.auth !== 'no origin') Object.assign(headers, { origin: server.url, 'sec-fetch-site': 'same-origin' });
+    const frame = frameOf((call.frame ?? 'plain') as Frame, server.url);
+    const headers: Record<string, string> = { ...call.headers, ...frame.headers, 'accept-encoding': 'identity' };
+    const ownHost = new URL(server.url).host;
+    const effectiveHost = frame.headers['x-forwarded-host']?.split(',')[0]?.trim() || frame.host || ownHost;
+    headers.host = frame.host ?? ownHost;
+    const cookieName = cookieNameFor(effectiveHost);
+    const ownerValue = server.cookie.slice(server.cookie.indexOf('=') + 1);
+    const cookie = (value: string) => `${cookieName}=${encodeURIComponent(value)}`;
+    if (call.auth === 'owner') headers.cookie = cookie(ownerValue);
+    else if (call.auth === 'wrong cookie') headers.cookie = cookie(`wrongwro${ownerValue.slice(8)}`);
+    else if (call.auth === 'expired cookie') headers.cookie = cookie(sessionToken('expired'));
+    else if (call.auth === 'forged cookie') headers.cookie = cookie(sessionToken('forged'));
+    else if (call.auth === 'paired bearer' || call.auth === 'bearer and cookie') {
+      headers.authorization = `Bearer ${tokens.paired}`;
+      if (call.auth === 'bearer and cookie') headers.cookie = cookie(ownerValue);
+    } else if (call.auth === 'hub bearer') headers.authorization = `Bearer ${tokens.hub}`;
+    else if (call.auth === 'revoked bearer') headers.authorization = `Bearer ${tokens.revoked}`;
+    else if (call.auth === 'expired bearer') headers.authorization = `Bearer ${tokens.expired}`;
+    else if (call.auth === 'unknown bearer') headers.authorization = `Bearer ${tokens.unknown}`;
+    let originSet = frame.originSet === true;
+    if (call.auth === 'foreign origin') { headers.origin = 'https://elsewhere.invalid'; headers['sec-fetch-site'] = 'cross-site'; originSet = true; }
+    else if (call.auth === 'no origin') { delete headers.origin; delete headers['sec-fetch-site']; originSet = true; }
+    if (!originSet) Object.assign(headers, { origin: server.url, 'sec-fetch-site': 'same-origin' });
+    const method = frame.method ?? call.method;
+    if (!('accept' in headers)) headers.accept = '*/*';
+    let body = call.body;
+    if (method === 'OPTIONS' || method === 'GET' || method === 'HEAD') { body = null; delete headers['content-type']; }
     this.requests += 1;
-    const init: RequestInit = { method: call.method, headers, redirect: 'manual' };
-    if (call.body !== null) init.body = new TextEncoder().encode(call.body);
-    const answer = await fetch(server.url + call.target, init);
-    const { value, text } = parse(await answer.text());
+    const answer = await send(server, method, call.target, headers, body);
+    const { value, text } = parse(answer.text);
     const reply: Reply = { status: answer.status, headers: {}, body: calm(value, server), text };
-    for (const [name, item] of answer.headers) if (!(name in quietHeaders)) reply.headers[name] = name === 'etag' ? '<etag>' : String(calm(item, server));
+    for (const [name, item] of Object.entries(answer.headers)) if (!(name in quietHeaders)) reply.headers[name] = name === 'etag' ? '<etag>' : String(calm(item, server));
     const { files, modes } = this.changed(server);
     const log = await (await fetch(server.stub)).json() as { method: string; path: string; body: string }[];
     const sent = log.map((item) => `${item.method} ${item.path}${item.body && ` ${item.body}`}`).filter((item) => !this.catalog.background.includes(item.split('?')[0] ?? ''));

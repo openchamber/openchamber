@@ -208,7 +208,7 @@ priv fn relay_loop(config: Access, stop: std.sync.Channel<u8>)
 }
 
 /// Devices and invitations, with Relay following them.
-priv fn relay_pairing(req: http.Request, config: Access, rate: std.sync.Mutex<Rate>, mut ended: Vec<str>, port: u16) -> http.Response
+priv fn relay_pairing(req: http.Request, config: Access, rate: std.sync.Mutex<Rate>, mut ended: Vec<str>, port: u16, tunnel_owner: bool = false, peer: str = "") -> http.Response
     needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
     let route = req.route_id
     if relay_owner_host(config) && (route == 1810 || (route == 42 && owner_request(req,config))) {
@@ -219,12 +219,12 @@ priv fn relay_pairing(req: http.Request, config: Access, rate: std.sync.Mutex<Ra
         } else { .Null }
         let relay: Option<str> = if wanted == .Bool(true) { relay_ensure(config,turn,port) }
             else if wanted == .Bool(false) { .None } else { relay_candidate(config,turn) }
-        let reply = rate.with { mut limit => pairing_request(req,config,mut limit,mut ended,relay) }
+        let reply = rate.with { mut limit => pairing_request(req,config,mut limit,mut ended,relay,tunnel_owner,peer.clone()) }
         // The invitation is stored or refused by now, and nobody else had the turn.
         if route == 42 { relay_settle(config,turn,port) }
         return reply
     }
-    let reply = rate.with { mut limit => pairing_request(req,config,mut limit,mut ended,.None) }
+    let reply = rate.with { mut limit => pairing_request(req,config,mut limit,mut ended,.None,tunnel_owner,peer.clone()) }
     // Stopping Relay under a request that came through it would lose the answer.
     // relay_loop stops it later. The revoked key itself is dead already.
     if reply.status == 200 && !relayed(req,config) && (route == 43 || route == 44 || route == 45 || route == 1807) {

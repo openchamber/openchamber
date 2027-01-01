@@ -654,7 +654,8 @@ priv fn chat_closed(places: ChatPlaces, config: Access) -> Vec<str> {
 
 // The chat in the path of a request.
 priv fn request_chat(req: http.Request) -> str {
-    if connection_route(req.route_id) || mcp_route(req.route_id) || (req.route_id >= 33 && req.route_id <= 35) { return "" }
+    if connection_route(req.route_id) || mcp_route(req.route_id) || (req.route_id >= 33 && req.route_id <= 35) ||
+        passkey_route(req.route_id) || req.route_id == 50 || req.route_id == 209 { return "" }
     // A move may name a session on the peer, not in this Core's history.
     if req.route_id == 1940 || req.route_id == 1941 || req.route_id == 1943 { return "" }
     for part in (std.text.from_utf8_slice(req.path()) ?? "").split("/") {

@@ -31,30 +31,50 @@ priv fn manifest_response(query: str, settings: std.json.Value) -> http.Response
     }
     if name.is_empty() { name = "OpenChamber" }
     let mode = plain_trim(manifest_option(pairs, ["orientation"], field_text(settings,"pwaOrientation")))
-    let body = "{\"name\":${std.json.encode(link_prefix(name,64))},\"short_name\":${std.json.encode(link_prefix(name,30))},"
+    let body = "{\"name\":${std.json.encode(link_prefix(name,64))},\"short_name\":${std.json.encode(link_prefix(name,30))},\"description\":\"Work with one coding agent or coordinate dozens. Continue the same session from your browser or phone.\",\"id\":\"/\",\"start_url\":\"/\",\"scope\":\"/\",\"display\":\"standalone\",\"display_override\":[\"window-controls-overlay\"],\"background_color\":\"#151313\",\"theme_color\":\"#edb449\","
     if mode == "portrait" || mode == "landscape" { body.push("\"orientation\":\"$mode-primary\",") }
-    body.push(r##" "description":"Work with one coding agent or coordinate dozens. Continue the same session from your browser or phone.",
-        "id":"/","start_url":"/","scope":"/","display":"standalone","display_override":["window-controls-overlay"],
-        "background_color":"#151313","theme_color":"#edb449",
-        "icons":[
-            {"src":"/pwa-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
-            {"src":"/pwa-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
-            {"src":"/pwa-maskable-192.png","sizes":"192x192","type":"image/png","purpose":"any maskable"},
-            {"src":"/pwa-maskable-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"},
-            {"src":"/apple-touch-icon-180x180.png","sizes":"180x180","type":"image/png","purpose":"any"},
-            {"src":"/apple-touch-icon-152x152.png","sizes":"152x152","type":"image/png","purpose":"any"},
-            {"src":"/favicon-32.png","sizes":"32x32","type":"image/png"},
-            {"src":"/favicon-16.png","sizes":"16x16","type":"image/png"}],
-        "shortcuts":[{"name":"Appearance Settings","short_name":"Settings","description":"Open appearance settings",
-            "url":"/?settings=appearance","icons":[{"src":"/pwa-192.png","sizes":"192x192","type":"image/png"}]}],
-        "categories":["developer","tools","productivity"],"lang":"en"}"##)
+    body.push(r##""icons":[{"src":"/pwa-192.png","sizes":"192x192","type":"image/png","purpose":"any"},{"src":"/pwa-512.png","sizes":"512x512","type":"image/png","purpose":"any"},{"src":"/pwa-maskable-192.png","sizes":"192x192","type":"image/png","purpose":"any maskable"},{"src":"/pwa-maskable-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"},{"src":"/apple-touch-icon-180x180.png","sizes":"180x180","type":"image/png","purpose":"any"},{"src":"/apple-touch-icon-152x152.png","sizes":"152x152","type":"image/png","purpose":"any"},{"src":"/favicon-32.png","sizes":"32x32","type":"image/png"},{"src":"/favicon-16.png","sizes":"16x16","type":"image/png"}],"shortcuts":[{"name":"Appearance Settings","short_name":"Settings","description":"Open appearance settings","url":"/?settings=appearance","icons":[{"src":"/pwa-192.png","sizes":"192x192","type":"image/png"}]}],"categories":["developer","tools","productivity"],"lang":"en"}"##)
     http.Response { status: 200, content_type: "application/manifest+json; charset=utf-8",
         headers: "Cache-Control: no-store, must-revalidate\r\nX-Content-Type-Options: nosniff\r\n", body: .Text(move body) }
 }
 
+priv fn html_escape(value: str) -> str {
+    let out = ""
+    for c in value.chars() {
+        if c == '&' { out.push("&amp;") }
+        else if c == '<' { out.push("&lt;") }
+        else if c == '>' { out.push("&gt;") }
+        else if c == '"' { out.push("&quot;") }
+        else if c == '\'' { out.push("&#39;") }
+        else { std.text.push_char(mut out,c) }
+    }
+    out
+}
+
+// finalhandler's plain error page for an unmatched request.
+priv fn express_missing(method: str, path: str) -> http.Response {
+    let line = html_escape("$method $path")
+    http.Response { status: 404, content_type: "text/html; charset=utf-8",
+        headers: "Content-Security-Policy: default-src 'none'\r\nX-Oc-No-Etag: 1\r\n",
+        body: .Text("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot $line</pre>\n</body>\n</html>\n") }
+}
+
+// Express redirects a directory without a slash with this page.
+priv fn express_redirect(path: str) -> http.Response {
+    let target = html_escape("$path/")
+    http.Response { status: 301, content_type: "text/html; charset=UTF-8",
+        headers: "Content-Security-Policy: default-src 'none'\r\nX-Oc-No-Etag: 1\r\nLocation: $path/\r\n",
+        body: .Text("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Redirecting</title>\n</head>\n<body>\n<pre>Redirecting to $target</pre>\n</body>\n</html>\n") }
+}
+
 priv fn static_response(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
-    if directory(config.dist).is_empty() || !valid_profile(config) { return problem(404, "Not found") }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
+    // Served before static files and without the dist folder.
+    if path == "/robots.txt" {
+        return http.Response { status: 200, content_type: "text/plain; charset=utf-8", headers: "",
+            body: .Text("User-agent: *\nDisallow: /\n") }
+    }
+    if directory(config.dist).is_empty() || !valid_profile(config) { return problem(404, "Not found") }
     if path.is_empty() || path.starts_with("//") || path.starts_with("/auth/") { return problem(404, "Not found") }
     if config.api_only { return headless_response(path, req.header("accept") ?? "") }
     let since: Option<i64> = .None
@@ -74,9 +94,9 @@ priv fn static_response(req: http.Request, config: Access) -> http.Response need
     if decision is .Manifest {
         return manifest_response(std.text.from_utf8_slice(req.query()) ?? "", limit_settings(config))
     }
-    if decision is .Redirect { return http.Response.empty(301).with_header("Location", "$path/") }
+    if decision is .Redirect { return express_redirect(path) }
     if decision is .Rejected { return problem(400, "Invalid asset path") }
-    let .Serve(asset) = move decision else { return problem(404, "Not found") }
+    let .Serve(asset) = move decision else { return express_missing(http.method_name(req.method()), path) }
     let response = http.Response { status: asset.status, content_type: asset.mime,
         headers: "X-Content-Type-Options: nosniff\r\n", body: .Bytes(move asset.body) }
     response = response.with_header("ETag", asset.etag).with_header("Cache-Control", asset.cache_control)

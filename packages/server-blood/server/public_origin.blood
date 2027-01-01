@@ -56,14 +56,28 @@ priv fn live_proxy_origin(config: Access) -> str needs { std.sys.Fs } {
     public_origin_setting(config)
 }
 
-// The origin of a request admitted by the reverse-proxy branch of local(), or "".
-// The forwarded host alone is never trusted: it must be the live proxy origin.
-priv fn request_proxy_origin(fields: http.ClientHeaders, config: Access) -> str needs { std.sys.Fs } {
+// The configured public origin, when this request names it.
+priv fn pinned_proxy_origin(fields: http.ClientHeaders, config: Access) -> str needs { std.sys.Fs } {
     if !config.web_session || config.ui_password.is_empty() || fields.get("authorization").is_some() ||
         fields.get("x-forwarded-proto") != .Some("https") || fields.get("x-forwarded-host").is_none() { return "" }
     let origin = live_proxy_origin(config)
     if origin.is_empty() || origin != "https://${fields.get("x-forwarded-host") ?? ""}" { return "" }
     origin
+}
+
+// The origin a proxied request names, as getCurrentRequestOrigin of the old
+// server reads it. A configured public origin changes nothing here.
+priv fn request_proxy_origin(fields: http.ClientHeaders, config: Access) -> str {
+    let _ = config
+    let forwarded_header = sc_header_value(fields, "x-forwarded-host")
+    let forwarded_host = forwarded_header.split(",")[0].trim()
+    let proto_header = sc_header_value(fields, "x-forwarded-proto")
+    let first_proto = proto_header.split(",")[0].trim()
+    let host_header = sc_header_value(fields, "host").trim()
+    let host = if !forwarded_host.is_empty() { forwarded_host } else { host_header }
+    if host.is_empty() || (forwarded_host.is_empty() && first_proto.is_empty()) { return "" }
+    let protocol = if first_proto.is_empty() { "http" } else { std.text.ascii_lower_str(first_proto) }
+    "$protocol://$host"
 }
 
 // POST /api/push/subscribe remembers the first valid browser origin.

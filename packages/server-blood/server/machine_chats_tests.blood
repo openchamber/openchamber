@@ -211,3 +211,38 @@ test "a machine without projects is known, and only a whole report replaces its 
         if !failures.is_empty() { std.test.fail_msg(std.text.join(failures,"\n")) }
     }
 }
+
+test "node projects lists the local settings projects and sidebar" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-local-projects")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let folder = std.r#test.TempDir.with_prefix("local-projects")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let project = ocknowledge.project_id(root)
+        std.sys.write_text("$path/settings.json", "{\"projects\":[{\"id\":\"$project\",\"path\":${std.json.encode(root)},\"label\":\"Lab\"}]}")?
+        let config = Access { root:root.clone(), port:4321, token:"owner", upstream:0, managed:true, server_id:"server-local-projects",
+            chats_root:"", profile:profile(path,root), options:octrust.Options { home:path.clone(), global_dirs:[] },
+            policy:.Some(occapabilities.PolicyEnv.capture()) }
+        let reader = settings_reader(config)
+        defer { let _ = reader.into_inner() }
+        let answer = node_projects_local(config, reader)
+        assert answer.status == 200
+        let doc = std.json.Value.parse_bytes(answer.body.as_bytes())?
+        let projects = doc.get("projects") ?? .Null
+        assert projects.is_array() && projects.len() == 1
+        let row = projects.at(0) ?? .Null
+        assert field_text(row,"directory") == root && field_text(row,"name") == "Lab" && field_text(row,"projectId") == project
+        assert (row.get("identity") ?? .Null).is_null() && (row.get("identityUnread") ?? .Null) == .Bool(true)
+        assert (row.get("defaultBranch") ?? .Null).is_null() && ((row.get("worktrees") ?? .Null).is_array())
+        assert ((doc.get("sidebar") ?? .Null).get("sections") ?? .Null).is_array()
+        let roots = doc.get("chatsRoots") ?? .Null
+        assert roots.is_array() && roots.len() >= 1
+    }
+}

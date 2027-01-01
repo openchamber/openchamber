@@ -4,17 +4,19 @@
 // Each server sees the same paths, because bwrap mounts its own folders at /p.
 import { spawn, type Subprocess } from 'bun';
 import { randomBytes } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { startStub } from './stub.ts';
+import { PASSWORD, seedFiles, SERVER_ID } from './fixtures.ts';
 
 process.umask(0o077);
 const [statePath, checkout, ...rest] = process.argv.slice(2);
 if (!statePath || !checkout) throw new Error('Usage: stand.ts <state.json> <old checkout> [name=server ...]');
 const here = import.meta.dir;
 const old = realpathSync(checkout);
+const version = (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version?: string }).version ?? '0.0.0';
 // Memory, not disk: both servers sync every settings write.
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-'));
 const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
@@ -27,6 +29,8 @@ const freePort = () => new Promise<number>((done) => {
 export type Server = { name: string; url: string; cookie: string; dir: string; hook: string; stub: string };
 const children: Subprocess[] = [];
 const stubs: ReturnType<typeof startStub>[] = [];
+// One invented password for every server and every stand, so seeded state means the same thing to each.
+const password = PASSWORD;
 
 async function start(name: string, binary: string): Promise<Server> {
   const dir = path.join(root, name);
@@ -34,9 +38,9 @@ async function start(name: string, binary: string): Promise<Server> {
   writeFileSync(path.join(dir, 'project/opencode.json'), '{}');
   const project = `path_${Buffer.from('/p/project').toString('base64url')}`;
   writeFileSync(path.join(dir, 'data/settings.json'), JSON.stringify({ projects: [{ id: project, path: '/p/project', label: 'Lab', addedAt: 1700000000000 }], activeProjectId: project, lastDirectory: '/p/project' }));
+  for (const [name, text] of Object.entries(seedFiles(password))) writeFileSync(path.join(dir, 'data', name), text, { mode: 0o600 });
   const stub = startStub();
   stubs.push(stub);
-  const password = randomBytes(24).toString('hex');
   const port = await freePort();
   const hookPort = await freePort();
   // Never inherit the environment: a developer's shell holds real keys.
@@ -59,7 +63,7 @@ async function start(name: string, binary: string): Promise<Server> {
     command = [path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, {
       LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1',
-      OPENCHAMBER_LOCAL_SERVER_ID: 'parity-server-blood', OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: password,
+      OPENCHAMBER_VERSION: version, OPENCHAMBER_LOCAL_SERVER_ID: SERVER_ID, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: password,
       OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist`,
     });
   } else {

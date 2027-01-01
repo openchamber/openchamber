@@ -182,6 +182,12 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             assert store.revoke(store.device(phone, false, false)?.client_id)?
             for call in open { assert app.call(control_as(call, phone)).status == 401 }
         }
-        assert http.ClientStubCtrl.requests().is_empty()
+        let unexpected: Vec<str> = []
+        for sent in http.ClientStubCtrl.requests() {
+            if sent.url.starts_with("https://api.openchamber.dev/v1/update/check") ||
+                sent.url.starts_with("https://registry.npmjs.org/@openchamber%2Fweb") { continue }
+            unexpected.push(sent.url.clone())
+        }
+        assert unexpected.is_empty()
     }
 }

@@ -96,6 +96,10 @@ priv struct Access {
     embedded_forward: bool = false,
     embedded_network: bool = false,
     desktop_notify: bool = false,
+    systemd_unit: str = "",
+    skip_opencode_start: bool = false,
+    update_api_url: str = "https://api.openchamber.dev/v1/update/check",
+    npm_registry: str = "https://registry.npmjs.org",
     pub root: str,
     pub upstream: u16,
     move_pid: u32 = 0,
@@ -108,6 +112,7 @@ priv struct Access {
     pub managed: bool = false,
     pub external_core: bool = false,
     pub external_password: bool = false,
+    opencode_public_port: u16 = 0,
     managed_fork: bool = false,
     pub dist: str = "",
     pub classifier: u16 = 0,
@@ -127,6 +132,10 @@ priv struct Access {
     proxy_origin: str = "",
     proxy_allowed: bool = false,
     proxy_env: OutboundProxyEnv = OutboundProxyEnv {},
+    lan_host: str = "",
+    trusted_proxies: str = "",
+    rate_max: u64 = 10,
+    rate_no_ip_max: u64 = 3,
     relay_ms: u64 = RELAY_TIMEOUT_MS,
     session_ms: u64 = 43200000,
     trusted_ms: u64 = 604800000,
@@ -207,8 +216,7 @@ priv fn lan_key(fields: http.ClientHeaders, config: Access) -> bool {
 }
 
 priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str) -> bool needs { std.sys.Fs } {
-    // The reverse-proxy branch is the only reader of proxy_origin here.
-    let proxy_origin = request_proxy_origin(fields, config)
+    let proxy_origin = pinned_proxy_origin(fields, config)
     let proxy = !proxy_origin.is_empty()
     if proxy && route == 33 && fields.get("origin") != .Some(proxy_origin.clone()) { return false }
     for key in ["host", "authorization", "origin", "sec-fetch-site", "last-event-id", "sec-websocket-key", "sec-websocket-version", "x-opencode-directory", "x-opencode-directory-encoding", "x-openchamber-part-shells", "content-type"] {
@@ -243,76 +251,151 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
             fields.get("cookie").is_none() && (name == "x-forwarded-host" || name == "x-forwarded-proto") &&
             fields.get_all(name).len() == 1 { continue }
         if name == "x-opencode-directory" || name == "x-opencode-directory-encoding" { continue }
-        if forward_proxy(route) && (name.starts_with("x-opencode-") || name.starts_with("x-openchamber-")) &&
-            name != RELAY_PROOF && name != RELAY_MARKER && !name.starts_with("x-openchamber-embedded-") { continue }
-        if name.starts_with("x-forwarded-") || name == "forwarded" || name == "x-real-ip" ||
-            name == "cf-connecting-ip" || name == "true-client-ip" ||
-            name.starts_with("x-opencode-") || name.starts_with("x-openchamber-") {
-            return false
-        }
+        // The embedded headers and the relay proof belong to this process alone.
+        if name.starts_with("x-openchamber-embedded-") || name == RELAY_PROOF || name == RELAY_MARKER { return false }
+        // The old server ignores forwarding headers and unknown x-* headers here.
+        if name.starts_with("x-openchamber-") || name.starts_with("x-opencode-") { continue }
     }
     let host = fields.get("host") ?? ""
     if relay {
         // The Relay host always dials this address, wherever else the server listens.
         if host != "127.0.0.1:${config.port}" { return false }
-    } else if !direct_host(host, config) { return false }
+    } else if config.ui_password.is_empty() {
+        if !sc_rebind_safe(host, config.lan_host) { return false }
+    }
     if !relay && (!config.foreground_host.is_empty() || (config.desktop_lan && desktop_address(host))) &&
         (!lan_key(fields, config) || fields.get("origin") == .Some("openchamber-ui://app") || route == 1597) { return false }
     // A preview page is sandboxed and has no origin. The grant in its address decides.
     if route == 1783 { return true }
-    // Ordinary HTTP checks the origin only for a write in admission, as the old
-    // middleware did. A WebSocket keeps the exact origin rule.
-    let websocket = fields.get("upgrade").is_some() || fields.get("sec-websocket-key").is_some()
-    if websocket {
-        if fields.get("origin") == .Some(ANDROID_ORIGIN) {
-            // The WebView pairs with a device key, never the owner's bearer or a browser cookie.
-            let site = fields.get("sec-fetch-site") ?? "cross-site"
-            return (site == "cross-site" || site == "none") && fields.get("cookie").is_none() &&
-                !authorized(fields, config.token) && (path == "/health" || path == "/auth/session" ||
-                path == "/auth/url-token" || path.starts_with("/api/"))
-        }
-        if proxy {
-            if fields.get("origin") is .Some(origin) {
-                if origin != proxy_origin { return false }
-            }
-        } else if (fields.get("origin") ?? "") == "openchamber-ui://app" {
-            if (!desktop_request(route) && !desktop_preflight(route) && !desktop_chat(route, path) && !desktop_chat_options(route)) ||
-                config.supervised.is_some() || fields.get("cookie").is_some() { return false }
-            let site = fields.get("sec-fetch-site") ?? "cross-site"
-            return site == "cross-site" || site == "none"
-        } else if fields.get("origin") is .Some(origin) {
-            if origin != "http://$host" { return false }
-        }
-        if fields.get("sec-fetch-site") is .Some(site) {
-            if site != "same-origin" && site != "none" &&
-                !((route == 362 || route == 2210 || route == 2638) && fields.get("sec-fetch-mode") == .Some("navigate") &&
-                    fields.get("sec-fetch-dest") == .Some("document")) { return false }
-        }
-    }
+    // Origin rules for WebSocket upgrades and writes live in admission.
     true
 }
 
-priv fn admission(req: http.Request, config: Access, session: BrowserSession, owned: bool = false) -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn tunnel_required(fields: http.ClientHeaders) -> http.Response {
+    json(401, r#"{"error":"Tunnel authentication required","locked":true,"tunnelLocked":true}"#)
+        .with_header("Set-Cookie", sc_tunnel_clear_cookie(fields))
+}
+
+priv fn tunnel_locked(pages_ready: bool) -> http.Response {
+    let ready = if pages_ready { "true" } else { "false" }
+    json(401, "{\"authenticated\":false,\"locked\":true,\"tunnelLocked\":true,\"accountLogin\":{\"available\":$ready}}")
+}
+
+priv fn ws_route(id: u32) -> bool {
+    id == 9 || id == 41 || id == 2041 || id == 442 || id == 832
+}
+
+priv fn saved_public_origin(config: Access) -> str needs { std.sys.Fs, std.os.Libc } {
+    if config.profile.path.is_empty() { return "" }
+    let file = agent_file("${config.profile.path}/settings.json") ?? return ""
+    let doc = std.json.Value.parse_bytes(file.raw ?? "{}") ?? return ""
+    let value = (doc.get("publicOrigin") ?? .Null).as_str() ?? return ""
+    if value.trim().is_empty() { return "" }
+    let parsed = sc_url_origin(value) ?? return ""
+    parsed.origin.clone()
+}
+
+priv fn ws_plain(status: u16, message: str) -> http.Response {
+    http.Response { status, content_type: "text/plain; charset=utf-8",
+        headers: "X-Oc-Raw-Error: 1\r\nConnection: close\r\n", body: .Text(message.clone()) }
+}
+
+priv fn ws_invalid_origin() -> http.Response {
+    ws_plain(403, "Invalid origin")
+}
+
+priv fn admission(req: http.Request, config: Access, session: BrowserSession, owned: bool = false, scope_state: ScopeState = ScopeState {}) -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Some(fields) = request_headers(req) else { return .Reply(problem(400, "Invalid headers")) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let upgrade = fields.get("upgrade").is_some() || fields.get("sec-websocket-key").is_some()
     if !local(fields, config, req.route_id, path) {
-        if req.route_id == 50 {
-            return .Reply(json(403, r#"{"error":"Global sign-out is disabled for tunnel scope","tunnelLocked":true}"#))
-        }
         let host = fields.get("host") ?? ""
-        if !direct_host(host, config) {
-            let name = std.text.ascii_lower_str(host.split(":")[0])
-            let message = "OpenChamber without a UI password answers only on localhost or an IP address. Open it that way, or set a UI password to use it at $name."
-            return .Reply(http.Response.text(403, message).with_header("X-Content-Type-Options", "nosniff"))
+        if config.ui_password.is_empty() && !relay_proved(fields,config) && !sc_rebind_safe(host, config.lan_host) {
+            let refusal = sc_host_refusal(host)
+            if upgrade { return .Reply(ws_plain(403, refusal)) }
+            return .Reply(http.Response { status: 403, content_type: "text/plain; charset=utf-8",
+                headers: "X-Content-Type-Options: nosniff\r\nConnection: close\r\nX-Oc-Raw-Error: 1\r\n", body: .Text(refusal) })
         }
         return .Reply(problem(403, "Cross-origin request denied"))
     }
+    settle_credentials(mut fields, config, session, req.route_id, scope_state.tunnel_session)
     let writing = req.method() != http.Method.Get && req.method() != http.Method.Head && req.method() != http.Method.Options
-    if writing && !web_write_origin(fields, config.allow_dev_origins) && !authorized(fields, config.token) &&
-        !(fields.get("authorization").is_some() && browser_authorized(fields, session, false)) {
+    let method_name = http.method_name(req.method())
+    if writing && !sc_inbound_webhook(method_name.clone(), path.clone()) && !web_write_origin(fields, config.allow_dev_origins) && !authorized(fields, config.token) &&
+        !(fields.get("authorization").is_some() && browser_authorized(fields, session, false)) && hub(req, config).is_none() {
         return .Reply(problem(403, "Cross-origin request denied"))
     }
     if relay_refused(req,fields,config,session.keyed.is_some()) is .Some(answer) { return .Reply(answer) }
+    let in_tunnel = scope_state.scope is .Tunnel || scope_state.scope is .UnknownPublic
+    let hub_present = hub(req, config).is_some()
+    let peer_loopback = scope_state.peer is .Some(raw) && (raw >> 24) == 127
+    let websocket = upgrade
+    let ws_allowed = false
+    if websocket {
+        let public_origin = saved_public_origin(config)
+        if sc_opaque_origin(fields) { return .Reply(ws_invalid_origin()) }
+        let needs_socket_auth = !config.ui_password.is_empty() || relayed(req, config)
+        if !needs_socket_auth {
+            if !sc_passwordless_socket_origin(fields, config.allow_dev_origins, public_origin) {
+                return .Reply(ws_invalid_origin())
+            }
+            ws_allowed = true
+        } else {
+            let now = std.sys.Clock.now()
+            let tunnel_ok = in_tunnel && (scope_state.tunnel_session || hub_present)
+            let credential = if in_tunnel {
+                tunnel_ok
+            } else {
+                cookie_authorized(fields, session, now) || session.keyed is .Some(_) ||
+                    (browser_grant(fields, session, false, now) is .Some(grant) && !grant.client.is_empty()) ||
+                    (desktop_window(config) && authorized(fields, config.token)) || hub_present
+            }
+            if !credential {
+                if in_tunnel && req.route_id == 9 { return .Reply(ws_plain(401, "Tunnel authentication required")) }
+                return .Reply(ws_plain(401, "UI authentication required"))
+            }
+            if !sc_origin_allowed(fields, config.allow_dev_origins, public_origin) {
+                return .Reply(ws_invalid_origin())
+            }
+            ws_allowed = true
+        }
+    }
+    if in_tunnel {
+        let tunnel_ok = scope_state.tunnel_session || hub_present
+        if req.route_id == 3 {
+            if scope_state.tunnel_session {
+                return .Reply(json(200, r#"{"authenticated":true,"scope":"tunnel"}"#))
+            }
+            let locked = tunnel_locked(scope_state.account_ready).with_header("Set-Cookie", sc_tunnel_clear_cookie(fields))
+            return .Reply(locked)
+        }
+        if req.route_id == 47 {
+            return .Reply(json(403, r#"{"error":"Password login is disabled for tunnel scope","tunnelLocked":true}"#))
+        }
+        if req.route_id == 201 {
+            return .Reply(json(200, r#"{"enabled":false,"hasPasskeys":false,"passkeyCount":0,"rpID":null,"tunnelLocked":true}"#))
+        }
+        if req.route_id >= 202 && req.route_id <= 208 {
+            let message = if req.route_id == 204 || req.route_id == 205 { "Passkey login is disabled for tunnel scope" }
+                else if req.route_id == 202 || req.route_id == 203 { "Passkey setup is disabled for tunnel scope" }
+                else { "Passkey management is disabled for tunnel scope" }
+            return .Reply(json(403, "{\"error\":\"$message\",\"tunnelLocked\":true}"))
+        }
+        if req.route_id == 50 {
+            return .Reply(json(403, r#"{"error":"Global sign-out is disabled for tunnel scope","tunnelLocked":true}"#))
+        }
+        if path.starts_with("/api/") {
+            let exempt = sc_tunnel_gate_exempt(req.route_id, method_name.clone(), path.clone())
+            let plugin_notice = req.route_id == 1761 && notice_plugin(fields, config, peer_loopback)
+            let free_port = req.route_id == 2621
+            if !exempt && !tunnel_ok && !plugin_notice {
+                return .Reply(tunnel_required(fields))
+            }
+            if (free_port || (req.route_id == 1761 && !plugin_notice)) && !tunnel_ok {
+                return .Reply(tunnel_required(fields))
+            }
+        }
+    }
     if fields.get("origin") == .Some(ANDROID_ORIGIN) && req.method() == .Options {
         if fields.get_all("access-control-request-method").len() != 1 || fields.get("authorization").is_some() {
             return .Reply(problem(403, "Invalid Android preflight"))
@@ -328,7 +411,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return forward_admission(req, fields, config, session)
     }
     // Do not reveal whether a folder exists or matches a grant before login.
-    if config.web_session && !config.ui_password.is_empty() && req.method() == .Get && path.starts_with("/api/") && directory_present(req) &&
+    if !in_tunnel && config.web_session && !config.ui_password.is_empty() && req.method() == .Get && path.starts_with("/api/") && directory_present(req) &&
         fields.get("authorization").is_none() && !browser_authorized(fields,session,req.route_id == 9 || event_socket(req.route_id) || req.route_id == 442 || req.route_id == 832) {
         return .Reply(json(401, r#"{"error":"UI authentication required","locked":true}"#))
     }
@@ -360,9 +443,10 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if fields.get("authorization").is_some() ||
             !(fields.get("upgrade") ?? "").eq_ignore_ascii_case("websocket") ||
             !(session.keyed is .Some(pass) && (pass.browser == 0 || device_session(session, pass.browser))) {
-            return .Reply(problem(401, "Desktop authentication required"))
+            if req.route_id != 3 { return .Reply(problem(401, "Authentication required")) }
         }
     }
+    if req.route_id == 1348 || req.route_id == 140 { return .Proceed }
     if path == "/health" { return .Proceed }
     if req.route_id == SYSTEM_INFO { return system_admit(req, fields, config, false) }
     if image_admission(req,fields,config,session,owned) is .Some(verdict) { return verdict }
@@ -387,17 +471,19 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if passkey_route(req.route_id) || req.route_id == 50 || req.route_id == 209 { return passkey_admit(req, fields, config, session) }
     if account_policy_reply(req,fields,session,path,config) is .Some(answer) { return .Reply(answer) }
     if static_route(req.route_id) {
-        if config.dist.is_empty() { return .Reply(problem(404, "Not found")) }
+        if config.dist.is_empty() && path != "/robots.txt" { return .Reply(problem(404, "Not found")) }
         return .Proceed
     }
     if req.route_id == 831 || req.route_id == 832 {
-        let granted = authorized(fields,config.token) || browser_authorized(fields,session,req.route_id == 832)
+        let granted = authorized(fields,config.token) || browser_authorized(fields,session,req.route_id == 832) ||
+            (websocket && ws_allowed && req.route_id == 832)
         if node_preview_away(req) { return node_preview_admit(req,config,fields,granted) }
         if !granted { granted = node_preview_paired(req,config) }
         return preview_admit(req,fields,config,granted)
     }
     if req.route_id == NODE_PREVIEW {
-        return node_preview_admit(req,config,fields,authorized(fields,config.token) || browser_authorized(fields,session,false))
+        let on_hub = scope_state.scope is .Local && peer_loopback && !relayed(req, config)
+        return node_preview_admit(req,config,fields,authorized(fields,config.token) || browser_authorized(fields,session,false), on_hub)
     }
     if req.route_id == 1800 {
         if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
@@ -409,22 +495,16 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if authorized(fields, config.token) || browser_authorized(fields, session, false) { return .Proceed }
         return .Reply(problem(401, "Authentication required"))
     }
-    if req.route_id == 47 {
-        // Browsers name an Origin on every POST. The desktop signs in through its SSH tunnel without one.
-        let native = fields.get("origin").is_none() && fields.get("sec-fetch-site").is_none() && fields.get("referer").is_none() &&
-            fields.get("cookie").is_none() && fields.get("authorization").is_none() && fields.get("x-openchamber-embedded-network").is_none()
-        if !config.ui_password.is_empty() && !config.dist.is_empty() && valid_profile(config) &&
-            (native || (fields.get("origin").is_some() && browser_site(fields))) { return .Proceed }
-        return .Reply(problem(403, "Browser login unavailable"))
-    }
+    if req.route_id == 47 { return .Proceed }
     if req.route_id == 1597 || req.route_id == 1598 {
         if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() ||
             (config.desktop_embedded && config.dist.is_empty()) { return .Reply(problem(404,"Not found")) }
         let cookie = fields.get("cookie").is_some()
         if req.route_id == 1598 && (!config.desktop_embedded || !config.token.starts_with("oc_client_desktop_") ||
             fields.get("origin").is_some() || cookie) { return .Reply(problem(403,"Desktop bearer required")) }
+        let peer_loopback = scope_state.peer is .Some(raw) && (raw >> 24) == 127
         let status = ocdesk.gate(ocdesk.Access {
-            desktop: config.desktop_embedded, dev: config.desktop_dev, loopback: true, relay: relayed(req,config),
+            desktop: config.desktop_embedded, dev: config.desktop_dev, loopback: peer_loopback, relay: relayed(req,config),
             trusted_desktop: !cookie && config.token.len() == 61 && safe_id(config.token) && authorized(fields,config.token),
             authorized: if cookie { config.web_session && fields.get("authorization").is_none() &&
                 browser_authorized(fields,session,false) } else { authorized(fields,config.token) }
@@ -435,7 +515,9 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         return .Proceed
     }
-    let valid = authorized(fields, config.token) || browser_authorized(fields, session, req.route_id == 9 || event_socket(req.route_id) || req.route_id == 442)
+    let local_valid = authorized(fields, config.token) || browser_authorized(fields, session, req.route_id == 9 || event_socket(req.route_id) || req.route_id == 442) ||
+        (websocket && ws_allowed && ws_route(req.route_id))
+    let valid = if in_tunnel { scope_state.tunnel_session || hub_present } else { local_valid }
     if config.checkout_pin.is_some() && !valid { return .Reply(problem(403,"Owner access required")) }
     if SETTINGS_SAVE && req.route_id == 851 {
         if config.supervised.is_some() != owned || !config.move_session.is_empty() || !config.satellite.is_empty() ||
@@ -458,7 +540,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Proceed
     }
     // A device key opens what a browser session opens. It never manages others.
-    let device = valid && fields.get("authorization").is_some() && !authorized(fields, config.token)
+    let device = !in_tunnel && valid && fields.get("authorization").is_some() && !authorized(fields, config.token)
     if node_session_write(req) && node_session_admit(req, config, fields, valid, device || session.keyed.is_some()) is .Some(verdict) { return verdict }
     if node_guest_route(req.route_id) { return node_guest_admit(req, config, fields, valid, session.keyed.is_some()) }
     // The grant and the device's proof in the body are the credential.
@@ -512,10 +594,10 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if !valid_profile(config) { return .Reply(problem(403,"Profile unavailable")) }
         return .Proceed
     }
-    if notice_route(req.route_id) { return notice_admit(req, fields, config, valid) }
+    if notice_route(req.route_id) { return notice_admit(req, fields, config, valid, peer_loopback) }
     if req.route_id == 826 || req.route_id == 827 {
         if config.limit_token.len() < 32 || config.limit_token == config.token || (config.session_work_root.path.is_empty() && config.limit_generation.is_empty()) || config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Reply(problem(404,"Not found")) }
-        if fields.get("cookie").is_some() || fields.get("origin").is_some() || !authorized(fields,config.limit_token) { return .Reply(problem(401,"Unauthorized")) }
+        if fields.get("cookie").is_some() || fields.get("origin").is_some() || !authorized(fields,config.limit_token) || !peer_loopback { return .Reply(problem(401,"Unauthorized")) }
         return .Proceed
     }
     if upload_route(req.route_id) { return upload_admit(fields, config, valid) }
@@ -554,6 +636,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             return .Reply(problem(404, "Not found"))
         }
         if req.route_id == 1210 && path == "/linear/oauth/callback" && req.method() == http.Method.Get { return .Proceed }
+        if req.method() == http.Method.Get && sc_guest_oauth_callback("GET", path.clone()) { return .Proceed }
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400, "Ambiguous credentials"))
         }
@@ -584,11 +667,20 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400,"Ambiguous credentials"))
         }
-        if !valid { return .Reply(problem(401,"UI authentication required")) }
+        if !valid { return .Reply(problem(401,"Authentication required")) }
         return .Proceed
     }
     if req.route_id == 811 || req.route_id == 812 {
-        if config.supervised.is_some() || !config.satellite.is_empty() || relayed(req,config) { return .Reply(problem(403,"Local diagnostics require a loopback connection")) }
+        let forwarded = false
+        for name in ["forwarded","x-forwarded-for","x-forwarded-host","x-forwarded-proto","x-real-ip"] {
+            if fields.get(name).is_some() { forwarded = true }
+        }
+        if config.supervised.is_some() || !config.satellite.is_empty() || relayed(req,config) ||
+            scope_state.scope is .UnknownPublic || scope_state.scope is .Tunnel ||
+            !(scope_state.peer is .Some(raw) && raw == 2130706433u32) || forwarded ||
+            fields.get("x-openchamber-relay-connection").is_some() {
+            return .Reply(problem(403,"Local diagnostics require a loopback connection"))
+        }
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400,"Ambiguous credentials"))
         }
@@ -845,18 +937,30 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Reply(problem(403, "Owner access required"))
     }
     if path == "/auth/session" {
-        if config.web_session && fields.get("authorization").is_none() {
-            if config.open_ui && fields.get("sec-fetch-site") == .Some("same-origin") &&
-                fields.get_all("cookie").len() <= 1 && valid_profile(config) {
-                if valid { return .Reply(json(200, r#"{"authenticated":true,"disabled":true}"#)) }
-                return .Proceed
+        let auth_header = fields.get("authorization") ?? ""
+        let has_bearer = std.text.ascii_lower_str(auth_header).starts_with("bearer ")
+        if config.ui_password.is_empty() {
+            if relayed(req, config) {
+                let client_ok = (has_bearer && browser_grant(fields, session, false, std.sys.Clock.now()) is .Some(grant) && !grant.client.is_empty()) ||
+                    hub(req, config).is_some()
+                if client_ok { return .Reply(json(200, r#"{"authenticated":true,"disabled":true,"scope":"client"}"#)) }
+                return .Reply(json(401, r#"{"authenticated":false,"locked":true,"clientAuthRequired":true}"#))
             }
-            if valid { return .Reply(json(200, r#"{"authenticated":true}"#)) }
-            return .Reply(web_locked(fields,config,session))
+            return .Reply(json(200, r#"{"authenticated":true,"disabled":true}"#))
         }
-        if device { return .Reply(json(200, r#"{"authenticated":true,"scope":"client"}"#)) }
-        if valid { return .Reply(json(200, r#"{"authenticated":true,"disabled":true,"scope":"client"}"#)) }
-        return .Reply(json(401, r#"{"authenticated":false,"locked":true,"clientAuthRequired":true}"#))
+        if has_bearer {
+            let client_ok = (browser_grant(fields, session, false, std.sys.Clock.now()) is .Some(grant) && !grant.client.is_empty()) ||
+                (desktop_window(config) && authorized(fields, config.token)) || hub(req, config).is_some()
+            if client_ok { return .Reply(json(200, r#"{"authenticated":true,"scope":"client"}"#)) }
+            return .Reply(json(401, r#"{"authenticated":false,"locked":true}"#))
+        }
+        if cookie_authorized(fields, session, std.sys.Clock.now()) {
+            return .Reply(json(200, r#"{"authenticated":true}"#))
+        }
+        if session.keyed is .Some(_) {
+            return .Reply(json(200, r#"{"authenticated":true,"scope":"client"}"#))
+        }
+        return .Reply(web_locked(fields, config, session))
     }
     if req.route_id == 46 { return satellite_admit(req, fields, config, valid) }
     let proxy_request = git_init_route(req.route_id) || event_socket(req.route_id) || req.route_id == 48 || req.route_id == 149 || req.route_id == 60 || req.route_id == 61 ||
@@ -864,7 +968,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         connection_route(req.route_id) || (req.route_id >= 27 && req.route_id <= 35)
     let pairing = req.route_id == 167 || (req.route_id >= 42 && req.route_id <= 46 && (!config.server_id.is_empty() || req.route_id == 43) && !config.token.is_empty())
     if !proxy_request && !pairing && !(req.route_id >= 1520 && req.route_id <= 1526) && !(req.route_id >= 174 && req.route_id <= 180) && !(req.route_id >= 49 && req.route_id <= 59) && !trust_route(req.route_id) && !git_route(req.route_id) && !(req.route_id >= 5 && req.route_id <= 9) && !(req.route_id >= 11 && req.route_id <= 18) && !(req.route_id >= 840 && req.route_id <= 842) &&
-        !index_route(req.route_id) && req.route_id != 100 && !permission_route(req.route_id) && !(req.route_id >= 110 && req.route_id <= 117) && req.route_id != 130 && !(req.route_id >= 140 && req.route_id <= 142) && req.route_id != 148 && !composer_route(req.route_id) && !skill_route(req.route_id) && !file_route(req.route_id) && !file_open_route(req.route_id) {
+        !index_route(req.route_id) && req.route_id != 100 && !permission_route(req.route_id) && !(req.route_id >= 110 && req.route_id <= 117) && req.route_id != 130 && !(req.route_id >= 140 && req.route_id <= 142) && req.route_id != 148 && req.route_id != 809 && !composer_route(req.route_id) && !skill_route(req.route_id) && !file_route(req.route_id) && !file_open_route(req.route_id) {
         return .Reply(problem(404, "Not found"))
     }
     if pairing && req.route_id == 43 { return .Proceed }

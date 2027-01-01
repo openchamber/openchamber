@@ -37,7 +37,8 @@ const background = new Set<string>(['GET /api/info', 'GET /api/event', 'GET /api
 for (const server of servers) for (const item of await (await fetch(server.stub)).json()) background.add(`${item.method} ${item.path.split('?')[0]}`);
 // Every sequence starts from the profile the old server makes of a new one:
 // migrations are done, and their old dates show which writes keep a date.
-const read = (file: string) => Bun.file(path.join(a.dir, 'data', file)).json();
+const readText = (file: string) => Bun.file(path.join(a.dir, 'data', file)).text();
+const read = async (file: string): Promise<Json> => { const text = await readText(file); try { return JSON.parse(text) as Json; } catch { return text; } };
 const project = 'path_L3AvcHJvamVjdA';
 const pair = new Pair(group, { keys, values, bodies, schemas, background: [], ignored: {}, baseline: {
   'settings.json': JSON.stringify({ projects: [{ id: project, path: '/p/project', label: 'Lab', addedAt: 1700000000000 }], activeProjectId: project, lastDirectory: '/p/project', nodeIcon: 'server' }),
@@ -58,7 +59,7 @@ for (const file of group.state) {
     if (file !== 'cloudflare-managed-remote-tunnels.json') throw new Error(`Missing state file ${file}`);
     value = { version: 1, tunnels: [] };
   }
-  baseline[file] = JSON.stringify(value, (key, value) => (key === 'updatedAt' ? 1700000000000 : value), 2);
+  baseline[file] = file === 'jwt-secret' ? String(value) : JSON.stringify(value, (key, value) => (key === 'updatedAt' ? 1700000000000 : value), 2);
 }
 const catalog: Catalog = { keys, values: Object.fromEntries(Object.entries(values).filter(([key]) => wanted.has(key))), bodies, schemas, background: [...background], ignored: {}, baseline };
 // Which values does the old server keep? One request carries a value of many keys.

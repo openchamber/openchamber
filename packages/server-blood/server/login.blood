@@ -71,10 +71,16 @@ priv struct BrowserSession {
     priv revoked: Vec<u64> = [],
     priv blocked: bool = false,
     pub retry: u64 = 0,
+    login_rate: LoginRates = LoginRates {},
     next_check: u64 = 0,
     url_keys: Map<str, UrlKey> = Map.new(),
     // Set only while the request that carries the key is being admitted.
     keyed: Option<UrlPass> = .None,
+    // The request being admitted carries a live tunnel session, which opens
+    // what the password session opens.
+    tunnel: bool = false,
+    // The key of another machine, where no rule of its own answered.
+    machine: bool = false,
     // The account session of the request being admitted, see account_state.
     account_state: i32 = 0,
     account_ready: bool = false,
@@ -92,9 +98,7 @@ priv fn browser_grant(fields: http.ClientHeaders, session: BrowserSession, webso
         return .None
     }
     if session.blocked || fields.get_all("cookie").len() != 1 || relay_carried(fields) { return .None }
-    // Chrome omits Fetch Metadata on WS. local() already checked exact Host and Origin.
-    if websocket && fields.get("origin").is_none() { return .None }
-    if websocket && fields.get("sec-fetch-site").is_some() && !browser_site(fields) { return .None }
+    let _ = websocket
     let found: Option<BrowserGrant> = .None
     for pair in (fields.get("cookie") ?? "").split(";") {
         for grant in session.active {
@@ -105,6 +109,48 @@ priv fn browser_grant(fields: http.ClientHeaders, session: BrowserSession, webso
         }
     }
     found
+}
+
+
+// A request may carry both a session cookie and a bearer key. As in the old
+// server, a live session cookie decides and otherwise the key does. Names the
+// header that loses, or nothing when only one was sent.
+priv fn losing_credential(fields: http.ClientHeaders, config: Access, session: BrowserSession, route: u32, tunnel: bool) -> str
+    needs { std.sys.Clock } {
+    if fields.get("cookie").is_none() || fields.get("authorization").is_none() { return "" }
+    if tunnel { return "authorization" }
+    // The session status answers for the key, and without a password only keys are checked.
+    if route == 3 || config.ui_password.is_empty() { return "cookie" }
+    if cookie_authorized(fields, session, std.sys.Clock.now()) { "authorization" } else { "cookie" }
+}
+
+priv fn settle_credentials(mut fields: http.ClientHeaders, config: Access, session: BrowserSession, route: u32, tunnel: bool)
+    needs { std.sys.Clock } {
+    let name = losing_credential(fields, config, session, route, tunnel)
+    if !name.is_empty() { let _ = fields.remove(name) }
+}
+
+// Runs before any handler, so each of them sees only the credential that admitted the request.
+priv fn credential_strip(mut req: http.Request, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) {
+    if req.header("cookie").is_none() || req.header("authorization").is_none() { return }
+    let name = pages.with_mutex { mut p =>
+        if p.calls.lookup(meta.conn_id.slot) is .Some(ticket) && ticket.id == meta.request_id { ticket.surplus.clone() } else { "" }
+    }
+    if !name.is_empty() { header_strip(mut req, [name]) }
+}
+
+priv fn cookie_authorized(fields: http.ClientHeaders, session: BrowserSession, now: u64) -> bool {
+    if session.blocked || fields.get_all("cookie").len() != 1 || relay_carried(fields) { return false }
+    let found: Option<BrowserGrant> = .None
+    for pair in (fields.get("cookie") ?? "").split(";") {
+        for grant in session.active {
+            if grant.client.is_empty() && now < grant.until && std.crypto.ct_eq(pair.trim(), grant.cookie) {
+                if found.is_some() { return false }
+                found = .Some(grant.clone())
+            }
+        }
+    }
+    found.is_some()
 }
 
 priv fn device_session(session: BrowserSession, id: u64) -> bool {
@@ -146,6 +192,18 @@ priv fn remember_device(auth: str, move verified: Option<ocpairing.Device>, mut 
     current.active.push(BrowserGrant { id: current.sequence, cookie: "", until, client: device.client_id, key })
 }
 
+// An entry for the address keys of another machine. It never answers for the
+// machine's own header, whose rights `hub` decides on every request.
+priv const MACHINE_KEY: str = "machine"
+
+priv fn remember_machine(move client: str, mut current: BrowserSession) -> BrowserGrant {
+    for grant in current.active { if grant.key == MACHINE_KEY && grant.client == client { return grant.clone() } }
+    current.sequence += 1
+    let grant = BrowserGrant { id: current.sequence, cookie: "", until: std.u64.MAX, client, key: MACHINE_KEY.clone() }
+    current.active.push(grant.clone())
+    grant
+}
+
 priv fn expire_devices(mut current: BrowserSession, clients: Vec<str>, now: u64) {
     let ids: Vec<u64> = []
     for grant in current.active { if !grant.client.is_empty() && clients.contains(grant.client) { ids.push(grant.id) } }
@@ -153,7 +211,7 @@ priv fn expire_devices(mut current: BrowserSession, clients: Vec<str>, now: u64)
 }
 
 priv fn browser_authorized(fields: http.ClientHeaders, session: BrowserSession, websocket: bool) -> bool needs { std.sys.Clock } {
-    session.keyed.is_some() || browser_grant(fields, session, websocket, std.sys.Clock.now()).is_some()
+    session.tunnel || session.machine || session.keyed.is_some() || browser_grant(fields, session, websocket, std.sys.Clock.now()).is_some()
 }
 
 priv fn expire_browsers(mut current: BrowserSession, now: u64, revoke: u64 = 0, all: bool = false) {
@@ -181,40 +239,61 @@ priv fn expire_browsers(mut current: BrowserSession, now: u64, revoke: u64 = 0, 
     if all { current.keys = .None }
 }
 
-priv fn clear_cookie(config: Access, move response: http.Response) -> http.Response {
+priv fn clear_cookie(config: Access, fields: http.ClientHeaders, move response: http.Response, removed: bool = false, reported: bool = false) -> http.Response {
     if config.web_session && !config.open_ui {
-        return response.with_header("Set-Cookie", "oc_ui_session_${config.port}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+        let secure = sc_secure_request(fields)
+        let response = response.with_header("Set-Cookie", sc_ui_clear_cookie(fields))
+        let ended = sc_ended_cookie(fields, secure, removed, reported)
+        if !ended.is_empty() { return response.with_added_header("Set-Cookie", ended) }
+        return move response
     }
     response.with_header("Set-Cookie", "oc_local_${config.port}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")
 }
 
-priv fn login(req: http.Request, config: Access, mut current: BrowserSession) -> http.Response
+priv fn with_rate_headers(move response: http.Response, decision: RateDecision, retry_after: bool) -> http.Response {
+    let result = response.with_header("X-RateLimit-Limit", "${decision.limit}")
+    result = result.with_header("X-RateLimit-Remaining", "${decision.remaining}")
+    result = result.with_header("X-RateLimit-Reset", "${decision.reset}")
+    if retry_after { result = result.with_header("Retry-After", "${decision.retry}") }
+    move result
+}
+
+priv fn login(req: http.Request, config: Access, mut current: BrowserSession, peer: str = "") -> http.Response
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, ocuisecret.Native } {
-    let now = std.sys.Clock.now()
-    if now < current.retry { return problem(429, "Please wait before trying again") }
+    if config.ui_password.is_empty() { return problem(400, "UI password not configured") }
+    let fields = request_headers(req) ?? http.ClientHeaders.new()
+    let key = sc_rate_limit_key(fields, peer, relayed(req, config), config.trusted_proxies, "rate-limit:no-ip")
+    let now_ms = machine_time()
+    let decision = sc_login_admit(mut current.login_rate, key.clone(), now_ms, config.rate_max, config.rate_no_ip_max)
+    if !decision.allowed {
+        let answer = json(429, "{\"error\":\"Too many login attempts, please try again later\",\"retryAfter\":${decision.retry}}")
+        return with_rate_headers(answer, decision, true)
+    }
     let input = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     let candidate = field_text(input, "password")
     let matched = if config.web_session { ocuisecret.matchesPassword(candidate, config.ui_password) }
         else { std.crypto.ct_eq(candidate, config.ui_password) }
-    if config.ui_password.is_empty() || !matched {
-        current.retry = now + 1000000000
-        if config.web_session { return clear_cookie(config, problem(401, "Invalid credentials")) }
-        return problem(401, "Incorrect password")
+    if !matched {
+        sc_login_failed(mut current.login_rate, key.clone(), now_ms)
+        let denied = clear_cookie(config, fields, problem(401, "Invalid credentials"))
+        return with_rate_headers(denied, decision, false)
     }
-    let answer = issue_session(req, config, mut current)
+    sc_login_clear(mut current.login_rate, key.clone())
+    let now = std.sys.Clock.now()
+    let answer = with_rate_headers(issue_session(req, config, mut current), decision, false)
     if answer.status != 200 || (input.get("issueClientToken") ?? .Null) != .Bool(true) { return move answer }
     // The key ends when the session it came with would.
     let failed = "Could not save the device"
-    let store = device_store(config) ?? return problem(503, failed)
+    let store = device_store(config) ?? return with_rate_headers(problem(503, failed), decision, false)
     let kind = field_text(input, "clientKind").trim()
-    if store.refuses(kind) || (kind == "hub" && !store.hubs_allowed) { return policy_refusal() }
-    let key = match ocpairing.dedupe_key(kind, field_text(input, "dedupeKey"), field_text(input, "hubServerId")) {
+    if store.refuses(kind) || (kind == "hub" && !store.hubs_allowed) { return with_rate_headers(policy_refusal(), decision, false) }
+    let dedupe = match ocpairing.dedupe_key(kind, field_text(input, "dedupeKey"), field_text(input, "hubServerId")) {
         .Ok(value) => value,
-        .Err(message) => return problem(400, message),
+        .Err(message) => return with_rate_headers(problem(400, message), decision, false),
     }
     let ttl = if (input.get("trustDevice") ?? .Null) == .Bool(true) { config.trusted_ms } else { config.session_ms }
-    let grant = store.create(ocpairing.NewClient { label: field_text(input, "clientLabel"), kind, key, method: "password",
-        until: (machine_time() + ttl).to_i64() }) ?? return problem(500, failed)
+    let grant = store.create(ocpairing.NewClient { label: field_text(input, "clientLabel"), kind, key: dedupe, method: "password",
+        until: (machine_time() + ttl).to_i64() }) ?? return with_rate_headers(problem(500, failed), decision, false)
     expire_devices(mut current, grant.replacedClientIds, now)
     answer.body = .Text("{\"authenticated\":true,\"clientToken\":${std.json.encode(grant.clientToken)},\"client\":${std.json.encode(grant.client)}${server_id_field(config)}}")
     move answer
@@ -229,7 +308,6 @@ priv fn issue_session(req: http.Request, config: Access, mut current: BrowserSes
     if config.web_session && !config.open_ui { return issue_web(req, fields, config, mut current, expected) }
     let random = std.sys.Random.bytes(32) ?? return problem(503, "Session unavailable")
     if browser_grant(fields, current, false, now) is .Some(old) && old.client.is_empty() { expire_browsers(mut current, now, old.id) }
-    current.retry = 0
     current.sequence += 1
     let cookie = "oc_local_${config.port}=${std.enc.hex_str(random)}"
     current.active.push(BrowserGrant { id: current.sequence, cookie: cookie.clone(), until: now + 1800000000000 })

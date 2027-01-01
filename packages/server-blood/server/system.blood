@@ -60,14 +60,17 @@ priv fn system_known(req: http.Request, config: Access, mut current: BrowserSess
     browser_grant(fields, current, false, std.sys.Clock.now()).is_some()
 }
 
-priv fn system_info(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut current: BrowserSession) -> http.Response
+priv fn system_info(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut current: BrowserSession) -> http.Response
     needs { AccountGate, PreviewIO, TunnelIO, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let out = std.json.object()
     out.push("openchamberVersion", .Str(config.version.clone()))
     out.push("runtime", .Str(config.runtime.clone()))
     out.push("pid", std.json.Value.from_u64(PreviewIO.pid()))
     out.push("startedAt", .Str(config.started.clone()))
-    if system_known(req, config, mut current) {
+    let fields = request_headers(req) ?? http.ClientHeaders.new()
+    let state = scope_state(pages, fields, meta.conn_id)
+    let known = if state.scope is .Local { system_known(req, config, mut current) } else { state.tunnel_session }
+    if known {
         let (port, url) = pages.with_mutex { mut p =>
             let port = if p.diagnostic_port != 0 { p.diagnostic_port } else { config.port }
             (port, if p.tunnel is .Some(owner) { owner.url.clone() } else { "" })
@@ -220,7 +223,7 @@ priv fn probe_failed(message: str) -> http.Response { json(200, "{\"ok\":false,\
 // Only the status leaves this machine. A dev server may keep its page open,
 // so the body is never read, and a redirect is an answer, not a next address.
 priv fn system_probe(req: http.Request) -> http.Response needs { http.Client } {
-    let body = if session_project_json(req) { std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON") }
+    let body = if session_project_json(req) { std.json.Value.parse_bytes(req.body_bytes()) ?? return web_broken(400) }
         else { std.json.Value.Null }
     let raw = (body.get("url") ?? .Null).as_str() ?? ""
     let .Some(target) = probe_target(raw) else { return json(400, r#"{"ok":false,"error":"Invalid loopback URL"}"#) }
@@ -268,7 +271,7 @@ priv fn directory_unmade(made: Vec<str>) needs { std.os.Libc } {
 
 priv fn directory_open(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     mut state: ocsettings.Reader) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let body = if session_project_json(req) { std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON") }
+    let body = if session_project_json(req) { std.json.Value.parse_bytes(req.body_bytes()) ?? return web_broken(400) }
         else { std.json.Value.Null }
     let path = wire_path(file_path(field_text(body, "path"), config.options.home))
     if path.is_empty() { return problem(400, "Path is required") }

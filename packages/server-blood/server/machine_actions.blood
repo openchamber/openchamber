@@ -11,8 +11,8 @@ priv fn machine_action(id: u32) -> bool {
     }
 }
 
-priv fn machine_receiver(id: u32) -> bool { id == 1908 || (id >= 1921 && id <= 1923) || id == 1926 || id == 1927 || (id >= 1929 && id <= 1931) || id == 1942 }
-priv fn machine_project(id: u32) -> bool { id >= 1920 && id <= 1927 }
+priv fn machine_receiver(id: u32) -> bool { id == 1908 || id == 1921 || id == 1922 || id == 1926 || id == 1927 || id == 2671 || id == 2672 || (id >= 1929 && id <= 1931) || id == 1942 }
+priv fn machine_project(id: u32) -> bool { (id >= 1920 && id <= 1927) || id == 2671 || id == 2672 }
 
 // Check again after the body has arrived: the policy and the paired
 // computer's registration may have changed while the worker was queued.
@@ -47,15 +47,23 @@ priv fn machine_action_admit(req: http.Request, config: Access, fields: http.Cli
         return .Reply(problem(400, "Ambiguous credentials"))
     }
     if req.route_id == 1901 {
-        if fields.get("cookie").is_some() || req.query().len != 0 || directory_present(req) {
-            return .Reply(problem(403, "Device token required"))
+        if fields.get("authorization").is_none() && fields.get("cookie").is_none() {
+            return .Reply(problem(401, "Authentication required"))
         }
         if hub(req, config).is_some() { return .Reply(problem(403, "A hub token cannot be exchanged")) }
-        if !device_request(req, config) { return .Reply(problem(401, "A paired device token is required")) }
+        if !device_request(req, config) {
+            return .Reply(problem(401, if valid { "A paired device token is required" } else { "Authentication required" }))
+        }
+    } else if req.route_id == 1923 {
+        if fields.get("authorization") is .Some(auth) {
+            if hub(req, config).is_none() && !device_request(req, config) {
+                return .Reply(problem(401, "Authentication required"))
+            }
+        } else if !valid { return .Reply(problem(401, "Authentication required")) }
     } else if restricted && !account_machine_route(req.route_id) {
         return .Reply(problem(403, "Owner access required"))
     } else if machine_receiver(req.route_id) || req.route_id == 1910 {
-        if valid { return .Reply(json(403,r#"{"error":"Hub access required","code":"hub_only"}"#)) }
+        if valid { return .Reply(json(403,r#"{"error":"Only another OpenChamber that added this one as a machine may do this","code":"hub_only"}"#)) }
         if fields.get("authorization").is_none() { return .Reply(problem(401, "Authentication required")) }
     } else if !valid {
         if hub(req, config).is_some() {
@@ -65,7 +73,7 @@ priv fn machine_action_admit(req: http.Request, config: Access, fields: http.Cli
     }
     if machine_action_guard(req, config) is .Some(answer) { return .Reply(answer) }
     if (req.route_id == 1907 || req.route_id == 1908 || req.route_id == 1910) && !session_project_json(req) { return .Reply(problem(415,"Expected application/json")) }
-    if req.method() == .Post && req.route_id != 1903 && req.route_id != 2651 && !session_project_json(req) { return .Reply(problem(415, "Expected application/json")) }
+    if req.method() == .Post && req.route_id != 1903 && req.route_id != 2651 && req.route_id != 2671 && req.route_id != 2672 && !session_project_json(req) { return .Reply(problem(415, "Expected application/json")) }
     .Proceed
 }
 
