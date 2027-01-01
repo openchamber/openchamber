@@ -115,7 +115,10 @@ async function terminal(base) {
     if (frame.t === 'output') output += frame.d;
     if (frame.t === 'exit' || frame.status === 'exited') {
       assert.equal(frame.exitCode, 37);
-      assert.equal(output.replace(/\x1b\[[\d;?]*[a-zA-Z]/g, '').trim(), 'LAST');
+      const text = output.replace(/\x1b\[[\d;?]*[a-zA-Z]/g, '').trim();
+      // Interactive /bin/sh on macOS may print exit before the PTY closes.
+      if (process.platform === 'darwin') assert.match(text, /^LAST(?:\r?\nexit)?$/);
+      else assert.equal(text, 'LAST');
       return true;
     }
   });
