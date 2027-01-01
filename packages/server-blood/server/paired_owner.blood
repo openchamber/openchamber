@@ -326,7 +326,7 @@ priv fn image_owned_routes(config: Access, mut b: http.RouterBuilder) fails { ht
     b.add_with_plan(http.Method.Put, path, 464, .Worker { max_bytes: .Some(1048576) })?
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
     let write = http.BodyPlan.Worker { max_bytes: .Some(32768) }
-    page_addresses(mut b, 471)?
+    paired_page_routes(mut b)?
     if !config.image.api.is_empty() {
         b.add_with_plan(http.Method.Post, "/api/session/{id}/prompt", 28, write)?
         b.add_with_plan(http.Method.Post, "/api/session/{id}/interrupt", 647, .Worker { max_bytes: .Some(64) })?

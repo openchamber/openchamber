@@ -15,12 +15,13 @@ function register(id, operation, location) {
   const previous = routes.get(id);
   if (!previous) {
     routes.set(id, { operation, location });
-  } else if (previous.operation !== operation) {
+  } else if (previous.operation !== operation && !shared.has(id)) {
     console.error(`route_id ${id}: ${previous.operation} (${previous.location}) conflicts with ${operation} (${location})`);
     process.exitCode = 1;
   }
 }
 
+const shared = new Set();
 const calls = /\/\/[^\n]*|"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|\b(\w+)\s*\(\s*mut\s+b\s*\)|\bb\s*\.\s*add(?:_with_plan)?\s*\(/g;
 const args = /^\s*http\.Method\.(\w+)\s*,\s*("[^"]+"|\w+)\s*,\s*(\d+)\s*[,)]/;
 
@@ -57,6 +58,8 @@ for (const file of readdirSync(directory, { withFileTypes: true })) {
 }
 
 function visit({ file, source, line }) {
+  // Addresses of one kind may answer under one ID when the router says so.
+  for (const [, id] of source.matchAll(/^\s*b\.share_id\((\d+)\)$/gm)) shared.add(Number(id));
   for (const call of source.matchAll(calls)) {
     const location = `${file}:${line + source.slice(0, call.index).split('\n').length - 1}`;
     if (call[1]) {
@@ -82,6 +85,7 @@ function visit({ file, source, line }) {
 if (!roots.some(root => root.file === 'routes.blood')) throw new Error(`Missing server router in ${directory}`);
 for (const root of roots) {
   routes.clear();
+  shared.clear();
   registrations = 0;
   visit(root);
   if (!registrations) throw new Error(`No route registrations in ${root.file}`);
