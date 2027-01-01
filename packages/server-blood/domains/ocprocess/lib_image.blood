@@ -135,6 +135,11 @@ priv fn release(move lock: Option<ocdirlock.Held>) needs { std.os.Libc } {
     if move lock is .Some(held) { held.close_quiet() }
 }
 
+// Where the process itself writes its errors. Elsewhere than on Windows the shell in `spawn` opens the same file.
+priv fn error_stream(windows: bool, launch: str, home: str) -> std.sys.Stream {
+    if windows && !launch.is_empty() { .File { path: "$home/$ERRORS" } } else { .Null }
+}
+
 priv fn spawn(cmd: std.sys.Command, secret: str, move lock: Option<ocdirlock.Held>, launch: str = "", folder: str = "") -> Child
     needs { occrypt.Crypto, std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error } {
     errdefer release(move lock)
@@ -142,7 +147,7 @@ priv fn spawn(cmd: std.sys.Command, secret: str, move lock: Option<ocdirlock.Hel
     // Windows has no SIGTERM. `serve --stdio` exits when this pipe closes,
     // including when the host dies.
     if !(std.os.target() is .Windows) { options.stdin = .Null }
-    options.stderr = .Null
+    options.stderr = error_stream(std.os.target() is .Windows, launch, cmd.cwd)
     protect_descriptors()?
     validate(lock, cmd.cwd)?
     // Written before the process exists, so a server killed at any moment leaves none without a proof.
