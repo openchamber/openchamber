@@ -84,7 +84,36 @@ pub fn Live.fold(mut live: Live, records: std.json.Value, through: str) {
         if live.answer != "" { live.answer.push("\n\n") }
         live.answer.push(capped(part,50000/texts.len()-2) ?? part)
     }
-    // The report names the turn before its own. Bind it to the saved cursor.
+    live.bind(turns)
+}
+
+/// A turn that ended before the next message was taken up gets no message of its own when the
+/// turn after it brought a report: the answer is the one of the turn that made the report.
+pub fn Live.late_report(mut live: Live, rows: std.json.Value) {
+    let after = (live.report.get("afterIdleId") ?? .Null).as_str() ?? return
+    let newest = ""
+    let known = false
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        let id = text(row,"id")
+        if id == live.previous { break }
+        if text(row,"type") != "idle" { continue }
+        if newest == "" { newest = id.clone() }
+        if id == after { known = true }
+    }
+    if !known || after == newest { return }
+    let cursor = live.previous.clone()
+    live.previous = after.clone()
+    let found = live.read(rows,true)
+    live.previous = cursor
+    if !found { let _ = live.read(rows,true); return }
+    let turns: Set<str> = Set.new()
+    let _ = turns.insert(after)
+    live.bind(turns)
+}
+
+// The report names the turn before its own. Bind it to the saved cursor.
+priv fn Live.bind(mut live: Live, turns: Set<str>) {
     let .Object { keys, values } = live.report else { return }
     let after = (live.report.get("afterIdleId") ?? .Null).as_str() ?? return
     if !turns.contains(after) { return }

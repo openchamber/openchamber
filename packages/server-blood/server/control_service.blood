@@ -265,7 +265,7 @@ priv fn control_submit(call: occaller.Call, input: std.json.Value, config: Acces
         let running: Option<bool> = .Some(false)
         if send {
             running = .None
-            try { running = .Some(!queue_value(control_active(config, pages)?, id).is_null()) } catch { ServiceStop { .. } => {} }
+            try { running = .Some(!queue_value(control_active(config, pages)?, id).is_null()) } catch { ServiceStop { .. } => { running = .None } }
         }
         result = service_existing(config, meta, pages, id, payload, !send, remote)?
         if send && queue_value(result, "promptDispatched") == .Bool(true) && running != .Some(false) {

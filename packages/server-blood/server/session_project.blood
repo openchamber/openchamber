@@ -9,7 +9,7 @@ priv fn session_project_route(id: u32) -> bool { (id >= 1741 && id <= 1744) || i
 
 priv fn session_project_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
-    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+    let _write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
     b.add_with_plan(http.Method.Get, "/api/sessions/{id}/status", 1748, read)?
     b.add(http.Method.Post, "/api/projects/session-directory", 1741, large_body(WEB_WIRE))?
     b.take_any_tail(1741)

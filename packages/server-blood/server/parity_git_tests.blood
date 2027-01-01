@@ -310,7 +310,7 @@ priv fn git_diff(where: str, at: str, want: std.json.Value, got: std.json.Value,
                 let found = false
                 for j in 0..got_keys.len() {
                     if got_keys[j] == key {
-                        git_diff(where.clone(), "$at.$key", values[i].clone(), got_values[j].clone(), key.clone(), mut out)
+                        git_diff(where, "$at.$key", values[i].clone(), got_values[j].clone(), key.clone(), mut out)
                         found = true
                         break
                     }
@@ -330,7 +330,7 @@ priv fn git_diff(where: str, at: str, want: std.json.Value, got: std.json.Value,
         if got is .List { items: got_items } {
             if items.len() == got_items.len() {
                 for i in 0..items.len() {
-                    git_diff(where.clone(), "${at}[]", items[i].clone(), got_items[i].clone(), field.clone(), mut out)
+                    git_diff(where, "${at}[]", items[i].clone(), got_items[i].clone(), field, mut out)
                 }
                 return
             }
@@ -750,7 +750,7 @@ priv layer GitFront(shared: std.sync.Shared<std.sync.Mutex<GitPlay>>): Front nee
                 let wanted = parity_field(until, "in")
                 if wanted is .List { items } {
                     for i in 0..items.len() {
-                        if git_same_value(items[i].clone(), got.clone(), field_text(until, "field")) { matched = true; break }
+                        if git_same_value(items[i].clone(), got, field_text(until, "field")) { matched = true; break }
                     }
                 }
                 let now = std.sys.Clock.wall().ns / 1000000
