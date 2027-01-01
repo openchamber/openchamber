@@ -21,7 +21,7 @@ const pidFile = arg('--pid-file');
 const watch = arg('--watch');
 
 const basic = (login: string) => `Basic ${Buffer.from(login).toString('base64')}`;
-const LAB_TOKEN = 'glpat-parity-token-0001';
+const LAB_TOKEN = 'parity-token-0001';
 const expectedAuth = [basic('parity:secret'), basic(`oauth2:${LAB_TOKEN}`)];
 
 const parseTarget = (urlPath: string) => {

@@ -1117,7 +1117,7 @@ export { scenes };
 // A saved credential: the local remote plays a GitLab that knows one token.
 const LAB_ACCOUNT = 'occred:v1:gitlab:a237ff4c-c197-4a22-a2f3-63923711e6da:r1';
 const saveLogin = `origin=http://127.0.0.1:$(cat /p/http-remote.port); umask 077; cat > /p/data/source-control-auth.json <<LOGIN
-{"version":2,"providers":{"gitlab":{"instances":{"$origin":{"activeCredentialId":"${LAB_ACCOUNT}","credentials":[{"credentialId":"${LAB_ACCOUNT}","revision":1,"providerUserId":"$origin#41","token":"glpat-parity-token-0001","user":{"id":41,"login":"parity","name":"Parity","email":"parity@example.invalid"},"source":"pat","scope":"","status":"valid"}],"cliDisabled":false,"cliActive":false}}}}}
+{"version":2,"providers":{"gitlab":{"instances":{"$origin":{"activeCredentialId":"${LAB_ACCOUNT}","credentials":[{"credentialId":"${LAB_ACCOUNT}","revision":1,"providerUserId":"$origin#41","token":"parity-token-0001","user":{"id":41,"login":"parity","name":"Parity","email":"parity@example.invalid"},"source":"pat","scope":"","status":"valid"}],"cliDisabled":false,"cliActive":false}}}}}
 LOGIN`;
 // Connecting a login and binding it belong to another group of addresses, so the files are written as the old server leaves them.
 const saveBinding = `/usr/bin/node - <<'BIND'
