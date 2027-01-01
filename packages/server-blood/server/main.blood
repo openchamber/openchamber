@@ -499,7 +499,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                                                     provide { WebAnswer(rules) } {
                                                         if embedded { provide { EmbeddedSockets } { listener.run_unix_on_signals(signals)? } }
                                                         else if !Front.listens() { listener.close(); front_serve()? }
-                                                        else { provide { PeerPoll(pages) } { listener.run_on_signals(signals)? } }
+                                                        else { provide { PeerPoll(config,pages) } { listener.run_on_signals(signals)? } }
                                                     }
                                                 }
                                             }

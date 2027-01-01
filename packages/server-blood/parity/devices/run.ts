@@ -45,9 +45,11 @@ const play = async (kind: string, name: string, number: number): Promise<Played>
   const out = path.join(work, `${number}.json`);
   const child = spawn(['unshare', '-rn', 'sh', '-c', 'ip link set lo up; exec bun "$@"', 'sh', path.join(import.meta.dir, 'play.ts'), kind, kind === 'old' ? old : blood, name, out],
     { env: { ...process.env, OLD_CHECKOUT: old, PATH: `${path.join(work, 'sbin')}:${process.env.PATH ?? ''}` }, stdout: 'ignore', stderr: 'pipe' });
-  const timer = setTimeout(() => child.kill('SIGKILL'), 240_000);
-  const words = await new Response(child.stderr).text();
+  const timer = setTimeout(() => child.kill('SIGKILL'), 120_000);
+  const said = new Response(child.stderr).text();
   await child.exited;
+  // Something the scene started may outlive it and keep the pipe open.
+  const words = await Promise.race([said, Bun.sleep(1000).then(() => '')]);
   clearTimeout(timer);
   if (process.env.SLOW) console.error(words);
   return existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) as Played : { scene: name, failure: `no result\n${words.slice(-2000)}`, notes: [] };
