@@ -263,7 +263,7 @@ priv fn squad_attend(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host
                 }
                 if !live.is_empty() { extra = lead_merge(extra,squad_fields([("leftRunning",queue_list(live))])) }
             }
-            if !reported && (!queue_flag(a,"reportRequired") || field_text(ticket,"agentKey") == "coordinator") {
+            if !reported {
                 let answer = ocsquad.legacy_answer(turn.body,field_text(ticket,"afterIdleId"))
                 extra = lead_merge(extra,squad_fields([("answer",.Str(answer))]))
             }

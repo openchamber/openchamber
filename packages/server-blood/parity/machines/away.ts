@@ -120,7 +120,7 @@ export const awayScenes = ({ repository, open, git }: Helpers): { [name: string]
     await play.ask('keep with no such file', play.hub, 'PUT', at, { body: { directory: '/p/kept', files: ['none'] } });
     await play.ask('keep with a tracked file', play.hub, 'PUT', at, { body: { directory: '/p/kept', files: ['src/a.txt'] } });
     await play.ask('keep with no files', play.hub, 'PUT', at, { body: { directory: '/p/kept', files: [] } });
-    play.note('asked', [...new Set(play.door.log.slice(from).filter((item) => item.path.includes('satellite') || item.path.includes('/projects')).map((item) => `${item.method} ${item.path.split('?')[0]} ${item.status}`))].sort());
+    play.note('asked', [...new Set(play.door.log.slice(from).filter((item) => item.path.includes('satellite') || item.path.includes('/projects/')).map((item) => `${item.method} ${item.path.split('?')[0]} ${item.status}`))].sort());
     const identity = String(keep.body?.satellite?.[0]?.identity ?? 'none');
     await play.ask('stop keeping', play.hub, 'DELETE', `${at}?identity=${encodeURIComponent(identity)}`);
     await play.ask('stop keeping again', play.hub, 'DELETE', `${at}?identity=${encodeURIComponent(identity)}`);

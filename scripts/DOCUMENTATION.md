@@ -53,8 +53,8 @@ When a declared root entry is missing from the staged snapshot but exists in the
 # Container healthcheck
 
 The image starts the foreground server directly. Its healthcheck compares
-the launch ID in `/tmp/openchamber-instance` with `/health` and requires
-OpenCode readiness. A replacement process can reuse a PID and port.
+the launch ID in `/tmp/openchamber-instance` with `/api/system/info` and asks
+`/health` for OpenCode readiness. A replacement process can reuse a PID and port.
 Compose restarts the container on exit, not on health status alone.
 
 Run `bash scripts/docker-lifecycle.sh IMAGE [UPDATE_IMAGE]` with local

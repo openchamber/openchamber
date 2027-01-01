@@ -71,7 +71,7 @@ priv fn local_text(job: DictationJob, config: Access, pages: std.sync.Shared<std
         out.push("files", .List { items: files.items })
         if job.plan.vocabulary is .Some(words) { out.push("vocabulary", .Str(words.clone())) }
         out.push("pcm", .Str(std.enc.base64_str(job.pcm, .Standard)))
-        let message = match speech_work(config, out.finish(), pages, 600000000000) {
+        let message = match speech_work(config, out.finish(), pages, 600000000000, || true) {
             .Ok(answer) => return .Text(field_text(answer, "result")),
             .Err(error) => error,
         }
@@ -207,7 +207,7 @@ priv fn opencode_heard(job: DictationJob, config: Access, pages: std.sync.Shared
     if !config.managed || config.options.global_dirs.is_empty() {
         return voice_failed("OpenCode voice needs the OpenCode server managed by OpenChamber. Choose another source in Settings > Voice.")
     }
-    if config.upstream == 0 { return voice_failed("OpenCode is not running") }
+    if voice_core_down(config, pages) { return voice_failed("OpenCode is not running") }
     let base = config.clone()
     base.root = config.options.global_dirs[0].clone()
     let slash = model.find("/") ?? 0

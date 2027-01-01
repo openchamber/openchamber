@@ -172,8 +172,8 @@ per architecture can own that cache in a checkout.
 
 ## Launch and release checks
 
-`bin/openchamber-server.exe` verifies the installed tree and discovers Core
-before spawning the server. Electron verifies the same tree and starts
+`bin/openchamber-server.exe` discovers Core before spawning the server. Packaging
+has verified the tree, neither start does it again. Electron starts
 `libexec/server.exe` directly so the pipe peer is its actual parent. Pass
 `OPENCHAMBER_LOCAL_OPENCODE_BINARY` pointing to the bundled `launch.exe`.
 For managed tools Blood verifies that path against its own install directory
@@ -194,13 +194,12 @@ does not host Relay connections or dial a peer through Relay.
 
 The standalone server registers the shared Pages routes. Received links and
 walkthroughs use the same private NTFS folders, ACL checks and file locks as
-other profile writes. The frozen push DLL has no publication operation.
-Blood reads the profile signing pair and sends the signed request through
-its HTTP client. CNG handles P-256 and the packaged OpenSSL handles HKDF
-and AES-GCM. The sender rechecks the administrator-only Windows policy
-before each POST, including compensating closes. Enterprise mode requires
-the pinned relay. `check-profile.mjs` verifies the signature and decrypts
-both public and PIN documents on loopback, checks archive persistence,
+other profile writes. Sealing, signing and the requests to the relay are
+in `server/push_publication.go`, which the transport DLL carries as on Linux
+and macOS, so a kit needs a DLL built from the same checkout. The sender
+rechecks the administrator-only Windows policy before each request.
+`check-profile.mjs` verifies the signature and decrypts both public and PIN
+documents on loopback, checks archive persistence,
 then updates and revokes the same links after restarting the server.
 
 In npm `--embedded` mode, Node owns the public HTTP listener. The launcher

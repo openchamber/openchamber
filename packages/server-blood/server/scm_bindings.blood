@@ -134,7 +134,7 @@ priv fn sb_read_repository(config: Access) -> Option<std.json.Value>
 
 // The folder a signed-in caller names. Any repository answers, confirmed here or not.
 priv fn sb_named_repository(config: Access) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative } {
-    let repo = net_repository(config,config.root) catch { _ => return .None }
+    let repo = net_repository(config,config.root) catch { NetFault { .. } => return .None }
     .Some(repo.view)
 }
 

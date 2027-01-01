@@ -28,7 +28,7 @@ The daily player differs from the stand in known setup ways only: `/health` comp
 What matters here is what the server asks providers, push services and OpenCode, so this group plays scenes against running servers. A scene sets the files of the profile, the answers of OpenCode and of the providers, sends requests and events, and compares the answers, the requests to the providers and to OpenCode, the files and what an open window hears.
 
 ```sh
-PARITY_SERVER="$BLOOD" packages/server-blood/parity/daily.sh quota     # one Blood server against the recorded old answers
+PARITY_SERVER="$BLOOD" packages/server-blood/parity/daily.sh quota     # one Blood server against the recorded old answers, `speech` too
 PARITY_RECORD="$OLD" packages/server-blood/parity/daily.sh quota       # records them again, old against old
 cd packages/server-blood/parity
 bun stand.ts out/quota.json "$OLD" --world blood="$BLOOD" &
@@ -171,7 +171,7 @@ After another recording with another Git, put its version and the scenes that di
 | `harvest.ts`, `values.ts`, `prepare.ts` | Request values: literals beside a key in the old source and its tests, zod schemas, boundaries, broken types |
 | `model.ts`, `parity.tear.ts` | What a request is, and the tear model |
 | `compare.ts` | Status, body, headers, files, requests to OpenCode, and the name of a difference |
-| `scenes.ts`, `scenes/`, `world.ts`, `world.mjs`, `unseal.ts` | The scenes of `quota`, the stand-in for public services and the keys that open its pushes |
+| `scenes.ts`, `scenes/`, `world.ts`, `world.mjs`, `unseal.ts` | The scenes of `quota` and `speech`, the stand-in for public services and the keys that open its pushes |
 | `matrix.ts`, `scenarios.ts`, `doors.ts` | The table, the sequences and the tunnel and socket doors of `signin` |
 | `scenes/` | The Git scenes, their repositories, the HTTP remote, the runner and the recorder |
 | `hunt.ts` | The loop: find, shrink, collect other symptoms of the same cause, switch it off, go on |
@@ -192,3 +192,5 @@ After a known difference the other servers get the old server's state files, oth
 Shared web behaviour lives in `server/web_answer.blood`, not in the group. A group joins `web_json()` there after its handlers have been compared, so it gets the same body rules. `web_private()` decides which paths keep `Cache-Control: no-store`, and 415 checks go through `web_json_request`. Error pages are compared only as pages, not by their text. A setting the old server saves but this server keeps inactive belongs in `cases/<group>.accepted.tsv`, not quieted.
 
 Recorded requests are public. They come from the old source and invented values. Never record from a real profile.
+
+`desktop-host.ts` starts both servers the way the desktop app does, with a stand-in app behind them, and compares update check, install, restart and the SSH port of a linked machine. The command is at the top of the file. The unpacked package must lie in a folder only you can write to.

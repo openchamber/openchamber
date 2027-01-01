@@ -264,7 +264,11 @@ type relayFrame struct {
 	Op, Message, Key, Content, Path, ServerID string
 	// Secret of this process. Never log, return or store it.
 	RelayProof string
-	Body       json.RawMessage
+	// The profile folder by name and identity. A descriptor of the server
+	// means nothing here on Windows.
+	Root     string
+	Dev, Ino uint64
+	Body     json.RawMessage
 }
 
 // The address the notifications go to. The other three end differently.
@@ -334,7 +338,7 @@ func relayCall(dir int, in relayFrame) ([]byte, error) {
 	// Publication uses a pinned profile descriptor, not a push subscription.
 	// The signing identity was prepared under the lock before network I/O.
 	if in.Op == "publication" {
-		return publicationRelay(dir, in)
+		return publicationRelay(in)
 	}
 	if in.Op == "host-stop" || in.Op == "host-status" {
 		return controlStatus(in)

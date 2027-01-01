@@ -51,7 +51,7 @@ done
 
 priv fn voice_said(launch: VoiceLaunch, line: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str
     needs { std.os.Libc, VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    match voice_ask(launch.id, .Some(launch.clone()), line, pages, 8, 120000000000) {
+    match voice_ask(launch.id, .Some(launch.clone()), line, pages, 8, 120000000000, || true) {
         .Line(text) => std.text.from_utf8(std.enc.base64_decode_vec(text, .Standard) ?? []) ?? "",
         .Failed(text) => text,
         _ => "gone",
@@ -79,7 +79,7 @@ test "an engine speaks again without a restart and ends with its request" {
         assert together == [first.clone(), first.clone(), first.clone(), first.clone()]
 
         let began = std.sys.Clock.now()
-        let left = voice_ask(launch.id, .Some(launch.clone()), "slow", pages, 8, 300000000)
+        let left = voice_ask(launch.id, .Some(launch.clone()), "slow", pages, 8, 300000000, || true)
         assert left is .Failed(_) && std.sys.Clock.now() - began < 5000000000
         let pid = std.sys.Fs.read_text("${temp.path()}/pid")?.trim()
         assert !std.sys.Fs.exists("/proc/$pid")?
@@ -90,6 +90,30 @@ test "an engine speaks again without a restart and ends with its request" {
         assert voice_said(launch, "five", pages) == second
         voice_engines_rest(pages, std.sys.Clock.now() + 301000000000)
         assert voice_said(launch, "six", pages) != second
+    }
+}
+
+priv fn voice_waiting(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> u64 {
+    pages.with_mutex({ mut p => (p.voice_files.engines.lookup(HOLOS) ?? VoiceEngine {}).waiting })
+}
+
+test "who leaves the line for an engine gives up the place" {
+    provide { std.sys.Host, std.os.Libc, VoiceProcesses } {
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        // Somebody else speaks and the line has one place.
+        pages.with_mutex { mut p => p.voice_files.engines.insert(HOLOS.clone(), VoiceEngine { busy: true }) }
+        let launch = VoiceLaunch { id: HOLOS, dir: "/nowhere", python: "python", backend: "onnx" }
+        let asked = std.sync.Shared.new_mutex(0u64)
+        defer asked.release_mutex()
+        let began = std.sys.Clock.now()
+        // Leaves at the third look at the line, which meanwhile is full for others.
+        let left = voice_ask(HOLOS, .Some(launch.clone()), "one", pages, 1, 120000000000, || {
+            if voice_waiting(pages) == 1 { assert voice_ask(HOLOS, .Some(launch.clone()), "two", pages, 1, 1, || true) is .Failed(_) }
+            asked.with_mutex { mut n => n += 1; n < 3 }
+        })
+        assert left is .Gone && voice_waiting(pages) == 0
+        assert std.sys.Clock.now() - began < 5000000000
     }
 }
 

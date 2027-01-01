@@ -251,7 +251,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     const libexec = path.dirname(realpathSync(binary));
     const place = packageOf(binary);
     mounts.push('--ro-bind', libexec, libexec, '--ro-bind', place, place);
-    Object.assign(env, { LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_OPENCODE_BINARY: `/p/${door}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_SERVER_ID: 'parity-server-blood',
+    Object.assign(env, { LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_OPENCODE_BINARY: `/p/${door}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1',
       OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: password, OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist` });
     return [path.join(place, 'libexec/server'), '--port', String(port)];
   };

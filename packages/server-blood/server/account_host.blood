@@ -95,7 +95,7 @@ priv fn accounts_open(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
 /// Runs until the server stops.
 priv fn local_account_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, writes: std.sync.Mutex<u64>, env: std.sys.EnvMap, stop: std.sync.Channel<u8>)
-    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client } {
+    needs { ocrepo.Native, occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client } {
     if !account_hosted(config) || !accounts_open(config, pages) { return }
     defer LoginIO.host_stop()
     scope {
@@ -133,7 +133,7 @@ priv fn local_account_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex
 }
 
 priv fn account_asks(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, jobs: std.sync.Channel<str>, turns: std.sync.Channel<u64>, freed: std.sync.Channel<u64>, stop: std.sync.Channel<u8>)
-    needs { std.sys.Stdio, LoginIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    needs { ocrepo.Native, std.sys.Stdio, LoginIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     loop {
         match move stop.recv_timeout(1000000) {
             .Err(.Timeout) => (),
@@ -218,7 +218,7 @@ priv fn account_extensions(config: Access, pages: std.sync.Shared<std.sync.Mutex
 }
 
 priv fn account_asked(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ask: std.json.Value)
-    needs { std.sys.Stdio, LoginIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    needs { ocrepo.Native, std.sys.Stdio, LoginIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     let kind = field_text(ask, "call")
     if kind == "ask" {
         let value = ask.get("value") ?? .Null
@@ -231,7 +231,7 @@ priv fn account_asked(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             "memory-flagged" => if ocmemory.flags(std.json.decode<Vec<str>>(value.encode()) ?? []) is .Some(marks) {
                 std.json.Value.parse(std.json.encode(marks)) ?? .Null
             } else { .Null },
-            "task" => ocschedule.synced_definition(value.get("old") ?? .Null, field_text(value, "id"), value.get("task") ?? .Null, managed_clock_zone(), machine_time()) ?? .Null,
+            "task" => task_synced(config, value.get("old") ?? .Null, field_text(value, "id"), value.get("task") ?? .Null),
             "swap" => .Bool(match field_text(value, "name") {
                 "sessions-directories.json" => queue.with_mutex { mut _owner => account_swap(config, value) },
                 "session-drafts.json" => {
@@ -272,12 +272,7 @@ priv fn account_asked(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         return
     }
     if kind == "task-cancel" {
-        // The pass of the timers sees the claim without its message and ends the run.
-        queue.with_mutex { mut q =>
-            for run in queue_runs(q) {
-                if run.key.project == field_text(ask, "project") && run.key.id == field_text(ask, "id") { let _ = queue_cancel_run(mut q, config, run) }
-            }
-        }
+        task_cancel_queued(config, queue, field_text(ask, "project"), field_text(ask, "id"))
         return
     }
     if kind == "sweep" { pages.with_mutex { mut p => p.provision.sweep.wanted = true }; return }

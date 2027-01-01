@@ -198,6 +198,20 @@ priv fn read_steps(hit: Hit, mut who: Option<Session>) -> Answer needs { Host } 
         _ => ok(obj([("branches", read_branches(session, context, project)?)])),
     }
 }
+// Where the branch of a change request lives, for a checkout made from it. `input` is what the request brought.
+pub fn change_source(input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let provider = t(g(input, "context"), "provider")
+    if !known(provider) { fail Fail { message: "Change request source provider is invalid", code: "INVALID_SOURCE_CONTROL_READ_CONTEXT", status: 400 } }
+    let context = read_context(g(input, "context"))?
+    let session = session_of(provider, context.instance, context.account)?
+    match try read_source(session, context, loose_number(g(input, "number")), g(input, "project"), t(input, "expectedHeadSha"), t(input, "requestedRemoteName")) {
+        .Ok(x) => x.clone(),
+        .Err(why) => {
+            let _ = drop_refused(.Some(session.clone()), why)?
+            fail Fail { ..why }
+        },
+    }
+}
 priv fn branch_tip(directory: str, branch: str) -> str needs { Host } {
     if branch.starts_with("-") || branch.contains("\0") { return "" }
     let ran = Host.git(directory, ["rev-parse", "-q", "--verify", "--end-of-options", "refs/heads/$branch^{commit}"], "", [])

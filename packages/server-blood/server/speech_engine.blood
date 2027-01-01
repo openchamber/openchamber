@@ -90,8 +90,9 @@ priv fn voice_engine_start(launch: VoiceLaunch) -> Result<VoiceChild, VoiceReply
 }
 
 // Waits for its turn, then sends one line to the process and reads one back.
-// Without `launch` it is the speech worker.
-priv fn voice_ask(id: str, launch: Option<VoiceLaunch>, line: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, room: u64, limit: u64) -> VoiceReply
+// Without `launch` it is the speech worker. Who left before the turn came gives
+// up the place.
+priv fn voice_ask(id: str, launch: Option<VoiceLaunch>, line: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, room: u64, limit: u64, live: () -> bool) -> VoiceReply
     needs { std.os.Libc, VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let queued = pages.with_mutex { mut p =>
         let slot = p.voice_files.engines.remove(id) ?? VoiceEngine {}
@@ -102,7 +103,7 @@ priv fn voice_ask(id: str, launch: Option<VoiceLaunch>, line: str, pages: std.sy
     }
     if !queued { return .Failed("Speech engine is unavailable or busy") }
     loop {
-        let on = !pages.with_mutex({ mut p => p.dispatch_closed })
+        let on = !pages.with_mutex({ mut p => p.dispatch_closed }) && live()
         let turn = pages.with_mutex { mut p =>
             let slot = p.voice_files.engines.remove(id) ?? VoiceEngine {}
             let mine = on && !slot.busy
@@ -249,10 +250,20 @@ priv fn voice_limit(root: str, path: str, unified: bool, read: (str) -> str) -> 
 
 // A voice with its own engine. `language` is the language found in the text.
 priv fn voice_speak_http(config: Access, model: SpeechModel, text: str, speaker: i64, language: str, speed: f64, pitch: f64,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Result<Vec<u8>, http.Response>
-    needs { std.os.Libc, VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock, Sherpa, KokoroPcm } {
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, live: () -> bool) -> Result<Vec<u8>, http.Response>
+    needs { std.os.Libc, VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock, KokoroPcm } {
     let .Some(launch) = voice_launch(config, model) else { return .Err(problem(500, "Missing speech runtime")) }
-    let spoken = if model.id == HOLOS { holos_english(text) } else { text.clone() }
+    let spoken = text.clone()
+    if model.id == HOLOS && holos_latin(text) {
+        // espeak-ng is C that a word may crash, so it runs in the worker.
+        let ask = std.json.object()
+        ask.push("op", .Str("english"))
+        ask.push("text", .Str(text.clone()))
+        match speech_work(config, ask.finish(), pages, 120000000000, live) {
+            .Ok(answer) => { spoken = field_text(answer, "result") }
+            .Err(message) => return .Err(problem(500, message)),
+        }
+    }
     if action_units(spoken) > 4000 { return .Err(problem(500, "Speech engine accepts up to 4000 characters per request")) }
     let names = voice_speakers(model.id)
     let index = if speaker >= 0 && speaker.to_u64() < names.len() { speaker.to_u64() } else { 0 }
@@ -261,7 +272,7 @@ priv fn voice_speak_http(config: Access, model: SpeechModel, text: str, speaker:
         let target = if model.id == QWEN { if known { qwen_language(language) } else { "auto" } } else if known { language.clone() } else { "na" }
         "[${std.json.encode(spoken)},${std.json.encode(names[index])},${std.json.encode(target)}]"
     }
-    let answer = match voice_ask(model.id, .Some(launch.clone()), line, pages, 8, 120000000000) {
+    let answer = match voice_ask(model.id, .Some(launch.clone()), line, pages, 8, 120000000000, live) {
         .Line(bytes) => bytes,
         .Gone => return .Err(problem(500, VOICE_STOPPED)),
         .Failed(message) => return .Err(problem(500, message)),

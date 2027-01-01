@@ -88,10 +88,10 @@ await buildBuiltInExtensions({ outDir: join(root, 'server/built-in-extensions') 
 
 const glibc = /^(?:libc\.so\.6|libm\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1|libresolv\.so\.2)$/;
 const storePath = /^\/nix\/store\/[a-z0-9]{32}-[^/:]+(?:\/[^/:]+)*$/;
-const [loader = hostLoader, nativeLib, shell = '/bin/sh', checksum = '/usr/bin/sha256sum'] = process.argv.slice(8);
+const [loader = hostLoader, nativeLib, shell = '/bin/sh'] = process.argv.slice(8);
 const nix = process.argv.length > 8;
 if (nix) {
-  for (const tool of [loader, nativeLib, shell, checksum]) {
+  for (const tool of [loader, nativeLib, shell]) {
     assert.ok(storePath.test(tool) && /^[a-zA-Z0-9_+./-]+$/.test(tool) && resolve(tool) === tool, tool);
   }
 }
@@ -191,8 +191,10 @@ export OPENCHAMBER_VERSION="\${OPENCHAMBER_VERSION:-${version}}"
 case "$0" in */*) bindir=\${0%/*} ;; *) bindir=. ;; esac
 base=$(CDPATH= cd -P -- "$bindir/.." && pwd -P)
 case "$base" in *:*|*\\;*|*\\$*) echo 'Unsupported loader path' >&2; exit 1 ;; esac
-(cd "$base" && ${checksum} --strict --quiet -c SHA256SUMS)
 if [ -z "\${OPENCHAMBER_UPDATE_OWNER:-}" ] && [ -z "\${OPENCHAMBER_HANDOFF:-}" ]; then
+  # The server needs its own libraries. Programs of the person get theirs back.
+  # An owner starts this script again with the libraries of a release, so the first answer stays.
+  export OPENCHAMBER_LOCAL_LIBRARY_PATH="\${OPENCHAMBER_LOCAL_LIBRARY_PATH-\${LD_LIBRARY_PATH:-}}"
   case "$base" in
     */lib/node_modules/@openchamber/web/node_modules/@openchamber/web-linux-*)
       if [ "\${OPENCHAMBER_GLOBAL_NPM:-}" = 1 ]; then

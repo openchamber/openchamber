@@ -197,7 +197,7 @@ test "a browser directory and its encoded query choose the same confirmed folder
             assert project_paths(config).is_empty()
             std.os.symlink(second, "$day/session-link")?
             std.os.symlink(second, "$path/chats/2026-12-31")?
-            let rows = "{\"data\":[{\"id\":\"ses_chat\",\"location\":{\"directory\":\"$leaf\"}},{\"id\":\"ses_project\",\"location\":{\"directory\":\"$root\"}},{\"id\":\"ses_link\",\"location\":{\"directory\":\"$day/session-link\"}}],\"cursor\":{}}"
+            let _rows = "{\"data\":[{\"id\":\"ses_chat\",\"location\":{\"directory\":\"$leaf\"}},{\"id\":\"ses_project\",\"location\":{\"directory\":\"$root\"}},{\"id\":\"ses_link\",\"location\":{\"directory\":\"$day/session-link\"}}],\"cursor\":{}}"
             let places = ChatPlaces {}
             assert managed_chat_create(config, "$path/chats")
             assert project_for_folder(config, "$path/chats").root == "$path/chats"

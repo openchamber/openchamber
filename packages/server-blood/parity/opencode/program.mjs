@@ -69,6 +69,8 @@ const server = createServer((request, response) => {
 if (plan.helper && !args.includes('--stdio')) spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', '/p/helper'], { stdio: 'ignore' });
 if (plan.deaf) for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => {});
 const at = args.indexOf('--port');
+// A scene may speak as an agent with its tools.
+if (process.env.OPENCHAMBER_AGENT_TOOL_TOKEN) writeFileSync('/p/agent-token', process.env.OPENCHAMBER_AGENT_TOOL_TOKEN);
 // Loads the listed plugins as Core does and answers the calls written to `/p/call.json`.
 if (plan.load) {
   const { existsSync } = await import('node:fs');
@@ -120,11 +122,12 @@ if (args.includes('--stdio')) {
   process.stdin.on('end', () => process.exit(0)).resume();
 }
 const host = service ? '127.0.0.1' : args[args.indexOf('--hostname') + 1];
-server.listen(service ? Number(process.env.STUB_PORT || 0) : Number(args[at + 1]), host, () => {
+// A computer where OpenCode takes its time to start.
+setTimeout(() => server.listen(service ? Number(process.env.STUB_PORT || 0) : Number(args[at + 1]), host, () => {
   if (service) {
     const dir = `${process.env.XDG_STATE_HOME}/opencode`;
     mkdirSync(dir, { recursive: true });
     writeFileSync(`${dir}/service.json`, JSON.stringify({ id: randomBytes(8).toString('hex'), version, url: `http://${host}:${server.address().port}`, pid: process.pid, password }));
   }
   if (args.includes('--stdio')) console.log(JSON.stringify({ url: `http://${host}:${server.address().port}` }));
-  else if (!plan.silent) console.log(`opencode server listening on http://${host}:${server.address().port}`); });
+  else if (!plan.silent) console.log(`opencode server listening on http://${host}:${server.address().port}`); }), plan.late ?? 0);

@@ -81,7 +81,9 @@ priv fn tree_hashed_uuid(seed: str) -> str {
 
 priv fn tree_runtime_id(config: Access) -> str {
     let seed = if !config.server_id.is_empty() { config.server_id.clone() } else { config.profile.path.clone() }
-    "server_${tree_hashed_uuid("runtime\0$seed")}"
+    let id = tree_hashed_uuid("runtime\0$seed")
+    // Marked as any other made id.
+    "server_${id[0..14]}4${id[15..19]}a${id[20..id.len()]}"
 }
 
 priv fn tree_owner_instance(config: Access) -> str {
@@ -326,6 +328,8 @@ priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.R
         let got = tree_call(co.root, ["fetch", "--", cmd.args[0].clone(), "+refs/heads/${cmd.args[1]}:refs/remotes/${cmd.args[0]}/${cmd.args[1]}"], [], "", 30)
         return .Some(octree.Output { code: if got.code == 0 { 0 } else { 1 }, out: if got.code == 0 { "" } else { got.message.clone() } })
     }
+    if cmd.kind == "remote-probe" { return .Some(pull_probe(co.root, cmd.args[0])) }
+    if cmd.kind == "pull-undo" { return .Some(pull_undo(run, co.root, cmd.args)) }
     if cmd.kind == "create-command" {
         if cmd.args.len() != 3 || co.root != scope.query.root || !refs_peer(config, co) {
             return .Some(octree.Output { code: 401, out: "" })
@@ -350,12 +354,14 @@ priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.R
         return .Some(octree.Output { code: 0, out: std.json.encode(reply) })
     }
     if cmd.kind == "setup-later" {
-        if cmd.args.len() != 7 { return .None }
-        let (remote,url) = checkout_source(scope.query.root,cmd.args[0..3].to_vec())
+        if cmd.args.len() != 7 && cmd.args.len() != 10 { return .None }
+        let brought = cmd.args.len() == 10
+        let (remote,url) = if brought { (cmd.args[7].clone(), cmd.args[8].clone()) } else { checkout_source(scope.query.root,cmd.args[0..3].to_vec()) }
         pages.with_mutex { mut p =>
             p.tree_busy.push(co.root.clone())
             p.tree_jobs.push(TreeJob { config: config.clone(), scope: scope.clone(), path: co.root.clone(), branch: cmd.args[5].clone(),
-                remote, url, command: cmd.args[1].clone(), track_remote: cmd.args[3].clone(), track_branch: cmd.args[4].clone(), filled: !cmd.args[6].is_empty() })
+                remote, url, command: cmd.args[1].clone(), track_remote: cmd.args[3].clone(), track_branch: cmd.args[4].clone(), filled: !cmd.args[6].is_empty(),
+                quiet: brought && cmd.args[9] == "quiet" })
         }
         return .Some(octree.Output { code: 202, out: "" })
     }
@@ -509,106 +515,17 @@ priv fn tree_execute(run: TreeRun, ctx: octree.Context, op: octree.Operation, bo
             if !tree_clean(run, target, config, meta, pages, force, force && !(op is .Archive)) { return problem(500, "Worktree contains changes. Its files were kept.") }
         }
     }
-    if (op is .Create || op is .Validate) && !(body.get("changeRequestSource") ?? .Null).is_null() &&
-        config.git_store {
-        let context = (body.get("changeRequestSource") ?? .Null).get("context") ?? .Null
-        let local = config.scm_fixture || field_text(context,"instance").starts_with("http://127.0.0.1:")
-        return provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {
-            allow_http: local, allow_private_ips: local
-        }) } {
-            contributor_create(run,ctx,op,body,config,meta,pages,extra,mut pin)
-        }
+    if op is .Create && !ctx.pull.sha.is_empty() {
+        if pull_resume(run, ctx, body, config, pages) is .Some(again) { return json(again.code.to_u16(), again.out.clone()) }
     }
+    let mine = TreeRun { p: run.p, scope: run.scope.clone(), deadline: run.deadline, creation: run.creation.clone(), session_hold: run.session_hold }
     let reply = octree.apply(ctx, op, body) { cmd =>
-        if cmd.kind == "remote-check" || cmd.kind == "remote-apply" {
-            return tree_remote(run,cmd,config,meta,pages,mut pin)
-        }
-        tree_dispatch(run, cmd, config, meta, pages, extra)
+        if cmd.kind == "fork-record" { return .Some(fork_record(mut mine, cmd, ctx.pull, config)) }
+        tree_dispatch(mine, cmd, config, meta, pages, extra)
+    }
+    if reply.status == 409 && reply.body.contains("\"CONTRIBUTOR_REMOTE_COLLISION\"") {
+        return pull_failed(409, "Contributor remote name is already used by a different endpoint", "CONTRIBUTOR_REMOTE_COLLISION", field_text(body, "ensureRemoteName").trim())
     }
     repo_result(move reply)
 }
 
-// Provisioning never contacts a peer. Use the verified contributor endpoint
-// or the startup grant. Recheck the checkout before publishing
-// both sections together under the same config lock as push and removal.
-priv fn tree_remote(run: TreeRun, cmd: octree.Command, config: Access, meta: http.RequestMeta,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, verified: str = "") -> Option<octree.Output>
-    needs { FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env } {
-    let denied = octree.Output { code: 403, out: "" }
-    let done = octree.Output { code: 0, out: "" }
-    let apply = cmd.kind == "remote-apply"
-    let co = run.scope.origin
-    let url = if verified.is_empty() { config.git_live.url.clone() } else { verified.clone() }
-    if !config.git_writes || !git_current(config) || !fetch_endpoint(url) || cmd.root != config.root ||
-        run.scope.query != co || co.git_dir != "${config.root}/.git" || co.common_dir != co.git_dir ||
-        run.scope.origin_pin.revision != 0 || !tree_safe(run,co,config,meta,pages) ||
-        (meta.route_id != 270 && meta.route_id != 272) || (apply && meta.route_id != 272) ||
-        cmd.args.len() != (if apply { 7 } else { 5 }) { return .Some(denied) }
-    let args = cmd.args
-    let name = args[0]
-    let remote = args[2]
-    let branch = args[3]
-    let local = args[4]
-    let raw = repo_file("${co.common_dir}/config") ?? return .Some(denied)
-    let urls = fetch_config(raw) ?? return .Some(denied)
-    let next = raw.clone()
-    if !name.is_empty() {
-        if !ocgitnet.valid_id(name) || name.contains("/") || !tracking_branch("refs/heads/$name") || args[1] != url {
-            return .Some(denied)
-        }
-        if urls.lookup(name) is .Some(old) {
-            if old != url { return .Some(octree.Output { code: 409, out: "" }) }
-        } else {
-            next.push("\n[remote \"$name\"]\n\turl = $url\n\tfetch = +refs/heads/*:refs/remotes/$name/*\n")
-            urls.insert(name.clone(),url.clone())
-        }
-    }
-    if !remote.is_empty() {
-        if !urls.contains(remote) { return .Some(octree.Output { code: 404, out: "" }) }
-        if urls.lookup(remote) != .Some(url.clone()) || !tracking_branch("refs/heads/$branch") ||
-            (!local.is_empty() && !tracking_branch("refs/heads/$local")) { return .Some(denied) }
-        let ref = octree.Command { root: co.root.clone(), args: ["rev-parse","--verify","--quiet","--end-of-options",
-            "refs/remotes/$remote/$branch^{commit}"] }
-        let result = tree_git(run,co,ref,config,meta,pages) ?? return .None
-        if result.code != 0 && result.code != 1 { return .Some(denied) }
-        // Like web, skip tracking when the peer branch is not present locally.
-        if result.code == 0 && !local.is_empty() {
-            let header = "[branch \"$local\"]"
-            let section = ""
-            let found = false
-            let tracked = false
-            let merged = false
-            for row in raw.lines() {
-                let line = row.trim()
-                if line.starts_with("[") {
-                    section = line.clone()
-                    if section == header {
-                        if found { return .Some(denied) }
-                        found = true
-                    }
-                } else if section == header && !line.is_empty() {
-                    if line == "remote = $remote" && !tracked { tracked = true }
-                    else if line == "merge = refs/heads/$branch" && !merged { merged = true }
-                    else { return .Some(denied) }
-                }
-            }
-            if found && !(tracked && merged) { return .Some(denied) }
-            if !found { next.push("\n$header\n\tremote = $remote\n\tmerge = refs/heads/$branch\n") }
-        }
-    }
-    if next.len() > 1048576 || std.text.ascii_lower_str(next).contains("include") || fetch_config(next) != .Some(urls) ||
-        !git_current(config) { return .Some(denied) }
-    if !apply { return .Some(done) }
-    let created = tree_owned(run.scope,args[5]) ?? return .None
-    let row = tree_registration(created) ?? return .None
-    if row.head != args[6] || row.branch != local || !tree_safe(run,created,config,meta,pages) { return .None }
-    if raw != next {
-        let updated = commit_git_config(config,co.common_dir,raw,next,false) { _ =>
-            let current = tree_registration(created) ?? return false
-            current.head == row.head && current.branch == row.branch && git_current(config) &&
-                tree_safe(run,created,config,meta,pages) && tree_owned(run.scope,args[5]) == .Some(created.clone())
-        }
-        pin = updated ?? return .None
-    }
-    .Some(done)
-}
