@@ -1,0 +1,164 @@
+namespace ocrun
+
+// What the panel and the chat are told about a run, from engine/report.ts.
+
+const PREVIEW: u64 = 400
+const RESULT: u64 = 50000
+
+priv fn tabs(n: u64) -> str { let out = ""; for _ in 0..n { out.push("  ") }; out }
+
+/// JSON.stringify(value, null, 2).
+pub fn pretty(v: std.json.Value, depth: u64 = 0) -> str {
+    match v {
+        .List { items } => {
+            if items.len() == 0 { return "[]" }
+            let out: Vec<str> = []
+            for i in 0..items.len() { out.push("${tabs(depth + 1)}${pretty(items[i], depth + 1)}") }
+            "[\n${std.text.join(out, ",\n")}\n${tabs(depth)}]"
+        },
+        .Object { keys, values } => {
+            if keys.len() == 0 { return "{}" }
+            let out: Vec<str> = []
+            for i in 0..keys.len() { out.push("${tabs(depth + 1)}${std.json.encode(keys[i])}: ${pretty(values[i], depth + 1)}") }
+            "{\n${std.text.join(out, ",\n")}\n${tabs(depth)}}"
+        },
+        _ => v.encode(),
+    }
+}
+
+priv fn said(v: Option<std.json.Value>) -> str {
+    let .Some(value) = v else { return "null" }
+    if value.as_str() is .Some(text) { return text.clone() }
+    pretty(value)
+}
+
+priv fn preview(v: Option<std.json.Value>) -> std.json.Value { .Str(cut(said(v), PREVIEW)) }
+
+priv fn field_if(mut rows: Vec<(str, std.json.Value)>, key: str, ok: bool, value: std.json.Value) { if ok { rows.push((key.clone(), value.clone())) } }
+
+pub fn Run.summary(r: Run) -> std.json.Value {
+    let agents: Vec<std.json.Value> = []
+    for a in r.agents {
+        let rows: Vec<(str, std.json.Value)> = [("key", .Str(a.key.clone())), ("label", .Str(a.label.clone())), ("phase", a.phase.clone()), ("state", .Str(a.state.clone()))]
+        put_text(mut rows, "sessionId", a.session)
+        if a.node is .Some(node) {
+            rows.push(("machine", octasks.fields([("id", octasks.get(node, "nodeId")), ("name", octasks.get(node, "name"))])))
+            rows.push(("directory", octasks.get(node, "directory")))
+        }
+        put_yes(mut rows, "chosenByAuto", a.auto)
+        put_yes(mut rows, "replayed", a.replayed)
+        put_time(mut rows, "startedAt", a.started)
+        put_time(mut rows, "endedAt", a.ended)
+        put_text(mut rows, "model", if a.used.is_empty() { a.model } else { a.used })
+        put(mut rows, "usage", a.usage)
+        put_text(mut rows, "error", a.error)
+        field_if(mut rows, "preview", a.state == "completed", preview(a.result))
+        agents.push(octasks.fields(rows))
+    }
+    let steps: Vec<std.json.Value> = []
+    for s in r.steps {
+        let rows: Vec<(str, std.json.Value)> = [("key", .Str(s.key.clone())), ("name", .Str(s.name.clone())), ("phase", s.phase.clone()), ("state", .Str(if s.failed { "failed" } else { "completed" }))]
+        put_yes(mut rows, "replayed", s.replayed)
+        rows.push(("startedAt", .from_u64(s.started)))
+        rows.push(("endedAt", .from_u64(s.ended)))
+        if s.error is .Some(text) { rows.push(("error", .Str(text.clone()))) }
+        field_if(mut rows, "preview", !s.failed, preview(s.result))
+        steps.push(octasks.fields(rows))
+    }
+    let rows: Vec<(str, std.json.Value)> = [("id", .Str(r.id.clone())), ("version", .from_u64(r.version))]
+    field_if(mut rows, "origin", r.panel, .Str("panel"))
+    put(mut rows, "trigger", r.trigger)
+    put_text(mut rows, "savedName", r.saved)
+    rows.push(("parentSessionId", if r.parent.is_empty() { .Null } else { .Str(r.parent.clone()) }))
+    rows.push(("directory", .Str(r.directory.clone())))
+    rows.push(("name", .Str(r.name.clone())))
+    rows.push(("description", .Str(r.description.clone())))
+    rows.push(("state", .Str(r.state.clone())))
+    rows.push(("attempt", .from_u64(r.attempt)))
+    rows.push(("createdAt", .from_u64(r.created)))
+    put_time(mut rows, "startedAt", r.started)
+    put_time(mut rows, "endedAt", r.ended)
+    rows.push(("currentPhase", r.phase.clone()))
+    rows.push(("phases", texts(r.phases)))
+    rows.push(("agents", octasks.list(agents)))
+    rows.push(("steps", octasks.list(steps)))
+    rows.push(("questions", questions_json(r.questions)))
+    rows.push(("logs", logs_json(r.logs, 20)))
+    put_text(mut rows, "error", r.error)
+    if r.result.is_some() { rows.push(("resultPreview", preview(r.result))) }
+    octasks.fields(rows)
+}
+
+priv fn attribute(s: str) -> str { s.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;") }
+
+priv fn numbers(items: Vec<u64>) -> str {
+    if items.is_empty() { return "0" }
+    let out: Vec<str> = []
+    for n in items { out.push("#$n") }
+    "${items.len()} (${std.text.join(out, ", ")})"
+}
+
+// What a round of pull requests came to.
+priv fn round_lines(round: std.json.Value) -> Vec<str> {
+    if !octasks.get(round, "outcomes").is_array() { return [] }
+    let order: Vec<str> = []
+    let counts: Map<str, Vec<u64>> = Map.new()
+    let open: Vec<u64> = []
+    let all: u64 = 0
+    for pair in octasks.rows(octasks.get(round, "outcomes")) {
+        let n = (pair.at(0) ?? .Null).as_u64() ?? 0
+        let kind = (pair.at(1) ?? .Null).as_str() ?? ""
+        all += 1
+        let group = counts.lookup(kind) ?? []
+        if group.is_empty() { order.push(kind.clone()) }
+        group.push(n)
+        counts.insert(kind.clone(), group)
+        if kind != "merged" && kind != "draft" && kind != "skip" { open.push(n) }
+    }
+    let count = { kind: str => (counts.lookup(kind) ?? []).len() }
+    let out: Vec<str> = ["PRs: $all total, ${count("merged")} merged, ${count("draft")} drafts, ${count("skip")} skipped.", "Unfinished PRs: ${numbers(open)}."]
+    for kind in order {
+        if kind == "merged" || kind == "draft" || kind == "skip" { continue }
+        let label = match kind {
+            "push" => "Missing push permission", "merge" => "Missing merge permission", "red" => "Red CI", "blocked" => "Blocked",
+            "close" => "Proposed closure", "decline" => "Proposed decline", "unfinished" => "Incomplete work", _ => kind,
+        }
+        out.push("$label: ${numbers(counts.lookup(kind) ?? [])}.")
+    }
+    out.push("")
+    out
+}
+
+/// The message that brings the end of a run to its chat.
+pub fn Run.letter(r: Run) -> str {
+    let order: Vec<str> = []
+    let counts: Map<str, u64> = Map.new()
+    for a in r.agents {
+        if !counts.contains(a.state) { order.push(a.state.clone()) }
+        counts.insert(a.state.clone(), (counts.lookup(a.state) ?? 0) + 1)
+    }
+    let tally: Vec<str> = []
+    for state in order { tally.push("${counts.lookup(state) ?? 0} $state") }
+    let lines: Vec<str> = if r.round is .Some(round) { round_lines(round) } else { [] }
+    lines.push("Agents: ${if tally.is_empty() { "no agents" } else { std.text.join(tally, ", ") }}.")
+    if r.state == "completed" {
+        let result = said(r.result)
+        lines.push("")
+        lines.push(if octasks.units(result) > RESULT { "${octasks.clip(result, RESULT)}\n\n[Cut at $RESULT characters; read the rest with workflow.result for ${r.id}.]" } else { result })
+    } else if r.state == "failed" {
+        lines.push("")
+        lines.push("The workflow failed: ${if r.error.is_empty() { "unknown error" } else { r.error }}")
+        lines.push("")
+        lines.push("workflow.resume runs the same script and reuses completed agents and steps. If the script needs a fix, check the corrected script with workflow.check before proposing a new run.")
+    } else if r.state == "stopped" {
+        lines.push("")
+        let why = if r.error.is_empty() { "The user stopped the workflow." } else { r.error.clone() }
+        lines.push("$why ${if r.version == 1 { "An earlier version of OpenChamber made this run, so it cannot be resumed: run the workflow again." } else { "workflow.resume continues it and reuses completed agents and steps." }}")
+    } else if r.state == "declined" {
+        lines.push("")
+        lines.push("The user declined to run this workflow. Continue from what they say next.")
+    }
+    lines.push("")
+    lines.push("Each agent's full answer: workflow.result with runId ${r.id} and agent set to its key or session id.")
+    "<openchamber-workflow runId=\"${r.id}\" name=\"${attribute(r.name)}\" state=\"${r.state}\">\n${std.text.join(lines, "\n")}\n</openchamber-workflow>"
+}
