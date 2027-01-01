@@ -11,13 +11,13 @@ priv fn saved(root: str) -> str {
 
 test "the store of the old server keeps its folders" {
     if !there() { return }
-    let store = parse_store(saved("c:\\data\\extensions\\demo"))?
+    let store = parse_store(saved("c:\\data\\extensions\\demo")) ?? std.json.Value.Null
     let root = "C:/data/extensions/demo"
     assert strings(field(store, "paths")) == [root]
     for key in ["installedIds", "sources"] { assert names(field(store, key)) == [root] }
     assert strings(field(field(store, "guestFolders"), "demo")) == ["C:/work/a b"]
     assert text(field(field(store, "serviceSocketOverrides"), "demo"), "x") == "C:\\run\\x.sock"
-    let doc = std.json.Value.parse(store_text(store))?
+    let doc = std.json.Value.parse(store_text(store)) ?? std.json.Value.Null
     assert strings(field(doc, "paths")) == ["C:\\data\\extensions\\demo"]
     for key in ["installedIds", "sources"] { assert names(field(doc, key)) == ["C:\\data\\extensions\\demo"] }
     assert strings(field(field(doc, "guestFolders"), "demo")) == ["C:\\work\\a b"]
@@ -34,7 +34,7 @@ test "a package on Windows is read by its stored name" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocext-windows")?
         defer tmp.close_quiet()
-        let root = real(folder_of(ocdirlock.wire(tmp.join("x")?)))?
+        let root = real(folder_of(ocdirlock.wire(tmp.join("x")?))) ?? ""
         assert ocdirlock.absolute(root) && is_dir(root) && is_dir(native(root)) && package_root(native(root)) == .Some(root)
         std.sys.Fs.make_dir_all("$root/ui")?
         std.sys.Fs.write_text("$root/ui/index.html", "<p>")?
