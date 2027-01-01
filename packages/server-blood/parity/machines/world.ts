@@ -241,7 +241,7 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
     OPENCHAMBER_DOCKER: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', ...extra,
   };
   // A real OpenCode that this server starts itself. It has no provider, so nothing it gets is sent anywhere.
-  const program = path.join(homedir(), '.opencode/bin/opencode');
+  const program = (process.env.PARITY_OPENCODE || path.join(homedir(), '.opencode/bin/opencode'));
   if (real) { delete env.OPENCODE_SKIP_START; delete env.OPENCODE_PORT; env.OPENCODE_BINARY = '/oc/opencode'; }
   const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
   let command: string[];
@@ -270,7 +270,7 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
   { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });
   children.push(child);
   const url = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 400 && child.exitCode === null; i += 1) {
+  for (let i = 0; i < 1200 && child.exitCode === null; i += 1) {
     const login = await fetch(`${url}/auth/session`, { method: 'POST', body: JSON.stringify({ password }), headers: { origin: url, 'content-type': 'application/json' } }).catch(() => null);
     if (login?.ok) return { name, kind, url, port, serverId, dir, stub, child, env, cookie: login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ') };
     await Bun.sleep(100);
