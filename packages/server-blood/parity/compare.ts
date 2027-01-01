@@ -20,6 +20,8 @@ export type Seen = { reply: Reply; files: Record<string, Json>; modes: Record<st
 export type Diff = { name: string; old: string; now: string; key: string };
 
 const near = (value: number) => Math.abs(value - Date.now()) < 86_400_000;
+// Receipts of writes end a week or a month after them.
+const later = (value: number) => [7, 30].find((days) => near(value - days * 86_400_000));
 // Values that are random by nature get a stable name, so old against old stays quiet:
 // - every kind of *Port and the key port: each server and its OpenCode stand-in has its own;
 // - rate-limit reset seconds and near timestamps: they follow the clock;
@@ -29,7 +31,7 @@ const near = (value: number) => Math.abs(value - Date.now()) < 86_400_000;
 // - single-use tokens, secrets, challenges, request ids, random client/pairing ids and pairing fingerprints.
 export const calm = (value: Json, own: Server): Json => {
   // A port of this stand differs between its servers, like the server URL did in strings.
-  if (typeof value === 'number') return near(value) ? '<now ms>' : near(value * 1000) ? '<now s>' : value;
+  if (typeof value === 'number') return near(value) ? '<now ms>' : later(value) ? `<now ms + ${later(value)} days>` : near(value * 1000) ? '<now s>' : value;
   if (typeof value === 'string') {
     if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) && near(Date.parse(value))) return '<now iso>';
     // Rate-limit headers and dates in seconds move with the clock.

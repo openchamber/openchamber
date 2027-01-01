@@ -45,7 +45,7 @@ priv fn forge_reply(answer: ocforge.Answer) -> http.Response {
     let headers = ""
     for (name, value) in answer.headers { headers.push("$name: $value\r\n") }
     if answer.kind == "none" { return http.Response { status: answer.status, content_type: "", headers, body: .Text("") } }
-    if !answer.kind.is_empty() { return http.Response { status: answer.status, content_type: answer.kind.clone(), headers, body: .Bytes(answer.bytes.clone()) } }
+    if !answer.kind.is_empty() { return http.Response { status: answer.status, content_type: answer.kind.clone(), headers: "${headers}x-oc-no-etag: 1\r\n", body: .Bytes(answer.bytes.clone()) } }
     http.Response { status: answer.status, content_type: "application/json; charset=utf-8", headers, body: .Text(ocforge.dump(answer.body)) }
 }
 

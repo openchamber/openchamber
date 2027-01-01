@@ -213,7 +213,7 @@ fn lab_draft_position(position: std.json.Value, diff: std.json.Value, refs: std.
     let line_num = int(line_value) ?? 0
     let patch = lab_diff_text(diff.clone())
     let .Some(end_pair) = lab_paired_line(patch.clone(), side.clone(), line_num.to_u64()) else {
-        fail err("This line is not in the merge request", "", 422)
+        fail err("This line is not in the merge request diff", "", 422)
     }
     let out = with(base, "positionType", s("text"))
     if end_pair.old is .Some(x) { out = with(out, "oldLine", n(x)) }
@@ -223,7 +223,7 @@ fn lab_draft_position(position: std.json.Value, diff: std.json.Value, refs: std.
         if !is_text(g(diff, "new_path")) { fail lab_plain("Invalid diff path") }
         let start_num = int(start_line_value) ?? 0
         let .Some(start_pair) = lab_paired_line(patch, side, start_num.to_u64()) else {
-            fail err("This line is not in the merge request", "", 422)
+            fail err("This line is not in the merge request diff", "", 422)
         }
         let path = text(g(diff, "new_path"))
         let range = obj([("start", lab_line_range_end(path.clone(), start_pair)), ("end", lab_line_range_end(path, end_pair))])
