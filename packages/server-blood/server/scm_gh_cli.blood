@@ -48,9 +48,12 @@ priv fn gh_names(mut host: GhHost, instance: str, text: str) {
 
 priv fn gh_host(instance: str, home: str) -> GhHost needs { std.sys.Env, std.sys.Fs } {
     let host = GhHost { trusted: instance == "github.com" }
-    if home.is_empty() || std.sys.Env.var("HOME") != .Some(home.clone()) { return host }
+    if home.is_empty() || (!(std.os.target() is .Windows) && std.sys.Env.var("HOME") != .Some(home.clone())) { return host }
     let xdg = std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"
     let dir = std.sys.Env.var("GH_CONFIG_DIR") ?? "$xdg/gh"
+    if std.os.target() is .Windows && std.sys.Env.var("GH_CONFIG_DIR").is_none() && std.sys.Env.var("XDG_CONFIG_HOME").is_none() {
+        if std.sys.Env.var("APPDATA") is .Some(data) { dir = "$data\\GitHub CLI" }
+    }
     let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
     host.env = ["PATH=$path","HOME=$home","GH_HOST=$instance","GH_CONFIG_DIR=$dir","GH_PROMPT_DISABLED=1","GH_NO_UPDATE_NOTIFIER=1"]
     let explicit = std.text.ascii_lower_str(std.sys.Env.var("GH_HOST") ?? "") == instance
@@ -59,7 +62,8 @@ priv fn gh_host(instance: str, home: str) -> GhHost needs { std.sys.Env, std.sys
         if key.contains("TOKEN") && (if instance == "github.com" { key.contains("ENTERPRISE") } else { !explicit || !key.contains("ENTERPRISE") }) { continue }
         if std.sys.Env.var(key) is .Some(value) { host.env.push("$key=$value") }
     }
-    if dir.starts_with("/") { gh_names(mut host,instance,std.sys.Fs.read_text("$dir/hosts.yml") ?? "") }
+    windows_env(mut host.env)
+    if full_path(dir) { gh_names(mut host,instance,std.sys.Fs.read_text("$dir/hosts.yml") ?? "") }
     host.program = path_program(path, "gh")
     host
 }

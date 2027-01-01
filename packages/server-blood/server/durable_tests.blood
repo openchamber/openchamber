@@ -45,7 +45,7 @@ test "the app's own OpenCode and a Node one send requests through the proxy of t
 
 test "an address of an OpenCode may carry a login, and a broken one is ignored" {
     for (raw, origin) in [("http://me:pw@127.0.0.1:4096", "http://127.0.0.1:4096"), (" https://box:443/ ", "https://box:443"),
-        ("http://bo x:4096", ""), ("http://box", ""), ("box:4096", ""), ("http://box:4096/path", "")] {
+        ("http://bo x:4096", ""), ("http://[::1:4096", ""), ("http://ho|st:4096", ""), ("http://[::1]:4096", "http://[::1]:4096"), ("http://box", ""), ("box:4096", ""), ("http://box:4096/path", "")] {
         provide { std.sys.Host } { provide { std.sys.Env.Fixed(std.sys.EnvMap.empty().set("OPENCODE_HOST", raw)?) } { assert external_origin() == origin } }
     }
 }

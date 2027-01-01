@@ -153,6 +153,14 @@ priv fn path_program(path: str, name: str) -> str needs { std.sys.Fs } {
     ""
 }
 
+// Without these a Windows program reaches neither the network nor its own settings.
+priv fn windows_env(mut env: Vec<str>) needs { std.sys.Env } {
+    if !(std.os.target() is .Windows) { return }
+    for key in ["SystemRoot","USERPROFILE","APPDATA","LOCALAPPDATA","PROGRAMDATA","TEMP","TMP"] {
+        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+}
+
 // Runs a program of this machine without a shell. The code is -1 when it did not end by itself.
 priv fn forge_run(name: str, args: Vec<str>, extra: Vec<(str, str)>, ms: u64) -> ocforge.Ran
     needs { std.sys.Process, std.sys.Env, std.sys.Fs } {

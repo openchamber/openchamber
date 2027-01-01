@@ -4,7 +4,7 @@ namespace server
 priv fn sc_cli_token(config: Access, provider: str, origin: str) -> Option<str>
     needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let home = gh_home(config)
-    if home.is_empty() || std.sys.Env.var("HOME") != .Some(home.clone()) { return .None }
+    if home.is_empty() || (!(std.os.target() is .Windows) && std.sys.Env.var("HOME") != .Some(home.clone())) { return .None }
     let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
     let lab = provider == "gitlab"
     if !lab && provider != "gitea" { return .None }
@@ -15,6 +15,7 @@ priv fn sc_cli_token(config: Access, provider: str, origin: str) -> Option<str>
     for key in ["XDG_CONFIG_HOME","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","GLAB_CONFIG_DIR","GT_CONFIG_DIR"] {
         if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
     }
+    windows_env(mut env)
     let cmd = std.sys.command(program)
     cmd.env = .Some(env)
     cmd.cwd = "/"
