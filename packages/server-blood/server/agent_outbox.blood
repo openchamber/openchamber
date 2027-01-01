@@ -75,6 +75,13 @@ priv fn remote_unfollow(mut owner: ResultOwner, config: Access, work: RemoteWork
     let _ = save_results(mut owner,config)
 }
 
+// The frames for sockets. A hub learns from them that a result waits here for it.
+priv fn outbox_told(mut p: Pages) -> Vec<str> {
+    let frames = std.mem.take(mut p.socket_events)
+    for frame in frames { if frame.starts_with("{\"type\":\"openchamber:dispatch.outbox\"") { node_control_publish(mut p,[frame.clone()]) } }
+    frames
+}
+
 // The caller holds the lock of this profile.
 priv fn outbox_put(config: Access, dir: std.os.DirFd, entry: std.json.Value, now: u64) -> bool needs { std.sys.Fs,std.os.Libc } {
     let raw = result_raw(dir,OUTBOX) ?? return false

@@ -145,7 +145,7 @@ priv fn hosted_prompted(scope: Access, session: str, message: str, after: std.js
 priv fn hosted_note(scope: Access, session: str, folder: str, label: str) needs { http.Client, std.sys.Clock, std.sys.Random } {
     let owner = if label.is_empty() { "another computer" } else { label.clone() }
     let text = "Your working directory on this computer is ${std.json.encode(folder)}. Work there and resolve relative paths from that directory. The agent that started you runs on $owner. Hub paths, including /nodes/ directory keys, are not local paths here; find the corresponding files under your working directory."
-    let id = sleep_message_id(machine_time()) catch { _ => return }
+    let id = sleep_message_id(machine_time()) ?? return
     let _ = waits_ask(scope, "POST", "/api/session/${service_part(session)}/synthetic", .Some(octasks.fields([("id", .Str(id)), ("text", .Str(text)),
         ("description", .Str("Part of another session's work")), ("metadata", octasks.fields([("source", .Str("openchamber-operator-child"))])),
         ("delivery", .Str("steer")), ("resume", .Bool(false))]).encode()))

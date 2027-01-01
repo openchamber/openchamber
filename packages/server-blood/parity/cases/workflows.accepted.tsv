@@ -1,0 +1,5 @@
+# Deliberate differences of the workflows group: <scene> <tab> <difference>, as chat/run.ts prints them.
+# schedule-callers: a broken JSON body from somebody who is not signed in gets 401; the old server read the body first
+schedule-callers	16 PUT /api/projects/path_L3AvcHJvamVjdA/scheduled-tasks as wrong cookie status: 400 <!DOCTYPE html>⏎<html lang="en">⏎<head>⏎<meta charset="utf-8">⏎<title>Error</title>⏎</head>⏎<body>⏎<pre>Bad Request</pre>⏎</body>⏎</html>⏎ -> 401 Authentication required
+schedule-callers	6 PUT /api/projects/path_L3AvcHJvamVjdA/scheduled-tasks as none status: 400 <!DOCTYPE html>⏎<html lang="en">⏎<head>⏎<meta charset="utf-8">⏎<title>Error</title>⏎</head>⏎<body>⏎<pre>Bad Request</pre>⏎</body>⏎</html>⏎ -> 401 Authentication required
+schedule-callers	66 PUT /api/projects/path_L3AvcHJvamVjdA/scheduled-tasks as revoked status: 400 <!DOCTYPE html>⏎<html lang="en">⏎<head>⏎<meta charset="utf-8">⏎<title>Error</title>⏎</head>⏎<body>⏎<pre>Bad Request</pre>⏎</body>⏎</html>⏎ -> 401 Authentication required

@@ -165,7 +165,7 @@ export class Names {
       value = value.replace(/\bBun\/\d[\d.]*/g, 'Bun/<version>');
       value = value.replace(/(?<="x-openchamber-sig":")[\w-]+/g, '<signature>').replace(/(?<=workflow-trigger-claims\/[0-9a-f]{24}-)[0-9a-f]{24}/g, '<claim>');
       // How long an agent or a reply of a workflow took.
-      value = value.replace(/^((?:agent|reply)\(\) #\d+[^]*: )\d+ ms$/, '$1<ms>').replace(/(?<![\w.-])17\d{8}(?![\w.-])/g, '<seconds>').replace(/(?<=\/h\/)[\w-]{43}(?=\/|$)/g, (all) => this.name('relay', all)).replace(/(?<=\/h\/<relay \d+>\/)[\w-]{22}/g, (all) => this.name('hook', all));
+      value = value.replace(/^((?:agent|reply|ask)\(\) #\d+[^]*: )\d+ ms$/, '$1<ms>').replace(/(?<![\w.-])17\d{8}(?![\w.-])/g, '<seconds>').replace(/(?<=\/h\/)[\w-]{43}(?=\/|$)/g, (all) => this.name('relay', all)).replace(/(?<=\/h\/<relay \d+>\/)[\w-]{22}/g, (all) => this.name('hook', all));
       for (const [id, name] of this.seen) if (/^<(secret|hook) /.test(name)) value = value.replaceAll(id, name);
     }
     for (const [id, name] of this.given) value = value.replaceAll(id, name);
@@ -473,7 +473,12 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   try {
     await start();
     // Both servers rewrite the profile of a new start. Scenes begin after that.
-    for (let same = 0; same < 4;) { await Bun.sleep(100); same = Object.keys(filesNow()).length === 0 ? same + 1 : 0; }
+    // An early scene also compares the runs a server began before that, whichever of the two was quicker.
+    const begun: Record<string, Json> = {};
+    for (let same = 0; same < 4;) {
+      await Bun.sleep(100); const fresh = filesNow(); same = Object.keys(fresh).length === 0 ? same + 1 : 0;
+      if (scene.early) for (const [name, text] of Object.entries(fresh)) if (name.startsWith('workflow-runs/')) begun[name] = text as Json;
+    }
     clock.push(Date.now());
     gather.raw.length = 0;
     stub.log.length = 0;
@@ -530,7 +535,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         // A run writes its file while the request goes out. The next step compares it.
         took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: timeline && until.sent ? {} : filesNow(false) });
       } else if ('pass' in step) { setClock(step.pass); continue; }
-      else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
+      else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: { ...begun, ...filesNow() } as never }); for (const name of Object.keys(begun)) delete begun[name]; }
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
       else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })).sort((a, b) => `${a.at} ${a.status}`.localeCompare(`${b.at} ${b.status}`)) : all), { at: 'after all', files: scene.racing ? unnamed(filesNow()) : filesNow() }); }
       else if ('load' in step) {

@@ -760,7 +760,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             std.mem.take(mut p.notice_frames)
         }
         for notice in notices { if !panel_only(notice) { changes.push(notice.clone()) } }
-        for frame in pages.with_mutex({ mut p => std.mem.take(mut p.socket_events) }) { changes.push(frame.clone()) }
+        for frame in pages.with_mutex({ mut p => outbox_told(mut p) }) { changes.push(frame.clone()) }
         pages.with_mutex { mut p =>
             notice_share(mut p,changes)
             notice_share(mut p,queued)
