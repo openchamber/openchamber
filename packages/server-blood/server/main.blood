@@ -217,6 +217,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let shown = fork { page_loop(config, pages, queue, answers, bells) }
             let linear = linear_env()
             let cards = fork { cards_loop(config, queue, pages, linear, bells) }
+            let told_env = so_cli_env()
+            let told = fork { provide { std.sys.Env.Fixed(told_env.clone()), http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { told_loop(config, pages, queue, host_home(), told_env, bells) } }
             let context = fork { context_loop(config, pages, queue, bells) }
             let messages = fork { search_loop(config, search, pages, bells) }
             let indexer = fork {
@@ -458,6 +460,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move shown)
                 std.tasks.Task.join_ok<()>(move goals)
                 std.tasks.Task.join_ok<()>(move cards)
+                std.tasks.Task.join_ok<()>(move told)
                 std.tasks.Task.join_ok<()>(move context)
                 std.tasks.Task.join_ok<()>(move messages)
                 std.tasks.Task.join_ok<()>(move indexer)

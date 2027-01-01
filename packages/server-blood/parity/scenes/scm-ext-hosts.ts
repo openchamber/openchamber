@@ -354,3 +354,4 @@ add('addresses not served', [...enter(),
   send('POST', `${T}/discussions/comment`, { directory: '/p/project', repositoryId: '{{repository}}', provider: 'ext-acmegit', instance: site, accountId: '{{account}}', bindingRevision: 0, primaryRemote: 'origin', idempotencyKey: 'key-discussion', target: { project: { owner: 'acme', name: 'widget' }, number: 3 }, body: 'x' })]);
 
 export default out;
+export { guest as host };

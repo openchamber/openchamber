@@ -183,7 +183,7 @@ priv fn repo_set(context: ocrepo.Context, op: ocrepo.Operation, config: Access, 
 }
 
 priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, home: str,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>) -> http.Response
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>, hosts: Vec<(str, str)> = []) -> http.Response
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native } {
     let id = req.route_id
     let denied = problem(403, "Directory not authorized")
@@ -270,7 +270,7 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
         }
         if id == 220 && !state.filled {
             state.filled = true
-            identity_backfill(config, context)
+            identity_backfill(config, context, hosts)
         }
         let resolved = context.clone()
         if context.checkout is .Some(checkout) {
