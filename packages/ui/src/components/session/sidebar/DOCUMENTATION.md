@@ -859,8 +859,22 @@ decides whether those rows exist. Off, every root conversation of a local
 worktree is a row of its own in projects, the timeline and sections. Under a
 project they join the root's sessions in one order, under one "Show more";
 the branch moves to a detailed row's second line and the tooltip. Spaces,
-machine worktrees and empty worktrees keep their rows. How a worktree row is
+machine worktrees and empty worktrees keep their rows here. How a worktree row is
 named is a separate choice. VS Code lists no worktrees, so it has no switch.
+
+"Show empty worktrees" beside it (`showEmptyWorktrees`,
+`sidebarShowEmptyWorktrees`, on by default, per surface, on the phone too)
+decides whether a worktree without sessions has a row. Off,
+`list/useVisibleWorktreeSections.ts` takes those groups out of
+`projectSections` before anything is built from them, so projects, the
+timeline, sections, folder counts and keyboard navigation agree. Only a
+worktree known to be empty goes: its group status is `ready`, and a machine's
+mark is `complete` and not `clipped` (a shorter list may leave sessions out). Archived sessions do not count as
+sessions; a run's and nested ones do, although they are listed elsewhere. A
+pinned worktree, one with a draft, the one that is open, one being made, set
+up, failed in setup or being removed, and one whose folder holds another
+server's session keep their rows. The main checkout and spaces are never taken
+out. The Worktrees page does not read the setting.
 
 ### Spaces
 
@@ -927,7 +941,8 @@ time, everything else groups by project); the phone follows the same
 setting, and VS Code always groups by project. The display menu (the header's
 "…", titled Display mode) opens with Select sessions, then Grouping, then
 (grouped by project) the project sort and project display, Detailed rows,
-"Group sessions in worktrees", "Name worktrees by branch", then Collapse all / Expand all, and last Mark all
+"Group sessions in worktrees", "Show empty worktrees", "Name worktrees by branch",
+then Collapse all / Expand all, and last Mark all
 as read, which marks every unread session the
 client knows of seen (`markAllSessionsViewed`), hidden sections included, and
 is disabled while none is unread. Customize sections is its own header button
@@ -1086,7 +1101,8 @@ Pinned, In work, custom sections, the projects and search get no headings.
 - **Tail.** Worktrees nobody has started a session in, and stopped or failed
   spaces without one (`activity.kind === 'unstarted'`), follow a last "No sessions yet"
   heading, so a new empty worktree never sits under a date from months ago.
-  A pinned worktree with no session yet still leads.
+  A pinned worktree with no session yet still leads. With "Show empty worktrees"
+  off, only spaces and the empty worktrees that switch keeps are left here.
   The per-project status lines stay after it, outside every day.
 - **Each work under its own day.** The lifecycle order compares a subagent
   shown at the top level with a root by their baseline times, so one active

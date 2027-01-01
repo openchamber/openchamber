@@ -157,6 +157,20 @@ describe('SidebarHeader', () => {
     }
   });
 
+  test('empty worktrees are shown until the display menu hides them, and grouping stays a separate choice', async () => {
+    const initial = useSessionDisplayStore.getState();
+    const entry = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === label);
+    try {
+      expect(initial.showEmptyWorktrees).toBe(true);
+      await render(<SidebarHeader {...baseProps} />);
+      await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Display mode"]')?.click());
+      await act(async () => entry('Show empty worktrees')?.click());
+      expect(useSessionDisplayStore.getState()).toMatchObject({ showEmptyWorktrees: false, groupWorktreeSessions: initial.groupWorktreeSessions });
+    } finally {
+      await act(async () => useSessionDisplayStore.setState(initial));
+    }
+  });
+
   test('When a hidden machine is offline then the display menu should still offer to show it', async () => {
     applyNodeMarks(parseNodeMarks([{ id: 'a1b2c3d4e5f6', state: 'stale', reach: 'unreachable' }]));
     useSessionDisplayStore.setState({ showOtherMachines: false });
