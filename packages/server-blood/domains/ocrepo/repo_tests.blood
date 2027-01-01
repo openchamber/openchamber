@@ -63,3 +63,21 @@ test "an old profile keeps private keys across edits but cannot expose them" {
     assert !public_value.encode().contains("private-marker")
     assert text(public_value, "userName") == "new"
 }
+
+test "clearing the identity drops only the sections it emptied" {
+    provide { Native, std.sys.Host, std.mem.Arena } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-clear")?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        for dir in ["$root/.git/refs/heads","$root/.git/objects"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("$root/.git/HEAD","ref: refs/heads/main\n")?
+        let kept = "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = one\n[empty]\n[user \"work\"]\n"
+        std.sys.write_text("$root/.git/config","$kept[user]\n\tname = A\n\temail = a@example.test\n")?
+        let r = handle()?
+        defer Native.free(r)
+        assert Native.open(r,c(root)?) != 0
+        assert Native.set(r,c(root)?,c("")?,c("")?,c("")?) != 0
+        assert std.sys.Fs.read_text("$root/.git/config")? == kept
+        assert !std.sys.Fs.exists("$root/.git/config.lock")?
+    }
+}

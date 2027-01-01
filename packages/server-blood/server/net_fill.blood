@@ -351,7 +351,7 @@ priv fn net_fill_large(turn: NetTurn, fill: NetFill, dir: str, large: NetLarge, 
 priv fn net_large_login(turn: NetTurn, dir: str, parent: str, url: str, env: Vec<str>) -> Option<(str, Vec<str>)>
     needs { std.sys.Process, std.sys.Clock } fails { NetStop } {
     let at = net_discovery(parent, true) catch { _ => return .None }
-    if !at.ssh { return .None }
+    if !at.ssh || !net_host_plain(at.host) { return .None }
     for c in at.path.chars() { if c < 128 && !(stored_git_alnum(c) || c == '_' || c == '.' || c == '+' || c == '@' || c == '%' || c == '/' || c == '~' || c == '-') { return .None } }
     if at.user.starts_with("-") { return .None }
     for c in at.user.chars() { if !(stored_git_alnum(c) || c == '.' || c == '+' || c == '-' || c == '_') { return .None } }

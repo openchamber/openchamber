@@ -87,6 +87,11 @@ const expandStep = (step: Step, vars: Record<string, string>): Step => {
   if (step.sh !== undefined) out.sh = templateText(step.sh, vars);
   return out;
 };
+// The player asks one request at a time, so a request answered later is recorded as an ordinary one.
+const inOrder = (steps: Step[]): Step[] => steps.filter((step) => step.join === undefined).map(({ start, ...step }) => {
+  const keep = { ...step.keep, ...steps.find((other) => start !== undefined && other.join === start)?.keep };
+  return Object.keys(keep).length > 0 ? { ...step, keep } : step;
+});
 const fieldValue = (value: Json, field: string): Json | undefined => {
   const parts = field.replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean);
   let current: Json | undefined = value;
@@ -432,12 +437,14 @@ const prepareFixture = async (name: string, sceneId: string): Promise<FixtureInf
 };
 
 // --- normalization (same as run.ts) ---
-const uuidPattern = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
-const normalizeStringExtra = (text: string): string => text.replace(uuidPattern, '<uuid>').replace(randomNames, '<random-name>');
+const uuidPattern = /(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const normalizeStringExtra = (text: string): string => (text.startsWith('<!DOCTYPE html>') ? text.split('<br>')[0] as string : text).replace(uuidPattern, '<uuid>').replace(randomNames, '<random-name>')
+  .replace(/oc-integrate-[A-Za-z0-9]{6}(?![A-Za-z0-9])/g, 'oc-integrate-<tmp>')
+  .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g, (time) => Math.abs(Date.parse(time) - Date.now()) < 86_400_000 ? '<now iso>' : time);
 const normalizeJsonExtra = (value: Json): Json => {
   if (typeof value === 'string') return normalizeStringExtra(value);
   if (Array.isArray(value)) return value.map(normalizeJsonExtra);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalizeJsonExtra(item)]));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === 'expiresAt' && typeof item === 'number' ? '<later ms>' : normalizeJsonExtra(item)]));
   return value;
 };
 const normalizeValue = (value: Json): Json => normalizeJsonExtra(calm(value, server));
@@ -496,6 +503,7 @@ const settled = async (): Promise<void> => {
 };
 
 // --- snapshot and delta ---
+const calmTemp = (text: string): string => text.replace(/oc-integrate-[A-Za-z0-9]{6}(?![A-Za-z0-9])/g, 'oc-integrate-<tmp>');
 const snapshot = async (sceneId: string, hostSafe: boolean): Promise<string> => {
   const hostRoot = hostSceneRoot(sceneId);
   const gitDir = path.join(hostRoot, 'repo', '.git');
@@ -510,11 +518,11 @@ const snapshot = async (sceneId: string, hostSafe: boolean): Promise<string> => 
       new Response(proc.stderr as ReadableStream).text(),
       proc.exited,
     ]);
-    if (code === 0) return stdout;
+    if (code === 0) return calmTemp(stdout);
     return `@@ snapshot-error\n${code}\n${stdout}\n${stderr}`;
   }
   const result = await runBwrap({ cwd: '/p', args: [snapshotScript, pSceneRoot(sceneId)], timeoutMs: 20_000 });
-  if (result.code === 0) return result.stdout;
+  if (result.code === 0) return calmTemp(result.stdout);
   return `@@ snapshot-error\n${result.code}\n${result.stdout}\n${result.stderr}`;
 };
 const hashText = (text: string): string => new Bun.CryptoHasher('sha256').update(text).digest('hex');
@@ -644,12 +652,15 @@ const skippedExtra: { scene: string; why: string }[] = [];
 let totalRequests = 0;
 for (const [index, scene] of recordable.entries()) {
   if (index % 2 !== half) continue;
+  if (scene.live) { skippedExtra.push({ scene: scene.id, why: 'answered by OpenCode' }); continue; }
   // A stand nobody asks for a while stops itself.
   await fetch(server.stub);
   let info: FixtureInfo;
   try { info = await prepareFixture(scene.repo, scene.id); }
   catch (error) { skippedExtra.push({ scene: scene.id, why: `fixture failed: ${error instanceof Error ? error.message : String(error)}` }); continue; }
   const hostSafe = !info.rebuild;
+  // What an earlier scene left here would change the answers of this one.
+  for (const left of ['data/git-identities.json', 'home/.local/share/opencode/worktree']) rmSync(path.join(server.dir, left), { recursive: true, force: true });
   const vars: Record<string, string> = { repo: pSceneRoot(scene.id) + '/repo', root: pSceneRoot(scene.id), remote: pSceneRoot(scene.id) + '/remote.git' };
   const keep: Record<string, string> = {};
   let prevSnap = await snapshot(scene.id, hostSafe);
@@ -658,12 +669,12 @@ for (const [index, scene] of recordable.entries()) {
   const before = new Map([...marks.keys()].filter((name) => !extraQuietData.has(name)).map((name) => [name, rawData(name)]));
   const stepsOut: Record<string, unknown>[] = [];
   try {
-    for (const rawStep of scene.steps) {
+    for (const rawStep of inOrder(scene.steps)) {
       const step = expandStep(rawStep, vars);
       let reply: SideReply | undefined;
       let stepJson: Record<string, unknown> = {};
       if (step.sh !== undefined) {
-        stepJson = { sh: step.sh };
+        stepJson = { sh: rawStep.sh };
         await runBwrap({ cwd: pSceneRoot(scene.id) + '/repo', shell: step.sh, timeoutMs: 30_000 });
       } else {
         const built = buildRequest(step);
@@ -683,6 +694,7 @@ for (const [index, scene] of recordable.entries()) {
         }
         stepJson.status = reply.status;
         stepJson.replyType = reply.type;
+        if (/\/archives(\?|$)/.test(pathname) && !reply.text) reply.body = JSON.parse(JSON.stringify(reply.body, (key, item) => key === 'commit' && /^[0-9a-f]{40}$/.test(item) ? '<commit>' : item)) as Json;
         if (reply.text) stepJson.text = reply.body;
         else stepJson.json = compactJson(reply.body, 8192);
         if (rawStep.keep) {
@@ -705,6 +717,9 @@ for (const [index, scene] of recordable.entries()) {
   } finally {
     try { rmSync(hostSceneRoot(scene.id), { recursive: true, force: true }); } catch { /* gone */ }
   }
+  // Only a live OpenCode gives these answers, and the player has none. The live scenes compare them.
+  const live = stepsOut.find((step) => /"The stand-in takes no writes"|"sessionsHeld"/.test(JSON.stringify(step.json ?? '')));
+  if (live) { skippedExtra.push({ scene: scene.id, why: 'answered by OpenCode' }); continue; }
   const sceneJson: Record<string, unknown> = { id: scene.id, repo: scene.repo, steps: stepsOut };
   const data: Record<string, Json> = {};
   const now = walk(path.join(server.dir, 'data'));

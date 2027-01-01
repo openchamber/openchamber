@@ -546,6 +546,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     let device = (!in_tunnel || session.machine) && valid && fields.get("authorization").is_some() && !authorized(fields, config.token)
     if git_group_route(req.route_id) {
         // Repository credentials authenticate themselves in their handler.
+        if req.route_id == 404 && !sb_credential_near(config, scope_state.peer) { return .Reply(http.Response { status: 403, content_type: "", headers: "Cache-Control: no-store\r\n", body: .Empty }) }
         if req.route_id == 404 || valid || device_request(req, config) || (hub(req, config).is_some() && !machine_transit(req)) { return .Proceed }
         if config.web_session && !config.ui_password.is_empty() {
             return .Reply(json(401, r#"{"error":"UI authentication required","locked":true}"#))

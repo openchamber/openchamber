@@ -1,0 +1,76 @@
+namespace octree
+
+// The state files of Git keep one record for each worktree or operation. Requests, background setups and network
+// operations write them at the same time, so each change holds one lock from reading to replacing the file. The
+// kernel lets go of it when the server dies.
+priv fn store_lock(folder: str) -> Option<std.os.Fd> needs { std.os.Libc } {
+    let fd = std.os.open("$folder/git-stores.lock", std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC | std.os.o_nofollow(), 0o600) ?? return .None
+    for _ in 0..1000 {
+        match try std.os.flock(fd, .Exclusive) {
+            .Ok(_) => return .Some(move fd),
+            .Err(reason) => { if reason.code != std.os.EINTR { break } },
+        }
+    }
+    std.os.close_quiet(move fd)
+    .None
+}
+
+priv fn store_number(row: std.json.Value, key: str) -> u64 { (row.get(key) ?? .Null).as_u64() ?? 0 }
+
+// How many records a file keeps, and which finished ones may go to make room.
+priv fn store_rule(file: str) -> (u64, str) {
+    if file.ends_with("/source-control-audit.json") { (1000, "finishedAt") }
+    else if file.ends_with("/git-network-operations.json") { (256, "finishedAt") }
+    else { (512, "updatedAt") }
+}
+
+priv fn store_finished(row: std.json.Value) -> bool {
+    let state = (row.get("state") ?? .Null).as_str() ?? ""
+    if state.is_empty() { return (row.get("status") ?? .Null).as_str() == .Some("ready") }
+    state != "planned" && state != "running" && state != "outcome-unknown"
+}
+
+// Writes or removes one record. A file that cannot be read stays as it is and nothing is saved.
+pub fn store_put(file: str, key: str, next: Option<std.json.Value>, now: u64) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let lock = store_lock(std.path.parent(file) ?? return false) ?? return false
+    defer ocdirlock.release(move lock)
+    let names: Vec<str> = []
+    let rows: Vec<std.json.Value> = []
+    let found = false
+    if (try std.os.lstat(file)).is_ok() {
+        let doc = std.json.Value.parse(repo_text(file) ?? return false) ?? return false
+        let .Object { keys, values } = doc.get("records") ?? .Null else { return false }
+        for i in 0..keys.len() {
+            if keys[i] == key { found = true; continue }
+            let expires = store_number(values[i], "expiresAt")
+            let planned = store_number(values[i], "plannedAt")
+            let waiting = (values[i].get("state") ?? .Null).as_str() == .Some("planned") && planned > 0 &&
+                (values[i].get("executorKind") ?? .Null).as_str() == .Some("openchamber-server-git")
+            if expires > 0 && expires <= now && store_finished(values[i]) || waiting && planned + 3600000 <= now { continue }
+            names.push(keys[i].clone())
+            rows.push(values[i].clone())
+        }
+    }
+    if next is .Some(value) {
+        let (most, age) = store_rule(file)
+        while !found && names.len() >= most {
+            let oldest: Option<u64> = .None
+            for i in 0..rows.len() {
+                if !store_finished(rows[i]) { continue }
+                if oldest is .Some(at) { if store_number(rows[at], age) <= store_number(rows[i], age) { continue } }
+                oldest = .Some(i)
+            }
+            let at = oldest ?? return false
+            let _ = try names.remove(at)
+            let _ = try rows.remove(at)
+        }
+        names.push(key.clone())
+        rows.push(value.clone())
+    } else if !found { return true }
+    let records = std.json.object()
+    for i in 0..names.len() { records.push(names[i], rows[i]) }
+    let out = std.json.object()
+    out.push("version", std.json.Value.from_u64(1))
+    out.push("records", records.finish())
+    (try std.sys.Fs.write_atomic(file, out.finish().encode())).is_ok()
+}

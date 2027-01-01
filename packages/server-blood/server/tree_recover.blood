@@ -153,7 +153,8 @@ priv fn net_objects(turn: NetTurn, op: NetOp)
         env.push("GIT_ALLOW_PROTOCOL=$kind")
     }
     for item in ["GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_LFS_SKIP_SMUDGE=1"] { env.push(item.clone()) }
-    let ran = tree_call(op.root, args, env, "${std.text.join(op.objects, "\n")}\n", 300)
+    let ran = net_spawn(turn, args, net_env(env), false, NET_KEPT, "${std.text.join(op.objects, "\n")}\n")?
+    if ran.cancelled || ran.timed { fail NetStop { code: if ran.timed { "TIMEOUT" } else { "CANCELLED" }, text: "Git network operation was interrupted", cancelled: ran.cancelled, timed: ran.timed } }
     if ran.code != 0 {
         let low = std.text.ascii_lower_str(ran.err)
         let refused = low.contains("authentication failed") || low.contains("permission denied") || low.contains("could not read username")

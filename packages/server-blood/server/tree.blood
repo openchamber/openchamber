@@ -198,40 +198,8 @@ priv fn tree_network_now() -> u64 needs { std.sys.Clock } {
     (std.sys.Clock.wall().ns / 1000000).to_u64()
 }
 
-// Requests and worktree setups write these files at the same time.
 priv fn tree_store_merge(file: str, key: str, value: std.json.Value) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let lock = "$file.lock"
-    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC
-    let end = std.sys.Clock.now() + 2000000000
-    while true {
-        let fd: Option<std.os.Fd> = .Some(std.os.open(lock, flags, 0o600) catch { std.os.Errno { code } => {
-            if code != std.os.EEXIST { return false }
-            // No writer needs two seconds. A server that died here left it.
-            if std.sys.Clock.now() >= end { std.os.unlink_quiet(lock); end += 2000000000 }
-            std.sys.Clock.sleep(NATIVE_WAIT)
-            continue
-        } })
-        if move fd is .Some(held) { std.os.close_quiet(move held) }
-        break
-    }
-    defer std.os.unlink_quiet(lock)
-    let records = std.json.object()
-    if repo_text(file) is .Some(raw) {
-        let doc = std.json.Value.parse(raw) ?? return false
-        let rows = doc.get("records") ?? return false
-        if rows is .Object { keys, values } {
-            for i in 0..keys.len() {
-                if keys[i] == key { continue }
-                records.push(keys[i], values[i])
-            }
-        } else { return false }
-    }
-    records.push(key, value)
-    let out = std.json.object()
-    out.push("version", std.json.Value.from_u64(1))
-    out.push("records", records.finish())
-    let _ = std.sys.Fs.write_atomic(file, out.finish().encode()) ?? return false
-    true
+    octree.store_put(file, key, .Some(value.clone()), machine_time())
 }
 
 priv fn tree_record_hydration(common: str, config: Access, parts: Vec<ocgitnet.Hydrated>, now: u64)

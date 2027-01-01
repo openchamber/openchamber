@@ -38,7 +38,8 @@ priv fn git_batch(req: http.Request, config: Access) -> http.Response needs { st
                 result.push(ocworktrees.project_worktrees(key, listing))
             } else {
                 // Chats is a collection, never a checkout. Do not inspect its files.
-                if managed_chat_root(config, canonical) && valid_profile(config) && !directory(canonical).is_empty() {
+                // A relative name means a folder nobody has.
+                if !path_rooted(canonical) || managed_chat_root(config, canonical) && valid_profile(config) && !directory(canonical).is_empty() {
                     result.push("{\"directory\":${std.json.encode(key)},\"isGitRepository\":false")
                     if batch.status { result.push(",\"status\":${ocgit.non_repository_status().body}") }
                     if batch.root { result.push(",\"root\":null") }

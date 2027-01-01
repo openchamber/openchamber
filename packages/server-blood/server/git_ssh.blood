@@ -6,16 +6,31 @@ priv extern service GitSsh {
     fn terminal(args: [u8]) -> i32 = "ocfetch_ssh_terminal"
 }
 
+// The address the credential helper reaches this server at.
+priv fn sb_credential_host(config: Access) -> str {
+    let host = config.foreground_host.clone()
+    if host.is_empty() || host == "0.0.0.0" || host == "::" { "127.0.0.1" } else if host.contains(":") { "[$host]" } else { host }
+}
+
+// Only a program on this machine may ask for a credential.
+priv fn sb_credential_near(config: Access, peer: Option<u32>) -> bool {
+    let raw = peer ?? return true
+    (raw >> 24) == 127 || "${raw >> 24}.${(raw >> 16) & 255}.${(raw >> 8) & 255}.${raw & 255}" == sb_credential_host(config)
+}
+
 priv fn sb_credential_publish(config: Access) needs { std.sys.Fs, std.os.Libc, std.sys.Random } {
     if config.profile.path.is_empty() || config.port == 0 { return }
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
     defer dir.close_quiet()
-    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC | std.os.o_nofollow()
-    let fd = dir.open_at_bytes(std.bytes.of_str("git-credential-endpoint.json"),flags,0o600) ?? return
-    defer std.os.close_quiet(move fd)
     let secret = std.enc.base64_str(std.sys.Random.bytes(32) ?? return, .UrlNoPad)
-    let text = "{\"version\":1,\"url\":\"http://127.0.0.1:${config.port}/api/git/repository-credential\",\"secret\":\"$secret\"}\n"
-    let _ = std.os.write_all(fd,text) catch { _ => () }
+    let text = "{\"version\":1,\"url\":\"http://${sb_credential_host(config)}:${config.port}/api/git/repository-credential\",\"secret\":\"$secret\"}\n"
+    // Git's helper may read the file at any moment, so it is replaced whole.
+    let fresh = ".git-credential-endpoint.tmp"
+    dir.unlink_at(fresh,0) ?? ()
+    let fd = dir.open_at_bytes(std.bytes.of_str(fresh),std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow(),0o600) ?? return
+    let written = (try std.os.write_all(fd,text)).is_ok()
+    std.os.close_quiet(move fd)
+    if written { dir.rename_at_bytes(std.bytes.of_str(fresh),dir,std.bytes.of_str("git-credential-endpoint.json")) ?? () }
 }
 
 priv fn sb_ssh_start(config: Access) needs { std.sys.Fs, std.os.Libc, std.sys.Random, GitSsh } {

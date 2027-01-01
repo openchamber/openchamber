@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+#include <strings.h>
 #include <signal.h>
 #include <time.h>
 #include <dirent.h>
@@ -652,70 +653,58 @@ int ocrepo_identity(request *r,const char *global) {
 }
 
 #ifndef _WIN32
-// libgit2 keeps an empty section header after its last entry is deleted.
-// Git removes it; drop sections that hold no entries.
-static int prune_empty_sections(const char *path) {
+// libgit2 keeps the header of a section after its last entry is deleted, Git
+// removes it. Drop the sections ocrepo_set emptied, under Git's own lock file.
+static int identity_header(const char *line,size_t n) {
+    static const char *names[]={"user","gpg","commit"};
+    for (int i=0;i<3;i++) {
+        size_t m=strlen(names[i]);
+        if (n<m+2 || line[0]!='[' || strncasecmp(line+1,names[i],m) || line[m+1]!=']') continue;
+        for (size_t k=m+2;k<n;k++) if (!strchr(" \t\r\n",line[k])) return 0;
+        return 1;
+    }
+    return 0;
+}
+
+static void prune_empty_sections(const char *path) {
+    char lock[4200];
+    if (snprintf(lock,sizeof lock,"%s.lock",path)>=(int)sizeof lock) return;
+    // A section left empty is harmless, so a busy file keeps it.
+    int w=open(lock,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+    if (w<0) return;
     struct stat st;
+    char *src=NULL,*dst=NULL;
+    size_t n=0,out=0;
     int fd=open(path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
-    if (fd<0 || fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size<=0 || st.st_size>1048576) {
-        if (fd>=0) close(fd);
-        return 0;
+    int good=fd>=0 && !fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_size>0 && st.st_size<=1048576;
+    if (good) {
+        n=(size_t)st.st_size;
+        src=malloc(n+1);
+        dst=malloc(n+1);
+        good=src && dst && read(fd,src,n)==(ssize_t)n;
     }
-    size_t n=(size_t)st.st_size, got=0;
-    char *src=malloc(n+1), *dst=malloc(n+1);
-    if (!src || !dst) { free(src); free(dst); close(fd); return 0; }
-    while (got<n) {
-        ssize_t k=read(fd,src+got,n-got);
-        if (k<=0) break;
-        got+=(size_t)k;
-    }
-    close(fd);
-    if (got!=n) { free(src); free(dst); return 0; }
-    src[n]=0;
-    size_t out=0, pos=0, pending=0;
-    int in_section=0, has_key=0;
-    while (pos<n) {
+    if (fd>=0) close(fd);
+    for (size_t pos=0;good && pos<n;) {
         size_t end=pos;
         while (end<n && src[end]!='\n') end++;
         if (end<n) end++;
-        size_t t=pos;
-        while (t<end && (src[t]==' ' || src[t]=='\t')) t++;
-        int header=t<end && src[t]=='[';
-        if (header) {
-            if (in_section && !has_key) out=pending;
-            pending=out;
-            in_section=1;
-            has_key=0;
-        } else if (in_section) {
-            int blank=1;
-            for (size_t i=pos;i<end;i++) {
-                char c=src[i];
-                if (c!=' ' && c!='\t' && c!='\r' && c!='\n') { blank=0; break; }
+        if (identity_header(src+pos,end-pos)) {
+            size_t next=end;
+            while (next<n && strchr(" \t\r\n",src[next])) next++;
+            if (next==n || src[next]=='[') {
+                while (next>end && src[next-1]!='\n') next--;
+                pos=next;
+                continue;
             }
-            if (!blank && src[t]!='#' && src[t]!=';') has_key=1;
         }
         memcpy(dst+out,src+pos,end-pos);
         out+=end-pos;
         pos=end;
     }
-    if (in_section && !has_key) out=pending;
-    char temp[4200];
-    if (snprintf(temp,sizeof temp,"%s.ocprune.%ld",path,(long)getpid())>=(int)sizeof temp) {
-        free(src); free(dst); return 0;
-    }
-    int w=open(temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
-    if (w<0) { free(src); free(dst); return 0; }
-    int good=!(fchmod(w,st.st_mode & 0777));
-    size_t done=0;
-    while (good && done<out) {
-        ssize_t wr=write(w,dst+done,out-done);
-        if (wr<=0) { good=0; break; }
-        done+=(size_t)wr;
-    }
-    good = good && done==out && !fsync(w);
-    if (close(w) || !good || rename(temp,path)) { unlink(temp); good=0; }
-    free(src); free(dst);
-    return good;
+    good=good && out<n && !fchmod(w,st.st_mode & 0777) && write(w,dst,out)==(ssize_t)out && !fsync(w);
+    if (close(w) || !good || rename(lock,path)) unlink(lock);
+    free(src);
+    free(dst);
 }
 #endif
 
@@ -742,7 +731,7 @@ int ocrepo_set(request *r,const char *root,const char *name,const char *email,co
     git_transaction_free(tx);
     git_config_free(config);
 #ifndef _WIN32
-    if (ok && !*name) ok=prune_empty_sections(path);
+    if (ok && !*name) prune_empty_sections(path);
 #endif
     return ok;
 }

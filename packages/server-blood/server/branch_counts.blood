@@ -10,6 +10,7 @@ priv shareable extern service BranchRead {
 priv fn branch_counts(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, state: RepoOwner) -> http.Response
     needs { BranchRead, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
+    if voice_query(req, "directory").is_empty() { return problem(400, "directory parameter is required") }
     if config.root.is_empty() || !repo_live(config, meta, pages) { return problem(403, "Directory not authorized") }
     if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
         return problem(415, "Expected application/json")

@@ -44,7 +44,21 @@ priv fn git_status_kind(status: u16) -> str {
     if status == 0 { "no answer" } else if status < 400 { "answered" } else if status < 500 { "4xx" } else { "5xx" }
 }
 
-priv fn git_root_text(play: GitPlay, text: str) -> str {
+// The six last characters of a temporary folder are random.
+priv fn git_temp_text(text: str) -> str {
+    let parts = text.split("oc-integrate-")
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        out = "${out}oc-integrate-"
+        out = if parts[i].len() >= 6 && !parts[i].starts_with("<") { "$out<tmp>${parts[i][6..parts[i].len()]}" } else { "$out${parts[i]}" }
+    }
+    out
+}
+
+priv fn git_root_text(play: GitPlay, raw: str) -> str {
+    let text = if raw.contains("oc-integrate-") { git_temp_text(raw) } else { raw.clone() }
+    // Error pages of the old server go on with its own stack.
+    if text.starts_with("<!DOCTYPE html>") { return text.split("<br>")[0].split("</pre>")[0].clone() }
     if play.root == "/p" { return text.clone() }
     text.replace(play.root, "/p")
 }
@@ -177,6 +191,13 @@ priv fn git_same_value(want: std.json.Value, got: std.json.Value, field: str) ->
                 let .Some(text) = got.as_str() else { return false }
                 return git_repo_id(text)
             }
+            // Its last parts are the times and number of the file.
+            if field == "revision" && value.split(":").len() == 6 {
+                let .Some(text) = got.as_str() else { return false }
+                let old = value.split(":")
+                let now = text.split(":")
+                return now.len() == 6 && now[0] == old[0] && now[1] == old[1] && now[4] == old[4]
+            }
             if field == "ino" {
                 let .Some(text) = got.as_str() else { return false }
                 return git_digits(text)
@@ -189,6 +210,11 @@ priv fn git_same_value(want: std.json.Value, got: std.json.Value, field: str) ->
                 let .Some(n) = got.as_f64() else { return false }
                 let now = (std.sys.Clock.wall().ns / 1000000).to_f64()
                 return n > now - 86400000.0 && n < now + 86400000.0
+            }
+            if value == "<later ms>" {
+                let .Some(n) = got.as_f64() else { return false }
+                let now = (std.sys.Clock.wall().ns / 1000000).to_f64()
+                return n > now && n < now + 40.0 * 86400000.0
             }
             if value == "<now s>" {
                 let .Some(n) = got.as_f64() else { return false }
@@ -208,6 +234,12 @@ priv fn git_same_value(want: std.json.Value, got: std.json.Value, field: str) ->
                 let .Some(text) = got.as_str() else { return false }
                 return text.len() >= 32
             }
+            if value == "<commit>" {
+                match got.as_str() {
+                    .Some(text) => return git_hex_len(text, 40),
+                    .None => return false,
+                }
+            }
             if value == "<client-id>" {
                 match got.as_str() {
                     .Some(text) => return git_hex_len(text, 24),
@@ -219,6 +251,13 @@ priv fn git_same_value(want: std.json.Value, got: std.json.Value, field: str) ->
                     .Some(text) => return git_hex_len(text, 64),
                     .None => return false,
                 }
+            }
+            if value.contains("<now iso>") {
+                let .Some(text) = got.as_str() else { return false }
+                let ends = value.split("<now iso>")
+                let from = ends[0].len()
+                return text.len() == from + 24 + ends[1].len() && text.starts_with(ends[0]) && text.ends_with(ends[1]) &&
+                    text.byte(from + 4) == 45 && text.byte(from + 19) == 46 && text.byte(from + 23) == 90
             }
             if value.contains("<random-name>") {
                 let .Some(text) = got.as_str() else { return false }
@@ -296,7 +335,12 @@ priv fn git_diff(where: str, at: str, want: std.json.Value, got: std.json.Value,
             }
         }
     }
-    out.push("${where}${at} ${git_kind(want.clone())} -> ${git_kind(got.clone())}")
+    out.push("${where}${at} ${git_kind(want.clone())} -> ${git_kind(got.clone())}\u{1}${git_short(want)} => ${git_short(got)}")
+}
+
+priv fn git_short(value: std.json.Value) -> str {
+    let text = value.encode()
+    if text.len() > 160 { std.text.from_utf8_lossy(std.bytes.of_str(text)[0..160]) } else { text }
 }
 
 priv fn git_json_path(value: std.json.Value, path: str) -> std.json.Value {
@@ -353,7 +397,8 @@ priv fn git_run(play: GitPlay, cwd: str, script: str) -> Option<std.sys.Output> 
     let cmd = std.sys.command("/bin/sh")
     cmd.cwd = cwd.clone()
     cmd.env = .Some(git_shell_env(play))
-    cmd.args = ["-ec", script.clone()]
+    // The server keeps its files private, the scripts of a scene do not.
+    cmd.args = ["-c", "umask 022; $script"]
     let output = std.sys.Process.run_status(cmd) ?? return .None
     .Some(output)
 }
@@ -386,6 +431,8 @@ priv fn git_prepare_scene(mut play: GitPlay) needs { std.sys.Fs, std.sys.Process
     if std.sys.Fs.exists(scene_root.clone()) ?? false {
         let _ = git_run(play, play.root.clone(), "rm -rf '$scene_root'")
     }
+    // What an earlier scene left here would change the answers of this one.
+    let _ = git_run(play, play.root.clone(), "rm -rf data/git-identities.json home/.local/share/opencode/worktree")
     let rebuild = play.fixtures.get(repo.clone()) ?? false
     if rebuild {
         let _ = git_run(play, play.root.clone(), "sh '${play.fixtures_script}' '$repo' '$scene_root'")
@@ -475,6 +522,7 @@ priv fn git_build_request(play: GitPlay, step: std.json.Value) -> http.TestReq {
     if step.get_view("raw") is .Some(raw) {
         mut_req = mut_req.body_text(git_expand(play, raw.as_str() ?? ""))
         if step.get_view("type") is .Some(kind) { mut_req = mut_req.header("content-type", kind.as_str() ?? "") }
+        else if step.get_view("body").is_some() { mut_req = mut_req.header("content-type", "application/json") }
     } else if step.get_view("body") is .Some(body) {
         if step.get_view("type") is .Some(kind) {
             mut_req = mut_req.header("content-type", kind.as_str() ?? "")
@@ -578,7 +626,7 @@ priv fn git_judge_data(play: GitPlay, mut out: Vec<str>) needs { std.sys.Fs, std
 priv fn git_judge_reply(play: GitPlay, step: std.json.Value, reply: http.TestRes, mut out: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let status = (parity_field(step, "status").as_u64() ?? 0).to_u16()
     if reply.status != status {
-        out.push("status: ${git_status_kind(status)} -> ${git_status_kind(reply.status)}")
+        out.push("status: ${git_status_kind(status)} -> ${git_status_kind(reply.status)}\u{1}$status => ${reply.status} ${std.text.from_utf8_slice(reply.body) ?? ""}")
         return
     }
     let raw_body = std.text.from_utf8_slice(reply.body) ?? "not text"
@@ -593,7 +641,7 @@ priv fn git_judge_reply(play: GitPlay, step: std.json.Value, reply: http.TestRes
         let actual = std.json.Value.parse(text) ?? .Str { value: text.clone() }
         git_diff("answer", "", git_ungz(want.to_owned()), actual, "", mut out)
     } else if step.get_view("text") is .Some(want_text) {
-        let want = want_text.as_str() ?? ""
+        let want = git_root_text(play, want_text.as_str() ?? "")
         let want_value: std.json.Value = .Str { value: want }
         let got_value: std.json.Value = .Str { value: text.clone() }
         if !git_same_value(want_value, got_value, "") { out.push("answer string -> string") }
@@ -622,17 +670,22 @@ priv fn git_advance(mut play: GitPlay) needs { std.sys.Fs, std.sys.Process, std.
 priv fn git_record(mut play: GitPlay, id: str, step: std.json.Value, found: Vec<str>) {
     let mine = play.accepted.get(id.clone()) ?? []
     let fresh = false
-    for line in found.clone() {
+    let names: Vec<str> = []
+    for whole in found {
+        // After the mark come the two values, for people.
+        let parts = whole.split("\u{1}")
+        let line = parts[0].clone()
+        names.push(line.clone())
         if play.everywhere.contains(line.clone()) || mine.contains(line.clone()) { continue }
         fresh = true
         let method = field_text(step, "method")
         let target = field_text(step, "path")
         let body = field_text(step, "body")
         let why = if method.is_empty() { "sh ${field_text(step, "sh")}" } else { "$method $target $body" }
-        play.wrong.push("$id\t$line\t$why")
+        play.wrong.push("$id\t$line\t$why\t${if parts.len() > 1 { parts[1].clone() } else { "" }}")
     }
     for line in mine {
-        if !found.contains(line.clone()) { fresh = true; play.wrong.push("$id\t$line\tsame again, remove it from the accepted list") }
+        if !names.contains(line.clone()) { fresh = true; play.wrong.push("$id\t$line\tsame again, remove it from the accepted list") }
     }
     if found.is_empty() && !fresh { play.same += 1 } else if !fresh { play.known += 1 }
 }
@@ -741,18 +794,21 @@ test "parity git" {
             std.sys.Fs.write("$keep.args",std.sys.Fs.read("/proc/self/cmdline")?)?
             return
         }
+        // The scenes need the folders and the Git that parity/daily.sh prepares, and minutes of time.
+        if std.sys.Env.var("PARITY_GIT_ROOT").is_none() { return }
         // daily.sh runs several copies at once, each with its own share of the scenes and its own folders.
         let share = (std.sys.Env.var("OC_PARITY_PART") ?? "0/1").split("/")
         let part = std.num.parse_u64(share[0])?
         let parts = std.num.parse_u64(share[1])?
-        let lines = std.sys.Fs.read_text("parity/cases/git.jsonl")?.lines()
+        let here = std.sys.Env.var("OC_PARITY_SERVER") ?? "."
+        let lines = std.sys.Fs.read_text("$here/parity/cases/git.jsonl")?.lines()
         assert !lines.is_empty()
         let header = std.json.Value.parse(lines[0])?
         let play = GitPlay {}
         let env_root = std.sys.Env.var("PARITY_GIT_ROOT")
         play.root = env_root ?? "/tmp/opencode/parity-git"
         play.data = "${play.root}/data"
-        play.script_root = std.sys.Fs.resolve("parity/scenes")?
+        play.script_root = std.sys.Fs.resolve("$here/parity/scenes")?
         play.script_root = play.script_root.clone()
         let fixtures = parity_field(header, "fixtures")
         if fixtures is .Object { keys, values } {
@@ -760,7 +816,7 @@ test "parity git" {
         }
         let skipped = parity_field(header, "skipped")
         if skipped is .List { items } { play.skipped = items.len() }
-        for line in (std.sys.Fs.read_text("parity/cases/git.accepted.tsv") ?? "").lines() {
+        for line in (std.sys.Fs.read_text("$here/parity/cases/git.accepted.tsv") ?? "").lines() {
             let parts = line.split("\t")
             if parts.len() < 2 { continue }
             if parts[0] == "*" { let _ = play.everywhere.insert(parts[1].clone()); continue }

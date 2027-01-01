@@ -44,6 +44,16 @@ priv fn net_over(move turn: NetTurn) {
     std.sync.Shared.release_mutex(move pages)
 }
 
+// The server closes. Each transfer stops its Git and saves how far it came.
+priv fn net_stop_all(pages: std.sync.Shared<std.sync.Mutex<Pages>>) {
+    pages.with_mutex { mut p =>
+        for id in p.net_ops.keys() {
+            let op = p.net_ops.lookup(id) ?? continue
+            if op.state == "running" { op.stopping = true; p.net_ops.insert(id.clone(), op) }
+        }
+    }
+}
+
 priv fn net_halted(turn: NetTurn) -> bool {
     match net_find(turn.pages, turn.id) { .Some(op) => op.stopping, .None => false }
 }
@@ -86,7 +96,7 @@ priv fn net_phase(turn: NetTurn) needs { std.sys.Clock } fails { NetStop } {
 }
 
 // A stopped Git gets one second to remove its own lock files.
-priv fn net_spawn(turn: NetTurn, args: Vec<str>, env: Vec<str>, free: bool = false, kept: u64 = NET_KEPT) -> NetRan
+priv fn net_spawn(turn: NetTurn, args: Vec<str>, env: Vec<str>, free: bool = false, kept: u64 = NET_KEPT, input: str = "") -> NetRan
     needs { std.sys.Process, std.sys.Clock } fails { NetStop } {
     // Removing a temporary ref gets its own five seconds after the end.
     let end = if free { std.sys.Clock.now() + 5000000000 } else { turn.end }
@@ -103,6 +113,7 @@ priv fn net_spawn(turn: NetTurn, args: Vec<str>, env: Vec<str>, free: bool = fal
     options.own_group = true
     let child = std.sys.spawn_io(cmd, options) ?? fail broken
     defer std.sys.IoChild.abort(move child)
+    if !input.is_empty() { let _ = try child.write_all(input) }
     child.close_stdin()
     let out = std.bytes.Bytes.new()
     let err = std.bytes.Bytes.new()
@@ -984,7 +995,7 @@ priv fn net_recover(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         let owner = row.get("owner") ?? .Null
         let pid = (owner.get("pid") ?? .Null).as_u64() ?? 0
         let same = field_text(owner, "host") == tree_host()
-        if same && field_text(owner, "instance") != tree_owner_instance(config) && pid > 0 && pid != std.os.current_pid().to_u64() &&
+        if same && pid > 0 && pid != std.os.current_pid().to_u64() &&
             net_alive(pid) { continue }
         let _ = tree_store_merge(file, keys[i], net_recovered(row, state == "planned", now))
     }

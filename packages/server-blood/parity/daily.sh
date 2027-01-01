@@ -31,7 +31,7 @@ if [[ $group == git ]]; then
   chmod 755 "$gitwrap/git"
   boxed() { bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind "$gitwrap/git" /usr/bin/git --ro-bind /etc /etc \
     --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp \
-    --bind "$HOME" "$HOME" --bind "$gitroot/$1" /p --chdir "$server" --setenv PARITY_GIT_ROOT /p --setenv OC_PARITY_PART "$1/$parts" "${@:2}"; }
+    --bind "$HOME" "$HOME" --bind "$gitroot/$1" /p --dir /p/project --chdir /p/project --setenv OC_PARITY_SERVER "$server" --setenv PARITY_GIT_ROOT /p --setenv OC_PARITY_PART "$1/$parts" "${@:2}"; }
 fi
 source ../nosync.sh
 code() { (cd .. && find server domains integration distribution dev.sh package.lock workspace.blood -type f ! -path '*/.blood/*' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16); }
@@ -65,7 +65,7 @@ if [[ $rc == 0 && ( -z $ran || $group == git ) ]]; then
     pids=()
     for ((i = 0; i < parts; i++)); do
       mkdir -m 700 "$gitroot/$i"
-      (oc_nosync; cd .. && boxed "$i" env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$gitroot/$i.log" 2>&1 & pids+=($!)
+      (oc_nosync; umask 077; boxed "$i" env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$gitroot/$i.log" 2>&1 & pids+=($!)
     done
     for pid in "${pids[@]}"; do wait "$pid" || rc=$?; done
     cat "$gitroot"/*.log >> "$log"
@@ -73,6 +73,8 @@ if [[ $rc == 0 && ( -z $ran || $group == git ) ]]; then
     (oc_nosync; cd .. && env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$log" 2>&1 || rc=$?
   fi
 fi
+# Every difference with its request stays here until the next run.
+cp "$log" "$kept/$group.last.log"
 grep -vE '^ok: |^ *DIFFERENT' "$log" | tail -12 || :
 # One line per difference, the most frequent first.
 grep -E '^ *DIFFERENT' "$log" | sort -u | cut -f3 | sort | uniq -c | sort -rn | head -40 || :
