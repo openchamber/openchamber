@@ -75,9 +75,8 @@ test "what a finished check left running stays" {
         // The child writes only after the check has answered and its handle is gone.
         let task = std.json.Value.parse(r#"{"execution":{"check":"(while [ ! -e go ]; do sleep 0.05; done; echo alive > late.part; mv late.part late) >/dev/null 2>&1 & printf found"}}"#)?
         assert check_command(task,dir.path()).context.contains("found")
-        std.sys.write_text("${dir.path()}/go","")?
-        let until = std.sys.Clock.now()+10000000000
-        while !(std.sys.Fs.exists("${dir.path()}/late") ?? false) && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.Duration { ns: 20000000 }) }
-        assert (std.sys.Fs.exists("${dir.path()}/late") ?? false)
+        // A second check lets it go and waits for its word.
+        let word = std.json.Value.parse(r#"{"execution":{"check":"touch go; n=0; while [ ! -e late ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done; cat late"}}"#)?
+        assert check_command(word,dir.path()).context.contains("alive")
     }
 }
