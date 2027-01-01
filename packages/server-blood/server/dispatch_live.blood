@@ -199,7 +199,7 @@ priv fn dispatch_work(config: Access, active: std.json.Value, mut live: ocdispat
             if !found { continue }
         }
         let _ = related.insert(owner)
-        if !nested.is_empty() { let _ = related.insert(nested) }
+        if !nested.is_empty() { let _ = related.insert(nested.clone()) }
         let command = ""
         let count: u64 = 0
         for word in std.text.split_whitespace(field_text(job,"command")) {
@@ -207,6 +207,7 @@ priv fn dispatch_work(config: Access, active: std.json.Value, mut live: ocdispat
             count += word.len()+1
             command.push(" $word")
         }
+        for key in [field_text(job,"id"),nested] { if !key.is_empty() { let _ = live.running_ids.insert(key.clone()) } }
         live.running.push(if command.is_empty() { kind.clone() } else { "$kind:$command" })
     }
     if !live.running.is_empty() {
@@ -310,7 +311,7 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
                 if nested.parent != entry.child || !nested.follow || active.get_view(nested.child).is_none() { continue }
                 if owner.file.quarantined.contains(nested.child) { live.work_known = false; break }
                 let .Some(worker) = dispatch_session(config,nested.child) else { live.work_known = false; break }
-                if !worker.archived && worker.parent == entry.child { live.running.push("session ${nested.child}") }
+                if !worker.archived && worker.parent == entry.child { live.running.push("session ${nested.child}"); let _ = live.running_ids.insert(nested.child.clone()) }
             }
             dispatch_work(config,active,mut live)
         }

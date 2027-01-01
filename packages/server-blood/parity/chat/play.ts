@@ -169,7 +169,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     else if (role !== 'no origin') Object.assign(out, { origin: url, 'sec-fetch-site': 'same-origin' });
     return out;
   };
-  const clean = (text: string) => text.replaceAll(url, '<server>').replaceAll(`127.0.0.1:${port}`, '<host>').replaceAll(`127.0.0.1:${stub.port}`, '<opencode>').replaceAll(String(port), '<port>');
+  const clean = (text: string) => text.replaceAll(url, '<server>').replaceAll(`127.0.0.1:${port}`, '<host>').replaceAll(`127.0.0.1:${stub.port}`, '<opencode>').replace(new RegExp(`(?<!\\d)${port}(?!\\d)`, 'g'), '<port>');
   // Frames carry a clock and ids of their own. Heartbeats come whenever they like.
   const frame = (text: string, into: (line: string) => void) => {
     const value = parse(clean(text));

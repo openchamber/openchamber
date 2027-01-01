@@ -93,13 +93,17 @@ priv fn marks_read(config: Access, given: str) -> std.json.Value needs { http.Cl
 priv fn marks_change(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, folder: str, closes: bool,
     decide: std.json.Value -> std.json.Value) -> (std.json.Value, bool)
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
-    match provide { MarksGate() } { try work_owner(config, 10000000000) } {
+    match provide { MarksGate() } { try work_owner(config, 60000000000) } {
         .Ok(held) => {
             defer release_results(move held)
             marks_change_held(config, pages, id, folder, closes, decide)?
         },
-        // A damaged store of results must not keep a chat from being changed.
-        .Err(_) => marks_change_held(config, pages, id, folder, closes, decide)?,
+        .Err(reason) => {
+            // Another writer would lose its change to this one.
+            if reason.code == std.os.EAGAIN { fail ServiceStop { status: 500, message: "The sessions of this profile are busy" } }
+            // A damaged store of results must not keep a chat from being changed.
+            marks_change_held(config, pages, id, folder, closes, decide)?
+        },
     }
 }
 
@@ -518,6 +522,17 @@ priv fn archive_forget(config: Access, id: str) -> bool needs { std.sys.Fs, std.
     doc.get_view(id).is_none() || marks_save(config, ARCHIVE_FILE, marks_without(doc, id))
 }
 
+// One change of the archive at a time, or an older one could undo a newer.
+priv fn archive_alone<T>(config: Access, work: () -> T) -> T needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    match provide { MarksGate() } { try work_owner(config, 60000000000) } {
+        .Ok(held) => {
+            defer release_results(move held)
+            work()
+        },
+        .Err(_) => work(),
+    }
+}
+
 priv fn archive_apply(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, archived: bool, at: u64) -> bool
     needs { http.Client, std.sys.Fs, std.sys.Clock } {
     if !archive_push(config, id, archived).0 { return false }
@@ -532,7 +547,7 @@ priv fn archive_apply(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
 }
 
 priv fn archive_batch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, archived: bool) -> std.json.Value
-    needs { http.Client, std.sys.Fs, std.sys.Clock } fails { ServiceStop } {
+    needs { std.os.Libc, http.Client, std.sys.Fs, std.sys.Clock } fails { ServiceStop } {
     let ids = archive_ids(body)?
     let at = machine_time()
     if archived && body.get_view("archivedAt") is .Some(stamp) {
@@ -545,7 +560,7 @@ priv fn archive_batch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     let done: Vec<std.json.Value> = []
     let failed: Vec<str> = []
     for id in ids {
-        if !archive_apply(config, pages, id, archived, at) { failed.push(id.clone()); continue }
+        if !archive_alone(config, { => archive_apply(config, pages, id, archived, at) }) { failed.push(id.clone()); continue }
         let row = std.json.object()
         row.push("id", .Str(id.clone()))
         row.push("archivedAt", if archived { std.json.Value.from_u64(at) } else { .Null })
@@ -556,7 +571,7 @@ priv fn archive_batch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
 }
 
 priv fn archive_remove(config: Access, given: str, body: std.json.Value) -> std.json.Value
-    needs { http.Client, std.sys.Fs, std.sys.Clock } fails { ServiceStop } {
+    needs { std.os.Libc, http.Client, std.sys.Fs, std.sys.Clock } fails { ServiceStop } {
     let id = context_trim(given)
     let before = body.get("archivedBefore") ?? .Null
     let cutoff = before.as_f64() ?? 0.0
@@ -580,22 +595,26 @@ priv fn archive_remove(config: Access, given: str, body: std.json.Value) -> std.
                     outcome = "missing"
                 },
             }
-            if outcome == "deleted" { let _ = archive_forget(config, id) }
+            if outcome == "deleted" { let _ = archive_alone(config, { => archive_forget(config, id) }) }
         }
     }
     std.json.Value.parse("{\"outcome\":\"$outcome\"}") ?? .Null
 }
 
 // Once OpenCode answers, hands it the archive an older version kept in a file.
-priv fn archive_migrate(config: Access) needs { http.Client, std.sys.Fs, std.sys.Clock } {
+priv fn archive_migrate(config: Access) needs { std.os.Libc, http.Client, std.sys.Fs, std.sys.Clock } {
     let doc = marks_old(config, ARCHIVE_FILE) ?? return
     let .Object { keys, values } = doc else { return }
     for i in 0..keys.len() {
         let id = context_trim(keys.get(i))
         let value = values.get(i)
         if id.is_empty() || (!value.is_null() && (value.as_f64() ?? 0.0) <= 0.0) { continue }
-        let (done, unknown) = archive_push(config, id, !value.is_null())
-        if done || unknown { let _ = archive_forget(config, id) }
+        let _ = archive_alone(config) { =>
+            // Restored or archived again meanwhile.
+            if archive_kept(config, id) != .Some(value.clone()) { return false }
+            let (done, unknown) = archive_push(config, id, !value.is_null())
+            (done || unknown) && archive_forget(config, id)
+        }
     }
 }
 

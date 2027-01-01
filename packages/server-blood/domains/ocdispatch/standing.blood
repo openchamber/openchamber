@@ -158,12 +158,18 @@ priv fn remind(mut state: Standing, live: Live, outcome: str, status: str) -> bo
         if status != "" { state.unreported = false }
         return false
     }
-    if state.unreported || state.waiting.is_some() { return false }
-    if state.reminded == live.turn { return true }
+    // The owner asked this turn something, so its answer goes out as it is.
+    if state.unreported || (state.waiting.is_some() && state.held.is_none() && live.asked) { return false }
+    if state.waiting is .Some(wait) && state.held.is_none() {
+        if !live.work_known || still_runs(wait,live) { return true }
+    }
+    // Nobody answers a reminder that started no turn. The held answer goes by time.
+    if state.reminded == live.turn { return state.reminder != "" }
     if state.reminded != "" {
         state.reminded = ""
         state.reminder = ""
         state.unreported = true
+        state.aside()
         return false
     }
     state.reminded = live.turn.clone()
@@ -171,6 +177,17 @@ priv fn remind(mut state: Standing, live: Live, outcome: str, status: str) -> bo
     state.held = .Some(state.held ?? live.now)
     state.watching = false
     true
+}
+
+// Whether what a waiting session waits for can still wake it.
+priv fn still_runs(wait: Measure, live: Live) -> bool {
+    let items = wait.on ?? return !live.running.is_empty()
+    if items.is_empty() { return !live.running.is_empty() }
+    for item in items {
+        // A wait or a workflow wakes its session itself and is not listed here.
+        if !item.ended && (live.running_ids.contains(item.id) || item.kind == "wait" || item.kind == "workflow") { return true }
+    }
+    false
 }
 
 /// The reminder a session still has to get.
@@ -205,8 +222,8 @@ priv fn transition(mut state: Standing, live: Live, outcome: str, status: str, m
     } else if status == "done" || status == "failed" {
         state.waiting = .None
         state.episode = .None
-    } else if !live.asked && !live.blocked && state.waiting.is_none() {
-        if state.held.is_some() && live.running.is_empty() && !live.folded {
+    } else if !live.asked && !live.blocked && (state.waiting.is_none() || state.held.is_some()) {
+        if state.held.is_some() && live.running.is_empty() && (!live.folded || state.reminded == live.turn) {
             if !grace_elapsed(mut state,live) { return false }
             notice = nothing_left()
         }

@@ -59,10 +59,12 @@ priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Acces
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, quota: std.sync.Mutex<ocquota.Registry>) -> http.Response
     needs { SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     let call = match occaller.callback(body) { .Ok(value) => value, .Err(reason) => return call_reply(reason.clone()) }
+    if callback_worker(config, call) is .Some(reason) { return call_reply(occaller.finish(call, .Error(reason.clone()))) }
     if call.directory.is_empty() && !call.session.is_empty() { call.directory = control_home(config, call.session) }
     // Work of the calling chat itself needs the records of its team.
     let owned = queue_value(call.input, "ownWork") == .Bool(true) || queue_value(call.input, "returnResult") == .Bool(true) ||
-        call.action == "session.archive" || call.action == "session.stop"
+        call.action == "session.archive" || call.action == "session.stop" ||
+        (call.action == "session.list" && (queue_flag(call.input, "mine") || queue_flag(call.input, "peers")))
     if call.action == "projects.list" {
         let listing = std.json.object()
         listing.push("projects", project_rows(service_settings(config), config.root, chats_root(config)))
@@ -87,6 +89,21 @@ priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Acces
     provide { AnswerGate(meta, pages) } {
         call_reply(local_team_action(scoped, call, pages, queue, quota, transfer))
     }
+}
+
+// A squad worker reports to its squad and works on its own machine, nothing else.
+priv fn callback_worker(config: Access, call: occaller.Call) -> Option<occaller.Failure> needs { http.Client } {
+    if call.session.is_empty() { return .None }
+    let row = control_exists(config, call.session) catch { ServiceStop { status, message, code, .. } => return .Some(occaller.Failure { status, message, code }) }
+    let link = squad_link(row)
+    if field_text(link, "kind") != "workflow-agent" || field_text(link, "poolId").is_empty() { return .None }
+    let tool = occaller.worker_tool(call.action) ?? return .None
+    if !tool.is_empty() {
+        let rules = queue_value(row, "permissions")
+        let none = std.json.Value.parse("[]") ?? .Null
+        if tool_reachable(none, if rules.is_array() { rules } else { none.clone() }, tool) != .Some(false) { return .None }
+    }
+    .Some(occaller.Failure { status: 403, message: "Squad workers cannot use this action. Send questions to the owner with openchamber_report." })
 }
 
 // Archive and stop reach only the chats the calling chat made as its own work.

@@ -16,6 +16,8 @@ priv struct ModeWork {
     priv tell: bool = false
     // The archive an older version kept in a file is still to be handed over.
     priv archive: bool = true
+    // This server keeps no modes, so nobody reads the jobs.
+    priv off: bool = false
 }
 
 priv const MODE_LINEAGE: u64 = 32
@@ -51,6 +53,7 @@ priv fn mode_event(mut p: Pages, payload: std.json.Value, directory: str) {
         },
         _ => return,
     }
+    if p.modes.off { return }
     if task is .Kept && !p.modes.kept.insert(id.clone()) { return }
     p.modes.jobs.push(ModeJob { task, id, directory: folder })
 }
@@ -149,7 +152,10 @@ priv fn marks_move_mode(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
 priv fn mode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, bells: std.sync.Shared<Bells>)
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio, occapabilities.Idna } {
-    if !turns_kept(config) || space_here(config) { return }
+    if !turns_kept(config) || space_here(config) {
+        pages.with_mutex { mut p => p.modes.off = true; p.modes.jobs = [] }
+        return
+    }
     while !queue.with_mutex({ mut q => q.stopped }) {
         let (jobs, tell) = pages.with_mutex { mut p =>
             (std.mem.take(mut p.modes.jobs), std.mem.replace(mut p.modes.tell, false) || p.modes.runtime.due(machine_time()))

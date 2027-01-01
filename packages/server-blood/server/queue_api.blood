@@ -41,6 +41,8 @@ priv struct QueueOwner {
     priv reserved: Set<str>
     priv tickets: Map<str, ocqueue.Ticket>
     priv posting: Set<str>
+    // Chats that moved while a message was being sent, with their new folder.
+    priv moving: Map<str, str> = Map.new()
 }
 
 // Stored inside the domain's opaque item payload. The ordinary client parser
@@ -877,7 +879,10 @@ priv fn queue_event(mut q: QueueOwner, config: Access, payload: std.json.Value, 
     if event == "session.moved" {
         let data = payload.get("data") ?? .Null
         let to = field_text(queue_value(data, "location"), "directory")
-        if !to.is_empty() { let _ = queue_move(mut q, config, field_text(data, "sessionID"), to) }
+        if !to.is_empty() {
+            let id = field_text(data, "sessionID")
+            if queue_move(mut q, config, id, to) { let _ = q.moving.remove(id) } else { q.moving.insert(id, to) }
+        }
         return
     }
     for child in mut q.projects {
@@ -1192,7 +1197,18 @@ priv fn queue_place(q: QueueOwner, id: str) -> Option<str> {
     .None
 }
 
+// A message that was being sent when its chat moved has ended by now, or ends soon.
+priv fn queue_moves(mut root: QueueOwner, launch: Access) needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if root.moving.len() == 0 { return }
+    for id in root.moving.keys() {
+        let to = root.moving.lookup(id) ?? continue
+        if queue_move(mut root, launch, id, to) { let _ = root.moving.remove(id) }
+    }
+}
+
 // A chat that works in another folder now takes its waiting messages along.
+// The new folder is saved first: a stop in between repeats an item, and its
+// message keeps one id, so OpenCode takes it once.
 priv fn queue_move(mut root: QueueOwner, launch: Access, id: str, to: str) -> bool
     needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Some(from) = queue_place(root, id) else { return true }
@@ -1203,27 +1219,34 @@ priv fn queue_move(mut root: QueueOwner, launch: Access, id: str, to: str) -> bo
     let left: Option<Vec<ocqueue.Item>> = queue_in(mut root, source) { mut q =>
         let next = q.queue.clone()
         let .Some(left) = next.leave(id) else { return [] }
-        if !q.available(source) || q.dirty || !queue_store(source, next) { return [] }
-        q.queue = move next
-        let _ = q.due.remove(id)
-        let _ = q.known.remove(id)
-        let _ = q.places.remove(id)
-        q.prune()
+        if !q.available(source) || q.dirty { return [] }
         move left
     }
     let items = left ?? []
     if items.is_empty() { return false }
     let now = queue_now()
-    queue_in(mut root, target) { mut q =>
-        let _ = q.known.insert(id.clone())
+    let taken = queue_in(mut root, target) { mut q =>
+        if !q.available(target) || q.dirty { return false }
+        let next = q.queue.clone()
         for item in items {
-            let .Some(shown) = queue_projection(item) else { continue }
-            let .Ok(.Some(_)) = (try q.queue.enqueue(id, target.root, item.clone())) else { continue }
-            q.public_items.insert(item.id.clone(), move shown)
+            let .Ok(.Some(_)) = (try next.enqueue(id, target.root, item.clone())) else { continue }
         }
-        q.dirty = !queue_store(target, q.queue)
+        if !queue_store(target, next) { return false }
+        q.queue = move next
+        let _ = q.known.insert(id.clone())
+        for item in items { if queue_projection(item) is .Some(shown) { q.public_items.insert(item.id.clone(), move shown) } }
         q.due.insert(id.clone(), now + 500)
         q.changed(id)
+        true
+    } ?? false
+    if !taken { return false }
+    queue_in(mut root, source) { mut q =>
+        let _ = q.queue.leave(id)
+        let _ = q.due.remove(id)
+        let _ = q.known.remove(id)
+        let _ = q.places.remove(id)
+        q.dirty = !queue_store(source, q.queue)
+        q.prune()
         true
     } ?? false
 }
@@ -1714,6 +1737,7 @@ priv fn queue_probe(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueO
 
 priv fn queue_tick(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>,pages:std.sync.Shared<std.sync.Mutex<Pages>>)
     needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    owner.with_mutex { mut q => queue_moves(mut q, config) }
     let primary = owner.with_mutex { mut q => queue_next_ordinary(mut q, config, queue_now()) }
     let other: Option<ocqueue.Probe> = owner.with_mutex { mut q =>
         for child in mut q.projects {

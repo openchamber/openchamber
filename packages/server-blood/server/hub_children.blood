@@ -41,7 +41,8 @@ priv fn peer_folder_keep(config: Access, folder: str) needs { std.sys.Fs } {
 priv fn peer_follow(config: Access, work: RemoteWork, id: str, baseline: str) -> bool
     needs { DispatchGate, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !work.returns { return true }
-    let owner = work_owner(config) ?? return false
+    // The message is already sent. Without this entry its answer has no way back.
+    let owner = work_owner(config, 60000000000) ?? return false
     defer release_results(move owner)
     if !remote_follow(mut owner, config, work, id, baseline) { return false }
     peer_folder_keep(config, config.root)

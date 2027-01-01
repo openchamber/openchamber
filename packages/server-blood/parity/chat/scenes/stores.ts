@@ -627,7 +627,7 @@ const goalScenes: Scene[] = [
     setGoal(), { sleep: 4200 }, goalNow,
     { opencode: { do: 'end', id: S, outcome: 'interrupted', reason: 'user' } }, { sleep: 4200 }, goalNow,
     setGoal({ status: 'active', statusReason: 'resumed' }), { sleep: 1500 }, goalNow,
-    { opencode: { do: 'end', id: S, text: 'One part is done.' } }, { sleep: 4200 }, goalNow,
+    { opencode: { do: 'end', id: S, text: 'One part is done.' } }, { sleep: 7000 }, goalNow,
   ] })),
   { id: 'goals-budget-runs-out', chats: [chat(S, {}, [worked])], steps: [setGoal({ tokenBudget: 100 }), { sleep: 4200 }, goalNow] },
   { id: 'goals-pause-and-archive', chats: [chat(S, {}, [worked])], steps: [

@@ -487,11 +487,17 @@ priv fn control_move(call: occaller.Call, input: std.json.Value, config: Access,
     control_file(config, writes, queue, moved, scope, place, "worktree:$path", path, input.get_view("folder").is_some(), id)
 }
 
+// The chat a call names, or the one that calls.
+priv fn control_caller(call: occaller.Call, input: std.json.Value) -> str {
+    let id = service_text(input, "sessionId")
+    if id.is_empty() && call.caller is .Agent { call.session.clone() } else { id }
+}
+
 priv fn control_links(call: occaller.Call, input: std.json.Value, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.json.Value
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
     control_scope_once(input)?
     let add = call.action == "session.link"
-    let id = service_text(input, "sessionId")
+    let id = control_caller(call, input)
     let folder = service_text(input, "directory")
     if folder.is_empty() && !id.is_empty() { folder = control_home(config, id) }
     if folder.is_empty() { folder = context_trim(call.directory) }
@@ -528,7 +534,7 @@ priv fn control_mark(call: occaller.Call, input: std.json.Value, config: Access,
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
     let work = control_work(service_settings(config))
     if !work.enabled { fail ServiceStop { status: 409, message: "In work is turned off in Settings" } }
-    let id = service_text(input, "sessionId")
+    let id = control_caller(call, input)
     if id.is_empty() { fail ServiceStop { status: 400, message: "sessionId is required" } }
     let open = call.action == "session.track"
     let row = control_exists(config, id)?

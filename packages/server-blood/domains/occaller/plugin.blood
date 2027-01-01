@@ -23,6 +23,17 @@ priv fn work_tool(tool: str, action: str) -> bool {
     action != "knowledge.show" && tools.contains(tool)
 }
 
+/// The tool a squad worker needs for an action. Empty when no tool allows it,
+/// `.None` when the action is always open to a worker.
+pub fn worker_tool(action: str) -> Option<str> {
+    if listed("@worker", action) || action == "report.send" { return .None }
+    for tool in ["openchamber_web", "openchamber_memory", "openchamber_knowledge",
+        "openchamber_image", "openchamber_usage", "openchamber_terminal", "openchamber_actions"] {
+        if work_tool(tool, action) && listed(tool, action) { return .Some(tool.clone()) }
+    }
+    .Some("")
+}
+
 priv fn placeholder(value: std.json.Value) -> bool {
     match value {
         .Null => true,

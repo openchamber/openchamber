@@ -171,7 +171,7 @@ priv fn turn_tree_pinned(folder: str) -> bool needs { std.sys.Fs, std.os.Libc } 
 priv fn turn_change(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, folder: str,
     change: std.json.Value -> Result<std.json.Value, TurnDone>) -> TurnDone
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let lock = work_owner(config) ?? return .Failed
+    let lock = work_owner(config, 60000000000) ?? return .Failed
     defer release_results(move lock)
     let reply = turn_fetch(config, id) ?? return .Failed
     if reply.status == 404 { return .Gone }
