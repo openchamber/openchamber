@@ -36,7 +36,7 @@ test "a requested answer reaches an ordinary chat without the mark only Watch re
         }
         let marked = false
         let bodies: Vec<str> = []
-        provide { http.Client.Stub(http.ClientStubConfig { routes }) } {
+        provide { ocrepo.Native, http.Client.Stub(http.ClientStubConfig { routes }) } {
             assert replay_results(config,Map.new(),{ _owner,_old,_next => false }) { post,_target =>
                 marked = queue_flag(queue_value(std.json.Value.parse(post.json) ?? .Null,"metadata"),"oneShot")
                 .Some(false)

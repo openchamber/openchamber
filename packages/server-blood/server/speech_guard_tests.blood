@@ -33,7 +33,7 @@ priv fn voice_safe(models: str) needs { std.sys.Fs, std.test.Asserts } fails { s
 priv fn voice_folders(folder: str, models: str, out: str) -> Vec<str> { [models.clone(), "$folder/$out", "$folder/voices"] }
 
 test "an upload cannot land in the voice engine folder" {
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+    provide { ocrepo.Native, std.sys.Host, std.os.Libc, occapabilities.Idna } {
         let v = voice_case("fs-voice-upload")?
         defer cleanup_fixture(v.config.clone())
         let root = v.config.root.clone()

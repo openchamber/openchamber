@@ -225,7 +225,7 @@ test "windows read the statuses again once the server has them after a reconnect
 
 test "every window hears a retry and its end, a closed project's retry stays out" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, std.sys.Host, std.os.Libc } {
+    provide { ocrepo.Native, tls.Unaudited, std.sys.Host, std.os.Libc } {
         move_bench() { bench =>
             let config = bench.config.clone()
             let core = http.ClientReactorCore.open(http.ClientReactorConfig.default())?

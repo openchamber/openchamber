@@ -10,7 +10,21 @@ priv fn ok(body: str) -> ocrepo.Reply { ocrepo.Reply { status: 200, body: body.c
 priv fn success() -> ocrepo.Reply { ok(r#"{"success":true}"#) }
 priv fn q(s: str) -> str { std.json.encode(s) }
 priv fn safe(s: str) -> bool { !s.is_empty() && !s.starts_with("-") && !s.contains("\0") }
-priv fn force(body: std.json.Value) -> bool { field(body, "force") is .Bool(true) }
+priv fn force(body: std.json.Value) -> bool {
+    let value = field(body, "force")
+    if value.is_null() { return false }
+    if value.as_bool() is .Some(flag) { return flag }
+    if value.as_f64() is .Some(number) { return number != 0.0 }
+    if value.as_str() is .Some(text) { return !text.is_empty() }
+    true
+}
+priv fn clean_branch(raw: str) -> str {
+    let name = raw.trim()
+    if name.starts_with("refs/heads/") { return name[11..name.len()].clone() }
+    if name.starts_with("heads/") { return name[6..name.len()].clone() }
+    if name.starts_with("refs/") { return name[5..name.len()].clone() }
+    name
+}
 
 priv fn send(cmd: Command, run: (Command) -> Option<Output>) -> Output fails { Failure } {
     for arg in cmd.args {
@@ -79,6 +93,10 @@ pub fn apply(ctx: Context, op: Operation, body: std.json.Value, run: (Command) -
     }
 }
 
+priv fn unsafe_pack(value: str) -> bool {
+    value.starts_with("--upload-pack") || value.starts_with("--receive-pack")
+}
+
 priv fn holder(root: str, name: str, run: (Command) -> Option<Output>) -> str fails { Failure } {
     let path = ""
     let found = ""
@@ -99,23 +117,30 @@ priv fn branch(root: str, op: Operation, body: std.json.Value, run: (Command) ->
             name = text(body, "name")
             let start = text(body, "startPoint")
             if start.is_empty() { start = "HEAD" }
-            if !safe(name) || !safe(start) { return error_reply(500, "Invalid branch name") }
-            let _ = git(root, ["checkout","-b",name.clone(),start,"--"], run)?
+            if unsafe_pack(name.clone()) || unsafe_pack(start.clone()) {
+                fail Failure { message: "Use of --upload-pack or --receive-pack is not permitted without enabling allowUnsafePack" }
+            }
+            let _ = git(root, ["checkout","-b",name.clone(),start], run)?
         },
         .Rename => {
-            let old = text(body, "oldName")
-            name = text(body, "newName")
-            if !safe(old) || !safe(name) { return error_reply(500, "Invalid branch name") }
-            let taken = holder(root, name, run)?
-            if !taken.is_empty() { return error_reply(409, "Branch $name is already checked out in $taken") }
-            if !verify(root, "refs/heads/$name", run)?.is_empty() {
-                return error_reply(409, "A branch named $name already exists")
+            let raw_old = text(body, "oldName")
+            let raw_name = text(body, "newName")
+            let old = clean_branch(raw_old)
+            let checked_name = clean_branch(raw_name)
+            let taken = holder(root, checked_name, run)?
+            if !taken.is_empty() { return error_reply(409, "Branch $checked_name is already checked out in $taken") }
+            if !verify(root, "refs/heads/$checked_name", run)?.is_empty() {
+                return error_reply(409, "A branch named $checked_name already exists")
             }
-            let _ = git(root, ["branch","-m",old.clone(),name.clone()], run)?
-            let remote = exec(root, ["config","--get","branch.$name.remote"], run)?.out.trim()
-            if !remote.is_empty() && exec(root, ["config","--get","branch.$name.merge"], run)?.out.trim() == "refs/heads/$old" {
-                let _ = exec(root, ["branch","--set-upstream-to=$remote/$name",name.clone()], run)?
+            if unsafe_pack(raw_old.clone()) || unsafe_pack(raw_name.clone()) {
+                fail Failure { message: "Use of --upload-pack or --receive-pack is not permitted without enabling allowUnsafePack" }
             }
+            let _ = git(root, ["branch","-m",raw_old.clone(),raw_name.clone()], run)?
+            let remote = exec(root, ["config","--get","branch.$checked_name.remote"], run)?.out.trim()
+            if !remote.is_empty() && exec(root, ["config","--get","branch.$checked_name.merge"], run)?.out.trim() == "refs/heads/$old" {
+                let _ = exec(root, ["branch","--set-upstream-to=$remote/$checked_name",checked_name.clone()], run)?
+            }
+            name = raw_name
         },
         .Delete => {
             if name.starts_with("refs/heads/") { name = name[11..name.len()].clone() }
@@ -128,6 +153,7 @@ priv fn branch(root: str, op: Operation, body: std.json.Value, run: (Command) ->
         },
         _ => {
             name = name.trim()
+            if name.is_empty() { return error_reply(500, "Branch name is required") }
             if !safe(name) { return error_reply(500, "Invalid branch name: $name") }
             let args: Vec<str> = ["checkout",name.clone(),"--"]
             if verify(root, "refs/heads/$name", run)?.is_empty() {
@@ -135,9 +161,17 @@ priv fn branch(root: str, op: Operation, body: std.json.Value, run: (Command) ->
                 for remote in git(root, ["remote"], run)?.lines() {
                     if !remote_ref.starts_with("$remote/") { continue }
                     let local = remote_ref[remote.len()+1..remote_ref.len()].clone()
-                    if local == "HEAD" || !safe(local) { break }
+                    if local == "HEAD" || local.is_empty() { break }
+                    if !safe(local) { break }
                     if verify(root, "refs/remotes/$remote_ref", run)?.is_empty() {
-                        return error_reply(409, "Fetch the remote branch before checkout")
+                        let fetched = exec(root, ["fetch",remote.clone(),local.clone()], run)?
+                        if fetched.code != 0 {
+                            let detail = if !fetched.err.is_empty() { fetched.err.clone() } else if !fetched.out.is_empty() { fetched.out.clone() } else { "Git fetch failed" }
+                            fail Failure { message: "Failed to fetch $local from $remote: $detail" }
+                        }
+                        if verify(root, "refs/remotes/$remote_ref", run)?.is_empty() {
+                            fail Failure { message: "Branch $local no longer exists on remote $remote" }
+                        }
                     }
                     name = local.clone()
                     args = if verify(root, "refs/heads/$name", run)?.is_empty() {

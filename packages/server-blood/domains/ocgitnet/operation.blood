@@ -132,6 +132,8 @@ pub fn plan(id: str, authority: Authority, now: u64) -> Option<Operation> needs 
 pub fn Operation.checkpoint(op: Operation) -> str { std.json.encode(op.record) }
 pub fn Operation.state(op: Operation) -> str { op.record.state.clone() }
 pub fn Operation.target(op: Operation) -> Target { op.record.target.clone() }
+pub fn Operation.saved(op: Operation) -> Option<Authority> { op.authority.clone() }
+pub fn Operation.code(op: Operation) -> str { op.record.code.clone() }
 pub fn Operation.evictable(op: Operation) -> bool {
     let terminal: Vec<str> = ["succeeded", "cancelled", "conflicted", "failed", "partial"]
     terminal.contains(op.record.state)

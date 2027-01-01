@@ -221,7 +221,7 @@ test "a browser directory and its encoded query choose the same confirmed folder
                         assert http.call_req(http.TestReq.get("$route?directory=$folder")).status == 200
                     }
                 }
-                let linked = http.call_req(http.TestReq.get("/api/git/status?directory=$day/session-link"))
+                let linked = http.call_req(http.TestReq.get("/api/plugin?directory=$day/session-link"))
                 assert linked.status == 200 && std.text.from_utf8_lossy(linked.body) == second
             }
             let relocated = projects.join("conversation-store")?
@@ -316,7 +316,7 @@ test "a moved chat reads its search and integration catalogs" {
 test "a missing folder never falls back to the launch folder" {
     provide { std.sys.Host, std.os.Libc, ProjectRequest(Access { port: 0, token: "", root: "/a", upstream: 0 }) } {
         assert http.call_req(http.TestReq.post("/api/terminal/create").header("x-opencode-directory", "/unconfirmed")).status == 400
-        for path in ["/api/fs/list", "/api/git/status", "/api/message-queue", "/api/terminal/sessions"] {
+        for path in ["/api/fs/list", "/api/plugin", "/api/message-queue", "/api/terminal/sessions"] {
             assert http.call_req(http.TestReq.get("$path?directory=%2Fcaf%C3%A9%252F")).status == 400
             assert http.call_req(http.TestReq.get(path).header("x-opencode-directory", "%2Fcaf%C3%A9%252F")).status == 400
             assert http.call_req(http.TestReq.get("$path?directory=%2Fa")).status == 200

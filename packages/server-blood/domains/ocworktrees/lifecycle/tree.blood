@@ -24,11 +24,14 @@ pub struct Context {
     pub directory: str
     pub worktree_root: str
     pub journal: str
+    pub profile: str = ""
     pub now_ms: u64
     pub generated: Vec<str> = []
     pub release_allowed: bool = false
     pub external_core: bool = false
     pub contributor: bool
+    // The checkout is answered first and filled by the host afterwards.
+    pub later: bool = false
     pub inspection: Option<Inspection> = .None
 }
 
@@ -183,7 +186,7 @@ priv fn trust(ctx: Context, op: Operation, b: std.json.Value, run: (Command) -> 
 }
 
 pub fn apply(ctx: Context, op: Operation, body: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply
-    needs { ocrepo.Native, std.sys.Fs, std.sys.Env } {
+    needs { ocrepo.Native, std.sys.Fs, std.sys.Env, std.os.Libc } {
     try {
         if ctx.directory.is_empty() { fail bad("directory parameter is required") }
         if ctx.owner.is_empty() || ctx.owner != ctx.live_owner || ctx.directory != ctx.checkout.root { fail denied() }

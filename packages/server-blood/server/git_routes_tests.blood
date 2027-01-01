@@ -5,16 +5,13 @@ priv layer GitRoutesApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     needs { IndexProcess, http.Client, occapabilities.Idna, ocpairing.Native, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/api/git/blame", 89)?
-        b.add(http.Method.Post, "/api/vcs/init", 2630)?
     }
     fn handle(mut req: http.Request) -> http.Response {
         let meta = http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 }, route_id: req.route_id }
         let scope = project_dispatch(req, config)
         if admission(req, scope.config, BrowserSession {}) is .Reply(answer) { return answer }
         if scope.refused is .Some(answer) { return answer }
-        if req.route_id == 89 { return git_blame(req, meta, scope.config, config.profile.path, pages) }
-        let .Reply(answer) = git_init(req, meta, scope.config, person, pages) else { return problem(500, "Unexpected outcome") }
-        answer
+        git_blame(req, meta, scope.config, config.profile.path, pages)
     }
 }
 
@@ -84,44 +81,3 @@ test "blame names the commit of every line and refuses what is not a file of the
     }
 }
 
-priv fn init_in(folder: str) -> http.TestReq {
-    let encoded = ""
-    std.enc.push_percent(mut encoded, folder, .Component)
-    http.TestReq.post("/api/vcs/init").host("localhost:4321").bearer(TEST_TOKEN).header("x-opencode-directory", encoded)
-}
-
-test "Initialize Git reaches OpenCode only for a folder of the project that may change" {
-    if !(std.os.target() is .Linux) { return }
-    let conflict = r#"{"_tag":"ConflictError","message":"Project already has version control"}"#
-    let core = http.ClientStubConfig { routes: [
-        http.StubRoute.text(.Post, .Exact { path: "/api/vcs/init" }, 409, conflict),
-    ] }
-    provide { std.sys.Host, std.os.Libc, IndexProcess, ocrepo.Native, occapabilities.Idna, ocpairing.Native, http.Client.Stub(move core) } {
-        let config = file_fixture("git-init")?
-        defer cleanup_fixture(config.clone())
-        let root = config.root.clone()
-        config.upstream = 1
-        config.upstream_auth = "Basic fixture"
-        config.options = octrust.Options { home: "/tmp/opencode/git-init-home", global_dirs: [] }
-        let pages = std.sync.Shared.new_mutex(pages_new())
-        defer pages.release_mutex()
-        live(pages)
-        provide { GitRoutesApp(config, pages, "/home/person") } {
-            sent(init_in(root), 403, "Git writes not authorized")
-        }
-        config.git_writes = true
-        provide { GitRoutesApp(config, pages, "/home/person") } {
-            // OpenCode's own answer reaches the button.
-            sent(init_in(root), 409, conflict)
-            let bare = http.TestReq.post("/api/vcs/init").host("localhost:4321")
-            sent(bare.bearer(TEST_TOKEN), 400, r#"{"_tag":"InvalidRequestError","message":"Choose a project directory before initializing Git.","field":"location"}"#)
-            assert http.call_req(http.TestReq.post("/api/vcs/init").host("localhost:4321").header("x-opencode-directory", root)).status == 401
-            assert http.call_req(http.TestReq.post("/api/vcs/init").host("localhost:4321").header("origin", "https://example.invalid")).status == 403
-            sent(init_in(root).header("origin", "https://example.invalid"), 409, conflict)
-            sent(init_in("/tmp/opencode-none"), 400, "Directory not found")
-        }
-        provide { GitRoutesApp(config, pages, root) } {
-            sent(init_in(root), 400, "Git is not initialized in the home directory: a repository there covers every file you own.")
-        }
-    }
-}

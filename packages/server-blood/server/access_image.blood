@@ -59,6 +59,8 @@ priv struct Access {
     gitlab_client: str = "",
     scm_fixture: bool = false,
     git_writes: bool = false,
+    // The old server's Git group may use any folder a signed-in caller names.
+    git_group_access: bool = false,
     // The open project of a request outside the launch folder.
     git_primary: str = "",
     session_tree_root: Profile = Profile {},
@@ -136,6 +138,7 @@ priv struct Access {
 }
 
 priv fn directory_scope(req: http.Request, fields: http.ClientHeaders, config: Access) -> Option<http.Response> needs { std.sys.Fs } {
+    if git_group_route(req.route_id) { return .None }
     // Any folder may be named elsewhere, see folder_open. The answer to a wrong one waits for the sign-in.
     if !folder_fixed(config) { return .None }
     let marker = fields.get("x-opencode-directory-encoding")
@@ -315,7 +318,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     let writing = req.method() != http.Method.Get && req.method() != http.Method.Head && req.method() != http.Method.Options
     if writing && !web_write_origin(fields, config.allow_dev_origins) && !authorized(fields, config.token) &&
-        !(fields.get("authorization").is_some() && browser_authorized(fields, session, false)) {
+        !(fields.get("authorization").is_some() && browser_authorized(fields, session, false)) &&
+        !(git_group_route(req.route_id) && hub(req, config).is_some()) {
         return .Reply(problem(403, "Cross-origin request denied"))
     }
     if relay_refused(req,fields,config,session.keyed.is_some()) is .Some(answer) { return .Reply(answer) }
@@ -465,6 +469,14 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     // A device key opens what a browser session opens. It never manages others.
     let device = valid && fields.get("authorization").is_some() && !authorized(fields, config.token)
+    if git_group_route(req.route_id) {
+        // Repository credentials authenticate themselves in their handler.
+        if req.route_id == 404 || valid || device_request(req, config) || hub(req, config).is_some() { return .Proceed }
+        if config.web_session && !config.ui_password.is_empty() {
+            return .Reply(json(401, r#"{"error":"UI authentication required","locked":true}"#))
+        }
+        return .Reply(json(401, r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
+    }
     if node_session_write(req) && node_session_admit(req, config, fields, valid, device || session.keyed.is_some()) is .Some(verdict) { return verdict }
     if node_guest_route(req.route_id) { return node_guest_admit(req, config, fields, valid, session.keyed.is_some()) }
     // The grant and the device's proof in the body are the credential.
@@ -753,7 +765,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Proceed
     }
     if extension_route(req.route_id) { return .Reply(problem(404, "Not found")) }
-    if git_net_route(req.route_id) {
+    if git_net_route(req.route_id) && req.route_id != 391 {
         if config.supervised.is_some() || !config.move_session.is_empty() { return .Reply(problem(403, "Git access denied")) }
         if req.route_id != 394 { return git_net_admit(req.route_id, fields, config, device) }
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
@@ -865,7 +877,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Reply(json(401, r#"{"authenticated":false,"locked":true,"clientAuthRequired":true}"#))
     }
     if req.route_id == 46 { return satellite_admit(req, fields, config, valid) }
-    let proxy_request = git_init_route(req.route_id) || event_socket(req.route_id) || req.route_id == 48 || req.route_id == 149 || req.route_id == 60 || req.route_id == 61 ||
+    let proxy_request = event_socket(req.route_id) || req.route_id == 48 || req.route_id == 149 || req.route_id == 60 || req.route_id == 61 ||
         proxy_route(req, path) || forward_proxy(req.route_id) || node_provider_route(req.route_id) ||
         connection_route(req.route_id) || (req.route_id >= 27 && req.route_id <= 35)
     let pairing = req.route_id == 167 || (req.route_id >= 42 && req.route_id <= 46 && (!config.server_id.is_empty() || req.route_id == 43) && !config.token.is_empty())

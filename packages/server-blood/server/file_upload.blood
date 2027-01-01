@@ -151,7 +151,7 @@ priv fn upload_head(meta: http.RequestMeta, req: http.Request, fields: http.Clie
 // because the reactor would start buffering the body right after it.
 priv fn upload_intercept(meta: http.RequestMeta, req: http.Request, config: Access, session: std.sync.Mutex<BrowserSession>,
     waiting: std.sync.Mutex<Map<u32, UploadHead>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Intercept
-    needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     if pages.with_mutex({ mut p =>
         p.diagnostic_routes.insert(meta.request_id, ("POST", ocdiagnostics.route(path)))
@@ -322,7 +322,7 @@ priv fn upload_reply(said: UploadAnswer, attachment: bool, rules: WebRules, ask:
 }
 
 priv fn upload_allowed(head: UploadHead, config: Access, root: ocfiles.Root, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<UploadAnswer>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
     if upload_lost(pages, head.id) is .Some(lost) { return .Some(lost) }
     if !head.attachment { return .None }
     if !valid_profile(config) { return .Some(upload_said(403, "Profile unavailable")) }
@@ -412,7 +412,7 @@ priv fn upload_store(fd: std.os.Fd, head: UploadHead, mut body: UploadBody, mut 
 
 // Returns the socket when the client may still be sending.
 priv fn upload_serve(move job: UploadJob, config: Access, rules: WebRules, limit: u64, root: Option<ocfiles.Root>, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> Option<UploadExit> needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    -> Option<UploadExit> needs { ocrepo.Native, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let UploadJob { head, fd, early } = move job
     let body = UploadBody { chunked: head.chunked, left: head.length, raw: early }
     let invited = !head.expect
@@ -433,7 +433,7 @@ priv fn upload_serve(move job: UploadJob, config: Access, rules: WebRules, limit
 
 priv fn upload_loop(ready: std.sync.Channel<UploadJob>, gone: std.sync.Channel<UploadExit>, idle: std.sync.Atomic<u64>, config: Access,
     rules: WebRules, limit: u64, root: Option<ocfiles.Root>, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { ocrepo.Native, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     while true {
         let job = ready.recv() catch { std.sync.ChannelClosed { .. } => return }
         if upload_serve(move job, config, rules, limit, root, pages) is .Some(exit) {

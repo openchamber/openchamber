@@ -1,0 +1,744 @@
+namespace server
+
+// Plays the recorded git scenes to the whole Blood server in memory, like
+// parity_tests.blood does for settings. Fixtures and snapshots are real files.
+priv struct GitPlay {
+    cases: Vec<std.json.Value> = []
+    accepted: Map<str, Vec<str>> = Map.new()
+    everywhere: Set<str> = Set.new()
+    fixtures: Map<str, bool> = Map.new()
+    vars: Map<str, str> = Map.new()
+    root: str = "/p"
+    data: str = ""
+    script_root: str = ""
+    fixtures_script: str = ""
+    snapshot_script: str = ""
+    cookie: str = ""
+    entered: bool = false
+    prepared: bool = false
+    waiting: bool = false
+    at: u64 = 0
+    step: u64 = 0
+    asked: u64 = 0
+    same: u64 = 0
+    known: u64 = 0
+    until_started: i64 = 0
+    skipped: u64 = 0
+    wrong: Vec<str> = []
+}
+
+priv fn git_kind(value: std.json.Value) -> str {
+    match value {
+        .Null => "null",
+        .Bool { .. } => "boolean",
+        .Number { .. } => "number",
+        .Str { .. } => "string",
+        .List { .. } => "list",
+        .Object { .. } => "object",
+    }
+}
+
+priv fn git_status_kind(status: u16) -> str {
+    if status == 0 { "no answer" } else if status < 400 { "answered" } else if status < 500 { "4xx" } else { "5xx" }
+}
+
+priv fn git_root_text(play: GitPlay, text: str) -> str {
+    if play.root == "/p" { return text.clone() }
+    text.replace(play.root, "/p")
+}
+
+priv fn git_root_in(play: GitPlay, text: str) -> str {
+    if play.root == "/p" { return text.clone() }
+    text.replace("/p/", "${play.root}/")
+}
+
+priv fn git_find(hay: str, needle: str, start: u64) -> Option<u64> {
+    let n = needle.len()
+    if n == 0 { return .Some(start) }
+    if n > hay.len() { return .None }
+    let i = start
+    while i + n <= hay.len() {
+        let k: u64 = 0
+        let ok = true
+        while k < n {
+            if hay.byte(i + k) != needle.byte(k) { ok = false; break }
+            k += 1
+        }
+        if ok { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+priv fn git_hex_byte(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
+}
+
+priv fn git_hex_len(text: str, len: u64) -> bool {
+    if text.len() != len { return false }
+    for i in 0..len { if !git_hex_byte(text.byte(i)) { return false } }
+    true
+}
+
+priv fn git_uuid_at(text: str, at: u64) -> bool {
+    if at + 36 > text.len() { return false }
+    for i in 0..36 {
+        let b = text.byte(at + i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != 45 { return false }
+        } else if !git_hex_byte(b) { return false }
+    }
+    true
+}
+
+// Expected strings may carry the same markers as compare.ts calm and UUIDs.
+priv fn git_match_uuid(want: str, actual: str) -> bool {
+    let pieces = want.split("<uuid>")
+    if pieces.len() == 1 { return false }
+    let first = pieces[0].clone()
+    if !actual.starts_with(first) { return false }
+    let i: u64 = 1
+    let at = first.len()
+    while i < pieces.len() {
+        if !git_uuid_at(actual, at) { return false }
+        at += 36
+        let piece = pieces[i].clone()
+        if i == pieces.len() - 1 {
+            if piece.is_empty() { return at == actual.len() }
+            let .Some(found) = git_find(actual, piece, at) else { return false }
+            return found == at && found + piece.len() == actual.len()
+        }
+        let .Some(found) = git_find(actual, piece, at) else { return false }
+        at = found + piece.len()
+        i += 1
+    }
+    false
+}
+
+priv fn git_ungz(value: std.json.Value) -> std.json.Value {
+    if value is .Object { keys, values } {
+        if keys.len() == 1 && keys[0] == "$$gz" {
+            let encoded = values[0].as_str() ?? return value.clone()
+            let bytes = std.enc.base64_decode_vec(encoded.clone(), .Standard) ?? return value.clone()
+            let plain = std.compress.gzip.decompress(bytes.view_of(), 64_000_000) ?? return value.clone()
+            let text = std.text.from_utf8_slice(plain) ?? return value.clone()
+            return std.json.Value.parse(text) ?? value.clone()
+        }
+    }
+    value.clone()
+}
+
+priv fn git_digits(text: str) -> bool {
+    if text.is_empty() { return false }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 48 || b > 57 { return false }
+    }
+    true
+}
+
+priv fn git_repo_id(text: str) -> bool {
+    if !text.starts_with("repo_") || text.len() != 48 { return false }
+    for i in 5..text.len() {
+        let b = text.byte(i)
+        if !((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95) { return false }
+    }
+    true
+}
+
+// Values that name a copy of a folder or a random peer, not the behaviour itself.
+priv fn git_opaque_field(field: str) -> bool {
+    field == "ino" || field == "repositoryId" || field == "fingerprint" ||
+        field == "configRevision" || field == "endpointFingerprint" ||
+        field == "targetFingerprints" || field == "expectedFingerprint" ||
+        field == "credentialId" || field == "candidateId"
+}
+
+priv fn git_same_value(want: std.json.Value, got: std.json.Value, field: str) -> bool needs { std.sys.Clock } {
+    match want {
+        .Str { value } => {
+            if field == "repositoryId" {
+                let .Some(text) = got.as_str() else { return false }
+                return git_repo_id(text)
+            }
+            if field == "ino" {
+                let .Some(text) = got.as_str() else { return false }
+                return git_digits(text)
+            }
+            if git_opaque_field(field) {
+                let .Some(text) = got.as_str() else { return false }
+                return value.is_empty() == text.is_empty()
+            }
+            if value == "<now ms>" {
+                let .Some(n) = got.as_f64() else { return false }
+                let now = (std.sys.Clock.wall().ns / 1000000).to_f64()
+                return n > now - 86400000.0 && n < now + 86400000.0
+            }
+            if value == "<now s>" {
+                let .Some(n) = got.as_f64() else { return false }
+                let now = (std.sys.Clock.wall().ns / 1000000).to_f64()
+                return n * 1000.0 > now - 86400000.0 && n * 1000.0 < now + 86400000.0
+            }
+            if value == "<now iso>" {
+                let .Some(text) = got.as_str() else { return false }
+                return text.len() > 19 && text.byte(4) == 45 && text.ends_with("Z")
+            }
+            if value == "<pid>" {
+                if got.as_f64() is .Some(_) { return true }
+                let .Some(text) = got.as_str() else { return false }
+                return git_digits(text)
+            }
+            if value == "<secret>" {
+                let .Some(text) = got.as_str() else { return false }
+                return text.len() >= 32
+            }
+            if value == "<client-id>" {
+                match got.as_str() {
+                    .Some(text) => return git_hex_len(text, 24),
+                    .None => return false,
+                }
+            }
+            if value == "<token-hash>" {
+                match got.as_str() {
+                    .Some(text) => return git_hex_len(text, 64),
+                    .None => return false,
+                }
+            }
+            if value.contains("<uuid>") {
+                let .Some(text) = got.as_str() else { return false }
+                return git_match_uuid(value.clone(), text.clone())
+            }
+            got.as_str() == .Some(value.clone())
+        }
+        .Number { .. } => want.as_f64() == got.as_f64(),
+        .Bool { value } => got.as_bool() == .Some(value),
+        .Null => got is .Null,
+        .List { items } => {
+            let .List { items: got_items } = got else { return false }
+            if items.len() != got_items.len() { return false }
+            for i in 0..items.len() {
+                if !git_same_value(items[i].clone(), got_items[i].clone(), field) { return false }
+            }
+            true
+        }
+        .Object { keys, values } => {
+            let .Object { keys: got_keys, values: got_values } = got else { return false }
+            if keys.len() != got_keys.len() { return false }
+            for i in 0..keys.len() {
+                let key = keys[i].clone()
+                let found = false
+                for j in 0..got_keys.len() {
+                    if got_keys[j] == key {
+                        if !git_same_value(values[i].clone(), got_values[j].clone(), key.clone()) { return false }
+                        found = true
+                        break
+                    }
+                }
+                if !found { return false }
+            }
+            true
+        }
+    }
+}
+
+priv fn git_diff(where: str, at: str, want: std.json.Value, got: std.json.Value, field: str, mut out: Vec<str>) needs { std.sys.Clock } {
+    if git_same_value(want.clone(), got.clone(), field.clone()) { return }
+    if want is .Object { keys, values } {
+        if got is .Object { keys: got_keys, values: got_values } {
+            for i in 0..keys.len() {
+                let key = keys[i].clone()
+                let found = false
+                for j in 0..got_keys.len() {
+                    if got_keys[j] == key {
+                        git_diff(where.clone(), "$at.$key", values[i].clone(), got_values[j].clone(), key.clone(), mut out)
+                        found = true
+                        break
+                    }
+                }
+                if !found { out.push("${where}${at}.$key ${git_kind(values[i].clone())} -> nothing") }
+            }
+            for j in 0..got_keys.len() {
+                let key = got_keys[j].clone()
+                let found = false
+                for i in 0..keys.len() { if keys[i] == key { found = true; break } }
+                if !found { out.push("${where}${at}.$key nothing -> ${git_kind(got_values[j].clone())}") }
+            }
+            return
+        }
+    }
+    if want is .List { items } {
+        if got is .List { items: got_items } {
+            if items.len() == got_items.len() {
+                for i in 0..items.len() {
+                    git_diff(where.clone(), "${at}[]", items[i].clone(), got_items[i].clone(), field.clone(), mut out)
+                }
+                return
+            }
+        }
+    }
+    out.push("${where}${at} ${git_kind(want.clone())} -> ${git_kind(got.clone())}")
+}
+
+priv fn git_json_path(value: std.json.Value, path: str) -> std.json.Value {
+    let cur = value.clone()
+    for part in path.replace("[", ".").replace("]", "").split(".") {
+        if part.is_empty() { continue }
+        match cur {
+            .Object { keys, values } => {
+                let found = false
+                let next: std.json.Value = .Null
+                for i in 0..keys.len() {
+                    if keys[i] == part { next = values[i].clone(); found = true; break }
+                }
+                if !found { return .Null }
+                cur = move next
+            }
+            .List { items } => {
+                let idx = std.num.parse_u64(part) ?? return .Null
+                if idx >= items.len() { return .Null }
+                cur = items[idx].clone()
+            }
+            _ => return .Null,
+        }
+    }
+    cur
+}
+
+priv fn git_keep_text(value: std.json.Value) -> str {
+    if value.as_str() is .Some(text) { return text.clone() }
+    value.encode()
+}
+
+priv fn git_shell_env(play: GitPlay) -> Vec<str> {
+    let env: Vec<str> = []
+    env.push("PATH=${play.root}/tmp/bin:/usr/local/bin:/usr/bin:/bin")
+    env.push("HOME=${play.root}/home")
+    env.push("LANG=C.UTF-8")
+    env.push("TZ=UTC")
+    env.push("TMPDIR=${play.root}/tmp")
+    env.push("XDG_CONFIG_HOME=${play.root}/home/.config")
+    env.push("XDG_DATA_HOME=${play.root}/home/.local/share")
+    env.push("XDG_CACHE_HOME=${play.root}/home/.cache")
+    env.push("XDG_STATE_HOME=${play.root}/home/.local/state")
+    env.push("OPENCHAMBER_DATA_DIR=${play.root}/data")
+    env.push("OPENCHAMBER_SKIP_ONBOARDING=1")
+    env.push("OPENCODE_SKIP_START=true")
+    env.push("OPENCHAMBER_DOCKER=1")
+    env.push("OPENCODE_DISABLE_MODELS_FETCH=1")
+    env.push("OPENCODE_DISABLE_AUTOUPDATE=1")
+    env
+}
+
+priv fn git_run(play: GitPlay, cwd: str, script: str) -> Option<std.sys.Output> needs { std.sys.Process, std.sys.Fs } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.cwd = cwd.clone()
+    cmd.env = .Some(git_shell_env(play))
+    cmd.args = ["-ec", script.clone()]
+    let output = std.sys.Process.run_status(cmd) ?? return .None
+    .Some(output)
+}
+
+priv fn git_expand(play: GitPlay, text: str) -> str {
+    let out = text.clone()
+    for key in play.vars.keys_view() {
+        let .Some(value) = play.vars.lookup(key) else { continue }
+        out = out.replace("{{${key}}}", value.clone())
+    }
+    out
+}
+
+priv fn git_scene_steps(scene: std.json.Value) -> std.json.Value {
+    parity_field(scene, "steps")
+}
+
+priv fn git_step_now(play: GitPlay) -> std.json.Value {
+    let scene = play.cases[play.at].clone()
+    let steps = git_scene_steps(scene)
+    let .Some(found) = steps.at_view(play.step) else { return .Null }
+    found.to_owned()
+}
+
+priv fn git_prepare_scene(mut play: GitPlay) needs { std.sys.Fs, std.sys.Process } {
+    let scene = play.cases[play.at].clone()
+    let id = field_text(scene, "id")
+    let repo = field_text(scene, "repo")
+    let scene_root = "${play.root}/s/$id"
+    if std.sys.Fs.exists(scene_root.clone()) ?? false {
+        let _ = git_run(play, play.root.clone(), "rm -rf '$scene_root'")
+    }
+    let rebuild = play.fixtures.get(repo.clone()) ?? false
+    if rebuild {
+        let _ = git_run(play, play.root.clone(), "sh '${play.fixtures_script}' '$repo' '$scene_root'")
+    } else {
+        let cache = "${play.root}/.fixtures/$repo"
+        if !(std.sys.Fs.exists(cache.clone()) ?? false) {
+            let _ = git_run(play, play.root.clone(), "mkdir -p '${play.root}/.fixtures' && sh '${play.fixtures_script}' '$repo' '$cache'")
+        }
+        let _ = git_run(play, play.root.clone(), "cp -a '$cache' '$scene_root' && find '$scene_root' -name config -type f -exec sed -i 's|${play.root}/.fixtures/$repo|$scene_root|g' {} +")
+    }
+    play.vars = Map.new()
+    play.vars.insert("repo", "$scene_root/repo")
+    play.vars.insert("root", scene_root.clone())
+    play.vars.insert("remote", "$scene_root/remote.git")
+    play.prepared = true
+}
+
+priv fn git_cleanup_scene(play: GitPlay) needs { std.sys.Process, std.sys.Fs } {
+    let scene = play.cases[play.at].clone()
+    let id = field_text(scene, "id")
+    let _ = git_run(play, play.root.clone(), "rm -rf '${play.root}/s/$id'")
+}
+
+priv fn git_build_request(play: GitPlay, step: std.json.Value) -> http.TestReq {
+    let method = field_text(step, "method")
+    let path = git_expand(play, field_text(step, "path"))
+    let target = path.clone()
+    if step.get_view("query") is .Some(query) {
+        let query_text = ""
+        if query is .Object { keys, values } {
+            for i in 0..keys.len() {
+                let key = git_expand(play, keys[i].clone())
+                let value = git_expand(play, values[i].as_str() ?? "")
+                let sep = if i == 0 { "?" } else { "&" }
+                query_text.push(sep)
+                std.enc.push_percent(mut query_text, key, .Component)
+                query_text.push("=")
+                std.enc.push_percent(mut query_text, value, .Component)
+            }
+        }
+        if !query_text.is_empty() { target.push(query_text) }
+    }
+    let req = if method == "PUT" { http.TestReq.put(target) } else if method == "POST" { http.TestReq.post(target) }
+        else if method == "PATCH" { http.TestReq.patch(target) } else if method == "DELETE" { http.TestReq.delete(target) }
+        else if method == "HEAD" { http.TestReq.head(target) } else if method == "OPTIONS" { http.TestReq.options(target) }
+        else { http.TestReq.get(target) }
+    let req = req.host("localhost:4321").header("accept-encoding", "identity")
+    let custom_cookie = ""
+    let custom_auth = ""
+    let has_origin = false
+    let has_site = false
+    let mut_req = req
+    if step.get_view("headers") is .Some(headers) {
+        if headers is .Object { keys, values } {
+            for i in 0..keys.len() {
+                let lower = std.text.ascii_lower_str(keys[i].clone())
+                let value = values[i].as_str() ?? ""
+                if lower == "cookie" {
+                    custom_cookie = if custom_cookie.is_empty() { value.clone() } else { "$custom_cookie; $value" }
+                } else if lower == "authorization" {
+                    custom_auth = value.clone()
+                } else {
+                    if lower == "origin" { has_origin = true }
+                    if lower == "sec-fetch-site" { has_site = true }
+                    mut_req = mut_req.header(keys[i].clone(), value.clone())
+                }
+            }
+        }
+    }
+    let who = field_text(step, "who")
+    if !has_origin { mut_req = mut_req.header("origin", "http://localhost:4321") }
+    if !has_site { mut_req = mut_req.header("sec-fetch-site", "same-origin") }
+    if who == "none" {
+        if !custom_cookie.is_empty() { mut_req = mut_req.header("cookie", custom_cookie.clone()) }
+        if !custom_auth.is_empty() { mut_req = mut_req.header("authorization", custom_auth.clone()) }
+    } else {
+        let cookie = if custom_cookie.is_empty() { play.cookie.clone() } else { "${play.cookie}; $custom_cookie" }
+        mut_req = mut_req.header("cookie", cookie)
+        if !custom_auth.is_empty() { mut_req = mut_req.header("authorization", custom_auth.clone()) }
+    }
+    if step.get_view("raw") is .Some(raw) {
+        mut_req = mut_req.body_text(git_expand(play, raw.as_str() ?? ""))
+        if step.get_view("type") is .Some(kind) { mut_req = mut_req.header("content-type", kind.as_str() ?? "") }
+    } else if step.get_view("body") is .Some(body) {
+        if step.get_view("type") is .Some(kind) {
+            mut_req = mut_req.header("content-type", kind.as_str() ?? "")
+        } else {
+            mut_req = mut_req.header("content-type", "application/json")
+        }
+        let encoded = body.encode()
+        let expanded = git_expand(play, encoded)
+        mut_req = mut_req.body_text(expanded)
+    } else if step.get_view("type") is .Some(kind) {
+        mut_req = mut_req.header("content-type", kind.as_str() ?? "")
+    }
+    mut_req
+}
+
+priv fn git_snapshot(play: GitPlay, scene_id: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    let scene_root = "${play.root}/s/$scene_id"
+    let virtual = "/p/s/$scene_id"
+    let cmd = std.sys.command("/bin/sh")
+    cmd.cwd = play.root.clone()
+    cmd.env = .Some(git_shell_env(play))
+    cmd.args = [play.snapshot_script.clone(), scene_root, virtual]
+    let output = std.sys.Process.run_status(cmd) ?? return ""
+    git_root_text(play, output.stdout)
+}
+
+priv fn git_judge_files(play: GitPlay, step: std.json.Value, mut out: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let scene = play.cases[play.at].clone()
+    let id = field_text(scene, "id")
+    if step.get_view("snap") is .Some(snap) {
+        let want = field_text(snap, "h")
+        let text = git_snapshot(play, id.clone())
+        let got = std.enc.hex_32(std.crypto.sha256(text))
+        if got != want {
+            out.push("snapshot differs: $want -> $got")
+        }
+    }
+    if step.get_view("data") is .Some(data) {
+        if data is .Object { keys, values } {
+            for i in 0..keys.len() {
+                let name = keys[i].clone()
+                let path = "${play.root}/data/$name"
+                let actual: std.json.Value = if std.sys.Fs.exists(path.clone()) ?? false {
+                    let raw = std.sys.Fs.read_text(path) ?? ""
+                    let fixed = git_root_text(play, raw)
+                    std.json.Value.parse(fixed) ?? .Str { value: fixed.clone() }
+                } else {
+                    .Str { value: "<removed>" }
+                }
+                git_diff("data $name", "", git_ungz(values[i].clone()), actual, "", mut out)
+            }
+        }
+    }
+}
+
+priv fn git_judge_reply(play: GitPlay, step: std.json.Value, reply: http.TestRes, mut out: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let status = (parity_field(step, "status").as_u64() ?? 0).to_u16()
+    if reply.status != status {
+        out.push("status: ${git_status_kind(status)} -> ${git_status_kind(reply.status)}")
+        return
+    }
+    let raw_body = std.text.from_utf8_slice(reply.body) ?? "not text"
+    let text = git_root_text(play, raw_body.clone())
+    let kind = reply.header("content-type") ?? ""
+    let want_kind = field_text(step, "replyType")
+    if kind != want_kind {
+        let what = if want_kind.is_empty() && !kind.is_empty() { "nothing -> present" } else if !want_kind.is_empty() && kind.is_empty() { "present -> nothing" } else { "differs" }
+        out.push("header content-type: $what")
+    }
+    if step.get_view("json") is .Some(want) {
+        let actual = std.json.Value.parse(text) ?? .Str { value: text.clone() }
+        git_diff("answer", "", git_ungz(want.to_owned()), actual, "", mut out)
+    } else if step.get_view("text") is .Some(want_text) {
+        let want = want_text.as_str() ?? ""
+        let want_value: std.json.Value = .Str { value: want }
+        let got_value: std.json.Value = .Str { value: text.clone() }
+        if !git_same_value(want_value, got_value, "") { out.push("answer string -> string") }
+    }
+    git_judge_files(play, step, mut out)
+}
+
+priv fn git_advance(mut play: GitPlay) needs { std.sys.Fs, std.sys.Process } {
+    play.step += 1
+    let scene = play.cases[play.at].clone()
+    let steps = git_scene_steps(scene)
+    if play.step >= steps.len() {
+        git_cleanup_scene(play)
+        play.at += 1
+        play.step = 0
+        play.prepared = false
+        play.waiting = false
+        play.until_started = 0
+        play.vars = Map.new()
+    }
+}
+
+priv fn git_record(mut play: GitPlay, id: str, step: std.json.Value, found: Vec<str>) {
+    let mine = play.accepted.get(id.clone()) ?? []
+    let fresh = false
+    for line in found.clone() {
+        if play.everywhere.contains(line.clone()) || mine.contains(line.clone()) { continue }
+        fresh = true
+        let method = field_text(step, "method")
+        let target = field_text(step, "path")
+        let body = field_text(step, "body")
+        let why = if method.is_empty() { "sh ${field_text(step, "sh")}" } else { "$method $target $body" }
+        play.wrong.push("$id\t$line\t$why")
+    }
+    for line in mine {
+        if !found.contains(line.clone()) { fresh = true; play.wrong.push("$id\t$line\tsame again, remove it from the accepted list") }
+    }
+    if found.is_empty() && !fresh { play.same += 1 } else if !fresh { play.known += 1 }
+}
+
+priv layer GitFront(shared: std.sync.Shared<std.sync.Mutex<GitPlay>>): Front needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    fn listens() -> bool { false }
+    fn next() -> Option<http.TestReq> {
+        shared.with_mutex { mut play =>
+            loop {
+                if !play.entered { return .Some(http.TestReq.post("/auth/session").host("localhost:4321").header("origin","http://localhost:4321")
+                    .header("sec-fetch-site","same-origin").body_json("{\"password\":\"$PARITY_PASSWORD\"}")) }
+                if play.at >= play.cases.len() { return .None }
+                if !play.prepared { git_prepare_scene(mut play) }
+                let scene = play.cases[play.at].clone()
+                let steps = git_scene_steps(scene)
+                if play.step >= steps.len() { git_advance(mut play); continue }
+                let step = git_step_now(play)
+                if play.waiting {
+                    std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+                    return .Some(git_build_request(play, step))
+                }
+                if step.get_view("sh") is .Some(sh) {
+                    let scene_id = field_text(scene, "id")
+                    let command = git_expand(play, sh.as_str() ?? "")
+                    let local = if play.root == "/p" { command.clone() } else { command.replace("/p/", "${play.root}/") }
+                    let found: Vec<str> = []
+                    let _ = git_run(play, "${play.root}/s/$scene_id/repo", local)
+                    git_judge_files(play, step.clone(), mut found)
+                    let id = "$scene_id.${play.step + 1}"
+                    git_record(mut play, id, step, found)
+                    git_advance(mut play)
+                    continue
+                }
+                if step.get_view("until").is_some() && play.until_started == 0 {
+                    play.until_started = std.sys.Clock.wall().ns / 1000000
+                }
+                return .Some(git_build_request(play, step))
+            }
+        }
+    }
+    fn answered(reply: http.TestRes) {
+        shared.with_mutex { mut play =>
+            if !play.entered {
+                play.entered = true
+                let parts: Vec<str> = []
+                for value in reply.headers_all("set-cookie") { parts.push(value.split(";")[0].clone()) }
+                play.cookie = std.text.join(parts,"; ")
+                if reply.status != 200 || play.cookie.is_empty() { play.wrong.push("sign-in answered ${reply.status}"); play.at = play.cases.len() }
+                return
+            }
+            let scene = play.cases[play.at].clone()
+            let scene_id = field_text(scene, "id")
+            let step = git_step_now(play)
+            play.asked += 1
+            if step.get_view("until") is .Some(until) {
+                let raw_text = std.text.from_utf8_slice(reply.body) ?? ""
+                let text = git_root_text(play, raw_text.clone())
+                let doc = std.json.Value.parse(text) ?? .Null
+                let got = git_json_path(doc, field_text(until, "field"))
+                let matched = false
+                let wanted = parity_field(until, "in")
+                if wanted is .List { items } {
+                    for i in 0..items.len() {
+                        if git_same_value(items[i].clone(), got.clone(), field_text(until, "field")) { matched = true; break }
+                    }
+                }
+                let now = std.sys.Clock.wall().ns / 1000000
+                let expected_status = parity_field(step, "status").as_u64() ?? 0
+                // A refusal is already the final answer, not a pending operation.
+                let grace: i64 = if reply.status.to_u64() == expected_status { 20000 } else { 1000 }
+                if !matched && now < play.until_started + grace {
+                    play.waiting = true
+                    return
+                }
+                play.waiting = false
+                play.until_started = 0
+            }
+            let found: Vec<str> = []
+            git_judge_reply(play, step.clone(), reply, mut found)
+            if step.get_view("keep") is .Some(keep) {
+                let raw_text = std.text.from_utf8_slice(reply.body) ?? ""
+                let doc = std.json.Value.parse(raw_text) ?? .Null
+                if keep is .Object { keys, values } {
+                    for i in 0..keys.len() {
+                        let name = keys[i].clone()
+                        let field = values[i].as_str() ?? ""
+                        let value = git_json_path(doc, field)
+                        play.vars.insert(name, git_keep_text(value))
+                    }
+                }
+            }
+            let id = "$scene_id.${play.step + 1}"
+            git_record(mut play, id, step, found)
+            git_advance(mut play)
+        }
+    }
+}
+
+@timeout(ms: 600000)
+test "parity git" {
+    if !(std.os.target() is .Linux) { return }
+    provide { Heap } { let _ = Heap.fixed() }
+    provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
+        if std.sys.Env.var("OC_PARITY_KEEP") is .Some(keep) {
+            std.sys.Fs.write(keep,std.sys.Fs.read("/proc/self/exe")?)?
+            std.sys.Fs.write("$keep.args",std.sys.Fs.read("/proc/self/cmdline")?)?
+        }
+        let lines = std.sys.Fs.read_text("parity/cases/git.jsonl")?.lines()
+        assert !lines.is_empty()
+        let header = std.json.Value.parse(lines[0])?
+        let play = GitPlay {}
+        let env_root = std.sys.Env.var("PARITY_GIT_ROOT")
+        play.root = env_root ?? "/tmp/opencode/parity-git"
+        play.data = "${play.root}/data"
+        play.script_root = std.sys.Fs.resolve("parity/scenes")?
+        play.script_root = play.script_root.clone()
+        let fixtures = parity_field(header, "fixtures")
+        if fixtures is .Object { keys, values } {
+            for i in 0..keys.len() { play.fixtures.insert(keys[i].clone(), values[i].as_bool() ?? false) }
+        }
+        let skipped = parity_field(header, "skipped")
+        if skipped is .List { items } { play.skipped = items.len() }
+        for line in (std.sys.Fs.read_text("parity/cases/git.accepted.tsv") ?? "").lines() {
+            let parts = line.split("\t")
+            if parts.len() < 2 { continue }
+            if parts[0] == "*" { let _ = play.everywhere.insert(parts[1].clone()); continue }
+            let list = play.accepted.get(parts[0].clone()) ?? []
+            list.push(parts[1].clone())
+            play.accepted.insert(parts[0].clone(),move list)
+        }
+        for i in 1..lines.len() {
+            if lines[i].is_empty() { continue }
+            play.cases.push(std.json.Value.parse(lines[i])?)
+        }
+        // Real folders and wrapper for git dates. The kept run inside bwrap has /p directly.
+        let root = play.root.clone()
+        let setup = if root == "/p" { "mkdir -p '$root/home' '$root/data' '$root/project' '$root/tmp' '$root/tmp/bin' '$root/dist' '$root/libexec' '$root/s'" }
+            else { "rm -rf '$root'; mkdir -p '$root/home' '$root/data' '$root/project' '$root/tmp' '$root/tmp/bin' '$root/dist' '$root/libexec' '$root/s'" }
+        let _ = git_run(play, root.clone(), "$setup; chmod 700 '$root' '$root/home' '$root/data' '$root/project' '$root/tmp' '$root/dist' '$root/libexec'")
+        let wrapper = "#!/bin/sh\n[ -n \"$${GIT_AUTHOR_DATE:-}\" ] || export GIT_AUTHOR_DATE=2026-01-02T03:04:05Z\n[ -n \"$${GIT_COMMITTER_DATE:-}\" ] || export GIT_COMMITTER_DATE=2026-01-02T03:04:05Z\nexec /usr/lib/git-core/git \"$$@\"\n"
+        std.sys.write_text("$root/tmp/bin/git", wrapper)?
+        std.sys.write_text("$root/project/opencode.json", "{}\n")?
+        std.sys.write_text("$root/dist/index.html", "<!doctype html><title>parity</title>")?
+        let _ = git_run(play, root.clone(), "chmod 755 '$root/tmp/bin/git'; chmod 600 '$root/project/opencode.json' '$root/dist/index.html'")
+        let base_settings = if header.get_view("settingsGz") is .Some(gz) {
+            let encoded = gz.as_str() ?? ""
+            let bytes = std.enc.base64_decode_vec(encoded.clone(), .Standard) ?? []
+            let plain = std.compress.gzip.decompress(bytes.view_of(), 16_000_000) ?? []
+            std.text.from_utf8_slice(plain) ?? ""
+        } else {
+            field_text(header, "settings")
+        }
+        let settings_text = if root == "/p" { base_settings } else { base_settings.replace("/p/", "${root}/") }
+        std.sys.write_text("$root/data/settings.json", settings_text)?
+        // Scripts with literal /p paths are rewritten only in the fallback root.
+        if root == "/p" {
+            play.fixtures_script = "${play.script_root}/fixtures.sh"
+            play.snapshot_script = "${play.script_root}/snapshot.sh"
+        } else {
+            let fixtures = std.sys.Fs.read_text("${play.script_root}/fixtures.sh")?.replace("/p/", "${root}/")
+            std.sys.write_text("$root/fixtures.sh", fixtures)?
+            play.fixtures_script = "$root/fixtures.sh"
+            play.snapshot_script = "${play.script_root}/snapshot.sh"
+        }
+        if root != "/p" {
+            play.root = root.clone()
+        }
+        let env = std.sys.EnvMap.empty()
+        let path_env = "${root}/tmp/bin:/usr/local/bin:/usr/bin:/bin"
+        for (name,value) in [("PATH",path_env),("HOME","$root/home"),("TMPDIR","$root/tmp"),("LANG","C.UTF-8"),
+            ("OPENCHAMBER_DATA_DIR","$root/data"),("OPENCHAMBER_LOCAL_PERSISTENT","1"),("OPENCHAMBER_LOCAL_CLI_UI","1"),
+            ("OPENCHAMBER_LOCAL_SERVER_ID","parity-server"),("OPENCHAMBER_LOCAL_DIRECTORY","$root/project"),("OPENCHAMBER_LOCAL_UI_PASSWORD",PARITY_PASSWORD),
+            ("OPENCHAMBER_LOCAL_TOKEN",PARITY_TOKEN),("OPENCHAMBER_LOCAL_DIST","$root/dist")] { env = env.set(name,value)? }
+        let shared = std.sync.Shared.new_mutex(move play)
+        defer shared.release_mutex()
+        let code = provide { std.sys.Env.Fixed(move env), InstalledAt("$root/libexec/server"), NoSockets, GitFront(shared) } { launch() }
+        shared.with_mutex { mut done =>
+            for line in done.wrong { std.sys.Stdio.eprintln("DIFFERENT\t$line") }
+            std.sys.Stdio.eprintln("parity git: ${done.asked} requests, ${done.same} same, ${done.known} accepted, ${done.wrong.len()} different, ${done.skipped} skipped, server code $code")
+            assert code == 0 && done.asked > 0 && done.wrong.is_empty()
+        }
+    }
+}

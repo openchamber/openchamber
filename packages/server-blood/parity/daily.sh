@@ -10,7 +10,8 @@ group=${1:-settings}
 [[ -s cases/$group.jsonl ]] || { echo "No recorded requests for $group" >&2; exit 2; }
 log=$(mktemp)
 own=
-trap 'rm -f "$log"; [[ -z $own ]] || rm -rf "$own"' EXIT
+gitwrap=
+trap 'rm -f "$log"; [[ -z $own ]] || rm -rf "$own"; [[ -z $gitwrap ]] || rm -rf "$gitwrap"' EXIT
 rc=0
 # The test leaves a copy of its program, and it runs again as long as no source
 # changed. The requests are data and are read each time. Runs on the same code
@@ -26,6 +27,15 @@ if [[ $group == files ]]; then
   own=$(mktemp -d "$kept/.files.XXXXXX")
   run=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib
     --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp --bind "$HOME" "$HOME" --bind "$own" /p --chdir "$(cd .. && pwd -P)" --setenv PARITY_ROOT /p)
+elif [[ $group == git ]]; then
+  target=server/parity_git_tests.blood
+  own=$(mktemp -d "$kept/.git-root.XXXXXX"); gitwrap=$(mktemp -d "$kept/.git-wrap.XXXXXX"); server=$(cd .. && pwd -P)
+  printf '%s\n' '#!/bin/sh' '[ -n "${GIT_AUTHOR_DATE:-}" ] || export GIT_AUTHOR_DATE=2026-01-02T03:04:05Z' \
+    '[ -n "${GIT_COMMITTER_DATE:-}" ] || export GIT_COMMITTER_DATE=2026-01-02T03:04:05Z' 'exec /usr/lib/git-core/git "$@"' > "$gitwrap/git"
+  chmod 755 "$gitwrap/git"
+  run=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind "$gitwrap/git" /usr/bin/git --ro-bind /etc /etc
+    --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp
+    --bind "$HOME" "$HOME" --bind "$own" /p --chdir "$server" --setenv PARITY_GIT_ROOT /p)
 fi
 source ../nosync.sh
 code() { (cd .. && find server domains integration distribution dev.sh package.lock workspace.blood -type f ! -path '*/.blood/*' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16); }

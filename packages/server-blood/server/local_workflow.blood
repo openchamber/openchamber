@@ -104,7 +104,7 @@ priv fn workflow_scope(config:Access,owner:str) -> Option<ocflow.Scope>
 }
 
 priv fn local_workflow(config:Access,call:occaller.Call,pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> occaller.Reply
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,AutomationVM } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,AutomationVM } {
     let denied = occaller.finish(call,.Error(occaller.Failure { status:403,message:"Workflow access denied" }))
     let failed = occaller.finish(call,.Error(occaller.Failure { status:503,message:"Workflow runtime unavailable" }))
     if !(call.caller is .Agent) || call.directory != config.root || call.tool != team_tool(call.action) ||

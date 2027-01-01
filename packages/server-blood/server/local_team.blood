@@ -354,7 +354,7 @@ priv fn local_assignment(db: ocorchestrator.Db, owner: str, child: str, id: str,
 
 priv fn local_team_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, ocsquad.Files, occapabilities.Idna } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, ocsquad.Files, occapabilities.Idna } {
     if !config.managed || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() { return }
     // Completion events request a fresh probe. Recover a missed event on
     // reconnect without reading every idle follower's history every second.
@@ -425,7 +425,7 @@ priv fn local_team_current(config:Access, owner:str) -> bool
 
 priv fn local_team_replay(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, move parents: Set<str>, db: std.sync.Mutex<Vec<ocorchestrator.Host>>,
     timer: std.sync.Mutex<WatchTimer>)
-    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, occapabilities.Idna } {
+    needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, occapabilities.Idna } {
     provide { WatchDatabase(db,timer) } {
         for due in WatchStore.due(machine_time()) ?? [] {
             if due.provider.is_empty() { let _ = parents.insert(due.owner.clone()) }

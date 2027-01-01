@@ -59,7 +59,7 @@ priv fn node_session_lookup(req: http.Request) -> bool {
 // Use the very record that supplied the location. The session may move
 // between two Core requests, or the peer may have been revoked in between.
 priv fn node_session_here(req: http.Request, config: Access) -> http.Outcome
-    needs { http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
     let path = std.text.from_utf8_slice(req.path()) ?? return .Reply(transit())
     let id = request_chat(req)
     if !work_id(id) || path != "/api/session/$id" || !valid_profile(config) { return .Reply(chat_foreign()) }

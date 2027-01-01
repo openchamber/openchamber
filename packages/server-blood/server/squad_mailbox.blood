@@ -65,7 +65,7 @@ priv fn mail_files(config:Access) -> bool needs { std.sys.Fs,occapabilities.Idna
 }
 
 priv fn mail_exchange(config:Access,call:occaller.Call,row:std.json.Value,input:std.json.Value,fence:str) -> occaller.Reply
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,ocsquad.Files,occapabilities.Idna } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,ocsquad.Files,occapabilities.Idna } {
     let failed = occaller.finish(call,.Error(occaller.Failure { status:503,message:"No current squad answer from the hub. Check the claim and connection." }))
     let owner = field_text(squad_link(row),"remoteOwner")
     if !mail_action(call.action) || field_text(input,"squadId") != call.squad || field_text(row,"id") != call.session { return failed }
@@ -164,7 +164,7 @@ priv fn mail_append(mut slot:MailSlot,chunk:std.json.Value) -> bool {
 }
 
 priv fn mail_receive(config:Access,owner:str,action:str,input:std.json.Value) -> http.Response
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
     let denied = machine_turn_error(403,"node_refused","No current claim for this squad")
     let busy = problem(503,"Squad mailbox unavailable")
     let session = field_text(input,"sessionId")

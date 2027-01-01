@@ -212,7 +212,7 @@ priv fn durable_pending(profile: str) -> Option<PendingWeb> needs { std.sys.Fs }
 // Earlier queue files could omit the directory. Only a live lookup in
 // the launch project may assign one; the active UI folder is not proof.
 priv fn durable_directories(config: Access, doc: std.json.Value) -> Option<std.json.Value>
-    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     let .Object { keys, values } = queue_value(doc, "sessions") else { return .None }
     let sessions = std.json.object()
     for i in 0..keys.len() {
@@ -239,7 +239,7 @@ priv fn durable_directories(config: Access, doc: std.json.Value) -> Option<std.j
 
 // The profile lock spans the history read and the atomic replacement. No
 // dispatch is allowed until every queue owner can load the same receipt.
-priv fn durable_reconcile(config: Access, pending: PendingWeb) -> bool needs { http.Client, std.sys.Fs, std.os.Libc } {
+priv fn durable_reconcile(config: Access, pending: PendingWeb) -> bool needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     let path = "${config.profile.path}/message-queue.json"
     if !config.managed { return false }
     let doc = std.json.Value.parse_bytes(pending.raw.view_of()) ?? return false

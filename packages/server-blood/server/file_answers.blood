@@ -404,7 +404,7 @@ priv fn file_delete(req: http.Request, config: Access) -> http.Response needs { 
 
 priv fn file_answer(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     names: std.sync.Mutex<NameIndex>, writes: std.sync.Mutex<FileWrites>, opener: std.sync.Mutex<FileOpener>, git_env: std.sys.EnvMap) -> http.Outcome
-    needs { FileClone, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, ModelCollation } {
+    needs { ocrepo.Native, FileClone, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, ModelCollation } {
     if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
     if search_route(meta.route_id) || meta.route_id == 1780 { return file_search(req, meta, config, pages, names) }
     if meta.route_id == 18 { return file_raw(req, meta, config, pages) }
@@ -422,7 +422,7 @@ priv fn file_answer(req: http.Request, meta: http.RequestMeta, config: Access, p
         // The reactor hands uploads over before a worker could get one.
         1705 => problem(501, "Upload needs a direct HTTP/1.1 connection"),
         // A clone can take minutes and must not hold back saves either.
-        1709 => provide { std.sys.Env.Fixed(git_env.clone()) } { file_clone(req, config.options.home, config) },
+        1709 => provide { std.sys.Env.Fixed(git_env.clone()) } { file_clone(req, config.options.home, config, pages) },
         // Removing a large folder must not hold back saves.
         1704 => file_delete(req, config),
         1700 | 1701 | 1702 | 1703 => file_ordered(writes, { =>

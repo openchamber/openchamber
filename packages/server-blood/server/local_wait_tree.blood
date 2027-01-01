@@ -50,7 +50,7 @@ priv fn local_pull_current(config:Access,id:str,path:str) -> bool
 // Profile-owned worktrees cannot use queue_fetch: its linked-tree exception
 // is reserved for scheduled prompts. Limit this path to a journaled wake.
 priv fn local_pull_request(child:Access,post:ocwait.Post,part:str) -> Option<http.ClientResponse>
-    needs { http.Client,std.sys.Fs,std.os.Libc } {
+    needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc } {
     if !child.managed || child.session_tree_root.path.is_empty() || child.session_tree_root.path == child.root ||
         !lead_id(post.session) || child.watch_owner != post.session || !safe_id(post.message) || child.upstream == 0 || !queue_authorized(child) ||
         !session_tree_profile(child) || fork_root(child.session_tree_root.path) != child.session_tree_root ||

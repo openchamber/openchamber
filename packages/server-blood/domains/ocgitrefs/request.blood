@@ -47,6 +47,15 @@ priv fn text(body: std.json.Value, key: str) -> str {
 
 // These paths are lookup hints only. The host resolves and authorizes each
 // checkout independently, including a resumed integration's linked checkout.
+pub fn directory_required(op: Operation) -> str {
+    match op {
+        .Plan | .Run | .Abort | .Continue => "repoRoot is required",
+        .Conflicts => "directory is required",
+        .IntegrateDetails | .CherryPickStatus => "tempWorktreePath is required",
+        _ => "directory parameter is required"
+    }
+}
+
 pub fn directory(op: Operation, query: str, body: std.json.Value) -> str {
     match op {
         .Plan => text(body, "repoRoot"),

@@ -269,7 +269,7 @@ priv fn assist_run(config: Access, job: AssistJob) -> Option<str>
 }
 
 priv fn assist_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     if config.assist_root.path.is_empty() { return }
     while !queue.with_mutex({ mut q => q.stopped }) {
         let now = std.sys.Clock.now() / 1000000

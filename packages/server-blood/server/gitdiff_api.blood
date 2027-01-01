@@ -53,9 +53,6 @@ priv fn gitdiff_batch_lines(value: std.json.Value, nested: bool = false) -> u64 
 
 priv fn gitdiff_batch(req: http.Request, root: str) -> http.Response
     needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native } {
-    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-        return problem(415, "Expected application/json")
-    }
     let invalid = "paths must be 1 to 1000 non-empty strings"
     let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, invalid)
     let body = std.json.Value.parse(raw) ?? return problem(400, invalid)
@@ -86,7 +83,10 @@ priv fn gitdiff_api(req: http.Request, config: Access) -> http.Outcome
     needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native } {
     let route = req.route_id
     let batch = route == 82
-    if route < 80 || route > 82 || req.method() != (if batch { http.Method.Post } else { http.Method.Get }) {
+    let method = req.method()
+    let wrong = if batch { method != http.Method.Post }
+        else { method != http.Method.Get && method != http.Method.Head }
+    if route < 80 || route > 82 || wrong {
         return .Reply(problem(404, "Not found"))
     }
     let query = std.text.from_utf8_slice(req.query()) ?? return .Reply(problem(400, "Invalid query"))

@@ -84,8 +84,40 @@ priv fn clone_folder(remote: str) -> str {
     parts[parts.len()-1].trim()
 }
 
-priv fn file_clone(req: http.Request, home: str, config: Access) -> http.Response
-    needs { FileClone, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
+// As the planned clone of Git settings, run at once with the machine's Git and its own sign-ins.
+priv fn clone_now(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, remote: str, destination: str, identity: str) -> http.Response
+    needs { ocrepo.Native, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
+    let failed = problem(500, "Failed to clone repository")
+    let taken = problem(409, "Destination path already exists")
+    let ask = std.json.object()
+    ask.push("operation", .Str("clone"))
+    ask.push("remoteUrl", .Str(remote.clone()))
+    ask.push("destinationPath", .Str(destination.clone()))
+    ask.push("transportMode", .Str("system"))
+    ask.push("unverifiedConfirmed", .Bool(true))
+    if !identity.is_empty() { ask.push("gitIdentityId", .Str(identity.clone())) }
+    net_tidy(config, pages)
+    let op = match net_planned(config, pages, ask.finish()) {
+        .Ok(.Some(planned)) => planned,
+        .Ok(.None) => return failed,
+        .Err(fault) => return if fault.text == "Selected Git identity is unavailable" { problem(400, fault.text) }
+            else if fault.status == 400 { problem(400, "Repository URL is invalid") } else if fault.status == 409 { taken } else { failed },
+    }
+    if !net_room(pages, op) || !net_saved(op) {
+        pages.with_mutex { mut p => let _ = p.net_ops.remove(op.id) }
+        return failed
+    }
+    let done = match net_started(pages, op.id) { .Ok(now) => now, .Err(_) => return failed }
+    if done.state == "succeeded" { return file_said(200, "{\"success\":true,\"path\":${std.json.encode(destination)},\"output\":\"\"}") }
+    if done.state == "partial" && done.steps.contains("checked-out") {
+        return file_said(200, "{\"success\":false,\"state\":\"partial\",\"setupRequired\":true,\"path\":${std.json.encode(destination)},\"operationId\":${std.json.encode(done.id)},\"error\":\"Checkout retained. Open Git setup to finish; do not clone again.\"}")
+    }
+    if done.code == "CONFLICT" { return taken }
+    problem(500, if done.text.is_empty() { "Failed to clone repository" } else { net_redacted(net_redacted(done.text, remote), destination) })
+}
+
+priv fn file_clone(req: http.Request, home: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { ocrepo.Native, FileClone, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
     let body = file_object(req)
     if (body.get("unverifiedConfirmed") ?? .Null) != .Bool(true) {
         return file_said(409, r#"{"code":"GIT_NETWORK_OPERATION_REQUIRED","error":"Use a planned clone with explicit transport selection, or explicitly confirm unverified System Git."}"#)
@@ -121,6 +153,7 @@ priv fn file_clone(req: http.Request, home: str, config: Access) -> http.Respons
             .Ok(_) => return problem(409, "Destination path already exists"),
             .Err(fault) => if fault.code != std.os.ENOENT { return problem(500, "Failed to clone repository") },
         }
+        if !folder_fixed(config) { return clone_now(config, pages, remote, destination, id) }
         if path_rooted(source) || !clone_endpoint(source) { return problem(400, "Repository URL is invalid") }
     }
     if clone_author(config,id).is_none() { return problem(400, "Selected Git identity is unavailable") }
