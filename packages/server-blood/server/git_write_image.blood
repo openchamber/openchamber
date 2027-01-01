@@ -175,15 +175,7 @@ priv fn integrate_git_failed(path: str, args: str, detail: str) -> str {
 }
 
 // The old server knows "~" in most folders, which then needs the home folder here.
-priv fn write_dir_target(raw: str, home: str = "") -> str needs { std.sys.Fs } {
-    let trimmed = raw.trim()
-    if !home.is_empty() && (trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\")) {
-        trimmed = if trimmed.len() > 2 { "$home/${trimmed[2..trimmed.len()]}" } else { home.clone() }
-    }
-    if trimmed.starts_with("/") { return std.path.normalize(trimmed.clone()) }
-    let cwd = std.sys.Fs.resolve("/proc/self/cwd") ?? "/"
-    std.path.normalize(std.path.join(cwd, trimmed.clone()))
-}
+priv fn write_dir_target(raw: str, home: str = "") -> str needs { std.sys.Fs } { ocdirlock.asked(raw, home) }
 
 priv fn write_dir_error(target: str) -> str needs { std.sys.Fs, std.os.Libc } {
     let fault = git_folder_fault(target)

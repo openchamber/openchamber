@@ -1,5 +1,23 @@
 namespace server
 
+test "the whole set of plugins fits the command line and the variables of Windows" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        let config = file_fixture("windows-line")?
+        defer cleanup_fixture(config.clone())
+        config.opencode_binary = "/app/opencode-server/serve.mjs"
+        config.shell_generation = "0123456789abcdef0123456789abcdef"
+        config.limit_generation = config.shell_generation.clone()
+        config.limit_token = "${config.shell_generation}${config.shell_generation}"
+        let limits = ocprocess.RetryPlugin { config: "{\"plugins\":[${std.json.encode("${config.profile.path}/$LIMIT_PLUGIN")}]}" }
+        let .Some(plugin) = environment_plugin(config, move limits) else { assert false; return }
+        assert team_plugin(config, mut plugin)
+        // Less would mean that some plugin is missing here.
+        assert plugin.preload.len() > 80000 && plugin.preload.contains(SECRET_PRELOAD)
+        assert ocprocess.windows_line("C:/Program Files/OpenChamber/resources/openchamber-native/libexec/opencode-server", plugin).len() < 32767
+        for line in ocprocess.preload_lines(plugin.preload) { assert line.len() < 32767 }
+    }
+}
+
 test "managed Core plugin uses the current role, protects other sessions and routes peer messages" {
     provide { std.sys.Host } {
         let home = std.r#test.TempDir.with_prefix("oc-lead-policy")?
