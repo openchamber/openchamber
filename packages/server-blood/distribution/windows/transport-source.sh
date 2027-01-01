@@ -16,5 +16,6 @@ cp "$here"/overlay/domains/ocdirlock/{nt.c,windows.c,rename.c,winfs.c,machine.c,
 cp "$here"/git-transport/plat/*_windows.go plat/
 cp "$root/integration/git-live-sdk/transport.go" "$here"/git-transport/*_windows.go \
   "$root"/server/{external_core,git_fetch,git_ssh,git_tools_windows,theme_http,project_context}.go \
-  "$root"/server/{space_io,space_notes}.go \
+  "$root"/server/{space_io,space_notes,node_carry,realtime_proxy}.go \
   "$root"/server/push_*.go .
+cp "$root"/server/control_pin.c .
