@@ -169,7 +169,7 @@ priv fn node_admission(req: http.Request, fields: http.ClientHeaders, config: Ac
     needs { std.sys.Clock, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc } {
     if authorized(fields,config.token) || browser_authorized(fields,session,false) { return .Proceed }
     if fields.get("cookie").is_some() && browser_authorized(forward_without_authorization(fields),session,false) { return .Proceed }
-    if hub(req,config).is_some() { return .Reply(transit()) }
+    if !space_route(req.route_id) && hub(req,config).is_some() { return .Reply(transit()) }
     .Reply(json(401,r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
 }
 
