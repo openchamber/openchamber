@@ -86,6 +86,40 @@ export const awayScenes = ({ repository, open, git }: Helpers): { [name: string]
     play.passed('asked', (item) => item.path.startsWith('/api/guests') || (item.method !== 'GET' && item.path.startsWith('/api/session')));
     await end();
   },
+  'an extension starts a chat on another machine': async (play) => {
+    const { id, end } = await added(play);
+    const at = `${NODES}/${id}/guests/lab-tool`;
+    const answer = (where: string, status: number, body: Json) => play.door.answers.set(where, { status, type: 'application/json', body: JSON.stringify(body) });
+    const catalog = (requested: string[], granted: string[], more: { [name: string]: Json } = {}) => answer('/api/guests', 200, { guests: [{ ...GUEST, capabilities: { requested, granted }, ...more }] });
+    const chat = (directory: string, more: { [name: string]: Json } = {}) => answer('/api/openchamber/sessions', 200, { sessionId: 'ses_far_1', directory, promptDispatched: false, ...more });
+    const item = { providerId: 'lab', id: 'LAB-7', title: 'Broken door', url: 'https://lab.example.com/a/7' };
+    const start = async (step: string, payload: { [name: string]: Json }, directory = '/p/project', message: { [name: string]: Json } = {}) => {
+      await play.ask(step, play.hub, 'POST', `${at}/start-session`, { body: { directory, message: { channel: 'openchamber.sdk', v: 1, type: 'start-session', id: 'one', payload: { ...item, ...payload }, ...message } } });
+      play.passed(`${step}: asked`, (call) => call.path.startsWith('/api/openchamber/sessions'));
+    };
+    catalog(['sessions', 'prompt'], ['sessions', 'prompt']); chat('/p/project');
+    answer('/api/openchamber/sessions/ses_far_1/links', 200, { ok: true }); answer('/api/openchamber/sessions/ses_far_1/send', 200, { ok: true });
+    await start('not allowed yet', {});
+    await play.ask('allow', play.hub, 'PUT', `${at}/chat-permission`, { body: { allowed: true, storageId: 'store-1' } });
+    await start('quiet', {});
+    await start('with words', { text: 'Look at it', kind: 'issue', author: 'sam', data: { a: [1, null] }, navigation: 'open' });
+    await start('a pull request', { kind: 'pull', branches: { head: 'feature/x', base: 'main' } });
+    await start('no such project', { projectId: 'prj_nothing' });
+    await start('no such folder', {}, '/p/none');
+    await start('no such worktree', { worktree: { kind: 'existing', directory: '/p/none' } });
+    for (const [name, body] of [['other version', { v: 2 }], ['other channel', { channel: 'x' }], ['no id', { id: '' }], ['odd provider', { payload: { ...item, providerId: 'Lab Tool' } }], ['no title', { payload: { ...item, title: ' ' } }], ['odd worktree', { payload: { ...item, worktree: { kind: 'new', name: 'x', other: 1 } } }]] as [string, { [key: string]: Json }][]) await start(name, {}, '/p/project', body);
+    chat('/p/tree', { worktree: { path: '/p/tree', name: 'tree', branch: 'tree' } });
+    await start('in a new worktree', { worktree: { kind: 'new', name: 'tree', baseBranch: 'main' }, text: 'Go' });
+    answer('/api/openchamber/sessions', 409, { partialAction: 'worktree-created', directory: '/p/tree', error: 'No chat' });
+    await start('the worktree without a chat', { worktree: { kind: 'new', name: 'tree' } });
+    answer('/api/openchamber/sessions', 500, { error: 'x' }); await start('no chat', {});
+    chat('/p/project'); answer('/api/openchamber/sessions/ses_far_1/links', 409, { error: 'x' }); await start('not linked', { text: 'Go' });
+    answer('/api/openchamber/sessions/ses_far_1/links', 200, { ok: true }); answer('/api/openchamber/sessions/ses_far_1/send', 502, { error: 'x' }); await start('not sent', { text: 'Go' });
+    for (const [name, requested, granted, more] of [['may not write', ['sessions'], ['sessions'], {}], ['may not start', ['prompt'], ['prompt'], {}], ['waits for a permission', ['sessions', 'storage'], ['sessions'], {}],
+      ['switched off', ['sessions'], ['sessions'], { enabled: false }], ['installed again', ['sessions'], ['sessions'], { storageId: 'store-9' }]] as [string, string[], string[], { [key: string]: Json }][]) { catalog(requested, granted, more); await start(name, { text: 'Go' }); }
+    answer('/api/guests', 500, { error: 'x' }); await start('no list', {});
+    await end();
+  },
   'secret cards of another machine': async (play) => {
     const { id, end } = await added(play);
     const at = `${NODES}/${id}/secret`;
