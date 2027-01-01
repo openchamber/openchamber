@@ -1084,7 +1084,8 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                             }
                         }
                         if active {
-                            match move review_wake.recv_timeout(250000000) {
+                            let rest = reviews.with_mutex { mut owner => if owner.store is .Some(store) { store.rest(machine_time(),250) } else { 250 } }
+                            match move review_wake.recv_timeout(std.num.max(rest,10) * 1000000) {
                                 .Err(.Timeout) => (),
                                 .Ok(_) => (),
                                 _ => break,
