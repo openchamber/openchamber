@@ -159,7 +159,7 @@ Time until OpenCode is ready, median. Linux is one machine with 3 runs of each o
 | macOS | new | 1862 ms | 784 ms |
 | macOS | used before | 1618 ms | 601 and 587 ms |
 | Windows | new | 40 to 50 s | 5.7 to 6.0 s |
-| Windows | used before | 55 s | 4.6 to 4.8 s |
+| Windows | used before | 48 to 55 s | 4.6 to 4.8 s |
 
 ## Different on purpose
 
