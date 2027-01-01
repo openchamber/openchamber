@@ -658,6 +658,7 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         if stopped { return }
         if wanted {
             let answer = opencode_restart(config, pages, children, server)
+            let why = std.text.from_utf8_lossy(answer.body.as_bytes())
             let down = pages.with_mutex { mut p =>
                 p.opencode.restarting = false
                 opencode_answer(mut p, answer)
@@ -665,7 +666,9 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             }
             server.wake()
             if down && first {
-                std.sys.Stdio.eprintln("Failed to start OpenCode: ${pages.with_mutex({ mut p => p.opencode.error.clone() })}")
+                let said = pages.with_mutex { mut p => p.opencode.error.clone() }
+                // Some refusals are only in the answer.
+                std.sys.Stdio.eprintln("Failed to start OpenCode: ${if said.is_empty() { why } else { said }}")
                 std.sys.Stdio.eprintln("Continuing without OpenCode integration...")
             }
             first = false

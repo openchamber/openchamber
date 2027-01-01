@@ -225,7 +225,7 @@ stage_tools=()
 node=/usr/bin/node
 if $install_store; then
   node=${OC_NIX_NODE:?}
-  stage_tools=("${OC_NIX_LOADER:?}" "${OC_NIX_LIB:?}" "${OC_NIX_SHELL:?}" "${OC_NIX_SHA256SUM:?}")
+  stage_tools=("${OC_NIX_LOADER:?}" "${OC_NIX_LIB:?}" "${OC_NIX_SHELL:?}")
 fi
 bash isolated.sh bun --no-install "$here/stage.mjs" "$work/native" "$ui" "$work/install" "${OC_NATIVE_PREFIX:-}" "$work/lib" "${OC_PRIVATE_WORKFLOW:-paired}" "${stage_tools[@]}"
 oc_mark "OpenCode server"
