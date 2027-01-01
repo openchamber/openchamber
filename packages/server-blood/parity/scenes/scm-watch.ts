@@ -17,7 +17,7 @@ const add = (name: string, states: Record<string, Json>[], steps: (id: string) =
     { world: { ...world, ...graph, ...more.world } as World, mine: id, skip: 'tracked-items|lock\\.guard|^GET /api/session/', files: { 'data/pr-watch.json': null, ...repository({ origin: url('github') }), ...(more.out ? {} : signedIn([['github', one]])) } });
   out.push({ ...scn, core: { [`GET /api/session/${id}`]: { json: row }, [`GET /api/session/${id}/message`]: { json: { data: [], cursor: {} } }, 'GET /api/session/active': { json: { data: {} } }, [`POST /api/session/${id}/prompt`]: { json: { data: {} } }, 'GET /api/experimental/job': { json: { data: [] } } } });
 };
-const control = (id: string, action: string, input: Record<string, Json>, settle = 0): Step => ({ method: 'POST', target: '/api/openchamber/control', body: { action, sessionID: id, callerSessionID: id, input }, settle });
+const control = (id: string, action: string, input: Record<string, Json>, settle = 0): Step => ({ method: 'POST', target: '/api/openchamber/control', body: { action, contextSessionId: id, contextDirectory: '/p/project', input }, settle });
 const list: Step = { target: '/api/pr-watch' };
 const watch = (id: string, more: Record<string, Json> = {}, settle = 4000) => control(id, 'pr.watch', { url: pr, ...more }, settle);
 add('nothing happens', [{}], (id) => [watch(id, {}, 1500), list, control(id, 'wait.list', {}), control(id, 'pr.unwatch', { url: pr }), list]);

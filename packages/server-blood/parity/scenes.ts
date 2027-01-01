@@ -222,6 +222,9 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const hide = (text: string) => marks.reduce((all, [mark, name]) => all.replaceAll(mark, name), text)
     .replace(/(\\"at\\":)\d{13}/g, '$1\\"<now ms>\\"')
     .replace(/\bidentity-\d{13}-[a-z0-9]+/g, 'identity-<id>')
+    // Both hold the random id of the repository.
+    .replace(/worktree_[\w-]{43}(?![\w-])/g, 'worktree_<id>')
+    .replace(/("inputDigest":")[0-9a-f]{64}/g, '$1<digest>')
     .replace(/plugin-([0-9a-f]{16})/g, (whole, tag) => (pluginTags.includes(tag as string) ? whole : 'plugin-<random>'));
   const plain = (value: Json) => JSON.parse(hide(JSON.stringify(value)).replaceAll(token, '<session>').replaceAll(key, '<session hash>').replaceAll(uuid, '<uuid>').replace(moment, (text) => (Math.abs(Number(text) - Date.now()) < 300_000 ? '<now>' : text))) as Json;
   return { answers: plain(answers), asked: plain(asked.filter((item) => ours(item.body) && !hush?.test(item.body) && !skip?.test(`${item.method} ${item.url}`)).map(unseal).map(phones)
