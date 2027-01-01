@@ -65,6 +65,7 @@ pub fn Directory.announce(mut d: Directory, payload: std.json.Value, before: Liv
         _ => return out,
     }
     let running = !(status is .Idle)
+    if running { d.seek_start(id) }
     let label = match status { .Idle => "idle", .Busy => "busy", .Retrying(_) => "retry" }
     if running && started.is_none() { started = d.started_at(id) }
     out.each.push(status_notice(id, label, retry_metadata(status), started, now_ms))
@@ -100,9 +101,16 @@ pub fn Directory.adopted(mut d: Directory, changes: Vec<Change>, now_ms: u64) ->
         } else {
             out.push(status_notice(id, "busy", reported_metadata(d, id), .None, now_ms))
             out.push(phase_notice(id, "busy"))
+            d.seek_start(id)
         }
     }
     out
+}
+
+/// The notice of a start that was just looked up.
+pub fn Directory.restored(d: Directory, id: str, now_ms: u64) -> Option<str> {
+    let label = match d.status(id) { .Idle => return .None, .Busy => "busy", .Retrying(_) => "retry" }
+    .Some(status_notice(id, label, reported_metadata(d, id), d.started_at(id), now_ms))
 }
 
 /// Two seconds after a turn its session is plainly idle again.

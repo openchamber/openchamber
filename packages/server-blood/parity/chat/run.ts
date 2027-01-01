@@ -2,6 +2,7 @@
 //   bun chat/run.ts twice  <old checkout>                    the old server against itself: what differs is noise
 //   bun chat/run.ts record <old checkout> <cases.jsonl>      writes what the old server did
 //   bun chat/run.ts check  <old checkout> <cases.jsonl> <server binary>
+// --report <file.md> writes a row per address of the group.
 // Options: --only <regexp>, --jobs <n>, --out <file with every difference>, --accepted <file>
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -14,6 +15,7 @@ const only = new RegExp(option('only') ?? '');
 const jobs = Number(option('jobs') ?? 6);
 const out = option('out');
 const acceptedPath = option('accepted');
+const reportPath = option('report');
 const [mode = '', old = '', casesPath = '', binary = ''] = args;
 if (!['twice', 'record', 'check'].includes(mode) || !old || (mode !== 'twice' && !casesPath) || (mode === 'check' && !binary)) throw new Error('Usage: see the head of chat/run.ts');
 
@@ -86,7 +88,21 @@ if (mode === 'check' || mode === 'record' && existsSync(casesPath)) for (const l
 const accepted = new Map<string, string[]>();
 if (acceptedPath && existsSync(acceptedPath)) for (const line of readFileSync(acceptedPath, 'utf8').split('\n')) { if (!line || line.startsWith('#')) continue; const [id = '', what = ''] = line.split('\t'); accepted.set(id, [...accepted.get(id) ?? [], what]); }
 const wrong: string[] = [];
-const requests = new Map<string, { asked: number; scenes: Set<string>; wrong: number }>();
+// Addresses of the group, as the list of the old server names them.
+type Row = { asked: number; scenes: Set<string>; roles: Set<string>; wrong: number; accepted: number };
+const requests = new Map<string, Row>();
+const routes = readFileSync(path.join(import.meta.dir, '../../lab/routes/old-server.tsv'), 'utf8').split('\n').map((line) => line.split('\t')).filter((cells) => cells[0]?.startsWith('06 '))
+  .map(([, method = '', where = '']) => ({ name: `${method} ${where}`, method: method === 'WS' ? 'GET' : method, fixed: !where.includes('{'), test: new RegExp(`^${where.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{[^}]*\}/g, '[^/]+')}/?$`) }))
+  .sort((a, b) => Number(b.fixed) - Number(a.fixed));
+const asks = (step: Scene['steps'][number] | undefined): Ask[] => (!step ? [] : 'together' in step ? step.together : 'path' in step ? [step as Ask] : []);
+const row = (ask: Ask): Row => {
+  const [method = 'GET', where = ''] = 'socket' in ask ? ['GET', ask.path] : show({ ...ask, as: 'owner' }).split(' ');
+  const plain = where.split('?')[0] as string;
+  const name = routes.find((item) => item.method === method && item.test.test(plain))?.name ?? `${method} ${plain}`;
+  const line = requests.get(name) ?? { asked: 0, scenes: new Set(), roles: new Set(), wrong: 0, accepted: 0 };
+  requests.set(name, line);
+  return line;
+};
 const todo = [...chosen];
 let played = 0;
 await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async () => {
@@ -100,17 +116,22 @@ await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async ()
       const mine = accepted.get(scene.id) ?? [];
       const found = compare(first, second);
       for (const item of found) if (!mine.includes(item)) wrong.push(`${scene.id}\t${item}`);
+      // "12 GET /path as role status: …" belongs to step 12.
+      for (const item of found) { const at = Number(/^(\d+) /.exec(item)?.[1] ?? 0); if (at > 0) for (const ask of asks(scene.steps[at - 1])) row(ask)[mine.includes(item) ? 'accepted' : 'wrong'] += 1; }
       for (const item of mine) if (!found.includes(item)) wrong.push(`${scene.id}\t${item}\tsame again, remove it from the accepted list`);
-      for (const step of scene.steps.flatMap((item) => ('together' in item ? item.together : 'path' in item ? [item as Ask] : []))) {
-        const name = show({ ...step, as: 'owner' }).split('?')[0] as string;
-        const row = requests.get(name) ?? { asked: 0, scenes: new Set<string>(), wrong: 0 };
-        row.asked += 1; row.scenes.add(scene.id); requests.set(name, row);
-      }
+      for (const ask of scene.steps.flatMap(asks)) { const line = row(ask); line.asked += 1; line.scenes.add(scene.id); line.roles.add(ask.as ?? 'owner'); }
     } catch (error) { wrong.push(`${scene.id}\tbroke: ${String((error as Error).message).slice(0, 1200)}`); }
   }
 }));
 if (mode === 'record') writeFileSync(casesPath, `${[...recorded.values()].filter((item) => scenes.some((scene) => scene.id === item.scene)).sort((a, b) => (a.scene < b.scene ? -1 : 1)).map((item) => JSON.stringify(item)).join('\n')}\n`);
 wrong.sort();
+if (reportPath) {
+  const body = [...routes].sort((a, b) => (a.name.slice(a.name.indexOf(' ')) < b.name.slice(b.name.indexOf(' ')) ? -1 : 1)).map(({ name }) => {
+    const line = requests.get(name);
+    return `| \`${name}\` | ${line?.asked ?? 0} | ${line?.scenes.size ?? 0} | ${[...line?.roles ?? []].sort().join(', ') || 'none'} | ${line?.wrong ?? 0} | ${line?.accepted ?? 0} |`;
+  });
+  writeFileSync(reportPath, `| Address | Requests | Scenes | Callers | Differences | Accepted |\n|---|---:|---:|---|---:|---:|\n${body.join('\n')}\n`);
+}
 if (out) writeFileSync(out, `${wrong.join('\n')}\n`);
 for (const line of wrong.slice(0, 80)) console.log(line.slice(0, 700));
 if (wrong.length > 80) console.log(`… ${wrong.length - 80} more${out ? ` in ${out}` : ', use --out'}`);

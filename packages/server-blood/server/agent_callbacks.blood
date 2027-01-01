@@ -76,6 +76,9 @@ priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Acces
         return call_reply(occaller.finish(call, .Error(occaller.Failure { status: answer.status, message: field_text(data, "error"),
             code: field_text(data, "code"), partial_action: field_text(data, "partialAction"), session: field_text(data, "sessionId"), directory: field_text(data, "directory") })))
     }
+    if (call.action == "session.archive" || call.action == "session.stop") && callback_owned(config, call) is .Some(reason) {
+        return call_reply(occaller.finish(call, .Error(reason.clone())))
+    }
     let scoped = if call.directory.is_empty() { config.clone() } else { service_scope(config, call.directory) }
     call.directory = scoped.root.clone()
     let none: Option<AgentTransfer> = .None
@@ -84,6 +87,16 @@ priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Acces
     provide { AnswerGate(meta, pages) } {
         call_reply(local_team_action(scoped, call, pages, queue, quota, transfer))
     }
+}
+
+// Archive and stop reach only the chats the calling chat made as its own work.
+priv fn callback_owned(config: Access, call: occaller.Call) -> Option<occaller.Failure> needs { http.Client } {
+    let id = service_text(call.input, "sessionId")
+    if id.is_empty() { return .Some(occaller.Failure { status: 400, message: "sessionId is required" }) }
+    let row = control_exists(config, id) catch { ServiceStop { status, message, code, .. } => return .Some(occaller.Failure { status, message, code }) }
+    let link = queue_value(queue_value(row, "metadata"), "openchamber")
+    if field_text(link, "kind") == "operator-child" && field_text(link, "parentID") == call.session { return .None }
+    .Some(occaller.Failure { status: 403, message: "$id is not a session you created with ownWork" })
 }
 
 // What a permission hook sends, as the old schema read it.

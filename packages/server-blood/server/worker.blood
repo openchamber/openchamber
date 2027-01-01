@@ -196,6 +196,10 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             if !auto { return forward(req, meta, config, pages, home) }
         }
         if meta.route_id == 31 {
+            if web_json_typed(req.header("content-type") ?? "") && !req.body_bytes().is_empty() {
+                let value = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Reply(web_broken(400))
+                if !value.is_object() && !value.is_array() { return .Reply(web_broken(400)) }
+            }
             let id = req.param(0) ?? ""
             let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
             let header = if directory_present(req) { req.header("x-opencode-directory") ?? "" } else { "" }

@@ -39,6 +39,20 @@ To replay one cause, run its requests from the report. The `tpbt1_` token replay
 PARITY=$PWD/out/found.json.run-0.json bunx tear test parity.tear.ts --replay <token>
 ```
 
+## Sessions, queue and drafts
+
+This group is about what happens over time: a queue that waits for a turn, events, a restart in the middle. It has its own player in `chat/`:
+
+```sh
+parity/daily.sh sessions                          # recorded old answers against a new build, needs the old checkout for its OpenCode stand-in rules
+parity/chat.sh twice --only '^queue-'             # old against old: what differs is noise
+parity/chat.sh record --only '^queue-slow-send$'  # after you changed a scene
+```
+
+A scene in `chat/scenes/` starts chats in `chat/opencode.ts`, an OpenCode stand-in that keeps them in memory, then lists steps: requests, turns that begin and end, a restart, a second connection. `chat/play.ts` runs one scene in its own namespace and writes down answers, files, events, requests to OpenCode. `chat/run.ts` compares two such records. `--only`, `--jobs`, `--out` and `OLD`, `BLOOD` work with each command.
+
+Events are compared in order. Two kinds are compared as sets, because their order against the turn is chance in the old server too: notes about a chat (`aside`) and writes of such notes (`marks`).
+
 ## How it works
 
 | File | Owns |

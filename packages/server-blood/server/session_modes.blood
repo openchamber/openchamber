@@ -156,8 +156,9 @@ priv fn mode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
         }
         let archive = pages.with_mutex { mut p => p.connected && std.mem.replace(mut p.modes.archive, false) }
         if archive { archive_migrate(opencode_here(config, pages)) }
+        if pages.with_mutex({ mut p => p.activity.seeks_starts() }) { turn_starts(opencode_here(config, pages), pages) }
         if jobs.is_empty() && !tell {
-            bells_rest(bells, .Modes, !pages.with_mutex({ mut p => mode_calls(p.modes, machine_time(), p.connected) }), 20000000)
+            bells_rest(bells, .Modes, !pages.with_mutex({ mut p => p.activity.seeks_starts() || mode_calls(p.modes, machine_time(), p.connected) }), 20000000)
             continue
         }
         let here = opencode_here(config, pages)

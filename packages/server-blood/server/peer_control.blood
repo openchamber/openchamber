@@ -128,6 +128,8 @@ priv fn peer_create(req: http.Request, call: occaller.Call, config: Access, meta
             let id = field_text(std.json.Value.parse(reply.json) ?? .Null,"sessionId")
             if safe_id(id) { workflow_load(pages,id,true) }
         }
-        json(reply.status,reply.json.clone())
+        if reply.status != 200 { return json(reply.status,reply.json.clone()) }
+        let receipt = std.json.Value.parse(reply.json) ?? return json(reply.status,reply.json.clone())
+        json(200,marks_without(marks_without(receipt,"baselineIdleRecordId"),"resumedOwnWork").encode())
     }
 }

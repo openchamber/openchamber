@@ -241,7 +241,7 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
         if cards_calls(p) { bells_ring(bells,.Cards); rung = true }
         if places_calls(config,p) { bells_ring(bells,.Places); rung = true }
         if warming_calls(p,now) { bells_ring(bells,.Warming); rung = true }
-        if mode_calls(p.modes,now,p.connected) { bells_ring(bells,.Modes); rung = true }
+        if p.activity.seeks_starts() || mode_calls(p.modes,now,p.connected) { bells_ring(bells,.Modes); rung = true }
         if page_calls(p.page_work,now) { bells_ring(bells,.Pages); rung = true }
         if search_calls(p) { bells_ring(bells,.Search) }
     }

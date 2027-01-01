@@ -330,7 +330,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
                 queue.with_mutex { mut owner => turn_event(mut owner.turns, busy, at, machine_time()) }
             }
             live_event(mut e, delivery, busy, now)
-            show_notices(mut e, heard.each, delivery.audience)
+            show_notices(mut e, heard.each, delivery.audience, field_text(busy,"type") == "session.execution.started")
             show_notices(mut e, heard.changed)
         }
     }
@@ -383,7 +383,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
         queue.with_mutex { mut owner => context_enqueue(mut owner, payload, accepted.directory) }
     }
     live_event(mut e, delivery, payload, now)
-    show_notices(mut e, heard.each, delivery.audience)
+    show_notices(mut e, heard.each, delivery.audience, field_text(payload,"type") == "session.execution.started")
     show_notices(mut e, heard.changed)
 }
 

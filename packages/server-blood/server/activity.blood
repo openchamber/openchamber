@@ -15,10 +15,10 @@ priv fn observe_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: st
 
 // Not kept for a reconnect: the client then reads the status itself.
 // `folder` also reaches the sockets that follow one folder.
-priv fn show_notices(mut e: Events, notices: Vec<str>, folder: str = "") {
+priv fn show_notices(mut e: Events, notices: Vec<str>, folder: str = "", begins: bool = false) {
     for payload in notices {
         let frame = "{\"type\":\"event\",\"directory\":\"global\",\"payload\":$payload}"
-        let plain = if folder.is_empty() { "" } else { notice_plain(payload) }
+        let plain = if folder.is_empty() { "" } else if begins { payload.clone() } else { notice_plain(payload) }
         for peer in mut e.sockets {
             if !peer.ready { continue }
             if peer.folder.is_empty() { event_frame(mut peer, frame) }
@@ -27,7 +27,7 @@ priv fn show_notices(mut e: Events, notices: Vec<str>, folder: str = "") {
     }
 }
 
-// A socket of one folder has not seen the turn begin.
+// A socket of one folder learns the start only from the event that begins the turn.
 priv fn notice_plain(payload: str) -> str {
     if !payload.contains("\"turnStartedAt\"") { return payload.clone() }
     let doc = std.json.Value.parse(payload) ?? return payload.clone()

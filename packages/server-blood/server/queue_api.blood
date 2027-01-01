@@ -1639,7 +1639,13 @@ priv fn queue_submit(config: Access, owner: std.sync.Shared<std.sync.Mutex<Queue
     if !queue_select(config, owner, pages,t, raw, false, data) { return .Rejected }
     if !synthetic.is_empty() {
         if !queue_commit_revert(config, owner, t) { return .Rejected }
-        if goal.is_object() && !queue_goal(config, owner, t, goal, text) { return .Rejected }
+        if goal.is_object() {
+            if !queue_goal(config, owner, t, goal, text) { return .Rejected }
+            let saved = service_session(config, t.session) catch { ServiceStop { .. } => std.json.Value.Null }
+            let folder = field_text(queue_value(saved, "location"), "directory")
+            let event = "{\"type\":\"openchamber:session-metadata\",\"properties\":{\"sessionID\":${std.json.encode(t.session)},\"metadata\":${queue_value(saved, "metadata").encode()}}}"
+            if !folder.is_empty() { pages.with_mutex { mut p => p.folder_events.push((folder.clone(), event)) } }
+        }
         for entry in synthetic {
             if !(queue_post(config, owner, t, "synthetic", entry) is .Accepted) { return .Rejected }
         }

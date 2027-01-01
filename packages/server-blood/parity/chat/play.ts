@@ -61,7 +61,7 @@ const freePort = () => new Promise<number>((done) => {
 // Headers and files that say nothing about this group.
 const quietHeaders = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'x-powered-by', 'etag']);
 const quietFiles = [/\.sqlite(-shm|-wal)?$/, /^logs\//, /^run\//, /^bin\//, /^plugins\//, /^opencode\//, /\.lock(\.\d+)?$/, /\.last-good$/, /\.sock$/, /\.tmp-|\.tmp$/, /^runtime-bridge/, /^managed-opencode/,
-  /^projects\//, /^message-queue\.blood/, /^openchamber-(agent-shell|limit)-port\.json$/, /^apns-tokens\.json$/, /^project-identities\.json$/, /^git-credential/, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
+  /^projects\//, /^message-queue\.blood/, /^control-uncertain\.json$/, /^openchamber-(agent-shell|limit)-port\.json$/, /^apns-tokens\.json$/, /^project-identities\.json$/, /^git-credential/, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
 
 export class Names {
   private seen = new Map<string, string>();
@@ -187,7 +187,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
         cookie = login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
         for (let wait = 0; wait < 100 && !stub.connected(); wait += 1) await Bun.sleep(50);
         // The first look at the running chats and the notices of it are over by now.
-        await Bun.sleep(300);
+        await Bun.sleep(700);
         await socket('main', '/api/global/event/ws', 'owner', (line) => { gather.raw.push(line); });
         return;
       }

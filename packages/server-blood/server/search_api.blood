@@ -31,7 +31,7 @@ priv fn search_stop(mut owner: SearchOwner) {
 }
 
 priv fn search_valid(owner: SearchOwner, config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
-    !owner.stopped && !owner.root.is_empty() && owner.root == config.root && owner.root.trim() == owner.root &&
+    !owner.stopped && !owner.root.is_empty() && (owner.root == config.root || owner.root == config.queue_root) && owner.root.trim() == owner.root &&
         config.profile.path == owner.profile && valid_profile(config)
 }
 

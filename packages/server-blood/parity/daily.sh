@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # The daily check: recorded requests against the whole Blood server in memory.
 #   daily.sh [--accept] settings
+#   daily.sh sessions [options of chat/run.ts]
 # --accept writes the differences it found into cases/<group>.accepted.tsv. Read them before you commit.
 set -euo pipefail
 cd "$(dirname "$0")"
 accept=
 if [[ ${1:-} == --accept ]]; then accept=1; shift; fi
 group=${1:-settings}
+# This group keeps connections and time of its own, so it runs the built server.
+if [[ $group == sessions ]]; then shift; exec ./chat.sh check "$@"; fi
 [[ -s cases/$group.jsonl ]] || { echo "No recorded requests for $group" >&2; exit 2; }
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
