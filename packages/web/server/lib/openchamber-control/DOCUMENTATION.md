@@ -886,10 +886,12 @@ constructor retains its existing `Object.assign` behavior.
   pass that session as `promptedBySessionId` (except a send to the caller
   itself). The session service records it on the prompt's message as
   `metadata.openchamber.promptedBy { sessionID, title }`, and the transcript
-  links back to the sender under that message. The title is read when the
+  links back to the sender under that message. The receiving agent is told the
+  same (`../agent-tool/DOCUMENTATION.md`, *Telling an agent who sent a
+  prompt*). The title is read when the
   prompt goes out; a failed read records the id alone. A slash-command
   prompt goes through `session.command`, which takes no metadata, so it
-  carries no link.
+  carries no link and the agent is not told.
 - `work.name` names the task the session (default: the calling one) works on
   (`../openchamber-sessions/work-naming.js`, wired through the `workNaming`
   dependency; without it the action answers 503). In a linked worktree it sets

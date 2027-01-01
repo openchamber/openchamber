@@ -61,6 +61,7 @@ import { MEMORY_ONLY_PARAMETER_NAMES, MEMORY_PARAMETER_NAMES, MEMORY_PARAMETER_O
 import { acceptInput } from './accepted-input.js';
 import { ACTION_PARAMETER_NAMES, agentOnlyUsageError, LINK_PARAMETER, SECRET_RUN_FIELDS, unknownParameterError, type ParameterSchema } from './action-parameters.js';
 import { POOL_CALL_NAMES_HELPER, POOL_CALL_NAMES_HOOK, readAgentCall } from './pool-call-names.js';
+import { PROMPT_ORIGIN_HOOK } from './prompt-origin.js';
 import { createProjectActionsTool } from '../openchamber-control/project-actions.js';
 import type { ProjectActionsDependencies } from '../openchamber-control/project-actions.js';
 import { createCallbackAddress } from './callback-address.js';
@@ -653,7 +654,7 @@ ${entries.join('')}    })${LEAD_POLICY_HOOK}${includeRender || includeSecret ? `
       followUserPrompts(ctx.event.subscribe({ types: ["session.inbox.delivery.changed", "session.inbox.delivered", "session.inbox.cancelled", "session.deleted"] }))
         .catch((error) => console.warn("[openchamber-agent-tool] stopped following the user's prompts:", error?.message ?? error))
     }` : ''}${includeKnowledge ? `
-    for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? POOL_CALL_NAMES_HOOK + REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK : ''}${SUBAGENT_CONTEXT_HOOK}
+    for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? POOL_CALL_NAMES_HOOK + REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK : ''}${SUBAGENT_CONTEXT_HOOK}${PROMPT_ORIGIN_HOOK}
   },
 }
 `;

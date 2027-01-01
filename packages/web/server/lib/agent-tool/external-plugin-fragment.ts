@@ -1,4 +1,5 @@
 import { POOL_CALL_NAMES_HOOK } from './pool-call-names.js';
+import { PROMPT_ORIGIN_HOOK } from './prompt-origin.js';
 import { SUBAGENT_CONTEXT_HOOK } from '../dispatch-results/subagent-context.js';
 import { LEAD_COMPACTION_HOOK } from '../session-lead/agent-tool-plugin.js';
 import { LEAD_POLICY_HOOK } from '../session-lead/lead-policy.js';
@@ -121,7 +122,7 @@ ${allEntries.image}      }`,
     if (ctx.event?.subscribe) {
       followUserPrompts(ctx.event.subscribe({ types: ["session.inbox.delivery.changed", "session.inbox.delivered", "session.inbox.cancelled", "session.deleted"] }))
         .catch((error) => console.warn("[openchamber] stopped following the user's prompts:", error?.message ?? error))
-    }${POOL_CALL_NAMES_HOOK}${LEAD_COMPACTION_HOOK}${SUBAGENT_CONTEXT_HOOK}`;
+    }${POOL_CALL_NAMES_HOOK}${LEAD_COMPACTION_HOOK}${SUBAGENT_CONTEXT_HOOK}${PROMPT_ORIGIN_HOOK}`;
 
   return {
     helpers: AGENT_TOOL_DYNAMIC_HELPERS,
