@@ -1,0 +1,264 @@
+namespace ocmanifest
+
+priv fn setting_label(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<str> {
+    let raw = as_string(v, path.clone(), mut issues) ?? return .None
+    let s = js_trim(raw)
+    if !check_str_min(s, 1, path.clone(), mut issues) { return .None }
+    if !check_str_max(s, 120, path, mut issues) { return .None }
+    .Some(s)
+}
+
+priv fn setting_description(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<str> {
+    let raw = as_string(v, path.clone(), mut issues) ?? return .None
+    let s = js_trim(raw)
+    if !check_str_min(s, 1, path.clone(), mut issues) { return .None }
+    if !check_str_max(s, 500, path, mut issues) { return .None }
+    .Some(s)
+}
+
+priv fn setting_id(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<str> {
+    let s = as_string(v, path.clone(), mut issues) ?? return .None
+    if !check_regex(panel_id_ok(s), PANEL_ID_PATTERN, path.clone(), mut issues) { return .None }
+    if !check_str_max(s, 64, path.clone(), mut issues) { return .None }
+    if s == "constructor" || s == "prototype" {
+        add_issue(mut issues, path, "custom", "Invalid input", false)
+        return .None
+    }
+    .Some(s)
+}
+
+priv fn setting_base_fields(obj: std.json.Value, base: Vec<Segment>, mut out: std.json.ObjectBuilder, mut issues: Vec<Issue>) -> bool {
+    let start = issues.len()
+    if get_field(obj, "id") is .Some(x) {
+        if setting_id(.Some(x), key_at(base, "id"), mut issues) is .Some(s) { out.push("id", .Str(s)) }
+    } else { add_type_issue(mut issues, key_at(base, "id"), "string", .None) }
+    if get_field(obj, "label") is .Some(x) {
+        if setting_label(.Some(x), key_at(base, "label"), mut issues) is .Some(s) { out.push("label", .Str(s)) }
+    } else { add_type_issue(mut issues, key_at(base, "label"), "string", .None) }
+    if get_field(obj, "description") is .Some(x) {
+        if setting_description(.Some(x), key_at(base, "description"), mut issues) is .Some(s) { out.push("description", .Str(s)) }
+    }
+    issues.len() == start
+}
+
+priv fn setting_option_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "value") is .Some(x) {
+        if setting_label(.Some(x), key_at(base, "value"), mut issues) is .Some(s) { out.push("value", .Str(s)) }
+    } else { add_type_issue(mut issues, key_at(base, "value"), "string", .None) }
+    if get_field(obj, "label") is .Some(x) {
+        if setting_label(.Some(x), key_at(base, "label"), mut issues) is .Some(s) { out.push("label", .Str(s)) }
+    } else { add_type_issue(mut issues, key_at(base, "label"), "string", .None) }
+    if issues.len() == start { unrecognized(obj, ["value", "label"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn setting_field_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let kind = ""
+    if get_field(obj, "type") is .Some(x) {
+        if x.is_str() { kind = (x.as_str() ?? "").clone() }
+    }
+    if kind != "text" && kind != "boolean" && kind != "select" {
+        add_issue(mut issues, key_at(base, "type"), "invalid_union", "Invalid discriminator value. Expected 'text' | 'boolean' | 'select'", true)
+        return .None
+    }
+    let out = std.json.object()
+    setting_base_fields(obj, base.clone(), mut out, mut issues)
+    out.push("type", .Str(kind.clone()))
+    if kind == "text" {
+        let secret = false
+        if get_field(obj, "secret") is .Some(x) {
+            if true_literal(.Some(x), key_at(base, "secret"), mut issues) is .Some(_) {
+                secret = true
+                out.push("secret", .Bool(true))
+            }
+        }
+        let has_default = false
+        if get_field(obj, "default") is .Some(x) {
+            if as_string(.Some(x), key_at(base, "default"), mut issues) is .Some(s) {
+                if check_str_max(s, 2000, key_at(base, "default"), mut issues) {
+                    has_default = true
+                    out.push("default", .Str(s))
+                }
+            }
+        }
+        if issues.len() == start {
+            unrecognized(obj, ["id", "label", "description", "type", "secret", "default"], base.clone(), mut issues)
+        }
+        if issues.len() == start && secret && has_default {
+            add_issue(mut issues, base.clone(), "custom", "Secrets cannot have defaults. Select values must be unique and include the default.", false)
+        }
+    } else if kind == "boolean" {
+        if get_field(obj, "default") is .Some(x) {
+            if as_bool(.Some(x), key_at(base, "default"), mut issues) is .Some(flag) {
+                out.push("default", .Bool(flag))
+            }
+        }
+        if issues.len() == start {
+            unrecognized(obj, ["id", "label", "description", "type", "default"], base.clone(), mut issues)
+        }
+    } else {
+        let values: Vec<str> = []
+        let default_value: Option<str> = .None
+        if get_field(obj, "options") is .Some(x) {
+            let p = key_at(base, "options")
+            if as_array(.Some(x), p.clone(), mut issues) is .Some(items) {
+                if items.len() > 50 {
+                    check_arr_max(items.len(), 50, p.clone(), mut issues)
+                    return .None
+                }
+                let arr_start = issues.len()
+                let list: Vec<std.json.Value> = []
+                for i in 0..items.len() {
+                    if setting_option_schema(.Some(items[i].clone()), index_at(p.clone(), i), mut issues) is .Some(val) {
+                        let vv = (val.get("value") ?? .Null).as_str() ?? ""
+                        values.push(vv)
+                        list.push(val)
+                    } else { list.push(.Null) }
+                }
+                if issues.len() == arr_start {
+                    check_arr_min(items.len(), 1, p.clone(), mut issues)
+                    if issues.len() == arr_start { check_arr_max(items.len(), 50, p.clone(), mut issues) }
+                    if issues.len() == arr_start { out.push("options", value_list(list)) }
+                }
+            }
+        } else { add_type_issue(mut issues, key_at(base, "options"), "array", .None) }
+        if get_field(obj, "default") is .Some(x) {
+            if setting_label(.Some(x), key_at(base, "default"), mut issues) is .Some(s) {
+                default_value = .Some(s.clone())
+                out.push("default", .Str(s))
+            }
+        }
+        if issues.len() == start {
+            unrecognized(obj, ["id", "label", "description", "type", "options", "default"], base.clone(), mut issues)
+        }
+        if issues.len() == start {
+            let seen = Set.new<str>()
+            let unique = true
+            for val in values { if !seen.insert(val.clone()) { unique = false } }
+            let matched = default_value is .None
+            if default_value is .Some(d) { matched = values.contains(d) }
+            if !unique || !matched {
+                add_issue(mut issues, base.clone(), "custom", "Secrets cannot have defaults. Select values must be unique and include the default.", false)
+            }
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn setting_section_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "title") is .Some(x) {
+        if setting_label(.Some(x), key_at(base, "title"), mut issues) is .Some(s) { out.push("title", .Str(s)) }
+    } else { add_type_issue(mut issues, key_at(base, "title"), "string", .None) }
+    if get_field(obj, "fields") is .Some(x) {
+        let p = key_at(base, "fields")
+        if as_array(.Some(x), p.clone(), mut issues) is .Some(items) {
+            if items.len() > 32 {
+                check_arr_max(items.len(), 32, p.clone(), mut issues)
+                return .None
+            }
+            let arr_start = issues.len()
+            let list: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                if setting_field_schema(.Some(items[i].clone()), index_at(p.clone(), i), mut issues) is .Some(val) {
+                    list.push(val)
+                } else { list.push(.Null) }
+            }
+            if issues.len() == arr_start {
+                check_arr_min(items.len(), 1, p.clone(), mut issues)
+                if issues.len() == arr_start { check_arr_max(items.len(), 32, p.clone(), mut issues) }
+                if issues.len() == arr_start { out.push("fields", value_list(list)) }
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "fields"), "array", .None) }
+    if issues.len() == start { unrecognized(obj, ["title", "fields"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+pub fn settings_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let items = as_array(v, base.clone(), mut issues) ?? return .None
+    if items.len() > 8 {
+        check_arr_max(items.len(), 8, base.clone(), mut issues)
+        return .None
+    }
+    let arr_start = issues.len()
+    let list: Vec<std.json.Value> = []
+    for i in 0..items.len() {
+        if setting_section_schema(.Some(items[i].clone()), index_at(base.clone(), i), mut issues) is .Some(val) {
+            list.push(val)
+        } else { list.push(.Null) }
+    }
+    if issues.len() == arr_start {
+        check_arr_min(items.len(), 1, base.clone(), mut issues)
+        if issues.len() == arr_start { check_arr_max(items.len(), 8, base.clone(), mut issues) }
+        if issues.len() == arr_start {
+            let ids: Vec<str> = []
+            for section in list {
+                if get_field(section, "fields") is .Some(fields) {
+                    if fields is .List { items: arr } {
+                        for i in 0..arr.len() {
+                            ids.push((arr[i].get("id") ?? .Null).as_str() ?? "")
+                        }
+                    }
+                }
+            }
+            let seen = Set.new<str>()
+            let unique = true
+            for id in ids { if !seen.insert(id.clone()) { unique = false } }
+            if ids.len() > 64 || !unique {
+                add_issue(mut issues, base.clone(), "custom", "Declare at most 64 fields with unique ids across sections.", false)
+            }
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(value_list(list))
+}
+
+pub fn check_setting_ids(contrib: std.json.Value, base: Vec<Segment>, mut issues: Vec<Issue>) {
+    let integration_ids = Set.new<str>()
+    if get_field(contrib, "integration") is .Some(integ) {
+        if get_field(integ, "settings") is .Some(settings) {
+            if settings is .List { items } {
+                for i in 0..items.len() {
+                    let item = items[i]
+                    if get_field(item, "id") is .Some(id) {
+                        if id.as_str() is .Some(s) { integration_ids.insert(s.clone()) }
+                    }
+                }
+            }
+        }
+    }
+    if get_field(contrib, "settings") is .Some(sections) {
+        if sections is .List { items } {
+            for si in 0..items.len() {
+                let section = items[si]
+                if get_field(section, "fields") is .Some(fields) {
+                    if fields is .List { items: list } {
+                        for fi in 0..list.len() {
+                            let field = list[fi]
+                            if get_field(field, "id") is .Some(id) {
+                                if id.as_str() is .Some(s) {
+                                    if integration_ids.contains(s) {
+                                        add_issue(mut issues, key_at(base, "settings"), "custom", "Field ids must differ from integration.settings ids.", false)
+                                        return
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -243,3 +243,5 @@ priv fn portable_of(v: std.json.Value) -> Option<std.json.Value> {
     if has(v, "pinPending") { out.push("pinPending", literal_true(field(v, "pinPending"))?) }
     .Some(out.finish())
 }
+
+pub fn capability_count() -> u64 { CAPABILITIES.split(" ").len() }
