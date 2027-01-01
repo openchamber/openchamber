@@ -54,7 +54,8 @@ priv fn standalone_routes(mut b: http.RouterBuilder, upload: u64) fails { http.R
     b.add(http.Method.Post, "/api/guests/{id}/sync-removal/keep", 347, ext_plan(WEB_WIRE))?
     b.add(http.Method.Post, "/api/guests/{id}/update", 348, ext_plan(WEB_WIRE))?
     b.add(http.Method.Post, "/api/guests/updates/check", 349, ext_plan(WEB_WIRE))?
-    b.add(http.Method.Post, "/api/guests/upload", 350, ext_plan(std.num.max(WEB_WIRE, upload + 65536)))?
+    // ext_upload_refused answers an announced size over the limit, which the transport would do in its own words.
+    b.add(http.Method.Post, "/api/guests/upload", 350, ext_plan(upload + 268435456))?
     b.add(http.Method.Put, "/api/guests/{id}/capabilities", 351, ext_plan(WEB_WIRE))?
     b.add(http.Method.Put, "/api/guests/{id}/enabled", 352, ext_plan(WEB_WIRE))?
     b.add(http.Method.Put, "/api/guests/{id}/folders", 353, ext_plan(WEB_WIRE))?
