@@ -3,6 +3,8 @@ namespace server
 // Project variables on their way to processes, as in environment/runtime.ts,
 // environment/agent-shell.ts and environment/routes.ts of web.
 // 1745 PUT  /api/environment/projects/{project}
+// 1749 PUT  /api/environment, the variables and secrets of the person themselves
+// 1755 GET  /api/environment/claude-sign-in
 // 1746 POST /api/environment/projects/{project}/reload
 // 1747 POST /api/openchamber/agent-shell-environment, from the managed OpenCode only
 priv const ENVIRONMENT_FILE: str = "environment.json"
@@ -12,13 +14,15 @@ priv const RUN_NS: u64 = 15000000000
 priv const RUN_BYTES: u64 = 4194304
 priv const RUN_KEPT_MS: u64 = 300000
 
-priv fn environment_route(id: u32) -> bool { id >= 1745 && id <= 1747 }
+priv fn environment_route(id: u32) -> bool { (id >= 1745 && id <= 1747) || id == 1749 || id == 1755 }
 
 // These may wait for a command of the project, so they have their own workers.
 priv fn environment_slow(id: u32) -> bool { id == 1960 || id == 6 || id == 11 || id == 1746 || id == 1747 }
 
 priv fn environment_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(http.Method.Put, "/api/environment/projects/{project}", 1745, .Worker { max_bytes: .Some(1048576) })?
+    b.add_with_plan(http.Method.Put, "/api/environment", 1749, .Worker { max_bytes: .Some(1048576) })?
+    b.add_with_plan(http.Method.Get, "/api/environment/claude-sign-in", 1755, .Worker { max_bytes: .Some(0) })?
     b.add_with_plan(http.Method.Post, "/api/environment/projects/{project}/reload", 1746, .Worker { max_bytes: .Some(65536) })?
     b.add_with_plan(http.Method.Post, "/api/openchamber/agent-shell-environment", 1747, .Worker { max_bytes: .Some(2097152) })?
 }
@@ -510,8 +514,10 @@ priv fn environment_writes_secret(value: std.json.Value) -> bool {
 // The worker holds `writes`, the lock Account sync takes for its whole round.
 // The file is compared again right before the rename.
 priv fn environment_save(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let key = match environment_key(req, config) { .Ok(found) => found, .Err(answer) => return answer }
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    let own = req.route_id == 1749
+    let key = if own { "" } else { match environment_key(req, config) { .Ok(found) => found, .Err(answer) => return answer } }
+    let home = if own { claude_home(config) } else { "" }
     let body = if session_project_json(req) { std.text.from_utf8_slice(req.body_bytes()) ?? "" } else { "" }
     // Web refuses a typed secret over a plain connection before judging the update.
     if !environment_connection_secure(req, meta, config, pages) &&
@@ -533,6 +539,10 @@ priv fn environment_save(req: http.Request, meta: http.RequestMeta, config: Acce
         let text = file.text() ?? return problem(500, "Failed to save project environment")
         if !call_live(pages, meta) { return problem(401, "Authentication required") }
         if checkpoint(dir, config, ENVIRONMENT_FILE, raw, text) {
+            if own {
+                if claude_home(config) != home { pages.with_mutex { mut p => p.routing_events.push(r#"{"type":"openchamber:quota-credentials-changed","properties":{}}"#) } }
+                return user_environment_view(req, meta, config, pages)
+            }
             if touches { environment_forget(pages) }
             return project_environment_view(req, meta, config, pages)
         }
@@ -540,6 +550,36 @@ priv fn environment_save(req: http.Request, meta: http.RequestMeta, config: Acce
         if result_raw(dir, ENVIRONMENT_FILE) == .Some(raw.clone()) { break }
     }
     problem(500, "Failed to save project environment")
+}
+
+priv fn user_environment_view(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    let view = occapabilities.environment(config.profile.path) catch { error => return json(500, error.json()) }
+    let secure = !space_here(config) && environment_connection_secure(req, meta, config, pages)
+    json(200, "{\"names\":${std.json.encode(view.names)},\"secrets\":${std.json.encode(view.secrets)},\"canSaveSecrets\":$secure}")
+}
+
+// The command that signs Claude Code in where this server reads its login. Only the machine of OpenCode can run it.
+priv fn claude_sign_in(req: http.Request, config: Access, shared: bool) -> http.Response needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let none = json(200, r#"{"command":null}"#)
+    if !config.managed { return none }
+    let asked: Option<str> = .None
+    for (name, value) in request_query(std.text.from_utf8_slice(req.query()) ?? "") ?? [] { if name == "home" { asked = .Some(value.clone()) } }
+    // A shared OpenCode may read another folder than this server.
+    if asked.is_none() && shared { return none }
+    let home = asked ?? claude_home(config)
+    let windows = std.os.target() is .Windows
+    if asked.is_some() || !home.is_empty() {
+        if !path_rooted(home) { return none }
+        for c in home.chars() { if c == 39 || (c >= 0x2018 && c <= 0x201b) || c < 32 || (c >= 127 && c < 160) { return none } }
+    }
+    let unset = home.is_empty()
+    if windows {
+        let value = if unset { "$$null" } else { "'$home'" }
+        return json(200, "{\"command\":${std.json.encode("$$env:CLAUDE_CONFIG_DIR = $value; claude auth login")},\"shell\":\"powershell\"}")
+    }
+    json(200, "{\"command\":${std.json.encode("env ${if unset { "-u CLAUDE_CONFIG_DIR" } else { "CLAUDE_CONFIG_DIR='$home'" }} claude auth login")}}")
 }
 
 // The managed OpenCode starts before this server has a port, so its plugin

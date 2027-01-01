@@ -143,7 +143,7 @@ pub fn standard_intent(provider: str, route: str, input: std.json.Value, context
         "/pr/draft" => { needs_number(context)?; whole(kind, obj([])) },
         "/pr/review/discard" => { needs_number(context)?; whole(kind, obj([])) },
         "/pr/review" => {
-            if t(describe(provider), "id") == "gerrit" { return votes_intent(provider, kind, input, context)? }
+            if text(cap(provider, "reviewModel")) == "votes" { return votes_intent(provider, kind, input, context)? }
             if has(input, "votes") { fail mutation_err("${label(provider)} reviews take a verdict, not votes") }
             let verdict = t(input, "verdict")
             let drafts = truthy(cap(provider, "reviewDrafts"))

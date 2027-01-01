@@ -68,7 +68,7 @@ func (a *sshAccess) live() bool {
 	return a.ctx.Err() == nil && a.Current() && a.Credentials.CredentialConnectionID() == a.connection
 }
 
-func (s managedSSHStore) locked(ctx context.Context, run func(*sshAccess) error) error {
+func (s managedSSHStore) locked(ctx context.Context, run func(*sshAccess) error) (err error) {
 	if s.Current == nil || s.Approved == nil || s.Credentials == nil || ctx.Err() != nil || !s.Current() || !sshAbsolute(s.Home) {
 		return sshUnavailable
 	}
@@ -94,8 +94,13 @@ func (s managedSSHStore) locked(ctx context.Context, run func(*sshAccess) error)
 	if !a.acquireSSHLock(lock, host, body) {
 		return sshUnavailable
 	}
-	result := run(a)
-	if plat.Unlinkat(int(dir.Fd()), lock) != nil || result != nil || !a.live() {
+	// Also after a panic: a lock that stays closes the store for good.
+	defer func() {
+		if plat.Unlinkat(int(dir.Fd()), lock) != nil && err == nil {
+			err = sshUnavailable
+		}
+	}()
+	if run(a) != nil || !a.live() {
 		return sshUnavailable
 	}
 	return nil
@@ -115,25 +120,13 @@ func sshDir(path string) (*os.File, error) {
 	if !sshAbsolute(path) {
 		return nil, sshUnavailable
 	}
-	const flags = syscall.O_DIRECTORY | syscall.O_NOFOLLOW | syscall.O_CLOEXEC | syscall.O_RDONLY
-	fd, err := syscall.Open("/", flags, 0)
+	// Web asks neither who else may write to the home folder nor whether it or
+	// ~/.ssh is a link. The keys themselves stay private files.
+	fd, err := syscall.Open(path, syscall.O_DIRECTORY|syscall.O_CLOEXEC|syscall.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}
-	for _, part := range strings.Split(path[1:], "/") {
-		next, err := plat.Openat(fd, part, flags, 0)
-		syscall.Close(fd)
-		if err != nil {
-			return nil, err
-		}
-		fd = next
-	}
 	f := os.NewFile(uintptr(fd), path)
-	st, err := f.Stat()
-	if err != nil || st.Mode().Perm()&0022 != 0 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
-		f.Close()
-		return nil, sshUnavailable
-	}
 	return f, nil
 }
 

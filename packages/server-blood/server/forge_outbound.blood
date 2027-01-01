@@ -46,6 +46,7 @@ priv fn forge_outbound(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bearer: st
     for name in occonfig.names(given) { if !name.eq_ignore_ascii_case(grant.header) { headers.push((name.clone(), ocext.text(given, name))) } }
     if !grant.header.is_empty() { headers.push((grant.header.clone(), grant.value.clone())) }
     let sent: Option<Vec<u8>> = if method == "GET" || !occonfig.has(body, "body") { .None } else { .Some(ext_bytes(ocext.text(body, "body"))) }
+    if sent.is_some() && !(headers.any { x => x.0.eq_ignore_ascii_case("content-type") }) { headers.push(("content-type", "text/plain;charset=UTF-8")) }
     let at = forge_sending(pages, bearer, method)
     let now = machine_time()
     let left = if grant.end > now { grant.end - now } else { 1 }

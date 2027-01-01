@@ -155,6 +155,15 @@ if [[ ${1:-} == test ]]; then
   # A domain edit must stay testable with unfinished server sources. Only
   # native transport consumers need Go before their domain tests.
   scope=tests
+  # OpenCode runs its plugins under Node. Where Bun also answers to the name
+  # `node`, their tests would fail on what only Node has.
+  if [[ -z ${OC_TEST_NODE:-} ]]; then
+    for node in $(type -aP node); do
+      [[ $("$node" -e 'console.log(process.versions.bun ? "bun" : "node")' 2>/dev/null) == node ]] || continue
+      export OC_TEST_NODE=$node
+      break
+    done
+  fi
   for target in "${@:2}"; do
     case "$target" in
       server|server/*|integration/*) scope=tests; break ;;

@@ -32,10 +32,6 @@ priv fn quota_guard(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     if !valid_profile(config) || config.upstream == 0 { return .Some(problem(503, "OpenCode unavailable")) }
     if refusal(config, config.root, false) is .Some(answer) { return .Some(move answer) }
     if !direct {
-        let denied = json(403, r#"{"code":"enterprise_mode","error":"Usage is not available on this server"}"#)
-        let .Some(env) = config.policy else { return .Some(move denied) }
-        let policy = env.policy()
-        if policy.enterpriseMode || policy.policyError.is_some() { return .Some(move denied) }
         let snap = reader.with { mut state =>
             state.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
         }

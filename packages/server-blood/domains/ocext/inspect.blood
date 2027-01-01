@@ -114,7 +114,7 @@ priv fn export_target(v: std.json.Value, subpath: str) -> str {
 
 pub fn plugin_folder(root: str, relative: str) -> Option<str> needs { std.sys.Fs } {
     let base = real(root)?
-    let folder = real(std.path.normalize(std.path.join(base, relative)))?
+    let folder = real(below(base, relative))?
     if !inside(base, folder) || !is_dir(folder) { return .None }
     let manifest = std.json.Value.parse(read_text("$folder/package.json") ?? "") ?? .Null
     let files: Vec<str> = []
@@ -127,7 +127,7 @@ pub fn plugin_folder(root: str, relative: str) -> Option<str> needs { std.sys.Fs
         for base_name in ["server", "index"] { for ext in [".ts", ".tsx", ".js", ".jsx", ".mts", ".mjs", ".cts", ".cjs"] { files.push("$base_name$ext") } }
     }
     for file in files {
-        let .Some(found) = real(std.path.normalize(std.path.join(folder, file))) else { continue }
+        let .Some(found) = real(below(folder, file)) else { continue }
         if inside(folder, found) && is_file(found) { return .Some(folder) }
     }
     .None
@@ -239,7 +239,7 @@ pub fn inspect(root: str, version: str = "", installing: bool = false) -> Inspec
     for key in ["mentions", "links", "inlineWidgets"] { if has(c, key) { out.push(key, field(c, key)) } }
     if has(c, "skills") {
         let .Some(base) = real(root) else { return refused("invalid-manifest") }
-        let folder = real(std.path.normalize(std.path.join(base, text(c, "skills")))) ?? ""
+        let folder = real(below(base, text(c, "skills"))) ?? ""
         if !inside(base, folder) || !is_dir(folder) { return refused("invalid-manifest") }
         out.push("skills", field(c, "skills"))
     }

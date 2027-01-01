@@ -193,7 +193,7 @@ priv fn changed(mut list: Vec<Variable>, patch: Vec<Change>) fails { Environment
     if list.len() > 200 { fail .TooMany }
 }
 
-/// Whether the update touches what a command run produced.
+/// Whether the update touches what a command run produced. An empty id is the user's own entry, which has no command.
 pub fn EnvironmentFile.patch(mut file: EnvironmentFile, id: str, body: str) -> bool fails { EnvironmentRefusal } {
     let doc = std.json.Doc.parse(body) ?? fail .Invalid
     let root = doc.root()
@@ -223,6 +223,7 @@ pub fn EnvironmentFile.patch(mut file: EnvironmentFile, id: str, body: str) -> b
                 },
                 "secrets" => secrets = changes(field.value)?,
                 "onlyNewSecrets" => fresh = field.value.as_bool() ?? fail .Invalid,
+                "agents" | "command" if id.is_empty() => fail .Invalid,
                 "agents" => agents = .Some(field.value.as_bool() ?? fail .Invalid),
                 "command" => {
                     touches = true
@@ -235,7 +236,7 @@ pub fn EnvironmentFile.patch(mut file: EnvironmentFile, id: str, body: str) -> b
             }
         }
     }
-    let entry = file.project(id)
+    let entry = if id.is_empty() { file.user.clone() } else { file.project(id) }
     changed(mut entry.variables, variables)?
     if command is .Some(next) { entry.command = if next.is_empty() { .None } else { .Some(next.clone()) } }
     if fresh {
@@ -245,7 +246,8 @@ pub fn EnvironmentFile.patch(mut file: EnvironmentFile, id: str, body: str) -> b
     }
     changed(mut entry.secrets, secrets)?
     if agents is .Some(on) { entry.agents = on }
-    if entry_empty(entry) { file.projects.retain { row => row.0 != id } }
+    if id.is_empty() { file.user = entry.clone() }
+    else if entry_empty(entry) { file.projects.retain { row => row.0 != id } }
     else { store(mut file, id, entry) }
     touches
 }

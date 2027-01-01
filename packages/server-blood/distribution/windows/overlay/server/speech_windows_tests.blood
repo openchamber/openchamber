@@ -1,0 +1,72 @@
+namespace server
+
+priv const SPEECH_WINDOWS_URL: str = "https://voices.example/one.json"
+
+priv fn speech_windows_tree() -> SpeechTree {
+    SpeechTree { model: "test", dir: "voice", python: "python/python.exe", digest: "",
+        assets: [SpeechAsset { name: "part/one.json", url: SPEECH_WINDOWS_URL, bytes: 5, sha256: std.enc.hex_32(std.crypto.sha256("hello")) }] }
+}
+
+// The steps of one download in a folder named the way Windows names it. Returns
+// what went wrong, or "".
+priv fn speech_windows_steps(temp: str) -> str needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } {
+    let base = model_folder(temp)
+    if base.contains("\\") || (std.path.parent(base) ?? "").is_empty() { return "folder: $base" }
+    let root = model_folder("$temp\\speech-models")
+    if root != "$base/speech-models" { return "models folder: $root" }
+    for round in ["first", "again"] {
+        let error = voice_install(root, speech_windows_tree(), { _done, _total => {} })
+        if !error.is_empty() { return "$round install: $error" }
+        if (std.sys.Fs.read_text("$root/voice/part/one.json") ?? "") != "hello" { return "$round install left no file" }
+        // What an older version left in the folder goes away with it.
+        std.sys.write_text("$root/voice/part/old.json", round) ?? ()
+    }
+    if (std.sys.Fs.list(root) ?? []).len() != 1 { return "a download left its own folder behind" }
+    // A download that stopped earlier left these. The next one removes its folder.
+    if !voice_clear(root, "voice") || (std.sys.Fs.exists("$root/voice") ?? true) { return "the voice stayed after its removal" }
+    if !voice_clear(root, "voice") { return "a second removal failed" }
+    // A refusal names the step and the reason.
+    let missing = voice_install("$base/none/speech-models", speech_windows_tree(), { _done, _total => {} })
+    if missing != "The models folder is not available: open of the profile folder failed (ENOENT)" { return "missing profile: $missing" }
+    std.sys.write_text("$base/file", "x") ?? ()
+    let file = voice_install("$base/file", speech_windows_tree(), { _done, _total => {} })
+    if !file.starts_with("The models folder is not available: open of file failed (") { return "a file as the folder: $file" }
+    ""
+}
+
+// An archive with the folder "model" and one file, as the dictation models come.
+priv fn speech_windows_archive(temp: str) -> str needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
+    let root = model_folder(temp)
+    let packed = std.enc.base64_decode_vec(std.bytes.of_str("QlpoOTFBWSZTWVRUL9EAAI97gMmQABBAAeeAQBBmT55ACAggAHQSim0gAA0AGgkpAGjRoADIPotsuYTJAV0JIQ8gPpaFuDBpUIQwCEij0YvBGFBDSDhC2D1FqWZs2lfcr3IZlhuc9RbtMOGc7wo8PfiOx79EnxEQPxdyRThQkFRUL9E=").view_of(), .Standard) ?? []
+    let path = "$root/model.tar.bz2"
+    let file = std.sys.Fs.open(path, .ReadWriteCreateNew) catch { e => return io_fault("open", e) }
+    std.sys.Fs.write_all(file, packed) ?? ()
+    std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.make_dir_all("$root/plain") ?? ()
+    let error = speech_bunzip(path, "$root/plain/model.tar")
+    if !error.is_empty() { return "bzip2: $error" }
+    for (name, from) in [("whole", path), ("unpacked", "$root/plain/model.tar")] {
+        std.sys.Fs.make_dir_all("$root/$name") ?? ()
+        error = archive_extract(from, "$root/$name")
+        if !error.is_empty() { return "$name: $error" }
+        if (std.sys.Fs.read_text("$root/$name/model/tokens.txt") ?? "") != "hello\n" { return "$name: no file" }
+    }
+    ""
+}
+
+test "a voice installs, replaces itself and goes away under a Windows path" {
+    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let temp = std.r#test.TempDir.with_prefix("oc-voice")?
+        defer temp.close_quiet()
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok { status: 200, body: std.bytes.of_str("hello") }))
+        assert speech_windows_steps(std.sys.Fs.resolve(temp.path())?) == ""
+    }
+}
+
+test "the archive of a dictation model unpacks with the tar of Windows and without its bzip2" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("oc-archive")?
+        defer temp.close_quiet()
+        assert speech_windows_archive(std.sys.Fs.resolve(temp.path())?) == ""
+    }
+}

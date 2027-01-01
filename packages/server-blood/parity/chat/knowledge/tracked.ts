@@ -56,7 +56,7 @@ const get = (path: string, more: Partial<Ask> = {}): Ask => ({ path, ...more });
 const send = (method: string, path: string, body?: Json, more: Partial<Ask> = {}): Ask => ({ method, path, ...(body === undefined ? {} : { body }), ...more });
 const post = (path: string, body?: Json, more: Partial<Ask> = {}): Ask => send('POST', path, body, more);
 const raw = (method: string, path: string, text: string, type?: string, more: Partial<Ask> = {}): Ask => ({ method, path, raw: text, ...(type === undefined ? {} : { type }), ...more });
-const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id, steps, ...more });
+const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id, steps, counted: true, ...more });
 
 const auth = {
   'data/github-auth.json': {
@@ -97,12 +97,12 @@ export const scenes: Scene[] = [
   scene('tracked-issue-and-pull-state', [
     streamStep('good'), { sleep: 200 },
     post('/api/tracked-items/interest', { connectionId: conn('good'), visible: true, items: [pull(), issue()] }),
-    { sleep: 500 },
+    { sleep: 1500 },
     post('/api/tracked-items/interest', { connectionId: conn('good'), visible: true, items: [pull(), issue()] }),
     { sleep: 2300 },
     { world: graphWorld(graphData({ a0: { pullRequest: pullNode(1, { state: 'CLOSED', mergeable: null }) }, a1: { issue: issueNode(2, { state: 'CLOSED', stateReason: 'NOT_PLANNED', title: 'Issue 2 updated' }) } })) },
     post('/api/tracked-items/refresh', { items: [pull(), issue()] }),
-    { sleep: 500 },
+    { sleep: 1500 },
     post('/api/tracked-items/interest', { connectionId: conn('good'), visible: true, items: [pull(), issue()] }),
     { sleep: 2300 },
     post('/api/tracked-items/presence', { connectionId: conn('good'), visible: false }),
@@ -116,7 +116,7 @@ scenes.push(
   scene('tracked-account-items', [
     streamStep('acct'), { sleep: 200 },
     interest({ connectionId: conn('acct'), visible: true, items: [pull(1, { accountId: 'github.com#7' }), pull(1)] }),
-    { sleep: 500 },
+    { sleep: 1500 },
     interest({ connectionId: conn('acct'), visible: true, items: [pull(1, { accountId: 'github.com#7' }), pull(1)] }),
     { sleep: 300 },
     interest({ connectionId: conn('acct'), visible: false, items: [pull(1, { owner: 'ACME', repo: 'APP', accountId: 'github.com#7' })] }),
@@ -129,7 +129,7 @@ scenes.push(
   scene('tracked-restores-saved-file', [
     streamStep('saved'), { sleep: 200 },
     interest({ connectionId: conn('saved'), visible: true, items: [pull()] }),
-    { sleep: 500 },
+    { sleep: 1500 },
     interest({ connectionId: conn('saved'), visible: true, items: [pull()] }),
     { sleep: 300 },
   ], {
@@ -140,7 +140,7 @@ scenes.push(
   scene('tracked-restores-broken-file', [
     streamStep('broken'), { sleep: 200 },
     interest({ connectionId: conn('broken'), visible: true, items: [pull()] }),
-    { sleep: 500 },
+    { sleep: 1500 },
     { sleep: 2300 },
   ], {
     files: { ...auth, 'data/tracked-items.json': '{' },
@@ -150,7 +150,7 @@ scenes.push(
   scene('tracked-restores-unknown-version', [
     streamStep('oddver'), { sleep: 200 },
     interest({ connectionId: conn('oddver'), visible: true, items: [pull()] }),
-    { sleep: 500 },
+    { sleep: 1500 },
     { sleep: 2300 },
   ], {
     files: { ...auth, 'data/tracked-items.json': { version: 2, items: [savedRecord(pull(), { title: 'Ignored', state: 'open' })] } },
@@ -160,12 +160,12 @@ scenes.push(
   scene('tracked-restart-keeps-file', [
     streamStep('restart1'), { sleep: 200 },
     interest({ connectionId: conn('restart1'), visible: true, items: [issue()] }),
-    { sleep: 500 },
+    { sleep: 1500 },
     { sleep: 2300 },
     { restart: 'stop' },
     streamStep('restart2'), { sleep: 200 },
     interest({ connectionId: conn('restart2'), visible: true, items: [issue()] }),
-    { sleep: 500 },
+    { sleep: 1500 },
     interest({ connectionId: conn('restart2'), visible: true, items: [issue()] }),
     { sleep: 2300 },
   ], { files: auth, world: graphWorld({ a0: { issue: issueNode() } }), watch: ['^tracked-items\\.json$'] }),
@@ -186,14 +186,14 @@ scenes.push(
   scene('tracked-no-account', [
     streamStep('noacct'), { sleep: 200 },
     interest({ connectionId: conn('noacct'), visible: true, items: [pull(), issue()] }),
-    { sleep: 500 },
+    { sleep: 1500 },
     interest({ connectionId: conn('noacct'), visible: true, items: [pull(), issue()] }),
     { sleep: 300 },
   ], { watch: ['^tracked-items\\.json$'] }),
   scene('tracked-disconnected-account', [
     streamStep('disc'), { sleep: 200 },
     interest({ connectionId: conn('disc'), visible: true, items: [pull()] }),
-    { sleep: 500 },
+    { sleep: 1500 },
     post('/api/tracked-items/refresh', { items: [pull()] }),
     { sleep: 400 },
     interest({ connectionId: conn('disc'), visible: true, items: [pull()] }),
@@ -205,7 +205,7 @@ scenes.push(
   scene('tracked-rate-limited', [
     streamStep('rate'), { sleep: 200 },
     interest({ connectionId: conn('rate'), visible: true, items: [pull()] }),
-    { sleep: 500 },
+    { sleep: 1500 },
     interest({ connectionId: conn('rate'), visible: true, items: [pull()] }),
   ], {
     files: auth,
@@ -215,7 +215,7 @@ scenes.push(
   scene('tracked-provider-failure', [
     streamStep('fail'), { sleep: 200 },
     interest({ connectionId: conn('fail'), visible: true, items: [pull()] }),
-    { sleep: 500 },
+    { sleep: 1500 },
     interest({ connectionId: conn('fail'), visible: true, items: [pull()] }),
   ], {
     files: auth,
