@@ -1,6 +1,6 @@
 # sessions: old server at ee5b826bb2 against `blood`
 
-The group lives through time, so it is compared as scenes: requests, turns that start and end, restarts, second connections. Every scene runs on both servers against one OpenCode stand-in. Compared: status, body, headers, files of the profile, requests to OpenCode, events in order, sockets. 269 scenes, run with `parity/daily.sh sessions`. Old against old: 0 differences.
+The group lives through time, so it is compared as scenes: requests, turns that start and end, restarts, second connections. Every scene runs on both servers against one OpenCode stand-in. Compared: status, body, headers, files of the profile, requests to OpenCode, events in order, sockets. 287 scenes, run with `parity/daily.sh sessions`. Old against old: 0 differences.
 
 | Address | Requests | Scenes | Callers | Differences | Accepted |
 |---|---:|---:|---|---:|---:|
@@ -77,8 +77,9 @@ The group lives through time, so it is compared as scenes: requests, turns that 
 | While a queued message is being sent, `message-queue.json` no longer lists it | An old server started after a crash would send it twice. The new server keeps it in its own file |
 | A damaged `session-drafts.json` answers a fixed message | The old one repeats the parser text of V8 |
 | The queue moves with its chat when the running send ends, not in the middle of it. Its event names the next message | The same file rule: a message on its way belongs to the new server alone |
-| Moving a kept permission mode out of `settings.json` writes only that change | The old one also writes defaults that every reader fills in anyway |
 | A running review remembers the id of its message while it waits for the answer | The new server names its prompts itself, so a repeated request cannot arrive twice |
+| A deleted chat is announced before the signal to read the terminal list again | The order of two independent signals. The run of the agent is stopped either way |
+| A call that waits two minutes for a project action has the headers of a plain answer | The old server sends spaces meanwhile, so it answers as a stream. The body is the same |
 
 The player hides three more on purpose: ids of prompts the new server names itself, its private files (`message-queue.blood*.json`, `dispatch-results.blood.*.json`, `control-uncertain.json`, `hub-folders.blood.json`) and the size of the search index.
 
@@ -90,7 +91,7 @@ Results of child sessions that an old server still held when it stopped stay in 
 |---|---|
 | A new session from a pull request answers 501. It needs the connected accounts of the code hosting group | `session.create` with `pullRequest` |
 | The lead panel does not open to another computer, `lead.overview` answers 403 | Group of leads and squads |
-| An agent in an OpenCode the person installed themselves gets no OpenChamber tools and no instructions | Group of OpenCode configuration |
+| The built-in OpenCode is not given the tools `web`, `memory`, `knowledge`, `notify`, `image` and `actions`. An OpenCode the person installed gets all of them, and the server answers all of them | The launch of OpenCode, `server/managed_config.blood` and `server/local_plugin.blood` |
 | Actions over the agent address: claims of render, secret, workflow and squad, and a lead review | They go through the private channel of the built-in OpenCode |
 | A method other than POST to `/api/openchamber/node/agent-action` is forwarded even when the owner turned agents off | The old server answers 403, no client sends it |
 
@@ -109,4 +110,4 @@ Results of child sessions that an old server still held when it stopped stay in 
 
 ## Faults
 
-`mutants.tsv` holds 17 deliberate faults of this group. Built into one server they give differences in 57 scenes, and each one shows in the scene made for it.
+`mutants.tsv` holds 19 deliberate faults of this group. Built into two servers they give differences in 62 scenes, and each one shows in the scene made for it.
