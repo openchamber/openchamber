@@ -187,7 +187,7 @@ priv fn queue_calls(q: QueueOwner, now: u64) -> bool {
 
 // Scheduled runs and waits count on the clock that never jumps.
 priv fn lanes_call(q: QueueOwner, clock: u64) -> bool {
-    q.tasks.cleaning.len() < TASK_SWEEPS && q.tasks.sweepable(clock) || q.waits.calls(clock) || q.pulls.calls(clock)
+    q.tasks.cleaning.len() < TASK_SWEEPS && q.tasks.sweepable(clock) || q.waits.calls(clock) || q.flows.calls(clock) || q.pulls.calls(clock)
 }
 
 priv fn notice_calls(q: QueueOwner, now: u64) -> bool {

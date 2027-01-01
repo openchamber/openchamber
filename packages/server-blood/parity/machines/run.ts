@@ -7,6 +7,7 @@ import { brief, differences, type Diff } from '../compare.ts';
 import type { Json } from '../model.ts';
 import { hubIdentity, peerIdentity, startDoor, startRelay, startServer, stopAll } from './world.ts';
 import { moveScenes } from './moves.ts';
+import { agentScenes, steered } from './agents.ts';
 import { domainScenes } from './domain.ts';
 import { scenes as allScenes } from './scenes.ts';
 import { Play, type Record } from './play.ts';
@@ -21,10 +22,13 @@ const accepted = take('--accepted');
 // Moves need a real OpenCode on both computers, so they are played apart.
 const moves = args.includes('--moves');
 if (moves) args.splice(args.indexOf('--moves'), 1);
+// Agents of a workflow need chats that answer when the scene says so.
+const agents = args.includes('--agents');
+if (agents) args.splice(args.indexOf('--agents'), 1);
 // A preview on a domain takes one fixed port of the computer, so those pairs follow each other.
 const alone = args.includes('--domain');
 if (alone) args.splice(args.indexOf('--domain'), 1);
-const scenes = moves ? moveScenes : alone ? domainScenes : allScenes;
+const scenes = agents ? agentScenes : moves ? moveScenes : alone ? domainScenes : allScenes;
 const [old = '', blood = '', wanted = 'old-old,blood-old,old-blood,blood-blood'] = args;
 if (!old || !blood) throw new Error('Usage: run.ts <old checkout> <blood binary> [pairs] [--only regexp] [--out file]');
 const pairs = replay ? ['blood-blood'] : ['old-old', ...wanted.split(',')];
@@ -45,8 +49,9 @@ try {
     results.set(`${i}:${pair}`, found);
     const relay = await startRelay();
     const options = { old, blood, real: moves, extra: { OPENCHAMBER_RELAY_URL: relay.url } };
-    const hub = await startServer(`${i}-hub`, hubKind, { ...options, identity: hubIdentity });
-    const peer = await startServer(`${i}-peer`, peerKind, { ...options, identity: peerIdentity });
+    const extra = (name: string) => ({ ...options.extra, ...(agents ? steered(name) : {}) });
+    const hub = await startServer(`${i}-hub`, hubKind, { ...options, extra: extra(`${i}-hub`), identity: hubIdentity });
+    const peer = await startServer(`${i}-peer`, peerKind, { ...options, extra: extra(`${i}-peer`), identity: peerIdentity });
     const door = await startDoor(() => peer.port);
     for (const [name, scene] of Object.entries(scenes)) {
       if (!only.test(name)) continue;

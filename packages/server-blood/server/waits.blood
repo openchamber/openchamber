@@ -37,11 +37,18 @@ priv struct WaitBoard {
     priv release: Vec<str> = []
     priv orphans: u64 = 0
     priv collecting: bool = false
+    // Waits of extensions: read from the file at the start, held until OpenCode is back, checks that failed in a row, stopped ones to report.
+    priv restored: Set<str> = Set.new()
+    priv held: Set<str> = Set.new()
+    priv troubles: Map<str, u64> = Map.new()
+    priv told: Vec<ocwait.Saved> = []
+    // An extension was switched on or off.
+    priv audit: bool = false
     priv version: str = ""
     priv version_at: u64 = 0
 }
 
-priv enum WaitTurn { Nothing, Load, Check(Vec<ocwait.Saved>), Wake(str), Gone(str), Release(str), Orphans }
+priv enum WaitTurn { Nothing, Load, Check(Vec<ocwait.Saved>), Wake(str), Gone(str), Release(str), Orphans, Told(Vec<ocwait.Saved>), Audit }
 
 priv fn waits_url(rows: Vec<ocwait.Saved>, session: str) -> std.json.Value {
     let out: Vec<std.json.Value> = []
@@ -60,7 +67,7 @@ priv fn WaitBoard.current(b: WaitBoard, id: str) -> Option<ocwait.Saved> {
 }
 
 // Each call starts the quiet time again. `idle` leaves a running one alone.
-priv fn WaitBoard.arm(mut b: WaitBoard, session: str, at: u64, idle: bool = false) {
+pub fn WaitBoard.arm(mut b: WaitBoard, session: str, at: u64, idle: bool = false) {
     if !b.joined || b.ready(session).is_none() || idle && b.arms.contains(session) { return }
     b.arms.insert(session.clone(), at)
 }
@@ -102,6 +109,7 @@ priv fn WaitBoard.due(mut b: WaitBoard, online: bool, wall: u64, clock: u64) -> 
         for w in b.rows.clone() { if w.wake.is_some() { b.arm(w.session, clock) } }
     }
     b.joined = online
+    if online { b.held = Set.new() }
     for id in std.mem.replace(mut b.ended, []) { if id.starts_with("-") { b.ended.push(id.clone()) } else { b.arm(id, clock + WAITS_QUIET) } }
     for id in b.retries.keys() {
         if (b.retries.lookup(id) ?? 0) > clock { continue }
@@ -109,9 +117,9 @@ priv fn WaitBoard.due(mut b: WaitBoard, online: bool, wall: u64, clock: u64) -> 
         if b.current(id) is .Some(w) { b.arm(w.session, clock) }
     }
     let next: u64 = 1000
-    let now = !b.ended.is_empty() || !b.release.is_empty() || b.orphans != 0 && b.orphans <= clock && !b.collecting
+    let now = !b.ended.is_empty() || !b.told.is_empty() || b.audit || !b.release.is_empty() || b.orphans != 0 && b.orphans <= clock && !b.collecting
     for w in b.rows {
-        if w.wake.is_some() || b.checking.contains(w.id) || w.asks() && !online { continue }
+        if w.wake.is_some() || b.checking.contains(w.id) || b.held.contains(w.id) || w.asks() && !online { continue }
         if w.due <= wall { now = true } else { next = std.num.min(next, w.due - wall) }
     }
     for (id, at) in b.arms.entries() {
@@ -124,7 +132,7 @@ priv fn WaitBoard.due(mut b: WaitBoard, online: bool, wall: u64, clock: u64) -> 
 
 // Something to do that no clock tells about beforehand.
 pub fn WaitBoard.calls(b: WaitBoard, clock: u64) -> bool {
-    if b.rang || !b.ended.is_empty() || !b.release.is_empty() { return true }
+    if b.rang || b.audit || !b.told.is_empty() || !b.ended.is_empty() || !b.release.is_empty() { return true }
     if b.joined { for (id, at) in b.arms.entries() { if at <= clock && !b.delivering.contains(id) { return true } } }
     false
 }
@@ -138,12 +146,18 @@ priv fn WaitBoard.take(mut b: WaitBoard, online: bool, wall: u64, clock: u64) ->
     if (try b.ended.remove(0)) is .Ok(id) { return .Gone(id[1..id.len()].clone()) }
     let due: Vec<ocwait.Saved> = []
     for w in b.rows {
-        if w.wake.is_none() && w.due <= wall && !b.checking.contains(w.id) && (online || !w.asks()) { due.push(w.clone()) }
+        if w.wake.is_none() && w.due <= wall && !b.checking.contains(w.id) && !b.held.contains(w.id) && (online || !w.asks()) { due.push(w.clone()) }
     }
     // Timers ring together and at once. Each other one takes a lane, so a slow answer holds up no others.
     let timers: Vec<ocwait.Saved> = []
     for w in due { if w.rings() { timers.push(w.clone()) } }
-    if !timers.is_empty() { due = timers } else if due.len() > 1 { due = [due[0].clone()] }
+    if !timers.is_empty() { due = timers } else if due.len() > 1 {
+        // The service of an extension hears about all its waits of a kind at once.
+        let first = due[0].clone()
+        let alike: Vec<ocwait.Saved> = [first.clone()]
+        if !first.guest.is_empty() { for w in due { if w.id != first.id && w.source() == first.source() && alike.len() < ocwait.GUEST_BATCH { alike.push(w.clone()) } } }
+        due = alike
+    }
     if !due.is_empty() {
         for w in due { let _ = b.checking.insert(w.id.clone()) }
         return .Check(move due)
@@ -159,6 +173,8 @@ priv fn WaitBoard.take(mut b: WaitBoard, online: bool, wall: u64, clock: u64) ->
         }
     }
     if (try b.release.remove(0)) is .Ok(id) { return .Release(id) }
+    if !b.told.is_empty() { return .Told(std.mem.replace(mut b.told, [])) }
+    if b.audit { b.audit = false; return .Audit }
     if b.orphans != 0 && b.orphans <= clock && !b.collecting && online { b.orphans = 0; b.collecting = true; return .Orphans }
     .Nothing
 }
@@ -208,6 +224,7 @@ priv fn waits_load(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
         q.waits.joined = false
         let (rows, revision) = found
         q.waits.rows = rows.clone()
+        for w in rows { let _ = q.waits.restored.insert(w.id.clone()) }
         q.waits.revision = std.num.max(revision, now)
         q.waits.loaded = true
     }
@@ -306,8 +323,8 @@ priv fn waits_store(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
     }, tell.is_empty(), true)
 }
 
-priv fn waits_check(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, due: Vec<ocwait.Saved>)
-    needs { std.sys.Stdio, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
+priv fn waits_check(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, due: Vec<ocwait.Saved>)
+    needs { std.sys.Net, occapabilities.Idna, ocext.Host, FetchNative, std.sys.Process, std.sys.Random, std.sys.Stdio, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
     let rung: Vec<ocwait.Saved> = []
     let chats: Vec<str> = []
     let rest: Vec<ocwait.Saved> = []
@@ -327,6 +344,13 @@ priv fn waits_check(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
     if !rest.is_empty() {
         let checked: Vec<ocwait.Saved> = []
         let tell: Vec<str> = []
+        if !rest[0].guest.is_empty() {
+            for next in waits_ask_guest(config, pages, queue, rest) {
+                for w in rest { if w.id == next.id && (next.wake.is_some() || next.label != w.label) && !tell.contains(w.session) { tell.push(w.session.clone()) } }
+                checked.push(next.clone())
+            }
+            rest = []
+        }
         for w in rest {
             let chat = waits_chat(config, w.session)
             if chat is .Archived { let _ = try waits_drop(config, queue, [w.id.clone()], w.session); continue }
@@ -395,9 +419,17 @@ priv fn waits_still(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str)
 }
 
 priv fn waits_wake(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: str)
-    needs { std.os.Libc, std.sys.Stdio, http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    needs { occapabilities.Idna, std.sys.Process, AutomationVM, std.os.Libc, std.sys.Stdio, http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let found: Option<ocwait.Saved> = queue.with_mutex { mut q => if q.stopped || !q.online { .None } else { q.waits.ready(session) } }
     let .Some(w) = found else { return }
+    if trigger_owned(session) {
+        let said = w.message("")
+        match trigger_wake(config, queue, session, octasks.text(said, "description"), octasks.get(said, "metadata"), w.id) {
+            .Yes => waits_settle(config, queue, w, [w.id.clone()]),
+            .Later(why) => waits_retry(config, queue, w, why),
+        }
+        return
+    }
     let chat = waits_chat(config, session)
     if !waits_still(queue, w.id) { return }
     match chat {
@@ -482,7 +514,7 @@ priv fn waits_tick(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 }
 
 priv fn waits_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
-    needs { PullReader, ocrepo.Native, FetchNative, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native } {
+    needs { PullReader, ocrepo.Native, occapabilities.Idna, std.sys.Process, AutomationVM, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, occrypt.Crypto, FetchNative, std.sys.Net } {
     loop {
         let _ = ready.recv() ?? break
         loop {
@@ -494,7 +526,7 @@ priv fn waits_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
             match turn {
                 .Nothing => { if !pulls_step(config, pages, queue, ready) { break } },
                 .Load => { let _ = try waits_load(config, queue) },
-                .Check(due) => provide { TimerGate(config, pages) } { waits_check(config, queue, due) },
+                .Check(due) => provide { TimerGate(config, pages), ExtHost(config, pages, config.extensions.env) } { waits_check(config, pages, queue, due) },
                 .Wake(session) => {
                     waits_wake(config, queue, session)
                     let at = task_clock() + WAITS_QUIET
@@ -505,6 +537,8 @@ priv fn waits_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                     let _ = try waits_drop(config, queue, ids, session)
                 },
                 .Release(id) => waits_release(config, queue, id),
+                .Told(gone) => provide { ExtHost(config, pages, config.extensions.env) } { waits_told(config, pages, gone) },
+                .Audit => provide { ExtHost(config, pages, config.extensions.env) } { waits_audit(config, pages, queue) },
                 .Orphans => {
                     waits_orphans(config, queue)
                     queue.with_mutex { mut q => q.waits.collecting = false }
@@ -515,7 +549,7 @@ priv fn waits_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 }
 
 priv fn waits_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
-    needs { PullReader, ocrepo.Native, FetchNative, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, std.tasks.Tasks } {
+    needs { PullReader, ocrepo.Native, std.sys.Net, occrypt.Crypto, FetchNative, occapabilities.Idna, std.sys.Process, AutomationVM, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, std.tasks.Tasks } {
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         for _ in 0..WAITS_LANES { tasks.push_linear(fork { waits_lane(config, pages, queue, ready) }) }

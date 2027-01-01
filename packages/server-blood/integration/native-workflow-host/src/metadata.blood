@@ -114,5 +114,6 @@ priv fn compile(request: std.json.Value, parsed: std.json.Value, mut buffer: std
         if n == 0 || n > 10 { fail .Reject("meta.concurrency, when given, is a whole number from 1 to 10") }
     }
     let args = arguments(request,meta)?
-    "{\"kind\":\"compiled\",\"name\":${q(name)},\"description\":${q(description)},\"phases\":$phases$args,\"triggers\":$rules,\"concurrency\":$n}"
+    let inputs = if text(request,"op") == "check" && has(meta,"args") { ",\"declared\":${field(meta,"args").encode()}" } else { "" }
+    "{\"kind\":\"compiled\",\"name\":${q(name)},\"description\":${q(description)},\"phases\":$phases$args$inputs,\"triggers\":$rules,\"concurrency\":$n}"
 }

@@ -20,7 +20,8 @@ const soon = at('2026-03-02T10:14:50Z');
 const fires = sent('POST /api/session/[^/]+/prompt', 25_000);
 const loop = (more = '', words = 'Check the dependencies', enabled = false) => `---\nname: Dependencies\nschedule: "15 10 * * *"\nmodel: stub/alpha\ntimezone: UTC\nenabled: ${enabled}\n${more}---\n\n${words}\n`;
 const LOOP = 'project/.agents/loops/deps.md';
-const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `schedule-${id}`, clock: CLOCK, chats: [chat()], steps, ...more });
+// Activity of a folder belongs to the group of Git.
+const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `schedule-${id}`, clock: CLOCK, chats: [chat()], steps, ...more, quiet: ['source-control\\.activity', ...(more.quiet ?? [])] });
 
 export const scenes: Scene[] = [
   scene('save-and-remove', [all, counts, status, save('Daily', daily()), save('Weekly', { kind: 'weekly', weekdays: [1, 3], times: ['09:00', '18:30'], timezone: 'Europe/Kyiv' }), save('Once', once()), save('Cron', cron('*/20 * * * *')),
@@ -43,6 +44,9 @@ export const scenes: Scene[] = [
   scene('zone-of-the-computer', [save('Daily', { kind: 'daily', times: ['12:15'] }), save('Cron', { kind: 'cron', cron: '15 12 * * *' }), all], { env: { TZ: 'Europe/Kyiv' } }),
   scene('fires-once', [soon, save('Daily', daily()), status, fires, status, end('Done.', 'ses_stub00000001'), all, wait(3000), { restart: 'stop' }, all, wait(3000), all]),
   scene('missed-while-stopped', [save('Daily', daily()), save('Once', once()), save('Cron', cron('15 10 * * *')), { restart: 'stop', clock: '2026-03-02T10:20:10Z' }, all, wait(4000), all, status]),
+  // Projects as an early version saved them: a random ID, a folder that is gone, one folder twice.
+  scene('start-with-old-projects', [{ path: '/api/config/settings', aside: true }, wait(2500), ...['old-a', 'old-b', 'old-c'].map((id) => ({ look: `data/projects/${id}.json` }))], { settings: { projects: [
+    { id: 'old-a', path: '/p/project', addedAt: 1 }, { id: 'old-b', path: '/p/gone', addedAt: 2 }, { id: 'old-c', path: '/p/project', addedAt: 3 }, { id: 'old-d', path: '/p/other/', addedAt: 4 }] } }),
   scene('due-right-after-start', [save('Daily', daily()), { restart: 'kill', clock: '2026-03-02T10:14:42Z' }, fires, wait(1500), all]),
   scene('once-due-right-after-start', [save('Once', once('10:15')), { restart: 'kill', clock: '2026-03-02T10:14:42Z' }, fires, wait(1500), all]),
   // Half an hour of sleep, and the timer finds out within a minute.
