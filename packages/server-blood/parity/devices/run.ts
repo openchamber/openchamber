@@ -100,7 +100,8 @@ const decided = (row: Found) => { const rule = rules.find((item) => item.scene.t
 found.splice(0, found.length, ...found.filter((row) => !decided(row)));
 if (!option('--only')) for (const rule of rules) if (rule.used === 0) found.push({ scene: 'the list of decisions', label: rule.line, old: 'found nothing', now: 'remove the line' });
 rmSync(work, { recursive: true, force: true });
-if (record) writeFileSync(record, gzipSync(`${JSON.stringify(Object.fromEntries(Object.entries(recorded).sort(([a], [b]) => (a < b ? -1 : 1))))}\n`, { level: 9 }));
+const kept = record && option('--only') && existsSync(record) ? JSON.parse(gunzipSync(readFileSync(record)).toString()) as Record<string, Played> : {};
+if (record) writeFileSync(record, gzipSync(`${JSON.stringify(Object.fromEntries(Object.entries({ ...kept, ...recorded }).sort(([a], [b]) => (a < b ? -1 : 1))))}\n`, { level: 9 }));
 const out = option('--out');
 if (out) writeFileSync(out, JSON.stringify({ compared, found, scenes: Object.keys(recorded).sort() }, null, 1));
 // The same difference under many policies is one line with the names of them.

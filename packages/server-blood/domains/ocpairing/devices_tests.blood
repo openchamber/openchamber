@@ -140,7 +140,7 @@ test "devices are created, listed, limited by the policy and ended" {
 
 test "a damaged row leaves every other device its access" {
     let good = r#"{"id":"a","tokenHash":"ff","clientKind":"mobile"}"#
-    provide { Native.System } {
+    provide { Native, std.sys.Host, std.os.Libc } {
         for raw in [r#"{"clients":[null,5,{"id":"broken"},$good]}"#, r#"{"version":7,"clients":[$good,{"id":7,"tokenHash":""}]}"#] {
             let body = raw.replace("$good", good)
             let rows = readable_rows(std.bytes.of_str(body).view_of(), CLIENTS)
