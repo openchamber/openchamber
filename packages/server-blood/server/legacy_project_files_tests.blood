@@ -2,7 +2,7 @@ namespace server
 
 priv layer LegacyFilesApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
     needs { DesktopChannel, PushDisk, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native,
-        std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+        std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         let plan = http.RoutePolicy { max_body: .Some(12582912), body_plan: .Worker { max_bytes: .Some(12582912) } }
         b.add(http.Method.Post, "/api/openchamber/node/projects/files", 2671, plan.clone())?

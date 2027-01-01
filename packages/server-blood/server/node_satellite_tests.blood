@@ -6,7 +6,7 @@ priv const KEEP_PROOF: str = r#"{"v":1,"serverId":"BCL2BPJII-LzmwdO0kNeA8qvl8MmN
 priv const KEEP_OTHER: str = r#"{"id":"abcdefabcdef","name":"Other","serverId":"server-other-identity","source":"pairing","clientId":"client-c","auto":false,"agents":false,"addedAt":"today","lastSeenAt":null,"last":null,"routes":[],"satellite":[{"identity":"host/kept","cloneUrl":"https://host/kept","files":[],"sourceDirectory":"/x","sourcePrefix":""}],"futureField":{"a":1}}"#
 
 priv layer KeepApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { DesktopChannel, PushDisk, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { DesktopChannel, PushDisk, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Put,"/api/openchamber/nodes/{id}/satellite",2140)?
         b.add(http.Method.Delete,"/api/openchamber/nodes/{id}/satellite",2141)?

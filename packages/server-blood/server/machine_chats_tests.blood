@@ -4,7 +4,7 @@ priv const REPORT_PATH: str = "/api/openchamber/node/projects"
 
 priv layer ReportApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
     needs { DesktopChannel, PushDisk, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native,
-        std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+        std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get,REPORT_PATH,1923)?
         b.add(http.Method.Get,"/api/session",19)?
