@@ -1,231 +1,496 @@
 namespace server
 
+// Moves a session between two computers, port of machine-work/move-coordinator.ts.
+// The signed v3 protocol is the one of the old server, in both directions.
+
 // v3 wire limit: base64 of the transcript, encoded carried files and
 // envelope metadata, plus room for the signature.
 priv const MOVE_WIRE_BYTES: u64 = 65248828
+priv const MOVE_PEER: str = "/api/openchamber/node/session-move/v3"
+priv const MOVE_WORKTREE: str = "node.session-move-worktree.v1"
 
-@derive(std.Json)
-priv struct NodeMoveInput {
-    projectDirectory: str,
-    push: bool,
+priv struct MovePlace { id: str, name: str }
+
+priv fn move_source_id(value: str) -> bool { value == "local" || (value.len() == 12 && ocforge.all_hex(value)) }
+
+priv fn move_node(id: str) -> std.json.Value { if id.is_empty() { .Null } else { .Str(id.clone()) } }
+
+priv fn move_peer_server(config: Access, id: str) -> str needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
+    let nowhere = project_refusal("node_not_found", "There is no such machine", 404)
+    if id.is_empty() { return if config.server_id.is_empty() { fail project_stopped("This OpenChamber has no machine identity yet") } else { config.server_id.clone() } }
+    let book = machine_book(config) ?? fail nowhere
+    field_text(machine_named(book.rows, id) ?? fail nowhere, "serverId")
 }
 
-priv fn move_source_id(value: str) -> bool {
-    if value == "local" { return true }
-    if value.len() != 12 { return false }
-    for c in value.chars() {
-        if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { return false }
+priv fn move_verify(config: Access, from: str, context: str, wire: str) -> str needs { PushDisk, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
+    move_native(config, "move-verify", squad_fields([("from", .Str(from.clone())), ("context", .Str(context.clone()))]), wire, wire.len() + 64) ??
+        fail project_refusal("move_proof_invalid", "The session move could not verify the other computer’s answer")
+}
+
+priv fn move_sign(config: Access, to: str, context: str, body: str) -> str needs { PushDisk, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
+    move_native(config, "move-sign", squad_fields([("to", .Str(to.clone())), ("context", .Str(context.clone()))]), body, body.len() + 4096) ??
+        fail project_stopped("This OpenChamber has no machine identity yet")
+}
+
+// One signed step on either computer.
+priv fn move_call(work: MoveWork, place: MovePlace, input: std.json.Value) -> std.json.Value
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
+    let server = move_peer_server(work.config, place.id)?
+    if place.id.is_empty() { return move_take_part(work, "local", input, server)? }
+    let body = move_stringify(input)
+    let wire = move_sign(work.config, server, "request", body)?
+    let peer = verified_machine(work.config, work.pages, place.id)
+    let most: u64 = if field_text(input, "action") == "capture" { MOVE_WIRE_BYTES } else { 8388608 }
+    let (status, text) = move_post(work, place, peer, wire, most)?
+    if status < 200 || status >= 300 {
+        let doc = std.json.Value.parse(text) ?? .Null
+        let answer = MachineAnswer { status: status.to_u64(), data: doc }
+        let code = project_code(answer)
+        if status == 404 && code == "machine_refused" { fail project_refusal("insecure_route", "Update OpenChamber on both computers before moving a session") }
+        fail project_refusal(code, project_said(answer), status)
     }
-    true
+    std.json.Value.parse(move_verify(work.config, server, move_hash(body), text)?) ?? fail project_refusal("machine_refused", "The machine did not confirm the move step", 502)
 }
 
-priv fn move_session_id(value: str) -> bool {
-    if !value.starts_with("ses_") || value.len() < 12 || value.len() > 68 { return false }
-    for c in value[4..value.len()].chars() {
-        if !(c >= 48 && c <= 57) && !(c >= 65 && c <= 90) && !(c >= 97 && c <= 122) { return false }
+priv fn move_away(code: str) -> ProjectRefusal { project_refusal("move-unreached", code, 502) }
+
+priv fn move_post(work: MoveWork, place: MovePlace, peer: Option<MachinePeer>, wire: str, most: u64) -> (u16, str)
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } fails { ProjectRefusal } {
+    let .Some(to) = peer else {
+        // The request tells why the machine is away.
+        let ask = ProjectSend { config: work.config.clone(), id: place.id.clone(), name: place.name.clone() }
+        fail move_away(match project_ask(ask, work.pages, "GET", NODE_SATELLITE_KEY) { .Err(fault) => fault.code, .Ok(_) => "node_unreachable" })
     }
-    true
+    let late = move_away("node_unreachable")
+    let call = http.ClientRequest.post("http://127.0.0.1:${to.port}$MOVE_PEER").with_json_body(wire)
+    call = call.with_header("Authorization", "Bearer ${to.token}") ?? fail late
+    call = call.with_header("Accept", "application/json") ?? fail late
+    call = call.with_header("X-Openchamber-Bridge-Check", "1") ?? fail late
+    let reply = http.Client.execute(call.with_max_response_bytes(most).with_timeout(http.ClientTimeout { total_ms: 600000 })) ?? fail late
+    let text = std.text.from_utf8_slice(reply.body) ?? fail late
+    if reply.status == 599 && reply.headers.get("x-openchamber-bridge").is_some() { fail move_away(field_text(std.json.Value.parse(text) ?? .Null, "code")) }
+    (reply.status, text)
 }
 
-priv fn move_owner_close(dir: i32) needs { PushDisk } {
-    let _ = relay_call(dir, "move-owner-stop", std.json.object().finish())
-    PushDisk.unlock(dir)
+priv fn move_step(action: str, operation: str, session: str, more: Vec<(str, std.json.Value)> = []) -> std.json.Value {
+    let fields: Vec<(str, std.json.Value)> = [("action", .Str(action.clone())), ("sessionId", .Str(session.clone()))]
+    if !operation.is_empty() { fields.push(("operation", .Str(operation.clone()))) }
+    for (key, value) in more { fields.push((key.clone(), value.clone())) }
+    squad_fields(fields)
 }
 
-priv fn move_owner_step(dir: i32, input: std.json.Value, size: u64 = 262144) -> std.json.Value needs { PushDisk } {
-    let bytes = std.bytes.Bytes.zeroed(size)
-    let count = provide { std.mem.Arena } {
-        let frame = std.ffi.CStr.from_str(input.encode()) ?? return .Null
-        PushDisk.relay(dir, frame, mut bytes.slice_mut(0, size))
+priv fn move_confirm(answer: std.json.Value) fails { ProjectRefusal } {
+    if (answer.get("ok") ?? .Null) != .Bool(true) { fail project_refusal("machine_refused", "The machine did not confirm the move step", 502) }
+}
+
+priv fn move_worktrees(work: MoveWork, target: MovePlace) -> bool needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ProjectRefusal } {
+    if target.id.is_empty() { return true }
+    let book = machine_book(work.config) ?? fail project_refusal("node_not_found", "There is no such machine", 404)
+    let key = machine_binding(book, target.id) ?? fail project_refusal("node_not_found", "There is no such machine", 404)
+    let sample: Option<MachineSample> = .None
+    for _ in 0..100 {
+        sample = work.pages.with_mutex { mut p => p.machine_live.samples.get_cloned(key) }
+        if sample is .Some(found) && (!found.status.is_null() || !found.seen.probing) { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
     }
-    if count <= 0 { return .Null }
-    std.json.Value.parse_bytes(bytes.view_of()[0..count.to_u64()]) ?? .Null
+    let away = project_refusal("machine_unreachable", "Could not reach ${target.name}", 502)
+    let found = sample ?? fail away
+    if found.status.is_null() { if found.seen.reach is .NeedsUpdate { return false }; fail away }
+    let rows = found.status.get("capabilities") ?? .Null
+    for i in 0..rows.len() { if (rows.at(i) ?? .Null) == .Str(MOVE_WORKTREE.clone()) { return true } }
+    false
 }
 
-priv fn move_owner_exchange(dir: i32, peer: MachinePeer, config: Access, wire: str) -> str
-    needs { std.sys.Clock, PushDisk, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc } {
-    if wire.is_empty() {
-        let proof = machine_json(peer, "/api/openchamber/node/projects/files/key", .None) ?? return ""
-        let fields = std.json.object()
-        fields.push("serverId", .Str(peer.server_id.clone()))
-        fields.push("body", push_change(std.json.object().finish(), "proof", proof.clone()))
-        if relay_call(dir, "project-verify", fields.finish()).is_null() || !project_pin_key(config, peer, proof) { return "" }
-        return proof.encode()
+priv fn move_plan(work: MoveWork, source: MovePlace, target: MovePlace, session: str) -> std.json.Value
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
+    let details = move_call(work, source, move_step("plan", "", session))?
+    let trees = move_worktrees(work, target)?
+    let identity = details.get("identity") ?? .Null
+    let branch = details.get("branch") ?? .Null
+    let pushed = (details.get("onRemote") ?? .Null).as_bool() ?? fail project_refusal("machine_refused", "The machine did not confirm the move step", 502)
+    let checkouts = move_call(work, target, if trees { squad_fields([("action", .Str("plan-target")), ("identity", identity), ("branch", branch.clone()), ("commit", details.get("commit") ?? .Null)]) }
+        else { squad_fields([("action", .Str("projects")), ("identity", identity)]) })?
+    if !checkouts.is_array() { fail project_refusal("machine_refused", "The machine did not confirm the move step", 502) }
+    let out = details.clone()
+    for (key, value) in [("needsPush", std.json.Value.Bool(!pushed)), ("canPush", .Bool(!pushed && !branch.is_null())), ("worktreeSupported", .Bool(trees)), ("checkouts", checkouts.clone())] {
+        out = move_set(out, key, value)
     }
-    let request = http.ClientRequest.post("http://127.0.0.1:${peer.port}/api/openchamber/node/session-move/v3").with_json_body(wire)
-    request = request.with_header("Authorization", "Bearer ${peer.token}") ?? return ""
-    let reply = http.Client.execute(request.with_max_response_bytes(MOVE_WIRE_BYTES).with_timeout(http.ClientTimeout { total_ms: 60000 })) ?? return ""
-    if reply.status != 200 { return "" }
-    // Keep the exact signed JSON, including field order and number spelling.
-    std.text.from_utf8_slice(reply.body) ?? ""
+    out
+}
+
+priv fn move_usable(checkout: std.json.Value, branch: str) fails { ProjectRefusal } {
+    if branch.is_empty() || checkout.get_view("holder").is_none() { return }
+    let holder = checkout.get("holder") ?? .Null
+    let at = field_text(holder, "directory")
+    if queue_flag(holder, "dirty") && !queue_flag(holder, "headMatchesCommit") {
+        fail project_refusal("checkout_dirty", "$branch is checked out at $at with changes of its own; commit or stash them there first")
+    }
+    if queue_flag(holder, "diverged") { fail project_refusal("branch_diverged", "$branch at $at went another way than this commit; it is left as it is") }
+    if queue_flag(checkout, "branchDiverged") { fail project_refusal("branch_diverged", "$branch there went another way than this commit; it is left as it is") }
+    if queue_flag(checkout, "branchClash") { fail project_refusal("branch_name_conflict", "$branch conflicts with another branch name there") }
+}
+
+// A chat id as OpenCode makes one: newer ids sort first.
+priv fn move_new_id() -> str needs { std.sys.Clock, std.sys.Random } fails { ProjectRefusal } {
+    let time = ((281474976710655 - (machine_time() * 4096 + 1) % 281474976710656))
+    let bytes = std.sys.Random.bytes(14) ?? fail move_unsaved()
+    let letters = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    let out = "ses_"
+    for i in 0..6 { out.push(std.enc.hex_str([((time >> (40 - 8 * i)) & 0xff).to_u8()])) }
+    for b in bytes { let at = (b % 62).to_u64(); out.push(letters[at..at + 1]) }
+    out
+}
+
+priv fn move_prefix(value: str, moves: Vec<(str, str)>) -> str {
+    for (from, to) in moves {
+        if value == from { return to.clone() }
+        if value.starts_with("$from/") { return "$to${value[from.len()..value.len()]}" }
+    }
+    value.clone()
+}
+
+// A file address as a path: what it names, what follows it, and whether it was encoded.
+priv fn move_uri(uri: str) -> (str, str, bool) {
+    let rest = uri[7..uri.len()].clone()
+    let cut = rest.len()
+    for i in 0..rest.len() { if rest.byte(i) == '?' || rest.byte(i) == '#' { cut = i; break } }
+    let raw = rest[0..cut].clone()
+    let plain = ""
+    let ok = (try std.enc.push_percent_decode(mut plain, raw)).is_ok()
+    (if ok { plain } else { raw }, rest[cut..rest.len()].clone(), ok)
+}
+
+priv fn move_encoded(path: str) -> str {
+    let out: Vec<str> = []
+    for part in path.split("/") {
+        let text = ""
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c < 128 && "-_.!~*'()".contains(part[i..i + 1])) { text.push(part[i..i + 1]) }
+            else { text.push("%${std.text.ascii_upper_str(std.enc.hex_str([c]))}") }
+        }
+        out.push(text)
+    }
+    std.text.join(out, "/")
+}
+
+priv fn move_rewrite(v: std.json.Value, moves: Vec<(str, str)>) -> std.json.Value {
+    if v.as_str() is .Some(text) {
+        if !text.starts_with("file://") { return .Str(move_prefix(text, moves)) }
+        let (local, tail, encoded) = move_uri(text)
+        let moved = move_prefix(local, moves)
+        if moved == local { return v.clone() }
+        return .Str("file://${if encoded { move_encoded(moved) } else { moved }}$tail")
+    }
+    if v.is_array() {
+        let items: Vec<std.json.Value> = []
+        for i in 0..v.len() { items.push(move_rewrite(v.at(i) ?? .Null, moves)) }
+        return .List { items: items.items }
+    }
+    if !v.is_object() { return v.clone() }
+    let out = std.json.object()
+    for key in occonfig.names(v) { out.push(key.clone(), move_rewrite(v.get(key) ?? .Null, moves)) }
+    out.finish()
+}
+
+// A file outside the project stays on its computer; its content travels in the message.
+priv fn move_inline(message: std.json.Value, roots: Vec<str>) -> std.json.Value {
+    let files = message.get("files") ?? .Null
+    if !files.is_array() { return message.clone() }
+    let items: Vec<std.json.Value> = []
+    for i in 0..files.len() {
+        let file = files.at(i) ?? .Null
+        let source = file.get("source") ?? .Null
+        let uri = field_text(source, "uri")
+        let outside = field_text(source, "type") == "uri" && uri.starts_with("file://")
+        if outside {
+            let (local, _, _) = move_uri(uri)
+            for root in roots { if local == root || local.starts_with("$root/") { outside = false } }
+        }
+        items.push(if outside { move_set(file, "source", squad_fields([("type", .Str("inline"))])) } else { file })
+    }
+    move_set(message, "files", .List { items: items.items })
+}
+
+priv fn move_export(exported: std.json.Value, moves: Vec<(str, str)>, id: str, from: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let info = exported.get("info") ?? .Null
+    let metadata = info.get("metadata") ?? .Null
+    if !metadata.is_object() { metadata = std.json.object().finish() }
+    let stored = metadata.get("openchamber") ?? .Null
+    let own = std.json.object()
+    let time = info.get("time") ?? .Null
+    let last = move_later((time.get("idle") ?? .Null).as_f64() ?? 0.0, (time.get("busy") ?? .Null).as_f64() ?? 0.0)
+    for key in occonfig.names(stored) {
+        if key == "movedTo" { continue }
+        let value = stored.get(key) ?? .Null
+        // A sign that the chat waits for its reader is old once a later turn ran.
+        if key == "turnSigns" && (value.get("waits_reader") ?? .Null) == .Bool(true) && (value.get("forMessageID") ?? .Null).is_str() {
+            if (value.get("at") ?? .Null).as_f64() is .Some(at) && at < last { continue }
+        }
+        own.push(key.clone(), value)
+    }
+    let next = move_rewrite(move_set(move_set(info, "id", .Str(id.clone())), "metadata", move_set(metadata, "openchamber", own.finish())), moves)
+    let marks = next.get("metadata") ?? .Null
+    let result = move_set(next, "metadata", move_set(marks, "openchamber", move_set(marks.get("openchamber") ?? .Null, "movedFrom", from)))
+    let roots: Vec<str> = []
+    for (root, _) in moves { roots.push(root.clone()) }
+    let rows = exported.get("messages") ?? .Null
+    let messages: Vec<std.json.Value> = []
+    for i in 0..rows.len() { messages.push(move_rewrite(move_inline(rows.at(i) ?? .Null, roots), moves)) }
+    [("info", result), ("messages", .List { items: messages.items })]
+}
+
+priv fn move_busy(state: MoveState, source: str, session: str) -> bool {
+    for job in state.jobs.values_view() { if field_text(job, "source") == source && field_text(job, "sessionId") == session { return true } }
+    false
+}
+
+priv fn move_job_place(job: std.json.Value, key: str) -> MovePlace { MovePlace { id: field_text(job, key), name: "" } }
+
+// Ends a job whichever way its phase allows: only a confirmed copy lets the source go.
+priv fn move_settle(work: MoveWork, operation: str, job: std.json.Value) -> std.json.Value
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
+    let source = move_job_place(job, "source")
+    let target = move_job_place(job, "target")
+    let session = field_text(job, "sessionId")
+    let copy = field_text(job, "copyId")
+    if field_text(job, "phase") == "commit" {
+        if (job.get("durable") ?? .Null) != .Bool(true) { fail project_refusal("move_proof_invalid", "The previous build did not confirm that the destination copy was durable") }
+        if !MoveWriters.save(.Confirm) { fail move_lost() }
+        let to = job.get("destination") ?? .Null
+        let shown = if source.id.is_empty() { to.clone() } else { move_set(move_set(to, "nodeId", .Null), "key", .Null) }
+        move_confirm(move_call(work, source, move_step("delete-source", operation, session, [("destination", shown)]))?)?
+        move_confirm(move_call(work, target, move_step("publish-target", operation, copy))?)?
+        if !MoveWriters.save(.Done(operation.clone(), to.clone())) { fail move_lost() }
+        return move_set(to, "pushed", job.get("pushed") ?? .Null)
+    }
+    move_confirm(move_call(work, source, move_step("release-source", operation, session))?)?
+    if field_text(job, "phase") == "staging" { move_confirm(move_call(work, target, move_step("discard-target", operation, copy))?)? }
+    if !MoveWriters.save(.Done(operation.clone(), .Null)) { fail move_lost() }
+    .Null
+}
+
+// What a restart or an unreachable computer left unfinished.
+priv fn move_recover(work: MoveWork)
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Stdio } {
+    let .Some(state) = MoveWriters.state() else { return }
+    if state.jobs.is_empty() { return }
+    let .Some(store) = node_store(work.config) else { return }
+    if !store.hubs_allowed { return }
+    for operation in state.jobs.keys_view() {
+        let job = state.jobs.get_cloned(operation) ?? continue
+        if !MoveWriters.take("job:$operation") { continue }
+        defer MoveWriters.give("job:$operation")
+        // The list is a moment old: the move may have ended meanwhile.
+        let now = MoveWriters.state() ?? return
+        if now.jobs.get_cloned(operation) != .Some(job.clone()) { continue }
+        let done: Result<std.json.Value, ProjectRefusal> = try move_settle(work, operation, job)
+        match done {
+            .Ok(_) => if field_text(job, "phase") == "commit" && !field_text(job, "target").is_empty() { work.pages.with_mutex { mut p => node_reread(mut p, field_text(job, "target")) } },
+            .Err(reason) => std.sys.Stdio.eprintln("[machine-work] Could not recover session move $operation: ${if reason.code.starts_with("m") && reason.code.contains("-") { "unavailable" } else { reason.code.clone() }}"),
+        }
+    }
+}
+
+priv const MOVE_RECOVERY_NS: u64 = 15000000000
+
+priv fn move_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Stdio } {
+    let due = std.sys.Clock.now() + MOVE_RECOVERY_NS
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        if std.sys.Clock.now() < due { bells_rest(bells, .Moves, true, 0); continue }
+        let work = MoveWork { config: config.clone(), meta: http.RequestMeta {}, pages: pages.share(), queue: queue.share() }
+        move_recover(work)
+        move_end(move work)
+        due = std.sys.Clock.now() + MOVE_RECOVERY_NS
+    }
+}
+
+priv fn move_phased(base: Vec<(str, std.json.Value)>, name: str) -> std.json.Value {
+    let fields = base.clone()
+    fields.push(("phase", .Str(name.clone())))
+    squad_fields(fields)
+}
+
+priv fn move_run(work: MoveWork, source: MovePlace, target: MovePlace, session: str, project: str, push: bool, worktree: bool) -> std.json.Value
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
+    if move_busy(MoveWriters.state() ?? fail move_lost(), source.id, session) { fail project_refusal("session_moving", "A move of this session is still being recovered") }
+    let reviewed = move_plan(work, source, target, session)?
+    let rows = reviewed.get("checkouts") ?? .Null
+    let chosen: Option<std.json.Value> = .None
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if chosen.is_none() && field_text(row, "directory") == project { chosen = .Some(row) }
+    }
+    let checkout = chosen ?? fail project_refusal("not_a_project", "Choose a registered checkout of this repository", 404)
+    if worktree && !queue_flag(reviewed, "worktreeSupported") { fail project_refusal("needs_update", "Update OpenChamber on ${target.name} to move a session into a new worktree") }
+    if !worktree { move_usable(checkout, field_text(reviewed, "branch"))? }
+    let hub = std.json.Value.parse(project_held(work.config, "project-key", work.config.server_id, "", std.json.object().finish()) ?? fail project_stopped("This OpenChamber has no machine identity yet")) ?? .Null
+    let proof = hub.clone()
+    if !target.id.is_empty() {
+        proof = match project_proof(ProjectSend { config: work.config.clone(), id: target.id.clone(), name: target.name.clone() }, work.pages, true) { .Ok(found) => found, .Err(reason) => fail reason }
+    }
+    let server = move_peer_server(work.config, target.id)?
+    let operation = net_uuid()
+    let copy = move_new_id()?
+    let base: Vec<(str, std.json.Value)> = [("source", move_node(source.id)), ("target", move_node(target.id)), ("sessionId", .Str(session.clone())), ("copyId", .Str(copy.clone()))]
+    let job = move_phased(base, "locking")
+    let _ = MoveWriters.take("job:$operation")
+    defer MoveWriters.give("job:$operation")
+    // Two requests can plan at once; only one may begin.
+    while !MoveWriters.take("begin") { std.sys.Clock.sleep(std.time.Duration { ns: 5000000 }) }
+    let twice = move_busy(MoveWriters.state() ?? MoveState {}, source.id, session)
+    let begun = !twice && MoveWriters.save(.Job(operation.clone(), job.clone()))
+    MoveWriters.give("begin")
+    if twice { fail project_refusal("session_moving", "This session is already part of a move") }
+    let done: Result<std.json.Value, ProjectRefusal> = try {
+        if !begun { fail move_lost() }
+        let capture = move_call(work, source, move_step("capture", operation, session, [("push", .Bool(push)), ("hubProof", .Str(move_stringify(hub)))]))?
+        let (snapshot, _) = move_open(work, "capture", operation, field_text(capture, "sealed"))?
+        let state = snapshot.get("state") ?? .Null
+        let files = state.get("untracked") ?? .Null
+        if files.len() > 0 && node_satellite_files_blocked(work.config) { fail project_refusal("enterprise_mode", NODE_SATELLITE_NO_FILES, 403) }
+        job = move_phased(base, "staging")
+        if !MoveWriters.save(.Job(operation.clone(), job.clone())) { fail move_lost() }
+        let patch = field_text(state, "patch")
+        let carry: Vec<(str, std.json.Value)> = [("directory", .Str(project.clone())), ("branch", state.get("branch") ?? .Null), ("commit", state.get("commit") ?? .Null),
+            ("patch", if patch.is_empty() { .Null } else { .Str(patch) }), ("untracked", files)]
+        if worktree { carry.push(("destination", .Str("worktree"))) }
+        let prepare = move_stringify(squad_fields([("identity", snapshot.get("identity") ?? .Null), ("checkout", squad_fields(carry))]))
+        let prepared = field_text(move_call(work, target, move_step("prepare", operation, copy, [("sealed", .Str(move_seal(work.config, proof, server, "prepare", operation, prepare)?))]))?, "directory")
+        if prepared.is_empty() { fail project_refusal("machine_refused", "The machine did not confirm the move step", 502) }
+        let directory = std.path.normalize("$prepared/${field_text(snapshot, "relative")}")
+        let top = field_text(state, "checkout")
+        let moves: Vec<(str, str)> = [(top.clone(), prepared.clone())]
+        let primary = field_text(state, "projectRoot")
+        if primary != top {
+            let row = (primary.clone(), project.clone())
+            moves = if primary.len() > top.len() { [row, (top.clone(), prepared.clone())] } else { [(top.clone(), prepared.clone()), row] }
+        }
+        let exported = snapshot.get("exported") ?? .Null
+        let origin = snapshot.get("origin") ?? .Null
+        let old = field_text((exported.get("info") ?? .Null).get("location") ?? .Null, "directory")
+        let at = std.json.Value.from_u64(machine_time())
+        let parts = move_export(exported, moves, copy, squad_fields([("operation", .Str(operation.clone())), ("serverId", origin.get("serverId") ?? .Null), ("label", origin.get("label") ?? .Null),
+            ("sessionId", .Str(session.clone())), ("directory", .Str(if old.is_empty() { top } else { old })), ("at", at.clone())]))
+        parts.push(("location", squad_fields([("directory", .Str(directory.clone()))])))
+        let payload = move_stringify(squad_fields(parts))
+        if payload.len() > MOVE_TRANSCRIPT { fail project_refusal("move_transcript_too_large", "The session history exceeds the 32 MiB move limit", 413) }
+        let receipt = move_call(work, target, move_step("stage", operation, copy, [("sealed", .Str(move_seal(work.config, proof, server, "stage", operation, payload)?))]))?
+        if field_text(receipt, "operation") != operation || field_text(receipt, "sessionId") != copy || field_text(receipt, "digest") != move_hash(payload) {
+            fail project_refusal("move_proof_invalid", "The session move could not verify the imported history")
+        }
+        move_confirm(move_call(work, source, move_step("validate", operation, session, [("digest", snapshot.get("digest") ?? .Null)]))?)?
+        let key = if target.id.is_empty() { directory.clone() } else { "/nodes/${target.id}${if directory.starts_with("/") { directory.clone() } else { "/$directory" }}" }
+        let commit = base.clone()
+        commit.push(("phase", .Str("commit")))
+        commit.push(("durable", .Bool(true)))
+        commit.push(("pushed", .Bool((state.get("onRemote") ?? .Null) != .Bool(true))))
+        commit.push(("destination", squad_fields([("nodeId", move_node(target.id)), ("machine", .Str(target.name.clone())), ("sessionId", .Str(copy.clone())), ("directory", .Str(directory)),
+            ("key", .Str(key)), ("at", at)])))
+        if !MoveWriters.save(.Job(operation.clone(), squad_fields(commit))) { fail move_lost() }
+        job = squad_fields(commit)
+        let result = move_settle(work, operation, job)?
+        if !target.id.is_empty() && std.path.normalize(prepared) != std.path.normalize(project.replace("\\", "/")) { work.pages.with_mutex { mut p => node_reread(mut p, target.id) } }
+        result
+    }
+    match done {
+        .Ok(result) => result,
+        .Err(reason) => {
+            if reason.code == MOVE_LOST { fail project_refusal("move_journal_unavailable", "Restart this computer to recover the session move", 503) }
+            if field_text(job, "phase") == "commit" { fail project_refusal("session_moving", "The destination is confirmed. The move will finish when both computers are available.", 503) }
+            if (try move_settle(work, operation, job)).is_err() { fail project_refusal("session_moving", "The move could not finish. It will be rolled back when both computers are available.", 503) }
+            fail reason
+        },
+    }
+}
+
+priv fn move_refused(reason: ProjectRefusal) -> http.Response {
+    if reason.code == MOVE_LOST { return node_failure(503, "move_journal_unavailable", "Restart the computer whose move journal could not be saved") }
+    if reason.code == "machine_work_failed" || reason.code == "move-unreached" {
+        let code = if reason.code == "move-unreached" && !reason.message.is_empty() { std.json.encode(reason.message) } else { "null" }
+        return json(502, "{\"error\":\"The session move could not reach one of its computers\",\"code\":$code}")
+    }
+    node_failure(reason.status, reason.code, reason.message)
+}
+
+priv fn move_redirect(config: Access, session: str) -> http.Response needs { occapabilities.Idna, MoveWriters, std.sys.Fs, std.os.Libc } {
+    let none = json(200, r#"{"redirect":null}"#)
+    if !move_session_id(session) { return none }
+    let state = MoveWriters.state() ?? return none
+    let to = state.redirects.get_cloned(session) ?? state.hub.get_cloned(session) ?? return none
+    let id = field_text(to, "nodeId")
+    let known = id.is_empty()
+    if machine_book(config) is .Some(book) && !id.is_empty() { known = machine_named(book.rows, id).is_some() }
+    let allowed = if node_store(config) is .Some(store) { store.hubs_allowed } else { true }
+    json(200, squad_fields([("redirect", if known && allowed { to } else { move_set(to, "key", .Null) })]).encode())
+}
+
+priv fn move_place_of(config: Access, id: str) -> MovePlace needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
+    if id.is_empty() || id == "local" { return MovePlace { id: "", name: server_label() } }
+    let nowhere = project_refusal("node_not_found", "There is no such machine", 404)
+    let book = machine_book(config) ?? fail nowhere
+    MovePlace { id: id.clone(), name: field_text(machine_named(book.rows, id) ?? fail nowhere, "name") }
+}
+
+priv fn move_answer(req: http.Request, work: MoveWork) -> http.Response
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
+    let config = work.config.clone()
+    if req.route_id == 1942 {
+        let peer = hub(req, config) ?? fail project_refusal("hub_internal_only", "Only a connected hub can move sessions", 403)
+        let invalid = project_refusal("invalid_request", "The session move step is invalid", 400)
+        let wire = std.text.from_utf8_slice(req.body_bytes()) ?? fail invalid
+        let body = move_verify(config, peer.server_id, "request", wire)?
+        let input = std.json.Value.parse(body) ?? fail invalid
+        if !move_step_valid(input) { fail invalid }
+        let answer = move_take_part(work, peer.server_id, input, peer.server_id)?
+        return json(200, move_sign(config, peer.server_id, move_hash(body), move_stringify(answer))?)
+    }
+    let project = ""
+    let push = false
+    let worktree = false
+    if req.route_id == 1941 {
+        let invalid = project_refusal("invalid_request", "Name the project folder there", 400)
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? fail invalid
+        project = (body.get("projectDirectory") ?? .Null).as_str() ?? fail invalid
+        push = (body.get("push") ?? .Null).as_bool() ?? fail invalid
+        let kind = body.get("destination") ?? std.json.Value.Str("existing")
+        worktree = kind == .Str("worktree")
+        if project.is_empty() || occonfig.js_length(project) > 4096 || (!worktree && kind != .Str("existing")) { fail invalid }
+    }
+    let bad = project_refusal("invalid_request", "Name the source computer", 400)
+    let asked = query_values(req, "source")
+    if asked.len() > 1 || (asked.len() == 1 && !move_source_id(asked[0])) { fail bad }
+    let source = move_place_of(config, if asked.is_empty() { "" } else { asked[0].clone() })?
+    let target = move_place_of(config, req.param(0) ?? "")?
+    if source.id == target.id { fail project_refusal("invalid_request", "Choose a different machine", 400) }
+    let session = req.param(1) ?? ""
+    if !move_session_id(session) { fail project_refusal("invalid_session", "Name a session", 400) }
+    if req.route_id == 1940 { return json(200, move_stringify(move_plan(work, source, target, session)?)) }
+    json(200, move_stringify(move_run(work, source, target, session, project, push, worktree)?))
 }
 
 priv fn node_session_move(req: http.Request, meta: http.RequestMeta, config: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<FileWrites>,
-    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
-    needs { occrypt.Crypto, DesktopChannel, MoveWriters, PushDisk, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let access = call_access(req, config)
     if access.authority is .Denied || !call_live(pages, meta) { return problem(401, "Unauthorized") }
-    if access.authority is .Hub(_) && meta.route_id != 1943 {
-        return json(403, r#"{"code":"no_transit","error":"Start a move from the window that sees both computers"}"#)
-    }
+    if meta.route_id == 1943 { return move_redirect(config, req.param(0) ?? "") }
     let .Some(store) = node_store(config) else { return problem(503, "Machine configuration unavailable") }
-    if !store.hubs_allowed {
-        return json(403, r#"{"code":"enterprise_mode","error":"Remote machines are disabled"}"#)
-    }
-    let fields = std.json.object()
-    if meta.route_id == 1941 {
-        let invalid = json(400, r#"{"code":"invalid_request","error":"Name the project folder there"}"#)
-        let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return invalid
-        let input = std.json.decode<NodeMoveInput>(raw) ?? return invalid
-        if input.projectDirectory.is_empty() || input.projectDirectory.len() > 4096 { return invalid }
-        fields.push("directory", .Str(input.projectDirectory))
-        fields.push("push", .Bool(input.push))
-    }
-    let bad_source = json(400, r#"{"code":"invalid_request","error":"Name the source computer"}"#)
-    let query = std.text.from_utf8_slice(req.query()) ?? return bad_source
-    let pairs = http.parse_query_pairs(query) ?? return bad_source
-    let source: Option<str> = .None
-    for (key, value) in pairs {
-        if key != "source" { continue }
-        if source.is_some() || !move_source_id(value) { return bad_source }
-        source = .Some(value.clone())
-    }
-    let from = source ?? "local"
-    let target = req.param(0) ?? ""
-    let registry = node_list(config, ocnodes.Request { store, caller: .Owner }, cold_nodes())
-    if !valid_profile(config) || !call_live(pages, meta) { return problem(401, "Unauthorized") }
-    if registry.status != 200 { return json(registry.status, move registry.body) }
-    let nodes = (std.json.Value.parse(registry.body) ?? .Null).get("nodes") ?? .Null
-    if !nodes.is_array() { return problem(503, "Machine configuration unavailable") }
-    if meta.route_id == 1943 {
-        let session = req.param(0) ?? ""
-        if !move_session_id(session) { return json(200, r#"{"redirect":null}"#) }
-        let dir = push_profile_lock(config)
-        if dir < 0 { return problem(503, "Move journal unavailable") }
-        defer move_owner_close(dir)
-        let step = move_owner_step(dir, push_change(std.json.Value.parse(r#"{"op":"move-owner-redirect"}"#) ?? .Null,
-            "body", push_change(std.json.object().finish(), "session", .Str(session))))
-        let body = step.get("body") ?? return problem(503, "Move journal unavailable")
-        let redirect = body.get("redirect") ?? return problem(503, "Move journal unavailable")
-        let id = field_text(redirect, "nodeId")
-        if !id.is_empty() {
-            for i in 0..nodes.len() {
-                if field_text(nodes.at(i) ?? .Null, "id") == id { return json(200, body.encode()) }
-            }
-            let hidden = std.json.object()
-            for key in ["nodeId", "machine", "sessionId", "directory", "at"] {
-                hidden.push(key.clone(), redirect.get(key) ?? .Null)
-            }
-            hidden.push("key", .Null)
-            return json(200, push_change(body, "redirect", hidden.finish()).encode())
-        }
-        return json(200, body.encode())
-    }
-    let known_source = from == "local"
-    let known_target = target == "local"
-    let source_name = "This computer"
-    let target_name = "This computer"
-    for i in 0..nodes.len() {
-        let .Some(node) = nodes.at_view(i) else { continue }
-        let id = field_text(node, "id")
-        if id == from {
-            known_source = true
-            source_name = field_text(node, "name")
-        }
-        if id == target {
-            known_target = true
-            target_name = field_text(node, "name")
-        }
-    }
-    if !known_source || !known_target {
-        return json(404, r#"{"code":"node_not_found","error":"There is no such machine"}"#)
-    }
-    if from == target {
-        return json(400, r#"{"code":"invalid_request","error":"Choose a different machine"}"#)
-    }
-    if !move_session_id(req.param(1) ?? "") {
-        return json(400, r#"{"code":"invalid_session","error":"Name a session"}"#)
-    }
-    if (from == "local" || target == "local") && !config.managed {
-        return json(409, r#"{"error":"Session moves need the OpenCode server managed by OpenChamber","code":"move_needs_managed_opencode"}"#)
-    }
-    let insecure = json(409, r#"{"code":"insecure_route","error":"Update OpenChamber on both computers before moving a session"}"#)
-    let session = req.param(1) ?? ""
-    let .Some(root) = writes.with({ mut state => state.root.clone() }) else { return insecure }
-    if refusal(config, root.path, false) is .Some(answer) { return answer }
-    let servers = Map.new<str, str>()
-    for id in [from.clone(), target.clone()] {
-        let server = config.server_id.clone()
-        if id != "local" {
-            let peer = verified_machine(config,pages,id) ?? return insecure
-            server = peer.server_id.clone()
-        }
-        servers.insert(id.clone(), server.clone())
-        let endpoint = std.json.object()
-        endpoint.push("id", .Str(id.clone()))
-        endpoint.push("server", .Str(server))
-        endpoint.push("name", .Str(if id == from { source_name.clone() } else { target_name.clone() }))
-        fields.push(if id == from { "source" } else { "target" }, endpoint.finish())
-    }
-    fields.push("session", .Str(session.clone()))
-    if from == "local" || target == "local" {
-        let raw = project_native(config, root, "project-origin", "", std.json.object().finish()) ?? return insecure
-        let url = field_text(std.json.Value.parse(raw) ?? .Null, "url")
-        let identity = ocsatellite.identity_of(url) ?? return insecure
-        fields.push("origin", .Str(url))
-        fields.push("identity", .Str(identity))
-        fields.push("dev", std.json.Value.parse("${root.dev}") ?? return insecure)
-        fields.push("inode", std.json.Value.parse("${root.inode}") ?? return insecure)
-        if from == "local" {
-            let present = move_local_session(config, pages, meta, session)
-            // A committed retry may already have removed the source. The
-            // coordinator consults the durable job before requiring a plan.
-            if !present && meta.route_id == 1940 { return insecure }
-            fields.push("localSession", .Bool(present))
-        }
-        if meta.route_id == 1941 {
-            let core = move_core(opencode_here(config, pages)) ?? return insecure
-            fields.push("core", core)
-        }
-    }
-    let initial = std.json.object()
-    initial.push("op", .Str(if meta.route_id == 1940 { "move-owner-plan" } else { "move-owner-start" }))
-    initial.push("serverId", .Str(config.server_id.clone()))
-    initial.push("path", .Str(root.path.clone()))
-    initial.push("body", fields.finish())
-    let dir = push_profile_lock(config)
-    if dir < 0 { return insecure }
-    defer move_owner_close(dir)
-    let reserve = from == "local" && meta.route_id == 1941
-    if reserve && !move_source_reserve(dir, session) { return problem(409, "Session is busy") }
-    defer { if reserve { move_source_drop(dir) } }
-    if reserve && !move_queue_idle(queue, session) { return problem(409, "Session has queued messages") }
-    let frame = initial.finish()
-    for _ in 0..24 {
-        if !call_live(pages, meta) || !root.current() { return insecure }
-        if machine_action_guard(req, config) is .Some(answer) { return answer }
-        let step = move_owner_step(dir, frame)
-        if (step.get("bytes") ?? .Null).as_u64() is .Some(size) {
-            if size <= 262144 || size > MOVE_WIRE_BYTES { return insecure }
-            let next = std.json.object()
-            next.push("op", .Str("move-owner-next"))
-            step = move_owner_step(dir, next.finish(), size)
-        }
-        if (step.get("status") ?? .Null).as_u64() is .Some(status) {
-            if status < 200 || status > 599 { return insecure }
-            return json(status.to_u16(), (step.get("body") ?? return insecure).encode())
-        }
-        let id = field_text(step, "peer")
-        let expected = servers.get(id) ?? return insecure
-        let peer = verified_machine(config,pages,id) ?? return insecure
-        if peer.server_id != expected || !call_live(pages, meta) { return insecure }
-        if machine_action_guard(req, config) is .Some(answer) { return answer }
-        let reply = move_owner_exchange(dir, peer, config, field_text(step, "wire"))
-        let next = std.json.object()
-        next.push("op", .Str("move-owner-next"))
-        next.push("content", .Str(reply))
-        frame = next.finish()
-    }
-    insecure
+    if !store.hubs_allowed { return node_failure(403, "enterprise_mode", NODE_MACHINES_BLOCKED) }
+    if access.authority is .Hub(_) && meta.route_id != 1942 { return node_failure(403, "no_transit", "Start a move from the window that sees both computers") }
+    let work = MoveWork { config: config.clone(), meta: meta.clone(), pages: pages.share(), queue: queue.share() }
+    defer move_end(move work)
+    let done: Result<http.Response, ProjectRefusal> = try move_answer(req, work)
+    match done { .Ok(answer) => answer, .Err(reason) => move_refused(reason) }
 }
+
+priv fn move_later(a: f64, b: f64) -> f64 { if a > b { a } else { b } }

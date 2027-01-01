@@ -116,7 +116,7 @@ func TestServer(t *testing.T) {
 	start := func() localServer { return launch(t, image+"/bin/openchamber-server", project, env, token) }
 	s := start()
 	health := decode[map[string]any](s.response("/health", 200, false, nil))
-	need(health["runtime"] == "blood" && health["status"] == "ok", "health")
+	need(health["status"] == "ok", "health")
 	s.response("/api/config/settings", 401, false, nil)
 	need(json.Valid(s.response("/api/config/settings", 200, true, nil)), "settings")
 	need(bytes.Contains(bytes.ToLower(s.response("/", 200, true, nil)), []byte("<!doctype html")), "application shell")

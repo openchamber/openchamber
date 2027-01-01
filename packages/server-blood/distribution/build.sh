@@ -95,7 +95,7 @@ if (( $# )) || [[ -v OC_GUEST_CATALOG_SHA256 ]]; then
   export OC_GUEST_CATALOG_SHA256
 fi
 oc_mark setup
-blood=$(command -v "${BLOOD:-blood}")
+blood=$(command -v "${BLOOD:-blood}") || { echo "Put the Blood compiler on PATH or pass it in BLOOD" >&2; exit 2; }
 source "$here/blood-inputs.sh"
 oc_blood_inputs "$server" "$blood"
 db=

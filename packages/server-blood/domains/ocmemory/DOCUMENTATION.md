@@ -47,5 +47,7 @@ Restore removed rows and unchanged pass versions. Keep later user edits
 and deletions. The memory document and the consumed pass are separate atomic
 replacements, in that order. If the second fails, `changed` is true with a
 500. Reread both files before retrying. A process exit between replacements
-can leave the same state. Agent creation, dream scheduling and migration
-belong to other callers.
+can leave the same state. Migration belongs to other callers.
+
+`pass.blood` says when a memory is due and what a pass may touch. The loop that
+starts the hidden session is `server/memory_dream.blood`.

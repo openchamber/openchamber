@@ -33,9 +33,9 @@ export const scenes: Scene[] = [
     files: { [`data/projects/${P}/memory.json`]: entries('p', 190, { title: 'A title as long as the sixty characters a title may have here', updatedAt: 1700000000000 }),
       [`data/projects/${P}/memory-dream.json`]: { version: 1, memoryFile: `/p/data/projects/${P}/memory.json`, lastRunAt: 1700000000000, record: null, snapshot: null, after: null } } }),
   // A session an earlier server left behind goes away, and nothing starts while somebody works.
-  scene('busy', [{ opencode: { do: 'chat', chat: { id: 'ses_leftover', title: 'Memory dreaming', metadata: { hidden: true, openchamber: { kind: 'memory-dream' } } } } },
-    { opencode: { do: 'chat', chat: { id: 'ses_busy', title: 'Work' } } }, { opencode: { do: 'start', id: 'ses_busy' } },
-    asked('DELETE /api/session/ses_leftover'), { sleep: 8000 }, { look: 'after' }], {
+  scene('busy', [{ opencode: { do: 'chat', chat: { id: 'ses_scene0091', title: 'Memory dreaming', metadata: { hidden: true, openchamber: { kind: 'memory-dream' } } } } },
+    { opencode: { do: 'chat', chat: { id: 'ses_scene0092', title: 'Work' } } }, { opencode: { do: 'start', id: 'ses_scene0092' } },
+    asked('DELETE /api/session/ses_scene0091'), { sleep: 8000 }, { look: 'after' }], {
     settings: on, files: { 'data/memory.json': entries('g', 12) } }),
   // Switched off, and not due a day after the last pass.
   scene('off', [{ sleep: 312_000 }, { look: 'after' }], { settings: { ...on, agentMemoryDreamingEnabled: false }, files: { 'data/memory.json': entries('g', 12) } }),

@@ -454,8 +454,8 @@ Global entries belong to the profile and survive a change of root.
 Edits, deletions and undo pass directly to `ocmemory.apply`. Memory text
 is data. A change emits `openchamber:agent-memory-changed` with the scope
 and, for project changes, the project ID. The event carries no entry text.
-`memory.mjs` reopens one profile across A, B and A and checks the panel
-and Knowledge counts after changes and undo.
+The `memory-*` scenes in `parity/chat/knowledge/memory.ts` cover the panel
+and Knowledge counts after changes, undo and a restart.
 
 ### Profile reads and private execution
 

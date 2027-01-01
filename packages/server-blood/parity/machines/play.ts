@@ -11,12 +11,13 @@ type Ask = { body?: Json; raw?: string; who?: 'owner' | 'none' | string; headers
 export type Answer = { status: number; headers: { [key: string]: string }; body: any; text: string };
 const quiet = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'x-powered-by', 'etag']);
 // How a request travels is not behaviour: lengths and connection reuse belong to the HTTP client.
-const wire = new Set(['host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive', 'sec-websocket-key', 'sec-websocket-extensions']);
+const wire = new Set(['accept', 'host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive', 'sec-websocket-key', 'sec-websocket-extensions']);
 
 export class Play {
   records: Record[] = [];
   private names = new Map<string, string>();
   private seen = 0;
+  private own: [string, string][] = [];
   private closers: (() => void)[] = [];
   constructor(readonly hub: Server, readonly peer: Server, readonly door: Door, readonly relay: Relay) { this.seen = door.log.length; }
 
@@ -37,12 +38,16 @@ export class Play {
       let text = value;
       for (const [own, name] of [[this.door.url, '<machine>'], [this.hub.url, '<hub>'], [this.peer.url, '<peer>'], [this.relay.url, '<relay>'], [`127.0.0.1:${this.door.port}`, '<machine host>'],
         [`127.0.0.1:${this.relay.port}`, '<relay host>'], [this.hub.serverId, '<hub id>'], [this.peer.serverId, '<machine id>'], [PASSWORD, '<password>'], [startGit(), '<git>'], [startGit().slice(7), '<git host>']] as const) text = text.replaceAll(own, name);
+      for (const [own, name] of this.own) text = text.replaceAll(own, name).replaceAll(own.replace('http://', ''), `${name.slice(0, -1)} host>`);
       text = text.replace(/\bpath_([A-Za-z0-9_-]{20,})/g, (_, code) => `path_(${Buffer.from(code, 'base64url')})`);
       return text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (date) => Math.abs(Date.parse(date) - Date.now()) < 7 * 86_400_000 ? '<now>' : date)
         .replace(/oc_(client|url)_[\w-]{20,}/g, (found) => this.name('token', found))
         .replace(/pair_[0-9a-f]{24}/g, (found) => this.name('pairing', found))
         .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, (found) => this.name('uuid', found))
         .replace(/git_network_[\w-]+|git_[0-9a-f-]{20,}/g, (found) => this.name('operation', found))
+        .replace(/(?<=\/worktree\/[^/]*\/)(feature-one)-[a-z]+-[a-z]+\d*/g, '$1-<two words>')
+        .replace(/\bmsg_(?!7d1e0)[0-9a-zA-Z]{20,}/g, (found) => this.name('message', found))
+        .replace(/\bses_(?!7d1e1f2d66ffe)[0-9a-zA-Z]{20,}/g, (found) => this.name('chat', found))
         .replace(/%2F(spaces|nodes)%2F([0-9a-f]{12})/g, (_, kind, id) => `%2F${kind}%2F${this.name('node', id)}`)
         .replace(/\b[0-9a-f]{40}\b/g, '<commit>')
         // Where express failed is a list of its own files.
@@ -60,6 +65,8 @@ export class Play {
       ['secret', 'signature', 'sig', 'nonce', 'challenge', 'sealed'].includes(name) && typeof item === 'string' ? `<${name}>` : this.calm(item, name)]));
     return value;
   }
+  // A value of this pair alone, such as the address of a server the scene started.
+  same(value: string, name: string) { this.names.set(value, name); this.own.push([value, name]); }
   note(step: string, value: Json) {
     let name = step;
     for (let n = 2; this.records.some((item) => item.step === name); n += 1) name = `${step} #${n}`;
