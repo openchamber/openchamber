@@ -114,7 +114,9 @@ priv fn enroll_obtain(config: Access, way: MachineWay, key: MachineKey, relay: b
             let body = squad_fields([("hubServerId",hub),("grant",.Str(field_text(grant,"grant"))),("proof",queue_value(grant,"proof")),
                 ("clientKind",.Str("hub")),("clientLabel",.Str(label)),("usesRelay",.Bool(relay))])
             let reply = match machine_ask(way,"POST","/api/client-auth/account-grant/redeem","","",body,ENROLL_MS) { .Ok(value) => value, .Err(fault) => return .Err(fault) }
-            let refused = machine_fault(field_text(reply.data,"code"),"The machine refused the account connection",reply.status)
+            let refused = machine_fault("enroll_failed",if reply.status == 403 && field_text(reply.data,"code") == "machine_access_off" {
+                "This machine does not let your other machines use it. Turn it on there in Settings › Machines."
+            } else { "The machine refused the account connection (${reply.status})" },reply.status)
             if reply.status != 200 { return .Err(refused) }
             enroll_client(reply,"clientToken",refused)
         }

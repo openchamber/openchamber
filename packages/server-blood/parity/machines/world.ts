@@ -230,7 +230,8 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
   const version = (JSON.parse(readFileSync(path.join(checkout, 'package.json'), 'utf8')) as { version: string }).version;
   // An empty plugin list means that OpenCode is still starting, and a status would wait for it.
   const stub = startStub({ '/api/plugin': { location: { directory: '/p/project' }, data: [{ id: 'parity' }] }, ...answers });
-  stops.push(() => stub.stop());
+  const pulse = setInterval(stub.beat, 8_000);
+  stops.push(() => { clearInterval(pulse); stub.stop(); });
   const port = await freePort();
   const serverId = serverIdOf(identity);
   const env: Record<string, string> = {

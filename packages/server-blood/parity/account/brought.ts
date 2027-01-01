@@ -103,9 +103,12 @@ export const brought: { [scene: string]: (play: Play) => Promise<void> } = {
     const there = play.b.server.serverId;
     await play.until('both', play.a, `${NODES}/account-machines`, (body) => JSON.stringify(body).includes(there), 30);
     for (const [name, target] of [['this one', play.a.server.serverId], ['the other one', there], ['unknown', 'A'.repeat(43)], ['bad name', 'a.b']] as const) await play.ask(`connect ${name}`, play.a, 'POST', `${NODES}/account-machines/${encodeURIComponent(target)}/connect`);
-    await play.send(play.a, 'DELETE', `${NODES}/${await nodeOf(play)}`);
+    await play.ask('remove it', play.a, 'DELETE', `${NODES}/${await nodeOf(play)}`);
+    // The old server keeps what it knew about its machines for two seconds.
+    await Bun.sleep(2500);
+    play.file('removed', play.a, 'nodes/nodes.json');
     await play.ask('connect after it was removed', play.a, 'POST', `${NODES}/account-machines/${there}/connect`);
-    play.passed('connect after it was removed', (item) => /grant/.test(item.path));
+    play.passed('connect after it was removed', (item) => !/sync/.test(item.path));
     await play.until('connected again', play.a, `${NODES}/account-machines`, (body) => JSON.stringify(body).includes(there), 10);
     play.service.fail(/GET \/v1\/instances/, { status: 503 });
     await play.ask('the service is away', play.a, 'GET', `${NODES}/account-machines`);

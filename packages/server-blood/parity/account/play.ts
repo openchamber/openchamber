@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { createHmac } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { hubIdentity, peerIdentity, startServer, stopAll, type Server } from '../machines/world.ts';
+import { hubIdentity, peerIdentity, startRelay, startServer, stopAll, type Server } from '../machines/world.ts';
 import { PASSWORD } from '../fixtures.ts';
 import type { Json } from '../model.ts';
 import { API, startService, type Logged, type Service } from './service.ts';
@@ -260,6 +260,9 @@ if (import.meta.main) {
   if (!scenes || !/^(old|blood)-(old|blood)$/.test(pair) || !out) throw new Error('Usage: play.ts <chain> <kind-kind> <old checkout> <blood binary> <out.json> [regexp]');
   const service = startService();
   const outside = await startOutside();
+  // One computer reaches another one through a relay there. The other chains leave it dead.
+  const relay = chain === 'brought' ? await startRelay() : null;
+  if (relay) process.env.ACCOUNT_ENV = `${process.env.ACCOUNT_ENV ?? ''} OPENCHAMBER_RELAY_URL=${relay.url}`;
   let play: Play | null = null;
   try {
     const [first, second] = pair.split('-') as [Kind, Kind];
@@ -278,6 +281,7 @@ if (import.meta.main) {
     if (process.env.ACCOUNT_LOGS && play) for (const at of [play.a, play.b]) for (const name of ['log.txt', 'err.txt']) writeFileSync(`${out}.${at.server.name}.${name}`, readFileSync(path.join(at.server.dir, name)));
     await stopAll();
     outside.stop();
+    relay?.stop();
     service.stop();
   }
   process.exit(0);

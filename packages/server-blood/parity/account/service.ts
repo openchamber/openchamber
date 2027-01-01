@@ -139,6 +139,13 @@ export function startService(port = PORT) {
       grants.set(grant, { instance: target.id, device: device.id });
       return json(200, { grant, expiresIn: 120 });
     }
+    if (at === 'POST /v1/connect-grants/verify') {
+      const made = grants.get(body?.grant);
+      if (made?.instance !== device.id) return json(404, { error: 'unknown_grant' });
+      const from = live(account).find((item) => item.id === made.device);
+      if (!from) return json(404, { error: 'unknown_grant' });
+      return json(200, { account: { id: account, email: accounts[account]?.email, name: accounts[account]?.name }, access: 'owner', device: { id: from.id, name: from.name, kind: from.kind, platform: from.platform } });
+    }
     const wake = /^\/v1\/instances\/([^/]+)\/wake$/.exec(pathname);
     if (wake && method === 'POST') {
       const target = live(account).find((item) => instanceOf(item.id) === wake[1]);
