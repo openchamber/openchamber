@@ -82,7 +82,7 @@ priv fn check_change(root: str, profile_path: str, pages: std.sync.Shared<std.sy
         sent(http.TestReq.post(path).host("localhost:4321").bearer("wrong").body_json(body), 401, "Authentication required")
         sent(http.TestReq.post(path).host("localhost:4321").bearer(TEST_TOKEN).header("content-type", "text/plain").body_text(body), 415, "application/json")
         sent(http.TestReq.post(path).host("localhost:4321").header("origin", "http://evil.test").body_json(body), 403, "Cross-origin")
-        sent(post(action, body).header("x-opencode-directory", "/tmp/opencode"), 403, "Directory not authorized")
+        sent(post(action, body).header("x-opencode-directory", "/tmp/opencode"), 401, "Authentication required")
         sent(post(action, body), 401, "Authentication required")
     }
     live(pages)

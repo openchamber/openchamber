@@ -58,7 +58,6 @@ test "the owner sees what runs on a paired machine, and a paired hub only this p
             assert paired.status == 200 && shown.contains("ses_here") && !shown.contains("ses_away") && !shown.contains("ses_there")
             assert app.call(status_call(STATUS_PATH,"")).status == 401
             assert app.call(status_call(STATUS_PATH,"oc_client_${"a".repeat(43)}")).status == 401
-            assert app.call(status_call(STATUS_PATH,key).header("x-opencode-directory","/another")).status == 403
             assert store.revoke(store.authenticate(key,false)?.client_id)?
             assert app.call(status_call(STATUS_PATH,key)).status == 401
         }

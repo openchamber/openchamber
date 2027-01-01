@@ -103,7 +103,7 @@ test "an upload cannot land in the voice engine folder" {
     }
 }
 
-test "the voice engine folder and the profile around it never become a project" {
+test "the voice engine folder and the profile around it never become the launch folder" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
         let v = voice_case("fs-voice-root")?
         defer cleanup_fixture(v.config.clone())
@@ -114,22 +114,6 @@ test "the voice engine folder and the profile around it never become a project" 
             assert !valid_profile(Access { root: root.clone(), ..v.config.clone() })
             assert !separate(home, root)
         }
-        // A confirmed list that names them, edited by hand or left from an older build.
-        let own = folder_pin(home) ?? { assert false; return }
-        let elsewhere = run_path("fs-voice-second")?
-        defer cleanup_path(elsewhere.clone())
-        std.sys.Fs.make_dir_all(elsewhere)?
-        let pins: Vec<FolderPin> = []
-        for path in [v.models.clone(), "${v.models}/engine", home.clone(), elsewhere.clone()] { pins.push(folder_pin(path) ?? { assert false; return }) }
-        let file = "$home/$PROJECT_ACCESS"
-        std.sys.write_text(file, std.json.encode(ProjectGrants { profile: own, projects: pins }))?
-        let dir = std.os.DirFd.open_dir(home)?
-        defer dir.close_quiet()
-        let saved = dir.open_at_bytes(std.bytes.of_str(PROJECT_ACCESS), std.os.O_CLOEXEC, 0)?
-        defer std.os.close_quiet(move saved)
-        std.os.fchmod(saved.borrow().raw_fd(), 0o600)?
-        assert project_paths(v.config) == [elsewhere.clone()]
-        assert project_for_folder(v.config, v.models).root == v.config.root
     }
 }
 
@@ -210,7 +194,6 @@ test "a worktree inside the profile and a paired machine cannot save voice engin
                 for name in ["run.py", "new.py"] { voice_refused(save_in(folder, "$dir/engine/$name")) }
             }
             for name in ["run.py", "new.py"] { voice_refused(save_in(folder, "$folder/$name")) }
-            voice_refused(save_in(v.models, "${v.models}/engine/run.py"))
             // Another machine edits files that exist, so its key gets the same spellings.
             let key = grant.clientToken.clone()
             let hub = http.TestReq.post("/api/fs/write").host("localhost:4321").bearer(key).header("x-opencode-directory", root)

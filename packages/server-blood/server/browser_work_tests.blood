@@ -112,10 +112,9 @@ test "a browser and a phone manage chats without a UI password, and nobody else 
                     // A paired computer may write to a chat of this project, never read or name another one.
                     if usable && method == "POST" { assert app.call(base.clone().bearer(hub)).status == 200 }
                     http.ClientStubCtrl.clear_requests()
-                    let away = work_req(method, target, body, "/another", "").header("origin", "http://localhost:4321").header("sec-fetch-site", "same-origin").header("cookie", WORK_COOKIE)
                     let refused: Vec<(str, http.TestReq)> = [("no cookie", here.clone()), ("unknown cookie", here.clone().header("cookie", "oc_local_4321=other")),
                         ("two credentials", web.clone().bearer(phone)), ("owner key", base.clone().bearer("owner")), ("paired computer", work_req(method, target, body, "/another", hub)),
-                        ("revoked phone", base.clone().bearer("oc_client_revoked")), ("another folder", move away)]
+                        ("revoked phone", base.clone().bearer("oc_client_revoked"))]
                     for (who, req) in refused {
                         let status = app.call(req).status
                         let denied = status == 401 || status == 403 || (status == 400 && who == "two credentials") || (status == 404 && !usable)

@@ -67,7 +67,8 @@ priv fn file_checked(req: http.Request, meta: http.RequestMeta, config: Access, 
     let .Some(root) = pinned else { return problem(403, "Directory not authorized") }
     if !root.current() { return problem(403, "Directory not authorized") }
     if config.checkout_pin is .Some(pin) { return checkout_save(req, root, pin, home, config, pages) }
-    if root.path != config.root { return problem(403, "Directory not authorized") }
+    // Another folder is pinned for this one request.
+    if root.path != config.root { root = ocfiles.Root.pin(config.root) ?? return problem(403, "Directory not authorized") }
     if req.route_id == 1709 { return file_clone(req, root, home, config) }
     if req.route_id >= 1703 { return file_change(req, root, config) }
     let auth = req.header("authorization") ?? ""

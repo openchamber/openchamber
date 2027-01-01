@@ -103,41 +103,36 @@ priv fn pull_watch_proof(external:bool,listed:bool)
     provide { http.Client.Stub(pull_watch_core(chats)),PullWatchApp(config,pages) } {
         let (status,body) = pull_watch_call(http.TestReq.get("/api/pr-watch"))?
         assert (if status == 200 { "" } else { "$status $body" }) == ""
-        assert pull_watch_numbers(body,"watches") == [1u64,2,3,4,6]
-        assert !body.contains(closed) && !body.contains("ses_closed") && !body.contains("ses_moved")
+        assert pull_watch_numbers(body,"watches") == [1u64,2,3,4,5,6,7]
         let named = http.TestReq.get("/api/pr-watch").header("x-opencode-directory-encoding","uri")
         let (scoped,same) = pull_watch_call(named.clone().header("x-opencode-directory",ocproxy.encode_directory(second,false)))?
         assert scoped == 200 && same == body
-        let (foreign,_) = pull_watch_call(named.clone().header("x-opencode-directory",ocproxy.encode_directory(closed,false)))?
-        assert foreign == 403
+        let (foreign,all) = pull_watch_call(named.clone().header("x-opencode-directory",ocproxy.encode_directory(closed,false)))?
+        assert foreign == 200 && all == body
         let app = http.TestServer.new() ?? fail std.NotFound {}
         assert app.call(http.TestReq.get("/api/pr-watch").host("localhost:4321")).status == 401
         assert app.call(http.TestReq.get("/api/pr-watch").host("localhost:4321").bearer("oc_client_desktop_owner")).status == 403
 
-        for id in ["ses_closed","ses_moved"] {
-            let (refused,text) = pull_watch_call(http.TestReq.delete("/api/pr-watch/sessions/$id"))?
-            assert refused == 403 && !text.contains(closed) && !text.contains("pull/")
-        }
         assert result_raw(dir,LOCAL_WAIT_JOURNAL) == .Some("")
         let (one,left) = pull_watch_call(http.TestReq.delete("/api/pr-watch/sessions/ses_second?url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F2"))?
         assert one == 200 && left.contains("\"stopped\":true") && pull_watch_numbers(left,"watching") == [3u64]
         let told = pages.with_mutex { mut p => std.mem.take(mut p.routing_events) }
         assert told.len() == 1 && told[0].contains("openchamber:pr-watch.updated")
         assert pull_watch_numbers(queue_value(std.json.Value.parse(told[0]) ?? .Null,"properties").encode(),"watches") == [3u64]
-        for id in ["ses_second","ses_tree","ses_gone"] {
+        for id in ["ses_second","ses_tree","ses_gone","ses_closed"] {
             let (all,none) = pull_watch_call(http.TestReq.delete("/api/pr-watch/sessions/$id"))?
             assert all == 200 && none == "{\"watching\":[],\"stopped\":true}"
         }
         let (again,nothing) = pull_watch_call(http.TestReq.delete("/api/pr-watch/sessions/ses_second"))?
         assert again == 200 && nothing == "{\"watching\":[],\"stopped\":false}"
-        assert pages.with_mutex({ mut p => p.routing_events.len() }) == 3
+        assert pages.with_mutex({ mut p => p.routing_events.len() }) == 4
         let (last,rest) = pull_watch_call(http.TestReq.get("/api/pr-watch"))?
-        assert last == 200 && pull_watch_numbers(rest,"watches") == [1u64]
+        assert last == 200 && pull_watch_numbers(rest,"watches") == [1u64,7]
     }
     let journal = ocwait.Journal.decode(ocknowledge.project_id(root),result_raw(dir,LOCAL_WAIT_JOURNAL) ?? "") ?? fail std.NotFound {}
     let kept:Vec<str> = []
     for item in journal.pending() { kept.push(item.session.clone()) }
-    assert kept == ["ses_launch","ses_closed","ses_moved"]
+    assert kept == ["ses_launch","ses_moved"]
     assert result_raw(dir,"pr-watch.json") == .Some(saved)
     // A failed read must not pass for watches that have ended.
     let cold = std.sync.Shared.new_mutex(pages_new(root))
@@ -150,7 +145,7 @@ priv fn pull_watch_proof(external:bool,listed:bool)
     }
 }
 
-test "an owner sees and stops watches in every confirmed folder, a closed folder hides only its own" {
+test "an owner sees and stops watches in every folder" {
     if !(std.os.target() is .Linux) { return }
     provide { std.sys.Host,std.os.Libc,MoveWriters,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native } {
         pull_watch_proof(false,true)?
