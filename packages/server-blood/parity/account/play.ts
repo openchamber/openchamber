@@ -93,6 +93,7 @@ export class Play {
         .replace(/(?<![\w-])(?=[\w-]*[A-Z])(?=[\w-]*[a-z])[\w-]{20,}(?![\w-])/g, (found) => (/^(device|cred|oc)[-_]/.test(found) || found.startsWith('OpenChamber') || /^[a-z]+([A-Z][a-z]+)+$/.test(found) ? found : this.name('value', found)))
         .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, (found) => this.name('uuid', found))
         .replace(/\b[0-9a-f]{32,64}\b/g, (found) => this.name('hash', found))
+        .replace(/\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{12}\b/g, (found) => this.name('node', found))
         .replace(/\b127\.0\.0\.1:\d+\b/g, '127.0.0.1:<port>').replace(/localhost:\d+/g, 'localhost:<port>');
     }
     // Tasks of another machine arrive in the order of their sealed names, which are random.
