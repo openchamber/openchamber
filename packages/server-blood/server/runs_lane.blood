@@ -17,7 +17,7 @@ priv fn runs_call(mut q: QueueOwner, i: u64, call: RunCall, now: u64, clock: u64
             let raw = octasks.get(p, "options")
             let options = ocrun.options(raw)
             if q.flows.open[i].run.round is .Some(round) { if !ocrun.round_allows(round, options) { runs_error(mut q.flows.open[i], "Agent call outside the approved round"); return false } }
-            if ocrun.target_refused(options.target) is .Some(why) { runs_error(mut q.flows.open[i], "$why Change target in the workflow${if why.starts_with("Automatic") { "" } else { "'s" }} agent() call."); return false }
+            if ocrun.target_refused(options.target) is .Some(why) { runs_error(mut q.flows.open[i], "$why Change target in the workflow's agent() call."); return false }
             if !options.id.is_empty() && q.flows.open[i].named.contains(options.id) && !q.flows.open[i].seeded.contains(options.id) {
                 runs_error(mut q.flows.open[i], "Duplicate agent id \"${options.id}\"")
                 return false

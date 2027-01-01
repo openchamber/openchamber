@@ -68,7 +68,8 @@ const last = (play: Play) => String([...chats(play.peer).chats.keys()].at(-1));
 const say = (play: Play, text: string, outcome: 'succeeded' | 'failed' = 'succeeded') => chats(play.peer).control({ do: 'end', id: last(play), text, outcome });
 const finish = async (play: Play, far: Far) => {
   await play.ask('run', play.hub, 'GET', `${FLOWS}/${far.run}`);
-  await play.ask('list', play.hub, 'GET', `${FLOWS}?directory=${here}`);
+  const list = await play.send(play.hub, 'GET', `${FLOWS}?directory=${here}`);
+  play.note('list', (list.body?.runs ?? []).filter((item: any) => item.id === far.run) as Json);
   play.note('kept', JSON.parse(readFileSync(path.join(play.hub.dir, 'data/workflow-runs', `${far.run}.json`), 'utf8')) as Json);
   play.note('asked there', worked(play.peer, far.peerFrom));
   play.note('asked here', worked(play.hub, far.hubFrom));
