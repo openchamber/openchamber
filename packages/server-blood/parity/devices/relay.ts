@@ -82,6 +82,31 @@ scene({ name: 'a phone through the relay', start: false, steps: async (run) => {
   run.note('the relay could read', ['Told far away', token, PASSWORD].filter((text) => text && relay.seen().plain.includes(text)).length);
   relay.stop();
 } });
+// Everybody on this computer may come in without a password. A stranger from the relay still needs a key of a device.
+scene({ name: 'a stranger through the relay of a server without a password', start: false, env: { OPENCHAMBER_UI_PASSWORD: '' }, steps: async (run) => {
+  const relay = await startRelay();
+  run.note('started', await run.start([], { OPENCHAMBER_RELAY_URL: relay.url, OPENCHAMBER_UI_PASSWORD: '' }));
+  const link = JSON.parse((await run.ask({ method: 'POST', path: '/api/client-auth/pairing/sessions', body: { label: 'Lab', clientName: 'Far phone', includeRelay: true } })).body) as Link;
+  await status(run, 'relay with a link');
+  const tunnel = tunnelTo(link.server?.candidates?.find((one) => one.type === 'relay'));
+  for (const [who, token, headers] of [['nobody', '', {}], ['an invented key', `oc_client_${'x'.repeat(43)}`, {}], ['a cookie', '', { cookie: 'oc_ui_session_4500=invented' }]] as const) {
+    for (const path of ['/auth/session', '/api/fs/home', '/api/config/settings', '/api/client-auth/clients', '/api/client-auth/pairing/transports', '/api/client-auth/connection/candidates', '/api/openchamber/nodes', '/api/openchamber/events', '/api/system/info']) await say(run, `${who}: ${path}`, tunnel, path, token, { headers });
+    await say(run, `${who}: a link for another device`, tunnel, '/api/client-auth/pairing/sessions', token, { method: 'POST', headers, body: { label: 'More' } });
+    await say(run, `${who}: a setting`, tunnel, '/api/config/settings', token, { method: 'PUT', headers, body: { showReasoningTraces: true } });
+  }
+  const sockets = Object.fromEntries(['/api/event/ws', '/api/terminal/ws', '/api/dictation/ws'].map((path) => {
+    const socket = tunnel.openWebSocket(path);
+    const seen = { state: 'asked' };
+    socket.onopen = () => { seen.state = 'open'; };
+    socket.onclose = () => { seen.state = seen.state === 'open' ? 'open, then closed' : 'refused'; };
+    return [path, { socket, seen }];
+  }));
+  await Bun.sleep(1500);
+  run.note('sockets without a key', Object.fromEntries(Object.entries(sockets).map(([path, { seen }]) => [path, seen.state])));
+  tunnel.close();
+  relay.stop();
+} });
+
 scene({ name: 'the organization closes the relay', start: false, steps: async (run) => {
   const relay = await startRelay();
   await run.start([], { OPENCHAMBER_RELAY_URL: relay.url });

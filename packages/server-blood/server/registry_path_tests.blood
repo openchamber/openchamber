@@ -1,0 +1,11 @@
+namespace server
+
+test "the PATH of the Windows registry is read as the old server read it" {
+    provide { std.sys.Host } { provide { std.sys.Env.Fixed(std.sys.EnvMap.empty().set("SystemRoot", "C:\\Windows")?) } {
+        let head = "\r\nHKEY_CURRENT_USER\\Environment\r\n"
+        assert registry_path("$head    Path    REG_EXPAND_SZ    %SystemRoot%\\system32;C:\\Program Files\\nodejs\\;%NONE%\\x;100%\r\n\r\n") ==
+            "C:\\Windows\\system32;C:\\Program Files\\nodejs\\;%NONE%\\x;100%"
+        assert registry_path("$head    PATH    REG_SZ    C:\\literal\\%SystemRoot%\r\n") == "C:\\literal\\%SystemRoot%"
+        assert registry_path("ERROR: The system was unable to find the specified registry key or value.\r\n") == ""
+    } }
+}

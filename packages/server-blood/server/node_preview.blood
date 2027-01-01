@@ -330,6 +330,7 @@ priv fn node_preview_intercept(meta: http.RequestMeta, req: http.Request, config
     needs { occrypt.Crypto, AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !pages.with_mutex({ mut p => p.node_previews.network }) { return .Pass }
     if pages.with_mutex({ mut p => p.admission.closed }) { return .Reply(problem(503,"Server stopping")) }
+    let config = desktop_now(config,pages)
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let fields = request_headers(req) ?? return .Reply(problem(400,"Invalid headers"))
     if !node_preview_from(req,fields,config).is_empty() { return .Pass }

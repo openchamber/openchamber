@@ -63,7 +63,7 @@ priv fn locked(profile: str) -> Held needs { std.os.Libc, ocuisecret.Native } fa
     let dir = std.os.DirFd.from_raw(std.os.into_raw(move fd))
     errdefer dir.close_quiet()
     let st = dir.borrow().fstat()?
-    if !ocdirlock.owned(dir.borrow(), st, 0) { fail .Storage }
+    if !ocdirlock.holder(dir.borrow(), st, 0o022) { fail .Storage }
     // Runs on the event loop, so another writer means 503 and no waiting.
     let lock = ocuisecret.storesTurn(dir, false) ?? fail .Storage
     Held { dir, lock }
@@ -124,7 +124,7 @@ priv fn migrate(profile: str, password: str) needs { std.os.Libc, ocuisecret.Nat
     let held = locked(profile)?
     defer held.close_quiet()
     let dir = held.dir
-    if !ocdirlock.owned(dir.borrow(), dir.borrow().fstat()?, 0o7077) { fail .Storage }
+    if !ocdirlock.holder(dir.borrow(), dir.borrow().fstat()?, 0o7077) { fail .Storage }
     let binding = ocuisecret.readBindingLocked(dir, password) ?? fail .Storage
     let _ = read_file(dir, .Some(binding))?
 }

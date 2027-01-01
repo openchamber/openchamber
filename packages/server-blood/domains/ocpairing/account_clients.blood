@@ -18,7 +18,7 @@ priv fn check_registry_dir(dir: std.os.DirFd, dev: u64, inode: u64) needs { std.
     let fd = dir.open_at_bytes(std.bytes.of_str("."),std.os.o_directory() | std.os.O_CLOEXEC,0)?
     defer std.os.close_quiet(move fd)
     let st = fd.fstat()?
-    if std.sys.stat_dev(st) != dev || std.sys.stat_ino(st) != inode {
+    if std.sys.stat_dev(st) != dev || std.sys.stat_ino(st) != inode || std.sys.stat_meta(st).kind != .Dir {
         fail .Unauthorized
     }
 }

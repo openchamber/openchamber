@@ -195,7 +195,7 @@ priv fn project_skill_write(req:http.Request, meta:http.RequestMeta, config:Acce
         let child = dir.open_dir_at_nofollow(part) ?? return denied
         std.os.DirFd.close_quiet(std.mem.replace(mut dir,move child))
         let st = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return denied
-        if !own_mode(st) ||
+        if !ocdirlock.mine(st) ||
             !agent_absent(dir,".openchamber-installed") { return denied }
     }
     let base = project_skill_pin("${config.root}/.$source/skills")

@@ -176,10 +176,13 @@ export class Play {
     const named = list.filter((event: any) => !(event?.properties?.accounts ?? []).some((account: any) => account.pendingEnrolments?.some((item: any) => item.deviceName === null) || account.invitation && account.pendingEnrolments?.length));
     // The last state may be told again, and whether that is before or after this look is chance.
     const last = this.lastTold.get(at);
+    // A heartbeat and a look at the accounts both notice a removal. How far the next account
+    // has come when the event leaves depends on which of them is first, on the old server too.
+    if (brief) for (const event of named as any[]) if (event?.properties?.signedOutRemotely?.length && event.properties.status?.machine) event.properties.status.machine = '<the next account>';
     for (const event of named) { const text = JSON.stringify(this.calm(event)); if ((shown.at(-1) ?? last) !== text) shown.push(text); }
     if (shown.length) this.lastTold.set(at, shown.at(-1) as string);
     // How many looks at the way to a new state were told is a matter of speed.
-    if (brief) shown.splice(0, shown.length, ...shown.filter((text, i) => !(shown.slice(i + 1).some((later) => later.includes('"openchamber:account.changed"')) && text.includes('"openchamber:account.changed"') && text.includes('"signedOutRemotely":[]'))));
+    if (brief) shown.splice(0, shown.length, ...shown.filter((text, i) => !(shown.slice(i + 1).some((later) => later.includes('"openchamber:account.changed"') && later.includes('"signedOutRemotely":[]')) && text.includes('"openchamber:account.changed"') && text.includes('"signedOutRemotely":[]'))));
     // The state of sync leaves at most once a second, so which steps on the way it shows is chance. The last one counts.
     if (String(type).includes('sync-changed')) shown.splice(0, shown.length - 1);
     this.note(`${step}: events`, [...new Set(shown)].sort().map((text) => JSON.parse(text) as Json));

@@ -254,12 +254,12 @@ priv fn ext_plugin_route(route: u32, config: Access, pages: std.sync.Shared<std.
         if route == 364 {
             return match ocextplugin.read_options(guest, file, .Some(vault), true) {
                 .Ok(value) => ext_answer(200, ocext.assign(ext_plugin_view(value, config, pages), "delivery", .Str(delivery))),
-                .Err(_) => ext_failed(wrong),
+                .Err(why) => { ocext.Host.warn("$wrong: $why"); ext_failed(wrong) },
             }
         }
         if ocext.strings(ocext.field(guest, "enterpriseBlocked")).contains("opencodePlugin") { return problem(403, "enterprise-mode") }
         match ocextplugin.update_options(guest, body, file, .Some(vault), true, ext_secrets(config, pages)) {
-            .Err(_) => ext_failed(wrong),
+            .Err(why) => { ocext.Host.warn("$wrong: $why"); ext_failed(wrong) },
             .Ok(.Failed { error, message }) => ext_answer(if error == "vault-unavailable" { 503 } else { 400 }, ocext.assign(ocext.one("error", .Str(error.clone())), "message", .Str(message.clone()))),
             .Ok(.Ok { projected }) => {
                 let applied = ext_plugin_refused(guest).is_none() && delivery == "file" && ext_refresh(config, pages, true)

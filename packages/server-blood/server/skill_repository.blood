@@ -148,7 +148,7 @@ priv fn skill_sweep(dir: std.os.DirFd, now: u64) needs { std.os.Libc } {
     for entry in entries {
         if !entry.name.starts_with(SKILL_TEMP) { continue }
         let st = dir.fstatat(entry.name, std.os.AT_SYMLINK_NOFOLLOW) ?? continue
-        if std.sys.stat_meta(st).kind != .Dir || !own_mode(st) { continue }
+        if std.sys.stat_meta(st).kind != .Dir || !ocdirlock.mine(st) { continue }
         let changed = (std.sys.stat_meta(st).modified.ns / 1000000).to_u64()
         if changed + 3600000 < now { dir.remove_tree_at_bytes(std.bytes.of_str(entry.name)) ?? () }
     }

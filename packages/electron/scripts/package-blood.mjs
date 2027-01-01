@@ -38,7 +38,7 @@ if (!windows) process.umask(process.umask() | 0o022);
 const source = path.resolve(directory);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
-const resources = await checkBloodResources(source, manifest);
+const resources = await checkBloodResources(source, manifest, { contents: !dev });
 const { cli, bundle } = dev ? {} : bloodCoreInput(root, source);
 if (cli !== undefined) resources.cliSha256 = await checkBloodCli(cli, resources.opencode);
 if (bundle) await checkBloodBundle(bundle, resources.opencode);

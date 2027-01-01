@@ -10,18 +10,17 @@ priv fn agent_stored(path: str) -> bool {
 // open handle, and that it still has this name.
 priv fn agent_mine(path: str, st: std.sys.CStat) -> bool needs { std.os.Libc } {
     if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 { return false }
-    if !(std.os.target() is .Windows) { return std.os.current_euid() == .Some(std.sys.stat_uid(st)) }
+    if !(std.os.target() is .Windows) { return ocdirlock.mine(st) }
     let fd = std.os.open(path, std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow(), 0) ?? return false
     defer std.os.close_quiet(move fd)
     let now = fd.fstat() ?? return false
     ocdirlock.numbered(now) && ocdirlock.same(st, now) && ocdirlock.named(fd.borrow(), path) && ocdirlock.owned(fd.borrow(), now, 0)
 }
 
-// Owner and mode of something inside a folder that was checked already. Windows
-// reports neither: owners and modes there are made up, and the access list of that
-// folder covers what is inside.
-priv fn own_mode(st: std.sys.CStat, mask: u16 = 0, mode: u16 = 0) -> bool {
-    std.os.target() is .Windows || (std.os.current_euid() == .Some(std.sys.stat_uid(st)) && (std.sys.stat_mode(st) & mask) == mode)
+// The owner and the mode of something inside a folder that was checked already.
+// Modes on Windows are made up.
+priv fn own_mode(st: std.sys.CStat, mask: u16, mode: u16 = 0) -> bool {
+    std.os.target() is .Windows || (ocdirlock.mine(st) && (std.sys.stat_mode(st) & mask) == mode)
 }
 
 // Looking up a Windows share would contact another machine with this user's

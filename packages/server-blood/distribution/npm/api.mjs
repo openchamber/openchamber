@@ -155,31 +155,6 @@ async function reload(state) {
 export async function restartOpenCode() { await reload(current); }
 export async function gracefulShutdown(options = {}) { await current?.stop(options); }
 
-async function permissionHint(env) {
-  const home = await realpath(env.HOME);
-  const profile = env.OPENCHAMBER_DATA_DIR || join(home, '.config/openchamber');
-  for (const path of [home, profile, env.OPENCHAMBER_LOCAL_DIST]) {
-    if (!isAbsolute(path)) continue;
-    let dir = '/';
-    for (const part of path.split('/').filter(Boolean)) {
-      dir = join(dir, part);
-      const info = await lstat(dir).catch(() => null);
-      if (!info?.isDirectory()) break;
-      const installed = path === env.OPENCHAMBER_LOCAL_DIST;
-      if (installed && dir === '/nix/store' && info.uid === 0 && (info.mode & 0o7777) === 0o1775) continue;
-      if (info.mode & 0o022) {
-        const action = installed
-          ? 'Reinstall in a private npm prefix with umask 022 or 077.'
-          : 'Remove group and other write access if this directory is yours, or use a private profile path.';
-        return `Group or other users can write to ${JSON.stringify(dir)}. ${action}`;
-      }
-      if (dir === profile && (info.mode & 0o077)) {
-        return `Only you may access ${JSON.stringify(dir)}. Check the profile owner and use mode 0700.`;
-      }
-    }
-  }
-}
-
 async function workspace(root) {
   const cwd = process.cwd();
   const home = await realpath(homedir());
@@ -192,9 +167,7 @@ async function workspace(root) {
       if (error.code !== 'EEXIST') throw error;
     });
     const info = await lstat(directory);
-    if (!info.isDirectory() || (!windows && (info.uid !== process.geteuid() || (info.mode & 0o022)))) {
-      throw new Error(`Expected ${JSON.stringify(directory)} to be your own directory without group or other write access`);
-    }
+    if (!info.isDirectory()) throw new Error(`Expected ${JSON.stringify(directory)} to be a directory`);
   }
   return directory;
 }
@@ -324,15 +297,7 @@ export async function startWebUiServer(options = {}) {
       windowChannel: state.updater || state.forward ? stream => bindHostChannel(state, stream) : undefined,
       ipc: {}, startTimeoutMs: 30000,
     }, { port: state.port, signal: abort.signal }, () => env);
-    try {
-      state.child = await state.launch;
-    } catch (error) {
-      if (!windows && !abort.signal.aborted) {
-        const hint = await permissionHint(env).catch(() => null);
-        if (hint) throw new Error(hint, { cause: error });
-      }
-      throw error;
-    }
+    state.child = await state.launch;
     abort.signal.throwIfAborted();
     state.child.closed.then(() => state.stop());
     server.once('close', () => state.stop());

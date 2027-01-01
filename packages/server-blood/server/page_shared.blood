@@ -30,7 +30,7 @@ priv fn page_render(config: Access, request: std.json.Value, prepared: Option<st
     }
     defer dir.close_quiet()
     let st = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
-    if !own_mode(st,0o7777,0o700) { return .None }
+    if std.sys.stat_meta(st).kind != .Dir { return .None }
     let lock = ocdirlock.lock_target(dir) ?? return .None
     defer ocdirlock.release(move lock)
     std.os.flock(lock,.ExclusiveNonBlocking) ?? return .None
@@ -159,7 +159,7 @@ priv fn page_pending(config: Access, receipt: std.json.Value, mut event: str) ->
     let dir = profile.open_dir_at_nofollow("share-pages") ?? return .None
     defer dir.close_quiet()
     let st = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
-    if !own_mode(st,0o7777,0o700) { return .None }
+    if std.sys.stat_meta(st).kind != .Dir { return .None }
     let lock = ocdirlock.lock_target(dir) ?? return .None
     defer ocdirlock.release(move lock)
     std.os.flock(lock,.ExclusiveNonBlocking) ?? return .None

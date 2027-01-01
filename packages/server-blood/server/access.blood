@@ -134,6 +134,8 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
     let desktop = std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && token.starts_with("oc_client_desktop_") && !dist.is_empty()
     let direct = kept && std.sys.Env.var("OPENCHAMBER_LOCAL_CLI_UI") == .Some("1") &&
         !dist.is_empty() && token.len() >= 32 && !token.starts_with("oc_client_desktop_")
+    // The app and a program with the server inside keep a server as open as the command does, when no password is set.
+    let served = direct || (kept && !dist.is_empty() && token.len() >= 32 && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none())
     let proxy_allowed = browser_proxy_allowed()
     Access {
         desktop_dev: std.sys.Env.var("OPENCHAMBER_ELECTRON_DEV") == .Some("1") && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none(),
@@ -186,9 +188,9 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         rate_max: sc_env_number(std.sys.Env.var("OPENCHAMBER_RATE_LIMIT_MAX_ATTEMPTS") ?? "", 10),
         rate_no_ip_max: sc_env_number(std.sys.Env.var("OPENCHAMBER_RATE_LIMIT_NO_IP_MAX_ATTEMPTS") ?? "", 3),
         cli_ui: direct,
-        open_ui: direct && password.is_empty(),
+        open_ui: served && password.is_empty(),
         container: std.sys.Env.var("OPENCHAMBER_LOCAL_CONTAINER_INSTANCE_ID") ?? "",
-        web_session: (direct || !password.is_empty()) && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() &&
+        web_session: (served || !password.is_empty()) && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() &&
             std.sys.Env.var("OPENCHAMBER_LOCAL_BROWSER_SESSION") != .Some("local"),
         ui_password: if direct || ((password.len() >= 32 || (desktop && kept)) && !dist.is_empty() && token.len() >= 32) { password } else { "" },
         jwt_override: !(std.sys.Env.var("OPENCODE_JWT_SECRET") ?? "").is_empty(),

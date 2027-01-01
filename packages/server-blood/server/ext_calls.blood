@@ -68,6 +68,7 @@ priv layer ExtCallTicks(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Tic
 priv layer ExtCallWork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap): http.WorkerHandler
     needs { occrypt.Crypto, http.Client, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let config = desktop_now(config, pages)
         if req.route_id == EXT_READ { provide { std.sys.Env.Fixed(env.clone()), ExtHost(config, pages, env) } { return ext_read(config, pages, req, _meta.conn_id.raw()) } }
         let raw = req.body_bytes()
         if raw.len() > EXT_CALL_MAX { return .Reply(ext_call_text(413, ext_call_error(413, "BODY_TOO_LARGE", "The request body is too large"), true)) }
