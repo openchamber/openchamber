@@ -132,6 +132,10 @@ priv layer LimitLane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
         -> Result<(), (http.Overloaded, http.Request)> {
         if meta.route_id != 826 { return http.WorkerLane.try_submit(id,conn,meta,move req,move body) }
+        if web_body(mut req, false, 262144) is .Some(refusal) {
+            pages.with_mutex { mut p => p.limits.replies.push(http.OffloadResult { conn, value: .Reply(move refusal) }) }
+            return .Ok(())
+        }
         let request = limit_request(req)
         pages.with_mutex { mut p =>
             if p.limits.waiting.len() >= 128 {

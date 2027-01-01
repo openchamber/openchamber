@@ -657,7 +657,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if notice_route(req.route_id) { return notice_admit(req, fields, config, valid, peer_loopback) }
     if req.route_id == 826 || req.route_id == 827 {
         if config.limit_token.len() < 32 || config.limit_token == config.token || (config.session_work_root.path.is_empty() && config.limit_generation.is_empty()) || config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Reply(problem(404,"Not found")) }
-        if fields.get("cookie").is_some() || fields.get("origin").is_some() || !authorized(fields,config.limit_token) || !peer_loopback { return .Reply(problem(401,"Unauthorized")) }
+        if !authorized(fields,config.limit_token) || !peer_loopback { return .Reply(problem(401,"Unauthorized")) }
         return .Proceed
     }
     if upload_route(req.route_id) { return upload_admit(fields, config, valid) }

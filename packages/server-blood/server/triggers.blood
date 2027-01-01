@@ -24,6 +24,8 @@ priv struct TriggerEvent {
     folder: str = ""
     // When its wait is started again, on the clock that never jumps.
     at: u64 = 0
+    // Its first wait has not begun yet.
+    fresh: bool = true
 }
 
 priv struct TriggerArmed {
@@ -300,6 +302,7 @@ priv fn trigger_heard(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: s
         for n in 0..q.triggers.armed[i].events.len() {
             if q.triggers.armed[i].events[n].owner != owner { continue }
             q.triggers.armed[i].events[n].error = why.clone()
+            q.triggers.armed[i].events[n].fresh = false
             if !why.is_empty() { q.triggers.armed[i].events[n].at = clock + TRIGGERS_RETRY }
         }
     }
@@ -616,7 +619,12 @@ priv fn trigger_allow(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
     trigger_let(queue, key)
     match updated {
         .Err(stop) => fail stop.clone(),
-        .Ok(entry) => { for payload in dropped { hook_forget(config, payload) }; trigger_arm(config, queue, entry, false) },
+        .Ok(entry) => { for payload in dropped { hook_forget(config, payload) }
+            trigger_arm(config, queue, entry, false)
+            // The answer comes when the waits of its events have begun.
+            let until = task_clock() + 10000
+            while triggers_can(queue) && task_clock() < until && queue.with_mutex({ mut q => if q.triggers.place(octasks.text(entry, "key")) is .Some(i) { q.triggers.armed[i].events.any { e => e.fresh } } else { false } }) { std.sys.Clock.sleep(std.time.Duration { ns: 5000000 }) }
+        },
     }
     octasks.fields([("name", .Str(name.clone())), ("approval", .Str(if enabled { "on" } else { "off" }))])
 }

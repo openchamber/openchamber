@@ -159,6 +159,7 @@ export class Names {
       .replace(/\bproject-[a-z]+-[a-z]+\b/g, 'project-<tree>')
       .replace(/^(linux:[0-9a-f-]{36}):\d+$/, '$1:<started>');
     if (this.flows) {
+      value = value.replace(/\bBun\/\d[\d.]*/g, 'Bun/<version>');
       value = value.replace(/(?<="x-openchamber-sig":")[\w-]+/g, '<signature>').replace(/(?<=workflow-trigger-claims\/[0-9a-f]{24}-)[0-9a-f]{24}/g, '<claim>');
       // How long an agent or a reply of a workflow took.
       value = value.replace(/^((?:agent|reply)\(\) #\d+[^]*: )\d+ ms$/, '$1<ms>').replace(/(?<![\w.-])17\d{8}(?![\w.-])/g, '<seconds>').replace(/(?<=\/h\/)[\w-]{43}(?=\/|$)/g, (all) => this.name('relay', all)).replace(/(?<=\/h\/<relay \d+>\/)[\w-]{22}/g, (all) => this.name('hook', all));
@@ -605,7 +606,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     const turned = (line: string) => scene.unturned && /"turn":\{|session-assist/.test(line);
     const loose = (lines: string[]) => (scene.order ? lines.map((line) => line.replace(/"msg_stub\d+"/g, '"<inbox>"').replace(/"<event \d+>"/g, '"<event>"')).sort() : lines);
     return { scene: scene.id, took, events: loose((scene.deaf ? [] : gather.raw).filter((line) => !aside.test(line) && !queued.test(line) && !ran.test(line)).map(tidy)), queue: (scene.deaf ? [] : gather.raw).filter((line) => queued.test(line)).map(tidy).slice(scene.racing ? -1 : 0), aside: (scene.deaf ? [] : gather.raw).filter((line) => aside.test(line) && !turned(line)).map(tidy).concat(scene.deaf ? [] : runs()).sort(), sent: loose(all.filter((line) => !note.test(line))), marks: all.filter((line) => note.test(line) && !turned(line)).sort(),
-      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.filter((line) => !(timeline && /"openchamber:(session-assist|workflow-run)"/.test(line))).map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads, ...(world ? { asked: asked.sort().filter((line, i, all) => !line.includes('/h/sync ') || line !== all[i - 1]) } : {}) };
+      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.filter((line) => !(timeline && /"openchamber:(session-assist|workflow-run)"/.test(line))).map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads, ...(world ? { asked: asked.sort().filter((line, i, all) => !/\/h\/sync |\/graphql /.test(line) || line !== all[i - 1]) } : {}) };
   } finally {
     await halt('SIGKILL').catch(() => {});
     stub.stop();
