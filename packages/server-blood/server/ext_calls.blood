@@ -27,8 +27,10 @@ priv layer ExtCallDoor(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exch
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Post, "/service/call", EXT_CALL, ext_plan(EXT_CALL_MAX + 65536))?
         b.add(http.Method.Post, "/notifications/outbound", EXT_OUTBOUND, ext_plan(EXT_CALL_MAX + 65536))?
+        b.add(http.Method.Get, "/api/*path", EXT_READ, ext_plan(0))?
     }
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        if (std.text.from_utf8_slice(req.path()) ?? "").starts_with("/api/") { return if ext_read_refusal(pages, req) is .Some(reply) { .Reply(reply) } else { .Proceed } }
         if req.header("origin").is_some() { return .Reply(ext_call_text(403, ext_call_error(403, "BAD_ORIGIN", "Browsers cannot call this listener"))) }
         let bearer = ext_call_bearer(req)
         if bearer.is_empty() { return .Reply(ext_call_text(401, ext_call_error(401, "HANDLE_UNKNOWN", "A bearer is required"))) }
@@ -44,8 +46,14 @@ priv layer ExtCallDoor(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exch
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let path = std.text.from_utf8_slice(req.path()) ?? ""
         if path == "/service/call" || path == "/notifications/outbound" { return .Reply(ext_call_text(405, ext_call_error(405, "BAD_METHOD", "Callback routes take POST"))) }
+        if path.starts_with("/api/") { return .Reply(ext_read_refused(403, "NOT_A_LISTED_READ", "OpenCode access covers the listed reads only.")) }
         .Reply(ext_call_text(404, ext_call_error(404, "NOT_FOUND", "Unknown callback route")))
     }
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        if meta.route_id == EXT_READ { for name in ["set-cookie", "clear-site-data", "www-authenticate"] { head.headers.remove(name) } }
+    }
+    fn pipe_chunk(meta: http.RequestMeta, _flight: http.FlightId, chunk: [u8], done: bool, mut out: std.bytes.Bytes) -> http.PullStep { ext_read_piece(pages, meta.conn_id.raw(), chunk, done, mut out) }
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { pages.with_mutex { mut p => p.extensions.services.piped.remove(meta.conn_id.raw()) } }
 }
 
 priv layer ExtCallTicks(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Ticker {
@@ -55,6 +63,7 @@ priv layer ExtCallTicks(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Tic
 priv layer ExtCallWork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap): http.WorkerHandler
     needs { http.Client, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if req.route_id == EXT_READ { provide { std.sys.Env.Fixed(env.clone()), ExtHost(config, pages, env) } { return ext_read(config, pages, req, _meta.conn_id.raw()) } }
         let raw = req.body_bytes()
         if raw.len() > EXT_CALL_MAX { return .Reply(ext_call_text(413, ext_call_error(413, "BODY_TOO_LARGE", "The request body is too large"), true)) }
         let .Some(body) = ext_json(raw.to_vec()) else { return .Reply(ext_call_text(400, ext_call_error(400, "BAD_REQUEST", "The request body is not JSON"))) }
@@ -75,7 +84,7 @@ priv fn ext_calls_serve(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     }
     defer handle.release()
     pages.with_mutex { mut p => p.extensions.services.callback = handle.port() }
-    provide { ExtCallDoor(pages), ExtCallWork(config, pages, queue, env), http.WorkerLane.FromPool(pool), http.PipeLane.None, ExtCallTicks(pages) } {
+    provide { ExtCallDoor(pages), ExtCallWork(config, pages, queue, env), http.WorkerLane.FromPool(pool), http.PipeLane.Live(http.PipeConfig { client: http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true) }), ExtCallTicks(pages) } {
         // The hub belongs to the main listener, and a hub serves one.
         provide { http.SseHub.None } { scope {
             let workers = fork { pool.run() }

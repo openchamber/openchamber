@@ -1,0 +1,110 @@
+namespace server
+
+// What a service with the right `opencode` reads from OpenCode itself: the old opencode-provider/index.ts.
+// It shares the listener of the other calls, and every address under /api/ there belongs to it.
+
+priv const EXT_READ: u32 = 3
+priv const EXT_READ_MAX: u64 = 8000000
+priv const EXT_READ_MS: u64 = 20000
+
+priv fn ext_read_refused(status: u16, code: str, message: str) -> http.Response { ext_call_text(status, ext_call_error(status, code, message)) }
+priv fn ext_read_over() -> http.Response { ext_read_refused(403, "NOT_GRANTED", "OpenCode access is no longer approved.") }
+
+priv fn ext_id(part: str, prefix: str) -> bool {
+    if !part.starts_with(prefix) || part.len() == prefix.len() { return false }
+    for c in part[prefix.len()..part.len()].chars() {
+        if !(c == '_' || c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) { return false }
+    }
+    true
+}
+
+priv fn ext_listed_read(path: str) -> bool {
+    if ["/api/project", "/api/session", "/api/session/active", "/api/event"].contains(path) { return true }
+    if !path.starts_with("/api/session/") { return false }
+    let parts = path[13..path.len()].split("/")
+    if !ext_id(parts[0], "ses_") || parts.len() > 3 { return false }
+    parts.len() == 1 || (parts[1] == "message" && (parts.len() == 2 || ext_id(parts[2], "msg_")))
+}
+
+// None when the bearer belongs to a running service.
+priv fn ext_read_refusal(pages: std.sync.Shared<std.sync.Mutex<Pages>>, req: http.Request) -> Option<http.Response> {
+    let given = req.header("authorization") ?? ""
+    let token = if given.starts_with("Bearer ") { given[7..given.len()].clone() } else { "" }
+    let known = req.header("origin").is_none() && !token.is_empty() && pages.with_mutex { mut p =>
+        let id = p.extensions.services.by_token(token)
+        !id.is_empty() && p.extensions.services.readers.contains(id)
+    }
+    if known { .None } else { .Some(ext_read_refused(403, "NOT_GRANTED", "This service has no OpenCode access.")) }
+}
+
+priv fn ext_reader(guest: std.json.Value) -> bool { ocext.strings(ocext.field(ocext.field(guest, "service"), "provides")).contains("opencode") }
+
+priv fn ext_reads(guest: Option<std.json.Value>) -> bool { if guest is .Some(row) { ext_reader(row) && ocext.granted(row).contains("opencode") } else { false } }
+
+priv fn ext_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, req: http.Request, conn: u64) -> http.Outcome
+    needs { ocext.Host, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let bearer = ext_call_bearer(req)
+    let id = pages.with_mutex { mut p => p.extensions.services.by_token(bearer) }
+    if id.is_empty() || !ext_reads(ext_active(config, pages, id)) { return .Reply(ext_read_over()) }
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if req.method() != http.Method.Get || !ext_listed_read(path) { return .Reply(ext_read_refused(403, "NOT_A_LISTED_READ", "OpenCode access covers the listed reads only.")) }
+    let down = ext_read_refused(502, "OPENCODE_UNAVAILABLE", "The host-selected OpenCode request failed.")
+    if config.upstream == 0 { return .Reply(move down) }
+    let query = std.text.from_utf8_slice(req.query()) ?? ""
+    let url = if query.is_empty() { "http://127.0.0.1:${config.upstream}$path" } else { "http://127.0.0.1:${config.upstream}$path?$query" }
+    let accept = req.header("accept") ?? "*/*"
+    if path == "/api/event" {
+        let wait = http.ClientTimeout.streaming()
+        wait.headers_ms = EXT_READ_MS
+        wait.idle_ms = EXT_READ_MS
+        let plain: Option<http.ClientRequest> = try http.ClientRequest.get(url).with_header("Accept", accept)
+        let .Some(asked) = plain else { return .Reply(move down) }
+        let signed: Option<http.ClientRequest> = try asked.with_header("Authorization", config.upstream_auth)
+        let .Some(ready) = signed else { return .Reply(move down) }
+        pages.with_mutex { mut p => p.extensions.services.piped.insert(conn, (bearer.clone(), 0)) }
+        return .Pipe { upstream: ready.with_timeout(wait), flight: http.FlightId.new(1) }
+    }
+    let list = path == "/api/session"
+    let ask = ExtFetch { url, headers: [("Accept", accept), ("Authorization", config.upstream_auth.clone())], timeout_ms: EXT_READ_MS, limit: if list { EXT_READ_MAX * 8 } else { EXT_READ_MAX } }
+    let said = ext_fetch(ask, || pages.with_mutex { mut p => p.extensions.services.by_token(bearer).is_empty() })
+    if !ext_reads(ext_active(config, pages, id)) || (pages.with_mutex { mut p => p.extensions.services.by_token(bearer).is_empty() }) { return .Reply(ext_read_over()) }
+    let large = ext_read_refused(502, "RESPONSE_TOO_LARGE", "OpenCode response exceeds the size limit.")
+    let got = match said {
+        .Ok(got) => got.clone(),
+        .Err(why) => return .Reply(if why == "too-large" { move large } else { move down }),
+    }
+    if got.status >= 300 && got.status < 400 { return .Reply(ext_read_refused(502, "UPSTREAM_REDIRECT", "OpenCode redirected the request; redirects are not followed.")) }
+    let body = got.body.clone()
+    let rewritten = body.len() > EXT_READ_MAX
+    if rewritten && list && got.status < 300 && std.json.Value.parse_bytes(body.clone()) is .Ok(value) { body = ext_bytes(ext_short_list(value).encode()) }
+    if body.len() > EXT_READ_MAX { return .Reply(move large) }
+    let kind = ""
+    let headers = ""
+    for (name, value) in got.headers {
+        let low = std.text.ascii_lower_str(name)
+        if low == "content-type" { kind = value.clone(); continue }
+        if "set-cookie clear-site-data connection content-length transfer-encoding keep-alive te trailer upgrade www-authenticate content-encoding".split(" ").contains(low) || (rewritten && low == "etag") { continue }
+        headers.push("$name: $value\r\n")
+    }
+    .Reply(http.Response { status: got.status, content_type: kind, headers, body: .Bytes(move body) })
+}
+
+priv fn ext_short_list(value: std.json.Value) -> std.json.Value {
+    let rows: Vec<std.json.Value> = []
+    for row in ocext.items(if value.is_array() { value.clone() } else { ocext.field(value, "data") }) { rows.push(ocproxy.session_summary(row)) }
+    if value.is_array() { ocext.list(rows) } else if ocext.field(value, "data").is_array() { ocext.assign(value, "data", ocext.list(rows)) } else { value.clone() }
+}
+
+// The next piece of the event stream. It ends with the service and with the size one answer may have.
+priv fn ext_read_piece(pages: std.sync.Shared<std.sync.Mutex<Pages>>, conn: u64, chunk: [u8], done: bool, mut out: std.bytes.Bytes) -> http.PullStep {
+    let size = chunk.len()
+    let fine = pages.with_mutex { mut p =>
+        let (token, sent) = p.extensions.services.piped.lookup(conn) ?? return false
+        if p.extensions.services.by_token(token).is_empty() || sent + size > EXT_READ_MAX { return false }
+        p.extensions.services.piped.insert(conn, (token.clone(), sent + size))
+        true
+    }
+    if !fine { return .Abort }
+    if size > 0 { out.push_bytes(chunk) }
+    if done { .Done } else { .More }
+}

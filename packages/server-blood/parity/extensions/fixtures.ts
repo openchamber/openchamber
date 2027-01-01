@@ -132,6 +132,65 @@ const server = http.createServer(async (req, res) => {
 });
 server.listen(port, '127.0.0.1');
 `;
+// Writes down what reaches it, so that work nobody asked for over HTTP can be compared too.
+export const diaryProgram = (edition = 'one') => `
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+const token = process.env.OPENCHAMBER_SERVICE_TOKEN || '';
+const diary = path.join(process.env.OPENCHAMBER_SERVICE_DATA_DIR || '', 'diary.txt');
+const write = (line) => fs.appendFileSync(diary, line + '\\n');
+let mode = 'fine';
+write('start ${edition}');
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url || '/', 'http://127.0.0.1');
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const raw = Buffer.concat(chunks).toString('utf8');
+  const send = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+  if (url.pathname === '/health') return send(200, { ok: true });
+  if (url.pathname === '/diary') return send(200, { edition: '${edition}', lines: fs.readFileSync(diary, 'utf8').split('\\n').length });
+  if (url.pathname === '/mode') { mode = url.searchParams.get('is'); return send(200, { mode }); }
+  if (url.pathname === '/crash') { send(200, {}); setTimeout(() => process.exit(3), 30); return; }
+  if (url.pathname === '/opencode') {
+    const headers = url.searchParams.get('auth') === 'bad' ? { authorization: 'Bearer wrong' } : { authorization: 'Bearer ' + token };
+    if (url.searchParams.get('origin')) headers.origin = 'http://127.0.0.1';
+    try {
+      const answer = await fetch(process.env.OPENCHAMBER_OPENCODE_URL + url.searchParams.get('path'), { method: url.searchParams.get('method') || 'GET', headers, redirect: 'manual' });
+      const type = answer.headers.get('content-type');
+      if (!url.searchParams.get('events')) return send(200, { status: answer.status, type, cookie: answer.headers.get('set-cookie'), body: await answer.text() });
+      let text = '';
+      const decoder = new TextDecoder();
+      for await (const piece of answer.body) { text += decoder.decode(piece); if (text.split('data: ').length > Number(url.searchParams.get('events'))) break; }
+      return send(200, { status: answer.status, type, text });
+    } catch (error) { return send(200, { failed: true }); }
+  }
+  let body = {};
+  try { body = JSON.parse(raw); } catch {}
+  let shown = raw.replace(/"requestId":"[^"]*"/, '"requestId":"<id>"').replace(/"id":"oc-[^"]*"/, '"id":"<own>"').replace(/"at":1[89]\\d{11}/, '"at":"<now>"');
+  const handle = body.session && body.session.handle;
+  if (handle) shown = shown.split(handle).join('<handle>');
+  write(req.method + ' ' + url.pathname + ' ' + shown);
+  if (mode === 'broken') return send(500, { error: 'broken' });
+  if (mode === 'odd') return send(200, { nope: true });
+  if (url.pathname === '/notifications') {
+    const outbound = async (bearer, request) => {
+      const answer = await fetch(process.env.OPENCHAMBER_HOST_CALLBACK_URL + '/notifications/outbound', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + bearer }, body: JSON.stringify(request) });
+      write('outbound ' + answer.status + ' ' + await answer.text());
+      return answer.status;
+    };
+    await outbound(handle, { method: 'GET', path: '/user', headers: { accept: 'application/json', authorization: 'mine' } });
+    await outbound(handle, { method: 'GET', path: 'https://elsewhere.example.com/user' });
+    await outbound('wrong', { method: 'GET', path: '/user' });
+    if (mode === 'denied') return send(200, { ok: false, error: { message: 'No such token', status: 401 } });
+    if (body.method === 'auth.probe') return send(200, { ok: true, data: { supported: true, version: '1' } });
+    if (body.method === 'notify') return send(200, { ok: true, data: { delivered: true } });
+    return send(200, { ok: true, data: { account: { id: 'U1', login: 'mona', name: 'Mona' } } });
+  }
+  return send(200, { ok: true, v: 1 });
+});
+server.listen(Number(process.env.OPENCHAMBER_SERVICE_PORT), '127.0.0.1');
+`;
 const failProgram = `console.error('boom: service refused to start'); process.exit(2);\n`;
 
 export type ManifestOptions = {
@@ -144,6 +203,11 @@ export type ManifestOptions = {
   failService?: boolean;
   failEntry?: boolean;
   surface?: boolean;
+  diary?: boolean;
+  schedule?: { id: string; cron: string; timezone?: string }[];
+  provides?: string[];
+  events?: string[];
+  channel?: Record<string, unknown>;
   marks?: boolean;
   mentions?: boolean;
   inlineWidgets?: boolean;
@@ -199,10 +263,15 @@ export const manifestOf = (options: ManifestOptions = {}) => {
     contributes.service = {
       entry: options.failService ? 'service/fail.mjs' : 'service/main.mjs', runtime: 'host',
       ...(options.keepRunning ? { keepRunning: true } : {}),
+      ...(options.schedule ? { schedule: options.schedule } : {}),
+      ...(options.provides ? { provides: options.provides } : {}),
       ...(options.surface ? { surface: true } : {}),
       permissions: { sockets: ['/p/tmp/acme.sock', { id: 'named-sock', candidates: { linux: ['/p/tmp/linux.sock'], darwin: ['/p/tmp/mac.sock'] } }], exec: ['git'] },
     };
   }
+  if (options.diary) delete (contributes.service as Record<string, unknown>).permissions;
+  if (options.events) contributes.sessionEvents = { events: options.events, content: true };
+  if (options.channel) contributes.notifications = options.channel;
   if (options.marks) contributes.marks = true;
   if (options.mentions) contributes.mentions = { label: 'Full notes' };
   if (options.inlineWidgets) contributes.inlineWidgets = [{
@@ -247,7 +316,7 @@ export const packageOf = (options: ManifestOptions = {}): Files => {
     [`${root}/bg/index.html`]: html('../main.js'),
     [`${root}/pages/page.html`]: html('../main.js'),
     [`${root}/status/index.html`]: html('../main.js'),
-    [`${root}/service/main.mjs`]: serviceProgram,
+    [`${root}/service/main.mjs`]: options.diary ? diaryProgram() : serviceProgram,
     [`${root}/service/fail.mjs`]: failProgram,
     [`${root}/plugin/package.json`]: JSON.stringify({ name: `@acme/${id}-plugin`, version: '1.0.0', type: 'module', main: 'index.js' }),
     [`${root}/plugin/index.js`]: 'export default { id: "acme", setup: async () => {} };\n',
