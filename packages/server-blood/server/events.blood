@@ -450,6 +450,7 @@ priv fn consume_events(mut e: Events, config: Access, pages: std.sync.Shared<std
         if b == 10 || b == 13 {
             if e.newline {
                 let block = e.stamps.stamp(opencode_text(e.input.to_str() ?? return false))
+                trust_open_event(config, block)
                 e.input.clear()
                 if e.failures != 0 && feed_working(block) { e.failures = 0 }
                 e.deliver(config, pages, todos, queue, links, block, now)

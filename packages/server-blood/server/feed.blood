@@ -89,6 +89,7 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
                     e.connected_once = true
                     for peer in mut e.sockets { event_ready(mut peer, e.hub) }
                     desktop_connected(mut e.desk,true)
+                    trust_open_follow(config, true)
                     todos.with_mutex { mut owner => todos_connected(mut owner) }
                     queue.with_mutex { mut owner => queue_connected(mut owner, true) }
                     let hidden = pages.with_mutex { mut p => p.buffers.hidden_ids() }
@@ -196,6 +197,7 @@ priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sy
         if ok && !e.opening && e.handles.is_empty() { ok = Events.start(mut e, config, pages, now) }
         if !ok {
             desktop_connected(mut e.desk,false)
+            trust_open_follow(config, false)
             queue.with_mutex { mut owner => queue_connected(mut owner, false) }
             links.with_mutex { mut owner => children_disconnected(mut owner) }
             e.refresh_at = 0
