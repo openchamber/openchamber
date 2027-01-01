@@ -10,7 +10,7 @@ priv fn agent_stored(path: str) -> bool {
 // open handle, and that it still has this name.
 priv fn agent_mine(path: str, st: std.sys.CStat) -> bool needs { std.os.Libc } {
     if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 { return false }
-    if !(std.os.target() is .Windows) { return std.os.current_euid() == .Some(std.sys.stat_uid(st)) }
+    if !(std.os.target() is .Windows) { return ocdirlock.mine(st) }
     let fd = std.os.open(path, std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow(), 0) ?? return false
     defer std.os.close_quiet(move fd)
     let now = fd.fstat() ?? return false

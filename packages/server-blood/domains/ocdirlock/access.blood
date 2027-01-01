@@ -16,7 +16,8 @@ priv fn windows_access(path: str, directory: bool, exclusive: bool) -> bool {
 // user, SYSTEM and Administrators may have access.
 pub fn private_at(path: str, info: std.sys.Stat, mask: u16, want: u16) -> bool {
     if std.os.target() is .Windows { return windows_access(path, info.kind is .Dir, true) }
-    (info.mode & mask) == want
+    // The files in a folder are checked one by one.
+    info.kind is .Dir || (info.mode & mask) == want
 }
 
 // `owned` for a caller that has the result of lstat and no descriptor.
@@ -24,5 +25,5 @@ pub fn owned_at(path: str, st: std.sys.CStat, refused: u16) -> bool {
     if std.os.target() is .Windows {
         return windows_access(path, std.sys.stat_meta(st).kind == .Dir, (refused & 0o044) != 0)
     }
-    std.os.current_euid() == .Some(std.sys.stat_uid(st)) && (std.sys.stat_mode(st) & refused) == 0
+    mine(st) && (std.sys.stat_mode(st) & refused) == 0
 }

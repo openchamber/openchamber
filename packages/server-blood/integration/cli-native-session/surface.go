@@ -244,15 +244,7 @@ func (c *command) models() {
 }
 
 func (c *command) projects(explicit string) {
-	password, err := projectsPassword(explicit)
-	if err != nil {
-		c.fail(1, err.Error())
-	}
-	if password == "" {
-		c.connect()
-	} else {
-		c.connectOwner(password)
-	}
+	c.connectProjects(explicit)
 	r := c.request(context.Background(), "projects.list", object{})
 	rows := c.rows(r, "projects")
 	if c.json {
