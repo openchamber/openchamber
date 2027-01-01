@@ -1,0 +1,50 @@
+namespace server
+
+// Blood runs at most `carrier_limit` tasks at once: 254 on a machine with up to 16 CPUs. One more
+// starts only when another ends, without a word, and if that other one waits for it, never. So
+// every task has a place here. Loops and lanes of `serve` live as long as the server, and requests
+// share what is left. A request beyond that waits in the line of its pool.
+
+// Tasks of an idle server at most, with one for each pool. The process has more threads, because
+// Blood keeps those of ended tasks. The scene load-rest of parity/chat/load watches their number.
+priv const LASTING_TASKS: u64 = 120
+priv const POOLS: u64 = 13
+// Requests each pool may always run, whatever the others do.
+priv const KEPT_JOBS: u64 = 2
+// Tasks that requests and loops start themselves: checks of goals, readers, watchers, several
+// questions at once.
+priv const INNER_TASKS: u64 = 60
+priv const LEAST_JOBS: u64 = 8
+
+priv fn shared_jobs(limit: u64) -> u64 {
+    let taken = LASTING_TASKS + POOLS * KEPT_JOBS + INNER_TASKS
+    if limit < taken + LEAST_JOBS { LEAST_JOBS } else { limit - taken }
+}
+
+priv fn jobs_checked(limit: u64) -> std.sync.Semaphore needs { std.sys.Stdio } {
+    if limit < LASTING_TASKS + POOLS * KEPT_JOBS + INNER_TASKS + LEAST_JOBS {
+        std.sys.Stdio.eprintln("This system allows only $limit threads here, and parts of the server may stand still. Raise the process limit of the user or the container.")
+    }
+    std.sync.Semaphore.new(shared_jobs(limit))
+}
+
+// Blood does not say when a task cannot start. Once the loops of the server have had time to take
+// their threads, one more task has to start too, or some loop is standing still.
+priv fn threads_watch(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Clock } {
+    for _ in 0..20 {
+        std.sys.Clock.sleep(std.time.millis(250))
+        if queue.with_mutex({ mut q => q.stopped }) { return }
+    }
+    let begun = std.sync.Channel.new<u8>(1)
+    defer begun.release()
+    scope {
+        let probe = fork { let _ = begun.try_send(1) }
+        if begun.recv_timeout(5000000000) is .Err(_) && !queue.with_mutex({ mut q => q.stopped }) {
+            std.sys.Stdio.eprintln("All ${std.tasks.Tasks.carrier_limit()} threads of this server are taken, so parts of it do not run.")
+        }
+        probe.join_ok()
+    }
+}
+
+// Open windows and streams of one kind. They hold no task, so this only stops a client gone wild.
+priv const OPEN_VIEWS: u64 = 1024

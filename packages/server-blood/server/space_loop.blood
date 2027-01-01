@@ -401,14 +401,6 @@ priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         pages.with_mutex { mut p => p.spaces_on = space_on(hub) }
         scope {
             let lanes = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
-            for _ in 0..4 {
-                lanes.push_linear(fork { loop {
-                    let ask = asks.recv() ?? break
-                    if SpaceIO.pending(ask.serial) == 1 { SpaceIO.resolve(ask.serial, space_grant_wire(hub, ask.id)) }
-                } })
-            }
-            for _ in 0..8 { lanes.push_linear(fork { loop { let task = tasks.recv() ?? break; space_job(hub, task) } }) }
-            lanes.push_linear(fork { while !space_closed(pages) { if space_on(hub) { space_follow_turn(hub, watch) }; space_sleep(200) } })
             lanes.push_linear(fork {
                 let said: Map<str, str> = Map.new()
                 let next = std.sys.Clock.now() + SPACE_KEEP
@@ -420,6 +412,14 @@ priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                     next = std.sys.Clock.now() + SPACE_KEEP
                 }
             })
+            for _ in 0..4 {
+                lanes.push_linear(fork { loop {
+                    let ask = asks.recv() ?? break
+                    if SpaceIO.pending(ask.serial) == 1 { SpaceIO.resolve(ask.serial, space_grant_wire(hub, ask.id)) }
+                } })
+            }
+            for _ in 0..8 { lanes.push_linear(fork { loop { let task = tasks.recv() ?? break; space_job(hub, task) } }) }
+            lanes.push_linear(fork { while !space_closed(pages) { if space_on(hub) { space_follow_turn(hub, watch) }; space_sleep(200) } })
             let was = space_on(hub)
             let mode = ""
             let look: u64 = 0

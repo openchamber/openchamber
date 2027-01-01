@@ -26,7 +26,7 @@ priv struct NpmRequest {
 
 priv fn npm_env(config: Access, names: Vec<str>) -> str {
     for name in names {
-        let value = occonfig.js_trim(occapabilities.found(config.shell_env, name) ?? "")
+        let value = occonfig.js_trim(occapabilities.found(config.launch_env, name) ?? "")
         if !value.is_empty() { return value }
     }
     ""
@@ -35,7 +35,7 @@ priv fn npm_env(config: Access, names: Vec<str>) -> str {
 priv fn npm_values(config: Access) -> Map<str, str> needs { std.sys.Fs } {
     let out: Map<str, str> = Map.new()
     let path = npm_env(config, ["npm_config_userconfig", "NPM_CONFIG_USERCONFIG"])
-    if path.is_empty() { path = "${occapabilities.found(config.shell_env, "HOME") ?? config.options.home}/.npmrc" }
+    if path.is_empty() { path = "${occapabilities.found(config.launch_env, "HOME") ?? config.options.home}/.npmrc" }
     let raw = occonfig.read_text(path) ?? return out
     for whole in raw.split("\n") {
         let line = occonfig.js_trim(whole)
@@ -60,7 +60,7 @@ priv fn npm_value(config: Access, values: Map<str, str>, key: str) -> str fails 
         let end = rest.find_from("}", at) ?? break
         if end == at + 2 { break }
         out.push(rest[0..at])
-        out.push(occapabilities.found(config.shell_env, rest[at + 2..end]) ?? fail NpmBroken { why: "Missing npm configuration environment variable" })
+        out.push(occapabilities.found(config.launch_env, rest[at + 2..end]) ?? fail NpmBroken { why: "Missing npm configuration environment variable" })
         rest = rest[end + 1..rest.len()].clone()
     }
     out.push(rest)
@@ -135,7 +135,7 @@ priv fn npm_fetch(config: Access, url: str, authorization: str, accept: str, ms:
     match outbound_proxy_target(config, url) {
         .Proxy(proxy) => {
             let (scheme, key) = if (try authorization.find(" ")) is .Ok(at) { (authorization[0..at].clone(), authorization[at + 1..authorization.len()].clone()) } else { ("", "") }
-            let answer = quota_native(QuotaAsk { url: url.clone(), key: key.clone(), scheme, authorize: !key.is_empty(), headers: [("Accept", accept.clone()), ("User-Agent", "openchamber-server/dev")] }, ms, proxy)
+            let answer = quota_native(QuotaAsk { url: url.clone(), key: key.clone(), scheme, authorize: !key.is_empty(), headers: [("Accept", accept.clone()), ("User-Agent", "openchamber-server/dev")], limit: 33554432 }, ms, proxy)
             match answer.read {
                 .Answer { status, body } => (status, body.clone()),
                 .Timeout => (1, ""),

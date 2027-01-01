@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 
 	"ocplace/plat"
@@ -18,6 +19,8 @@ type loginFiles struct {
 	path           string
 	dev, ino       uint64
 	accounts, keys string
+	// Set where acct_project.go answers for the files instead of their hashes.
+	live *atomic.Bool
 }
 
 func (f loginFiles) directory() *os.File {
@@ -53,6 +56,9 @@ func loginRead(dir *os.File, name string) ([]byte, bool) {
 	return data, err == nil && int64(len(data)) == st.Size
 }
 func (f loginFiles) current() bool {
+	if f.live != nil {
+		return f.live.Load()
+	}
 	d := f.directory()
 	if d == nil {
 		return false

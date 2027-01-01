@@ -78,7 +78,7 @@ priv fn node_event_export(req: http.Request, meta: http.RequestMeta, config: Acc
     let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Abort)
     let ready = "data: {\"type\":\"openchamber:event-stream-ready\",\"properties\":{\"connectionId\":\"$id\",\"connectedAt\":${machine_time()}}}\n\n"
     if !pages.with_mutex({ mut p =>
-        if p.node_events.exports.len() >= 64 || !node_event_ticket(mut p,meta) { return false }
+        if p.node_events.exports.len() >= OPEN_VIEWS || !node_event_ticket(mut p,meta) { return false }
         p.node_events.exports.insert(meta.request_id,NodeListener { id:client.clone(),binding:auth.clone(),root:config.root.clone(),
             relay:relayed(req,config),control:req.route_id == 407,ready:ready.clone() })
         true

@@ -1,0 +1,72 @@
+namespace ocprojectstore
+
+// web's deleted-task-records.ts. Account sync reads the records and tells the
+// other machines. Each task is named before the project changes, so a crash in
+// between leaves it in "pending", which sync compares with the project.
+const DELETED_FILE: str = "deleted-tasks.json"
+
+enum Deletion { Begun, Done, Failed }
+
+// A missing list is empty, one of another shape refuses the whole file.
+priv fn rows(stored: std.json.Value, key: str) -> Option<Vec<Vec<str>>> {
+    let list = stored.get(key) ?? return .Some([])
+    try std.json.decode<Vec<Vec<str>>>(list.encode())
+}
+
+// Account sync holds the lock of this file for a moment at a time.
+priv fn await_lock(dir: std.os.DirFd, name: str, now: u64) -> std.os.Fd
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.os.Errno } {
+    for _ in 0..200 {
+        return acquire(dir,name,now) catch {
+            _ => {
+                std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+                continue
+            },
+        }
+    }
+    acquire(dir,name,now)?
+}
+
+priv fn record_deleted(src: Source, scope: str, ids: Vec<str>, step: Deletion, now: u64) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let projects = ocdirlock.descend(ocdirlock.own(src.projects) ?? return false) ?? return false
+    defer projects.close_quiet()
+    projects.mkdir_at_bytes(std.bytes.of_str(".account-sync"),0o700) ?? ()
+    let dir = projects.open_dir_at_nofollow(".account-sync") ?? return false
+    defer dir.close_quiet()
+    let lock_name = "$DELETED_FILE.lock"
+    let lock = await_lock(dir,lock_name,now) ?? return false
+    defer release(dir,lock_name,move lock)
+    let raw = read(dir,DELETED_FILE,MAX_CONFIG) ?? return false
+    let stored = std.json.Value.parse(if raw.is_empty() { "{\"version\":1,\"deleted\":[]}" } else { raw }) ?? return false
+    if (stored.get("version") ?? .Null).as_u64() != .Some(1) || (stored.get("deleted") ?? .Null).is_null() { return false }
+    let deleted: Vec<Vec<str>> = []
+    let pending: Vec<Vec<str>> = []
+    for row in rows(stored,"deleted") ?? return false {
+        if row.len() == 2 && !(row[0] == scope && ids.contains(row[1])) { deleted.push(row.clone()) }
+    }
+    for row in rows(stored,"pending") ?? return false {
+        if row.len() == 3 && !(row[1] == scope && ids.contains(row[2])) { pending.push(row.clone()) }
+    }
+    for id in ids {
+        match step {
+            .Begun => pending.push([src.id.clone(),scope.clone(),id.clone()]),
+            .Done => deleted.push([scope.clone(),id.clone()]),
+            .Failed => (),
+        }
+    }
+    let checked = std.json.decode<Vec<str>>((stored.get("checkedProjects") ?? .Null).encode()) ?? []
+    let out = "{\"version\":1,\"deleted\":${std.json.encode(deleted)},\"pending\":${std.json.encode(pending)},\"checkedProjects\":${std.json.encode(checked)}}"
+    (try std.sys.Fs.write_atomic("${src.projects}/.account-sync/$DELETED_FILE",std.json.format_pretty(out) ?? out)).is_ok()
+}
+
+/// Saves like commit and records the tasks the save deletes.
+pub fn commit_deleting(src: Source, s: ocschedule.Scope, base: Snapshot, candidate: ocschedule.Project,
+    effect: ocschedule.Effect, scope: str, gone: Vec<str>) -> ocdispatch.Reply needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if gone.is_empty() { return commit(src,s,base,candidate,effect) }
+    if !record_deleted(src,scope,gone,.Begun,s.access.now) { return reply(500) }
+    let saved = commit(src,s,base,candidate,effect)
+    // A 500 may have saved the project, and sync finds out which it was.
+    if saved.status != 500 { let _ = record_deleted(src,scope,gone,if saved.status == 200 { .Done } else { .Failed },s.access.now) }
+    saved
+}

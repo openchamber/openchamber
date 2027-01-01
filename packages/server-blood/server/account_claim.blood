@@ -9,11 +9,8 @@ priv const PROVISION_WAIT: u64 = 30000
 priv const CLAIM_TICKET: str = "claims"
 
 priv struct ClaimSweep {
-    seen: u64 = 0,
-    // A request arrived, or an invitation of this computer is open.
+    // The account service told of a request.
     wanted: bool = false,
-    invited: bool = false,
-    due: u64 = 0,
     busy: bool = false,
     // Admitted, swapped or ended. None of them is tried again.
     settled: Set<str> = Set.new(),
@@ -28,7 +25,6 @@ priv fn provision_routes(mut b: http.RouterBuilder) fails { http.RouteConflict }
     b.add_with_plan(http.Method.Delete, "/api/openchamber/nodes/{id}/account", 2662, read)?
     b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/{id}/account/match-seen", 2663, post)?
     b.add_with_plan(http.Method.Post, "/api/openchamber/node/account-enrolment-claim", 2664, .Worker { max_bytes: .Some(2048) })?
-    b.add_with_plan(http.Method.Post, "/api/openchamber-account/accounts/{id}/keys/enrol/match-seen", 2665, post)?
 }
 
 priv fn provision_route(id: u32) -> bool { id >= 2660 && id <= 2664 }
@@ -101,14 +97,14 @@ priv fn claim_request(req: http.Request, config: Access, pages: std.sync.Shared<
     let nonce = field_text(doc, "nonce")
     if !safe_id(account) || account.len() > 64 || !safe_id(nonce) || nonce.len() != 43 { return invalid_request("Name the account") }
     let none = json(404, r#"{"error":"This computer is not waiting to join that account","code":"no_enrolment"}"#)
-    if native_account_blocked(config) || !valid_profile(config) || login_io(config, "view").is_none() { return none }
+    if native_account_blocked(config) || !valid_profile(config) { return none }
     let args = std.json.object()
     args.push("account", .Str(move account))
     args.push("to", .Str(peer.server_id.clone()))
     args.push("nonce", .Str(move nonce))
-    let answer = login_io(config, "enrol-claim", args.finish().encode()) ?? return none
-    if login_code(answer) != 200 { return none }
-    json(200, sync_get(answer, "result").encode())
+    let answer = account_inner(config, pages, "claim", args.finish())
+    if !answer.is_object() { return none }
+    json(200, answer.encode())
 }
 
 /// One request to a machine with the hub's key for it. The route that answered
@@ -148,54 +144,25 @@ priv fn claim_args(account: str) -> std.json.Value {
     args.finish()
 }
 
-// Admission needs a lease the service confirmed just now, and the new head
-// after it. Both are what the owner's own approval on the Account page does.
-priv fn claim_admit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>, op: str, args: str) -> std.json.Value
-    needs { LoginIO, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
-    turn.with { mut _guard =>
-        if native_account_blocked(config) || !valid_profile(config) { return .Null }
-        let answer = login_io(config, op, args) ?? return .Null
-        let tries: u64 = 0
-        while (login_code(answer) == 409 || login_code(answer) == 412) && tries < 2 {
-            tries += 1
-            if !login_ok(login_renew(config, false) ?? return .Null, "ready") { return .Null }
-            answer = login_io(config, op, args) ?? return .Null
-        }
-        if login_ok(sync_get(answer, "result"), "approved") {
-            if login_renew(config, false) is .Some(view) {
-                local_account_events(pages, "{\"type\":\"openchamber:account-keys.changed\",\"properties\":${login_keys(view)}}\n")
-            }
-        }
-        move answer
-    }
-}
-
-priv fn claim_invitation(config: Access, turn: std.sync.Mutex<u64>, account: str) -> str
-    needs { LoginIO, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
-    turn.with { mut _guard =>
-        let event = ""
-        let view = login_pass(config, false, false, mut event) ?? return ""
-        if !login_ok(view, "ready") || field_text(view, "account") != account { return "" }
-        let answer = login_io(config, "enrol-invite", claim_args(account).encode()) ?? return ""
-        if login_code(answer) != 200 { return "" }
-        field_text(sync_get(answer, "result"), "code")
-    }
-}
-
 // The service only lists a request. Which one is that machine's, the machine
 // says itself, signed with the identity this hub pinned when they paired.
-priv fn claim_sweep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>)
+priv fn claim_sweep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
-    if provision_blocked(config) || config.server_id.is_empty() { return }
-    let view = login_io(config, "enrol-waiting") ?? return
-    let account = field_text(view, "account")
-    if account.is_empty() { return }
-    if login_ok(view, "invited") { let _ = claim_admit(config, pages, turn, "enrol-invited", claim_args(account).encode()) }
-    let waiting = claim_waiting(login_io(config, "enrol-waiting") ?? return, pages)
-    if waiting.is_empty() { return }
+    if provision_blocked(config) || config.server_id.is_empty() || native_account_blocked(config) { return }
+    let accounts = account_inner(config, pages, "waiting", std.json.object().finish())
+    for i in 0..(if accounts.is_array() { accounts.len() } else { 0 }) {
+        let entry = accounts.at(i) ?? continue
+        claim_account(config, pages, field_text(entry, "account"), claim_waiting(entry, pages))
+    }
+}
+
+priv fn claim_account(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, account: str, waiting: Vec<str>)
+    needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    let left = waiting.clone()
+    if left.is_empty() { return }
     let book = machine_book(config) ?? return
     for row in book.rows {
-        if waiting.is_empty() { return }
+        if left.is_empty() { return }
         if field_text(row, "source") == "account" || !(row.get("removal") ?? .Null).is_null() { continue }
         let nonce = std.enc.base64_str(std.sys.Random.bytes(32) ?? return, .UrlNoPad)
         let ask = std.json.object()
@@ -210,12 +177,11 @@ priv fn claim_sweep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         args.push("to", .Str(config.server_id.clone()))
         args.push("nonce", .Str(nonce))
         args.push("wire", reply.data)
-        let answer = claim_admit(config, pages, turn, "enrol-vouch", args.finish().encode())
-        let id = field_text(sync_get(answer, "result"), "id")
-        let code = login_code(answer)
-        if !waiting.contains(id) || (code != 200 && code != 410 && code != 422) { continue }
+        let answer = account_inner(config, pages, "vouch", args.finish())
+        let id = field_text(answer, "id")
+        if !left.contains(id) || sync_get(answer, "settled").as_bool() != .Some(true) { continue }
         pages.with_mutex { mut p => let _ = p.provision.sweep.settled.insert(id.clone()) }
-        waiting = waiting.filter { one => one != id }
+        left = left.filter { one => one != id }
     }
 }
 
@@ -224,21 +190,9 @@ priv fn claim_waiting(view: std.json.Value, pages: std.sync.Shared<std.sync.Mute
     pages.with_mutex { mut p => ids.filter { id => !p.provision.sweep.settled.contains(id) } }
 }
 
-/// Called once a second by the account loop. A new session with requests is
-/// how a notice of the service shows here. An invitation is asked about anyway.
-priv fn claim_notice(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { LoginIO, std.sys.Fs, occapabilities.Idna } {
-    let view = login_io(config, "enrol-waiting") ?? return
-    let seen = sync_get(view, "seen").as_u64() ?? 0
-    pages.with_mutex { mut p =>
-        if seen != p.provision.sweep.seen && sync_get(view, "ids").len() != 0 { p.provision.sweep.wanted = true }
-        p.provision.sweep.seen = seen
-        p.provision.sweep.invited = login_ok(view, "invited")
-    }
-}
-
 priv fn provision_tickets(mut book: ProvisionBook, now: u64) -> Vec<str> {
     let due = provision_due(mut book, now)
-    if !book.sweep.busy && (book.sweep.wanted || (book.sweep.invited && now >= book.sweep.due)) {
+    if !book.sweep.busy && book.sweep.wanted {
         book.sweep.busy = true
         book.sweep.wanted = false
         due.push(CLAIM_TICKET.clone())
@@ -246,7 +200,7 @@ priv fn provision_tickets(mut book: ProvisionBook, now: u64) -> Vec<str> {
     due
 }
 
-priv layer ProvisionPeer(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>,
+priv layer ProvisionPeer(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     tickets: std.sync.Channel<str>, node: str, run: u64): ProvisionIO
     needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let held: std.sync.Mutex<Option<(str, MachinePeer)>> = std.sync.Mutex.new(.None)
@@ -260,7 +214,7 @@ priv layer ProvisionPeer(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
             p.admission.closed || now.cancelled || now.id != run
         }
     }
-    fn invitation(account: str) -> str { claim_invitation(config, turn, account) }
+    fn invitation(account: str) -> str { account_inner(config, pages, "invite", claim_args(account)).as_str() ?? "" }
     fn accounts() -> Vec<str> {
         let ids: Vec<str> = []
         for (id, _) in provision_accounts(config) { ids.push(id.clone()) }
@@ -279,17 +233,14 @@ priv fn provision_take_back(config: Access, pages: std.sync.Shared<std.sync.Mute
     for path in paths { let _ = provision_call(config, pages, node, mut held, "DELETE", path, "", wait) }
 }
 
-priv fn provision_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>, tickets: std.sync.Channel<str>)
+priv fn provision_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, tickets: std.sync.Channel<str>)
     needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     loop {
         let ticket = tickets.recv() ?? break
         if pages.with_mutex({ mut p => p.admission.closed }) { continue }
         if ticket == CLAIM_TICKET {
-            claim_sweep(config, pages, turn)
-            pages.with_mutex { mut p =>
-                p.provision.sweep.busy = false
-                p.provision.sweep.due = machine_time() + 3000
-            }
+            claim_sweep(config, pages)
+            pages.with_mutex { mut p => p.provision.sweep.busy = false }
             continue
         }
         if ticket.contains(" ") {
@@ -309,7 +260,7 @@ priv fn provision_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
         provision_take_back(config, pages, ticket, undo, PROVISION_WAIT)
         if taken is .Some(found) && found.job.state == "running" {
             let run = found.clone()
-            provide { ProvisionPeer(config, pages, turn, tickets, ticket, run.id) } { provision_step(mut run) }
+            provide { ProvisionPeer(config, pages, tickets, ticket, run.id) } { provision_step(mut run) }
             let left = pages.with_mutex { mut p => provision_keep(mut p.provision, ticket, run) }
             provision_take_back(config, pages, ticket, left, PROVISION_WAIT)
         }
@@ -319,15 +270,15 @@ priv fn provision_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 
 /// Hands due work to the lanes until the server stops. Main runs every machine
 /// at once; four at a time keep a slow machine from holding the others.
-priv fn provision_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>, stop: std.sync.Channel<u8>)
+priv fn provision_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>)
     needs { std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     let tickets = std.sync.Channel.new<str>(32)
     defer tickets.release()
     scope {
-        let a = fork { provision_lane(config, pages, turn, tickets) }
-        let b = fork { provision_lane(config, pages, turn, tickets) }
-        let c = fork { provision_lane(config, pages, turn, tickets) }
-        let d = fork { provision_lane(config, pages, turn, tickets) }
+        let a = fork { provision_lane(config, pages, tickets) }
+        let b = fork { provision_lane(config, pages, tickets) }
+        let c = fork { provision_lane(config, pages, tickets) }
+        let d = fork { provision_lane(config, pages, tickets) }
         defer {
             tickets.close()
             std.tasks.Task.join_ok<()>(move a)

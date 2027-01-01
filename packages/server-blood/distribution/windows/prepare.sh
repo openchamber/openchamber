@@ -43,6 +43,8 @@ while IFS= read -r name; do
   [[ ! -e $name ]] || { echo "Windows source collision: $name" >&2; exit 1; }
 done < <(cd "$here/overlay" && find . -type f)
 cp -R "$here/overlay/." .
+sed -i 's/"render.c"\]/"render.c", "kokoro_word.c"]/' "$work/server/package.blood"
+grep -Fq '"kokoro_word.c"' "$work/server/package.blood"
 bun --no-install --no-env-file "$server/distribution/route-ids.mjs" "$work/server"
 go run "$here/std.go" "$std" "$work"
 patch --batch --fuzz=0 -p0 < "$here/nt.patch"

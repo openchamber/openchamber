@@ -352,11 +352,11 @@ func relayCall(dir int, in relayFrame) ([]byte, error) {
 	if strings.HasPrefix(in.Op, "secret-") {
 		return secretAnswer(dir, in)
 	}
-	if strings.HasPrefix(in.Op, "move-peer-") {
-		return movePeer(dir, in)
+	if strings.HasPrefix(in.Op, "move-") {
+		return moveWork(dir, in)
 	}
-	if strings.HasPrefix(in.Op, "move-owner-") {
-		return moveOwner(dir, in)
+	if strings.HasPrefix(in.Op, "preview-") {
+		return previewWork(in)
 	}
 	if strings.HasPrefix(in.Op, "host-") {
 		return controlChange(dir, in)

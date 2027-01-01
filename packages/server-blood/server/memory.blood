@@ -68,6 +68,7 @@ priv fn memory_request(req: http.Request, meta: http.RequestMeta, config: Access
     page_done(pages, MEMORY_TURN)
     if reply.changed {
         pages.with_mutex { mut p =>
+            let _ = p.account_edits.insert("memory")
             if ctx.scope == "global" { p.global_memory_changed = true }
             else { project_memory_event(mut p,ocknowledge.clean(ctx.project_id)) }
         }

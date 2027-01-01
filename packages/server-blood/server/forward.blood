@@ -2,8 +2,8 @@ namespace server
 
 pub const FORWARD: u32 = 2700
 pub const FORWARD_OPTIONS: u32 = 2701
-priv const FORWARD_WORKERS: u64 = 40
-priv const FORWARD_WAITERS: u64 = 32
+priv const FORWARD_WORKERS: u64 = 128
+priv const FORWARD_WAITERS: u64 = 64
 
 priv fn forward_route(id: u32) -> bool {
     id == FORWARD || id == FORWARD_OPTIONS
