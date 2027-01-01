@@ -68,8 +68,6 @@ priv fn parse(v: std.json.Value) -> Option<Item> {
     let out = std.json.object()
     out.push("provider",.Str(provider.clone()))
     if !scm {
-        // This tracker resolves the active workspace, never an arbitrary account.
-        if !text(v,"accountId").is_empty() { return .None }
         if kind != "work-item" && !(kind == "" && provider == "linear") { return .None }
         let id = upper(text(v,"identifier"))
         if !valid_code(id,false) { return .None }
@@ -106,6 +104,5 @@ priv fn parse(v: std.json.Value) -> Option<Item> {
     out.push("number",v.get("number") ?? return .None)
     let ref_key = reference(v)
     let key = "$provider|$instance|$kind|$ref_key$suffix"
-    let partition: Vec<str> = [provider,instance.clone(),account,kind.clone(),owner.clone(),repo.clone()]
-    .Some(Item { key, group: std.json.encode(partition), value: out.finish(), kind, instance, ref_key })
+    .Some(Item { key, group: "$provider|$instance$suffix", value: out.finish(), kind, instance, ref_key })
 }

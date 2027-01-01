@@ -1,5 +1,6 @@
-// Storage for the local Blood project-context worker. The worker holds
-// the same writer and settings locks as Sync for the entire call.
+// Notes, todos, plans and setup of a project, stored and worded the way
+// packages/web/server/lib/project-context and lib/projects do it. One call
+// at a time: every save reads, changes and writes whole files.
 package main
 
 // #include <stdint.h>
@@ -9,21 +10,26 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 	"unsafe"
@@ -33,24 +39,38 @@ import (
 
 type pcObject = map[string]any
 type pcCall struct {
-	knowledge                       string
-	Root, Checkout, VerifiedSession string
-	RootDev, RootInode              uint64
-	Writable                        bool
-	Route                           int
-	Profile, Scope, Item, Body      string
-	Dev, Inode                      uint64
+	knowledge  string
+	Route      int
+	Profile    string
+	Id         string
+	Storage    string // whose folder holds the personal entries
+	Shared     bool   // other checkouts use the same folder
+	Session    string
+	Item, Body string
 }
 
-var pcID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,199}$`)
-var pcFile = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,237}\.md$`)
-var pcScope = regexp.MustCompile(`^(git_[0-9a-f]{32}|path_[A-Za-z0-9_-]{1,195})$`)
-var pcSlug = regexp.MustCompile(`[^a-z0-9]+`)
-var pcUnavailable = errors.New("project storage unavailable")
-var pcConflict = errors.New("project content changed")
+// What a handler of the old server threw. Without a status the words decide.
+type pcError struct {
+	status  int
+	message string
+	code    string
+}
+
+func (e *pcError) Error() string { return e.message }
+func pcFail(status int, format string, args ...any) error {
+	return &pcError{status: status, message: fmt.Sprintf(format, args...)}
+}
+
+var pcID = regexp.MustCompile(`^[a-zA-Z0-9._:-]+$`)
+var pcFile = regexp.MustCompile(`^[a-zA-Z0-9._-]+\.md$`)
+var pcLock sync.Mutex
+var pcSwitches = map[string]int{}
+var pcRun = pcRandom()
+
+const pcPlanBytes = 800000
 
 func pcRandom() string {
-	var b [16]byte
+	var b [4]byte
 	rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
@@ -63,702 +83,1104 @@ func pcUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-var pcRun = pcRandom()
-
 func pcString(v any) string { s, _ := v.(string); return s }
+
+// String.prototype.trim
+func pcSpace(r rune) bool { return r == 0xfeff || r != 0x85 && unicode.IsSpace(r) }
+func pcTrim(v any) string { return strings.TrimFunc(pcString(v), pcSpace) }
+
+// slice(0, n) counts UTF-16 units. Half a pair stays as its three bytes, and
+// pcQuote writes it the way JSON.stringify does.
 func pcClip(s string, n int) string {
-	for i, r := range s {
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 && s[i] == 0xed {
+			size = 3
+		}
 		n--
 		if r > 65535 {
+			if n == 0 {
+				high, _ := utf16.EncodeRune(r)
+				return s[:i] + string([]byte{0xed, 0x80 | byte(high>>6)&63, 0x80 | byte(high)&63})
+			}
 			n--
 		}
 		if n < 0 {
 			return s[:i]
 		}
+		i += size
 	}
 	return s
 }
 
-// Preserve exact integers and unknown fields. Duplicate keys cannot be
-// round-tripped and would make the selected item ambiguous.
-func pcValue(d *json.Decoder, depth int) (any, error) {
-	if depth > 64 {
-		return nil, pcUnavailable
-	}
-	t, err := d.Token()
-	if err != nil {
-		return nil, err
-	}
-	switch t {
-	case json.Delim('{'):
-		m := pcObject{}
-		for d.More() {
-			key, err := d.Token()
-			k, ok := key.(string)
-			if _, dup := m[k]; err != nil || !ok || dup {
-				return nil, pcUnavailable
-			}
-			m[k], err = pcValue(d, depth+1)
-			if err != nil {
-				return nil, err
-			}
+func pcUnits(s string) int {
+	n := 0
+	for i, r := range s {
+		// The last two bytes of a half are no characters of their own.
+		if r == utf8.RuneError && s[i]&0xc0 == 0x80 {
+			continue
 		}
-		_, err = d.Token()
-		return m, err
-	case json.Delim('['):
-		a := []any{}
-		for d.More() {
-			x, err := pcValue(d, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			a = append(a, x)
+		n++
+		if r > 65535 {
+			n++
 		}
-		_, err = d.Token()
-		return a, err
 	}
-	return t, nil
+	return n
 }
 
-func pcDecode(raw []byte) pcObject {
-	if !utf8.Valid(raw) || !json.Valid(raw) {
-		return nil
+// A finite number of zero or more.
+func pcStamp(v any) (json.Number, bool) {
+	n, ok := v.(json.Number)
+	f, err := n.Float64()
+	if !ok || err != nil || f < 0 {
+		return "", false
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
+	return pcNumber(f), true
+}
+
+func pcNumber(f float64) json.Number {
+	if f == 0 {
+		return "0"
+	}
+	if size := math.Abs(f); size >= 1e-6 && size < 1e21 {
+		return json.Number(strconv.FormatFloat(f, 'f', -1, 64))
+	}
+	text := strconv.FormatFloat(f, 'e', -1, 64)
+	return json.Number(strings.NewReplacer("e-0", "e-", "e+0", "e+").Replace(text))
+}
+
+func pcNow() json.Number { return json.Number(strconv.FormatInt(time.Now().UnixMilli(), 10)) }
+
+// JSON.parse, with the words of its errors.
+func pcParse(raw []byte) (any, error) {
+	if message := pcSyntax(string(raw)); message != "" {
+		return nil, pcFail(0, "%s", message)
+	}
+	halves := pcHalves(raw)
+	d := json.NewDecoder(bytes.NewReader(halves))
 	d.UseNumber()
-	v, err := pcValue(d, 0)
-	if err != nil {
+	var v any
+	if err := d.Decode(&v); err != nil {
+		return nil, pcFail(0, "%s", err)
+	}
+	if len(halves) != len(raw) {
+		v = pcWhole(v)
+	}
+	return v, nil
+}
+
+// Go reads half of a surrogate pair as U+FFFD and JavaScript keeps it. Until
+// the text is read, a half waits as a character of the last private plane.
+const pcHalf = 0x10f800
+
+func pcHalves(raw []byte) []byte {
+	if !bytes.Contains(raw, []byte(`\ud`)) && !bytes.Contains(raw, []byte(`\uD`)) {
+		return raw
+	}
+	unit := func(at int) int {
+		if at+6 > len(raw) || raw[at] != '\\' || raw[at+1] != 'u' {
+			return 0
+		}
+		n, _ := strconv.ParseUint(string(raw[at+2:at+6]), 16, 16)
+		return int(n)
+	}
+	var out []byte
+	for i := 0; i < len(raw); {
+		if raw[i] != '\\' {
+			out = append(out, raw[i])
+			i++
+			continue
+		}
+		size := 2
+		if n := unit(i); n >= 0xd800 && n < 0xe000 {
+			size = 6
+			if next := unit(i + 6); n < 0xdc00 && next >= 0xdc00 && next < 0xe000 {
+				size = 12
+			} else {
+				out = utf8.AppendRune(out, rune(pcHalf+n-0xd800))
+				i += size
+				continue
+			}
+		}
+		out = append(out, raw[i:min(i+size, len(raw))]...)
+		i += size
+	}
+	return out
+}
+
+func pcWhole(v any) any {
+	text := func(s string) string {
+		var b strings.Builder
+		for _, r := range s {
+			if r >= pcHalf {
+				n := 0xd800 + int(r-pcHalf)
+				b.Write([]byte{0xed, 0x80 | byte(n>>6)&63, 0x80 | byte(n)&63})
+			} else {
+				b.WriteRune(r)
+			}
+		}
+		return b.String()
+	}
+	switch v := v.(type) {
+	case string:
+		return text(v)
+	case []any:
+		for i := range v {
+			v[i] = pcWhole(v[i])
+		}
+	case pcObject:
+		out := pcObject{}
+		for key, item := range v {
+			out[text(key)] = pcWhole(item)
+		}
+		return out
+	}
+	return v
+}
+
+func pcSyntax(raw string) string {
+	if json.Valid([]byte(raw)) {
+		return ""
+	}
+	at, words := 0, ""
+	fail := func(message string) bool {
+		if words != "" {
+			return false
+		}
+		text := []rune(raw)
+		pos := utf8.RuneCountInString(raw[:at])
+		if message != "" {
+			line, column := 1, 1
+			for _, r := range text[:pos] {
+				column++
+				if r == '\n' {
+					line, column = line+1, 1
+				}
+			}
+			words = fmt.Sprintf("%s in JSON at position %d (line %d column %d)", message, pos, line, column)
+			return false
+		}
+		if pos == len(text) {
+			words = "Unexpected end of JSON input"
+			return false
+		}
+		from, to, before, after := 0, len(text), "", ""
+		if len(text) > 20 {
+			if pos >= 10 {
+				from, before = pos-10, "..."
+			}
+			if pos < len(text)-10 {
+				to, after = pos+10, "..."
+			}
+		}
+		words = fmt.Sprintf(`Unexpected token '%c', %s"%s"%s is not valid JSON`, text[pos], before, string(text[from:to]), after)
+		return false
+	}
+	peek := func() byte {
+		for at < len(raw) && strings.IndexByte(" \t\r\n", raw[at]) >= 0 {
+			at++
+		}
+		if at == len(raw) {
+			return 0
+		}
+		return raw[at]
+	}
+	text := func() bool {
+		for at++; at < len(raw); at++ {
+			switch c := raw[at]; {
+			case c == '"':
+				at++
+				return true
+			case c < 32:
+				return fail("Bad control character in string literal")
+			case c == '\\':
+				at++
+				if at == len(raw) {
+					return fail("Unterminated string")
+				}
+				if raw[at] != 'u' {
+					if strings.IndexByte(`"\/bfnrt`, raw[at]) < 0 {
+						return fail("Bad escaped character")
+					}
+					continue
+				}
+				for i := 0; i < 4; i++ {
+					at++
+					if at == len(raw) || strings.IndexByte("0123456789abcdefABCDEF", raw[at]) < 0 {
+						return fail("Bad Unicode escape")
+					}
+				}
+			}
+		}
+		return fail("Unterminated string")
+	}
+	digits := func() bool {
+		from := at
+		for at < len(raw) && raw[at] >= '0' && raw[at] <= '9' {
+			at++
+		}
+		return at > from
+	}
+	var value func() bool
+	value = func() bool {
+		switch c := peek(); {
+		case c == '"':
+			return text()
+		case c == '{':
+			at++
+			for first := true; ; first = false {
+				c := peek()
+				if first && c == '}' {
+					at++
+					return true
+				}
+				if c != '"' {
+					if first {
+						return fail("Expected property name or '}'")
+					}
+					return fail("Expected double-quoted property name")
+				}
+				if !text() {
+					return false
+				}
+				if peek() != ':' {
+					return fail("Expected ':' after property name")
+				}
+				at++
+				if !value() {
+					return false
+				}
+				if c = peek(); c != ',' && c != '}' {
+					return fail("Expected ',' or '}' after property value")
+				}
+				at++
+				if c == '}' {
+					return true
+				}
+			}
+		case c == '[':
+			at++
+			if peek() == ']' {
+				at++
+				return true
+			}
+			for {
+				if !value() {
+					return false
+				}
+				c := peek()
+				if c != ',' && c != ']' {
+					return fail("Expected ',' or ']' after array element")
+				}
+				at++
+				if c == ']' {
+					return true
+				}
+			}
+		case c == '-' || c >= '0' && c <= '9':
+			if c == '-' {
+				at++
+				if at == len(raw) || raw[at] < '0' || raw[at] > '9' {
+					return fail("No number after minus sign")
+				}
+			}
+			if raw[at] == '0' {
+				at++
+				if at < len(raw) && raw[at] >= '0' && raw[at] <= '9' {
+					return fail("Unexpected number")
+				}
+			} else {
+				digits()
+			}
+			if at < len(raw) && raw[at] == '.' {
+				at++
+				if !digits() {
+					return fail("Unterminated fractional number")
+				}
+			}
+			if at < len(raw) && (raw[at] == 'e' || raw[at] == 'E') {
+				at++
+				if at < len(raw) && (raw[at] == '+' || raw[at] == '-') {
+					at++
+				}
+				if !digits() {
+					return fail("Exponent part is missing a number")
+				}
+			}
+			return true
+		}
+		for _, word := range []string{"true", "false", "null"} {
+			if at < len(raw) && raw[at] == word[0] {
+				for i := 0; i < len(word); i++ {
+					if at == len(raw) || raw[at] != word[i] {
+						return fail("")
+					}
+					at++
+				}
+				return true
+			}
+		}
+		return fail("")
+	}
+	if value() && at < len(raw) && peek() != 0 {
+		fail("Unexpected non-whitespace character after JSON")
+		words = strings.Replace(words, " in JSON at", " at", 1)
+	}
+	return words
+}
+
+// The words of a Node file error.
+func pcNode(err error, call, path string) error {
+	var code syscall.Errno
+	if !errors.As(err, &code) {
+		return err
+	}
+	names := map[syscall.Errno]string{syscall.ENOENT: "ENOENT: no such file or directory", syscall.EACCES: "EACCES: permission denied",
+		syscall.EPERM: "EPERM: operation not permitted", syscall.ENOTDIR: "ENOTDIR: not a directory", syscall.ELOOP: "ELOOP: too many symbolic links encountered",
+		syscall.EISDIR: "EISDIR: illegal operation on a directory", syscall.ENAMETOOLONG: "ENAMETOOLONG: name too long", syscall.EEXIST: "EEXIST: file already exists",
+		syscall.EROFS: "EROFS: read-only file system", syscall.ENOSPC: "ENOSPC: no space left on device"}
+	name := names[code]
+	if name == "" {
+		name = code.Error()
+	}
+	if code == syscall.EISDIR && call == "open" {
+		return pcFail(0, "%s, read", name)
+	}
+	return pcFail(0, "%s, %s '%s'", name, call, path)
+}
+
+func pcGone(err error) bool { return errors.Is(err, syscall.ENOENT) }
+
+// The same order of fields as the old server wrote, so a file that lives in a
+// repository does not change as a whole when a teammate saves it.
+var pcOrder = strings.Fields("version projectId id sessionId messageId linkedAt file path type body text name title command icon completed createdAt updatedAt " +
+	"autoOpenUrl openUrl desktopOpenSshForward platforms runIn source pinned shared origin planId dependsOn progress done total session hash trustedAt trusted " +
+	"trust setupWorktree setupWorktreeWait teardownWorktree note plan notes todos plans planSessions notesTodosStore sharedPlansDir sharedPlansError context raw error code")
+
+func pcQuote(b *bytes.Buffer, s string) {
+	b.WriteByte('"')
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch {
+		case c == '"' || c == '\\':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		case c < 32:
+			if at := strings.IndexByte("\b\t\n\f\r", c); at >= 0 {
+				b.WriteString(`\` + "btnfr"[at:at+1])
+			} else {
+				fmt.Fprintf(b, `\u%04x`, c)
+			}
+		case c == 0xed && i+2 < len(s) && s[i+1] >= 0xa0:
+			fmt.Fprintf(b, `\u%04x`, 0xd000|int(s[i+1]&63)<<6|int(s[i+2]&63))
+			i += 2
+		case c < utf8.RuneSelf:
+			b.WriteByte(c)
+		default:
+			r, size := utf8.DecodeRuneInString(s[i:])
+			b.WriteRune(r)
+			i += size - 1
+		}
+		i++
+	}
+	b.WriteByte('"')
+}
+
+func pcWrite(b *bytes.Buffer, v any) {
+	switch v := v.(type) {
+	case pcObject:
+		keys := slices.Collect(maps.Keys(v))
+		place := func(key string) int {
+			if key == "updatedAt" && v["file"] != nil {
+				key = "shared"
+			}
+			if i := slices.Index(pcOrder, key); i >= 0 {
+				return i
+			}
+			return len(pcOrder)
+		}
+		slices.SortFunc(keys, func(a, b string) int {
+			if d := place(a) - place(b); d != 0 {
+				return d
+			}
+			return strings.Compare(a, b)
+		})
+		b.WriteByte('{')
+		for i, key := range keys {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			pcQuote(b, key)
+			b.WriteByte(':')
+			pcWrite(b, v[key])
+		}
+		b.WriteByte('}')
+	case []any:
+		b.WriteByte('[')
+		for i, item := range v {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			pcWrite(b, item)
+		}
+		b.WriteByte(']')
+	case string:
+		pcQuote(b, v)
+	case json.RawMessage:
+		b.Write(v)
+	default:
+		raw, _ := json.Marshal(v)
+		b.Write(raw)
+	}
+}
+
+func pcCompact(v any) []byte {
+	var b bytes.Buffer
+	pcWrite(&b, v)
+	return b.Bytes()
+}
+
+func pcPretty(v any) []byte {
+	var b bytes.Buffer
+	json.Indent(&b, pcCompact(v), "", "  ")
+	return b.Bytes()
+}
+
+// A file whose other owners' fields keep their place and text.
+type pcDoc struct {
+	keys   []string
+	values map[string]json.RawMessage
+}
+
+func (d *pcDoc) has(key string) bool { _, ok := d.values[key]; return ok }
+func (d *pcDoc) get(key string) any {
+	if !d.has(key) {
 		return nil
 	}
-	m, _ := v.(pcObject)
-	return m
+	v, _ := pcParse(d.values[key])
+	return v
 }
-
-func pcRead(dir *os.File, name string, limit int64) ([]byte, error) {
-	return pcReadMode(dir, name, limit, 0077)
-}
-
-func pcSharedRead(dir *os.File, name string, limit int64) ([]byte, error) {
-	return pcReadMode(dir, name, limit, 0022)
-}
-
-func pcPlanRoot(c pcCall) (*os.File, error) {
-	if !filepath.IsAbs(c.Root) || filepath.ToSlash(filepath.Clean(c.Root)) != c.Root || filepath.Dir(c.Root) == filepath.Clean(c.Root) {
-		return nil, pcUnavailable
+func (d *pcDoc) set(key string, value any) {
+	if d.values == nil {
+		d.values = map[string]json.RawMessage{}
 	}
-	return pcPinned(c.Root, c.RootDev, c.RootInode, false)
+	if !d.has(key) {
+		d.keys = append(d.keys, key)
+	}
+	d.values[key] = pcCompact(value)
+}
+func (d *pcDoc) remove(key string) {
+	if d.has(key) {
+		delete(d.values, key)
+		d.keys = slices.DeleteFunc(d.keys, func(k string) bool { return k == key })
+	}
+}
+func (d *pcDoc) only(keep func(string) bool) *pcDoc {
+	out := &pcDoc{values: map[string]json.RawMessage{}}
+	for _, key := range d.keys {
+		if keep(key) {
+			out.keys = append(out.keys, key)
+			out.values[key] = d.values[key]
+		}
+	}
+	return out
+}
+func (d *pcDoc) pretty() []byte {
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for i, key := range d.keys {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		pcQuote(&b, key)
+		b.WriteByte(':')
+		b.Write(d.values[key])
+	}
+	b.WriteByte('}')
+	var out bytes.Buffer
+	json.Indent(&out, b.Bytes(), "", "  ")
+	return out.Bytes()
 }
 
-func pcReadMode(dir *os.File, name string, limit int64, mask uint32) ([]byte, error) {
-	if !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." {
-		return nil, pcUnavailable
+// The fields of an object in their order, nil for any other JSON value.
+func pcDocument(raw []byte) (*pcDoc, error) {
+	if message := pcSyntax(string(raw)); message != "" {
+		return nil, pcFail(0, "%s", message)
 	}
-	f, size, err := pcOpenFile(dir, name, mask)
-	if err == syscall.ENOENT {
+	doc := &pcDoc{values: map[string]json.RawMessage{}}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if t, _ := d.Token(); t != json.Delim('{') {
 		return nil, nil
 	}
+	for d.More() {
+		t, _ := d.Token()
+		key := pcString(t)
+		var value json.RawMessage
+		if err := d.Decode(&value); err != nil {
+			return nil, err
+		}
+		if !doc.has(key) {
+			doc.keys = append(doc.keys, key)
+		}
+		doc.values[key] = value
+	}
+	return doc, nil
+}
+
+func pcReadFile(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	if size > limit {
-		return nil, pcUnavailable
-	}
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || int64(len(b)) != size || !utf8.Valid(b) {
-		return nil, pcUnavailable
-	}
-	return b, nil
+	return bytes.ToValidUTF8(raw, []byte("\uFFFD")), nil
 }
 
-func pcReplace(dir *os.File, name string, before, after []byte) error {
-	return pcReplaceMode(dir, name, before, after, 0077)
-}
-
-func pcSharedReplace(dir *os.File, name string, before, after []byte) error {
-	return pcReplaceMode(dir, name, before, after, 0022)
-}
-
-func pcReplaceMode(dir *os.File, name string, before, after []byte, mask uint32) error {
-	fd := int(dir.Fd())
-	var temp string
-	if after != nil {
-		f, err := plat.Temp(dir, ".context-")
-		if err != nil {
-			return err
+// Where a write through links lands. Missing ends are fine.
+func pcTarget(path string) (string, error) {
+	for hops := 0; hops <= 40; hops++ {
+		real, err := filepath.EvalSymlinks(path)
+		if err == nil || !errors.Is(err, fs.ErrNotExist) {
+			return real, err
 		}
-		temp = f.Name()
-		defer func() {
-			if temp != "" {
-				pcUnlink(fd, temp)
+		link, err := os.Readlink(path)
+		if err != nil {
+			dir, err := pcTarget(filepath.Dir(path))
+			return filepath.Join(dir, filepath.Base(path)), err
+		}
+		if !filepath.IsAbs(link) {
+			link = filepath.Join(filepath.Dir(path), link)
+		}
+		path = link
+	}
+	return "", pcFail(0, "Too many symbolic links: %s", path)
+}
+
+// Whole files only: a stopped server leaves the old one or the new one.
+func pcReplace(path string, raw []byte, follow bool) error {
+	target, mode := path, fs.FileMode(0666)
+	keep := false
+	if follow {
+		var err error
+		if target, err = pcTarget(path); err != nil {
+			return pcNode(err, "realpath", path)
+		}
+		if info, err := os.Lstat(target); err == nil {
+			if !info.Mode().IsRegular() {
+				return pcFail(0, "Expected a regular JSON file: %s", target)
 			}
-		}()
-		_, err = f.Write(after)
-		if err == nil {
-			err = f.Sync()
-		}
-		if e := f.Close(); err == nil {
-			err = e
-		}
-		if err != nil {
-			return err
+			keep, mode = true, info.Mode().Perm()
+		} else if !pcGone(err) {
+			return pcNode(err, "lstat", target)
 		}
 	}
-	now, err := pcReadMode(dir, name, 16<<20, mask)
-	if err != nil || (now == nil) != (before == nil) || !bytes.Equal(now, before) {
-		return pcConflict
+	if err := os.MkdirAll(filepath.Dir(target), 0777); err != nil {
+		return pcNode(err, "mkdir", filepath.Dir(target))
 	}
-	if after == nil {
-		return pcUnlink(fd, name)
+	temp := fmt.Sprintf("%s.tmp-%d-%d-%s", target, os.Getpid(), time.Now().UnixMilli(), pcRandom())
+	f, err := os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return pcNode(err, "open", temp)
 	}
-	if before == nil {
-		// Exclusive creation, including unindexed plan files.
-		if err := plat.Link(dir, temp, name); err != nil {
-			return err
-		}
-		// Reads reject hard links. Do not acknowledge a file the next
-		// request would refuse because its temporary name survived.
-		err = pcUnlink(fd, temp)
-	} else {
-		err = plat.Renameat(fd, temp, fd, name)
+	_, err = f.Write(raw)
+	if err == nil && keep {
+		err = f.Chmod(mode)
 	}
 	if err == nil {
-		temp = ""
+		err = f.Sync()
 	}
-	return err
+	if closed := f.Close(); err == nil {
+		err = closed
+	}
+	if err == nil {
+		err = os.Rename(temp, target)
+	}
+	if err != nil {
+		os.Remove(temp)
+		return pcNode(err, "open", target)
+	}
+	return nil
+}
+
+// The lock file both servers put beside a setup they change.
+func pcHold(path string) (func(), error) {
+	lock := path + ".lock"
+	if err := os.MkdirAll(filepath.Dir(path), 0777); err != nil {
+		return nil, pcNode(err, "mkdir", filepath.Dir(path))
+	}
+	for until := time.Now().Add(10 * time.Second); time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+		f, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
+		if err == nil {
+			fmt.Fprintf(f, `{"pid":%d,"at":%d}`, os.Getpid(), time.Now().UnixMilli())
+			f.Close()
+			return func() { os.Remove(lock) }, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return nil, pcNode(err, "open", lock)
+		}
+		raw, _ := os.ReadFile(lock)
+		var owner struct{ Pid, At int64 }
+		if json.Unmarshal(raw, &owner) == nil {
+			gone := owner.Pid <= 0 || !pcAlive(int(owner.Pid))
+			if gone || time.Now().UnixMilli()-owner.At > 60000 {
+				os.Remove(lock)
+			}
+		} else if info, err := os.Stat(lock); err == nil && time.Since(info.ModTime()) > time.Minute {
+			os.Remove(lock)
+		}
+	}
+	return nil, pcFail(0, "timeout acquiring project config lock for %s", filepath.Base(path))
+}
+
+type pcLinks struct {
+	plan *string // nil leaves it, "" removes it
+	deps []any
+	set  bool
+}
+
+func pcLinksOf(b pcObject) (pcLinks, error) {
+	var l pcLinks
+	if v, ok := b["planId"]; ok {
+		id := pcTrim(v)
+		if v != nil && id == "" {
+			return l, pcFail(400, "planId must be a non-empty string or null")
+		}
+		l.plan = &id
+	}
+	if v, ok := b["dependsOn"]; ok {
+		list, valid := v.([]any)
+		l.deps, l.set = pcIDs(list), true
+		for _, item := range list {
+			valid = valid && pcTrim(item) != ""
+		}
+		if !valid {
+			return l, pcFail(400, "dependsOn must be an array of todo ids")
+		}
+	}
+	return l, nil
+}
+
+func pcIDs(list []any) []any {
+	out := []any{}
+	for _, item := range list {
+		if id := pcTrim(item); id != "" && !slices.Contains(out, any(id)) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (l pcLinks) apply(row pcObject) pcObject {
+	row = maps.Clone(row)
+	if l.plan != nil {
+		row["planId"] = *l.plan
+		if *l.plan == "" {
+			delete(row, "planId")
+		}
+	}
+	if l.set {
+		row["dependsOn"] = l.deps
+		if len(l.deps) == 0 {
+			delete(row, "dependsOn")
+		}
+	}
+	return row
+}
+
+func pcSource(v any) bool { return v == "manual" || v == "selection" || v == "agent" }
+
+func pcOrigin(v any) any {
+	o, _ := v.(pcObject)
+	session, message := pcTrim(o["sessionId"]), pcTrim(o["messageId"])
+	if session == "" {
+		return nil
+	}
+	if message == "" {
+		return pcObject{"sessionId": session}
+	}
+	return pcObject{"sessionId": session, "messageId": message}
+}
+
+func pcNewest(rows []any) []any {
+	at := func(v any) float64 { f, _ := v.(pcObject)["createdAt"].(json.Number).Float64(); return f }
+	slices.SortStableFunc(rows, func(a, b any) int {
+		x, y := at(a), at(b)
+		if x > y {
+			return -1
+		}
+		if x < y {
+			return 1
+		}
+		return 0
+	})
+	return rows
+}
+
+func pcOr(v any, otherwise json.Number) json.Number {
+	if at, ok := pcStamp(v); ok {
+		return at
+	}
+	return otherwise
+}
+
+func pcNotes(v any, now json.Number) []any {
+	out := []any{}
+	if text, ok := v.(string); ok {
+		if body := pcTrim(pcClip(text, 3000)); body != "" {
+			out = append(out, pcObject{"id": "note_legacy_" + string(now), "body": body, "createdAt": now, "updatedAt": now, "source": "manual", "pinned": false})
+		}
+		return out
+	}
+	for _, entry := range pcList(v) {
+		if len(out) >= 200 {
+			break
+		}
+		row, _ := entry.(pcObject)
+		id, body := pcTrim(row["id"]), pcTrim(pcClip(pcString(row["body"]), 3000))
+		if id == "" || body == "" || pcFind(out, id) >= 0 {
+			continue
+		}
+		created := pcOr(row["createdAt"], now)
+		note := pcObject{"id": id, "body": body, "createdAt": created, "updatedAt": pcOr(row["updatedAt"], created), "source": "manual", "pinned": row["pinned"] == true}
+		if pcSource(row["source"]) {
+			note["source"] = row["source"]
+		}
+		if origin := pcOrigin(row["origin"]); origin != nil {
+			note["origin"] = origin
+		}
+		if plan := pcTrim(row["planId"]); plan != "" {
+			note["planId"] = plan
+		}
+		out = append(out, note)
+	}
+	return pcNewest(out)
+}
+
+func pcTodos(v any, now json.Number) []any {
+	out := []any{}
+	seen := map[string]bool{}
+	for _, entry := range pcList(v) {
+		if len(out) >= 500 {
+			break
+		}
+		row, _ := entry.(pcObject)
+		id, text := pcTrim(row["id"]), pcClip(pcTrim(row["text"]), 1000)
+		if id == "" || text == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		todo := pcObject{"id": id, "text": text, "completed": row["completed"] == true, "createdAt": pcOr(row["createdAt"], now)}
+		if plan := pcTrim(row["planId"]); plan != "" {
+			todo["planId"] = plan
+		}
+		if deps := pcIDs(pcList(row["dependsOn"])); len(deps) > 0 {
+			todo["dependsOn"] = deps
+		}
+		out = append(out, todo)
+	}
+	return out
+}
+
+func pcTitle(v any) string { return pcClip(pcTrim(v), 160) }
+
+func pcPlans(v any, now json.Number) []any {
+	out := []any{}
+	ids, files := map[string]bool{}, map[string]bool{}
+	for _, entry := range pcList(v) {
+		if len(out) >= 500 {
+			break
+		}
+		row, _ := entry.(pcObject)
+		id, file, shared := pcTrim(row["id"]), pcTrim(row["file"]), row["shared"] == true
+		key := fmt.Sprint(shared, "/", file)
+		if id == "" || !pcFile.MatchString(file) || ids[id] || files[key] {
+			continue
+		}
+		ids[id], files[key] = true, true
+		plan := pcObject{"id": id, "file": file, "title": "Plan", "createdAt": pcOr(row["createdAt"], now), "pinned": row["pinned"] == true, "shared": shared}
+		if title := pcTitle(row["title"]); title != "" {
+			plan["title"] = title
+		}
+		if at, ok := pcStamp(row["updatedAt"]); ok {
+			plan["updatedAt"] = at
+		}
+		out = append(out, plan)
+	}
+	return pcNewest(out)
+}
+
+func pcSessions(v any) pcObject {
+	out := pcObject{}
+	links, _ := v.(pcObject)
+	for id, entry := range links {
+		link, _ := entry.(pcObject)
+		if session := pcTrim(link["sessionId"]); session != "" && strings.TrimFunc(id, pcSpace) != "" && len(out) < 500 {
+			out[id] = pcObject{"sessionId": session, "linkedAt": pcOr(link["linkedAt"], "0")}
+		}
+	}
+	return out
 }
 
 type pcStore struct {
-	repo                                     *pcRepository
-	team                                     *os.File
-	teamPath                                 string
-	teamFailed, teamWrite, noIndex, noChange bool
-	source                                   *os.File
-	sourceFile                               string
-	dir, plans                               *os.File
-	raw, oldPlan, newPlan                    []byte
-	file, token                              string
-	doc                                      pcObject
+	call    pcCall
+	dir     string // the folder of every project
+	file    string // notes and todos of this request, empty for the personal ones
+	raw     any    // personal entries as the disk had them, for a store in the repository
+	changed bool
+	// Both files of a list changed, and each change is told.
+	again bool
+	bad     error // what is wrong with the project's id
 }
 
-func (s *pcStore) rows(kind string) []any { a, _ := s.doc[kind].([]any); return a }
 func pcFind(rows []any, id string) int {
 	return slices.IndexFunc(rows, func(v any) bool { return v.(pcObject)["id"] == id })
 }
 
-func (s *pcStore) load() error {
-	if s.dir != nil {
-		var err error
-		s.raw, err = pcRead(s.dir, "context.json", 16<<20)
-		if err != nil {
-			return err
-		}
+func pcStem(id string) string {
+	if len(id) <= 200 {
+		return id
 	}
-	if s.raw == nil {
-		s.doc = pcObject{"version": 2, "notes": []any{}, "todos": []any{}, "plans": []any{}, "planSessions": pcObject{}}
-		return nil
-	}
-	s.doc = pcDecode(s.raw)
-	if s.doc["version"] != json.Number("2") {
-		return pcUnavailable
-	}
-	files := map[string]bool{}
-	for kind, max := range map[string]int{"notes": 200, "todos": 500, "plans": 500} {
-		rows := s.rows(kind)
-		if rows == nil || len(rows) > max {
-			return pcUnavailable
-		}
-		seen := map[string]bool{}
-		for _, v := range rows {
-			m, _ := v.(pcObject)
-			id := pcString(m["id"])
-			if !pcID.MatchString(id) || seen[id] {
-				return pcUnavailable
-			}
-			seen[id] = true
-			if kind == "plans" {
-				file := pcString(m["file"])
-				if shared, ok := m["shared"]; ok {
-					if _, valid := shared.(bool); !valid {
-						return pcUnavailable
-					}
-				}
-				key := fmt.Sprintf("%t/%s", m["shared"] == true, file)
-				if !pcFile.MatchString(file) || files[key] || strings.HasPrefix(id, "shared:") {
-					return pcUnavailable
-				}
-				files[key] = true
-			}
-		}
-	}
-	return nil
+	return fmt.Sprintf("path_sha256_%x", sha256.Sum256([]byte(id)))
 }
 
-func (s *pcStore) replacePlan(before, after []byte) error {
-	if s.teamWrite {
-		return pcSharedReplace(s.plans, s.file, before, after)
-	}
-	return pcReplace(s.plans, s.file, before, after)
+func (s *pcStore) path(parts ...string) string {
+	return filepath.Join(append([]string{s.dir, pcStem(s.call.Storage)}, parts...)...)
 }
 
-func (s *pcStore) save() error {
-	local := s.doc
-	// Materialize a new personal plan before redirecting shared links to
-	// it. Personal deletion does the inverse so a failed unlink is retryable.
-	redirect := s.source != nil && s.source == s.team
-	if r := s.repo; r != nil {
-		if !redirect {
-			if err := r.write(s.doc); err != nil {
-				return err
-			}
-		}
-		local = maps.Clone(s.doc)
-		for _, k := range []string{"notes", "todos"} {
-			local[k] = r.personal[k]
-		}
-		if s.newPlan == nil && s.oldPlan == nil && reflect.DeepEqual(local, r.personal) {
-			return nil
-		}
-	}
-	raw, err := json.Marshal(local)
-	if err != nil || len(raw) > 16<<20 {
-		return pcUnavailable
-	}
-	if s.newPlan != nil {
-		if err = s.replacePlan(s.oldPlan, s.newPlan); err != nil {
-			return err
-		}
-		err = pcSync(s.plans)
-	}
-	if err == nil && !s.noIndex {
-		err = pcReplace(s.dir, "context.json", s.raw, raw)
+// A missing file, broken JSON (nil value) and everything else differ.
+func pcContextFile(path string) (v pcObject, missing bool, err error) {
+	raw, err := pcReadFile(path)
+	if pcGone(err) {
+		return nil, true, nil
 	}
 	if err != nil {
-		if s.newPlan != nil {
-			if s.replacePlan(s.newPlan, s.oldPlan) != nil || pcSync(s.plans) != nil {
-				return pcUnavailable
+		return nil, false, pcNode(err, "open", path)
+	}
+	value, _ := pcParse(raw)
+	v, _ = value.(pcObject)
+	return v, false, nil
+}
+
+func (s *pcStore) stored() (pcObject, bool, error) {
+	v, missing, err := pcContextFile(s.path("context.json"))
+	if err == nil && v != nil {
+		_, entries := v["entries"]
+		_, run := v["lastRunAt"]
+		if entries || run {
+			return nil, false, pcFail(409, "Project context points to an agent memory file")
+		}
+	}
+	return v, missing, err
+}
+
+func (s *pcStore) local() (pcObject, error) {
+	if s.bad != nil {
+		return nil, s.bad
+	}
+	now := pcNow()
+	v, missing, err := s.stored()
+	if err != nil {
+		return nil, err
+	}
+	if missing {
+		if v, err = s.migrate(now); err != nil {
+			return nil, err
+		}
+	} else if v == nil {
+		return nil, pcFail(0, "Stored project context is malformed")
+	}
+	return pcObject{"version": json.Number("2"), "notes": pcNotes(v["notes"], now), "todos": pcTodos(v["todos"], now), "plans": pcPlans(v["plans"], now), "planSessions": pcSessions(v["planSessions"])}, nil
+}
+
+// Entries an early version kept in the project's own file.
+func (s *pcStore) migrate(now json.Number) (pcObject, error) {
+	path := filepath.Join(s.dir, pcStem(s.call.Id)+".json")
+	legacy, _, err := pcContextFile(path)
+	if err != nil {
+		return nil, err
+	}
+	found := false
+	for _, key := range []string{"projectNotes", "projectTodos", "projectPlanFiles"} {
+		_, ok := legacy[key]
+		found = found || ok
+	}
+	if !found {
+		return nil, nil
+	}
+	links := []any{}
+	for _, entry := range pcList(legacy["projectPlanFiles"]) {
+		row, _ := entry.(pcObject)
+		id, from := pcTrim(row["id"]), pcTrim(row["path"])
+		file := filepath.Base(from)
+		if id == "" || from == "" || !pcFile.MatchString(file) {
+			continue
+		}
+		to := s.path("plans", file)
+		raw, err := pcReadFile(to)
+		if pcGone(err) {
+			if raw, err = pcReadFile(from); pcGone(err) {
+				continue
+			}
+			if err == nil {
+				if err = os.MkdirAll(s.path("plans"), 0777); err == nil {
+					err = os.WriteFile(to, raw, 0666)
+				}
 			}
 		}
+		if err != nil {
+			return nil, pcNode(err, "open", from)
+		}
+		title, _ := pcMarkdown(string(raw))
+		links = append(links, pcObject{"id": id, "file": file, "title": title, "createdAt": pcOr(row["createdAt"], now)})
+	}
+	moved := pcObject{"version": json.Number("2"), "notes": pcNotes(legacy["projectNotes"], now), "todos": pcTodos(legacy["projectTodos"], now), "plans": pcPlans(links, now)}
+	if err = pcReplace(s.path("context.json"), pcPretty(moved), true); err != nil {
+		return nil, err
+	}
+	raw, err := pcReadFile(path)
+	if err != nil {
+		return nil, pcNode(err, "open", path)
+	}
+	doc, err := pcDocument(raw)
+	if err != nil || doc == nil {
+		return moved, err
+	}
+	rest := doc.only(func(key string) bool {
+		return key != "projectNotes" && key != "projectTodos" && key != "projectPlanFiles"
+	})
+	return moved, pcReplace(path, rest.pretty(), true)
+}
+
+func pcTeamEntries(path string, now json.Number) (pcObject, error) {
+	v, missing, err := pcContextFile(path)
+	if err != nil {
+		return nil, err
+	}
+	list := func(key string) bool {
+		value, there := v[key]
+		_, ok := value.([]any)
+		return !there || ok
+	}
+	if !missing && (v == nil || !list("notes") || !list("todos")) {
+		return nil, &pcError{message: fmt.Sprintf("Notes and todos file %s is malformed", path), code: "MALFORMED_NOTES_TODOS_FILE"}
+	}
+	return pcObject{"notes": pcNotes(v["notes"], now), "todos": pcTodos(v["todos"], now)}, nil
+}
+
+func (s *pcStore) token(store string) string {
+	return fmt.Sprintf("%s:%s.%d", store, pcRun, pcSwitches[s.call.Id])
+}
+
+func (s *pcStore) read() (pcObject, error) {
+	doc, err := s.local()
+	if err != nil {
+		return nil, err
+	}
+	setup, err := s.setupFile()
+	if err != nil {
+		return nil, err
+	}
+	s.file = ""
+	doc["notesTodosStore"] = s.token("local")
+	if setup.get("notesTodosInRepository") != true {
+		return doc, nil
+	}
+	project := s.project(setup)
+	if project == "" {
+		return nil, pcFail(0, "project checkout not found")
+	}
+	s.file = filepath.Join(project, ".openchamber", "notes-todos.json")
+	team, err := pcTeamEntries(s.file, pcNow())
+	if err != nil {
+		return nil, err
+	}
+	doc["notes"], doc["todos"], doc["notesTodosStore"] = team["notes"], team["todos"], s.token("repository")
+	return doc, nil
+}
+
+func (s *pcStore) write(doc pcObject) error {
+	path := s.path("context.json")
+	local := pcObject{"version": json.Number("2"), "notes": doc["notes"], "todos": doc["todos"], "plans": doc["plans"], "planSessions": doc["planSessions"]}
+	if s.file == "" {
+		s.changed = true
+		return pcReplace(path, pcPretty(local), true)
+	}
+	now := pcNow()
+	kept, _, err := s.stored()
+	if err != nil {
 		return err
 	}
-	if !s.noIndex {
-		if err = pcSync(s.dir); err != nil {
+	if !reflect.DeepEqual([]any{pcPlans(kept["plans"], now), pcSessions(kept["planSessions"])}, []any{pcPlans(local["plans"], now), local["planSessions"]}) {
+		for _, key := range []string{"notes", "todos"} {
+			if local[key] = kept[key]; local[key] == nil {
+				local[key] = []any{}
+			}
+		}
+		if err = pcReplace(path, pcPretty(local), true); err != nil {
 			return err
 		}
 	}
-	if redirect && s.repo != nil {
-		if err = s.repo.write(s.doc); err != nil {
+	team, err := pcTeamEntries(s.file, now)
+	if err != nil {
+		return err
+	}
+	next := pcObject{"notes": doc["notes"], "todos": doc["todos"]}
+	if !bytes.Equal(pcCompact(team), pcCompact(next)) {
+		next["version"] = json.Number("1")
+		if err = pcReplace(s.file, pcPretty(next), false); err != nil {
 			return err
 		}
 	}
-	if s.source != nil {
-		remove := pcReplace
-		if s.source == s.team {
-			remove = pcSharedReplace
-		}
-		if err = remove(s.source, s.sourceFile, s.newPlan, nil); err != nil {
-			return err
-		}
-		return pcSync(s.source)
-	}
-	if s.oldPlan != nil && s.newPlan == nil {
-		if err = s.replacePlan(s.oldPlan, nil); err != nil {
-			return err
-		}
-		return pcSync(s.plans)
-	}
+	s.changed = true
 	return nil
 }
 
-func pcPlan(row pcObject) pcObject {
-	link := maps.Clone(row)
-	delete(link, "shared")
-	link["source"] = "personal"
-	if row["shared"] == true {
-		link["source"] = "shared"
-	}
-	delete(link, "progress")
-	delete(link, "session")
-	return link
+func pcRows(doc pcObject, kind string) []any { return pcList(doc[kind]) }
+
+// An entry with another list in place of the old one.
+func pcWith(doc pcObject, kind string, rows []any) pcObject {
+	doc = maps.Clone(doc)
+	doc[kind] = rows
+	return doc
 }
 
-func (s *pcStore) view() pcObject {
-	view := pcObject{"notes": s.rows("notes"), "todos": s.rows("todos"), "notesTodosStore": s.token, "sharedPlansDir": nil}
-	s.planView(view)
-	return view
+func pcSwap(rows []any, i int, row pcObject) []any {
+	rows = slices.Clone(rows)
+	rows[i] = row
+	return rows
+}
+
+func pcWithout(rows []any, i int) []any { return slices.Delete(slices.Clone(rows), i, i+1) }
+
+var pcHead = regexp.MustCompile(`^[\s\p{Z}\v\x{feff}]*#[\s\p{Z}\v\x{feff}]+([^\n]+?)[\s\p{Z}\v\x{feff}]*(?:\n+|$)`)
+var pcHashes = regexp.MustCompile(`^#+[\s\p{Z}\v\x{feff}]*`)
+
+func pcLines(raw string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
 }
 
 func pcMarkdown(raw string) (string, string) {
-	text := strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
-	first, rest, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	title := strings.TrimSpace(strings.TrimLeft(first, "#"))
+	text := pcLines(raw)
+	title, body := "", ""
+	if m := pcHead.FindStringSubmatchIndex(text); m != nil {
+		title, body = pcTitle(text[m[2]:m[3]]), strings.TrimLeft(text[m[1]:], "\n")
+	} else {
+		first, _, _ := strings.Cut(pcTrim(text), "\n")
+		title, body = pcTitle(pcHashes.ReplaceAllString(pcTrim(first), "")), pcTrim(text)
+	}
 	if title == "" {
 		title = "Plan"
 	}
-	if strings.HasPrefix(first, "# ") || strings.HasPrefix(first, "#\t") {
-		_, rest, _ = strings.Cut(strings.TrimLeft(text, " \t\n"), "\n")
-		return pcClip(title, 160), strings.TrimLeft(rest, "\n")
-	}
-	return pcClip(title, 160), strings.TrimSpace(text)
-}
-
-func pcText(v any, limit int) string {
-	s := strings.TrimSpace(pcString(v))
-	if strings.ContainsRune(s, 0) || pcClip(s, limit) != s {
-		return ""
-	}
-	return s
-}
-
-func (s *pcStore) links(row, patch pcObject, todo bool) bool {
-	if id, ok := patch["planId"]; ok {
-		if id == nil {
-			delete(row, "planId")
-		} else {
-			if pcFind(s.rows("plans"), pcString(id)) < 0 && !s.externalPlan(pcString(id)) {
-				return false
-			}
-			row["planId"] = id
-		}
-	}
-	if deps, ok := patch["dependsOn"]; todo && ok {
-		list, valid := deps.([]any)
-		if !valid || len(list) > 500 {
-			return false
-		}
-		delete(row, "dependsOn")
-		if len(list) > 0 {
-			row["dependsOn"] = list
-		}
-	}
-	return true
-}
-
-func pcTodoGraph(rows, previous []any) bool {
-	all := map[string]pcObject{}
-	for _, v := range rows {
-		row, _ := v.(pcObject)
-		id := pcString(row["id"])
-		if !pcID.MatchString(id) || all[id] != nil {
-			return false
-		}
-		all[id] = row
-	}
-	state := map[string]int{}
-	var visit func(string) bool
-	visit = func(id string) bool {
-		if state[id] != 0 {
-			return state[id] == 2
-		}
-		state[id] = 1
-		row := all[id]
-		if value, ok := row["dependsOn"]; ok {
-			deps, ok := value.([]any)
-			if !ok {
-				return false
-			}
-			kept := []any{}
-			seen := map[string]bool{}
-			for _, d := range deps {
-				key := pcString(d)
-				if all[key] == nil && pcFind(previous, key) >= 0 {
-					continue
-				}
-				if all[key] == nil || seen[key] || !visit(key) {
-					return false
-				}
-				seen[key] = true
-				kept = append(kept, key)
-			}
-			if len(kept) == 0 {
-				delete(row, "dependsOn")
-			} else {
-				row["dependsOn"] = kept
-			}
-		}
-		state[id] = 2
-		return true
-	}
-	for id := range all {
-		if !visit(id) {
-			return false
-		}
-	}
-	return true
-}
-
-func pcInsertTodo(rows []any, row pcObject) []any {
-	if row["completed"] == true {
-		return append(rows, row)
-	}
-	i := slices.IndexFunc(rows, func(v any) bool { return v.(pcObject)["completed"] == true })
-	if i < 0 {
-		return append(rows, row)
-	}
-	return slices.Insert(rows, i, any(row))
-}
-
-func (s *pcStore) todos(c pcCall, b pcObject, now int64) int {
-	old := s.rows("todos")
-	rows := slices.Clone(old)
-	switch c.Route {
-	case 1251:
-		if token, ok := b["store"]; ok {
-			if !strings.HasPrefix(pcString(token), "local:") && !strings.HasPrefix(pcString(token), "repository:") {
-				return 400
-			}
-			if token != s.token {
-				return 409
-			}
-		}
-		list, ok := b["todos"].([]any)
-		if !ok || len(list) > 500 {
-			return 400
-		}
-		rows = []any{}
-		for _, v := range list {
-			item, _ := v.(pcObject)
-			id, text := pcString(item["id"]), pcText(item["text"], 1000)
-			if !pcID.MatchString(id) || text == "" {
-				return 400
-			}
-			row := pcObject{"id": id, "createdAt": now}
-			if i := pcFind(old, id); i >= 0 {
-				row = maps.Clone(old[i].(pcObject))
-			}
-			if n, ok := item["createdAt"].(json.Number); ok {
-				at, err := n.Int64()
-				if err != nil || at < 0 || at > 9007199254740991 {
-					return 400
-				}
-				row["createdAt"] = at
-			}
-			row["text"], row["completed"] = text, item["completed"] == true
-			if !s.links(row, item, true) {
-				return 400
-			}
-			rows = append(rows, row)
-		}
-	case 1252:
-		id, text := pcString(b["id"]), pcText(b["text"], 1000)
-		if _, ok := b["id"]; ok && !pcID.MatchString(id) {
-			return 400
-		}
-		if id == "" || pcFind(old, id) >= 0 {
-			id = pcUUID()
-		}
-		if len(rows) >= 500 || text == "" {
-			return 400
-		}
-		row := pcObject{"id": id, "text": text, "completed": false, "createdAt": now}
-		if c.knowledge != "" {
-			row["completed"] = b["completed"] == true
-		}
-		if !s.links(row, b, true) {
-			return 400
-		}
-		rows = pcInsertTodo(rows, row)
-	case 1253, 1254:
-		i := pcFind(rows, c.Item)
-		if i < 0 {
-			return 404
-		}
-		if c.Route == 1254 {
-			rows = slices.Delete(rows, i, i+1)
-			break
-		}
-		row := rows[i].(pcObject)
-		_, hasLinks := b["planId"]
-		_, hasDeps := b["dependsOn"]
-		if !s.links(row, b, true) {
-			return 400
-		}
-		text, edit := b["text"]
-		done, complete := b["completed"]
-		if !edit && !complete && !hasDeps && !hasLinks {
-			return 400
-		}
-		if edit {
-			if pcText(text, 1000) == "" {
-				return 400
-			}
-			row["text"] = pcText(text, 1000)
-		}
-		if complete && done != row["completed"] {
-			if _, ok := done.(bool); !ok {
-				return 400
-			}
-			row["completed"] = done
-			rows = pcInsertTodo(slices.Delete(rows, i, i+1), row)
-		}
-	}
-	if !pcTodoGraph(rows, old) {
-		return 400
-	}
-	s.doc["todos"] = rows
-	return 200
-}
-
-func (s *pcStore) notes(c pcCall, b pcObject, now int64) (int, pcObject) {
-	rows := s.rows("notes")
-	var row pcObject
-	if c.Route == 1255 {
-		if len(rows) >= 200 {
-			return 400, nil
-		}
-		source, ok := b["source"]
-		if !ok {
-			source = "manual"
-		}
-		if source != "manual" && source != "selection" && source != "agent" {
-			return 400, nil
-		}
-		row = pcObject{"id": pcUUID(), "createdAt": now, "source": source, "pinned": false}
-		if v, ok := b["origin"]; ok {
-			o, _ := v.(pcObject)
-			session := pcText(o["sessionId"], 512)
-			if session == "" {
-				return 400, nil
-			}
-			origin := pcObject{"sessionId": session}
-			if m, ok := o["messageId"]; ok {
-				if pcText(m, 512) == "" {
-					return 400, nil
-				}
-				origin["messageId"] = pcText(m, 512)
-			}
-			row["origin"] = origin
-		}
-		s.doc["notes"] = slices.Insert(rows, 0, any(row))
-	} else {
-		i := pcFind(rows, c.Item)
-		if i < 0 {
-			return 404, nil
-		}
-		if c.Route == 1257 {
-			s.doc["notes"] = slices.Delete(rows, i, i+1)
-			return 200, nil
-		}
-		row = rows[i].(pcObject)
-		if expected, ok := b["expectedBody"]; ok {
-			if _, ok := expected.(string); !ok {
-				return 400, nil
-			}
-			if expected != row["body"] {
-				return 409, nil
-			}
-		}
-		if pin, ok := b["pinned"]; ok {
-			if _, ok := pin.(bool); !ok {
-				return 400, nil
-			}
-			row["pinned"] = pin
-		} else if _, link := b["planId"]; !link && b["body"] == nil {
-			return 400, nil
-		}
-	}
-	if body, ok := b["body"]; ok || c.Route == 1255 {
-		text := pcText(pcClip(pcString(body), 3000), 3000)
-		if text == "" {
-			return 400, nil
-		}
-		row["body"] = text
-	}
-	if !s.links(row, b, false) {
-		return 400, nil
-	}
-	row["updatedAt"] = now
-	return 200, pcObject{"note": row}
-}
-
-// Walk each component from an open parent. A checkout can supply the config
-// and the directory entries, but cannot select a parent or a symlink.
-func pcPlanDir(parent *os.File, name string, create bool) (*os.File, error) {
-	fd := int(parent.Fd())
-	if create {
-		if err := plat.Mkdirat(fd, name, 0755); err != nil && err != syscall.EEXIST {
-			return nil, err
-		}
-	}
-	return pcChild(parent, name)
-}
-
-func pcValidPlansDir(c pcCall, rel string) bool {
-	if !filepath.IsLocal(rel) || filepath.ToSlash(filepath.Clean(rel)) == "." || strings.IndexByte(rel, 0) >= 0 || len(rel) > 4096 || len(rel) > 1 && rel[1] == ':' {
-		return false
-	}
-	for _, name := range strings.Split(rel, "/") {
-		if name == ".." || strings.EqualFold(name, ".git") {
-			return false
-		}
-	}
-	path := filepath.ToSlash(filepath.Join(c.Root, rel))
-	return !pcWithin(c.Profile, path)
-}
-
-func pcTeamDir(c pcCall, create bool) (*os.File, string, error) {
-	if create && !c.Writable {
-		return nil, "", pcUnavailable
-	}
-	dir, err := pcPlanRoot(c)
-	if err != nil {
-		return nil, "", err
-	}
-	defer func() {
-		if dir != nil {
-			dir.Close()
-		}
-	}()
-	rel := ".openchamber/plans"
-	config, err := pcPlanDir(dir, ".openchamber", false)
-	if err == nil {
-		raw, e := pcSharedRead(config, "project.json", 1<<20)
-		config.Close()
-		if e != nil {
-			return nil, "", e
-		}
-		if raw != nil {
-			doc := pcDecode(raw)
-			if doc["version"] != json.Number("1") {
-				return nil, "", pcUnavailable
-			}
-			if doc["plansDir"] != nil {
-				rel = strings.ReplaceAll(strings.TrimSpace(pcString(doc["plansDir"])), `\`, "/")
-			}
-		}
-	} else if err != syscall.ENOENT {
-		return nil, "", err
-	}
-	if !pcValidPlansDir(c, rel) {
-		return nil, "", pcUnavailable
-	}
-	path := filepath.ToSlash(filepath.Join(c.Root, rel))
-	for _, name := range strings.Split(filepath.ToSlash(filepath.Clean(rel)), "/") {
-		next, err := pcPlanDir(dir, name, create)
-		if !create && err == syscall.ENOENT {
-			return nil, path, nil
-		}
-		if err != nil {
-			return nil, "", err
-		}
-		dir.Close()
-		dir = next
-	}
-	result := dir
-	dir = nil
-	return result, path, nil
+	return title, body
 }
 
 var pcSteps = regexp.MustCompile(`(?i)^##[\s\p{Z}\v\x{feff}]+steps[\s\p{Z}\v\x{feff}]*$`)
 var pcEnd = regexp.MustCompile(`^#{1,2}[\s\p{Z}\v\x{feff}]`)
 var pcCheck = regexp.MustCompile(`^[\s\p{Z}\v\x{feff}]*[-*+][\s\p{Z}\v\x{feff}]+\[([ xX])\][\s\p{Z}\v\x{feff}]`)
 
-func pcProgress(raw []byte) pcObject {
+func pcProgress(raw string) any {
 	steps := false
 	done, total := 0, 0
-	for text := strings.ReplaceAll(string(raw), "\r", "\n"); text != ""; {
-		line, rest, _ := strings.Cut(text, "\n")
-		text = rest
+	for line := range strings.SplitSeq(pcLines(raw), "\n") {
 		if !steps {
 			steps = pcSteps.MatchString(line)
 			continue
@@ -779,846 +1201,1201 @@ func pcProgress(raw []byte) pcObject {
 	return pcObject{"done": done, "total": total}
 }
 
-func (s *pcStore) claimed(file string, shared bool) bool {
-	for _, v := range s.rows("plans") {
-		row := v.(pcObject)
-		if (row["shared"] == true) == shared && row["file"] == file {
-			return true
+// A plan file itself, never a link to somewhere else. nil means no such file.
+func pcPlanFile(path string, flag int) (*os.File, fs.FileInfo, error) {
+	before, err := os.Lstat(path)
+	if err == nil && before.Mode().IsRegular() {
+		var f *os.File
+		if f, err = os.OpenFile(path, flag|pcNoFollow, 0); err == nil {
+			if info, e := f.Stat(); e == nil && os.SameFile(before, info) {
+				return f, info, nil
+			}
+			f.Close()
+			return nil, nil, nil
 		}
 	}
-	return false
+	for _, code := range []syscall.Errno{syscall.ENOENT, syscall.ELOOP, syscall.EISDIR, syscall.ENXIO, syscall.ENOTDIR} {
+		if errors.Is(err, code) {
+			return nil, nil, nil
+		}
+	}
+	if err != nil {
+		return nil, nil, pcNode(err, "open", path)
+	}
+	return nil, nil, nil
 }
 
-func (s *pcStore) externalPlan(id string) bool {
-	data, err := s.externalData(id)
-	return data != nil && (err == nil || err == pcPlanLarge)
+func pcPlanText(f *os.File) (string, bool, error) {
+	raw, err := io.ReadAll(io.LimitReader(f, pcPlanBytes+1))
+	if err != nil {
+		return "", false, err
+	}
+	whole := len(raw) <= pcPlanBytes
+	return strings.ToValidUTF8(string(raw[:min(len(raw), pcPlanBytes)]), "\uFFFD"), whole, nil
 }
 
-var pcPlanLarge = errors.New("plan file too large")
-
-// Keep a bounded title prefix for listings, but never treat it as the full
-// document when comparing, editing, moving or calculating progress.
-func pcPlanData(dir *os.File, file string, shared bool) ([]byte, error) {
-	const limit = 800000
-	mask := uint32(0077)
-	if shared {
-		mask = 0022
-	}
-	data, err := pcReadMode(dir, file, limit, mask)
-	if err != pcUnavailable || !pcFile.MatchString(file) {
-		return data, err
-	}
-	f, size, e := pcOpenFile(dir, file, mask)
-	if e != nil {
-		return nil, e
+func pcReadPlan(path string) (string, bool, error) {
+	f, _, err := pcPlanFile(path, os.O_RDONLY)
+	if f == nil {
+		return "", false, err
 	}
 	defer f.Close()
-	if size <= limit {
+	text, whole, err := pcPlanText(f)
+	if err == nil && !whole {
+		err = &pcError{413, "The plan file is larger than 800 kB", "plan_file_too_large"}
+	}
+	return text, err == nil, err
+}
+
+type pcSummary struct {
+	info     fs.FileInfo
+	title    string
+	progress any
+}
+
+var pcSummaries = map[string]pcSummary{}
+
+func pcSummaryOf(path string) (*pcSummary, error) {
+	f, info, err := pcPlanFile(path, os.O_RDONLY)
+	if f == nil {
+		delete(pcSummaries, path)
 		return nil, err
 	}
-	prefix, e := io.ReadAll(io.LimitReader(f, limit))
-	if e != nil || len(prefix) != limit {
-		return nil, pcUnavailable
+	defer f.Close()
+	known, ok := pcSummaries[path]
+	if ok && os.SameFile(known.info, info) && known.info.Size() == info.Size() && known.info.ModTime().Equal(info.ModTime()) {
+		return &known, nil
 	}
-	return prefix, pcPlanLarge
+	text, whole, err := pcPlanText(f)
+	if err != nil {
+		return nil, err
+	}
+	known = pcSummary{info: info}
+	known.title, _ = pcMarkdown(text)
+	if whole {
+		known.progress = pcProgress(text)
+	}
+	if len(pcSummaries) > 5000 {
+		clear(pcSummaries)
+	}
+	pcSummaries[path] = known
+	return &known, nil
 }
 
-func (s *pcStore) externalData(id string) ([]byte, error) {
-	file, ok := strings.CutPrefix(id, "shared:")
-	if !ok || !pcFile.MatchString(file) || s.team == nil || s.claimed(file, true) {
-		return nil, nil
+// The folder of the team's plans, empty when the project itself is gone.
+func (s *pcStore) team() (string, error) {
+	setup, err := s.setupFile()
+	if err != nil {
+		return "", err
 	}
-	return pcPlanData(s.team, file, true)
+	project := s.project(setup)
+	if project == "" {
+		return "", nil
+	}
+	rel, err := pcReadShared(project).plansDir()
+	if err != nil {
+		return "", err
+	}
+	root, err := filepath.EvalSymlinks(project)
+	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOTDIR) {
+		return "", nil
+	}
+	if err != nil {
+		return "", pcNode(err, "realpath", project)
+	}
+	real := filepath.Join(root, rel)
+	missing := []string{}
+	for real != root {
+		found, err := filepath.EvalSymlinks(real)
+		if err == nil {
+			real = found
+			break
+		}
+		if !pcGone(err) {
+			return "", pcNode(err, "realpath", real)
+		}
+		if _, err = os.Lstat(real); err == nil {
+			real = ""
+			break
+		}
+		missing = append(missing, filepath.Base(real))
+		real = filepath.Dir(real)
+	}
+	inside, err := filepath.Rel(root, real)
+	if real == "" || err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+		return "", pcFail(0, "The plans folder %s leads outside the project through a symbolic link", rel)
+	}
+	slices.Reverse(missing)
+	return filepath.Join(append([]string{project, inside}, missing...)...), nil
 }
 
-func (s *pcStore) planView(view pcObject) {
-	rows := []any{}
-	sessions, _ := s.doc["planSessions"].(pcObject)
-	enrich := func(row pcObject, data []byte) pcObject {
-		if progress := pcProgress(data); progress != nil {
-			row["progress"] = progress
-		}
-		if session, ok := sessions[pcString(row["id"])].(pcObject); ok {
-			row["session"] = pcObject{"sessionId": session["sessionId"], "linkedAt": session["linkedAt"]}
-		}
-		return row
+func pcPublic(row pcObject) pcObject {
+	plan := maps.Clone(row)
+	delete(plan, "shared")
+	plan["source"] = "personal"
+	if row["shared"] == true {
+		plan["source"] = "shared"
 	}
-	var personal *os.File
-	if s.dir != nil {
-		personal, _ = archiveDir(s.dir, "plans", false)
+	return plan
+}
+
+func (s *pcStore) teamPlans(taken map[string]bool) (string, []any, error) {
+	dir, err := s.team()
+	if err != nil || dir == "" {
+		return "", nil, err
 	}
-	if personal != nil {
-		defer personal.Close()
+	f, err := os.Open(dir)
+	if pcGone(err) {
+		return dir, nil, nil
 	}
-	dataFor := func(file string, shared bool) []byte {
-		if s.file == file && shared == s.teamWrite {
-			return s.newPlan
-		}
-		if shared && s.team != nil {
-			data, _ := pcSharedRead(s.team, file, 800000)
-			return data
-		}
-		if !shared && personal != nil {
-			data, _ := pcRead(personal, file, 800000)
-			return data
-		}
-		return nil
+	if err != nil {
+		return "", nil, pcNode(err, "scandir", dir)
 	}
-	var entries []os.DirEntry
-	if s.team != nil {
-		var err error
-		entries, err = s.team.ReadDir(4097)
-		if err != nil && err != io.EOF || len(entries) > 4096 {
-			s.teamFailed = true
-		}
+	entries, err := f.ReadDir(-1)
+	f.Close()
+	if err != nil {
+		return "", nil, pcNode(err, "scandir", dir)
 	}
-	if s.teamFailed {
-		view["sharedPlansError"] = "Shared plans folder unavailable"
-	} else {
-		view["sharedPlansDir"] = s.teamPath
-	}
-	for _, v := range s.rows("plans") {
-		link := pcPlan(v.(pcObject))
-		shared := link["source"] == "shared"
-		if shared && s.teamFailed {
+	plans := []any{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || !pcFile.MatchString(name) || taken[name] {
 			continue
 		}
-		rows = append(rows, enrich(link, dataFor(pcString(link["file"]), shared)))
-	}
-	extra := []any{}
-	if !s.teamFailed {
-		for _, entry := range entries {
-			file := entry.Name()
-			if !entry.Type().IsRegular() || !pcFile.MatchString(file) || s.claimed(file, true) ||
-				s.source != nil && s.source == s.team && file == s.sourceFile {
-				continue
-			}
-			var data []byte
-			var err error
-			if s.teamWrite && file == s.file {
-				data = s.newPlan
-			} else {
-				data, err = pcPlanData(s.team, file, true)
-			}
-			if data == nil {
-				continue
-			}
-			large := err == pcPlanLarge
-			info, err := plat.Stat(s.team, file)
-			if err != nil || !plat.Regular(info) {
-				continue
-			}
-			title, _ := pcMarkdown(string(data))
-			if large {
-				data = nil
-			}
-			stamp := plat.Modified(info)
-			if s.teamWrite && s.file == file {
-				stamp = time.Now().UnixMilli()
-			}
-			extra = append(extra, enrich(pcObject{"id": "shared:" + file, "file": file, "source": "shared", "pinned": false, "createdAt": stamp, "title": title}, data))
-		}
-	}
-	slices.SortStableFunc(extra, func(a, b any) int { return int(b.(pcObject)["createdAt"].(int64) - a.(pcObject)["createdAt"].(int64)) })
-	view["plans"] = append(rows, extra...)
-}
-
-func (s *pcStore) movePlan(c pcCall, row pcObject, data []byte, external bool, now int64) (int, pcObject) {
-	share := c.Route == 1263
-	if share == (row["shared"] == true) {
-		return 404, nil
-	}
-	if external && len(s.rows("plans")) >= 500 {
-		return 400, nil
-	}
-	s.source, s.sourceFile = s.plans, pcString(row["file"])
-	s.teamWrite = share
-	if share {
-		if s.team == nil {
-			dir, path, err := pcTeamDir(c, true)
-			if err != nil || path != s.teamPath {
-				if dir != nil {
-					dir.Close()
-				}
-				return 503, nil
-			}
-			s.team = dir
-		}
-		s.plans = s.team
-	} else {
-		dir, err := archiveDir(s.dir, "plans", true)
+		summary, err := pcSummaryOf(filepath.Join(dir, name))
 		if err != nil {
-			return 503, nil
+			return "", nil, err
 		}
-		s.plans = dir
-	}
-	name := s.sourceFile
-	for n := 1; ; n++ {
-		if n > 4096 {
-			return 409, nil
+		if summary == nil {
+			continue
 		}
-		if !s.claimed(name, share) {
-			_, err := plat.Stat(s.plans, name)
-			if errors.Is(err, os.ErrNotExist) {
-				break
-			}
-			if err != nil {
-				return 503, nil
-			}
+		plan := pcObject{"id": "shared:" + name, "file": name, "title": summary.title, "createdAt": pcNumber(float64(summary.info.ModTime().UnixMilli())), "pinned": false, "source": "shared"}
+		if summary.progress != nil {
+			plan["progress"] = summary.progress
 		}
-		name = fmt.Sprintf("%s-%d.md", pcClip(strings.TrimSuffix(s.sourceFile, ".md"), 230), n)
+		plans = append(plans, plan)
 	}
-	s.file, s.newPlan = name, data
-	row["file"], row["shared"] = name, share
-	if !share {
-		row["title"], _ = pcMarkdown(string(data))
-	}
-	if external {
-		id := pcUUID()
-		row["id"], row["createdAt"] = id, now
-		s.doc["plans"] = slices.Insert(s.rows("plans"), 0, any(row))
-		s.relink(c.Item, id)
-	}
-	return 200, pcObject{"plan": pcPlan(row)}
+	return dir, pcNewest(plans), nil
 }
 
-func (s *pcStore) relink(old, id string) {
-	for _, kind := range []string{"notes", "todos"} {
-		for _, v := range s.rows(kind) {
-			entry := v.(pcObject)
-			if entry["planId"] != old {
+// What a window sees: the stored entries with the plans as they are on disk.
+func (s *pcStore) view() (pcObject, error) {
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	sessions := doc["planSessions"].(pcObject)
+	delete(doc, "planSessions")
+	taken := map[string]bool{}
+	for _, v := range pcRows(doc, "plans") {
+		if row := v.(pcObject); row["shared"] == true {
+			taken[pcString(row["file"])] = true
+		}
+	}
+	dir, shared, err := s.teamPlans(taken)
+	doc["sharedPlansDir"] = nil
+	if err != nil {
+		doc["sharedPlansError"] = err.Error()
+	} else if dir != "" {
+		doc["sharedPlansDir"] = dir
+	}
+	plans := []any{}
+	for _, v := range pcRows(doc, "plans") {
+		row := v.(pcObject)
+		folder := s.path("plans")
+		if row["shared"] == true {
+			if folder = dir; dir == "" {
 				continue
 			}
-			if id == "" {
-				delete(entry, "planId")
-				delete(entry, "dependsOn")
-			} else {
-				entry["planId"] = id
-			}
+		}
+		plan := pcPublic(row)
+		if summary, err := pcSummaryOf(filepath.Join(folder, pcString(row["file"]))); err == nil && summary != nil && summary.progress != nil {
+			plan["progress"] = summary.progress
+		}
+		plans = append(plans, plan)
+	}
+	plans = append(plans, shared...)
+	for _, v := range plans {
+		plan := v.(pcObject)
+		if session := sessions[pcString(plan["id"])]; session != nil {
+			plan["session"] = session
 		}
 	}
-	if sessions, ok := s.doc["planSessions"].(pcObject); ok {
-		if id != "" && sessions[old] != nil {
-			sessions[id] = sessions[old]
-		}
-		delete(sessions, old)
-	}
+	doc["plans"] = plans
+	return doc, nil
 }
 
-func (s *pcStore) plan(c pcCall, b pcObject, now int64) (int, pcObject) {
-	rows := s.rows("plans")
-	i := pcFind(rows, c.Item)
-	create := c.Route == 1258
-	external := !create && i < 0
-	var data []byte
-	var err error
-	row := pcObject{}
-	if external {
-		if strings.HasPrefix(c.Item, "shared:") && s.teamFailed {
-			return 503, nil
-		}
-		if c.Route == 1261 || !strings.HasPrefix(c.Item, "shared:") {
-			return 404, nil
-		}
-		data, err = s.externalData(c.Item)
-		if err == pcPlanLarge {
-			return 413, nil
-		}
-		if data == nil {
-			return 404, nil
-		}
-		row = pcObject{"id": c.Item, "file": strings.TrimPrefix(c.Item, "shared:"), "shared": true, "pinned": false, "createdAt": int64(0)}
-	} else if !create {
-		row = rows[i].(pcObject)
-	}
-	shared := row["shared"] == true
-	if (c.Route == 1263 || c.Route == 1264 || shared && (c.Route == 1260 || c.Route == 1262)) && !c.Writable {
-		return 403, nil
-	}
-	if (shared || c.Route == 1263) && s.teamFailed {
-		return 503, nil
-	}
-	if shared {
-		if s.team == nil {
-			return 404, nil
-		}
-		s.plans, s.teamWrite = s.team, true
-	} else {
-		s.plans, err = archiveDir(s.dir, "plans", create)
-	}
+// The plan as a window sees it, with everything around it.
+func (s *pcStore) shown(id string, otherwise pcObject) (pcObject, error) {
+	view, err := s.view()
 	if err != nil {
-		return 503, nil
+		return nil, err
 	}
-	if create {
-		if len(rows) >= 500 {
-			return 400, nil
-		}
-		if _, ok := b["body"].(string); !ok {
-			return 400, nil
-		}
-		if title, ok := b["title"]; ok {
-			if _, ok := title.(string); !ok {
-				return 400, nil
-			}
-		}
-		title := strings.TrimSpace(pcClip(strings.TrimSpace(pcString(b["title"])), 160))
-		if title == "" {
-			title = "Plan"
-		}
-		if strings.ContainsRune(title, 0) {
-			return 400, nil
-		}
-		body := strings.TrimSpace(pcClip(pcString(b["body"]), 200000))
-		raw := "# " + title + "\n"
-		if body != "" {
-			raw += "\n" + body
-		}
-		slug := strings.Trim(pcSlug.ReplaceAllString(strings.ToLower(title), "-"), "-")
-		if slug == "" {
-			slug = "plan"
-		}
-		base := fmt.Sprintf("%d-%s", now, slug)
-		s.file = base + ".md"
-		for attempt := 1; ; attempt++ {
-			used := false
-			for _, v := range rows {
-				entry, _ := v.(pcObject)
-				if entry["shared"] != true && pcString(entry["file"]) == s.file {
-					used = true
-					break
-				}
-			}
-			if !used {
-				break
-			}
-			s.file = fmt.Sprintf("%s-%d.md", base, attempt)
-		}
-		id := pcUUID()
-		s.newPlan = []byte(raw)
-		// The web writes over an unindexed file at the chosen name.
-		if existing, readErr := pcRead(s.plans, s.file, 16<<20); readErr == nil && existing != nil {
-			s.oldPlan = existing
-		}
-		link := pcObject{"id": id, "file": s.file, "createdAt": now, "title": title, "pinned": false}
-		s.doc["plans"] = slices.Insert(rows, 0, any(link))
-		return 201, pcObject{"plan": pcPlan(link)}
+	out := pcObject{"context": view}
+	if i := pcFind(pcRows(view, "plans"), id); i >= 0 {
+		out["plan"] = pcRows(view, "plans")[i]
+	} else if otherwise != nil {
+		out["plan"] = pcPublic(otherwise)
 	}
-	file := pcString(row["file"])
-	if !external {
-		data, err = pcPlanData(s.plans, file, shared)
-	}
-	if err == pcPlanLarge {
-		return 413, nil
-	}
-	if err != nil {
-		return 503, nil
-	}
-	if data == nil {
-		return 404, nil
-	}
-	switch c.Route {
-	case 1263, 1264:
-		return s.movePlan(c, row, data, external, now)
-	case 1265:
-		value, ok := b["sessionId"]
-		if !ok {
-			return 400, nil
-		}
-		sessions, ok := s.doc["planSessions"].(pcObject)
-		if !ok {
-			if s.doc["planSessions"] != nil {
-				return 503, nil
-			}
-			sessions = pcObject{}
-			s.doc["planSessions"] = sessions
-		}
-		if value == nil {
-			s.noChange = sessions[c.Item] == nil
-			delete(sessions, c.Item)
-		} else {
-			id := strings.TrimSpace(pcString(value))
-			if id == "" {
-				return 400, nil
-			}
-			if c.VerifiedSession != id {
-				return 403, nil
-			}
-			sessions[c.Item] = pcObject{"sessionId": id, "linkedAt": now}
-		}
-		return 200, pcObject{"plan": pcPlan(row)}
-	case 1259:
-		title, body := pcMarkdown(string(data))
-		reply := pcPlan(row)
-		reply["title"], reply["body"], reply["raw"] = title, body, string(data)
-		reply["path"] = filepath.ToSlash(filepath.Join(c.Profile, "projects", c.Scope, "plans", file))
-		if shared {
-			reply["path"] = filepath.Join(s.teamPath, file)
-		}
-		return 200, reply
-	case 1260:
-		raw, ok := b["raw"].(string)
-		if !ok || len(raw) > 800000 {
-			return 400, nil
-		}
-		if expected, ok := b["expectedRaw"]; ok {
-			if _, ok := expected.(string); !ok {
-				return 400, nil
-			}
-			if expected != string(data) {
-				return 409, nil
-			}
-		}
-		title, body := pcMarkdown(raw)
-		if strings.ContainsRune(title, 0) {
-			return 400, nil
-		}
-		if n, ok := row["updatedAt"].(json.Number); ok {
-			at, err := n.Int64()
-			if err != nil || at >= 9007199254740991 {
-				return 503, nil
-			}
-			now = max(now, at+1)
-		}
-		row["title"], row["updatedAt"] = title, now
-		s.noIndex = external
-		s.file, s.oldPlan, s.newPlan = file, data, []byte(raw)
-		return 200, pcObject{"plan": pcPlan(row), "raw": raw, "body": body, "title": title}
-	case 1261:
-		if _, ok := b["pinned"].(bool); !ok {
-			return 400, nil
-		}
-		row["pinned"] = b["pinned"]
-		return 200, pcObject{"plan": pcPlan(row)}
-	case 1262:
-		s.file, s.oldPlan = file, data
-		if !external {
-			s.doc["plans"] = slices.Delete(rows, i, i+1)
-		}
-		s.relink(c.Item, "")
-		if external && s.dir == nil {
-			s.noIndex = true
-		}
-		return 200, nil
-	}
-	return 400, nil
+	return out, nil
 }
 
-func pcExecute(c pcCall) (int, []byte) {
-	setup := c.Route >= 1266 && c.Route <= 1268
-	if c.Route == 1268 && !c.Writable {
-		return 403, nil
+func pcTeamFile(id string) string {
+	file, ok := strings.CutPrefix(id, "shared:")
+	if !ok || !pcFile.MatchString(file) {
+		return ""
 	}
-	if !pcScope.MatchString(c.Scope) || !filepath.IsAbs(c.Profile) || (!setup && c.Route != 182 && (c.Route < 1250 || c.Route > 1265)) {
-		return 403, nil
-	}
-	b := pcObject{}
-	if c.Body != "" {
-		b = pcDecode([]byte(c.Body))
-		if b == nil {
-			return 400, nil
-		}
-	}
-	if c.Route == 182 {
-		var message string
-		b, message = pcKnowledgeInput(&c, b)
-		if message != "" {
-			return pcKnowledgeError(400, message)
-		}
-	}
-	profile, err := pcPinned(c.Profile, c.Dev, c.Inode, true)
-	if err == pcUnavailable {
-		return 403, nil
-	}
-	if err != nil {
-		return 503, nil
-	}
-	defer profile.Close()
-	create := c.Route == 1251 || c.Route == 1252 || c.Route == 1255 || c.Route == 1258 || c.Route == 1267 || c.Route == 1264 || c.Route == 1265 && b["sessionId"] != nil
-	s := pcStore{token: fmt.Sprintf("local:%s.%d.%d.%s", pcRun, c.Dev, c.Inode, c.Scope)}
-	projects, err := archiveDir(profile, "projects", create)
-	if err == nil {
-		defer projects.Close()
-		s.dir, err = archiveDir(projects, c.Scope, create)
-		if s.dir != nil {
-			defer s.dir.Close()
-		}
-	}
-	if err != nil && (create || err != syscall.ENOENT) {
-		return 503, nil
-	}
-	if c.Checkout != "" {
-		r := pcRepository{call: c, projects: projects}
-		defer r.close()
-		if !strings.HasPrefix(c.Checkout, "path_") || !pcScope.MatchString(c.Checkout) || r.config() != nil {
-			return 503, nil
-		}
-		if c.knowledge != "" && r.enabled {
-			return 403, nil
-		}
-		if setup {
-			return r.setup(&s, b)
-		}
-		if s.load() != nil {
-			return 503, nil
-		}
-		if r.enabled {
-			if err := r.read(); err != nil {
-				return pcStorageStatus(err), nil
-			}
-			s.repo = &r
-			r.personal = pcDecode(s.raw)
-			if r.personal == nil {
-				r.personal = maps.Clone(s.doc)
-				r.personal["planSessions"] = pcObject{}
-			}
-			s.doc["notes"], s.doc["todos"] = r.entries["notes"], r.entries["todos"]
-			s.token = "repository:" + strings.TrimPrefix(s.token, "local:")
-		}
-		s.token += fmt.Sprintf(".%d", pcGeneration.Load())
-	} else if setup || s.load() != nil {
-		return 503, nil
-	}
-	if c.knowledge == "" {
-		s.team, s.teamPath, err = pcTeamDir(c, false)
-		s.teamFailed = err != nil
-	}
-	defer func() {
-		if s.team != nil {
-			s.team.Close()
-		}
-		if s.plans != nil && s.plans != s.team {
-			s.plans.Close()
-		}
-		if s.source != nil && s.source != s.plans && s.source != s.team {
-			s.source.Close()
-		}
-	}()
-	now := time.Now().UnixMilli()
-	status := 200
-	var response pcObject
-	switch {
-	case c.knowledge != "":
-		status, response = s.knowledge(c, b, now)
-		if status >= 400 && response != nil {
-			return pcKnowledgeError(status, pcString(response["error"]))
-		}
-	case c.Route == 1250:
-	case c.Route <= 1254:
-		status = s.todos(c, b, now)
-	case c.Route <= 1257:
-		status, response = s.notes(c, b, now)
-	default:
-		status, response = s.plan(c, b, now)
-	}
-	if status >= 400 {
-		return status, nil
-	}
-	if c.knowledge == "" && (c.Route == 1252 || c.Route == 1255) {
-		status = 201
-	}
-	if response == nil {
-		response = s.view()
-	} else if c.Route != 1259 && c.knowledge == "" {
-		view := s.view()
-		response["context"] = view
-		if link, ok := response["plan"].(pcObject); ok {
-			rows := view["plans"].([]any)
-			if i := pcFind(rows, pcString(link["id"])); i >= 0 {
-				response["plan"] = rows[i]
-			}
-		}
-	}
-	output, err := json.Marshal(response)
-	if err != nil || len(output) > 16<<20 {
-		return 503, nil
-	}
-	if s.noChange {
-		return 10200, output
-	}
-	if c.Route != 1250 && c.Route != 1259 {
-		err = s.save()
-		if err == pcConflict {
-			return 409, nil
-		}
-		if err != nil {
-			return pcStorageStatus(err), nil
-		}
-	}
-	return status, output
+	return file
 }
 
-// The standalone worker and OwnedHost each serialize one pinned project.
-// The token identifies this run and switch, not a document revision.
-var pcGeneration atomic.Uint64
-var pcMalformed = errors.New("invalid notes-todos.json")
-var pcDenied = errors.New("repository write not granted")
-
-const pcEntries = "notes-todos.json"
-const pcOption = "notesTodosInRepository"
-
-func pcStorageStatus(err error) int {
-	switch err {
-	case pcMalformed:
-		return 500
-	case pcConflict:
-		return 409
-	case pcDenied:
-		return 403
-	default:
-		return 503
+func (s *pcStore) planExists(doc pcObject, id string) (bool, error) {
+	file := pcTeamFile(id)
+	if file == "" {
+		return pcFind(pcRows(doc, "plans"), id) >= 0, nil
 	}
-}
-
-type pcRepository struct {
-	call                        pcCall
-	projects, dir               *os.File
-	settings, entries, personal pcObject
-	configRaw, raw              []byte
-	enabled                     bool
-}
-
-func (r *pcRepository) close() {
-	if r.dir != nil {
-		r.dir.Close()
+	dir, err := s.team()
+	if err != nil || dir == "" {
+		return false, err
 	}
+	info, err := os.Lstat(filepath.Join(dir, file))
+	return err == nil && info.Mode().IsRegular(), nil
 }
-func (r *pcRepository) config() error {
-	var err error
-	if r.projects != nil {
-		r.configRaw, err = pcRead(r.projects, r.call.Checkout+".json", 8<<20)
+
+func (s *pcStore) checkPlans(doc pcObject, before, after []any) error {
+	checked := map[string]bool{}
+	for _, v := range after {
+		row := v.(pcObject)
+		plan := pcString(row["planId"])
+		if plan == "" || checked[plan] {
+			continue
+		}
+		if i := pcFind(before, pcString(row["id"])); i >= 0 && before[i].(pcObject)["planId"] == plan {
+			continue
+		}
+		there, err := s.planExists(doc, plan)
 		if err != nil {
 			return err
 		}
-	}
-	r.settings = pcObject{"version": 1}
-	if r.configRaw != nil {
-		r.settings = pcDecode(r.configRaw)
-		if r.settings == nil {
-			return pcUnavailable
+		if !there {
+			return pcFail(400, "Plan %s not found", plan)
 		}
-		if v, exists := r.settings[pcOption]; exists {
-			var ok bool
-			r.enabled, ok = v.(bool)
-			if !ok {
-				return pcUnavailable
+		checked[plan] = true
+	}
+	return nil
+}
+
+func pcTodoGraph(before, after []any) error {
+	next, old := map[string]pcObject{}, map[string]pcObject{}
+	for _, v := range after {
+		next[pcString(v.(pcObject)["id"])] = v.(pcObject)
+	}
+	for _, v := range before {
+		old[pcString(v.(pcObject)["id"])] = v.(pcObject)
+	}
+	for _, v := range after {
+		row := v.(pcObject)
+		id := pcString(row["id"])
+		for _, d := range pcList(row["dependsOn"]) {
+			key := pcString(d)
+			if key == id {
+				return pcFail(400, "A todo cannot depend on itself")
 			}
+			target := next[key]
+			if target == nil {
+				if !slices.Contains(pcList(old[id]["dependsOn"]), d) {
+					return pcFail(400, "Dependency %s not found", key)
+				}
+				target = old[id]
+			}
+			if row["planId"] == nil || target["planId"] != row["planId"] {
+				return pcFail(400, "A dependency must link two todos of the same plan")
+			}
+		}
+	}
+	state := map[string]int{}
+	var visit func(pcObject) bool
+	visit = func(row pcObject) bool {
+		id := pcString(row["id"])
+		if state[id] != 0 {
+			return state[id] == 2
+		}
+		state[id] = 1
+		for _, d := range pcList(row["dependsOn"]) {
+			if target := next[pcString(d)]; target != nil && !visit(target) {
+				return false
+			}
+		}
+		state[id] = 2
+		return true
+	}
+	for _, v := range after {
+		if !visit(v.(pcObject)) {
+			return pcFail(400, "Dependencies cannot form a cycle")
 		}
 	}
 	return nil
 }
 
-func (r *pcRepository) open(create bool) error {
-	root, err := pcPlanRoot(r.call)
+func (s *pcStore) saveTodos(doc pcObject, rows []any) (pcObject, error) {
+	before := pcRows(doc, "todos")
+	if err := pcTodoGraph(before, rows); err != nil {
+		return nil, err
+	}
+	if err := s.checkPlans(doc, before, rows); err != nil {
+		return nil, err
+	}
+	next := pcWith(doc, "todos", rows)
+	return next, s.write(next)
+}
+
+// Todos that depended on a removed one no longer do.
+func pcUndepended(before, after []any) []any {
+	out := slices.Clone(after)
+	for i, v := range out {
+		row := v.(pcObject)
+		deps := slices.DeleteFunc(slices.Clone(pcList(row["dependsOn"])), func(d any) bool {
+			return pcFind(before, pcString(d)) >= 0 && pcFind(after, pcString(d)) < 0
+		})
+		if len(deps) != len(pcList(row["dependsOn"])) {
+			out[i] = pcLinks{deps: deps, set: true}.apply(row)
+		}
+	}
+	return out
+}
+
+func pcInsertTodo(rows []any, row pcObject) []any {
+	i := slices.IndexFunc(rows, func(v any) bool { return v.(pcObject)["completed"] == true })
+	if i < 0 || row["completed"] == true {
+		i = len(rows)
+	}
+	return slices.Insert(slices.Clone(rows), i, any(row))
+}
+
+func pcTodoText(v any) (string, error) {
+	text := pcTrim(v)
+	if text == "" {
+		return "", pcFail(400, "text is required")
+	}
+	if pcUnits(text) > 1000 {
+		return "", pcFail(400, "text must be at most 1000 characters")
+	}
+	return text, nil
+}
+
+// PUT of the whole list. Left out links stay as they were.
+func (s *pcStore) putTodos(list []any, store any) (pcObject, error) {
+	for _, v := range list {
+		if _, err := pcLinksOf(v.(pcObject)); err != nil {
+			return nil, err
+		}
+	}
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	if store != nil && store != doc["notesTodosStore"] {
+		return nil, pcFail(409, "Notes and todos moved to another store; reload the list")
+	}
+	before := pcRows(doc, "todos")
+	merged := []any{}
+	for _, v := range list {
+		row := maps.Clone(v.(pcObject))
+		if i := pcFind(before, pcTrim(row["id"])); i >= 0 {
+			for _, key := range []string{"planId", "dependsOn"} {
+				if _, ok := row[key]; !ok {
+					row[key] = before[i].(pcObject)[key]
+				}
+			}
+		}
+		merged = append(merged, row)
+	}
+	return s.saveTodos(doc, pcUndepended(before, pcTodos(merged, pcNow())))
+}
+
+func (s *pcStore) addTodo(b pcObject) (pcObject, pcObject, error) {
+	text, err := pcTodoText(b["text"])
+	if err != nil {
+		return nil, nil, err
+	}
+	links, err := pcLinksOf(b)
+	if err != nil {
+		return nil, nil, err
+	}
+	doc, err := s.read()
+	if err != nil {
+		return nil, nil, err
+	}
+	rows := pcRows(doc, "todos")
+	if len(rows) >= 500 {
+		return nil, nil, pcFail(400, "A project can hold at most 500 todos")
+	}
+	id := pcTrim(b["id"])
+	if id == "" || pcFind(rows, id) >= 0 {
+		id = pcUUID()
+	}
+	row := links.apply(pcObject{"id": id, "text": text, "completed": b["completed"] == true, "createdAt": pcNow()})
+	next, err := s.saveTodos(doc, pcInsertTodo(rows, row))
+	return row, next, err
+}
+
+func (s *pcStore) changeTodo(b pcObject) (pcObject, error) {
+	id := pcTrim(s.call.Item)
+	if id == "" {
+		return nil, pcFail(400, "todoId is required")
+	}
+	links, err := pcLinksOf(b)
+	if err != nil {
+		return nil, err
+	}
+	given, edit := b["text"]
+	done, complete := b["completed"]
+	if !edit && !complete && links.plan == nil && !links.set {
+		return nil, pcFail(400, "text, completed, planId or dependsOn is required")
+	}
+	text := ""
+	if edit {
+		if text, err = pcTodoText(given); err != nil {
+			return nil, err
+		}
+	}
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	rows := pcRows(doc, "todos")
+	i := pcFind(rows, id)
+	if i < 0 {
+		return nil, pcFail(404, "Todo not found")
+	}
+	row := links.apply(rows[i].(pcObject))
+	if edit {
+		row["text"] = text
+	}
+	if complete && done != row["completed"] {
+		row["completed"] = done
+		return s.saveTodos(doc, pcInsertTodo(pcWithout(rows, i), row))
+	}
+	return s.saveTodos(doc, pcSwap(rows, i, row))
+}
+
+func (s *pcStore) dropTodo() (pcObject, error) {
+	id := pcTrim(s.call.Item)
+	if id == "" {
+		return nil, pcFail(400, "todoId is required")
+	}
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	rows := pcRows(doc, "todos")
+	i := pcFind(rows, id)
+	if i < 0 {
+		return nil, pcFail(404, "Todo not found")
+	}
+	next := pcWith(doc, "todos", pcUndepended(rows, pcWithout(rows, i)))
+	return next, s.write(next)
+}
+
+func (s *pcStore) addNote(b pcObject) (pcObject, error) {
+	body := pcTrim(pcClip(pcString(b["body"]), 3000))
+	if body == "" {
+		return nil, pcFail(0, "body is required")
+	}
+	links, err := pcLinksOf(pcOnly(b, "planId"))
+	if err != nil {
+		return nil, err
+	}
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	rows := pcRows(doc, "notes")
+	if len(rows) >= 200 {
+		return nil, pcFail(400, "A project can hold at most 200 notes")
+	}
+	now := pcNow()
+	row := pcObject{"id": pcUUID(), "body": body, "createdAt": now, "updatedAt": now, "source": "manual", "pinned": false}
+	if pcSource(b["source"]) {
+		row["source"] = b["source"]
+	}
+	if origin := pcOrigin(b["origin"]); origin != nil {
+		row["origin"] = origin
+	}
+	return s.saveNote(doc, links.apply(row), slices.Insert(slices.Clone(rows), 0, any(nil)), 0)
+}
+
+func (s *pcStore) saveNote(doc, row pcObject, rows []any, i int) (pcObject, error) {
+	if err := s.checkPlans(doc, pcRows(doc, "notes"), []any{row}); err != nil {
+		return nil, err
+	}
+	next := pcWith(doc, "notes", pcSwap(rows, i, row))
+	if err := s.write(next); err != nil {
+		return nil, err
+	}
+	return pcObject{"note": row, "context": next}, nil
+}
+
+func pcOnly(b pcObject, keys ...string) pcObject {
+	out := pcObject{}
+	for _, key := range keys {
+		if v, ok := b[key]; ok {
+			out[key] = v
+		}
+	}
+	return out
+}
+
+func (s *pcStore) changeNote(b pcObject) (pcObject, error) {
+	id := pcTrim(s.call.Item)
+	if id == "" {
+		return nil, pcFail(0, "noteId is required")
+	}
+	links, err := pcLinksOf(pcOnly(b, "planId"))
+	if err != nil {
+		return nil, err
+	}
+	text, edit := b["body"].(string)
+	pin, pinned := b["pinned"].(bool)
+	if !edit && !pinned && links.plan == nil {
+		return nil, pcFail(0, "body, pinned or planId is required")
+	}
+	body := pcTrim(pcClip(text, 3000))
+	if edit && body == "" {
+		return nil, pcFail(0, "body is required")
+	}
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	rows := pcRows(doc, "notes")
+	i := pcFind(rows, id)
+	if i < 0 {
+		return nil, pcFail(404, "Note not found")
+	}
+	row := links.apply(rows[i].(pcObject))
+	if expected, ok := b["expectedBody"]; ok && expected != row["body"] {
+		return nil, pcFail(409, "Project note changed; reload before saving")
+	}
+	if edit {
+		row["body"], row["updatedAt"] = body, pcNow()
+	}
+	if pinned {
+		row["pinned"] = pin
+	}
+	return s.saveNote(doc, row, rows, i)
+}
+
+func (s *pcStore) dropNote() (pcObject, error) {
+	id := pcTrim(s.call.Item)
+	if id == "" {
+		return nil, pcFail(0, "noteId is required")
+	}
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	rows := pcRows(doc, "notes")
+	i := pcFind(rows, id)
+	if i < 0 {
+		return nil, pcFail(404, "Note not found")
+	}
+	next := pcWith(doc, "notes", pcWithout(rows, i))
+	return next, s.write(next)
+}
+
+var pcNoPlan = pcFail(404, "Plan not found")
+
+// The folder of a plan and its file there.
+func (s *pcStore) planPath(row pcObject) (string, error) {
+	folder := s.path("plans")
+	if row["shared"] == true {
+		dir, err := s.team()
+		if err != nil {
+			return "", err
+		}
+		if dir == "" {
+			return "", pcNoPlan
+		}
+		folder = dir
+	}
+	return filepath.Join(folder, pcString(row["file"])), nil
+}
+
+func (s *pcStore) openPlan() (pcObject, error) {
+	id := pcTrim(s.call.Item)
+	if id == "" {
+		return nil, pcFail(0, "planId is required")
+	}
+	row := pcObject{"id": id, "file": pcTeamFile(id), "shared": true, "createdAt": json.Number("0")}
+	if row["file"] == "" {
+		doc, err := s.read()
+		if err != nil {
+			return nil, err
+		}
+		i := pcFind(pcRows(doc, "plans"), id)
+		if i < 0 {
+			return nil, pcNoPlan
+		}
+		row = pcRows(doc, "plans")[i].(pcObject)
+	}
+	path, err := s.planPath(row)
+	if err != nil {
+		return nil, err
+	}
+	raw, there, err := pcReadPlan(path)
+	if err != nil {
+		return nil, err
+	}
+	if !there {
+		return nil, pcNoPlan
+	}
+	title, body := pcMarkdown(raw)
+	return pcObject{"id": id, "file": row["file"], "path": path, "createdAt": row["createdAt"], "title": title, "body": body, "raw": raw, "source": pcPublic(row)["source"]}, nil
+}
+
+// Written in place: an editor or Git that holds the file keeps it.
+func pcWritePlan(path, raw string, expected any) error {
+	f, _, err := pcPlanFile(path, os.O_RDWR)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
-	d := int(root.Fd())
-	if create {
-		if !r.call.Writable {
-			return pcDenied
-		}
-		if err = plat.Mkdirat(d, ".openchamber", 0700); err == nil {
-			if err = pcSync(root); err != nil {
-				return err
-			}
-		} else if err != syscall.EEXIST {
+	if f == nil {
+		return pcNoPlan
+	}
+	defer f.Close()
+	if expected != nil {
+		text, whole, err := pcPlanText(f)
+		if err != nil {
 			return err
 		}
+		if !whole || text != expected {
+			return pcFail(409, "Plan changed; reload before saving")
+		}
 	}
-	r.dir, err = pcChild(root, ".openchamber")
-	if err == syscall.ENOENT && !create {
-		return nil
+	if err = f.Truncate(0); err == nil {
+		_, err = f.WriteAt([]byte(raw), 0)
 	}
 	return err
 }
 
-func pcEmpty() pcObject { return pcObject{"version": 1, "notes": []any{}, "todos": []any{}} }
-func (r *pcRepository) read() error {
-	r.entries = pcEmpty()
-	if r.dir == nil {
-		if err := r.open(false); err != nil {
-			return err
+func (s *pcStore) savePlan(b pcObject) (pcObject, error) {
+	id := pcTrim(s.call.Item)
+	if id == "" {
+		return nil, pcFail(0, "planId is required")
+	}
+	expected, guarded := b["expectedRaw"]
+	if _, ok := expected.(string); guarded && !ok {
+		return nil, pcFail(400, "expectedRaw must be a string")
+	}
+	raw := pcString(b["raw"])
+	if len(raw) > pcPlanBytes {
+		return nil, pcFail(400, "Plan markdown is too large")
+	}
+	title, body := pcMarkdown(raw)
+	var out pcObject
+	if file := pcTeamFile(id); file != "" {
+		dir, err := s.team()
+		if err == nil && dir == "" {
+			err = pcNoPlan
+		}
+		if err == nil {
+			err = pcWritePlan(filepath.Join(dir, file), raw, expected)
+		}
+		if err != nil {
+			return nil, err
+		}
+		s.changed = true
+		if out, err = s.shown(id, pcObject{"id": id, "file": file, "title": title, "createdAt": pcNow(), "pinned": false, "shared": true}); err != nil {
+			return nil, err
+		}
+	} else {
+		doc, err := s.read()
+		if err != nil {
+			return nil, err
+		}
+		rows := pcRows(doc, "plans")
+		i := pcFind(rows, id)
+		if i < 0 {
+			return nil, pcNoPlan
+		}
+		row := maps.Clone(rows[i].(pcObject))
+		path, err := s.planPath(row)
+		if err == nil {
+			err = pcWritePlan(path, raw, expected)
+		}
+		if err != nil {
+			return nil, err
+		}
+		before, _ := pcOr(row["updatedAt"], "0").Float64()
+		row["title"], row["updatedAt"] = title, pcNumber(max(float64(time.Now().UnixMilli()), before+1))
+		if err = s.write(pcWith(doc, "plans", pcSwap(rows, i, row))); err != nil {
+			return nil, err
+		}
+		if out, err = s.shown(id, row); err != nil {
+			return nil, err
 		}
 	}
-	if r.dir == nil {
-		return nil
-	}
-	var err error
-	r.raw, err = pcSharedRead(r.dir, pcEntries, 16<<20)
-	if err != nil || r.raw == nil {
-		return err
-	}
-	doc := pcDecode(r.raw)
-	if doc == nil {
-		return pcMalformed
-	}
-	if v, ok := doc["version"]; ok && v != json.Number("1") {
-		return pcMalformed
-	}
-	for k, limit := range map[string]int{"notes": 200, "todos": 500} {
-		if _, ok := doc[k]; !ok {
-			doc[k] = []any{}
-		}
-		rows, ok := doc[k].([]any)
-		if !ok || len(rows) > limit {
-			return pcMalformed
-		}
-		seen := map[string]bool{}
-		for _, v := range rows {
-			row, _ := v.(pcObject)
-			id := pcString(row["id"])
-			if !pcID.MatchString(id) || seen[id] {
-				return pcMalformed
-			}
-			seen[id] = true
-		}
-	}
-	r.entries = doc
-	return nil
+	out["title"], out["body"], out["raw"] = title, body, raw
+	return out, nil
 }
 
-func (r *pcRepository) write(doc pcObject) error {
-	next := maps.Clone(r.entries)
-	next["notes"], next["todos"] = doc["notes"], doc["todos"]
-	before := pcDecode(r.raw)
-	if r.raw == nil {
-		before = pcEmpty()
+var pcMarks = regexp.MustCompile("[`*_#>\\[\\](){}.!?,:;\"']")
+var pcSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+func (s *pcStore) addPlan(b pcObject) (pcObject, error) {
+	title := pcTitle(b["title"])
+	if title == "" {
+		title = "Plan"
 	}
-	for _, k := range []string{"notes", "todos"} {
-		if _, ok := before[k]; !ok {
-			before[k] = []any{}
+	body := pcTrim(pcClip(pcString(b["body"]), 200000))
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	rows := pcRows(doc, "plans")
+	if len(rows) >= 500 {
+		return nil, pcFail(400, "A project can hold at most 500 personal plans")
+	}
+	now := pcNow()
+	slug := strings.Trim(pcSlug.ReplaceAllString(pcMarks.ReplaceAllString(strings.ToLower(title), ""), "-"), "-")
+	if slug == "" {
+		slug = "plan"
+	}
+	base := string(now) + "-" + slug
+	taken := map[string]bool{}
+	for _, v := range rows {
+		if row := v.(pcObject); row["shared"] != true {
+			taken[pcString(row["file"])] = true
 		}
 	}
-	if reflect.DeepEqual(next, before) {
-		return nil
+	file := base + ".md"
+	for n := 1; taken[file]; n++ {
+		file = fmt.Sprintf("%s-%d.md", base, n)
 	}
-	if !r.call.Writable {
-		return pcDenied
+	raw := "# " + title + "\n"
+	if body != "" {
+		raw += "\n" + body
 	}
-	if r.dir == nil {
-		if err := r.open(true); err != nil {
-			return err
+	path := s.path("plans", file)
+	if err = os.MkdirAll(filepath.Dir(path), 0777); err != nil {
+		return nil, pcNode(err, "mkdir", filepath.Dir(path))
+	}
+	if err = os.WriteFile(path, []byte(raw), 0666); err != nil {
+		return nil, pcNode(err, "open", path)
+	}
+	row := pcObject{"id": pcUUID(), "file": file, "title": title, "createdAt": now, "pinned": false}
+	if err = s.write(pcWith(doc, "plans", slices.Insert(slices.Clone(rows), 0, any(row)))); err != nil {
+		return nil, err
+	}
+	return s.shown(pcString(row["id"]), row)
+}
+
+func (s *pcStore) pinPlan(pinned bool) (pcObject, error) {
+	id := pcTrim(s.call.Item)
+	if id == "" {
+		return nil, pcFail(0, "planId is required")
+	}
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	rows := pcRows(doc, "plans")
+	i := pcFind(rows, id)
+	if i < 0 {
+		return nil, pcNoPlan
+	}
+	row := maps.Clone(rows[i].(pcObject))
+	row["pinned"] = pinned
+	if err = s.write(pcWith(doc, "plans", pcSwap(rows, i, row))); err != nil {
+		return nil, err
+	}
+	return s.shown(id, row)
+}
+
+func pcSession(doc pcObject, id string, link any) pcObject {
+	sessions := maps.Clone(doc["planSessions"].(pcObject))
+	delete(sessions, id)
+	if link != nil {
+		sessions[id] = link
+	}
+	doc = maps.Clone(doc)
+	doc["planSessions"] = sessions
+	return doc
+}
+
+// Notes and todos let go of a plan that is gone.
+func pcUnlinked(doc pcObject, id string) (pcObject, bool) {
+	found := false
+	for _, kind := range []string{"notes", "todos"} {
+		rows := slices.Clone(pcRows(doc, kind))
+		for i, v := range rows {
+			if row := v.(pcObject); row["planId"] == id {
+				found = true
+				row = maps.Clone(row)
+				delete(row, "planId")
+				delete(row, "dependsOn")
+				rows[i] = row
+			}
+		}
+		doc = pcWith(doc, kind, rows)
+	}
+	return doc, found
+}
+
+func (s *pcStore) dropPlan() (pcObject, error) {
+	id := pcTrim(s.call.Item)
+	if id == "" {
+		return nil, pcFail(0, "planId is required")
+	}
+	if file := pcTeamFile(id); file != "" {
+		dir, err := s.team()
+		if err != nil {
+			return nil, err
+		}
+		path := filepath.Join(dir, file)
+		if _, err = os.Lstat(path); dir == "" || err != nil {
+			if _, err = s.view(); err != nil {
+				return nil, err
+			}
+			return nil, pcNoPlan
+		}
+		doc, err := s.read()
+		if err != nil {
+			return nil, err
+		}
+		if err = os.Remove(path); err != nil {
+			return nil, pcNode(err, "rm", path)
+		}
+		s.changed = true
+		next, linked := pcUnlinked(doc, id)
+		if linked || doc["planSessions"].(pcObject)[id] != nil {
+			if err = s.write(pcSession(next, id, nil)); err != nil {
+				return nil, err
+			}
+		}
+		return s.view()
+	}
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	rows := pcRows(doc, "plans")
+	i := pcFind(rows, id)
+	if i < 0 {
+		if _, err = s.view(); err != nil {
+			return nil, err
+		}
+		return nil, pcNoPlan
+	}
+	path, err := s.planPath(rows[i].(pcObject))
+	if err != nil && err != pcNoPlan {
+		return nil, err
+	}
+	next, linked := pcUnlinked(doc, id)
+	if linked && s.file != "" {
+		if err = s.write(next); err != nil {
+			return nil, err
+		}
+		s.again = true
+	}
+	if err = s.write(pcSession(pcWith(next, "plans", pcWithout(rows, i)), id, nil)); err != nil {
+		return nil, err
+	}
+	if path != "" {
+		if err = os.Remove(path); err != nil && !pcGone(err) && !errors.Is(err, syscall.ENOTDIR) {
+			return nil, pcNode(err, "rm", path)
 		}
 	}
-	raw, err := json.Marshal(next)
-	if err != nil || len(raw) > 16<<20 {
-		return pcUnavailable
+	return s.view()
+}
+
+// Moves a plan under a name that is free where it goes.
+func pcMovePlan(from, dir string, taken map[string]bool) (string, error) {
+	if err := os.MkdirAll(dir, 0777); err != nil {
+		return "", pcNode(err, "mkdir", dir)
 	}
-	if err = pcSharedReplace(r.dir, pcEntries, r.raw, raw); err != nil {
-		return err
+	file := filepath.Base(from)
+	base := strings.TrimSuffix(file, ".md")
+	for n := 1; ; n++ {
+		if _, err := os.Lstat(filepath.Join(dir, file)); err != nil && !taken[file] {
+			break
+		}
+		file = fmt.Sprintf("%s-%d.md", base, n)
 	}
-	return pcSync(r.dir)
+	to := filepath.Join(dir, file)
+	err := os.Rename(from, to)
+	if errors.Is(err, syscall.EXDEV) {
+		var raw []byte
+		var f *os.File
+		if raw, err = os.ReadFile(from); err == nil {
+			if f, err = os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666); err == nil {
+				if _, err = f.Write(raw); err == nil {
+					err = f.Close()
+				}
+				if err == nil {
+					err = os.Remove(from)
+				}
+			}
+		}
+	}
+	if err != nil {
+		return "", pcNode(err, "rename", from)
+	}
+	return file, nil
+}
+
+func (s *pcStore) sharePlan() (pcObject, error) {
+	id := pcTrim(s.call.Item)
+	if id == "" {
+		return nil, pcFail(0, "planId is required")
+	}
+	dir, err := s.team()
+	if err != nil {
+		return nil, err
+	}
+	if dir == "" {
+		return nil, pcFail(0, "shared plans folder is required")
+	}
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	rows := pcRows(doc, "plans")
+	i := pcFind(rows, id)
+	if i < 0 || rows[i].(pcObject)["shared"] == true {
+		return nil, pcNoPlan
+	}
+	row := maps.Clone(rows[i].(pcObject))
+	from := s.path("plans", pcString(row["file"]))
+	if _, err = os.Stat(from); err != nil {
+		return nil, pcNoPlan
+	}
+	if row["file"], err = pcMovePlan(from, dir, nil); err != nil {
+		return nil, err
+	}
+	row["shared"] = true
+	if err = s.write(pcWith(doc, "plans", pcSwap(rows, i, row))); err != nil {
+		return nil, err
+	}
+	return s.shown(id, nil)
+}
+
+func (s *pcStore) unsharePlan() (pcObject, error) {
+	id := pcTrim(s.call.Item)
+	if id == "" {
+		return nil, pcFail(0, "planId is required")
+	}
+	dir, err := s.team()
+	if err != nil {
+		return nil, err
+	}
+	if dir == "" {
+		return nil, pcNoPlan
+	}
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	rows := pcRows(doc, "plans")
+	taken := map[string]bool{}
+	for _, v := range rows {
+		if row := v.(pcObject); row["shared"] != true {
+			taken[pcString(row["file"])] = true
+		}
+	}
+	i := pcFind(rows, id)
+	own := i >= 0 && rows[i].(pcObject)["shared"] == true
+	file := pcTeamFile(id)
+	if own {
+		file = pcString(rows[i].(pcObject)["file"])
+	}
+	if file == "" {
+		return nil, pcNoPlan
+	}
+	raw, there, err := pcReadPlan(filepath.Join(dir, file))
+	if err != nil {
+		return nil, err
+	}
+	if !there {
+		return nil, pcNoPlan
+	}
+	if file, err = pcMovePlan(filepath.Join(dir, file), s.path("plans"), taken); err != nil {
+		return nil, err
+	}
+	title, _ := pcMarkdown(raw)
+	row := pcObject{"id": pcUUID(), "createdAt": pcNow(), "pinned": false}
+	if own {
+		row = maps.Clone(rows[i].(pcObject))
+	}
+	row["file"], row["title"], row["shared"] = file, title, false
+	next := doc
+	if own {
+		next = pcWith(next, "plans", pcSwap(rows, i, row))
+	} else {
+		next = pcWith(next, "plans", slices.Insert(slices.Clone(rows), 0, any(row)))
+		if link := doc["planSessions"].(pcObject)[id]; link != nil {
+			next = pcSession(pcSession(next, id, nil), pcString(row["id"]), link)
+		}
+		for _, kind := range []string{"notes", "todos"} {
+			entries := slices.Clone(pcRows(next, kind))
+			for i, v := range entries {
+				if entry := v.(pcObject); entry["planId"] == id {
+					entry = maps.Clone(entry)
+					entry["planId"] = row["id"]
+					entries[i] = entry
+				}
+			}
+			next = pcWith(next, kind, entries)
+		}
+	}
+	if err = s.write(next); err != nil {
+		return nil, err
+	}
+	return s.shown(pcString(row["id"]), row)
+}
+
+func (s *pcStore) linkPlan(session any) (pcObject, error) {
+	id := pcTrim(s.call.Item)
+	if id == "" {
+		return nil, pcFail(0, "planId is required")
+	}
+	chat := pcTrim(session)
+	if session != nil && chat == "" {
+		return nil, pcFail(400, "sessionId is required")
+	}
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	there, err := s.planExists(doc, id)
+	if err != nil {
+		return nil, err
+	}
+	if !there {
+		return nil, pcNoPlan
+	}
+	var link any
+	if chat != "" {
+		link = pcObject{"sessionId": chat, "linkedAt": pcNow()}
+	}
+	if link != nil || doc["planSessions"].(pcObject)[id] != nil {
+		if err = s.write(pcSession(doc, id, link)); err != nil {
+			return nil, err
+		}
+	}
+	out, err := s.shown(id, nil)
+	if err == nil && out["plan"] == nil {
+		return nil, pcNoPlan
+	}
+	return out, err
 }
 
 func pcMerge(into, from []any) []any {
 	out := slices.Clone(into)
 	for _, v := range from {
-		item := v.(pcObject)
-		i := pcFind(out, pcString(item["id"]))
+		i := pcFind(into, pcString(v.(pcObject)["id"]))
 		if i < 0 {
 			out = append(out, v)
 			continue
 		}
-		kept, ok := out[i].(pcObject)["updatedAt"].(json.Number)
-		moved, also := item["updatedAt"].(json.Number)
-		if ok && also {
-			old, _ := kept.Float64()
-			newer, _ := moved.Float64()
-			if old > newer {
-				continue
-			}
+		kept, known := pcStamp(into[i].(pcObject)["updatedAt"])
+		moved, also := pcStamp(v.(pcObject)["updatedAt"])
+		old, _ := kept.Float64()
+		newer, _ := moved.Float64()
+		if !known || !also || old <= newer {
+			out[i] = v
 		}
-		out[i] = v
 	}
 	return out
 }
 
-// Symlinked project stores may share the same personal context. Leave it
-// intact when exclusivity cannot be established.
-func (r *pcRepository) exclusive() bool {
-	list, err := r.projects.ReadDir(-1)
+// Another project folder may be the same one behind a link.
+func (s *pcStore) alone() bool {
+	root, err := filepath.EvalSymlinks(s.dir)
 	if err != nil {
 		return false
 	}
-	for _, e := range list {
-		if e.Type()&os.ModeSymlink != 0 {
-			return false
-		}
-		if !e.IsDir() || e.Name() == r.call.Scope {
+	owner := pcStem(s.call.Storage)
+	real, err := filepath.EvalSymlinks(s.path("context.json"))
+	if err != nil || real != filepath.Join(root, owner, "context.json") {
+		return false
+	}
+	here, err := os.Stat(real)
+	if err != nil {
+		return false
+	}
+	peers, err := os.ReadDir(root)
+	if err != nil {
+		return false
+	}
+	for _, peer := range peers {
+		if peer.Name() == owner || !peer.IsDir() && peer.Type()&fs.ModeSymlink == 0 {
 			continue
 		}
-		f, err := archiveDir(r.projects, e.Name(), false)
-		if err != nil {
-			return false
-		}
-		_, err = pcRead(f, "context.json", 16<<20)
-		f.Close()
-		if err != nil {
+		other, err := os.Stat(filepath.Join(root, peer.Name(), "context.json"))
+		if err == nil && os.SameFile(other, here) || err != nil && !pcGone(err) && !errors.Is(err, syscall.ENOTDIR) {
 			return false
 		}
 	}
 	return true
 }
 
-func (r *pcRepository) move(s *pcStore, on bool) int {
-	if on && !r.call.Writable {
-		return 403
+// Notes and todos go into the repository or back. The switch itself is saved
+// between writing them there and clearing them here.
+func (s *pcStore) move(on bool, file string, commit func() error) error {
+	if on && file == "" {
+		return pcFail(0, "project checkout not found")
 	}
-	if s.load() != nil {
-		return 503
+	local, err := s.local()
+	if err != nil {
+		return err
 	}
-	if err := r.read(); err != nil && (on || err != pcMalformed) {
-		return pcStorageStatus(err)
+	team := pcObject{"notes": []any{}, "todos": []any{}}
+	if file != "" {
+		found, err := pcTeamEntries(file, pcNow())
+		if bad, ok := err.(*pcError); err != nil && (on || !ok || bad.code == "") {
+			return err
+		}
+		if found != nil {
+			team = found
+		}
 	}
-	from, into := s.doc, r.entries
+	from, into := local, team
 	if !on {
-		from, into = into, from
+		from, into = team, local
 	}
-	merged := pcObject{}
-	for k, limit := range map[string]int{"notes": 200, "todos": 500} {
-		rows := pcMerge(into[k].([]any), from[k].([]any))
-		if len(rows) > limit {
-			return 400
+	merged := pcObject{"notes": pcMerge(pcRows(into, "notes"), pcRows(from, "notes")), "todos": pcMerge(pcRows(into, "todos"), pcRows(from, "todos"))}
+	if len(pcRows(merged, "notes")) > 200 || len(pcRows(merged, "todos")) > 500 {
+		return pcFail(400, "Together they exceed 200 notes or 500 todos")
+	}
+	keep := func(notes, todos any) error {
+		return pcReplace(s.path("context.json"), pcPretty(pcObject{"version": json.Number("2"), "notes": notes, "todos": todos, "plans": local["plans"], "planSessions": local["planSessions"]}), true)
+	}
+	if !on {
+		if err = keep(merged["notes"], merged["todos"]); err == nil {
+			err = commit()
 		}
-		merged[k] = rows
-	}
-	// Stage the destination before committing the checkout flag. If that
-	// commit fails, retries merge by id from the still authoritative store.
-	if on {
-		if err := r.write(merged); err != nil {
-			return pcStorageStatus(err)
+		if err == nil {
+			pcSwitches[s.call.Id]++
+			s.changed = true
 		}
-		r.settings[pcOption] = true
-	} else {
-		s.doc["notes"], s.doc["todos"] = merged["notes"], merged["todos"]
-		if err := s.save(); err != nil {
-			return pcStorageStatus(err)
-		}
-		delete(r.settings, pcOption)
+		return err
 	}
-	raw, err := json.Marshal(r.settings)
-	if err != nil || len(raw) > 8<<20 {
-		return 503
-	}
-	if err = pcReplace(r.projects, r.call.Checkout+".json", r.configRaw, raw); err != nil {
-		return pcStorageStatus(err)
-	}
-	pcGeneration.Add(1)
-	if pcSync(r.projects) != nil {
-		return 503
-	}
-	if on && (len(s.rows("notes"))+len(s.rows("todos")) > 0) && r.exclusive() {
-		s.doc["notes"], s.doc["todos"] = []any{}, []any{}
-		if err = s.save(); err != nil {
-			return pcStorageStatus(err)
+	if !bytes.Equal(pcCompact(team), pcCompact(merged)) {
+		merged["version"] = json.Number("1")
+		if err = pcReplace(file, pcPretty(merged), false); err != nil {
+			return err
 		}
 	}
-	return 201
-}
-
-func pcSetupText(v any, limit int) string {
-	return pcClip(strings.TrimSpace(pcString(v)), limit)
+	if err = commit(); err != nil {
+		return err
+	}
+	pcSwitches[s.call.Id]++
+	s.changed = true
+	if len(pcRows(local, "notes"))+len(pcRows(local, "todos")) > 0 && !s.call.Shared && s.alone() {
+		return keep([]any{}, []any{})
+	}
+	return nil
 }
 
 func pcList(v any) []any {
@@ -1626,12 +2403,211 @@ func pcList(v any) []any {
 	return a
 }
 
+// What setup.json owns. Early versions kept it in the project's own file.
+var pcSetupKeys = strings.Fields("setup-worktree setup-worktree-wait setupWorktreeMode teardownWorktree createWorktreeCommand projectActions projectActionsPrimaryId draftStarters hiddenSharedActionIds sharedTrust projectPath")
+var pcSharedKeys = strings.Fields("version setupWorktree setupWorktreeWait teardownWorktree projectActions draftStarters plansDir")
+
+func pcOwn(key string) bool { return slices.Contains(pcSetupKeys, key) }
+
+func (s *pcStore) checkoutPath() string { return filepath.Join(s.dir, pcStem(s.call.Id)+".json") }
+
+// nil means no such file. A value that is no object counts as an empty one.
+func pcSetupDoc(path string) (*pcDoc, error) {
+	raw, err := pcReadFile(path)
+	if pcGone(err) || errors.Is(err, syscall.ENAMETOOLONG) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, pcNode(err, "open", path)
+	}
+	doc, err := pcDocument(raw)
+	if doc == nil && err == nil {
+		doc = &pcDoc{}
+	}
+	return doc, err
+}
+
+func (s *pcStore) checkout() (*pcDoc, error) {
+	doc, err := pcSetupDoc(s.checkoutPath())
+	if doc == nil && err == nil && pcStem(s.call.Id) != s.call.Id {
+		doc, err = pcSetupDoc(filepath.Join(s.dir, s.call.Id+".json"))
+	}
+	if doc == nil && err == nil {
+		doc = &pcDoc{}
+	}
+	return doc, err
+}
+
+func (s *pcStore) saveCheckout(doc *pcDoc) error {
+	err := pcReplace(s.checkoutPath(), doc.pretty(), false)
+	if err == nil && pcStem(s.call.Id) != s.call.Id {
+		os.Remove(filepath.Join(s.dir, s.call.Id+".json"))
+	}
+	return err
+}
+
+func (s *pcStore) personal() (doc *pcDoc, early bool, err error) {
+	if s.bad != nil {
+		return nil, false, s.bad
+	}
+	if doc, err = pcSetupDoc(s.path("setup.json")); doc == nil && err == nil {
+		early = true
+		doc, err = s.checkout()
+	}
+	if err != nil {
+		return nil, early, err
+	}
+	return doc.only(pcOwn), early, nil
+}
+
+func (s *pcStore) setupFile() (*pcDoc, error) {
+	doc, _, err := s.personal()
+	if err != nil {
+		return nil, err
+	}
+	checkout, err := s.checkout()
+	if err == nil && checkout.get("notesTodosInRepository") == true {
+		doc.set("notesTodosInRepository", true)
+	}
+	return doc, err
+}
+
+// Setup that still lies in the project's own file leaves it.
+func (s *pcStore) clearEarly() error {
+	doc, err := s.checkout()
+	if err != nil || !slices.ContainsFunc(pcSetupKeys, doc.has) {
+		return err
+	}
+	return s.saveCheckout(doc.only(func(key string) bool { return !pcOwn(key) }))
+}
+
+var pcEncoded = regexp.MustCompile(`^path_[A-Za-z0-9_-]+$`)
+
+func (s *pcStore) project(setup *pcDoc) string {
+	if pcEncoded.MatchString(s.call.Id) {
+		code := s.call.Id[5:]
+		if len(code)%4 == 1 {
+			code = code[:len(code)-1]
+		}
+		if raw, err := base64.RawURLEncoding.DecodeString(code); err == nil && len(raw) > 0 {
+			return strings.ToValidUTF8(string(raw), "\uFFFD")
+		}
+	}
+	return pcTrim(setup.get("projectPath"))
+}
+
+// .openchamber/project.json as read: status missing, ok or invalid.
+type pcSharedFile struct {
+	status, reason string
+	unread         bool
+	doc            *pcDoc
+	config         pcObject
+}
+
+func pcSharedEmpty() pcObject {
+	return pcObject{"setupWorktree": []any{}, "setupWorktreeWait": nil, "teardownWorktree": []any{}, "projectActions": []any{}, "draftStarters": []any{}, "plansDir": nil}
+}
+
+func pcReadShared(project string) pcSharedFile {
+	if project == "" {
+		return pcSharedFile{status: "missing", config: pcSharedEmpty()}
+	}
+	path := filepath.Join(project, ".openchamber", "project.json")
+	raw, err := pcReadFile(path)
+	if pcGone(err) {
+		return pcSharedFile{status: "missing", config: pcSharedEmpty()}
+	}
+	out := pcSharedFile{status: "invalid", config: pcSharedEmpty()}
+	if err != nil {
+		out.reason, out.unread = pcNode(err, "open", path).Error(), true
+		return out
+	}
+	doc, err := pcDocument(raw)
+	if err != nil {
+		out.reason = "invalid JSON: " + err.Error()
+		return out
+	}
+	if doc == nil {
+		out.reason = "not an object"
+		return out
+	}
+	if n, ok := doc.get("version").(json.Number); !ok || pcOr(n, "") != "1" {
+		out.reason = "unsupported version undefined"
+		if doc.has("version") {
+			out.reason = "unsupported version " + string(pcCompact(doc.get("version")))
+		}
+		return out
+	}
+	out.doc = doc
+	patch := pcObject{}
+	for _, key := range pcSharedKeys {
+		if doc.has(key) {
+			patch[key] = doc.get(key)
+		}
+	}
+	for _, key := range pcSharedKeys[1:] {
+		v, ok := patch[key]
+		_, list := v.([]any)
+		_, wait := v.(bool)
+		switch {
+		case !ok:
+		case key == "setupWorktreeWait" && !wait:
+			out.reason = "setupWorktreeWait must be a boolean"
+		case key == "plansDir" && v != nil && pcPlansDir(v) == "":
+			out.reason = "plansDir must be a relative path inside the repository"
+		case key != "setupWorktreeWait" && key != "plansDir" && !list:
+			out.reason = key + " must be an array"
+		}
+		if out.reason != "" {
+			return out
+		}
+	}
+	out.status = "ok"
+	pcPatchShared(out.config, patch)
+	return out
+}
+
+func pcPlansDir(v any) string {
+	raw := strings.ReplaceAll(pcTrim(v), `\`, "/")
+	if strings.HasPrefix(raw, "/") || len(raw) > 1 && raw[1] == ':' && (raw[0]|32) >= 'a' && (raw[0]|32) <= 'z' {
+		return ""
+	}
+	parts := slices.DeleteFunc(strings.Split(raw, "/"), func(part string) bool { return part == "" || part == "." })
+	if slices.Contains(parts, "..") {
+		return ""
+	}
+	return strings.Join(parts, "/")
+}
+
+func (f pcSharedFile) plansDir() (string, error) {
+	rel := ""
+	if f.status == "ok" {
+		rel = pcString(f.config["plansDir"])
+	}
+	if f.status == "invalid" {
+		if f.doc == nil || f.doc.get("plansDir") != nil {
+			if f.doc != nil {
+				rel = pcPlansDir(f.doc.get("plansDir"))
+			}
+			if rel == "" {
+				return "", pcFail(0, ".openchamber/project.json is invalid: %s", f.reason)
+			}
+		}
+	}
+	if rel == "" {
+		rel = ".openchamber/plans"
+	}
+	return rel, nil
+}
+
+func pcSetupText(v any, limit int) string { return pcClip(pcTrim(v), limit) }
+
 func pcSetupRows(key string, value any) []any {
 	out := []any{}
 	seen := map[string]bool{}
 	for _, entry := range pcList(value) {
 		row, _ := entry.(pcObject)
-		name := strings.TrimSpace(pcString(row["name"]))
+		name := pcTrim(row["name"])
 		switch key {
 		case "draftStarters":
 			kind := pcString(row["type"])
@@ -1641,13 +2617,13 @@ func pcSetupRows(key string, value any) []any {
 				out = append(out, pcObject{"type": kind, "name": name})
 			}
 		case "projectActions":
-			id, command := strings.TrimSpace(pcString(row["id"])), pcSetupText(row["command"], 4000)
+			id, command := pcTrim(row["id"]), pcSetupText(row["command"], 4000)
 			if id == "" || seen[id] || command == "" || name == "" {
 				continue
 			}
 			seen[id] = true
-			action := pcObject{"id": id, "name": pcClip(name, 80), "command": command}
-			if icon := strings.TrimSpace(pcString(row["icon"])); icon != "" {
+			action := pcObject{"id": id, "name": pcClip(name, 80), "command": command, "icon": nil}
+			if icon := pcTrim(row["icon"]); icon != "" {
 				action["icon"] = icon
 			}
 			for field, limit := range map[string]int{"openUrl": 2000, "desktopOpenSshForward": 300} {
@@ -1661,10 +2637,10 @@ func pcSetupRows(key string, value any) []any {
 			if row["runIn"] == "parent" {
 				action["runIn"] = "parent"
 			}
-			platforms := []string{}
+			platforms := []any{}
 			for _, raw := range pcList(row["platforms"]) {
-				p := strings.ToLower(strings.TrimSpace(pcString(raw)))
-				if (p == "linux" || p == "macos" || p == "windows") && !slices.Contains(platforms, p) {
+				p := strings.ToLower(pcTrim(raw))
+				if (p == "linux" || p == "macos" || p == "windows") && !slices.Contains(platforms, any(p)) {
 					platforms = append(platforms, p)
 				}
 			}
@@ -1673,7 +2649,7 @@ func pcSetupRows(key string, value any) []any {
 			}
 			out = append(out, action)
 		case "hiddenSharedActionIds":
-			if id := strings.TrimSpace(pcString(entry)); id != "" && !seen[id] {
+			if id := pcTrim(entry); id != "" && !seen[id] {
 				seen[id] = true
 				out = append(out, id)
 			}
@@ -1689,278 +2665,795 @@ func pcSetupRows(key string, value any) []any {
 	return out
 }
 
-// Only setup keys can enter the file from a request. Preserve other owners'
-// entries (including magic prompts) from the locked disk snapshot.
-func pcPatchSetup(c pcCall, doc, patch pcObject, fromDisk bool) bool {
-	for _, key := range []string{"setupWorktree", "teardownWorktree", "projectActions", "draftStarters"} {
-		if value, ok := patch[key]; ok {
-			if pcList(value) == nil {
-				return false
+func pcListPatch(patch pcObject, key string) ([]any, bool, error) {
+	v, ok := patch[key]
+	if !ok {
+		return nil, false, nil
+	}
+	list, valid := v.([]any)
+	if !valid {
+		kind := "an array"
+		if key == "setupWorktree" || key == "teardownWorktree" {
+			kind = "an array of commands"
+		}
+		return nil, true, pcFail(0, "%s must be %s", key, kind)
+	}
+	return pcSetupRows(key, list), true, nil
+}
+
+func pcPatchShared(config, patch pcObject) error {
+	for _, key := range pcSharedKeys[1:] {
+		v, ok := patch[key]
+		if !ok {
+			continue
+		}
+		switch key {
+		case "setupWorktreeWait":
+			if _, wait := v.(bool); v != nil && !wait {
+				return pcFail(0, "setupWorktreeWait must be a boolean or null")
 			}
-			delete(doc, key)
-			if rows := pcSetupRows(key, value); len(rows) != 0 {
-				doc[key] = rows
+			config[key] = v
+		case "plansDir":
+			config[key] = nil
+			if text, isText := v.(string); v == nil || isText && strings.TrimFunc(text, pcSpace) == "" {
+				continue
 			}
+			dir := pcPlansDir(v)
+			if dir == "" {
+				return pcFail(0, "plansDir must be a relative path inside the repository")
+			}
+			config[key] = dir
+		default:
+			rows, _, err := pcListPatch(patch, key)
+			if err != nil {
+				return err
+			}
+			config[key] = rows
 		}
 	}
-	if v, ok := patch["setupWorktreeWait"]; ok {
-		if wait, ok := v.(bool); ok {
-			doc["setupWorktreeWait"] = wait
-		} else if v == nil && !fromDisk {
-			delete(doc, "setupWorktreeWait")
+	return nil
+}
+
+// Changes of setup.json by a request, in the order they are checked.
+func pcPatchPersonal(doc *pcDoc, patch pcObject) error {
+	set := func(key string, value any, keep bool) {
+		if keep {
+			doc.set(key, value)
 		} else {
-			return false
+			doc.remove(key)
 		}
 	}
-	if v, ok := patch["plansDir"]; ok {
-		rel, text := v.(string)
-		rel = strings.ReplaceAll(strings.TrimSpace(rel), `\`, "/")
-		delete(doc, "plansDir")
-		if v == nil || (!fromDisk && text && rel == "") {
-			return true
+	stored := map[string]string{"setupWorktree": "setup-worktree", "setupWorktreeWait": "setup-worktree-wait"}
+	for _, key := range strings.Fields("setupWorktree setupWorktreeWait teardownWorktree createWorktreeCommand projectActions projectActionsPrimaryId draftStarters hiddenSharedActionIds setupWorktreeMode sharedTrustHash notesTodosInRepository projectPath") {
+		v, ok := patch[key]
+		if !ok {
+			continue
 		}
-		if !pcValidPlansDir(c, rel) {
-			return false
+		text, isText := v.(string)
+		flag, isFlag := v.(bool)
+		name := key
+		if stored[key] != "" {
+			name = stored[key]
 		}
-		doc["plansDir"] = filepath.ToSlash(filepath.Clean(rel))
+		switch key {
+		case "setupWorktreeWait":
+			if !isFlag {
+				return pcFail(0, "setupWorktreeWait must be a boolean")
+			}
+			set(name, flag, true)
+		case "createWorktreeCommand":
+			if !isText {
+				return pcFail(0, "createWorktreeCommand must be a string")
+			}
+			command := pcSetupText(text, 4000)
+			set(name, command, command != "")
+		case "projectActionsPrimaryId":
+			if v != nil && !isText {
+				return pcFail(0, "projectActionsPrimaryId must be a string or null")
+			}
+			set(name, pcTrim(text), pcTrim(text) != "")
+		case "setupWorktreeMode":
+			if text != "append" && text != "replace" {
+				return pcFail(0, `setupWorktreeMode must be "append" or "replace"`)
+			}
+			set(name, text, true)
+		case "sharedTrustHash":
+			if v != nil && pcTrim(text) == "" {
+				return pcFail(0, "sharedTrustHash must be a non-empty string or null")
+			}
+			set("sharedTrust", pcObject{"hash": pcTrim(text), "trustedAt": pcNow()}, v != nil)
+		case "notesTodosInRepository":
+			if !isFlag {
+				return pcFail(0, "notesTodosInRepository must be a boolean")
+			}
+		case "projectPath":
+			if !isText {
+				return pcFail(0, "projectPath must be a string")
+			}
+			if path := pcTrim(text); path != "" {
+				set(name, path, true)
+			}
+		default:
+			rows, _, err := pcListPatch(patch, key)
+			if err != nil {
+				return err
+			}
+			set(name, rows, true)
+		}
 	}
-	return true
+	return nil
 }
 
 // Match the web client's JSON.stringify order and escaping for stored grants.
 // Saving shared settings must not grant permission to run a changed command.
 func pcSetupHash(shared pcObject) any {
-	type executable struct {
-		ID      string `json:"id"`
-		Command string `json:"command"`
-		RunIn   string `json:"runIn,omitempty"`
-	}
-	actions := []executable{}
-	for _, v := range pcList(shared["projectActions"]) {
-		a := v.(pcObject)
-		actions = append(actions, executable{pcString(a["id"]), pcString(a["command"]), pcString(a["runIn"])})
-	}
+	actions := slices.Clone(pcList(shared["projectActions"]))
 	setup, teardown := pcList(shared["setupWorktree"]), pcList(shared["teardownWorktree"])
 	if len(actions)+len(setup)+len(teardown) == 0 {
 		return nil
 	}
-	slices.SortFunc(actions, func(a, b executable) int {
-		return slices.Compare(utf16.Encode([]rune(a.ID)), utf16.Encode([]rune(b.ID)))
+	slices.SortFunc(actions, func(a, b any) int {
+		return slices.Compare(utf16.Encode([]rune(pcString(a.(pcObject)["id"]))), utf16.Encode([]rune(pcString(b.(pcObject)["id"]))))
 	})
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.Encode(struct {
-		Setup    []any        `json:"setupWorktree"`
-		Actions  []executable `json:"projectActions"`
-		Teardown []any        `json:"teardownWorktree,omitempty"`
-	}{setup, actions, teardown})
-	// Go additionally escapes the two JS line separators. Skip escaped backslashes.
-	raw := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
-	out := raw[:0]
-	for len(raw) > 0 {
-		switch {
-		case bytes.HasPrefix(raw, []byte(`\\`)):
-			out, raw = append(out, '\\', '\\'), raw[2:]
-		case bytes.HasPrefix(raw, []byte(`\u2028`)), bytes.HasPrefix(raw, []byte(`\u2029`)):
-			out, raw = append(out, 0xe2, 0x80, 0xa8+raw[5]-'8'), raw[6:]
-		default:
-			out, raw = append(out, raw[0]), raw[1:]
+	var b bytes.Buffer
+	b.WriteString(`{"setupWorktree":`)
+	pcWrite(&b, setup)
+	b.WriteString(`,"projectActions":[`)
+	for i, v := range actions {
+		if i > 0 {
+			b.WriteByte(',')
 		}
+		pcWrite(&b, pcOnly(v.(pcObject), "id", "command", "runIn"))
 	}
-	return fmt.Sprintf("sha256:%x", sha256.Sum256(out))
+	b.WriteByte(']')
+	if len(teardown) > 0 {
+		b.WriteString(`,"teardownWorktree":`)
+		pcWrite(&b, teardown)
+	}
+	b.WriteByte('}')
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(b.Bytes()))
 }
 
-func pcSetupView(doc pcObject) pcObject {
-	view := pcObject{"setupWorktreeWait": nil}
-	if wait, ok := doc["setupWorktreeWait"].(bool); ok {
+func pcPersonalView(doc *pcDoc) pcObject {
+	view := pcObject{"setupWorktreeWait": nil, "setupWorktreeMode": "append", "createWorktreeCommand": pcSetupText(doc.get("createWorktreeCommand"), 4000),
+		"projectActionsPrimaryId": nil, "sharedTrust": nil, "notesTodosInRepository": doc.get("notesTodosInRepository") == true,
+		"setupWorktree": pcSetupRows("setupWorktree", doc.get("setup-worktree"))}
+	if wait, ok := doc.get("setup-worktree-wait").(bool); ok {
 		view["setupWorktreeWait"] = wait
 	}
-	for _, key := range []string{"setupWorktree", "teardownWorktree", "projectActions", "draftStarters"} {
-		view[key] = pcSetupRows(key, doc[key])
+	if doc.get("setupWorktreeMode") == "replace" {
+		view["setupWorktreeMode"] = "replace"
 	}
-	for _, entry := range pcList(view["projectActions"]) {
-		action := entry.(pcObject)
-		if action["icon"] == nil {
-			action["icon"] = nil
+	for _, key := range []string{"teardownWorktree", "projectActions", "draftStarters", "hiddenSharedActionIds"} {
+		view[key] = pcSetupRows(key, doc.get(key))
+	}
+	if id := pcTrim(doc.get("projectActionsPrimaryId")); id != "" && pcFind(pcList(view["projectActions"]), id) >= 0 {
+		view["projectActionsPrimaryId"] = id
+	}
+	trust, _ := doc.get("sharedTrust").(pcObject)
+	if hash := pcTrim(trust["hash"]); hash != "" {
+		at := json.Number("0")
+		if n, ok := trust["trustedAt"].(json.Number); ok {
+			if f, err := n.Float64(); err == nil {
+				at = pcNumber(f)
+			}
 		}
+		view["sharedTrust"] = pcObject{"hash": hash, "trustedAt": at}
 	}
 	return view
 }
 
-func pcMergedSetup(local, doc pcObject, status string, on bool) pcObject {
-	shared := pcSetupView(doc)
-	shared["status"], shared["path"], shared["plansDir"] = status, ".openchamber/project.json", doc["plansDir"]
-	personal := pcSetupView(pcObject{
-		"setupWorktree": local["setup-worktree"], "setupWorktreeWait": local["setup-worktree-wait"],
-		"teardownWorktree": local["teardownWorktree"], "projectActions": local["projectActions"], "draftStarters": local["draftStarters"],
-	})
-	personal["setupWorktreeMode"], personal["createWorktreeCommand"] = "append", pcSetupText(local["createWorktreeCommand"], 4000)
-	personal["hiddenSharedActionIds"], personal["sharedTrust"], personal[pcOption] = pcSetupRows("hiddenSharedActionIds", local["hiddenSharedActionIds"]), nil, on
+// What applies to the project: the team's setup and the personal one together.
+func (s *pcStore) setupView(doc *pcDoc) pcObject {
+	personal := pcPersonalView(doc)
+	file := pcReadShared(s.project(doc))
+	shared := file.config
 	hash := pcSetupHash(shared)
-	trust, _ := local["sharedTrust"].(pcObject)
-	grant := strings.TrimSpace(pcString(trust["hash"]))
-	if grant != "" {
-		at, ok := trust["trustedAt"].(json.Number)
-		if !ok {
-			at = "0"
-		}
-		personal["sharedTrust"] = pcObject{"hash": grant, "trustedAt": at}
+	trust, _ := personal["sharedTrust"].(pcObject)
+	view := pcObject{"trust": pcObject{"hash": hash, "trusted": hash == nil || hash == trust["hash"]}, "projectActionsPrimaryId": personal["projectActionsPrimaryId"], "personal": personal,
+		"setupWorktree": personal["setupWorktree"], "setupWorktreeWait": shared["setupWorktreeWait"] == true,
+		"teardownWorktree": slices.Concat(pcList(shared["teardownWorktree"]), pcList(personal["teardownWorktree"]))}
+	if personal["setupWorktreeMode"] != "replace" {
+		view["setupWorktree"] = slices.Concat(pcList(shared["setupWorktree"]), pcList(personal["setupWorktree"]))
 	}
-	view := pcObject{"shared": shared, "personal": personal, "trust": pcObject{"hash": hash, "trusted": hash == nil || hash == grant}}
-	for _, key := range []string{"setupWorktree", "teardownWorktree"} {
-		view[key] = append(slices.Clone(pcList(shared[key])), pcList(personal[key])...)
-	}
-	if local["setupWorktreeMode"] == "replace" {
-		personal["setupWorktreeMode"], view["setupWorktree"] = "replace", personal["setupWorktree"]
-	}
-	view["setupWorktreeWait"] = shared["setupWorktreeWait"] == true
 	if personal["setupWorktreeWait"] != nil {
 		view["setupWorktreeWait"] = personal["setupWorktreeWait"]
 	}
-	hidden := map[string]bool{}
-	for _, id := range pcList(personal["hiddenSharedActionIds"]) {
-		hidden[pcString(id)] = true
+	from := func(rows []any, v any, source string) []any {
+		row := maps.Clone(v.(pcObject))
+		row["source"] = source
+		return append(rows, row)
 	}
-	personal["projectActionsPrimaryId"] = nil
-	for _, value := range pcList(personal["projectActions"]) {
-		id := pcString(value.(pcObject)["id"])
-		hidden[id] = true
-		if id == strings.TrimSpace(pcString(local["projectActionsPrimaryId"])) {
-			personal["projectActionsPrimaryId"] = id
+	actions, starters := []any{}, []any{}
+	for _, v := range pcList(shared["projectActions"]) {
+		id := pcString(v.(pcObject)["id"])
+		if !slices.Contains(pcList(personal["hiddenSharedActionIds"]), any(id)) && pcFind(pcList(personal["projectActions"]), id) < 0 {
+			actions = from(actions, v, "shared")
 		}
 	}
-	view["projectActionsPrimaryId"] = personal["projectActionsPrimaryId"]
-	for _, key := range []string{"projectActions", "draftStarters"} {
-		rows := []any{}
-		seen := map[string]bool{}
-		for _, source := range []string{"shared", "personal"} {
-			for _, value := range pcList(view[source].(pcObject)[key]) {
-				row := maps.Clone(value.(pcObject))
-				if key == "projectActions" {
-					if source == "shared" && hidden[pcString(row["id"])] {
-						continue
-					}
-				} else {
-					id := pcString(row["type"]) + ":" + pcString(row["name"])
-					if seen[id] {
-						continue
-					}
-					seen[id] = true
-				}
-				row["source"] = source
-				rows = append(rows, row)
-			}
-		}
-		view[key] = rows
+	for _, v := range pcList(personal["projectActions"]) {
+		actions = from(actions, v, "personal")
 	}
+	for _, v := range pcList(shared["draftStarters"]) {
+		starters = from(starters, v, "shared")
+	}
+	for _, v := range pcList(personal["draftStarters"]) {
+		if !slices.ContainsFunc(pcList(shared["draftStarters"]), func(other any) bool { return reflect.DeepEqual(other, v) }) {
+			starters = from(starters, v, "personal")
+		}
+	}
+	view["projectActions"], view["draftStarters"] = actions, starters
+	block := maps.Clone(shared)
+	block["status"], block["path"] = file.status, ".openchamber/project.json"
+	if file.reason != "" {
+		block["reason"] = file.reason
+	}
+	view["shared"] = block
 	return view
 }
 
-func (r *pcRepository) setup(s *pcStore, b pcObject) (int, []byte) {
-	on := r.enabled
-	if r.call.Route == 1267 {
-		var ok bool
-		on, ok = b[pcOption].(bool)
-		if !ok || len(b) != 1 {
-			return 400, nil
-		}
-		if on && !r.call.Writable {
-			return 403, nil
-		}
+// Both setup files stay locked while one request changes them.
+func (s *pcStore) holdSetup() (func(), error) {
+	if s.bad != nil {
+		return nil, s.bad
 	}
-	write := r.call.Route == 1268
-	if write && !pcPatchSetup(r.call, pcObject{}, b, false) {
-		return 400, nil
+	first, err := pcHold(s.path("setup.json"))
+	if err != nil {
+		return nil, err
 	}
-	if r.open(write) != nil {
-		return 503, nil
+	second, err := pcHold(s.checkoutPath())
+	if err != nil {
+		first()
+		return nil, err
 	}
-	var before, after []byte
-	doc := pcObject{"version": 1}
-	state := "missing"
-	if r.dir != nil {
-		if write {
-			lock, err := plat.Lock(int(r.dir.Fd()))
-			if err != nil {
-				return 409, nil
-			}
-			defer lock.Close()
-		}
-		raw, err := pcSharedRead(r.dir, "project.json", 1<<20)
-		if err != nil {
-			return 503, nil
-		}
-		if raw != nil {
-			before, doc = raw, pcDecode(raw)
-			if doc["version"] != json.Number("1") || !pcPatchSetup(r.call, doc, doc, true) {
-				if write {
-					return 409, nil
-				}
-				return 503, nil
-			}
-			state = "ok"
-		}
-	}
-	local := r.settings
-	if s.dir != nil {
-		raw, err := pcRead(s.dir, "setup.json", 1<<20)
-		if err != nil {
-			return 503, nil
-		}
-		if raw != nil {
-			local = pcDecode(raw)
-			if local == nil {
-				return 503, nil
-			}
-		}
-	}
-	if write {
-		pcPatchSetup(r.call, doc, b, false)
-		state = "missing"
-		if len(doc) > 1 {
-			raw, err := json.MarshalIndent(doc, "", "  ")
-			if err != nil || len(raw) >= 1<<20 {
-				return 400, nil
-			}
-			after, state = append(raw, '\n'), "ok"
-		}
-	}
-	common := pcMergedSetup(local, doc, state, on)
-	if r.call.Route == 1266 {
-		common["platform"] = plat.Name
-	}
-	output, err := json.Marshal(common)
-	if err != nil || len(output) > 16<<20 {
-		return 503, nil
-	}
-	if write && !bytes.Equal(before, after) {
-		if err := pcSharedReplace(r.dir, "project.json", before, after); err != nil {
-			return pcStorageStatus(err), nil
-		}
-		if pcSync(r.dir) != nil {
-			return 503, nil
-		}
-	}
-	if on == r.enabled {
-		return 200, output
-	}
-	status := r.move(s, on)
-	if status != 201 {
-		return status, nil
-	}
-	return status, output
+	return func() { second(); first() }, nil
 }
 
-func pcKnowledgeError(status int, message string) (int, []byte) {
-	raw, _ := json.Marshal(pcObject{"error": message})
-	return status, raw
+func (s *pcStore) putSetup(patch pcObject) (pcObject, error) {
+	if err := pcPatchPersonal(&pcDoc{}, patch); err != nil {
+		return nil, err
+	}
+	release, err := s.holdSetup()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	doc, early, err := s.personal()
+	if err != nil {
+		return nil, err
+	}
+	checkout, err := s.checkout()
+	if err != nil {
+		return nil, err
+	}
+	pcPatchPersonal(doc, patch)
+	was := checkout.get("notesTodosInRepository") == true
+	on := was
+	if flag, ok := patch["notesTodosInRepository"].(bool); ok {
+		on = flag
+	}
+	commit := func() error {
+		if err := pcReplace(s.path("setup.json"), doc.only(pcOwn).pretty(), false); err != nil {
+			return err
+		}
+		if early || on != was {
+			checkout.remove("notesTodosInRepository")
+			if on {
+				checkout.set("notesTodosInRepository", true)
+			}
+			if err := s.saveCheckout(checkout); err != nil {
+				return err
+			}
+		}
+		if early {
+			return s.clearEarly()
+		}
+		return nil
+	}
+	if on != was {
+		file := ""
+		if project := s.project(doc); project != "" {
+			file = filepath.Join(project, ".openchamber", "notes-todos.json")
+		}
+		err = s.move(on, file, commit)
+	} else {
+		err = commit()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if on {
+		doc.set("notesTodosInRepository", true)
+	}
+	return s.setupView(doc), nil
 }
+
+func (s *pcStore) putShared(patch pcObject) (pcObject, error) {
+	release, err := s.holdSetup()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	doc, early, err := s.personal()
+	if err != nil {
+		return nil, err
+	}
+	project := s.project(doc)
+	if info, err := os.Stat(project); project == "" || err != nil || !info.IsDir() {
+		return nil, pcFail(0, "project checkout not found")
+	}
+	file := pcReadShared(project)
+	if file.unread {
+		return nil, pcFail(0, "%s", file.reason)
+	}
+	if err = pcPatchShared(file.config, patch); err != nil {
+		return nil, err
+	}
+	next := &pcDoc{}
+	next.set("version", 1)
+	for _, key := range pcSharedKeys[1:] {
+		v := file.config[key]
+		if rows, ok := v.([]any); v == nil || ok && len(rows) == 0 {
+			continue
+		}
+		if key == "projectActions" {
+			rows := []any{}
+			for _, entry := range pcList(v) {
+				action := maps.Clone(entry.(pcObject))
+				if action["icon"] == nil {
+					delete(action, "icon")
+				}
+				rows = append(rows, action)
+			}
+			v = rows
+		}
+		next.set(key, v)
+	}
+	if file.doc != nil {
+		for _, key := range file.doc.keys {
+			if !slices.Contains(pcSharedKeys, key) {
+				next.keys = append(next.keys, key)
+				next.values[key] = file.doc.values[key]
+			}
+		}
+	}
+	path := filepath.Join(project, ".openchamber", "project.json")
+	if len(next.keys) > 1 {
+		err = pcReplace(path, append(next.pretty(), '\n'), false)
+	} else if err = os.Remove(path); err != nil && !pcGone(err) {
+		err = pcNode(err, "rm", path)
+	} else {
+		err = nil
+		os.Remove(filepath.Dir(path))
+	}
+	if err != nil {
+		return nil, err
+	}
+	doc.remove("sharedTrust")
+	if hash := pcSetupHash(file.config); hash != nil {
+		doc.set("sharedTrust", pcObject{"hash": hash, "trustedAt": pcNow()})
+	}
+	if err = pcReplace(s.path("setup.json"), doc.pretty(), false); err != nil {
+		return nil, err
+	}
+	if early {
+		if err = s.clearEarly(); err != nil {
+			return nil, err
+		}
+	}
+	checkout, err := s.checkout()
+	if err != nil {
+		return nil, err
+	}
+	if checkout.get("notesTodosInRepository") == true {
+		doc.set("notesTodosInRepository", true)
+	}
+	return s.setupView(doc), nil
+}
+
+func pcTodoList(v any) bool {
+	list, ok := v.([]any)
+	for _, entry := range list {
+		row, isRow := entry.(pcObject)
+		_, id := row["id"].(string)
+		_, text := row["text"].(string)
+		done, given := row["completed"]
+		_, flag := done.(bool)
+		at, dated := row["createdAt"]
+		_, number := at.(json.Number)
+		ok = ok && isRow && id && text && (!given || flag) && (!dated || number)
+	}
+	return ok
+}
+
+// One address of the old server: what its body must be, then the work.
+func (s *pcStore) serve(route int, body any) (int, pcObject, error) {
+	b, object := body.(pcObject)
+	refuse := func(message string) (int, pcObject, error) { return 0, nil, pcFail(400, "%s", message) }
+	wrong := func(key, kind string) bool {
+		v, ok := b[key]
+		_, text := v.(string)
+		_, flag := v.(bool)
+		return ok && !(kind == "string" && text || kind == "boolean" && flag)
+	}
+	switch route {
+	case 1251, 1253, 1255, 1256, 1258, 1260, 1267, 1268:
+		if !object {
+			return refuse("Body must be an object")
+		}
+	}
+	status := 200
+	var out pcObject
+	var err error
+	switch route {
+	case 1250:
+		out, err = s.view()
+	case 1251:
+		if !pcTodoList(b["todos"]) {
+			return refuse("todos must be an array of todo items")
+		}
+		store, given := b["store"]
+		token := pcString(store)
+		if list, ok := store.([]any); ok && len(list) == 1 {
+			token = pcString(list[0]) // `${["local:x"]}`
+		}
+		if given && !strings.HasPrefix(token, "local:") && !strings.HasPrefix(token, "repository:") {
+			return refuse("store must be the notesTodosStore token of a read")
+		}
+		if _, ok := store.(string); given && !ok {
+			store = false
+		}
+		out, err = s.putTodos(pcList(b["todos"]), store)
+	case 1252:
+		if _, ok := b["text"].(string); !ok {
+			return refuse("text must be a string")
+		}
+		if wrong("id", "string") {
+			return refuse("id must be a string")
+		}
+		status = 201
+		_, out, err = s.addTodo(pcOnly(b, "text", "id", "planId", "dependsOn"))
+	case 1253:
+		if wrong("text", "string") {
+			return refuse("text must be a string")
+		}
+		if wrong("completed", "boolean") {
+			return refuse("completed must be a boolean")
+		}
+		out, err = s.changeTodo(b)
+	case 1254:
+		out, err = s.dropTodo()
+	case 1255:
+		if _, ok := b["body"].(string); !ok {
+			return refuse("body must be a string")
+		}
+		if source, ok := b["source"]; ok && !pcSource(source) {
+			return refuse("source must be manual, selection, or agent")
+		}
+		if origin, ok := b["origin"]; ok {
+			if _, ok = origin.(pcObject); !ok {
+				return refuse("origin must be an object")
+			}
+		}
+		status = 201
+		out, err = s.addNote(b)
+	case 1256:
+		if wrong("body", "string") {
+			return refuse("body must be a string")
+		}
+		if wrong("pinned", "boolean") {
+			return refuse("pinned must be a boolean")
+		}
+		out, err = s.changeNote(pcOnly(b, "body", "pinned", "planId"))
+	case 1257:
+		out, err = s.dropNote()
+	case 1258:
+		if _, ok := b["body"].(string); !ok {
+			return refuse("body must be a string")
+		}
+		if wrong("title", "string") {
+			return refuse("title must be a string")
+		}
+		status = 201
+		out, err = s.addPlan(b)
+	case 1259:
+		out, err = s.openPlan()
+	case 1260:
+		if _, ok := b["raw"].(string); !ok {
+			return refuse("raw must be a string")
+		}
+		out, err = s.savePlan(b)
+	case 1261:
+		pinned, ok := b["pinned"].(bool)
+		if !ok {
+			return refuse("pinned must be a boolean")
+		}
+		out, err = s.pinPlan(pinned)
+	case 1262:
+		out, err = s.dropPlan()
+	case 1263:
+		out, err = s.sharePlan()
+	case 1264:
+		out, err = s.unsharePlan()
+	case 1265:
+		session, given := b["sessionId"]
+		if _, ok := session.(string); !given || !ok && session != nil {
+			return refuse("sessionId must be a string or null")
+		}
+		out, err = s.linkPlan(session)
+	case 1266:
+		var doc *pcDoc
+		if doc, err = s.setupFile(); err == nil {
+			out = s.setupView(doc)
+			out["platform"] = map[string]any{"linux": "linux", "darwin": "macos", "windows": "windows"}[plat.Name]
+		}
+	case 1267:
+		out, err = s.putSetup(b)
+	case 1268:
+		out, err = s.putShared(b)
+	default:
+		err = pcFail(404, "Not found")
+	}
+	return status, out, err
+}
+
+func pcExecute(c pcCall) (int, []byte, int) {
+	pcLock.Lock()
+	defer pcLock.Unlock()
+	s := pcStore{call: c, dir: filepath.Join(c.Profile, "projects")}
+	status, out, err := 0, pcObject(nil), error(nil)
+	id := strings.TrimFunc(c.Id, pcSpace)
+	s.call.Id = id
+	if s.call.Storage == "" {
+		s.call.Storage = id
+	}
+	var body any
+	if c.Body != "" {
+		body, err = pcParse([]byte(c.Body))
+	}
+	known := func() error {
+		if id == "" {
+			return pcFail(400, "projectId is required")
+		}
+		if !pcID.MatchString(id) {
+			return pcFail(400, "projectId contains unsupported characters")
+		}
+		return nil
+	}
+	if err == nil && c.Route <= pcFirstSchedule {
+		s.bad = known()
+		status, out = 200, pcObject{}
+		if c.Route == pcFirstSchedule {
+			if err = s.bad; err == nil {
+				err = s.firstSchedule()
+			}
+		} else {
+			err = s.adopt(c.Route)
+		}
+	} else if err == nil && c.Route == 182 {
+		input, _ := body.(pcObject)
+		if err = known(); err == nil {
+			out, err = s.knowledge(input)
+		}
+		status = 200
+	} else if err == nil {
+		// A wrong body is refused before a wrong project.
+		s.bad = known()
+		status, out, err = s.serve(c.Route, body)
+	}
+	if err != nil {
+		fault, ok := err.(*pcError)
+		if !ok {
+			fault = &pcError{message: err.Error()}
+		}
+		has := func(words ...string) bool {
+			return slices.ContainsFunc(words, func(word string) bool { return strings.Contains(fault.message, word) })
+		}
+		status = 500
+		switch {
+		case fault.status != 0:
+			status = fault.status
+		case has("is required", "unsupported characters"), c.Route >= 1266 && c.Route <= 1268 && has("must be", "not found"):
+			status = 400
+		}
+		if c.Route >= 1266 && c.Route <= 1268 && fault.status != 0 && !has("must be", "is required", "unsupported characters", "not found") {
+			status = 500
+		}
+		out = pcObject{"error": fault.message}
+		if fault.code == "plan_file_too_large" {
+			out["code"] = fault.code
+		}
+	}
+	changes := 0
+	if s.changed {
+		changes++
+	}
+	if s.again {
+		changes++
+	}
+	return status, pcCompact(out), changes
+}
+
+// A project that gets a new identity takes along what it has saved. Item names
+// the folder it leaves and Storage the one it goes to.
+func (s *pcStore) adopt(route int) error {
+	if s.bad != nil {
+		return s.bad
+	}
+	source := *s
+	source.call.Storage = s.call.Item
+	if !pcID.MatchString(source.call.Storage) || !pcID.MatchString(s.call.Storage) {
+		return pcFail(400, "projectId contains unsupported characters")
+	}
+	if source.call.Storage == s.call.Storage {
+		return nil
+	}
+	if route == pcAdoptSetup {
+		return s.adoptSetup(&source)
+	}
+	return s.adoptContext(&source)
+}
+
+func pcUnion(into, from []any, key func(any) string) []any {
+	out := slices.Clone(into)
+	for _, v := range from {
+		if !slices.ContainsFunc(into, func(kept any) bool { return key(kept) == key(v) }) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func pcRowID(v any) string { return pcString(v.(pcObject)["id"]) }
+
+func (s *pcStore) adoptSetup(source *pcStore) error {
+	release, err := pcHold(s.path("setup.json"))
+	if err != nil {
+		return err
+	}
+	defer release()
+	other, err := pcHold(source.path("setup.json"))
+	if err != nil {
+		return err
+	}
+	defer other()
+	from, early, err := source.personal()
+	if err != nil {
+		return err
+	}
+	if len(from.keys) > 0 {
+		if early {
+			if err = pcReplace(source.path("setup.json"), from.pretty(), false); err != nil {
+				return err
+			}
+		}
+		into, err := pcSetupDoc(s.path("setup.json"))
+		if err != nil {
+			return err
+		}
+		if into == nil {
+			into = &pcDoc{}
+		}
+		joined := &pcDoc{}
+		for _, doc := range []*pcDoc{from, into} {
+			for _, key := range doc.keys {
+				joined.set(key, doc.get(key))
+			}
+		}
+		for stored, key := range map[string]string{"setup-worktree": "setupWorktree", "teardownWorktree": "teardownWorktree", "hiddenSharedActionIds": "hiddenSharedActionIds", "projectActions": "projectActions", "draftStarters": "draftStarters"} {
+			if !joined.has(stored) {
+				continue
+			}
+			name := pcString
+			switch key {
+			case "projectActions":
+				name = pcRowID
+			case "draftStarters":
+				name = func(v any) string {
+					row := v.(pcObject)
+					return pcString(row["type"]) + ":" + pcString(row["name"])
+				}
+			}
+			joined.set(stored, pcUnion(pcSetupRows(key, into.get(stored)), pcSetupRows(key, from.get(stored)), name))
+		}
+		if err = pcReplace(s.path("setup.json"), joined.only(pcOwn).pretty(), false); err != nil {
+			return err
+		}
+	}
+	checkout, err := pcHold(s.checkoutPath())
+	if err != nil {
+		return err
+	}
+	defer checkout()
+	return s.clearEarly()
+}
+
+func (s *pcStore) adoptContext(source *pcStore) error {
+	into, missing, err := pcContextFile(s.path("context.json"))
+	if err != nil {
+		return err
+	}
+	if !missing && into == nil {
+		return pcFail(0, "Stored project context %s is malformed", s.path("context.json"))
+	}
+	from, gone, err := pcContextFile(source.path("context.json"))
+	if err != nil {
+		return err
+	}
+	if gone {
+		if _, err = source.migrate(pcNow()); err != nil {
+			return err
+		}
+	}
+	plans, err := os.ReadDir(source.path("plans"))
+	if err != nil && !pcGone(err) {
+		return pcNode(err, "scandir", source.path("plans"))
+	}
+	if len(plans) > 0 {
+		if err = os.MkdirAll(s.path("plans"), 0777); err != nil {
+			return pcNode(err, "mkdir", s.path("plans"))
+		}
+	}
+	for _, plan := range plans {
+		to := s.path("plans", plan.Name())
+		if _, err = os.Stat(to); err != nil {
+			if err = os.Rename(source.path("plans", plan.Name()), to); err != nil {
+				return pcNode(err, "rename", source.path("plans", plan.Name()))
+			}
+		}
+	}
+	if from, gone, err = pcContextFile(source.path("context.json")); err != nil || gone {
+		return err
+	}
+	if from == nil {
+		return pcFail(0, "Stored project context %s is malformed", source.path("context.json"))
+	}
+	now := pcNow()
+	next := maps.Clone(from)
+	maps.Copy(next, into)
+	next["version"] = json.Number("2")
+	next["notes"] = pcUnion(pcNotes(into["notes"], now), pcNotes(from["notes"], now), pcRowID)
+	next["todos"] = pcUnion(pcTodos(into["todos"], now), pcTodos(from["todos"], now), pcRowID)
+	next["plans"] = pcUnion(pcPlans(into["plans"], now), pcPlans(from["plans"], now), pcRowID)
+	links := pcSessions(from["planSessions"])
+	maps.Copy(links, pcSessions(into["planSessions"]))
+	next["planSessions"] = links
+	return pcReplace(s.path("context.json"), pcPretty(next), true)
+}
+
+// The scheduler writes the file of every listed project as the server starts.
+func (s *pcStore) firstSchedule() error {
+	release, err := pcHold(s.checkoutPath())
+	if err != nil {
+		return err
+	}
+	defer release()
+	doc, err := s.checkout()
+	if err != nil {
+		return err
+	}
+	was := doc.pretty()
+	doc.set("version", json.Number("1"))
+	if _, ok := doc.get("scheduledTasks").([]any); !ok {
+		doc.set("scheduledTasks", []any{})
+	}
+	if bytes.Equal(was, doc.pretty()) {
+		return nil
+	}
+	return s.saveCheckout(doc)
+}
+
+// Calls this server makes itself, never a request.
+const (
+	pcAdoptSetup = 1 + iota
+	pcAdoptContext
+	pcFirstSchedule
+)
 
 // Only fields named by the control contract can become storage inputs.
 // In particular no request field establishes the calling session.
 func pcKnowledgeInput(c *pcCall, in pcObject) (pcObject, string) {
-	c.knowledge, c.Item = c.Item, strings.TrimSpace(pcString(in["id"]))
+	c.knowledge, c.Item = c.Item, pcTrim(in["id"])
 	has := func(k string) bool { _, ok := in[k]; return ok }
 	kind := pcString(in["kind"])
 	b := pcObject{"kind": kind}
@@ -1968,7 +3461,7 @@ func pcKnowledgeInput(c *pcCall, in pcObject) (pcObject, string) {
 	if c.knowledge == "knowledge.list" {
 		c.Route = 1250
 		if has("planId") {
-			id := strings.TrimSpace(pcString(in["planId"]))
+			id := pcTrim(in["planId"])
 			if id == "" {
 				return nil, "planId must be a non-empty string"
 			}
@@ -2019,13 +3512,13 @@ func pcKnowledgeInput(c *pcCall, in pcObject) (pcObject, string) {
 		if has("body") || has("expected") {
 			return nil, "Save the plan markdown and its sessionId in separate calls"
 		}
-		if in["sessionId"] != nil && strings.TrimSpace(pcString(in["sessionId"])) == "" {
+		if in["sessionId"] != nil && pcTrim(in["sessionId"]) == "" {
 			return nil, "sessionId must be a non-empty string"
 		}
 		if c.Item == "" {
 			return nil, "id must be a non-empty string"
 		}
-		c.Route = 1261
+		c.Route = 1265
 		b["sessionId"] = in["sessionId"]
 		return b, ""
 	}
@@ -2049,7 +3542,7 @@ func pcKnowledgeInput(c *pcCall, in pcObject) (pcObject, string) {
 	}
 	body := pcString(in["body"])
 	if create || kind == "plan" || has("body") {
-		if strings.TrimSpace(body) == "" {
+		if pcTrim(body) == "" {
 			return nil, "body must be a non-empty string"
 		}
 		maximum := map[string]int{"todo": 1000, "note": 3000, "plan": 200000}[kind]
@@ -2080,7 +3573,13 @@ func pcKnowledgeInput(c *pcCall, in pcObject) (pcObject, string) {
 		}
 	case "note":
 		if create {
-			return nil, "Creating a note requires a calling session"
+			if strings.TrimFunc(c.Session, pcSpace) == "" {
+				return nil, "Creating a note requires a calling session"
+			}
+			c.Route = 1255
+			b["source"], b["origin"] = "agent", pcObject{"sessionId": c.Session}
+			b["body"] = body
+			break
 		}
 		c.Route = 1256
 		if !has("body") && !has("planId") {
@@ -2093,7 +3592,6 @@ func pcKnowledgeInput(c *pcCall, in pcObject) (pcObject, string) {
 		c.Route = 1253
 		if create {
 			c.Route = 1252
-			b["id"] = pcUUID()
 		}
 		if !has("body") && !has("completed") && !has("planId") && !has("dependsOn") {
 			return nil, "body, completed, planId or dependsOn is required to change a todo"
@@ -2105,7 +3603,7 @@ func pcKnowledgeInput(c *pcCall, in pcObject) (pcObject, string) {
 	if has("planId") {
 		b["planId"] = nil
 		if in["planId"] != nil {
-			id := strings.TrimSpace(pcString(in["planId"]))
+			id := pcTrim(in["planId"])
 			if id == "" {
 				return nil, "planId must be a non-empty string or null"
 			}
@@ -2120,7 +3618,7 @@ func pcKnowledgeInput(c *pcCall, in pcObject) (pcObject, string) {
 		deps := []any{}
 		seen := map[string]bool{}
 		for _, value := range values {
-			id := strings.TrimSpace(pcString(value))
+			id := pcTrim(value)
 			if id == "" {
 				return nil, "dependsOn must be an array of todo ids"
 			}
@@ -2136,267 +3634,145 @@ func pcKnowledgeInput(c *pcCall, in pcObject) (pcObject, string) {
 
 var pcHeading = regexp.MustCompile(`^\s*#\s+\S`)
 
-func (s *pcStore) knowledgePlan(c pcCall, row pcObject, raw string) pcObject {
-	file := pcString(row["file"])
-	entry := pcObject{"id": row["id"], "title": row["title"], "source": "personal", "createdAt": row["createdAt"],
-		"path": filepath.ToSlash(filepath.Join(c.Profile, "projects", c.Scope, "plans", file))}
-	if progress := pcProgress([]byte(raw)); progress != nil {
-		entry["progress"] = progress
+// The same entries for an agent's tool, which answers with one of them.
+func (s *pcStore) knowledge(in pcObject) (pcObject, error) {
+	if in == nil {
+		in = pcObject{}
 	}
-	sessions, _ := s.doc["planSessions"].(pcObject)
-	if link, ok := sessions[pcString(row["id"])].(pcObject); ok {
-		entry["session"] = pcObject{"sessionId": link["sessionId"], "linkedAt": link["linkedAt"]}
+	b, message := pcKnowledgeInput(&s.call, in)
+	if message != "" {
+		return nil, pcFail(400, "%s", message)
 	}
-	return entry
+	kind, id := pcString(b["kind"]), s.call.Item
+	lost := func(err error) error {
+		if fault, ok := err.(*pcError); ok && fault.status == 404 && kind != "todo" {
+			return pcFail(404, "%s not found: %s", map[string]string{"note": "Note", "plan": "Plan"}[kind], id)
+		}
+		return err
+	}
+	entry := func(plan pcObject, path string) pcObject {
+		out := pcOnly(plan, "id", "title", "source", "createdAt", "progress", "session")
+		out["path"] = path
+		return out
+	}
+	switch s.call.Route {
+	case 1250:
+		return s.knowledgeList(b, entry)
+	case 1252:
+		todo, _, err := s.addTodo(b)
+		return pcObject{"todo": todo}, err
+	case 1253:
+		next, err := s.changeTodo(b)
+		if err != nil {
+			return nil, err
+		}
+		rows := pcRows(next, "todos")
+		return pcObject{"todo": rows[pcFind(rows, id)]}, nil
+	case 1254, 1257, 1262:
+		err := map[int]func() (pcObject, error){1254: s.dropTodo, 1257: s.dropNote, 1262: s.dropPlan}[s.call.Route]
+		_, failed := err()
+		return pcObject{"deleted": true}, lost(failed)
+	case 1255, 1256:
+		save := s.addNote
+		if s.call.Route == 1256 {
+			save = s.changeNote
+		}
+		out, err := save(b)
+		if err != nil {
+			return nil, lost(err)
+		}
+		return pcObject{"note": out["note"]}, nil
+	case 1259:
+		out, err := s.openPlan()
+		if err != nil {
+			return nil, lost(err)
+		}
+		return pcOnly(out, "id", "title"), nil
+	}
+	var out pcObject
+	var err error
+	switch s.call.Route {
+	case 1258:
+		out, err = s.addPlan(b)
+	case 1260:
+		out, err = s.savePlan(b)
+	default:
+		out, err = s.linkPlan(b["sessionId"])
+	}
+	if err != nil {
+		return nil, lost(err)
+	}
+	plan, _ := out["plan"].(pcObject)
+	s.call.Item = pcString(plan["id"])
+	stored, err := s.openPlan()
+	if err != nil {
+		return nil, lost(err)
+	}
+	reply := pcObject{"plan": entry(plan, pcString(stored["path"]))}
+	if s.call.Route != 1265 && pcProgress(pcString(in["body"])) == nil {
+		reply["warning"] = `This plan has no "## Steps" checklist ("- [ ] step" lines under a "## Steps" heading), so its progress cannot be shown. Add one with the plan's coarse steps.`
+	}
+	return reply, nil
 }
 
-func (s *pcStore) knowledgeList(c pcCall, b pcObject) pcObject {
-	result := pcObject{"notes": []any{}, "todos": []any{}, "plans": []any{}}
-	done := map[string]bool{}
-	for _, v := range s.rows("todos") {
-		row := v.(pcObject)
-		done[pcString(row["id"])] = row["completed"] == true
+func (s *pcStore) knowledgeList(b pcObject, entry func(pcObject, string) pcObject) (pcObject, error) {
+	view, err := s.view()
+	if err != nil {
+		return nil, err
 	}
+	done := map[any]bool{}
+	for _, v := range pcRows(view, "todos") {
+		row := v.(pcObject)
+		done[row["id"]] = row["completed"] == true
+	}
+	out := pcObject{}
 	for _, kind := range []string{"note", "todo", "plan"} {
-		if b["kind"] != "" && b["kind"] != kind {
-			continue
-		}
 		list := []any{}
-		for _, v := range s.rows(kind + "s") {
+		for _, v := range pcRows(view, kind+"s") {
 			row := v.(pcObject)
 			link := row["planId"]
 			if kind == "plan" {
-				if row["shared"] == true {
-					continue
-				}
 				link = row["id"]
 			}
-			if b["planId"] != nil && link != b["planId"] {
+			waits := row["completed"] == true || slices.ContainsFunc(pcList(row["dependsOn"]), func(id any) bool { return !done[id] })
+			if b["kind"] != "" && b["kind"] != kind || b["planId"] != nil && link != b["planId"] || kind == "todo" && b["ready"] == true && waits {
 				continue
 			}
-			if kind == "todo" && b["ready"] == true {
-				deps, _ := row["dependsOn"].([]any)
-				if row["completed"] == true || slices.ContainsFunc(deps, func(id any) bool { return !done[pcString(id)] }) {
+			if kind == "plan" {
+				dir := s.path("plans")
+				if row["source"] == "shared" {
+					dir = pcString(view["sharedPlansDir"])
+				}
+				if dir == "" {
 					continue
 				}
-			}
-			if kind == "plan" {
-				if s.plans == nil && s.dir != nil {
-					s.plans, _ = archiveDir(s.dir, "plans", false)
-				}
-				var raw []byte
-				if s.plans != nil {
-					raw, _ = pcRead(s.plans, pcString(row["file"]), 800000)
-				}
-				row = s.knowledgePlan(c, row, string(raw))
+				row = entry(row, filepath.Join(dir, pcString(row["file"])))
 			}
 			list = append(list, row)
 		}
-		result[kind+"s"] = list
+		out[kind+"s"] = list
 	}
-	return result
+	if b["kind"] == "" || b["kind"] == "plan" {
+		if failed := view["sharedPlansError"]; failed != nil {
+			out["sharedPlansError"] = failed
+		}
+	}
+	return out, nil
 }
 
-func (s *pcStore) knowledge(c pcCall, b pcObject, now int64) (int, pcObject) {
-	if c.Route == 1250 {
-		return 200, s.knowledgeList(c, b)
-	}
-	kind := pcString(b["kind"])
-	failure := func(status int, message string) (int, pcObject) { return status, pcObject{"error": message} }
-	personal := func(id string) bool {
-		rows := s.rows("plans")
-		i := pcFind(rows, id)
-		return i >= 0 && rows[i].(pcObject)["shared"] != true
-	}
-	if kind == "plan" && c.Route != 1258 && !personal(c.Item) {
-		return failure(404, "Plan not found: "+c.Item)
-	}
-	if p := pcString(b["planId"]); p != "" && !personal(p) {
-		return failure(400, "Plan "+p+" not found")
-	}
-	var status int
-	var result pcObject
-	switch kind {
-	case "todo":
-		id := c.Item
-		if c.Route == 1252 {
-			id = pcString(b["id"])
-		}
-		if c.Route != 1254 {
-			rows := s.rows("todos")
-			index := pcFind(rows, id)
-			if index < 0 && c.Route == 1253 {
-				return failure(404, "Todo not found")
-			}
-			plan := pcString(b["planId"])
-			if _, ok := b["planId"]; !ok && index >= 0 {
-				plan = pcString(rows[index].(pcObject)["planId"])
-			}
-			deps, patch := b["dependsOn"].([]any)
-			if !patch && index >= 0 {
-				deps, _ = rows[index].(pcObject)["dependsOn"].([]any)
-			}
-			for _, d := range deps {
-				key := pcString(d)
-				if key == id {
-					return failure(400, "A todo cannot depend on itself")
-				}
-				i := pcFind(rows, key)
-				if i < 0 {
-					return failure(400, "Dependency "+key+" not found")
-				}
-				if plan == "" || rows[i].(pcObject)["planId"] != plan {
-					return failure(400, "A dependency must link two todos of the same plan")
-				}
-			}
-			for _, v := range rows {
-				other := v.(pcObject)
-				links, _ := other["dependsOn"].([]any)
-				if slices.Contains(links, any(id)) && (plan == "" || other["planId"] != plan) {
-					return failure(400, "A dependency must link two todos of the same plan")
-				}
-			}
-			if c.Route == 1252 && len(rows) >= 500 {
-				return failure(400, "A project can hold at most 500 todos")
-			}
-		}
-		if text, ok := b["text"]; ok && pcText(text, 1000) == "" {
-			return 400, nil
-		}
-		status = s.todos(c, b, now)
-		if status == 400 {
-			return failure(400, "Dependencies cannot form a cycle")
-		}
-		if status == 200 && c.Route != 1254 {
-			rows := s.rows("todos")
-			i := pcFind(rows, id)
-			if i < 0 {
-				return 503, nil
-			}
-			result = pcObject{"todo": rows[i]}
-		}
-	case "note":
-		status, result = s.notes(c, b, now)
-		if status == 409 {
-			return failure(409, "Project note changed; reload before saving")
-		}
-	case "plan":
-		if c.Route == 1258 && len(s.rows("plans")) >= 500 {
-			return failure(400, "A project can hold at most 500 personal plans")
-		}
-		read := c
-		if c.Route == 1261 {
-			read.Route = 1259
-		}
-		status, result = s.plan(read, b, now)
-		if status == 409 {
-			return failure(409, "Plan changed; reload before saving")
-		}
-		if status < 300 && c.Route == 1259 {
-			return 200, pcObject{"id": result["id"], "title": result["title"]}
-		}
-		if status < 300 && c.Route != 1262 {
-			row, _ := result["plan"].(pcObject)
-			raw := string(s.newPlan)
-			if c.Route == 1261 {
-				row = result
-				raw = pcString(result["raw"])
-				sessions, ok := s.doc["planSessions"].(pcObject)
-				if !ok {
-					if s.doc["planSessions"] != nil {
-						return 503, nil
-					}
-					sessions = pcObject{}
-					s.doc["planSessions"] = sessions
-				}
-				if b["sessionId"] == nil {
-					delete(sessions, c.Item)
-				} else {
-					sessions[c.Item] = pcObject{"sessionId": strings.TrimSpace(pcString(b["sessionId"])), "linkedAt": now}
-				}
-			}
-			entry := s.knowledgePlan(c, row, raw)
-			result = pcObject{"plan": entry}
-			if c.Route != 1261 && entry["progress"] == nil {
-				result["warning"] = `This plan has no "## Steps" checklist ("- [ ] step" lines under a "## Steps" heading), so its progress cannot be shown. Add one with the plan's coarse steps.`
-			}
-		}
-	}
-	if status == 404 {
-		if kind == "todo" {
-			return failure(404, "Todo not found")
-		}
-		return failure(404, map[string]string{"plan": "Plan", "note": "Note"}[kind]+" not found: "+c.Item)
-	}
-	if status >= 400 {
-		return status, nil
-	}
-	if c.knowledge == "knowledge.delete" {
-		return 200, pcObject{"deleted": true}
-	}
-	return 200, result
-}
-
+// Status, whether a window has something new to load, and the answer's size.
+//
 //export oc_project_context
 func oc_project_context(p *C.char, n C.uint64_t, out *C.char, capacity C.uint64_t) C.uint64_t {
 	var c pcCall
-	if n > 26<<20 || capacity != 16<<20 || json.Unmarshal(C.GoBytes(unsafe.Pointer(p), C.int(n)), &c) != nil {
+	if n > 80<<20 || capacity > 1<<30 || json.Unmarshal(C.GoBytes(unsafe.Pointer(p), C.int(n)), &c) != nil {
 		return 0
 	}
-	status, body := pcExecute(c)
-	if status == 413 {
-		body = []byte(`{"error":"The plan file is larger than 800 kB","code":"plan_file_too_large"}`)
-	}
-	if body == nil {
-		message := map[int]string{400: "Invalid project content", 403: "Project not authorized", 404: "Item not found", 409: "Project content changed; reload before saving", 503: "Project storage unavailable"}[status]
-		if status == 500 {
-			message = "Invalid repository notes and todos"
-		}
-		body, _ = json.Marshal(pcObject{"error": message})
+	status, body, changes := pcExecute(c)
+	if len(body) > int(capacity) {
+		return 0
 	}
 	copy(unsafe.Slice((*byte)(unsafe.Pointer(out)), int(capacity)), body)
-	return C.uint64_t(status*100000000 + len(body))
-}
-func pcSync(dir *os.File) error { return plat.Sync(int(dir.Fd())) }
-
-func pcPinned(path string, dev, ino uint64, private bool) (*os.File, error) {
-	fd, err := plat.OpenDir(path)
-	if err != nil {
-		return nil, err
-	}
-	if !plat.CheckDir(fd, dev, ino) || private && !plat.PushPrivate(fd, true) {
-		plat.Close(fd)
-		return nil, pcUnavailable
-	}
-	return os.NewFile(uintptr(fd), path), nil
-}
-
-func pcChild(parent *os.File, name string) (*os.File, error) {
-	fd, err := plat.Openat(int(parent.Fd()), name, plat.Directory|plat.Safe, 0)
-	if err != nil {
-		return nil, err
-	}
-	if !pcShared(fd, true) {
-		plat.Close(fd)
-		return nil, pcUnavailable
-	}
-	return os.NewFile(uintptr(fd), filepath.Join(parent.Name(), name)), nil
-}
-
-func pcOpenFile(dir *os.File, name string, mask uint32) (*os.File, int64, error) {
-	fd, err := plat.Openat(int(dir.Fd()), name, os.O_RDONLY|plat.Safe, 0)
-	if err != nil {
-		return nil, 0, err
-	}
-	f := os.NewFile(uintptr(fd), name)
-	info, err := f.Stat()
-	check := pcShared
-	if mask == 0077 {
-		check = plat.Private
-	}
-	if err != nil || !info.Mode().IsRegular() || !check(fd, false) {
-		f.Close()
-		return nil, 0, pcUnavailable
-	}
-	return f, info.Size(), nil
+	result := C.uint64_t(status*100000000 + len(body))
+	return result + C.uint64_t(changes)*1000000000000
 }

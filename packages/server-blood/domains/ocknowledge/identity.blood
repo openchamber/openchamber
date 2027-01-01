@@ -63,3 +63,23 @@ pub fn identity_view(profile: str, id: str) -> Option<str> needs { std.sys.Fs } 
     }
     .Some("{\"projectId\":${std.json.encode(id)},\"identity\":$identity,\"sharedWith\":${std.json.encode(shared)}}")
 }
+
+// Whose folder holds a project's notes, memory and personal setup, and every
+// project that uses it, this one first when nothing is recorded.
+pub struct Storage { pub id: str, pub projects: Vec<str> }
+
+pub fn storage(profile: str, id: str) -> Storage needs { std.sys.Fs } {
+    let alone = Storage { id: id.clone(), projects: [id.clone()] }
+    let loaded = json_file("$profile/project-identities.json") ?? return alone
+    let .Some(registry) = loaded else { return alone }
+    let projects = get_field(registry, "projects")
+    if get_field(registry, "version").as_u64() != .Some(1) { return alone }
+    let .Some(mine) = identity_row(get_field(projects, id)) else { return alone }
+    let same: Vec<str> = []
+    if projects is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if identity_row(values.get(i)) is .Some(row) && row.id == mine.id { same.push(keys.get(i).clone()) }
+        }
+    }
+    Storage { id: mine.id.clone(), projects: same }
+}

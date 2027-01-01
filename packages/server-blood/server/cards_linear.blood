@@ -1,38 +1,10 @@
 namespace server
 
-// The reactor schedules one batch. Only the background task performs network
-// I/O, under the same exclusive Linear owner as interactive tracker requests.
-priv struct CardJob {
-    scope: str
-    input: str
-    batch: octracked.Batch
-    stamp: Option<CardStamp> = .None
-    result: octracked.Response = .Pending
-}
+// The reactor plans what is due. Only the background task performs network
+// I/O, for Linear under the same exclusive owner as interactive requests.
+priv struct CardJob { work: Vec<octracked.Work>, done: bool = false }
 
-priv layer CardReader(pages: std.sync.Shared<std.sync.Mutex<Pages>>, scope: str, checked: Option<CardStamp>): octracked.Reader {
-    fn read(batch: octracked.Batch) -> octracked.Response {
-        let linear = batch.provider == "linear"
-        if linear && (!batch.instance.is_empty() || !batch.account.is_empty() ||
-            batch.identifiers.is_empty()) { return .Disconnected }
-        if !linear && batch.pulls.is_empty() { return .Disconnected }
-        let input = if linear { std.json.encode(batch.identifiers) } else { std.json.encode(batch) }
-        pages.with_mutex { mut p =>
-            if p.card_job is .Some(job) {
-                if job.stamp != checked || job.result is .Pending { return octracked.Response.Pending }
-                if job.scope == scope && job.input == input {
-                    let result = job.result.clone()
-                    p.card_job = .None
-                    return move result
-                }
-            }
-            p.card_job = .Some(CardJob { scope: scope.clone(), input: input.clone(), batch: batch.clone() })
-            octracked.Response.Pending
-        }
-    }
-}
-
-priv fn cards_read(mut owner: TrackerOwner, config: Access, linear: str, job: CardJob,
+priv fn cards_read(mut owner: TrackerOwner, config: Access, linear: str, batch: octracked.Batch,
     send: oclinear.Request -> oclinear.Response) -> octracked.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let failed = octracked.Response.Unavailable(.None)
     if !valid_profile(config) || owner.unsaved.is_some() { return failed }
@@ -40,7 +12,7 @@ priv fn cards_read(mut owner: TrackerOwner, config: Access, linear: str, job: Ca
     defer dir.close_quiet()
     if !writer_dir(config,dir) { return failed }
     let auth = result_raw(dir,"linear-auth.json") ?? return failed
-    if auth.is_empty() || std.enc.hex_32(std.crypto.sha256(auth)) != job.scope { return .Disconnected }
+    if auth.is_empty() { return .Disconnected }
     let doc = std.json.Value.parse(auth) ?? return failed
     if !doc.is_object() || !answer_unique(doc) { return failed }
     let raw = result_raw(dir,"settings.json") ?? return failed
@@ -49,7 +21,7 @@ priv fn cards_read(mut owner: TrackerOwner, config: Access, linear: str, job: Ca
     state.now_ms = machine_time()
     state.pending = std.mem.replace(mut owner.pending,.Null)
     state.missing = std.mem.replace(mut owner.missing,.Null)
-    let reply = oclinear.tracker(mut state,"liveSummaries",job.input,send)
+    let reply = oclinear.tracker(mut state,"liveSummaries",std.json.encode(batch.identifiers),send)
     let snapshot = LinearSnapshot { auth: auth.clone(), settings: raw, maps: "", records: "", state: move state }
     if !linear_commit(mut owner,dir,config,move snapshot,send) || reply.status != 200 ||
         result_raw(dir,"linear-auth.json") != .Some(auth.clone()) { return failed }
@@ -62,9 +34,30 @@ priv fn cards_read(mut owner: TrackerOwner, config: Access, linear: str, job: Ca
     .Ok(octracked.Summaries { items })
 }
 
+// Waits for the tracker while a request of a window holds it.
+priv fn cards_linear(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    linear: str, batch: octracked.Batch) -> octracked.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.sys.Random, std.sys.Clock } {
+    if !batch.instance.is_empty() { return .Disconnected }
+    for _ in 0..1500 {
+        if queue.with_mutex({ mut q => q.stopped }) { return .Unavailable(.None) }
+        if pages.with_mutex({ mut p => std.mem.take(mut p.tracker) }) is .Some(owner) {
+            let held = owner.clone()
+            let answer = cards_read(mut held,config,linear,batch,{ request => linear_send(request) })
+            pages.with_mutex { mut p => p.tracker = .Some(held.clone()) }
+            return answer
+        }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    .Unavailable(.None)
+}
+
 priv fn cards_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear: str, bells: std.sync.Shared<Bells>)
-    needs { ocrepo.Native, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.sys.Random, std.sys.Clock } {
+    needs { ocrepo.Native, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.sys.Random, std.sys.Clock, std.sys.Process } {
+    let pauses = CardPauses {}
+    let env = std.sys.EnvMap.empty()
+    for item in config.shell_env { env = env.clone().set(item.name,item.value) ?? env.clone() }
     while !queue.with_mutex({ mut q => q.stopped }) {
         let next = pages.with_mutex { mut p =>
             if p.tracker.is_none() { return Option<str>.None }
@@ -88,42 +81,24 @@ priv fn cards_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
                 if !consumed { std.sys.Clock.sleep(std.time.Duration { ns: 100000000 }) }
             }
         }
-        let pull: Option<CardJob> = pages.with_mutex { mut p =>
-            if p.card_job is .Some(job) && job.result is .Pending && !job.batch.pulls.is_empty() {
-                return .Some(job.clone())
-            }
-            .None
+        let job: Option<CardJob> = pages.with_mutex { mut p =>
+            if p.card_job is .Some(job) && !job.done { .Some(job.clone()) } else { .None }
         }
-        if pull is .Some(read) {
-            let job = read.clone()
-            job.result = .Disconnected
-            if card_fetch(config,job.batch) is .Some((grant,data)) {
-                job.stamp = .Some(card_stamp(grant))
-                job.result = .Ok(data.clone())
-            }
-            pages.with_mutex { mut p =>
-                if p.card_job is .Some(current) && current.input == job.input && current.scope == job.scope {
-                    p.card_job = .Some(job.clone())
+        if job is .Some(asked) {
+            let work = asked.work.clone()
+            for at in 0..work.len() {
+                let answers: Vec<octracked.Response> = []
+                for batch in asked.work[at].batches {
+                    let answer = if batch.provider == "linear" { cards_linear(config,queue,pages,linear,batch) }
+                        else if !batch.identifiers.is_empty() { octracked.Response.Disconnected }
+                        else { provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}), std.sys.Env.Fixed(env.clone()) } { card_live(config,batch,mut pauses) } }
+                    let more = answer is .Ok(_)
+                    answers.push(move answer)
+                    if !more { break }
                 }
+                work[at].answers = move answers
             }
-            continue
-        }
-        let task: Option<(TrackerOwner,CardJob)> = pages.with_mutex { mut p =>
-            let .Some(job) = p.card_job else { return .None }
-            if !job.batch.pulls.is_empty() || !(job.result is .Pending) { return .None }
-            let .Some(owner) = std.mem.take(mut p.tracker) else { return .None }
-            .Some((move owner,job.clone()))
-        }
-        if task is .Some(pair) {
-            let (owner,job) = pair
-            let result = cards_read(mut owner,config,linear,job,{ request => linear_send(request) })
-            job.result = move result
-            pages.with_mutex { mut p =>
-                p.tracker = .Some(owner.clone())
-                if p.card_job is .Some(current) && current.input == job.input && current.scope == job.scope {
-                    p.card_job = .Some(job.clone())
-                }
-            }
+            pages.with_mutex { mut p => p.card_job = .Some(CardJob { work: work.clone(), done: true }) }
         }
         bells_rest(bells,.Cards,!pages.with_mutex({ mut p => cards_calls(p) }),100000000)
     }

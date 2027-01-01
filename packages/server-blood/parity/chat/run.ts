@@ -1,27 +1,28 @@
 // Plays the scenes of `scenes/` and compares two servers.
+//   --group knowledge plays the scenes of that folder, sessions without it
 //   bun chat/run.ts twice  <old checkout>                    the old server against itself: what differs is noise
 //   bun chat/run.ts record <old checkout> <cases.jsonl>      writes what the old server did
 //   bun chat/run.ts check  <old checkout> <cases.jsonl> <server binary>
 // --report <file.md> writes a row per address of the group.
-// --group workflows plays the scenes of scenes/workflows/ instead.
 // Options: --only <regexp>, --jobs <n>, --out <file with every difference>, --accepted <file>
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Json } from '../model.ts';
+import { openWorld } from '../world.ts';
 import { play, show, type Ask, type Scene, type Transcript } from './play.ts';
 
 const args = process.argv.slice(2);
 const option = (name: string) => { const at = args.indexOf(`--${name}`); return at < 0 ? undefined : args.splice(at, 2)[1]; };
 const only = new RegExp(option('only') ?? '');
+const group = option('group') ?? 'sessions';
+// A folder of scenes and the number of its group in lab/routes/old-server.tsv.
+const [folder, number] = ({ sessions: ['scenes', '06 '], workflows: ['scenes/workflows', '09 '], knowledge: ['knowledge', '07 '] } as Record<string, [string, string]>)[group] ?? [];
+if (!folder || !number) throw new Error(`No scenes for ${group}`);
 const jobs = Number(option('jobs') ?? 6);
 const out = option('out');
 const acceptedPath = option('accepted');
 const reportPath = option('report');
-// A folder of scenes and the number of its group in lab/routes/old-server.tsv.
-const group = option('group') ?? 'sessions';
-const number = { sessions: '06 ', workflows: '09 ' }[group];
-if (!number) throw new Error(`No group ${group}`);
-const place = path.join(import.meta.dir, 'scenes', group === 'sessions' ? '' : group);
+const place = path.join(import.meta.dir, folder);
 const [mode = '', old = '', casesPath = '', binary = ''] = args;
 if (!['twice', 'record', 'check'].includes(mode) || !old || (mode !== 'twice' && !casesPath) || (mode === 'check' && !binary)) throw new Error('Usage: see the head of chat/run.ts');
 
@@ -84,6 +85,7 @@ export function compare(a: Transcript, b: Transcript): string[] {
   lines('sent', a.sent.map(bare), b.sent.map(bare), found);
   lines('mark', a.marks, b.marks, found);
   lines('read', a.reads, b.reads, found);
+  lines('asked', a.asked ?? [], b.asked ?? [], found);
   for (const name of new Set([...Object.keys(a.sockets), ...Object.keys(b.sockets)])) lines(`socket ${name}`, a.sockets[name] ?? [], b.sockets[name] ?? [], found);
   return found;
 }
@@ -111,14 +113,16 @@ const row = (ask: Ask): Row => {
 };
 const todo = [...chosen];
 let played = 0;
-await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async () => {
+const world = chosen.some((scene) => scene.world) && (mode !== 'check' || binary) ? await openWorld(Math.min(jobs, chosen.length)) : undefined;
+await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async (_, worker) => {
+  const outside = world && { world, number: worker };
   for (let scene = todo.shift(); scene; scene = todo.shift()) {
     try {
-      const first = mode === 'check' ? recorded.get(scene.id) : await play(scene, old, '');
+      const first = mode === 'check' ? recorded.get(scene.id) : await play(scene, old, '', outside);
       if (!first) { wrong.push(`${scene.id}\tnot recorded`); continue; }
       played += 1;
       if (mode === 'record') { recorded.set(scene.id, first); continue; }
-      const second = await play(scene, old, mode === 'check' ? binary : '');
+      const second = await play(scene, old, mode === 'check' ? binary : '', outside);
       const mine = accepted.get(scene.id) ?? [];
       const found = compare(first, second);
       for (const item of found) if (!mine.includes(item)) wrong.push(`${scene.id}\t${item}`);
@@ -129,6 +133,7 @@ await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async ()
     } catch (error) { wrong.push(`${scene.id}\tbroke: ${String((error as Error).message).slice(0, 1200)}`); }
   }
 }));
+world?.stop();
 if (mode === 'record') writeFileSync(casesPath, `${[...recorded.values()].filter((item) => scenes.some((scene) => scene.id === item.scene)).sort((a, b) => (a.scene < b.scene ? -1 : 1)).map((item) => JSON.stringify(item)).join('\n')}\n`);
 wrong.sort();
 if (reportPath) {
