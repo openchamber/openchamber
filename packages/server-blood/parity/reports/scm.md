@@ -4,18 +4,34 @@ GitHub, GitLab, Gitea, Forgejo, Gerrit, Git hosts and trackers of extensions, Li
 
 | Run | Compared | Left |
 |---|---|---|
-@@RUNS@@
+| GitHub, every scene | 1856 scenes | 0 |
+| GitLab, every scene | 687 scenes | 0 |
+| Gitea and Forgejo, every scene | 1724 scenes | 0 |
+| Gerrit, every scene | 467 scenes | 0 |
+| Linear, shared addresses | 299 and 199 scenes | 0 |
+| Git hosts and trackers of extensions | 50 and 34 scenes | 0 |
+| Followed merges, worktrees of pull requests, watches | 17, 32 and 15 scenes | 0 |
+| `daily.sh scm` on the merged branch | 6843 requests in 1613 scenes, 4 servers side by side, 6 minutes on a busy machine | 0, no accepted differences |
 
 Compared for every scene: status, headers and body, files on disk with their modes, requests to the service with their headers and bodies, calls to OpenCode and, where the scene says so, notifications. Roles: the owner's session, a phone, another machine and nobody.
 
 When a service breaks in the middle of reads sent at the same time, how many of the other reads still go out is a race on both servers. Only such reads are let through, never a write.
 
-Deliberate faults (`mutants.tsv`, all in one build): @@MUTANTS@@
+Three things the scenes hid at first, and what was behind them:
+
+- The scenes of extensions compared two refusals, because neither server had taken the extension into use. With the permission given, Git hosts of extensions answered nothing in Blood. Now they do, and eight smaller differences are gone.
+- The log of requests was emptied when a scene changed the answers of the service, so a broken write was compared by its answer only. All scenes of the five services were played again with the whole log. That found a PUT which became a GET after a redirect.
+- The stand ran with a closed mask. With the usual one the records of Git work turned out to be readable for other users of the machine. They are closed now.
+
+The full runs of the five services, Linear and the shared addresses were repeated after the last fixes of the server. The runs of followed merges, worktrees and watches are older; the daily check plays recorded scenes of each again.
+
+Deliberate faults (`mutants.tsv`, all in one build): a refused account that stays in use, a closed pull request nobody is told about, an extension that may write during a read, a file of tokens others can read, a wrong kind of authorization for Gitea and a wrong ending of a watch. The daily check catches all six.
 
 ## Not compared
 
 - Starting a watch from a workflow, which still reads the pull request with a query of its own.
 - Watches of GitLab merge requests, removal from the merge queue while watched, a restart with a saved `pr-watch.json`, thirty minutes without an answer and the delay before the worktree of a merged pull request is put away.
+- `GET /api/integration/{}/connect/oauth/capabilities` is a mistake of the list: the source line serves `/api/source-control/<service>/capabilities`, which is compared.
 - GitHub Enterprise, and a pull request worktree picked up again after a failure.
 - `readChangeRequestHead`, `resolveChangeRequestSource` and `liveSummaries` of a Git host from an extension.
 - Session states shown in a tracker of an extension are not sent, and old records of projects are not completed for Git hosts of extensions.
@@ -257,7 +273,7 @@ Deliberate faults (`mutants.tsv`, all in one build): @@MUTANTS@@
 | `POST /api/source-control/gitea/pr/thread/start` | 4 | same |  |
 | `POST /api/source-control/gitea/pr/update` | 184 | same |  |
 | `POST /api/source-control/gitea/pr/update-branch` | 34 | same |  |
-| `GET /api/source-control/gitea/pulls/context` | 184 | differs | gitea: a pull request, GET /api/v1/repos/acme/widget/pulls/3.diff: 302 |
+| `GET /api/source-control/gitea/pulls/context` | 184 | same |  |
 | `GET /api/source-control/gitea/pulls/list` | 150 | same |  |
 | `GET /api/source-control/gitea/references` | 2 | same |  |
 | `POST /api/source-control/gitea/references/across` | 13 | same |  |
@@ -400,7 +416,7 @@ Deliberate faults (`mutants.tsv`, all in one build): @@MUTANTS@@
 | `GET /api/source-control/instances` | 100 | same |  |
 | `POST /api/source-control/instances/aliases` | 63 | same |  |
 | `GET /api/source-control/providers` | 21 | same |  |
-| `GET /api/source-control/repository-context` | 4848 | differs | gitea: a pull request, GET /api/v1/repos/acme/widget/pulls/3.diff: 302 |
+| `GET /api/source-control/repository-context` | 4852 | same |  |
 | `DELETE /api/tracker/{}/auth` | 5 | same |  |
 | `POST /api/tracker/{}/auth/activate` | 7 | same |  |
 | `POST /api/tracker/{}/auth/cancel` | 2 | same |  |

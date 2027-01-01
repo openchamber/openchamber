@@ -293,6 +293,6 @@ priv fn space_record_change(hub: SpaceHub, id: str, changes: str) -> bool needs 
 
 priv fn space_is_folder(path: str) -> bool needs { std.sys.Fs } {
     // `stat` does not follow a link, `resolve` does.
-    let info = std.sys.Fs.stat(std.sys.Fs.resolve(path) ?? return false) ?? return false
+    let info = std.sys.Fs.stat(ocdirlock.resolve(path) ?? return false) ?? return false
     info.kind is .Dir
 }

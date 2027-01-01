@@ -64,7 +64,9 @@ priv fn memory_request(req: http.Request, meta: http.RequestMeta, config: Access
     }
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     page_wait(pages, MEMORY_TURN)
+    let turn = store_turn(config.profile.path, MEMORY_TURN)
     let reply = ocmemory.apply(ctx, op)
+    store_done(turn)
     page_done(pages, MEMORY_TURN)
     if reply.changed {
         pages.with_mutex { mut p =>

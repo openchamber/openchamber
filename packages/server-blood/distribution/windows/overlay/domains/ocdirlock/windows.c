@@ -135,33 +135,54 @@ static const GUID LOCAL_APP_DATA = {0xf1b32785, 0x6fba, 0x4fcf, {0x9d, 0x55, 0x7
 // UTF-8 bytes in the longest Windows path.
 enum { PATH_BYTES = 98304 };
 
+static int letter(wchar_t c) { return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z'); }
+
+// Where the names below the root begin in \\?\X:\ or \\?\UNC\server\share\, 0 for
+// any other spelling. The end of the text when a share is named alone.
+static size_t root_end(const wchar_t *path) {
+    if (wcsncmp(path, L"\\\\?\\", 4)) return 0;
+    if (letter(path[4]) && path[5] == L':' && path[6] == L'\\') return 7;
+    if (wcsncmp(path + 4, L"UNC\\", 4)) return 0;
+    const wchar_t *server = path + 8, *share = wcschr(server, L'\\');
+    if (!share || share == server || wcscspn(server, L":/") < (size_t)(share - server)) return 0;
+    size_t size = wcscspn(++share, L"\\");
+    if (!size || wcscspn(share, L":/") < size) return 0;
+    return (size_t)(share - path) + size + (share[size] != 0);
+}
+
 // Win32 trims a trailing dot or space and splits at a colon, so a name with
-// either would later open another object. `path` starts with \\?\X:\.
+// either would later open another object.
 static int plain(const wchar_t *path) {
-    if (wcsncmp(path, L"\\\\?\\", 4) || path[5] != L':' || path[6] != L'\\') return 0;
-    if (!((path[4] >= L'A' && path[4] <= L'Z') || (path[4] >= L'a' && path[4] <= L'z'))) return 0;
-    for (const wchar_t *p = path + 7; *p; ++p) {
+    size_t root = root_end(path);
+    if (!root) return 0;
+    for (const wchar_t *p = path + root; *p; ++p) {
         int last = !p[1] || p[1] == L'\\';
         if (*p == L':' || *p == L'/' || (last && (*p == L'.' || *p == L' '))) return 0;
     }
     return 1;
 }
 
-// Any absolute drive spelling to \\?\X:\..., without touching the filesystem.
+static int slash(uint8_t c) { return c == '/' || c == '\\'; }
+
+// Any absolute drive or share spelling to \\?\..., without touching the filesystem.
 static wchar_t *verbatim(const uint8_t *path, uint64_t length) {
-    if (length < 3 || length > PATH_BYTES || memchr(path, 0, length) || path[1] != ':' ||
-        (path[2] != '/' && path[2] != '\\')) return NULL;
+    if (length < 3 || length > PATH_BYTES || memchr(path, 0, length)) return NULL;
+    int share = slash(path[0]) && slash(path[1]);
+    // \\?\ and \\.\ name devices.
+    if (share ? slash(path[2]) || path[2] == '?' || path[2] == '.' : path[1] != ':' || !slash(path[2])) return NULL;
     int units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, (int)length, NULL, 0);
     if (units <= 0) return NULL;
     wchar_t *text = calloc((size_t)units + 1, sizeof(*text)), *full = NULL;
     if (!text) return NULL;
     if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, (int)length, text, units) != units) goto done;
     DWORD size = GetFullPathNameW(text, 0, NULL, NULL);
-    if (!size || size > 32767 || !(full = calloc((size_t)size + 4, sizeof(*full)))) goto done;
-    DWORD got = GetFullPathNameW(text, size, full + 4, NULL);
+    if (!size || size > 32767 || !(full = calloc((size_t)size + 8, sizeof(*full)))) goto done;
+    // \\server\share becomes \\?\UNC\server\share, over its own two backslashes.
+    size_t ahead = share ? 6 : 4;
+    DWORD got = GetFullPathNameW(text, size, full + ahead, NULL);
     if (!got || got >= size) { free(full); full = NULL; goto done; }
-    memcpy(full, L"\\\\?\\", 4 * sizeof(*full));
-    if (got > 3 && full[got + 3] == L'\\') full[got + 3] = 0;
+    memcpy(full, share ? L"\\\\?\\UNC\\" : L"\\\\?\\", (share ? 8 : 4) * sizeof(*full));
+    if (got > 3 && full[got + ahead - 1] == L'\\') full[got + ahead - 1] = 0;
     // GetFullPathNameW turns a device name such as NUL into \\.\NUL.
     if (!plain(full)) { free(full); full = NULL; }
 done:
@@ -169,13 +190,17 @@ done:
     return full;
 }
 
-// The stored name of an open object. Network and volume paths have no \\?\X:\.
-static wchar_t *stored(HANDLE file) {
+// The stored name of an open object. Volume paths have no \\?\X:\.
+static wchar_t *final_name(HANDLE file) {
     for (DWORD size = 512; size <= 32768;) {
         wchar_t *name = calloc(size, sizeof(*name));
         if (!name) return NULL;
         DWORD got = GetFinalPathNameByHandleW(file, name, size, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-        if (got && got < size && plain(name)) return name;
+        if (got && got < size && plain(name)) {
+            // A share named alone may come with or without its last backslash.
+            if (name[5] != L':' && name[got - 1] == L'\\') name[got - 1] = 0;
+            return name;
+        }
         free(name);
         if (got < size) return NULL;
         size = got + 1;
@@ -183,9 +208,36 @@ static wchar_t *stored(HANDLE file) {
     return NULL;
 }
 
-// Compares after expanding short names. A link, junction or substituted drive
-// in any component gives the object another stored name.
+// The stored name as seen from `drive`. Windows answers with the share behind a
+// network drive and with the folder behind a substituted one, while people and
+// the old server keep writing the drive. 0 when the caller used no drive.
+static wchar_t *stored(HANDLE file, wchar_t drive) {
+    wchar_t *name = final_name(file);
+    if (!name || !drive || (name[5] == L':' && (name[4] & ~0x20) == (drive & ~0x20))) return name;
+    wchar_t root[] = L"\\\\?\\X:\\";
+    root[4] = drive;
+    HANDLE top = CreateFileW(root, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (top == INVALID_HANDLE_VALUE) return name;
+    wchar_t *behind = final_name(top);
+    CloseHandle(top);
+    size_t have = wcslen(name), used = behind ? wcslen(behind) : 0;
+    if (used && behind[used - 1] == L'\\') --used;
+    if (used && used <= have && (name[used] == L'\\' || !name[used]) &&
+        CompareStringOrdinal(name, (int)used, behind, (int)used, TRUE) == CSTR_EQUAL) {
+        // At least \\?\X:, so the shorter root always fits in front.
+        size_t from = used + (name[used] == L'\\');
+        memmove(name + 7, name + from, (have - from + 1) * sizeof(*name));
+        memcpy(name, root, 7 * sizeof(*name));
+    }
+    free(behind);
+    return name;
+}
+
+// Compares after expanding short names. A link or junction in any component
+// gives the object another stored name.
 static int direct(const wchar_t *given, const wchar_t *name) {
+    if (CompareStringOrdinal(given, -1, name, -1, TRUE) == CSTR_EQUAL) return 1;
     DWORD size = GetLongPathNameW(given, NULL, 0);
     if (!size || size > 32768) return 0;
     wchar_t *text = calloc(size, sizeof(*text));
@@ -196,16 +248,21 @@ static int direct(const wchar_t *given, const wchar_t *name) {
     return same;
 }
 
-// Writes X:/dir/name. Returns the byte length or 0.
+// Writes X:/dir/name or //server/share/name. Returns the byte length or 0.
 static int64_t publish(wchar_t *name, uint8_t *out, uint64_t capacity) {
     if (capacity > PATH_BYTES) capacity = PATH_BYTES;
-    if (name[4] >= L'a') name[4] = (wchar_t)(name[4] - L'a' + L'A');
-    for (wchar_t *p = name + 6; *p; ++p) if (*p == L'\\') *p = L'/';
-    int size = (int)wcslen(name + 4);
-    return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, name + 4, size, (char *)out, (int)capacity, NULL, NULL);
+    wchar_t *from = name + 4;
+    if (name[5] != L':') {
+        from = name + 6;
+        *from = L'\\';
+    } else if (name[4] >= L'a') name[4] = (wchar_t)(name[4] - L'a' + L'A');
+    for (wchar_t *p = from; *p; ++p) if (*p == L'\\') *p = L'/';
+    return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, from, (int)wcslen(from), (char *)out, (int)capacity, NULL, NULL);
 }
 
-static int64_t canonical(const wchar_t *given, uint8_t *out, uint64_t capacity) {
+// The stored name of what `given` leads to. Only a name reached without a link
+// passes when `plainly` is set.
+static int64_t canonical(const wchar_t *given, int plainly, uint8_t *out, uint64_t capacity) {
     HANDLE file = CreateFileW(given, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     if (file == INVALID_HANDLE_VALUE) {
@@ -216,8 +273,8 @@ static int64_t canonical(const wchar_t *given, uint8_t *out, uint64_t capacity) 
         error = GetLastError();
         return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? -1 : 0;
     }
-    wchar_t *name = stored(file);
-    int64_t size = name && direct(given, name) ? publish(name, out, capacity) : 0;
+    wchar_t *name = stored(file, given[5] == L':' ? given[4] : 0);
+    int64_t size = name && (!plainly || direct(given, name)) ? publish(name, out, capacity) : 0;
     free(name);
     CloseHandle(file);
     return size;
@@ -226,14 +283,22 @@ static int64_t canonical(const wchar_t *given, uint8_t *out, uint64_t capacity) 
 // Byte length, 0 when refused, -1 when nothing has this name.
 int64_t ocdl_canonical(const uint8_t *path, uint64_t length, uint8_t *out, uint64_t capacity) {
     wchar_t *given = verbatim(path, length);
-    int64_t size = given ? canonical(given, out, capacity) : 0;
+    int64_t size = given ? canonical(given, 1, out, capacity) : 0;
+    free(given);
+    return size;
+}
+
+// The same for the file or folder behind a link or junction.
+int64_t ocdl_target(const uint8_t *path, uint64_t length, uint8_t *out, uint64_t capacity) {
+    wchar_t *given = verbatim(path, length);
+    int64_t size = given ? canonical(given, 0, out, capacity) : 0;
     free(given);
     return size;
 }
 
 // Whether an open object's stored name is exactly `path`, including case.
 int32_t ocdl_named(uint64_t handle, const uint8_t *path, uint64_t length) {
-    wchar_t *name = stored((HANDLE)(uintptr_t)handle);
+    wchar_t *name = stored((HANDLE)(uintptr_t)handle, length > 2 && path[1] == ':' && letter(path[0]) ? path[0] : 0);
     uint8_t *text = name ? malloc(PATH_BYTES) : NULL;
     int64_t size = text ? publish(name, text, PATH_BYTES) : 0;
     int32_t same = size > 0 && (uint64_t)size == length && !memcmp(text, path, length);
@@ -271,7 +336,7 @@ static int prepare_temp(const wchar_t *local) {
         FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (dir == INVALID_HANDLE_VALUE) return 0;
-    wchar_t *name = stored(dir);
+    wchar_t *name = stored(dir, local[5] == L':' ? local[4] : 0);
     BY_HANDLE_FILE_INFORMATION info;
     uint64_t handle = (uint64_t)(uintptr_t)dir;
     int ok = name && direct(local, name) && GetFileInformationByHandle(dir, &info) &&
@@ -303,12 +368,12 @@ static int64_t find_temporary(uint8_t *out, uint64_t capacity) {
             memcpy(given, L"\\\\?\\", 4 * sizeof(*given));
             memcpy(given + 4, folder, units * sizeof(*given));
             memcpy(given + 4 + units, L"\\Temp", 6 * sizeof(*given));
-            size = plain(given) ? canonical(given, out, capacity) : 0;
+            size = plain(given) ? canonical(given, 1, out, capacity) : 0;
             if (size == -1) {
                 given[4 + units] = 0;
                 if (prepare_temp(given)) {
                     given[4 + units] = L'\\';
-                    size = canonical(given, out, capacity);
+                    size = canonical(given, 1, out, capacity);
                 }
             }
             free(given);

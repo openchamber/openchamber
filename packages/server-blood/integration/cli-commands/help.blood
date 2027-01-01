@@ -1,0 +1,553 @@
+namespace occli
+
+pub const MAIN_HELP_BEFORE_HOST: str = r#"
+ OpenChamber - Run coding agents on your own machine
+
+USAGE:
+  openchamber [COMMAND] [OPTIONS]
+
+COMMANDS:
+  serve          Start the web server (daemon default)
+  stop           Stop running instance(s)
+  restart        Stop and start the server
+  status         Show server status
+  schedule       Manage scheduled tasks
+  session        Create, inspect, and read OpenChamber sessions
+  models         Show default and favorite models
+  projects       Show configured projects and IDs
+  control        Show OpenChamber control-plane commands
+  tunnel         Tunnel lifecycle commands
+  startup        Manage launch at system startup
+  logs           Tail OpenChamber logs
+  connect-url    Generate URL/QR for connecting another client
+"#
+
+pub const MAIN_HELP_HOST_LINE: str = r#"  host           Sign this machine in to your account and keep it ready
+"#
+
+pub const MAIN_HELP_AFTER_HOST: str = r#"  update         Check for and install updates
+
+OPTIONS:
+  -p, --port              Web server port (default: 3000)
+  --host                  Bind address (default: 127.0.0.1)
+  --hostname              Alias for --host outside tunnel commands
+  --lan                   Bind to 0.0.0.0 for LAN access
+  --server <url>          Public/server URL for connect-url links
+  --relay                 connect-url: also include the end-to-end-encrypted relay transport
+  --ui-password [password] Protect browser UI with a password (generates one when omitted)
+  --api-only              Start API routes only, without serving browser UI assets
+  --foreground            Run server in foreground (use with systemd/process managers)
+  --no-daemon             Alias for --foreground
+  -h, --help              Show help
+  -v, --version           Show version
+
+ENVIRONMENT:
+  OPENCHAMBER_HOST             Bind address (e.g. 0.0.0.0 for all interfaces)
+  OPENCHAMBER_LAN_URL          LAN address pairing links offer (e.g. http://192.168.1.20:3000 in Docker)
+  OPENCHAMBER_UI_PASSWORD      Alternative to --ui-password flag
+  OPENCHAMBER_UI_SESSION_TTL_HOURS        Browser sign-in lifetime in hours (default: 12)
+  OPENCHAMBER_UI_TRUSTED_SESSION_TTL_DAYS Sign-in lifetime on a trusted device in days (default: 7)
+  OPENCHAMBER_API_ONLY         Set to true/1 to start API routes only
+  OPENCHAMBER_DATA_DIR         Override OpenChamber data directory
+  OPENCODE_HOST               External OpenCode server base URL, e.g. http://hostname:4096
+  OPENCODE_PORT               Port of external OpenCode server to connect to
+  OPENCODE_SKIP_START          Skip starting OpenCode, use external server
+  OPENCHAMBER_OPENCODE_HOSTNAME  Bind hostname for managed OpenCode server (default: 127.0.0.1)
+
+EXAMPLES:
+  openchamber                    # Start in daemon mode on default port 3000 (or free port)
+  openchamber --port 8080        # Start on port 8080 (daemon)
+  openchamber --lan --port 3002  # Start on LAN at 0.0.0.0:3002
+  openchamber serve --foreground # Start in foreground (for systemd Type=simple)
+  openchamber connect-url --port 3000 --qr
+  openchamber connect-url --server https://openchamber.example.com
+  openchamber control           # Show control-plane commands for agents/scripts
+  openchamber startup enable     # Start OpenChamber at user login
+  openchamber tunnel help        # Show tunnel lifecycle help
+  openchamber logs               # Follow logs for latest running instance
+
+"#
+
+pub const CONTROL_HELP: str = r#"
+ OpenChamber Control Commands
+
+USAGE:
+  openchamber <COMMAND> [OPTIONS]
+
+COMMANDS:
+  status                         Show running OpenChamber runtimes
+  session                        Create, inspect, and read sessions
+  models                         Show default and favorite models
+  projects                       Show configured projects and IDs
+  schedule                       Manage scheduled tasks
+  tunnel                         Inspect tunnel status/readiness
+  logs                           Tail logs for CLI-managed runtimes
+
+DETAILED HELP:
+  openchamber session --help     Show session creation, status, and message options
+  openchamber models --help      Show model defaults and favorites help
+  openchamber projects --help    Show project list help
+  openchamber schedule --help    Show scheduled task actions and schedule options
+  openchamber tunnel help        Show tunnel lifecycle/status commands
+  openchamber status --help      Show runtime status options
+
+COMMON OPTIONS:
+  --json                         Output machine-readable JSON
+  -q, --quiet                    Print minimal output
+  -p, --port <port>              Target a specific OpenChamber runtime
+  --ui-password <password>       Authenticate to a password-protected runtime
+
+EXAMPLES:
+  openchamber status
+  openchamber models
+  openchamber projects
+  openchamber session --help
+  openchamber schedule --help
+
+"#
+
+pub const TUNNEL_HELP: str = r#"
+ Tunnel Lifecycle Commands
+
+USAGE:
+  openchamber tunnel <SUBCOMMAND> [OPTIONS]
+
+SUBCOMMANDS:
+  help        Show this tunnel help
+  providers   Show available tunnel providers and capabilities
+  ready       Check tunnel readiness for a provider
+  doctor      Run deep tunnel diagnostics
+  status      Show tunnel status
+  start       Start a tunnel
+  stop        Stop active tunnel (keep server running)
+  profile     Manage saved managed-remote profiles
+
+COMMON OPTIONS:
+  -p, --port              Target OpenChamber instance port
+  --host                  Bind address when auto-starting an instance
+  --lan                   Bind to 0.0.0.0 when auto-starting an instance
+  --ui-password [password] Protect browser UI when auto-starting an instance (generates one when omitted)
+  --api-only              Start API routes only when auto-starting an instance
+  --json                  Output machine-readable JSON
+  --all                   Apply to all running instances (doctor default, stop)
+
+START OPTIONS:
+  --provider <id>         Tunnel provider id (default: cloudflare)
+  --mode <id>             Tunnel mode (default: the provider's first mode)
+  --https-port <port>     Tailscale: HTTPS port of the tailnet address (443, 8443, 10000)
+  --profile <name>        Start tunnel from saved profile name
+  --config [path]         Managed-local config path (optional)
+  --token <token>         Managed-remote token (visible in process list)
+  --token-file <path>     Read token from file (recommended)
+  --token-stdin           Read token from stdin
+  --hostname <hostname>   Managed-remote hostname
+  --connect-ttl <value>   Connect-link TTL (e.g. 30m, 24h, 1d)
+  --session-ttl <value>   Session TTL (e.g. 8h, 24h, 1d)
+  --qr                    Print QR code for resulting tunnel URL
+  --no-qr                 Disable QR output
+  --dry-run               Validate inputs without applying changes
+
+OUTPUT OPTIONS:
+  --show-secrets          Show full tokens in output (default: redacted)
+  --plain                 Disable colors and decorations
+  -q, --quiet             Suppress non-essential output
+  --json                  Output machine-readable JSON
+
+BEHAVIOR NOTES:
+  - One active tunnel per OpenChamber instance.
+  - Starting a different mode/provider replaces the current tunnel and revokes old connect links/sessions.
+  - Connect links are one-time; generating a new link revokes the previous unused link.
+
+PROFILE USAGE:
+  openchamber tunnel profile list [--provider <id>] [--json]
+  openchamber tunnel profile show --name <name> [--provider <id>] [--json]
+  openchamber tunnel profile add --provider <id> --mode managed-remote --name <name> --hostname <host> --token <token> [--force] [--json]
+  openchamber tunnel profile add --provider <id> --mode managed-remote --name <name> --hostname <host> --token-file <path> [--force] [--json]
+  openchamber tunnel profile remove --name <name> [--provider <id>] [--json]
+
+SHELL COMPLETION:
+  openchamber tunnel completion bash   Generate Bash completion script
+  openchamber tunnel completion zsh    Generate Zsh completion script
+  openchamber tunnel completion fish   Generate Fish completion script
+
+EXAMPLES:
+  openchamber tunnel providers
+  openchamber tunnel ready --provider cloudflare
+  openchamber tunnel doctor --provider cloudflare
+  openchamber tunnel status
+  openchamber tunnel start --qr
+  openchamber tunnel start --profile prod-main
+  openchamber tunnel start --provider cloudflare --mode managed-remote --token-file ~/.secrets/cf-token --hostname app.example.com
+  openchamber tunnel start --provider cloudflare --mode managed-local --config ~/.cloudflared/config.yml
+  openchamber tunnel start --dry-run --provider cloudflare --mode managed-remote --token-file ~/.secrets/cf-token --hostname app.example.com
+  echo "$TOKEN" | openchamber tunnel profile add --provider cloudflare --mode managed-remote --name prod-main --hostname app.example.com --token-stdin
+  openchamber tunnel profile list --provider cloudflare
+  openchamber tunnel profile list --json --show-secrets
+  openchamber tunnel stop --port 3000
+
+"#
+
+pub const STARTUP_HELP: str = r#"
+ OpenChamber Startup Commands
+
+USAGE:
+  openchamber startup <SUBCOMMAND> [OPTIONS]
+
+SUBCOMMANDS:
+  status      Show startup integration status
+  enable      Install and start native user startup integration
+  disable     Stop and remove native user startup integration
+
+OPTIONS:
+  -p, --port              Web server port used by startup service
+  --host                  Bind address used by startup service
+  --ui-password           Protect browser UI with single password
+  --api-only              Start API routes only, without serving browser UI assets
+  --no-env-snapshot       Do not save current environment for startup service
+  --json                  Output machine-readable JSON
+  -q, --quiet             Suppress non-essential output
+
+EXAMPLES:
+  openchamber startup enable
+  openchamber startup enable --port 3000
+  openchamber startup enable --port 3000 --api-only --host 0.0.0.0
+  openchamber startup status --json
+
+"#
+
+pub const CONNECT_URL_HELP: str = r#"
+ OpenChamber Connect URL
+
+USAGE:
+  openchamber connect-url [OPTIONS]
+
+DESCRIPTION:
+  Generate an openchamber:// connection link for adding this server to another
+  OpenChamber app. If no server is running on the selected port, it starts one.
+
+OPTIONS:
+  -p, --port <port>       Server port to use or start (default: 3000)
+  --host <address>        Bind address when starting the server
+  --hostname <address>    Alias for --host
+  --lan                   Bind to 0.0.0.0 for LAN access when starting
+  --server <url>          Public URL saved into the connection link
+  --server-url <url>      Alias for --server
+  --relay                 Also include the end-to-end-encrypted relay transport
+                          so the link works away from the local network. The
+                          device prefers the direct connection when reachable;
+                          the instance brings the relay up on its own. Set
+                          OPENCHAMBER_RELAY_URL to use a self-hosted relay.
+  --name <label>          Label saved with the remote client token
+  --kind hub              A link for another OpenChamber that adds this
+                          computer as one of its machines. Never starts a server.
+  --ui-password <value>   Protect browser access when UI routes are enabled
+  --api-only              Start in headless/API-only mode when starting
+  --qr                    Print a QR code for the connection link
+  --json                  Output machine-readable JSON
+  -q, --quiet             Print only the connection link
+  -h, --help              Show this help
+
+EXAMPLES:
+  openchamber connect-url --port 3000 --qr
+  openchamber connect-url --port 3000 --api-only --lan --server http://workstation.local:3000 --qr
+  openchamber connect-url --server https://openchamber.example.com --name Workstation
+  openchamber connect-url --relay --name "My laptop"
+
+"#
+
+pub const HOST_HELP: str = r#"
+ OpenChamber host
+
+Starts OpenChamber here (as the startup service when the system has one),
+signs it in to your account with a code you approve in any browser, adds it
+to your account storage, and syncs your settings, library and keys. Logins
+that are not copied between machines are listed at the end.
+
+USAGE:
+  openchamber host [OPTIONS]
+
+OPTIONS:
+  -p, --port <port>          Port for OpenChamber here (default: 3000)
+  --invite <code|link>       Join with an invitation from "Add a device to this account" on the Account page
+  --first-sync <account|local>  Which copy wins where this machine already has data (default: account)
+  --no-startup               Do not set up the startup service
+  --json                     One JSON line per step, then the result
+  -q, --quiet                Codes and links only, one per line
+
+"#
+
+pub const SESSION_HELP: str = r#"OpenChamber Session Commands
+
+USAGE:
+  openchamber session list [--dir <path>] [--limit <count>] [--with-status] [OPTIONS]
+  openchamber session create --dir <path> [--title <title>] [--wait] [OPTIONS]
+  openchamber session create --project <projectId> [--title <title>] [--wait] [OPTIONS]
+  openchamber session send --session <id> --dir <path> --prompt <text> [--wait] [OPTIONS]
+  openchamber session fork --session <id> --dir <path> --prompt <text> [--message <id>] [--wait] [OPTIONS]
+  openchamber session status --session <id> --dir <path> [OPTIONS]
+  openchamber session messages --session <id> --dir <path> [--wait] [OPTIONS]
+
+LIST OPTIONS:
+  --dir <path>            Filter sessions by directory
+  --limit <count>         Maximum sessions to show (default: 10)
+  --all                   Include archived sessions
+  --with-status           Include idle/busy/waiting status
+
+ACTION OPTIONS:
+  --session <id>          Source or target session id
+  --dir <path>            Authoritative session directory
+  --prompt <text>         Prompt to send to the session
+  --message <id>          Fork from this message (fork only; default: latest)
+  --model <provider/model>  Model for the prompt (defaults to configured selection)
+  --agent <id>            Agent for the prompt (defaults to configured selection)
+  --variant <id>          Model variant for the prompt
+  --goal                  Run the prompt as a new goal
+  --goal-token-budget <n> Goal token budget (1000-100000000; requires --goal)
+  --wait                  Wait for the session to become idle; exits non-zero if it waits for the user
+  --last-assistant        Include the last assistant text after waiting
+  --timeout <seconds>     Wait timeout in seconds (default: 600, max: 86400)
+
+CREATE OPTIONS:
+  --worktree <name>       Create a git worktree before creating the session
+  --branch <name>         Branch name for --worktree
+  --start-ref, --base <ref>  Start ref for --worktree
+  --upstream              Set upstream for the worktree branch
+  --no-upstream           Do not set upstream for the worktree branch
+  --name <title>          Alias for --title
+
+STATUS/MESSAGES OPTIONS:
+  --last                  Return only the latest text-bearing message
+  --last-assistant        Shorthand for --last --role assistant
+  --limit <count>         Maximum text messages to return (default: 10)
+  --all                   Return all text-bearing messages
+  --role <role>           Filter messages: all, user, assistant
+
+OUTPUT OPTIONS:
+  -p, --port <port>       OpenChamber server port
+  --json                  Output machine-readable JSON
+  -q, --quiet             Print compact output
+"#
+
+pub const SCHEDULE_HELP: str = r#"OpenChamber Schedule Commands
+
+USAGE:
+  openchamber schedule status [OPTIONS]
+  openchamber schedule list (--project <projectId> | --dir <path>) [OPTIONS]
+  openchamber schedule create (--project <projectId> | --dir <path>) --name <name> --prompt <prompt> [--model <provider/model>] [--target-session <id>] (--daily <HH:mm> | --weekly <0,1,2> --time <HH:mm> | --once <YYYY-MM-DD> --time <HH:mm> | --cron <expr>) [OPTIONS]
+  openchamber schedule update (--project <projectId> | --dir <path>) --task <taskId> [--name <name>] [--prompt <prompt>] [--model <provider/model>] [--target-session <id>] [--daily <HH:mm> | --weekly <0,1,2> --time <HH:mm> | --once <YYYY-MM-DD> --time <HH:mm> | --cron <expr>] [OPTIONS]
+  openchamber schedule run (--project <projectId> | --dir <path>) --task <taskId> [OPTIONS]
+  openchamber schedule delete (--project <projectId> | --dir <path>) --task <taskId> [OPTIONS]
+  openchamber schedule enable (--project <projectId> | --dir <path>) --task <taskId> [OPTIONS]
+  openchamber schedule disable (--project <projectId> | --dir <path>) --task <taskId> [OPTIONS]
+
+OPTIONS:
+  --project <projectId>   Project id from openchamber projects
+  --dir <path>            Resolve project by directory
+  -p, --port <port>       OpenChamber server port
+  --model <provider/model>  Model for each run; required on create without --target-session
+  --target-session <id>   Run in this existing session instead of a new one. On create,
+                          without --model or --agent it keeps the session's own, with them
+                          it switches that session on every run. Retargeting with update
+                          keeps the task's stored model and agent
+  --timezone <zone>       IANA timezone for the schedule
+  --agent <id>            Agent to use when running task
+  --variant <id>          Model variant to use when running task
+  --goal                  Continue the scheduled session toward a goal
+  --goal-token-budget <n> Goal token budget (1000-100000000; requires --goal)
+  --disabled              Create the task disabled, or disable it on update
+  --json                  Output machine-readable JSON
+  -q, --quiet             Print concise output
+"#
+
+pub const MODELS_HELP: str = r#"OpenChamber Models Commands
+
+USAGE:
+  openchamber models [OPTIONS]
+
+OUTPUT OPTIONS:
+  -p, --port <port>       OpenChamber server port
+  --json                  Output machine-readable JSON
+"#
+
+pub const PROJECTS_HELP: str = r#"OpenChamber Projects Commands
+
+USAGE:
+  openchamber projects [OPTIONS]
+
+OUTPUT OPTIONS:
+  -p, --port <port>       OpenChamber server port
+  --json                  Output machine-readable JSON
+"#
+
+pub const COMPLETION_BASH: str = r#"# Bash completion for openchamber tunnel
+# Add to ~/.bashrc: eval "$(openchamber tunnel completion bash)"
+_openchamber_tunnel() {
+  local cur prev commands tunnel_commands profile_commands common_flags start_flags
+  COMPREPLY=()
+  cur="${COMP_WORDS[COMP_CWORD]}"
+  prev="${COMP_WORDS[COMP_CWORD-1]}"
+
+    commands="serve stop restart status schedule session models projects tunnel logs update"
+  tunnel_commands="help providers ready doctor status start stop profile completion"
+  profile_commands="list show add remove"
+  common_flags="--port --foreground --no-daemon --json --all --help --version --plain --quiet"
+  start_flags="--provider --mode --profile --config --token --token-file --token-stdin --hostname --connect-ttl --session-ttl --https-port --qr --no-qr --dry-run --show-secrets"
+
+  if [[ ${COMP_CWORD} -eq 1 ]]; then
+    COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )
+    return 0
+  fi
+
+  if [[ "${COMP_WORDS[1]}" == "tunnel" ]]; then
+    if [[ ${COMP_CWORD} -eq 2 ]]; then
+      COMPREPLY=( $(compgen -W "${tunnel_commands}" -- "${cur}") )
+      return 0
+    fi
+    if [[ "${COMP_WORDS[2]}" == "profile" && ${COMP_CWORD} -eq 3 ]]; then
+      COMPREPLY=( $(compgen -W "${profile_commands}" -- "${cur}") )
+      return 0
+    fi
+    if [[ "${COMP_WORDS[2]}" == "completion" && ${COMP_CWORD} -eq 3 ]]; then
+      COMPREPLY=( $(compgen -W "bash zsh fish" -- "${cur}") )
+      return 0
+    fi
+    if [[ "${COMP_WORDS[2]}" == "start" ]]; then
+      COMPREPLY=( $(compgen -W "${start_flags} ${common_flags}" -- "${cur}") )
+      return 0
+    fi
+    COMPREPLY=( $(compgen -W "${common_flags}" -- "${cur}") )
+    return 0
+  fi
+
+  COMPREPLY=( $(compgen -W "${common_flags}" -- "${cur}") )
+  return 0
+}
+complete -F _openchamber_tunnel openchamber
+"#
+
+pub const COMPLETION_ZSH: str = r#"#compdef openchamber
+# Zsh completion for openchamber tunnel
+# Add to ~/.zshrc: eval "$(openchamber tunnel completion zsh)"
+
+_openchamber() {
+  local -a commands tunnel_commands profile_commands
+
+  commands=(
+    'serve:Start the web server'
+    'stop:Stop running instance(s)'
+    'restart:Stop and start the server'
+    'status:Show server status'
+    'schedule:Manage scheduled tasks'
+    'session:Create sessions'
+    'models:Show default and favorite models'
+    'projects:Show configured projects and IDs'
+    'tunnel:Tunnel lifecycle commands'
+    'logs:Tail OpenChamber logs'
+    'update:Check for and install updates'
+  )
+
+  tunnel_commands=(
+    'help:Show tunnel help'
+    'providers:Show available providers'
+    'ready:Check tunnel readiness'
+    'doctor:Run tunnel diagnostics'
+    'status:Show tunnel status'
+    'start:Start a tunnel'
+    'stop:Stop active tunnel'
+    'profile:Manage saved profiles'
+    'completion:Generate shell completion'
+  )
+
+  profile_commands=(
+    'list:List profiles'
+    'show:Show profile details'
+    'add:Add a profile'
+    'remove:Remove a profile'
+  )
+
+  _arguments -C \
+    '1:command:->command' \
+    '*::arg:->args'
+
+  case $state in
+    command)
+      _describe 'command' commands
+      ;;
+    args)
+      case $words[1] in
+        tunnel)
+          if (( CURRENT == 2 )); then
+            _describe 'tunnel command' tunnel_commands
+          elif [[ $words[2] == "profile" ]] && (( CURRENT == 3 )); then
+            _describe 'profile action' profile_commands
+          elif [[ $words[2] == "completion" ]] && (( CURRENT == 3 )); then
+            _values 'shell' bash zsh fish
+          fi
+          ;;
+      esac
+      ;;
+  esac
+}
+
+compdef _openchamber openchamber
+"#
+
+pub const COMPLETION_FISH: str = r#"# Fish completion for openchamber tunnel
+# Save to ~/.config/fish/completions/openchamber.fish
+
+complete -c openchamber -n '__fish_use_subcommand' -a 'serve' -d 'Start the web server'
+complete -c openchamber -n '__fish_seen_subcommand_from serve' -l foreground -d 'Run in foreground (for systemd/process managers)'
+complete -c openchamber -n '__fish_seen_subcommand_from serve' -l no-daemon -d 'Run in foreground (alias for --foreground)'
+complete -c openchamber -n '__fish_use_subcommand' -a 'stop' -d 'Stop running instance(s)'
+complete -c openchamber -n '__fish_use_subcommand' -a 'restart' -d 'Stop and start the server'
+complete -c openchamber -n '__fish_use_subcommand' -a 'status' -d 'Show server status'
+complete -c openchamber -n '__fish_use_subcommand' -a 'tunnel' -d 'Tunnel lifecycle commands'
+complete -c openchamber -n '__fish_use_subcommand' -a 'logs' -d 'Tail logs'
+complete -c openchamber -n '__fish_use_subcommand' -a 'update' -d 'Check for updates'
+
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and not __fish_seen_subcommand_from help providers ready doctor status start stop profile completion' -a 'help' -d 'Show tunnel help'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and not __fish_seen_subcommand_from help providers ready doctor status start stop profile completion' -a 'providers' -d 'Show providers'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and not __fish_seen_subcommand_from help providers ready doctor status start stop profile completion' -a 'ready' -d 'Check readiness'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and not __fish_seen_subcommand_from help providers ready doctor status start stop profile completion' -a 'doctor' -d 'Run diagnostics'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and not __fish_seen_subcommand_from help providers ready doctor status start stop profile completion' -a 'status' -d 'Show tunnel status'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and not __fish_seen_subcommand_from help providers ready doctor status start stop profile completion' -a 'start' -d 'Start a tunnel'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and not __fish_seen_subcommand_from help providers ready doctor status start stop profile completion' -a 'stop' -d 'Stop tunnel'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and not __fish_seen_subcommand_from help providers ready doctor status start stop profile completion' -a 'profile' -d 'Manage profiles'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and not __fish_seen_subcommand_from help providers ready doctor status start stop profile completion' -a 'completion' -d 'Generate completions'
+
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from start' -l provider -d 'Provider id'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from start' -l mode -d 'Tunnel mode'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from start' -l profile -d 'Profile name'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from start' -l config -d 'Config path'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from start' -l token -d 'Token'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from start' -l token-file -d 'Token file path'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from start' -l token-stdin -d 'Read token from stdin'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from start' -l hostname -d 'Hostname'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from start' -l https-port -d 'Tailscale HTTPS port'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from start' -l dry-run -d 'Validate without applying'
+complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from start' -l qr -d 'Show QR code'
+"#
+
+pub fn show_help(account_host_line: bool) needs { std.sys.Stdio } {
+    write_out(MAIN_HELP_BEFORE_HOST)
+    if account_host_line { write_out(MAIN_HELP_HOST_LINE) }
+    write_out(MAIN_HELP_AFTER_HOST)
+}
+
+pub fn show_control_help() needs { std.sys.Stdio } { write_out(CONTROL_HELP) }
+pub fn show_tunnel_help() needs { std.sys.Stdio } { write_out(TUNNEL_HELP) }
+pub fn show_startup_help() needs { std.sys.Stdio } { write_out(STARTUP_HELP) }
+pub fn show_connect_url_help() needs { std.sys.Stdio } { write_out(CONNECT_URL_HELP) }
+pub fn show_host_help() needs { std.sys.Stdio } { write_out(HOST_HELP) }
+pub fn show_session_help() needs { std.sys.Stdio } { write_out(SESSION_HELP) }
+pub fn show_schedule_help() needs { std.sys.Stdio } { write_out(SCHEDULE_HELP) }
+pub fn show_models_help() needs { std.sys.Stdio } { write_out(MODELS_HELP) }
+pub fn show_projects_help() needs { std.sys.Stdio } { write_out(PROJECTS_HELP) }
+
+pub fn completion_script(shell: str) -> Option<str> {
+    let normalized = std.text.lower(shell.trim())
+    if normalized == "bash" { return .Some(COMPLETION_BASH.clone()) }
+    if normalized == "zsh" { return .Some(COMPLETION_ZSH.clone()) }
+    if normalized == "fish" { return .Some(COMPLETION_FISH.clone()) }
+    .None
+}

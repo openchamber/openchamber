@@ -63,10 +63,6 @@ OPTIONS:
   --disabled              Create the task disabled, or disable it on update
   --json                  Output machine-readable JSON
   -q, --quiet             Print concise output
-
-LOCAL OWNER:
-  Set OPENCHAMBER_LOCAL_UI_PASSWORD for the local daemon and this command.
-  The daemon must be registered in the current local profile.
 `
 
 // Option name to control input key. An empty key marks a switch.
@@ -359,6 +355,9 @@ func (c *command) taskInput(set map[string]string) {
 				c.fail(2, "Missing value for --target-session.")
 			}
 		}
+		if name == "dir" || name == "directory" {
+			value = localDirectory(strings.TrimSpace(value))
+		}
 		c.input[key] = value
 	}
 	_, goal := set["goal"]
@@ -413,7 +412,11 @@ func (c *command) schedule(set map[string]string) {
 		}
 	}
 	for name, key := range map[string]string{"project": "projectId", "dir": "directory"} {
-		if value := strings.TrimSpace(set[name]); value != "" {
+		value := strings.TrimSpace(set[name])
+		if name == "dir" {
+			value = localDirectory(value)
+		}
+		if value != "" {
 			c.input[key] = value
 		}
 	}

@@ -1,9 +1,9 @@
 namespace ocdirlock
 
 test "one Windows spelling is accepted" {
-    for path in ["C:/", "C:/Users/me", "D:/a b/.config", "C:/\u{456}\u{43c}/x"] { assert windows_absolute(path) }
+    for path in ["C:/", "C:/Users/me", "D:/a b/.config", "C:/\u{456}\u{43c}/x", "//srv/share", "//srv/share/x", "//localhost/C$$/a b"] { assert windows_absolute(path) }
     for path in ["", "/", "/tmp", "C:", "C:x", "c:/x", "C:\\x", "C:/x\\y", "C:/x/", "C://x", "C:/x/../y", "C:/./x",
-        "C:/x.", "C:/x /y", "C:/x:stream", "C:/x::$$DATA", "//srv/share/x", "\\\\?\\C:\\x", "//?/C:/x", "1:/x"] {
+        "C:/x.", "C:/x /y", "C:/x:stream", "C:/x::$$DATA", "//srv", "//srv/", "//srv/share/", "//srv/share/../x", "///srv/share", "//./C:/x", "\\\\srv\\share", "\\\\?\\C:\\x", "//?/C:/x", "1:/x"] {
         assert !windows_absolute(path)
     }
 }
@@ -17,7 +17,8 @@ test "drive paths need a separator" {
 test "a drive path from a request gets one spelling" {
     for path in ["C:/dir/name", "c:/dir/name", "C:\\dir\\name", "c:\\dir/name"] { assert windows_wire(path) == "C:/dir/name" }
     assert windows_wire("c:\\Dir\\..\\x") == "C:/Dir/../x"
-    for path in ["", "src/a.ts", "src\\a.ts", "c:", "c:x", "/c:/x", "\\\\srv\\share", "//srv/share", "\\\\?\\c:\\x"] { assert windows_wire(path) == path }
+    for path in ["", "src/a.ts", "src\\a.ts", "c:", "c:x", "/c:/x", "//srv/share", "\\\\?\\c:\\x"] { assert windows_wire(path) == path }
+    assert windows_wire("\\\\srv\\share\\a b") == "//srv/share/a b"
 }
 
 test "Windows joins stay on one drive spelling" {
@@ -27,10 +28,14 @@ test "Windows joins stay on one drive spelling" {
     assert windows_joined(base, "C:/repo/./x/../b.txt") == "C:/repo/b.txt"
     assert windows_joined(base, "D:/x") == "D:/x"
     assert windows_joined(base, "../../../../x") == "C:/x"
-    for path in ["/x", "//srv/share/x", "\\\\srv\\share\\x", "C:\\repo\\x", "..\\x", "c:/repo/x", "C:x", "x:stream", "x.", "x /y"] {
+    assert windows_joined(base, "//srv/share/a/../b") == "//srv/share/b"
+    assert windows_joined("//srv/share", "x") == "//srv/share/x"
+    assert windows_joined("//srv/share/x", "../../../y") == "//srv/share/y"
+    assert windows_joined("//srv/share/x", "..") == "//srv/share"
+    for path in ["/x", "\\\\srv\\share\\x", "C:\\repo\\x", "..\\x", "c:/repo/x", "C:x", "x:stream", "x.", "x /y"] {
         assert windows_joined(base, path).is_empty()
     }
-    for path in ["repo", "/repo", "//srv/share", "C:\\repo"] { assert windows_joined(path, "x").is_empty() }
+    for path in ["repo", "/repo", "C:\\repo"] { assert windows_joined(path, "x").is_empty() }
 }
 
 test "POSIX paths keep their rules" {

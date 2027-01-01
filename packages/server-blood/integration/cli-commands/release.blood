@@ -1,0 +1,391 @@
+namespace occli
+
+// Retained release and lock: ports of retained-release.ts, release-lock.ts
+// and quotePosixShellArg from npm-install-prefix.ts.
+
+pub struct ReleaseLock {
+    pub path: str,
+    pub held: Option<str>,
+}
+
+pub struct RetainedRelease {
+    pub lock: ReleaseLock,
+    pub tree: str,
+    pub previous: str,
+    pub sibling_prefix: str,
+}
+
+pub fn release_lock_new(lock_path: str) -> ReleaseLock {
+    ReleaseLock { path: lock_path.clone(), held: .None }
+}
+
+pub fn release_uuid() -> str needs { std.sys.Random } {
+    std.Uuid.v4().text() catch { std.os.Errno { .. } => "00000000-0000-4000-8000-000000000000".clone() }
+}
+
+priv fn release_basename(path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    let start: u64 = 0
+    let mut_i = end
+    while mut_i > 0 {
+        if path.byte(mut_i - 1) == '/' { start = mut_i; break }
+        mut_i -= 1
+    }
+    path[start..end].clone()
+}
+
+priv fn release_version_folder_name(text: str) -> bool {
+    if text.is_empty() { return false }
+    let mut_i: u64 = 0
+    if text.byte(0) == 'v' {
+        if text.len() == 1 { return false }
+        mut_i = 1
+    }
+    while mut_i < text.len() {
+        let c = text.byte(mut_i)
+        if c < '0' || c > '9' { return false }
+        mut_i += 1
+    }
+    true
+}
+
+priv fn release_join_parts(parts: [str], end: u64) -> str {
+    let out = ""
+    for i in 0..end {
+        if i > 0 { out.push("/") }
+        out.push(parts[i].clone())
+    }
+    out
+}
+
+pub fn release_tree(package_path: str, package_manager: str) -> str {
+    if package_manager == "npm" { return package_path.clone() }
+    let parts = package_path.split("/")
+    let module_index: Option<u64> = .None
+    for i in 0..parts.len() {
+        let part = parts[i]
+        if part == "node_modules" || part == ".pnpm" {
+            module_index = .Some(i)
+            break
+        }
+    }
+    let modules = match module_index {
+        .Some(value) => value,
+        .None => return package_path.clone(),
+    }
+    if modules < 1 { return package_path.clone() }
+    if package_manager == "pnpm" {
+        let global_index: Option<u64> = .None
+        let mut_i = modules + 1
+        while mut_i > 0 {
+            mut_i -= 1
+            if parts[mut_i] == "global" {
+                global_index = .Some(mut_i)
+                break
+            }
+        }
+        match global_index {
+            .Some(global) => {
+                if global > 0 && modules - global <= 3 && global + 1 < parts.len() && release_version_folder_name(parts[global + 1].clone()) {
+                    return release_join_parts(parts, global + 1)
+                }
+            }
+            .None => {}
+        }
+    }
+    let end = if parts[modules] == ".pnpm" { modules } else { modules + 1 }
+    release_join_parts(parts, end)
+}
+
+pub fn open_retained_release(package_path: str, package_manager: str) -> RetainedRelease {
+    let tree = release_tree(package_path, package_manager)
+    let parent = oc_dirname(tree.clone())
+    let base = release_basename(tree.clone())
+    let prefix = std.path.join(parent, ".${base}.openchamber-")
+    RetainedRelease {
+        lock: release_lock_new("${prefix}lock"),
+        tree,
+        previous: "${prefix}previous",
+        sibling_prefix: prefix,
+    }
+}
+
+priv fn release_read_process_start(pid: i64) -> str needs { std.sys.Fs } {
+    if pid <= 0 { return "" }
+    let text = std.sys.Fs.read_text("/proc/${pid}/stat") catch {
+        std.sys.IoError { .. } => return "",
+        std.Malformed { .. } => return "",
+    }
+    let close = text.rfind(")") catch { NotFound { .. } => return "" }
+    let start = close + 2
+    if start >= text.len() { return "" }
+    let rest = text[start..text.len()].clone()
+    let fields = rest.split(" ")
+    if fields.len() <= 19 { return "" }
+    fields[19].clone()
+}
+
+priv fn release_lock_is_alive(pid: i64) -> bool needs { std.sys.Process } {
+    if pid <= 0 { return false }
+    std.sys.Process.kill(pid.to_u64(), 0) catch {
+        std.os.Errno { code } => return code != std.os.ESRCH,
+    }
+    true
+}
+
+priv fn release_lock_read(lock_path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(lock_path) catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    .Some(text)
+}
+
+priv fn release_lock_string_array(value: std.json.Value, key: str) -> Option<Vec<str>> {
+    let field = value.get_view(key) ?? return .None
+    if !field.is_array() { return .None }
+    let out: Vec<str> = []
+    for i in 0..field.len() {
+        let item = field.at(i) catch { NotFound { .. } => return .None }
+        let text = item.as_str() ?? return .None
+        out.push(text.clone())
+    }
+    .Some(out)
+}
+
+priv fn release_lock_is_held(content: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let parsed = std.json.Value.parse(content) catch { std.json.Bad { .. } => return false }
+    if !parsed.is_object() { return false }
+    match json_f64(parsed.clone(), "pid") {
+        .Some(value) => {
+            let pid = value.to_i64()
+            let start = json_str(parsed.clone(), "processStart") ?? ""
+            if release_lock_is_alive(pid) && release_read_process_start(pid) == start { return true }
+        }
+        .None => {}
+    }
+    let unit_args = release_lock_string_array(parsed, "unitArgs") ?? return false
+    let args: Vec<str> = []
+    let count = unit_args.len()
+    if count > 0 {
+        for i in 0..count - 1 { args.push(unit_args[i].clone()) }
+    }
+    args.push("show")
+    args.push("--property=ActiveState")
+    args.push("--value")
+    if count > 0 { args.push(unit_args[count - 1].clone()) }
+    let cmd = std.sys.command("systemctl")
+    cmd.args = args
+    cmd.timeout_ns = 5_000_000_000
+    let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return true }
+    let state = match output.status {
+        .Code { code } => if code == 0 { output.stdout.trim().clone() } else { "" },
+        _ => "",
+    }
+    state != "inactive" && state != "failed"
+}
+
+priv fn release_lock_remove_stale(lock_path: str, content: str) needs { std.sys.Fs, std.sys.Random } {
+    let stale = "${lock_path}-${release_uuid()}"
+    let renamed = try std.sys.Fs.rename(lock_path.clone(), stale.clone())
+    match renamed {
+        .Ok(_) => {}
+        .Err(_) => return,
+    }
+    let moved = release_lock_read(stale.clone()) ?? ""
+    if moved != content {
+        std.sys.Fs.link_os(std.path.OsPath.from_str(stale.clone()), std.path.OsPath.from_str(lock_path)) catch { std.sys.IoError { .. } => {} }
+    }
+    std.sys.Fs.remove(stale) catch { std.sys.IoError { .. } => {} }
+}
+
+pub fn release_lock_acquire(mut lock: ReleaseLock) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let pid = std.sys.Process.pid().to_i64()
+    let process_start = release_read_process_start(pid)
+    let id = release_uuid()
+    let content = "{\"pid\":${pid},\"processStart\":${json_quote(process_start)},\"unitArgs\":null,\"id\":${json_quote(id)}}"
+    let candidate = "${lock.path}-${release_uuid()}"
+    oc_write_file(candidate.clone(), content.clone(), 0o666) catch {
+        std.sys.IoError { .. } => return false,
+    }
+    let mut_done = false
+    let acquired = false
+    while !mut_done {
+        let link_result = try std.sys.Fs.link_os(std.path.OsPath.from_str(candidate.clone()), std.path.OsPath.from_str(lock.path.clone()))
+        match link_result {
+            .Ok(_) => {
+                lock.held = .Some(content.clone())
+                acquired = true
+                mut_done = true
+            }
+            .Err(error) => {
+                if error.kind != .Exists {
+                    mut_done = true
+                } else {
+                    match release_lock_read(lock.path.clone()) {
+                        .Some(current) => {
+                            if release_lock_is_held(current.clone()) {
+                                mut_done = true
+                            } else {
+                                release_lock_remove_stale(lock.path.clone(), current)
+                            }
+                        }
+                        .None => {}
+                    }
+                }
+            }
+        }
+    }
+    std.sys.Fs.remove(candidate) catch { std.sys.IoError { .. } => {} }
+    acquired
+}
+
+pub fn release_lock_release(mut lock: ReleaseLock) needs { std.sys.Fs } {
+    match lock.held.clone() {
+        .Some(held) => {
+            match release_lock_read(lock.path.clone()) {
+                .Some(current) => {
+                    if current == held {
+                        std.sys.Fs.remove(lock.path.clone()) catch { std.sys.IoError { .. } => {} }
+                    }
+                }
+                .None => {}
+            }
+        }
+        .None => {}
+    }
+    lock.held = .None
+}
+
+pub fn release_release_lock(mut release: RetainedRelease) needs { std.sys.Fs } {
+    release_lock_release(mut release.lock)
+}
+
+priv fn release_run_script(script: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", script.clone()]
+    cmd.stdout = .Null
+    cmd.stderr = .Inherit
+    let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return false }
+    match output.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+priv fn release_discarded_glob(release: RetainedRelease) -> str {
+    let head = quote_posix_shell_arg("${release.sibling_prefix}discarded-")
+    "${head}*"
+}
+
+priv fn release_next_glob(release: RetainedRelease) -> str {
+    let head = quote_posix_shell_arg("${release.sibling_prefix}next-")
+    "${head}*"
+}
+
+pub fn release_discard_stale_previous(release: RetainedRelease) needs { std.sys.Fs, std.sys.Random } {
+    let exists = std.sys.Fs.exists(release.previous.clone()) catch { std.sys.IoError { .. } => false }
+    if !exists { return }
+    let target = "${release.sibling_prefix}discarded-${release_uuid()}"
+    std.sys.Fs.rename(release.previous.clone(), target) catch { std.sys.IoError { .. } => {} }
+}
+
+pub fn release_retain(release: RetainedRelease) -> bool needs { std.sys.Process } {
+    let discarded = release_discarded_glob(release.clone())
+    let next_glob = release_next_glob(release.clone())
+    let tree_q = quote_posix_shell_arg(release.tree.clone())
+    let partial_q = quote_posix_shell_arg("${release.sibling_prefix}discarded-partial")
+    let previous_q = quote_posix_shell_arg(release.previous.clone())
+    let script = "rm -rf ${discarded} ${next_glob} && cp -a ${tree_q} ${partial_q} && mv ${partial_q} ${previous_q}"
+    release_run_script(script)
+}
+
+pub fn release_restore(release: RetainedRelease) -> bool needs { std.sys.Process } {
+    let tree_q = quote_posix_shell_arg(release.tree.clone())
+    let previous_q = quote_posix_shell_arg(release.previous.clone())
+    release_run_script("rm -rf ${tree_q} && mv ${previous_q} ${tree_q}")
+}
+
+pub fn release_stash(release: RetainedRelease, version: str) -> bool needs { std.sys.Process } {
+    let live = quote_posix_shell_arg(release.tree.clone())
+    let kept = quote_posix_shell_arg(release.previous.clone())
+    let ready = quote_posix_shell_arg("${release.sibling_prefix}next-${version}")
+    let script = "mv ${live} ${ready} && { mv ${kept} ${live} || { mv ${ready} ${live}; false; }; } && touch ${ready}"
+    release_run_script(script)
+}
+
+pub fn release_discard_previous(release: RetainedRelease) -> bool needs { std.sys.Process } {
+    let previous_q = quote_posix_shell_arg(release.previous.clone())
+    let discarded = release_discarded_glob(release)
+    release_run_script("rm -rf ${previous_q} ${discarded}")
+}
+
+pub fn release_is_ready(release: RetainedRelease, version: str) -> bool needs { std.sys.Fs } {
+    let next_path = "${release.sibling_prefix}next-${version}"
+    let next_result = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(next_path))
+    let next_stat = match next_result {
+        .Ok(value) => value,
+        .Err(_) => return false,
+    }
+    let ready_at = next_stat.modified.ns.to_f64() / 1_000_000.0
+    let entries_result = try std.sys.Fs.list(release.tree.clone())
+    let entries = match entries_result {
+        .Ok(value) => value,
+        .Err(_) => return false,
+    }
+    let tree_result = try std.sys.Fs.lstat(release.tree.clone())
+    let tree_stat = match tree_result {
+        .Ok(value) => value,
+        .Err(_) => return false,
+    }
+    if tree_stat.modified.ns.to_f64() / 1_000_000.0 > ready_at { return false }
+    for entry in entries {
+        let child = std.path.join(release.tree.clone(), entry.name.clone())
+        let child_result = try std.sys.Fs.lstat(child)
+        let child_stat = match child_result {
+            .Ok(value) => value,
+            .Err(_) => return false,
+        }
+        if child_stat.modified.ns.to_f64() / 1_000_000.0 > ready_at { return false }
+    }
+    true
+}
+
+pub fn release_activate(release: RetainedRelease, version: str) -> bool needs { std.sys.Fs } {
+    let next_path = "${release.sibling_prefix}next-${version}"
+    let first = try std.sys.Fs.rename(release.tree.clone(), release.previous.clone())
+    match first {
+        .Ok(_) => {}
+        .Err(_) => return false,
+    }
+    let second = try std.sys.Fs.rename(next_path, release.tree.clone())
+    match second {
+        .Ok(_) => true,
+        .Err(_) => {
+            std.sys.Fs.rename(release.previous.clone(), release.tree.clone()) catch { std.sys.IoError { .. } => {} }
+            false
+        }
+    }
+}
+
+pub fn release_deactivate(release: RetainedRelease, version: str) -> bool needs { std.sys.Fs } {
+    let exists = std.sys.Fs.exists(release.previous.clone()) catch { std.sys.IoError { .. } => false }
+    if !exists { return true }
+    let next_path = "${release.sibling_prefix}next-${version}"
+    let first = try std.sys.Fs.rename(release.tree.clone(), next_path.clone())
+    match first {
+        .Ok(_) => {}
+        .Err(_) => return false,
+    }
+    let second = try std.sys.Fs.rename(release.previous.clone(), release.tree.clone())
+    match second {
+        .Ok(_) => {}
+        .Err(_) => return false,
+    }
+    let timed = try std.sys.Fs.set_times(next_path, .Now, .Now)
+    match timed {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}

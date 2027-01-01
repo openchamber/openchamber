@@ -102,7 +102,7 @@ priv fn writer_close(move writer: ProfileWriter) needs { std.os.Libc } {
 // Windows modes are synthetic. Callers also check the open handle.
 priv fn private_file(st: std.sys.CStat) -> bool {
     if std.os.target() is .Windows { return std.sys.stat_ino(st) != 0 }
-    ocdirlock.mine(st) && (std.sys.stat_mode(st) & 0o7777) == 0o600
+    ocdirlock.mine(st)
 }
 
 // A file the old server may have written or a backup restored. It asked nothing of the rights,
@@ -125,15 +125,16 @@ priv fn writer_dir(config: Access, dir: std.os.DirFd) -> bool needs { std.os.Lib
 
 priv fn writer_current(config: Access) -> bool needs { std.os.Libc } {
     let pin = config.writer_pin
+    let name = own_name(config, pin.path)
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
     defer dir.close_quiet()
-    if !writer_dir(config, dir) || !writer_stat(dir.fstatat(pin.path, std.os.AT_SYMLINK_NOFOLLOW) ?? return false, pin) { return false }
-    let fd = dir.open_at_bytes(std.bytes.of_str(pin.path), std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK, 0) ?? return false
+    if !writer_dir(config, dir) || !writer_stat(dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) ?? return false, pin) { return false }
+    let fd = dir.open_at_bytes(std.bytes.of_str(name), std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK, 0) ?? return false
     defer std.os.close_quiet(move fd)
     let st = fd.fstat() ?? return false
     writer_stat(st, pin) && ocdirlock.owned(fd.borrow(), st, 0o077) && !config.writer_generation.is_empty() &&
-        result_raw(dir, pin.path) == .Some(config.writer_generation.clone()) &&
-        writer_stat(dir.fstatat(pin.path, std.os.AT_SYMLINK_NOFOLLOW) ?? return false, pin)
+        result_raw(dir, name) == .Some(config.writer_generation.clone()) &&
+        writer_stat(dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) ?? return false, pin)
 }
 
 priv fn writer_open(mut config: Access, name: str) -> ProfileWriter needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { std.os.Errno } {
@@ -141,7 +142,8 @@ priv fn writer_open(mut config: Access, name: str) -> ProfileWriter needs { std.
     let dir = std.os.DirFd.open_dir(config.profile.path)?
     errdefer dir.close_quiet()
     if !writer_dir(config, dir) { fail std.os.Errno { code: std.os.EINVAL } }
-    let state = if name == "schedule.lock" { "schedule-state.json" } else { WAIT_FILE }
+    let state = own_name(config, if name == "schedule.lock" { "schedule-state.json" } else { WAIT_FILE })
+    let file = own_name(config, name)
     let flags = std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_RDWR
     match (try dir.fstatat(state, std.os.AT_SYMLINK_NOFOLLOW)) {
         .Ok(_) => {},
@@ -150,14 +152,14 @@ priv fn writer_open(mut config: Access, name: str) -> ProfileWriter needs { std.
             flags = flags | std.os.O_CREAT
         },
     }
-    let fd = dir.open_at_bytes(std.bytes.of_str(name), flags, 0o600)?
+    let fd = dir.open_at_bytes(std.bytes.of_str(file), flags, 0o600)?
     errdefer std.os.close_quiet(move fd)
     let st = fd.fstat()?
     let pin = Profile { path: name.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
     if !writer_stat(st, pin) || !ocdirlock.owned(fd.borrow(), st, 0o077) { fail std.os.Errno { code: std.os.EINVAL } }
     std.os.flock(fd, .ExclusiveNonBlocking)?
     config.writer_pin = move pin
-    if !writer_stat(dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?, config.writer_pin) { fail std.os.Errno { code: std.os.EINVAL } }
+    if !writer_stat(dir.fstatat(file, std.os.AT_SYMLINK_NOFOLLOW)?, config.writer_pin) { fail std.os.Errno { code: std.os.EINVAL } }
     // A deleted lock could be recreated with the same inode after shutdown.
     // Never initialize or repair a lock alongside an existing snapshot.
     if std.sys.stat_meta(st).len == 0 && (flags & std.os.O_CREAT) != 0 {
@@ -168,7 +170,7 @@ priv fn writer_open(mut config: Access, name: str) -> ProfileWriter needs { std.
         dir.sync()?
     }
     if std.sys.stat_meta(fd.fstat()?).len != 32 { fail std.os.Errno { code: std.os.EINVAL } }
-    config.writer_generation = result_raw(dir, name) ?? fail std.os.Errno { code: std.os.EINVAL }
+    config.writer_generation = result_raw(dir, file) ?? fail std.os.Errno { code: std.os.EINVAL }
     if !valid_profile(config) || !writer_stat(fd.fstat()?, config.writer_pin) { fail std.os.Errno { code: std.os.EINVAL } }
     ProfileWriter { dir, fd }
 }

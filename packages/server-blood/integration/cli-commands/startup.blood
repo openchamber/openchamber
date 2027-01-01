@@ -1,0 +1,876 @@
+namespace occli
+
+pub const STARTUP_SERVICE_ID: str = "dev.openchamber.web"
+
+pub struct StartupOptions {
+    pub port: u64 = 3000
+    pub host: Option<str> = .None
+    pub api_only: bool = false
+    pub ui_password: Option<str> = .None
+    pub env_snapshot: bool = true
+}
+
+pub struct StartupStatus {
+    pub platform: str
+    pub supported: bool
+    pub enabled: bool
+    pub active: Option<bool>
+    pub active_state: Option<str>
+    pub service_path: Option<str>
+    pub has_linger: bool
+    pub linger_enabled: Option<bool>
+    pub linger_user: Option<str>
+}
+
+struct RunResult {
+    code: Option<i32>
+    stdout: str
+    stderr: str
+}
+
+pub fn StartupOptions.from_cli(options: Options) -> StartupOptions {
+    StartupOptions {
+        port: options.port,
+        host: options.host.clone(),
+        api_only: options.api_only,
+        ui_password: options.ui_password.clone(),
+        env_snapshot: options.env_snapshot,
+    }
+}
+
+pub fn xml_escape(value: str) -> str {
+    let out = ""
+    let start: u64 = 0
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let replacement = if c == '&' { "&amp;" }
+            else if c == '<' { "&lt;" }
+            else if c == '>' { "&gt;" }
+            else if c == '"' { "&quot;" }
+            else if c == '\'' { "&apos;" }
+            else { "" }
+        if !replacement.is_empty() {
+            out.push(value[start..i].clone())
+            out.push(replacement)
+            start = i + 1
+        }
+    }
+    out.push(value[start..value.len()].clone())
+    out
+}
+
+pub fn systemd_escape_arg(value: str) -> str {
+    let out = ""
+    let start: u64 = 0
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c == '\\' || c == '"' {
+            out.push(value[start..i].clone())
+            if c == '\\' { out.push("\\\\") } else { out.push("\\\"") }
+            start = i + 1
+        }
+    }
+    out.push(value[start..value.len()].clone())
+    out
+}
+
+pub fn systemd_unit_path(value: str) -> str {
+    let out = ""
+    let start: u64 = 0
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c == '\\' || c == ' ' {
+            out.push(value[start..i].clone())
+            if c == '\\' { out.push("\\\\") } else { out.push("\\x20") }
+            start = i + 1
+        }
+    }
+    out.push(value[start..value.len()].clone())
+    out
+}
+
+pub fn systemd_env_quote(value: str) -> str {
+    let out = "\""
+    let start: u64 = 0
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let replacement = if c == '\\' { "\\\\" }
+            else if c == '"' { "\\\"" }
+            else if c == '`' { "\\`" }
+            else if c == '$' { "\\$" }
+            else { "" }
+        if !replacement.is_empty() {
+            out.push(value[start..i].clone())
+            out.push(replacement)
+            start = i + 1
+        }
+    }
+    out.push(value[start..value.len()].clone())
+    out.push("\"")
+    out
+}
+
+pub fn shell_quote(value: str) -> str {
+    let out = "'"
+    let start: u64 = 0
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c == '\'' {
+            out.push(value[start..i].clone())
+            out.push("'\\''")
+            start = i + 1
+        }
+    }
+    out.push(value[start..value.len()].clone())
+    out.push("'")
+    out
+}
+
+pub fn startup_env_file_quote(value: str) -> str {
+    shell_quote(value)
+}
+
+priv fn ascii_upper_str(value: str) -> str { std.text.ascii_upper_str(value) }
+
+priv fn valid_env_key(key: str) -> bool {
+    if key.is_empty() { return false }
+    let first = key.byte(0)
+    if !((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z') || first == '_') { return false }
+    for i in 1..key.len() {
+        let c = key.byte(i)
+        if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') { return false }
+    }
+    true
+}
+
+priv fn linux_volatile(key: str) -> bool {
+    let keys = [
+        "ALACRITTY_SOCKET", "ALACRITTY_WINDOW_ID", "DBUS_SESSION_BUS_ADDRESS", "DESKTOP_SESSION",
+        "DESKTOP_STARTUP_ID", "DISPLAY", "GDMSESSION", "GHOSTTY_SURFACE_ID", "GTK_IM_MODULE",
+        "ICEAUTHORITY", "INVOCATION_ID", "JOURNAL_STREAM", "KDE_FULL_SESSION", "KDE_SESSION_UID",
+        "KDE_SESSION_VERSION", "KITTY_CHILD_CMDLINE", "KITTY_COMMON_OPTS", "KITTY_HOLD",
+        "KITTY_INSTALLATION_DIR", "KITTY_LISTEN_ON", "KITTY_PID", "KITTY_PIPE_DATA",
+        "KITTY_PUBLIC_KEY", "KITTY_SHELL_INTEGRATION", "KITTY_WINDOW_ID", "KONSOLE_DBUS_SERVICE",
+        "KONSOLE_DBUS_SESSION", "KONSOLE_DBUS_WINDOW", "MANAGERPID", "QT_IM_MODULE", "QT_IM_MODULES",
+        "SESSION_MANAGER", "SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY", "SYSTEMD_EXEC_PID",
+        "WAYLAND_DISPLAY", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET", "WINDOWID", "XAUTHORITY",
+        "XDG_ACTIVATION_TOKEN", "XDG_CURRENT_DESKTOP", "XDG_SEAT", "XDG_SEAT_PATH", "XDG_VTNR",
+        "XMODIFIERS",
+    ]
+    if contains_text(keys, key) { return true }
+    key.starts_with("MEMORY_PRESSURE_") || key.starts_with("XDG_SESSION_")
+}
+
+priv fn generic_volatile(key: str) -> bool {
+    let keys = [
+        "_", "BASH_ENV", "COLUMNS", "CONDA_DEFAULT_ENV", "CONDA_PREFIX", "CONDA_PROMPT_MODIFIER",
+        "CONDA_SHLVL", "ENV", "HISTFILE", "HISTFILESIZE", "HISTSIZE", "LINES", "OLDPWD", "PROMPT",
+        "PROMPT_COMMAND", "PS1", "PS2", "PS3", "PS4", "PWD", "PYENV_VERSION", "SHLVL", "TERM",
+        "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TTY", "VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT",
+    ]
+    contains_text(keys, key)
+}
+
+pub fn should_persist_startup_env(key: str, value: str, linux: bool) -> bool {
+    if !valid_env_key(key) { return false }
+    if value.contains("\r") || value.contains("\n") { return false }
+    if ascii_upper_str(key) == "PATH" { return false }
+    if linux && linux_volatile(key) { return false }
+    !generic_volatile(key)
+}
+
+priv fn injected_env_keys() -> Vec<str> needs { std.sys.Env } {
+    let keys: Vec<str> = []
+    match std.sys.Env.var("OPENCHAMBER_INJECTED_ENV") {
+        .Some(record) => {
+            if !record.is_empty() {
+                for key in record.split(",") {
+                    if !key.is_empty() { keys.push(key.clone()) }
+                }
+                keys.push("OPENCHAMBER_INJECTED_ENV")
+            }
+        }
+        .None => {}
+    }
+    keys
+}
+
+pub fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    let result = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    result.is_ok()
+}
+
+pub fn is_executable(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch {
+        std.sys.IoError { .. } => return false,
+    }
+    if st.kind != .File { return false }
+    (st.mode & 0o111) != 0
+}
+
+pub fn search_path_for(command: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let path_value = std.sys.Env.var("PATH") ?? ""
+    for dir in path_value.split(":") {
+        if dir.is_empty() { continue }
+        let candidate = std.path.join(dir, command)
+        if is_executable(candidate) { return .Some(candidate) }
+    }
+    .None
+}
+
+pub fn current_home() -> str needs { std.sys.Env } {
+    match std.sys.home_dir() {
+        .Some(value) => value,
+        .None => "",
+    }
+}
+
+priv fn current_uid() -> u32 {
+    std.os.current_euid() ?? 0
+}
+
+pub fn current_username() -> str needs { std.sys.Env, std.sys.Fs } {
+    let passwd = std.sys.Fs.read_text("/etc/passwd") ?? ""
+    if !passwd.is_empty() {
+        let uid_text = "${current_uid()}"
+        for line in passwd.split("\n") {
+            let fields = line.split(":")
+            if fields.len() >= 4 && fields[2] == uid_text {
+                let name = fields[0]
+                if !name.is_empty() { return name.clone() }
+            }
+        }
+    }
+    match std.sys.Env.var("USER") {
+        .Some(value) => if !value.is_empty() { return value },
+        .None => {}
+    }
+    match std.sys.Env.var("LOGNAME") {
+        .Some(value) => if !value.is_empty() { return value },
+        .None => {}
+    }
+    ""
+}
+
+priv fn set_env(mut env: Vec<(str, str)>, key: str, value: str) {
+    for i in 0..env.len() {
+        if env[i].0 == key {
+            env[i] = (key.clone(), value.clone())
+            return
+        }
+    }
+    env.push((key.clone(), value.clone()))
+}
+
+pub fn resolve_input_path(path: str) -> str needs { std.sys.Fs } {
+    if path.starts_with("/") { return std.path.normalize(path) }
+    let cwd = std.path.resolve(".") catch { std.sys.IoError { .. } => "/" }
+    std.path.normalize(std.path.join(cwd, path))
+}
+
+pub fn current_data_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    match std.sys.Env.var("OPENCHAMBER_DATA_DIR") {
+        .Some(value) => {
+            if !value.trim().is_empty() { return resolve_input_path(value.trim()) }
+        }
+        .None => {}
+    }
+    let home = current_home()
+    std.path.normalize(std.path.join(std.path.join(home, ".config"), "openchamber"))
+}
+
+pub fn collect_startup_env(options: StartupOptions, linux: bool) -> Vec<(str, str)> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let env: Vec<(str, str)> = []
+    if options.env_snapshot {
+        let injected = injected_env_keys()
+        for (key, value) in std.sys.Env.vars() {
+            if contains_text(injected, key) { continue }
+            if should_persist_startup_env(key, value, linux) {
+                env.push((key.clone(), value.clone()))
+            }
+        }
+        let configured = std.sys.Env.var("OPENCODE_BINARY")
+        let opencode_binary: Option<str> = match configured {
+            .Some(value) => {
+                if !value.is_empty() { .Some(value) } else { opencode_in_path() }
+            }
+            .None => opencode_in_path(),
+        }
+        match opencode_binary {
+            .Some(value) => {
+                let trimmed = value.trim()
+                if !trimmed.is_empty() { set_env(mut env, "OPENCODE_BINARY", trimmed.clone()) }
+            }
+            .None => {}
+        }
+    }
+    match options.ui_password {
+        .Some(value) => {
+            if !value.trim().is_empty() { set_env(mut env, "OPENCHAMBER_UI_PASSWORD", value.clone()) }
+        }
+        .None => {}
+    }
+    if options.api_only { set_env(mut env, "OPENCHAMBER_API_ONLY", "true") }
+    match std.sys.Env.var("OPENCHAMBER_DATA_DIR") {
+        .Some(value) => {
+            if !value.trim().is_empty() {
+                set_env(mut env, "OPENCHAMBER_DATA_DIR", resolve_input_path(value.trim()))
+            }
+        }
+        .None => {}
+    }
+    env
+}
+
+pub fn startup_env_file_path(data_dir: str) -> str {
+    std.path.normalize(std.path.join(data_dir, "startup.env"))
+}
+
+pub fn macos_wrapper_path(data_dir: str) -> str {
+    std.path.normalize(std.path.join(std.path.join(data_dir, "bin"), "OpenChamber"))
+}
+
+pub fn linux_service_path(home: str) -> str {
+    std.path.normalize(std.path.join(std.path.join(home, ".config/systemd"), "user/openchamber.service"))
+}
+
+pub fn macos_service_path(home: str) -> str {
+    std.path.normalize(std.path.join(std.path.join(home, "Library"), "LaunchAgents/dev.openchamber.web.plist"))
+}
+
+pub fn macos_log_dir(home: str) -> str {
+    std.path.normalize(std.path.join(std.path.join(home, "Library"), "Logs/OpenChamber"))
+}
+
+pub fn build_startup_args(program: str, options: StartupOptions) -> Vec<str> {
+    let args: Vec<str> = [program.clone(), "serve", "--foreground"]
+    let port = if options.port == 0 { DEFAULT_PORT } else { options.port }
+    args.push("--port")
+    args.push("${port}")
+    match options.host {
+        .Some(host) => {
+            if !host.is_empty() {
+                args.push("--host")
+                args.push(host.clone())
+            }
+        }
+        .None => {}
+    }
+    if options.api_only { args.push("--api-only") }
+    args
+}
+
+pub fn render_systemd_unit(program: str, options: StartupOptions, home: str, data_dir: str) -> str {
+    let args = build_startup_args(program, options)
+    let quoted: Vec<str> = []
+    for arg in args { quoted.push("\"${systemd_escape_arg(arg)}\"") }
+    let exec_start = std.text.join(quoted, " ")
+    let env_file = startup_env_file_path(data_dir)
+    "[Unit]
+Description=OpenChamber web server
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-${systemd_escape_arg(env_file)}
+ExecStart=$exec_start
+WorkingDirectory=${systemd_unit_path(home)}
+Restart=always
+RestartSec=5
+# A graceful shutdown on SIGTERM exits 143; a stop is not a failure.
+SuccessExitStatus=143
+# When the kernel kills a runaway process in this unit, the server and its sessions keep running.
+OOMPolicy=continue
+
+[Install]
+WantedBy=default.target
+"
+}
+
+pub fn render_macos_wrapper(program: str, options: StartupOptions) -> str {
+    let args = build_startup_args(program, options)
+    let quoted: Vec<str> = []
+    for arg in args { quoted.push(shell_quote(arg)) }
+    "#!/bin/sh
+exec ${std.text.join(quoted, " ")}
+"
+}
+
+pub fn render_launchd_plist(wrapper_path: str, home: str, log_dir: str, env: Vec<(str, str)>) -> str {
+    let env_xml = ""
+    if !env.is_empty() {
+        let lines: Vec<str> = [
+            "  <key>EnvironmentVariables</key>",
+            "  <dict>",
+        ]
+        for (key, value) in env {
+            lines.push("    <key>${xml_escape(key)}</key>")
+            lines.push("    <string>${xml_escape(value)}</string>")
+        }
+        lines.push("  </dict>")
+        env_xml = "${std.text.join(lines, "\n")}\n"
+    }
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+  <key>Label</key>
+  <string>${STARTUP_SERVICE_ID}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${xml_escape(wrapper_path)}</string>
+  </array>
+$env_xml  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>WorkingDirectory</key>
+  <string>${xml_escape(home)}</string>
+  <key>StandardOutPath</key>
+  <string>${xml_escape(std.path.join(log_dir, "startup.log"))}</string>
+  <key>StandardErrorPath</key>
+  <string>${xml_escape(std.path.join(log_dir, "startup.err.log"))}</string>
+</dict>
+</plist>
+"
+}
+
+priv fn dirname(path: str) -> str {
+    let last: Option<u64> = .None
+    for i in 0..path.len() {
+        if path.byte(i) == '/' { last = .Some(i) }
+    }
+    match last {
+        .Some(at) => if at == 0 { "/" } else { path[0..at].clone() },
+        .None => ".",
+    }
+}
+
+priv fn io_cli_error(path: str, kind: std.sys.IoKind) -> CliError {
+    let detail = match kind {
+        .NotFound => "ENOENT",
+        .Denied => "EACCES",
+        .Exists => "EEXIST",
+        .NotDir => "ENOTDIR",
+        .IsDir => "EISDIR",
+        .NotPermitted => "EPERM",
+        _ => "EIO",
+    }
+    CliError { message: "$detail: operation failed on '$path'", exit_code: 1 }
+}
+
+priv fn ensure_dir(path: str) -> bool needs { std.sys.Fs } fails { CliError } {
+    if path.is_empty() || path == "/" { return true }
+    if path_exists(path) {
+        let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch {
+            std.sys.IoError { kind, .. } => return fail io_cli_error(path, kind),
+        }
+        if st.kind == .Dir { return true }
+    }
+    let parent = dirname(path)
+    if !parent.is_empty() && parent != path {
+        ensure_dir(parent)?
+    }
+    std.sys.Fs.create_dir_mode(path, 0o700) catch {
+        std.sys.IoError { kind, .. } => {
+            if path_exists(path) { return true }
+            return fail io_cli_error(path, kind)
+        }
+    }
+    true
+}
+
+priv fn write_file(path: str, text: str, mode: u32) -> bool needs { std.sys.Fs } fails { CliError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, mode) catch {
+        std.sys.IoError { kind, .. } => return fail io_cli_error(path, kind),
+    }
+    let written = try std.sys.Fs.write_all(fd, text)
+    let closed = try std.sys.Fs.close(move fd)
+    if written.is_err() || closed.is_err() {
+        return fail CliError { message: "Could not write '$path'", exit_code: 1 }
+    }
+    true
+}
+
+pub fn write_startup_env_file(options: StartupOptions, data_dir: str, linux: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    let env = collect_startup_env(options, linux)
+    let lines: Vec<str> = []
+    for (key, value) in env {
+        if linux {
+            lines.push("${key}=${systemd_env_quote(value)}")
+        } else {
+            lines.push("${key}=${startup_env_file_quote(value)}")
+        }
+    }
+    let text = if lines.is_empty() { "" } else { "${std.text.join(lines, "\n")}\n" }
+    let path = startup_env_file_path(data_dir)
+    ensure_dir(data_dir)?
+    write_file(path, text, 0o600)?
+    true
+}
+
+priv fn remove_startup_env_file(data_dir: str) needs { std.sys.Fs } {
+    let path = startup_env_file_path(data_dir)
+    std.sys.Fs.remove(path) ?? ()
+}
+
+priv fn code_is_zero(code: Option<i32>) -> bool {
+    match code {
+        .Some(value) => value == 0,
+        .None => false,
+    }
+}
+
+priv fn spawn_error(command: str, kind: std.sys.IoKind) -> str {
+    let reason = match kind {
+        .NotFound => "ENOENT",
+        .Denied => "EACCES",
+        .NotPermitted => "EPERM",
+        _ => std.sys.IoKind.message(kind),
+    }
+    "spawnSync ${command} ${reason}"
+}
+
+priv fn run_startup_command(command: str, args: Vec<str>, allow_failure: bool) -> RunResult needs { std.sys.Process } fails { CliError } {
+    let cmd = std.sys.command(command)
+    cmd.args = args.clone()
+    let output = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => {
+            return fail CliError { message: spawn_error(command, kind), exit_code: 1 }
+        }
+    }
+    let code: Option<i32> = match output.status {
+        .Code { code } => .Some(code.to_i32()),
+        _ => .None,
+    }
+    let result = RunResult { code, stdout: output.stdout.clone(), stderr: output.stderr.clone() }
+    if !allow_failure && !code_is_zero(result.code) {
+        let raw = if !result.stderr.is_empty() { result.stderr.clone() } else { result.stdout.clone() }
+        let detail = raw.trim().clone()
+        let suffix = if detail.is_empty() { "" } else { ": ${detail}" }
+        return fail CliError {
+            message: "${command} ${std.text.join(args, " ")} failed${suffix}",
+            exit_code: 1,
+        }
+    }
+    result
+}
+
+pub fn parse_linger_state(stdout: str) -> Option<bool> {
+    for line in stdout.split("\n") {
+        let trimmed = line.trim_end()
+        if trimmed.starts_with("Linger=") {
+            let value = trimmed[7..trimmed.len()].clone()
+            if value.is_empty() { continue }
+            let letters = true
+            for c in value.chars() {
+                if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) { letters = false }
+            }
+            if !letters { continue }
+            let lower = std.text.ascii_lower_str(value)
+            if lower == "yes" { return .Some(true) }
+            if lower == "no" { return .Some(false) }
+            return .None
+        }
+    }
+    .None
+}
+
+priv fn get_user_linger_enabled(user: str) -> Option<bool> needs { std.sys.Process } fails { CliError } {
+    if user.is_empty() { return .None }
+    let result = run_startup_command("loginctl", ["show-user", user.clone(), "-p", "Linger"], true) catch {
+        CliError { .. } => return .None,
+    }
+    if !code_is_zero(result.code) { return .None }
+    parse_linger_state(result.stdout)
+}
+
+pub fn platform_name() -> str {
+    match std.os.target() {
+        .Linux => "linux",
+        .MacOs => "macos",
+        .Windows => "windows",
+        _ => "other",
+    }
+}
+
+pub fn get_startup_status() -> StartupStatus needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    let platform = platform_name()
+    let home = current_home()
+    if platform == "linux" {
+        let service_path = linux_service_path(home)
+        let enabled_result = run_startup_command("systemctl", ["--user", "is-enabled", "openchamber.service"], true)?
+        let active_result = run_startup_command("systemctl", ["--user", "is-active", "openchamber.service"], true)?
+        let active_trimmed = active_result.stdout.trim()
+        let active_state = if active_trimmed.is_empty() { "inactive" } else { active_trimmed.clone() }
+        let enabled = code_is_zero(enabled_result.code) || path_exists(service_path.clone())
+        let username = current_username()
+        let linger_user: Option<str> = if username.is_empty() { .None } else { .Some(username.clone()) }
+        let linger_enabled = get_user_linger_enabled(username)?
+        return StartupStatus {
+            platform,
+            supported: true,
+            enabled,
+            active: .Some(active_state == "active"),
+            active_state: .Some(active_state),
+            service_path: .Some(service_path),
+            has_linger: true,
+            linger_enabled,
+            linger_user,
+        }
+    }
+    if platform == "macos" {
+        let service_path = macos_service_path(home)
+        return StartupStatus {
+            platform,
+            supported: true,
+            enabled: path_exists(service_path.clone()),
+            active: .None,
+            active_state: .None,
+            service_path: .Some(service_path),
+            has_linger: false,
+            linger_enabled: .None,
+            linger_user: .None,
+        }
+    }
+    StartupStatus {
+        platform,
+        supported: false,
+        enabled: false,
+        active: .None,
+        active_state: .None,
+        service_path: .None,
+        has_linger: false,
+        linger_enabled: .None,
+        linger_user: .None,
+    }
+}
+
+// A service uses the OpenCode of its own package. Saving another one from PATH would replace it.
+priv fn opencode_in_path() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let program = std.sys.Process.self_path() ?? ""
+    if std.sys.Fs.exists(std.path.join(dirname(program), "opencode-server/serve.mjs")) ?? false { return .None }
+    search_path_for("opencode")
+}
+
+pub fn installed_program() -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let exe = std.sys.Process.self_path() ?? ""
+    if exe.is_empty() { return "" }
+    let parent = dirname(exe)
+    let sibling = std.path.normalize(std.path.join(parent, "../bin/openchamber"))
+    let target = std.path.resolve(sibling.clone()) catch { std.sys.IoError { .. } => sibling.clone() }
+    let path_value = std.sys.Env.var("PATH") ?? ""
+    for dir in path_value.split(":") {
+        if dir.is_empty() { continue }
+        let candidate = std.path.join(dir, "openchamber")
+        if !is_executable(candidate) { continue }
+        let resolved = std.path.resolve(candidate.clone()) catch { std.sys.IoError { .. } => continue }
+        if resolved == target {
+            if candidate.starts_with("/") { return std.path.normalize(candidate) }
+            return resolve_input_path(candidate)
+        }
+    }
+    sibling
+}
+
+pub fn enable_startup_service(options: StartupOptions, program: str) -> StartupStatus needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    let platform = platform_name()
+    let home = current_home()
+    let data_dir = current_data_dir()
+    if platform == "macos" {
+        let service_path = macos_service_path(home.clone())
+        remove_startup_env_file(data_dir.clone())
+        ensure_dir(dirname(service_path.clone()))?
+        let log_dir = macos_log_dir(home.clone())
+        ensure_dir(log_dir.clone())?
+        let wrapper = macos_wrapper_path(data_dir.clone())
+        ensure_dir(dirname(wrapper.clone()))?
+        write_file(wrapper.clone(), render_macos_wrapper(program, options.clone()), 0o700)?
+        let env = collect_startup_env(options.clone(), false)
+        write_file(service_path.clone(), render_launchd_plist(wrapper, home.clone(), log_dir, env), 0o600)?
+        let uid = "${current_uid()}"
+        run_startup_command("/bin/launchctl", ["bootout", "gui/${uid}", service_path.clone()], true)?
+        run_startup_command("/bin/launchctl", ["bootstrap", "gui/${uid}", service_path], false)?
+        run_startup_command("/bin/launchctl", ["kickstart", "-k", "gui/${uid}/${STARTUP_SERVICE_ID}"], true)?
+        return get_startup_status()?
+    }
+    if platform == "linux" {
+        let service_path = linux_service_path(home.clone())
+        write_startup_env_file(options.clone(), data_dir.clone(), true)?
+        ensure_dir(dirname(service_path.clone()))?
+        write_file(service_path, render_systemd_unit(program, options, home, data_dir), 0o600)?
+        run_startup_command("systemctl", ["--user", "daemon-reload"], false)?
+        run_startup_command("systemctl", ["--user", "enable", "openchamber.service"], false)?
+        run_startup_command("systemctl", ["--user", "restart", "openchamber.service"], false)?
+        return get_startup_status()?
+    }
+    fail CliError { message: "Startup integration is not supported on ${platform}.", exit_code: 2 }
+}
+
+pub fn disable_startup_service() -> StartupStatus needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    let platform = platform_name()
+    let home = current_home()
+    if platform == "macos" {
+        let service_path = macos_service_path(home)
+        let uid = "${current_uid()}"
+        run_startup_command("/bin/launchctl", ["bootout", "gui/${uid}", service_path.clone()], true)?
+        std.sys.Fs.remove(service_path) ?? ()
+        return get_startup_status()?
+    }
+    if platform == "linux" {
+        let service_path = linux_service_path(home)
+        run_startup_command("systemctl", ["--user", "disable", "--now", "openchamber.service"], true)?
+        std.sys.Fs.remove(service_path) ?? ()
+        run_startup_command("systemctl", ["--user", "daemon-reload"], true)?
+        return get_startup_status()?
+    }
+    fail CliError { message: "Startup integration is not supported on ${platform}.", exit_code: 2 }
+}
+
+pub fn startup_json(action: str, status: StartupStatus, warning: Option<(str, str)>) -> str {
+    let has_warning = warning.is_some()
+    let body = "{\n"
+    let status_text = if has_warning { "warning" } else { "ok" }
+    body.push("  \"status\": ${json_quote(status_text)},\n")
+    body.push("  \"action\": ${json_quote(action)},\n")
+    body.push("  \"supported\": ${if status.supported { "true" } else { "false" }},\n")
+    body.push("  \"platform\": ${json_quote(status.platform)},\n")
+    body.push("  \"enabled\": ${if status.enabled { "true" } else { "false" }},\n")
+    body.push("  \"active\": ${json_option_bool(status.active)},\n")
+    if status.active_state is .Some(value) {
+        body.push("  \"activeState\": ${json_quote(value)},\n")
+    }
+    let service_tail = if status.has_linger || has_warning { ",\n" } else { "\n" }
+    body.push("  \"servicePath\": ${json_option_str(status.service_path)}${service_tail}")
+    if status.has_linger {
+        body.push("  \"lingerEnabled\": ${json_option_bool(status.linger_enabled)},\n")
+        let user_tail = if has_warning { ",\n" } else { "\n" }
+        body.push("  \"lingerUser\": ${json_option_str(status.linger_user)}${user_tail}")
+    }
+    match warning.clone() {
+        .Some((code, message)) => {
+            body.push("  \"messages\": [\n    {\n      \"level\": \"warning\",\n      \"code\": ${json_quote(code)},\n      \"message\": ${json_quote(message)}\n    }\n  ]\n")
+        }
+        .None => {}
+    }
+    body.push("}\n")
+    body
+}
+
+priv fn json_option_bool(value: Option<bool>) -> str {
+    match value {
+        .Some(on) => if on { "true" } else { "false" },
+        .None => "null",
+    }
+}
+
+priv fn json_option_str(value: Option<str>) -> str {
+    match value {
+        .Some(text) => json_quote(text),
+        .None => "null",
+    }
+}
+
+pub fn startup_command(options: Options, action: str, out: Output) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
+    let normalized = std.text.lower(action.trim())
+    if normalized != "status" && normalized != "enable" && normalized != "disable" {
+        return fail CliError {
+            message: "Unknown startup subcommand '${action}'. Use 'openchamber startup --help'.",
+            exit_code: 2,
+        }
+    }
+    let startup_options = StartupOptions.from_cli(options)
+    let status = if normalized == "enable" {
+        enable_startup_service(startup_options, installed_program())?
+    } else if normalized == "disable" {
+        disable_startup_service()?
+    } else {
+        get_startup_status()?
+    }
+    if !status.supported {
+        return fail CliError {
+            message: "Startup integration is not supported on ${status.platform}.",
+            exit_code: 2,
+        }
+    }
+    if normalized == "enable" && status.active_state is .Some(state) && state == "failed" {
+        return fail CliError {
+            message: "Startup service was installed but failed to start. Run `journalctl --user -u openchamber.service -n 80 --no-pager` for details.",
+            exit_code: 1,
+        }
+    }
+    let warning: Option<(str, str)> = .None
+    if status.platform == "linux" && status.enabled && status.linger_enabled != .Some(true) {
+        let user = match status.linger_user.clone() {
+            .Some(value) => if value.is_empty() { "\"$$USER\"" } else { value.clone() },
+            .None => "\"$$USER\"",
+        }
+        let disabled = status.linger_enabled == .Some(false)
+        if disabled {
+            warning = .Some((
+                "LINGER_DISABLED",
+                "User lingering is disabled; the startup service may stop after logout. Run `sudo loginctl enable-linger ${user}` to keep it running.",
+            ))
+        } else {
+            warning = .Some((
+                "LINGER_UNKNOWN",
+                "Could not verify user lingering; the startup service may stop after logout. Check with `loginctl show-user ${user} -p Linger`.",
+            ))
+        }
+    }
+    if out.json {
+        write_out(startup_json(normalized, status, warning))
+        return 0
+    }
+    if out.quiet {
+        let path_part = match status.service_path.clone() {
+            .Some(path) => if path.is_empty() { "" } else { " path:${path}" },
+            .None => "",
+        }
+        let linger_part = if status.platform == "linux" {
+            let state = if status.linger_enabled == .Some(true) { "yes" } else if status.linger_enabled == .Some(false) { "no" } else { "unknown" }
+            " linger:${state}"
+        } else { "" }
+        write_out("startup ${if status.enabled { "enabled" } else { "disabled" }} platform:${status.platform} supported:${if status.supported { "yes" } else { "no" }}${path_part}${linger_part}\n")
+        return 0
+    }
+    intro(out, "OpenChamber Startup")
+    let startup_detail: Option<str> = match status.service_path.clone() {
+        .Some(path) => if path.is_empty() { .None } else { .Some(path.clone()) },
+        .None => .None,
+    }
+    log_status(out, if status.enabled { .Success } else { .Info }, "startup ${if status.enabled { "enabled" } else { "disabled" }}", startup_detail)
+    if status.active_state is .Some(state) {
+        let active = status.active == .Some(true)
+        let kind: StatusKind = if active { .Success } else if state == "failed" { .Error } else { .Warning }
+        log_status(out, kind, "service ${state}", .None)
+    }
+    if normalized == "enable" {
+        log_status(out, .Info, "service command", .Some("openchamber serve --foreground"))
+    }
+    if status.platform == "linux" {
+        let user = match status.linger_user.clone() {
+            .Some(value) => if value.is_empty() { "\"$$USER\"" } else { value.clone() },
+            .None => "\"$$USER\"",
+        }
+        if status.linger_enabled == .Some(true) {
+            log_status(out, .Success, "user lingering enabled", .None)
+        } else if status.linger_enabled == .Some(false) {
+            if status.enabled {
+                log_status(out, .Warning, "[LINGER_DISABLED] user lingering is disabled", .Some("startup service may stop after logout"))
+                log_status(out, .Info, "[ENABLE_LINGER]", .Some("sudo loginctl enable-linger ${user}"))
+            } else {
+                log_status(out, .Info, "user lingering is disabled", .None)
+            }
+        } else {
+            if status.enabled {
+                log_status(out, .Warning, "[LINGER_UNKNOWN] could not verify user lingering", .Some("startup service may stop after logout"))
+                log_status(out, .Info, "[CHECK_LINGER]", .Some("loginctl show-user ${user} -p Linger"))
+            } else {
+                log_status(out, .Info, "user lingering state is unknown", .None)
+            }
+        }
+    }
+    outro(out, if normalized == "status" { "status complete" } else { "${normalized} complete" })
+    0
+}

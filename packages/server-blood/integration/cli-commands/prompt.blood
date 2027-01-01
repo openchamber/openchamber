@@ -1,0 +1,1017 @@
+namespace occli
+
+// Interactive terminal prompts matching the old @clack/prompts dialogs.
+// Key decoding and state transitions are pure so tests can drive them directly.
+// Raw mode uses `stty` because the standard library's Tty service is not wired in main.
+
+@derive(std.Eq, Copy)
+pub enum PromptStatus {
+    Active,
+    Submit,
+    Cancel,
+    Error,
+}
+
+@derive(std.Eq, Copy)
+pub enum PromptKey {
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
+    Space,
+    Backspace,
+    Escape,
+    CtrlC,
+    CtrlU,
+    Tab,
+    Other,
+    Char { byte: u8 },
+}
+
+pub struct SelectOption {
+    pub value: str
+    pub label: str
+    pub hint: Option<str> = .None
+}
+
+pub fn option(value: str, label: str, hint: Option<str> = .None) -> SelectOption {
+    SelectOption { value: value.clone(), label: label.clone(), hint: hint.clone() }
+}
+
+@derive(Copy)
+pub struct SelectState {
+    pub cursor: u64
+    pub status: PromptStatus
+}
+
+pub struct TextState {
+    pub value: str
+    pub cursor: u64
+    pub status: PromptStatus
+    pub error: Option<str> = .None
+}
+
+@derive(Copy)
+pub struct ConfirmState {
+    pub value: bool
+    pub status: PromptStatus
+}
+
+pub fn decode_keys(bytes: [u8]) -> Vec<PromptKey> {
+    let keys: Vec<PromptKey> = []
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        if b == 0x1b {
+            if i + 2 < bytes.len() && (bytes[i + 1] == '[' || bytes[i + 1] == 'O') {
+                // Skip any parameter bytes before the final character.
+                let final_at = i + 2
+                while final_at < bytes.len() {
+                    let c = bytes[final_at]
+                    if (c >= '0' && c <= '9') || c == ';' {
+                        final_at += 1
+                    } else {
+                        break
+                    }
+                }
+                if final_at >= bytes.len() {
+                    keys.push(PromptKey.Escape)
+                    i = bytes.len()
+                    continue
+                }
+                let code = bytes[final_at]
+                i = final_at + 1
+                if code == 'A' { keys.push(PromptKey.Up) }
+                else if code == 'B' { keys.push(PromptKey.Down) }
+                else if code == 'C' { keys.push(PromptKey.Right) }
+                else if code == 'D' { keys.push(PromptKey.Left) }
+                else { keys.push(PromptKey.Other) }
+            } else if i + 1 < bytes.len() && (bytes[i + 1] == '[' || bytes[i + 1] == 'O') {
+                keys.push(PromptKey.Escape)
+                i = bytes.len()
+            } else {
+                keys.push(PromptKey.Escape)
+                i += 1
+            }
+        } else if b == 0x03 {
+            keys.push(PromptKey.CtrlC)
+            i += 1
+        } else if b == 0x15 {
+            keys.push(PromptKey.CtrlU)
+            i += 1
+        } else if b == '\r' || b == '\n' {
+            keys.push(PromptKey.Enter)
+            i += 1
+        } else if b == ' ' {
+            keys.push(PromptKey.Space)
+            i += 1
+        } else if b == 127 || b == 8 {
+            keys.push(PromptKey.Backspace)
+            i += 1
+        } else if b == 9 {
+            keys.push(PromptKey.Tab)
+            i += 1
+        } else if b >= 32 {
+            keys.push(PromptKey.Char { byte: b })
+            i += 1
+        } else {
+            keys.push(PromptKey.Other)
+            i += 1
+        }
+    }
+    keys
+}
+
+pub fn select_state(initial_value: Option<str>, options: [SelectOption]) -> SelectState {
+    let cursor: u64 = 0
+    match initial_value {
+        .Some(wanted) => {
+            for i in 0..options.len() {
+                if options[i].value == wanted {
+                    cursor = i
+                    break
+                }
+            }
+        }
+        .None => {}
+    }
+    SelectState { cursor, status: PromptStatus.Active }
+}
+
+pub fn select_key(state: SelectState, key: PromptKey, option_count: u64) -> SelectState {
+    if state.status != .Active { return state }
+    match key {
+        .Escape | .CtrlC => SelectState { cursor: state.cursor, status: .Cancel },
+        .Enter => SelectState { cursor: state.cursor, status: .Submit },
+        .Up | .Left | .Char { byte: 107 } | .Char { byte: 104 } => {
+            if option_count == 0 {
+                return SelectState { cursor: 0, status: .Active }
+            }
+            let cursor = if state.cursor == 0 { option_count - 1 } else { state.cursor - 1 }
+            SelectState { cursor, status: .Active }
+        }
+        .Down | .Right | .Char { byte: 106 } | .Char { byte: 108 } => {
+            if option_count == 0 {
+                return SelectState { cursor: 0, status: .Active }
+            }
+            let cursor = if state.cursor + 1 >= option_count { 0 } else { state.cursor + 1 }
+            SelectState { cursor, status: .Active }
+        }
+        _ => state,
+    }
+}
+
+pub fn text_state(initial_value: Option<str>) -> TextState {
+    let value = match initial_value {
+        .Some(text) => text.clone(),
+        .None => "",
+    }
+    let cursor = value.len()
+    TextState { value, cursor, status: .Active, error: .None }
+}
+
+pub fn text_reject(state: TextState, message: str) -> TextState {
+    TextState {
+        value: state.value.clone(),
+        cursor: state.cursor,
+        status: .Error,
+        error: .Some(message.clone()),
+    }
+}
+
+pub fn text_key(state: TextState, key: PromptKey) -> TextState {
+    let current = if state.status == .Error {
+        TextState {
+            value: state.value.clone(),
+            cursor: state.cursor,
+            status: .Active,
+            error: .None,
+        }
+    } else {
+        state
+    }
+    if current.status != .Active { return current }
+    match key {
+        .Escape | .CtrlC => TextState {
+            value: current.value.clone(),
+            cursor: current.cursor,
+            status: .Cancel,
+            error: .None,
+        },
+        .Enter => TextState {
+            value: current.value.clone(),
+            cursor: current.cursor,
+            status: .Submit,
+            error: .None,
+        },
+        .Left => {
+            let cursor = if current.cursor > 0 { current.value.floor_char_boundary(current.cursor - 1) } else { 0 }
+            TextState { value: current.value.clone(), cursor, status: .Active, error: .None }
+        },
+        .Right => {
+            let cursor = current.cursor
+            if cursor < current.value.len() {
+                cursor += 1
+                while cursor < current.value.len() && !current.value.is_char_boundary(cursor) {
+                    cursor += 1
+                }
+            }
+            TextState { value: current.value.clone(), cursor, status: .Active, error: .None }
+        },
+        .Backspace => {
+            if current.cursor == 0 {
+                return TextState {
+                    value: current.value.clone(),
+                    cursor: 0,
+                    status: .Active,
+                    error: .None,
+                }
+            }
+            let start = current.value.floor_char_boundary(current.cursor - 1)
+            let value = ""
+            value.push(current.value[0..start].clone())
+            value.push(current.value[current.cursor..current.value.len()].clone())
+            TextState { value, cursor: start, status: .Active, error: .None }
+        },
+        .Space => {
+            let value = ""
+            value.push(current.value[0..current.cursor].clone())
+            value.push(" ")
+            value.push(current.value[current.cursor..current.value.len()].clone())
+            TextState { value, cursor: current.cursor + 1, status: .Active, error: .None }
+        },
+        .CtrlU => TextState {
+            value: "",
+            cursor: 0,
+            status: .Active,
+            error: .None,
+        },
+        .Char { byte } => {
+            if byte >= 32 && byte < 127 {
+                let typed = ""
+                std.text.push_char(mut typed, std.text.Char(byte.to_u32()))
+                let value = ""
+                value.push(current.value[0..current.cursor].clone())
+                value.push(typed)
+                value.push(current.value[current.cursor..current.value.len()].clone())
+                return TextState { value, cursor: current.cursor + 1, status: .Active, error: .None }
+            }
+            current
+        },
+        _ => current,
+    }
+}
+
+pub fn confirm_state(initial_value: bool) -> ConfirmState {
+    ConfirmState { value: initial_value, status: PromptStatus.Active }
+}
+
+pub fn confirm_key(state: ConfirmState, key: PromptKey) -> ConfirmState {
+    if state.status != .Active { return state }
+    match key {
+        .Escape => ConfirmState { value: !state.value, status: .Cancel },
+        .CtrlC => ConfirmState { value: state.value, status: .Cancel },
+        .Enter => ConfirmState { value: state.value, status: .Submit },
+        .Up | .Down | .Left | .Right | .Space
+            | .Char { byte: 104 } | .Char { byte: 106 }
+            | .Char { byte: 107 } | .Char { byte: 108 } => {
+            ConfirmState { value: !state.value, status: .Active }
+        }
+        .Char { byte: 121 } => ConfirmState { value: true, status: .Submit },
+        .Char { byte: 110 } => ConfirmState { value: false, status: .Submit },
+        _ => state,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+
+@derive(Copy)
+priv struct PromptStyle {
+    color: bool
+    unicode: bool
+    columns: u64
+}
+
+priv fn paint(sty: PromptStyle, code: str, text: str) -> str {
+    if !sty.color { return text.clone() }
+    "\x1b[${code}m${text}\x1b[39m"
+}
+
+priv fn dim(sty: PromptStyle, text: str) -> str {
+    if !sty.color { return text.clone() }
+    "\x1b[2m${text}\x1b[22m"
+}
+
+priv fn inverse(sty: PromptStyle, text: str) -> str {
+    if !sty.color { return text.clone() }
+    "\x1b[7m${text}\x1b[27m"
+}
+
+priv fn inverse_hidden(sty: PromptStyle, text: str) -> str {
+    if !sty.color { return text.clone() }
+    "\x1b[7m\x1b[8m${text}\x1b[28m\x1b[27m"
+}
+
+priv fn strike_dim(sty: PromptStyle, text: str) -> str {
+    if !sty.color { return text.clone() }
+    "\x1b[9m\x1b[2m${text}\x1b[22m\x1b[29m"
+}
+
+priv fn gray_bar(sty: PromptStyle) -> str {
+    paint(sty, "90", "│")
+}
+
+priv fn state_color(state: PromptStatus) -> str {
+    match state {
+        .Cancel => "31",
+        .Submit => "32",
+        .Error => "33",
+        _ => "36",
+    }
+}
+
+priv fn step_symbol(sty: PromptStyle, state: PromptStatus) -> str {
+    let glyph = match state {
+        .Cancel => if sty.unicode { "■" } else { "x" },
+        .Submit => if sty.unicode { "◇" } else { "o" },
+        .Error => if sty.unicode { "▲" } else { "x" },
+        _ => if sty.unicode { "◆" } else { "*" },
+    }
+    paint(sty, state_color(state), glyph)
+}
+
+priv fn radio_active(sty: PromptStyle) -> str {
+    let glyph = if sty.unicode { "●" } else { ">" }
+    paint(sty, "32", glyph)
+}
+
+priv fn radio_inactive(sty: PromptStyle) -> str {
+    let glyph = if sty.unicode { "○" } else { " " }
+    dim(sty, glyph)
+}
+
+priv fn password_mask(sty: PromptStyle) -> str {
+    if sty.unicode { "▪" } else { "•" }
+}
+
+priv fn render_select(sty: PromptStyle, message: str, options: [SelectOption], state: SelectState) -> str {
+    let lines: Vec<str> = []
+    lines.push(gray_bar(sty))
+    lines.push("${step_symbol(sty, state.status)}  ${message}")
+    let cursor = if options.len() > 0 && state.cursor < options.len() { state.cursor } else { 0 }
+    if state.status == .Submit {
+        let label = if options.len() > 0 { options[cursor].label.clone() } else { "" }
+        lines.push("${gray_bar(sty)}  ${dim(sty, label)}")
+    } else if state.status == .Cancel {
+        let label = if options.len() > 0 { options[cursor].label.clone() } else { "" }
+        lines.push("${gray_bar(sty)}  ${strike_dim(sty, label)}")
+        lines.push(gray_bar(sty))
+    } else if state.status == .Error {
+        let label = if options.len() > 0 { options[cursor].label.clone() } else { "" }
+        lines.push("${paint(sty, "33", "│")}  ${dim(sty, label)}")
+    } else {
+        let bar = paint(sty, "36", "│")
+        for i in 0..options.len() {
+            let opt = options[i]
+            let text = if i == cursor {
+                let base = "${radio_active(sty)} ${opt.label.clone()}"
+                match opt.hint {
+                    .Some(hint) => if hint.is_empty() { base } else { "${base} ${dim(sty, "(${hint})")}" },
+                    .None => base,
+                }
+            } else {
+                "${radio_inactive(sty)} ${dim(sty, opt.label.clone())}"
+            }
+            lines.push("${bar}  ${text}")
+        }
+        let instructions = "${dim(sty, "↑/↓")} to navigate • ${dim(sty, "Enter:")} confirm"
+        lines.push("${bar}  ${instructions}")
+        lines.push(paint(sty, "36", "└"))
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn rendered_input(sty: PromptStyle, value: str, cursor: u64, placeholder: Option<str>, password: bool) -> str {
+    if password {
+        let mask = password_mask(sty)
+        let count = utf8_count(value)
+        let masked = ""
+        for _ in 0..count { masked.push(mask.clone()) }
+        if cursor >= value.len() {
+            return "${masked}${inverse_hidden(sty, "_")}"
+        }
+        let at = utf8_index_at(value, cursor)
+        if at >= count { return "${masked}${inverse_hidden(sty, "_")}" }
+        let before = ""
+        for _ in 0..at { before.push(mask.clone()) }
+        let after = ""
+        for _ in at + 1..count { after.push(mask.clone()) }
+        return "${before}${inverse(sty, mask)}${after}"
+    }
+    if value.len() == 0 {
+        match placeholder {
+            .Some(text) => {
+                if text.is_empty() { return inverse_hidden(sty, "_") }
+                let first_end: u64 = 1
+                let first = text[0..first_end].clone()
+                let rest = if text.len() > 1 { text[1..text.len()].clone() } else { "" }
+                "${inverse(sty, first)}${dim(sty, rest)}"
+            }
+            .None => inverse_hidden(sty, "_"),
+        }
+    } else if cursor >= value.len() {
+        "${value}█"
+    } else {
+        let mut_end = cursor + 1
+        while mut_end < value.len() && !value.is_char_boundary(mut_end) { mut_end += 1 }
+        "${value[0..cursor].clone()}${inverse(sty, value[cursor..mut_end].clone())}${value[mut_end..value.len()].clone()}"
+    }
+}
+
+priv fn render_text(
+    sty: PromptStyle,
+    message: str,
+    placeholder: Option<str>,
+    value: str,
+    cursor: u64,
+    status: PromptStatus,
+    error: Option<str>,
+    password: bool,
+) -> str {
+    let lines: Vec<str> = []
+    lines.push(gray_bar(sty))
+    lines.push("${step_symbol(sty, status)}  ${message}")
+    if status == .Submit {
+        let shown = if password {
+            let mask = password_mask(sty)
+            let masked = ""
+            for _ in 0..utf8_count(value) { masked.push(mask.clone()) }
+            masked
+        } else {
+            value.clone()
+        }
+        if shown.is_empty() {
+            lines.push(gray_bar(sty))
+        } else {
+            lines.push("${gray_bar(sty)}  ${dim(sty, shown)}")
+        }
+    } else if status == .Cancel {
+        let shown = if password {
+            let mask = password_mask(sty)
+            let masked = ""
+            for _ in 0..utf8_count(value) { masked.push(mask.clone()) }
+            masked
+        } else {
+            value.clone()
+        }
+        if shown.is_empty() {
+            lines.push("${gray_bar(sty)}  ")
+        } else {
+            lines.push("${gray_bar(sty)}  ${strike_dim(sty, shown)}")
+            if password || !value.trim().is_empty() {
+                lines.push(gray_bar(sty))
+            }
+        }
+    } else if status == .Error {
+        let input = rendered_input(sty, value, cursor, placeholder, password)
+        let bar = paint(sty, "33", "│")
+        lines.push("${bar}  ${input}")
+        let tail = match error {
+            .Some(text) => "  ${paint(sty, "33", text)}",
+            .None => "",
+        }
+        lines.push("${paint(sty, "33", "└")}${tail}")
+    } else {
+        let input = rendered_input(sty, value, cursor, placeholder, password)
+        let bar = paint(sty, "36", "│")
+        lines.push("${bar}  ${input}")
+        lines.push(paint(sty, "36", "└"))
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn render_confirm(sty: PromptStyle, message: str, active: str, inactive: str, state: ConfirmState) -> str {
+    let lines: Vec<str> = []
+    lines.push(gray_bar(sty))
+    lines.push("${step_symbol(sty, state.status)}  ${message}")
+    let chosen = if state.value { active.clone() } else { inactive.clone() }
+    if state.status == .Submit {
+        lines.push("${gray_bar(sty)}  ${dim(sty, chosen)}")
+    } else if state.status == .Cancel {
+        lines.push("${gray_bar(sty)}  ${strike_dim(sty, chosen)}")
+        lines.push(gray_bar(sty))
+    } else {
+        let bar = paint(sty, "36", "│")
+        let slash = dim(sty, "/")
+        let choice = if state.value {
+            "${radio_active(sty)} ${active} ${slash} ${radio_inactive(sty)} ${dim(sty, inactive)}"
+        } else {
+            "${radio_inactive(sty)} ${dim(sty, active)} ${slash} ${radio_active(sty)} ${inactive}"
+        }
+        lines.push("${bar}  ${choice}")
+        lines.push(paint(sty, "36", "└"))
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn utf8_count(value: str) -> u64 {
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < value.len() {
+        i += 1
+        while i < value.len() && !value.is_char_boundary(i) { i += 1 }
+        count += 1
+    }
+    count
+}
+
+priv fn utf8_index_at(value: str, byte_index: u64) -> u64 {
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < value.len() && i < byte_index {
+        i += 1
+        while i < value.len() && !value.is_char_boundary(i) { i += 1 }
+        count += 1
+    }
+    count
+}
+
+// ---------------------------------------------------------------------------
+// Terminal control
+
+priv struct RawSession {
+    device: str
+    saved: str
+    style: PromptStyle
+}
+
+priv fn tty_device() -> str needs { std.sys.Process } {
+    let pid = std.sys.Process.pid()
+    if std.os.linux() {
+        "/proc/${pid}/fd/0"
+    } else {
+        "/dev/tty"
+    }
+}
+
+priv fn stty_capture(device: str, args: [str]) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("stty")
+    let full: Vec<str> = []
+    if std.os.linux() { full.push("-F") } else { full.push("-f") }
+    full.push(device.clone())
+    for arg in args { full.push(arg.clone()) }
+    cmd.args = full
+    let result = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => return Option.None,
+    }
+    let ok = match result.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+    if !ok { return Option.None }
+    Option.Some(result.stdout.trim().clone())
+}
+
+priv fn stty_restore(device: str, saved: str) needs { std.sys.Process } {
+    let _ = stty_capture(device, [saved.clone()])
+}
+
+priv fn terminal_columns_for(device: str) -> u64 needs { std.sys.Process } {
+    match stty_capture(device, ["size"]) {
+        .Some(text) => {
+            let parts = text.split(" ")
+            if parts.len() >= 2 {
+                let cols = std.num.parse_u64(parts[1].trim()) catch {
+                    std.Malformed { .. } | std.Overflow { .. } => 0
+                }
+                if cols > 0 { return cols }
+            }
+            80
+        }
+        .None => 80,
+    }
+}
+
+priv fn prompt_style(columns: u64) -> PromptStyle needs { std.sys.Env, std.sys.Stdio } {
+    let tty = std.sys.Stdio.is_tty(1)
+    let force = std.sys.Env.var("FORCE_COLOR")
+    let no_color = std.sys.Env.var("NO_COLOR")
+    let term = std.sys.Env.var("TERM") ?? ""
+    let color = match force {
+        .Some(value) => value != "0" && value != "false",
+        .None => {
+            let no_color_off = match no_color {
+                .Some(value) => !value.is_empty(),
+                .None => false,
+            }
+            tty && !term.is_empty() && term != "dumb" && !no_color_off
+        }
+    }
+    PromptStyle {
+        color,
+        unicode: term != "linux",
+        columns: if columns > 0 { columns } else { 80 },
+    }
+}
+
+priv fn enter_terminal() -> Option<RawSession> needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    let device = tty_device()
+    let saved = match stty_capture(device.clone(), ["-g"]) {
+        .Some(value) => value,
+        .None => return Option.None,
+    }
+    let raw_args: Vec<str> = [
+        "-echo", "-icanon", "-isig", "-iexten", "-icrnl", "-ixon",
+        "-inlcr", "-igncr", "-ixoff", "-istrip", "-brkint",
+        "min", "1", "time", "0",
+    ]
+    match stty_capture(device.clone(), raw_args) {
+        .Some(_) => {}
+        .None => {
+            stty_restore(device, saved)
+            return Option.None
+        }
+    }
+    let columns = terminal_columns_for(device.clone())
+    let style = prompt_style(columns)
+    Option.Some(RawSession { device, saved, style })
+}
+
+priv fn line_count(text: str) -> u64 {
+    let count: u64 = 1
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' { count += 1 }
+    }
+    count
+}
+
+priv fn poll_stdin(timeout_ms: i32) -> bool needs { std.os.Libc } {
+    loop {
+        let batch = std.os.poll_batch(0, std.os.POLLIN)
+        let ready = std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), timeout_ms) catch {
+            std.os.Errno { code } => if code == std.os.EINTR { -1 } else { 0 },
+        }
+        if ready > 0 { return true }
+        if ready == 0 { return false }
+    }
+    false
+}
+
+priv fn read_stdin_chunk() -> Vec<u8> needs { std.sys.Stdio } {
+    let chunk = std.bytes.Bytes.with_capacity(64)
+    let n = std.sys.Stdio.read_in(mut chunk) catch {
+        std.sys.IoError { .. } => return [],
+    }
+    let out: Vec<u8> = []
+    let view = chunk.view_of()
+    let limit = if n < view.len() { n } else { view.len() }
+    for i in 0..limit { out.push(view[i]) }
+    out
+}
+
+priv struct KeySource {
+    pending: Vec<u8>
+    queue: Vec<PromptKey>
+    index: u64
+}
+
+priv fn key_source_new() -> KeySource {
+    KeySource { pending: [], queue: [], index: 0 }
+}
+
+priv fn pending_incomplete(bytes: [u8]) -> bool {
+    if bytes.len() == 0 { return false }
+    let last = bytes[bytes.len() - 1]
+    if last == 0x1b { return true }
+    if bytes.len() >= 2 && bytes[bytes.len() - 2] == 0x1b && (last == '[' || last == 'O') {
+        return true
+    }
+    if bytes.len() >= 3 && bytes[bytes.len() - 3] == 0x1b
+        && (bytes[bytes.len() - 2] == '[' || bytes[bytes.len() - 2] == 'O')
+        && !((last >= 'A' && last <= 'Z') || (last >= 'a' && last <= 'z') || last == '~') {
+        return true
+    }
+    false
+}
+
+priv fn key_source_next(mut source: KeySource) -> PromptKey needs { std.sys.Stdio, std.os.Libc } {
+    loop {
+        if source.index < source.queue.len() {
+            let key = source.queue[source.index]
+            source.index += 1
+            return key
+        }
+        if source.pending.is_empty() {
+            if !poll_stdin(-1) { return PromptKey.CtrlC }
+            let bytes = read_stdin_chunk()
+            if bytes.len() == 0 { return PromptKey.CtrlC }
+            for b in bytes { source.pending.push(b) }
+        }
+        if pending_incomplete(source.pending) {
+            if poll_stdin(50) {
+                let more = read_stdin_chunk()
+                if more.len() > 0 {
+                    for b in more { source.pending.push(b) }
+                } else {
+                    return PromptKey.CtrlC
+                }
+                if pending_incomplete(source.pending) && poll_stdin(50) {
+                    let more2 = read_stdin_chunk()
+                    for b in more2 { source.pending.push(b) }
+                }
+            }
+        }
+        let keys = decode_keys(source.pending)
+        source.pending.clear()
+        source.queue.clear()
+        source.index = 0
+        for key in keys { source.queue.push(key) }
+        if source.queue.is_empty() {
+            return PromptKey.Other
+        }
+    }
+    PromptKey.Other
+}
+
+pub fn select(message: str, options: [SelectOption]) -> Option<str> needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc } {
+    if options.len() == 0 { return Option.None }
+    let session = enter_terminal() ?? return Option.None
+    defer stty_restore(session.device.clone(), session.saved.clone())
+    let sty = session.style
+    let state = select_state(.None, options)
+    let source = key_source_new()
+    let frame = render_select(sty, message.clone(), options, state)
+    write_out("\x1b[?25l${frame}")
+    let mut_prev = frame.clone()
+    let mut_state = state
+    loop {
+        let key = key_source_next(mut source)
+        mut_state = select_key(mut_state, key, options.len())
+        let next_frame = render_select(sty, message.clone(), options, mut_state)
+        if next_frame != mut_prev {
+            write_out("\x1b[999D")
+            let up = line_count(mut_prev) - 1
+            if up > 0 { write_out("\x1b[${up}A") }
+            write_out("\x1b[J${next_frame}")
+            mut_prev = next_frame
+        }
+        if mut_state.status == .Submit {
+            write_out("\n\x1b[?25h")
+            let idx = if mut_state.cursor < options.len() { mut_state.cursor } else { 0 }
+            return Option.Some(options[idx].value.clone())
+        }
+        if mut_state.status == .Cancel {
+            write_out("\n\x1b[?25h")
+            return Option.None
+        }
+    }
+    Option.None
+}
+
+pub fn text(
+    message: str,
+    placeholder: Option<str>,
+    initial_value: Option<str>,
+    validate: str -> Option<str>,
+) -> Option<str> needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc } {
+    let session = enter_terminal() ?? return Option.None
+    defer stty_restore(session.device.clone(), session.saved.clone())
+    let sty = session.style
+    let state = text_state(initial_value)
+    let source = key_source_new()
+    let frame = render_text(sty, message.clone(), placeholder.clone(), state.value.clone(), state.cursor, state.status, state.error.clone(), false)
+    write_out("\x1b[?25l${frame}")
+    let mut_prev = frame.clone()
+    let mut_state = state
+    loop {
+        let key = key_source_next(mut source)
+        let moved = text_key(TextState {
+            value: mut_state.value.clone(),
+            cursor: mut_state.cursor,
+            status: mut_state.status,
+            error: mut_state.error.clone(),
+        }, key)
+        if moved.status == .Submit {
+            match validate(moved.value.clone()) {
+                .Some(error_text) => {
+                    mut_state = text_reject(moved, error_text)
+                }
+                .None => {
+                    mut_state = moved
+                }
+            }
+        } else {
+            mut_state = moved
+        }
+        let next_frame = render_text(
+            sty,
+            message.clone(),
+            placeholder.clone(),
+            mut_state.value.clone(),
+            mut_state.cursor,
+            mut_state.status,
+            mut_state.error.clone(),
+            false,
+        )
+        if next_frame != mut_prev {
+            write_out("\x1b[999D")
+            let up = line_count(mut_prev) - 1
+            if up > 0 { write_out("\x1b[${up}A") }
+            write_out("\x1b[J${next_frame}")
+            mut_prev = next_frame
+        }
+        if mut_state.status == .Submit {
+            write_out("\n\x1b[?25h")
+            return Option.Some(mut_state.value.clone())
+        }
+        if mut_state.status == .Cancel {
+            write_out("\n\x1b[?25h")
+            return Option.None
+        }
+    }
+    Option.None
+}
+
+pub fn password(message: str) -> Option<str> needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc } {
+    let session = enter_terminal() ?? return Option.None
+    defer stty_restore(session.device.clone(), session.saved.clone())
+    let sty = session.style
+    let state = text_state(.None)
+    let source = key_source_new()
+    let frame = render_text(sty, message.clone(), .None, state.value.clone(), state.cursor, state.status, .None, true)
+    write_out("\x1b[?25l${frame}")
+    let mut_prev = frame.clone()
+    let mut_state = state
+    loop {
+        let key = key_source_next(mut source)
+        mut_state = text_key(TextState {
+            value: mut_state.value.clone(),
+            cursor: mut_state.cursor,
+            status: mut_state.status,
+            error: .None,
+        }, key)
+        let next_frame = render_text(
+            sty,
+            message.clone(),
+            .None,
+            mut_state.value.clone(),
+            mut_state.cursor,
+            mut_state.status,
+            .None,
+            true,
+        )
+        if next_frame != mut_prev {
+            write_out("\x1b[999D")
+            let up = line_count(mut_prev) - 1
+            if up > 0 { write_out("\x1b[${up}A") }
+            write_out("\x1b[J${next_frame}")
+            mut_prev = next_frame
+        }
+        if mut_state.status == .Submit {
+            write_out("\n\x1b[?25h")
+            return Option.Some(mut_state.value.clone())
+        }
+        if mut_state.status == .Cancel {
+            write_out("\n\x1b[?25h")
+            return Option.None
+        }
+    }
+    Option.None
+}
+
+pub fn confirm(message: str, initial_value: bool = true) -> Option<bool> needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc } {
+    let session = enter_terminal() ?? return Option.None
+    defer stty_restore(session.device.clone(), session.saved.clone())
+    let sty = session.style
+    let state = confirm_state(initial_value)
+    let source = key_source_new()
+    let frame = render_confirm(sty, message.clone(), "Yes".clone(), "No".clone(), state)
+    write_out("\x1b[?25l${frame}")
+    let mut_prev = frame.clone()
+    let mut_state = state
+    loop {
+        let key = key_source_next(mut source)
+        mut_state = confirm_key(mut_state, key)
+        let next_frame = render_confirm(sty, message.clone(), "Yes".clone(), "No".clone(), mut_state)
+        if next_frame != mut_prev {
+            write_out("\x1b[999D")
+            let up = line_count(mut_prev) - 1
+            if up > 0 { write_out("\x1b[${up}A") }
+            write_out("\x1b[J${next_frame}")
+            mut_prev = next_frame
+        }
+        if mut_state.status == .Submit {
+            write_out("\n\x1b[?25h")
+            return Option.Some(mut_state.value)
+        }
+        if mut_state.status == .Cancel {
+            write_out("\n\x1b[?25h")
+            return Option.None
+        }
+    }
+    Option.None
+}
+
+// ---------------------------------------------------------------------------
+// Plain helpers shared with callers
+
+pub fn cancel(message: str) needs { std.sys.Env, std.sys.Stdio } {
+    let sty = prompt_style(80)
+    write_out("${paint(sty, "90", "└")}  ${paint(sty, "31", message)}\n\n")
+}
+
+priv fn display_width(text: str) -> u64 {
+    text.len()
+}
+
+priv fn hard_wrap_line(text: str, width: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    if width == 0 {
+        lines.push(text.clone())
+        return lines
+    }
+    let input_lines = text.split("\n")
+    for input_line in input_lines {
+        let rows: Vec<str> = [""]
+        let row_length: u64 = 0
+        let words = input_line.split(" ")
+        for index in 0..words.len() {
+            let word = words[index]
+            if index != 0 {
+                if row_length >= width {
+                    rows.push("")
+                    row_length = 0
+                }
+                let last_index = rows.len() - 1
+                rows[last_index].push(" ")
+                row_length += 1
+            }
+            let word_length = word.len()
+            if word_length > width {
+                let at: u64 = 0
+                while at < word.len() {
+                    let last_index = rows.len() - 1
+                    let current_length = rows[last_index].len()
+                    if current_length >= width {
+                        rows.push("")
+                    }
+                    let target = rows.len() - 1
+                    rows[target].push(word[at..at + 1].clone())
+                    at += 1
+                }
+                let last_index = rows.len() - 1
+                row_length = rows[last_index].len()
+                continue
+            }
+            if row_length + word_length > width && row_length > 0 && word_length > 0 {
+                rows.push("")
+                row_length = 0
+            }
+            let last_index = rows.len() - 1
+            rows[last_index].push(word)
+            row_length += word_length
+        }
+        for row in rows { lines.push(row.clone()) }
+    }
+    lines
+}
+
+priv fn repeat_text(text: str, count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push(text.clone()) }
+    out
+}
+
+pub fn box(message: str, title: str) needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    let device = tty_device()
+    let columns = terminal_columns_for(device)
+    let sty = prompt_style(columns)
+    let guide = "${gray_bar(sty)} "
+    let box_width = columns - 2
+    if box_width % 2 != 0 {
+        if box_width < columns - 2 { box_width += 1 } else { box_width -= 1 }
+    }
+    let d = box_width - 2
+    let max_title = if d > 2 { d - 2 } else { 0 }
+    let shown_title = if title.len() > max_title && max_title > 3 {
+        "${title[0..max_title - 3].clone()}..."
+    } else if title.len() > max_title {
+        title[0..max_title].clone()
+    } else {
+        title.clone()
+    }
+    let left_pad: u64 = 1
+    let right_pad = if d >= left_pad + shown_title.len() { d - left_pad - shown_title.len() } else { 0 }
+    let out = ""
+    out.push("${guide}┌${repeat_text("─", left_pad)}${shown_title}${repeat_text("─", right_pad)}┐\n")
+    let inner_width = if d > 4 { d - 4 } else { 0 }
+    let content_lines = hard_wrap_line(message, inner_width)
+    for line in content_lines {
+        let right = if d >= 4 + line.len() { d - 4 - line.len() } else { 0 }
+        out.push("${guide}│  ${line}${repeat_text(" ", right)}  │\n")
+    }
+    out.push("${guide}└${repeat_text("─", d)}┘\n")
+    write_out(out)
+}

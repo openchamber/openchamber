@@ -72,8 +72,7 @@ priv fn skill_pinned(dir: std.os.DirFd, pin: Profile) -> bool needs { std.os.Lib
 priv fn skill_directory(path: str) -> Profile needs { std.sys.Fs, std.os.Libc } {
     if directory(path).is_empty() { return Profile {} }
     let info = std.os.lstat(path) ?? return Profile {}
-    if !ocdirlock.mine(info) || (std.sys.stat_mode(info) & 0o7722) != 0o700 ||
-        std.sys.stat_meta(info).kind != .Dir { return Profile {} }
+    if !ocdirlock.mine(info) || std.sys.stat_meta(info).kind != .Dir { return Profile {} }
     Profile { path: path.clone(), dev: std.sys.stat_dev(info), inode: std.sys.stat_ino(info) }
 }
 
@@ -386,9 +385,7 @@ priv fn skill_add(dir: std.os.DirFd, edit: AgentEdit, mut stage: AgentStage) -> 
     if (try ocskills.rename_new(dir,stage.temp,stage.name)) is .Err(e) {
         if e.code != std.os.EINVAL && e.code != std.os.ENOSYS && e.code != std.os.ENOTSUP { return false }
         // A network disk that cannot refuse a taken name in a rename refuses it in a link.
-        let temp = std.bytes.of_str(stage.temp)
-        dir.link_at_bytes(temp,dir,std.bytes.of_str(stage.name),0) ?? return false
-        dir.unlink_at(stage.temp,0) ?? ()
+        ocdirlock.rename_new_at(dir,stage.temp,dir,stage.name) ?? return false
     }
     stage.published = true
     (try dir.sync()).is_ok()
@@ -402,8 +399,7 @@ priv fn skill_beside(dir: std.os.DirFd, hidden: str, name: str) needs { ocskills
     let saved = "${name[0..name.floor_char_boundary(std.num.min(name.len(),255 - mark.len()))]}$mark"
     if (try ocskills.rename_new(dir,hidden,saved)) is .Err(e) {
         if !ocskills.unsupported(e.code) { return }
-        dir.link_at_bytes(std.bytes.of_str(hidden),dir,std.bytes.of_str(saved),0) ?? return
-        dir.unlink_at(hidden,0) ?? ()
+        ocdirlock.rename_new_at(dir,hidden,dir,saved) ?? return
     }
 }
 
@@ -415,10 +411,7 @@ priv fn skill_take_back(dir: std.os.DirFd, edit: AgentEdit, mut stage: AgentStag
     let ours = agent_owned(dir,stage.backup,stage.next) && skill_text_is(dir,stage.backup,edit.after ?? "") == .Some(true)
     if !ours || (try dir.unlink_at(stage.backup,0)).is_err() {
         if (try ocskills.rename_new(dir,stage.backup,stage.name)) is .Err(_) {
-            let kept = std.bytes.of_str(stage.backup)
-            if (try dir.link_at_bytes(kept,dir,std.bytes.of_str(stage.name),0)).is_ok() {
-                dir.unlink_at(stage.backup,0) ?? ()
-            } else if !ours { skill_beside(dir,stage.backup,stage.name) }
+            if (try ocdirlock.rename_new_at(dir,stage.backup,dir,stage.name)).is_err() && !ours { skill_beside(dir,stage.backup,stage.name) }
         }
     }
     dir.sync() ?? return
@@ -563,8 +556,7 @@ priv fn skill_inventory(dir: std.os.DirFd, dev: u64, prefix: str, depth: u64, mu
             (depth != 0 && name.eq_ignore_ascii_case("SKILL.md")) { return false }
         let st = dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return false
         let mode = std.sys.stat_mode(st)
-        if std.sys.stat_dev(st) != dev || !ocdirlock.mine(st) ||
-            (mode & 0o7022) != 0 { return false }
+        if std.sys.stat_dev(st) != dev || !ocdirlock.mine(st) { return false }
         let meta = std.sys.stat_meta(st)
         let time = std.sys.stat_mtime(st)
         let inode = std.sys.stat_ino(st)

@@ -15,6 +15,22 @@
 #include <unistd.h>
 #endif
 
+// Gives a finished file its name unless the name is taken. A disk without hard links, such as exFAT, gets a
+// plain rename after a look.
+static int name_new(int dir, const char *from, const char *to) {
+    struct stat st;
+    if (linkat(dir, from, dir, to, 0) == 0) {
+        unlinkat(dir, from, 0);
+        return 0;
+    }
+    if (errno == EEXIST) return -1;
+    if (fstatat(dir, to, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        errno = EEXIST;
+        return -1;
+    }
+    return errno == ENOENT ? renameat(dir, from, dir, to) : -1;
+}
+
 // Use a calendar per operation. Changing TZ would race other worker threads.
 static UCalendar *calendar(const char *zone) {
     UChar name[256], canonical[256];
@@ -91,19 +107,26 @@ int32_t ocusage_lock(const char *path, int32_t acquire) {
     int dir = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dir < 0) return -1;
     int result = -1;
+    // Only the owner gives the lock back, so that needs no turn. The stop command holds the profile folder while it
+    // waits for this server to end.
+    if (!acquire) {
+        int owner = holder(dir);
+        if (owner >= 0) result = owner == getpid() ? unlinkat(dir, lock, 0) : 0;
+        close(dir);
+        return result;
+    }
 #ifdef _WIN32
     // Windows locks a file in the directory, the same one as ocdirlock.
     int guard = ocwf_lock(dir);
     if (guard < 0) goto done;
 #else
-    if (flock(dir, LOCK_EX) != 0) goto done;
+    for (int i = 0; flock(dir, LOCK_EX | LOCK_NB) != 0; i++) {
+        if (errno != EWOULDBLOCK || i == 100) { if (errno == EWOULDBLOCK) result = 0; goto done; }
+        usleep(10000);
+    }
 #endif
     int owner = holder(dir);
     if (owner < 0) goto done;
-    if (!acquire) {
-        result = owner == getpid() ? unlinkat(dir, lock, 0) : 0;
-        goto done;
-    }
     if (owner > 0 && owner != getpid() && (kill(owner, 0) == 0 || errno != ESRCH)) {
         result = 0;
         goto done;
@@ -116,7 +139,7 @@ int32_t ocusage_lock(const char *path, int32_t acquire) {
     int fd = openat(dir, claim, O_CREAT | O_EXCL | O_CLOEXEC | O_WRONLY, 0600);
     if (fd < 0) goto done;
     int ok = write(fd, pid, len) == len;
-    if (close(fd) == 0 && ok) result = linkat(dir, claim, dir, lock, 0) == 0 ? 1 : errno == EEXIST ? 0 : -1;
+    if (close(fd) == 0 && ok) result = name_new(dir, claim, lock) == 0 ? 1 : errno == EEXIST ? 0 : -1;
     unlinkat(dir, claim, 0);
 done:
 #ifdef _WIN32
@@ -132,8 +155,7 @@ int32_t ocusage_aside(const char *path, int64_t now) {
     char backup[100];
     snprintf(backup, sizeof(backup), "%s.unreadable-%lld", file, (long long)now);
     int result = -1;
-    if (holder(dir) == getpid() && linkat(dir, file, dir, backup, 0) == 0)
-        result = unlinkat(dir, file, 0);
+    if (holder(dir) == getpid()) result = name_new(dir, file, backup);
     close(dir);
     return result;
 }

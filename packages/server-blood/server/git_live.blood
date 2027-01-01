@@ -49,11 +49,10 @@ priv fn git_local_pin(root: str) -> str needs { std.sys.Fs, std.os.Libc } {
     for path in ["$dir/commondir", "$dir/config.worktree", "$dir/objects/info/alternates"] {
         if !git_absent(path) { return "" }
     }
-    let uid = std.os.current_euid() ?? return ""
     let pin = ""
     for path in [root.clone(), dir.clone(), "$dir/config"] {
         let info = std.os.lstat(path) ?? return ""
-        if std.sys.stat_uid(info) != uid || (std.sys.stat_mode(info) & 0o022) != 0 { return "" }
+        if !ocdirlock.mine(info) { return "" }
         pin.push("${std.sys.stat_dev(info)}:${std.sys.stat_ino(info)}:")
     }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/config", 1048576) ?? return ""

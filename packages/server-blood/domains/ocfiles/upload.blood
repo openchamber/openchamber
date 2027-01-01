@@ -151,13 +151,8 @@ priv fn place(u: Upload) needs { std.os.Libc } fails { std.os.Errno, Error, Save
         ocdirlock.rename_at(u.dir, u.temp, u.dir, u.leaf)?
         return
     }
-    // Neither call replaces a name that appeared during the upload. Windows has
-    // no hard links on exFAT and on many ReFS volumes, such as a Dev Drive.
-    if std.os.target() is .Windows {
-        ocdirlock.rename_new_at(u.dir, u.temp, u.dir, u.leaf)?
-        return
-    }
-    u.dir.link_at_bytes(std.bytes.of_str(u.temp), u.dir, std.bytes.of_str(u.leaf), 0)?
+    // A name that appeared during the upload stays.
+    ocdirlock.rename_new_at(u.dir, u.temp, u.dir, u.leaf)?
 }
 
 /// Gives the uploaded file its name and returns the requested path.

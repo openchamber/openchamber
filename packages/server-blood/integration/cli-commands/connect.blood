@@ -1,0 +1,966 @@
+namespace occli
+
+// connect-url command, port of commands-connect-url.ts with its pairing,
+// relay identity and settings pieces.
+
+pub const DEFAULT_RELAY_URL: str = "wss://relay.openchamber.dev/ws"
+const PAIRING_TTL_MS: i64 = 600_000
+priv fn random_bytes(n: u64) -> Vec<u8> needs { std.sys.Random } fails { CliError } {
+    std.sys.Random.bytes(n) catch {
+        std.os.Errno { .. } => fail CliError { message: "Could not generate random bytes", exit_code: 1 },
+    }
+}
+
+priv fn sha256_hex(text: str) -> str {
+    std.enc.hex_32(std.crypto.sha256(text))
+}
+
+priv fn random_hex(n: u64) -> str needs { std.sys.Random } fails { CliError } {
+    let bytes = random_bytes(n)?
+    std.enc.hex_str(bytes)
+}
+
+priv fn normalized_optional(value: Option<str>) -> Option<str> {
+    let raw = match value { .Some(text) => text, .None => return .None }
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { .None } else { .Some(trimmed.clone()) }
+}
+
+priv fn normalize_stored_label(value: Option<str>) -> Option<str> {
+    let text = normalized_optional(value) ?? return .None
+    if text.len() <= 80 { return .Some(text) }
+    let cut = text.floor_char_boundary(80)
+    .Some(text[0..cut].clone())
+}
+
+priv fn valid_pairing_kind(kind: str) -> bool {
+    kind == "mobile" || kind == "desktop" || kind == "hub"
+}
+
+priv fn normalize_allowed_kinds(kinds: Option<Vec<str>>) -> Vec<str> {
+    let out: Vec<str> = []
+    match kinds {
+        .Some(items) => {
+            for item in items {
+                if valid_pairing_kind(item.clone()) && !out.contains(item.clone()) { out.push(item.clone()) }
+            }
+        }
+        .None => {}
+    }
+    if out.is_empty() {
+        out.push("mobile")
+        out.push("desktop")
+    }
+    out
+}
+
+priv fn refuses_client_kind(kind: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let machine_kind = kind == "hub" || kind == "desktop"
+    let device_kind = kind == "mobile" || kind == "browser" || kind == "desktop"
+    (machine_kind && are_remote_machines_blocked()) || (device_kind && are_devices_blocked())
+}
+
+priv fn permitted_kinds(kinds: Vec<str>) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let out: Vec<str> = []
+    for kind in kinds {
+        if !refuses_client_kind(kind.clone()) { out.push(kind.clone()) }
+    }
+    out
+}
+
+struct PairingRecord {
+    id: str,
+    secret_hash: str,
+    created_at: str,
+    expires_at: str,
+    used_at: Option<str>,
+    cancelled_at: Option<str>,
+    client_id: Option<str>,
+    label: Option<str>,
+    client_name: Option<str>,
+    fingerprint: str,
+    allowed_kinds: Vec<str>,
+    created_by_client_id: Option<str>,
+    uses_relay: bool,
+    local_only: bool,
+}
+
+priv fn field_text(value: std.json.Value, key: str) -> Option<str> {
+    let field = value.get_view(key) ?? return .None
+    let text = field.as_str() ?? return .None
+    .Some(text.clone())
+}
+
+priv fn field_text_or_default(value: std.json.Value, key: str, fallback: str) -> str {
+    match field_text(value, key) {
+        .Some(text) => text,
+        .None => fallback,
+    }
+}
+
+priv fn field_bool(value: std.json.Value, key: str) -> bool {
+    let field = value.get_view(key) ?? return false
+    field.as_bool() ?? false
+}
+
+priv fn field_string_array(value: std.json.Value, key: str) -> Option<Vec<str>> {
+    let field = value.get_view(key) ?? return .None
+    if !field.is_array() { return .None }
+    let out: Vec<str> = []
+    for i in 0..field.len() {
+        let item = field.at(i) catch { NotFound { .. } => continue }
+        if item.is_str() { out.push(item.as_str() ?? "") }
+    }
+    .Some(out)
+}
+
+priv fn generate_pairing_id() -> str needs { std.sys.Random } fails { CliError } {
+    "pair_${random_hex(12)?}"
+}
+
+priv fn generate_secret() -> str needs { std.sys.Random } fails { CliError } {
+    let bytes = random_bytes(32)?
+    std.enc.base64_str(bytes, .UrlNoPad)
+}
+
+priv fn generate_fingerprint() -> str needs { std.sys.Random } fails { CliError } {
+    let bytes = random_bytes(4)?
+    let hex = std.text.ascii_upper_str(std.enc.hex_str(bytes))
+    "${hex[0..4]}-${hex[4..8]}"
+}
+
+priv fn normalize_pairing_record(item: std.json.Value, fallback_ttl_ms: i64) -> PairingRecord needs { std.sys.Random, std.sys.Clock } fails { CliError } {
+    let now = oc_now_ms()
+    let id = match field_text(item.clone(), "id") {
+        .Some(text) => text,
+        .None => generate_pairing_id()?,
+    }
+    let secret_hash = field_text_or_default(item.clone(), "secretHash", "")
+    let created_at = match field_text(item.clone(), "createdAt") {
+        .Some(text) => text,
+        .None => oc_iso_ms(now),
+    }
+    let expires_raw = normalized_optional(field_text(item.clone(), "expiresAt"))
+    let expires_at = match oc_normalize_timestamp(expires_raw) {
+        .Some(text) => text,
+        .None => oc_iso_ms(now + fallback_ttl_ms),
+    }
+    let used_at = oc_normalize_timestamp(field_text(item.clone(), "usedAt"))
+    let cancelled_at = oc_normalize_timestamp(field_text(item.clone(), "cancelledAt"))
+    let client_id = normalized_optional(field_text(item.clone(), "clientId"))
+    let label = normalize_stored_label(field_text(item.clone(), "label"))
+    let client_name = normalize_stored_label(field_text(item.clone(), "clientName"))
+    let fingerprint = match normalized_optional(field_text(item.clone(), "fingerprint")) {
+        .Some(text) => text,
+        .None => generate_fingerprint()?,
+    }
+    let allowed_kinds = normalize_allowed_kinds(field_string_array(item.clone(), "allowedClientKinds"))
+    let created_by_client_id = normalized_optional(field_text(item.clone(), "createdByClientId"))
+    let uses_relay = field_bool(item.clone(), "usesRelay")
+    let local_only = field_bool(item, "localOnly")
+    PairingRecord {
+        id,
+        secret_hash,
+        created_at,
+        expires_at,
+        used_at,
+        cancelled_at,
+        client_id,
+        label,
+        client_name,
+        fingerprint,
+        allowed_kinds,
+        created_by_client_id,
+        uses_relay,
+        local_only,
+    }
+}
+
+priv fn read_pairing_store(path: str) -> Vec<PairingRecord> needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { CliError } {
+    let text = oc_read_text(path.clone()) ?? return []
+    let parsed = std.json.Value.parse(text) catch { std.json.Bad { .. } => return [] }
+    if !parsed.is_object() { return [] }
+    let sessions_field = parsed.get_view("sessions") ?? return []
+    if !sessions_field.is_array() { return [] }
+    let sessions = sessions_field.to_owned()
+    let out: Vec<PairingRecord> = []
+    for i in 0..sessions.len() {
+        let item = sessions.at(i) catch { NotFound { .. } => continue }
+        if !item.is_object() { continue }
+        let record = normalize_pairing_record(item.clone(), PAIRING_TTL_MS)?
+        if record.secret_hash.len() == 0 { continue }
+        out.push(record)
+    }
+    out
+}
+
+priv fn pairing_record_json(record: PairingRecord) -> str {
+    let out = "    {\n"
+    out.push("      \"id\": ${json_quote(record.id)},\n")
+    out.push("      \"secretHash\": ${json_quote(record.secret_hash)},\n")
+    out.push("      \"createdAt\": ${json_quote(record.created_at)},\n")
+    out.push("      \"expiresAt\": ${json_quote(record.expires_at)},\n")
+    out.push("      \"usedAt\": ${oc_json_optional_str(record.used_at)},\n")
+    out.push("      \"cancelledAt\": ${oc_json_optional_str(record.cancelled_at)},\n")
+    out.push("      \"clientId\": ${oc_json_optional_str(record.client_id)},\n")
+    out.push("      \"label\": ${oc_json_optional_str(record.label)},\n")
+    out.push("      \"clientName\": ${oc_json_optional_str(record.client_name)},\n")
+    out.push("      \"fingerprint\": ${json_quote(record.fingerprint)},\n")
+    out.push("      \"allowedClientKinds\": [")
+    for i in 0..record.allowed_kinds.len() {
+        if i == 0 { out.push("\n") } else { out.push(",\n") }
+        out.push("        ${json_quote(record.allowed_kinds[i])}")
+    }
+    if record.allowed_kinds.len() > 0 { out.push("\n      ") }
+    out.push("],\n")
+    out.push("      \"createdByClientId\": ${oc_json_optional_str(record.created_by_client_id)},\n")
+    out.push("      \"usesRelay\": ${if record.uses_relay { "true" } else { "false" }},\n")
+    out.push("      \"localOnly\": ${if record.local_only { "true" } else { "false" }}\n")
+    out.push("    }")
+    out
+}
+
+priv fn write_pairing_store(path: str, records: Vec<PairingRecord>) needs { std.sys.Fs } fails { CliError } {
+    let text = "{\n  \"version\": 1,\n  \"sessions\": ["
+    if records.len() > 0 {
+        text.push("\n")
+        for i in 0..records.len() {
+            if i > 0 { text.push(",\n") }
+            text.push(pairing_record_json(records[i].clone()))
+        }
+        text.push("\n  ")
+    }
+    text.push("]\n}")
+    oc_write_file(path, text, 0o600) catch {
+        std.sys.IoError { .. } => fail CliError { message: "Could not write pairing sessions", exit_code: 1 },
+    }
+}
+
+priv fn sweep_pairing_sessions(records: Vec<PairingRecord>, now: i64) -> Vec<PairingRecord> {
+    let cutoff = now - PAIRING_TTL_MS
+    let out: Vec<PairingRecord> = []
+    for record in records {
+        let used = oc_parse_time_ms(record.used_at.clone())
+        let cancelled = oc_parse_time_ms(record.cancelled_at.clone())
+        let inactive: Option<i64> = match used {
+            .Some(value) => Option.Some(value),
+            .None => cancelled,
+        }
+        let keep = match inactive {
+            .Some(at) => at >= cutoff,
+            .None => {
+                match oc_parse_time_ms(.Some(record.expires_at.clone())) {
+                    .Some(expires) => expires > now,
+                    .None => true,
+                }
+            }
+        }
+        if keep { out.push(record.clone()) }
+    }
+    out
+}
+
+struct CreatedPairing {
+    id: str,
+    secret: str,
+    fingerprint: str,
+    expires_at: str,
+    label: Option<str>,
+}
+
+priv fn create_pairing_session(label: str, uses_relay: bool, hub: bool) -> CreatedPairing needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { CliError } {
+    let kinds_in: Vec<str> = []
+    if hub {
+        kinds_in.push("hub")
+        let kinds = normalize_allowed_kinds(.Some(kinds_in))
+        let allowed = permitted_kinds(kinds)
+        if allowed.is_empty() {
+            fail CliError { message: "Your organization's policy doesn't let this device or computer connect to this one.", exit_code: 1 }
+        }
+        return create_pairing_with_kinds(label, uses_relay, allowed)?
+    }
+    kinds_in.push("mobile")
+    kinds_in.push("desktop")
+    let allowed = permitted_kinds(normalize_allowed_kinds(.Some(kinds_in)))
+    if allowed.is_empty() {
+        fail CliError { message: "Your organization's policy doesn't let this device or computer connect to this one.", exit_code: 1 }
+    }
+    create_pairing_with_kinds(label, uses_relay, allowed)?
+}
+
+priv fn create_pairing_with_kinds(label: str, uses_relay: bool, allowed: Vec<str>) -> CreatedPairing needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { CliError } {
+    let store_path = std.path.join(openchamber_data_dir(), "client-pairing-sessions.json")
+    let now = oc_now_ms()
+    let existing = read_pairing_store(store_path.clone())?
+    let kept = sweep_pairing_sessions(existing, now)
+    let secret = generate_secret()?
+    let id = generate_pairing_id()?
+    let fp = generate_fingerprint()?
+    let created_at = oc_iso_ms(now)
+    let expires_at = oc_iso_ms(now + PAIRING_TTL_MS)
+    let record = PairingRecord {
+        id: id.clone(),
+        secret_hash: sha256_hex(secret.clone()),
+        created_at,
+        expires_at: expires_at.clone(),
+        used_at: .None,
+        cancelled_at: .None,
+        client_id: .None,
+        label: normalize_stored_label(.Some(label.clone())),
+        client_name: .None,
+        fingerprint: fp.clone(),
+        allowed_kinds: allowed.clone(),
+        created_by_client_id: .None,
+        uses_relay,
+        local_only: false,
+    }
+    kept.push(record)
+    write_pairing_store(store_path, kept)?
+    CreatedPairing {
+        id,
+        secret,
+        fingerprint: fp,
+        expires_at,
+        label: normalize_stored_label(.Some(label.clone())),
+    }
+}
+
+// Relay identity and settings.
+
+priv fn relay_identity_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    std.path.join(openchamber_data_dir(), "relay-identity.json")
+}
+
+priv fn read_settings_migrated() -> std.json.Value needs { std.sys.Env, std.sys.Fs } {
+    let text = oc_read_text(settings_file_path()) ?? return std.json.Value.Null
+    let parsed = std.json.Value.parse(text) catch { std.json.Bad { .. } => return std.json.Value.Null }
+    parsed
+}
+
+priv fn read_settings_strict() -> std.json.Value needs { std.sys.Env, std.sys.Fs } fails { CliError } {
+    let path = settings_file_path()
+    let text = std.sys.Fs.read_text(path.clone()) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return std.json.Value.parse("{}") catch { std.json.Bad { .. } => std.json.Value.Null } }
+            return fail CliError { message: "Settings file is corrupt or unreadable: ${path} (fix or remove it, then retry)", exit_code: 1 }
+        }
+        std.Malformed { .. } => return fail CliError { message: "Settings file is corrupt or unreadable: ${path} (fix or remove it, then retry)", exit_code: 1 },
+    }
+    let parsed = std.json.Value.parse(text) catch {
+        std.json.Bad { .. } => return fail CliError { message: "Settings file is corrupt or unreadable: ${path} (fix or remove it, then retry)", exit_code: 1 },
+    }
+    if !parsed.is_object() {
+        fail CliError { message: "Settings file is corrupt or unreadable: ${path} (fix or remove it, then retry)", exit_code: 1 }
+    }
+    parsed
+}
+
+priv fn write_settings_value(value: std.json.Value) needs { std.sys.Env, std.sys.Fs } fails { CliError } {
+    let text = json_pretty(value, 0)
+    oc_write_file(settings_file_path(), text, 0o600) catch {
+        std.sys.IoError { .. } => fail CliError { message: "Could not write settings", exit_code: 1 },
+    }
+}
+
+priv fn remove_settings_keys(keys: [str]) needs { std.sys.Env, std.sys.Fs } fails { CliError } {
+    let parsed = read_settings_strict()?
+    let obj = parsed
+    let builder = std.json.object()
+    let rebuilt = false
+    match obj {
+        .Object { keys: existing_keys, values: existing_values } => {
+            let count = std.num.min(existing_keys.len(), existing_values.len())
+            for i in 0..count {
+                let key = existing_keys.get(i).clone()
+                let mut_remove = false
+                for drop in keys { if key == drop { mut_remove = true } }
+                if !mut_remove {
+                    builder.push(key, existing_values.get(i).clone())
+                }
+            }
+        }
+        _ => {}
+    }
+    let _ = rebuilt
+    write_settings_value(builder.finish())?
+}
+
+priv fn valid_jwk_pair(value: std.json.Value) -> bool {
+    if !value.is_object() { return false }
+    let priv_jwk = value.get_view("privateJwk") ?? return false
+    let pub_jwk = value.get_view("publicJwk") ?? return false
+    if !priv_jwk.is_object() || !pub_jwk.is_object() { return false }
+    let priv_kty = priv_jwk.get_view("kty") ?? return false
+    let pub_kty = pub_jwk.get_view("kty") ?? return false
+    let priv_text = priv_kty.as_str() ?? return false
+    let pub_text = pub_kty.as_str() ?? return false
+    !priv_text.is_empty() && !pub_text.is_empty()
+}
+
+priv fn read_relay_identity() -> std.json.Value needs { std.sys.Env, std.sys.Fs } fails { CliError } {
+    let path = relay_identity_path()
+    let text = std.sys.Fs.read_text(path.clone()) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return std.json.Value.parse("{}") catch { std.json.Bad { .. } => std.json.Value.Null } }
+            return fail CliError { message: "Relay identity file is corrupt: ${path} (fix or remove it, then retry)", exit_code: 1 }
+        }
+        std.Malformed { .. } => return fail CliError { message: "Relay identity file is corrupt: ${path} (fix or remove it, then retry)", exit_code: 1 },
+    }
+    let parsed = std.json.Value.parse(text) catch {
+        std.json.Bad { .. } => return fail CliError { message: "Relay identity file is corrupt: ${path} (fix or remove it, then retry)", exit_code: 1 },
+    }
+    if !parsed.is_object() {
+        fail CliError { message: "Relay identity file is corrupt: ${path} (fix or remove it, then retry)", exit_code: 1 }
+    }
+    for key in ["signingKey", "encryptionKey"] {
+        match parsed.get_view(key) {
+            .Some(field) => {
+                if !valid_jwk_pair(field.to_owned()) {
+                    fail CliError { message: "Relay identity file is corrupt: ${path} (fix or remove it, then retry)", exit_code: 1 }
+                }
+            }
+            .None => {}
+        }
+    }
+    parsed
+}
+
+priv fn write_relay_identity(value: std.json.Value) needs { std.sys.Env, std.sys.Fs } fails { CliError } {
+    let text = json_pretty(value, 0)
+    oc_write_file(relay_identity_path(), text, 0o600) catch {
+        std.sys.IoError { .. } => fail CliError { message: "Could not write relay identity", exit_code: 1 },
+    }
+}
+
+priv fn p256_jwk_pair(signing: bool) -> std.json.Value needs { std.sys.Random } fails { CliError } {
+    let d_bytes = [0u8; 32]
+    let valid = false
+    while !valid {
+        let bytes = random_bytes(32)?
+        for i in 0..32 { d_bytes[i] = bytes[i] }
+        if tls.p256_scalar_valid(d_bytes) { valid = true }
+    }
+    let point = [0u8; 65]
+    tls.p256_public_into(d_bytes, mut point)
+    let x = std.enc.base64_str(point[1..33], .UrlNoPad)
+    let y = std.enc.base64_str(point[33..65], .UrlNoPad)
+    let d = std.enc.base64_str(d_bytes, .UrlNoPad)
+    let public_value = if signing {
+        std.json.Value.parse("{\"kty\":\"EC\",\"x\":${json_quote(x)},\"y\":${json_quote(y)},\"crv\":\"P-256\"}") catch { std.json.Bad { .. } => .Null }
+    } else {
+        std.json.Value.parse("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":${json_quote(x)},\"y\":${json_quote(y)}}") catch { std.json.Bad { .. } => .Null }
+    }
+    let private_value = if signing {
+        std.json.Value.parse("{\"kty\":\"EC\",\"x\":${json_quote(x)},\"y\":${json_quote(y)},\"crv\":\"P-256\",\"d\":${json_quote(d)}}") catch { std.json.Bad { .. } => .Null }
+    } else {
+        std.json.Value.parse("{\"crv\":\"P-256\",\"d\":${json_quote(d)},\"ext\":true,\"key_ops\":[\"deriveBits\"],\"kty\":\"EC\",\"x\":${json_quote(x)},\"y\":${json_quote(y)}}") catch { std.json.Bad { .. } => .Null }
+    }
+    let pair = std.json.object()
+    pair.push("privateJwk", private_value)
+    pair.push("publicJwk", public_value)
+    pair.finish()
+}
+
+priv fn p256_pair_public(pair: std.json.Value) -> std.json.Value {
+    match pair.get_view("publicJwk") {
+        .Some(value) => value.to_owned(),
+        .None => pair.clone(),
+    }
+}
+
+priv fn object_with_replaced(original: std.json.Value, field: str, value: std.json.Value) -> std.json.Value {
+    let builder = std.json.object()
+    let replaced = false
+    if original.is_object() {
+        match original {
+            .Object { keys, values } => {
+                let count = std.num.min(keys.len(), values.len())
+                for i in 0..count {
+                    let key = keys.get(i).clone()
+                    if key == field {
+                        builder.push(key, value.clone())
+                        replaced = true
+                    } else {
+                        builder.push(key, values.get(i).clone())
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if !replaced { builder.push(field, value) }
+    builder.finish()
+}
+
+priv fn scrub_legacy_relay_settings(store: std.json.Value) needs { std.sys.Env, std.sys.Fs } {
+    let stale: Vec<str> = []
+    let sign_ok = match store.get_view("signingKey") { .Some(v) => valid_jwk_pair(v.to_owned()), .None => false }
+    let enc_ok = match store.get_view("encryptionKey") { .Some(v) => valid_jwk_pair(v.to_owned()), .None => false }
+    let settings = read_settings_strict() catch { _ => return }
+    if settings.is_object() {
+        if sign_ok && settings.get_view("relaySigningKey").is_some() { stale.push("relaySigningKey") }
+        if enc_ok && settings.get_view("relayEncryptionKey").is_some() { stale.push("relayEncryptionKey") }
+    }
+    if !stale.is_empty() {
+        remove_settings_keys(stale) catch { _ => {} }
+    }
+}
+
+priv fn legacy_setting_pair(settings: std.json.Value, key: str) -> Option<std.json.Value> {
+    let field = settings.get_view(key) ?? return .None
+    let value = field.to_owned()
+    if valid_jwk_pair(value.clone()) { .Some(value) } else { .None }
+}
+
+priv fn get_or_create_relay_key(slot: str, signing: bool) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { CliError } {
+    let store = read_relay_identity()?
+    match store.get_view(slot) {
+        .Some(field) => {
+            if valid_jwk_pair(field.to_owned()) {
+                scrub_legacy_relay_settings(store.clone())
+                return field.to_owned()
+            }
+        }
+        .None => {}
+    }
+    let settings = read_settings_strict()?
+    let legacy_key = if signing { "relaySigningKey" } else { "relayEncryptionKey" }
+    let pair = match legacy_setting_pair(settings, legacy_key) {
+        .Some(value) => value,
+        .None => {
+            if signing {
+                write_err_line("[relay-identity] Generating NEW relay signing keypair (serverId changes; previously paired devices must re-pair)")
+            } else {
+                write_err_line("[relay-identity] Generating NEW relay encryption keypair (E2EE trust anchor changes; previously paired devices must re-pair)")
+            }
+            p256_jwk_pair(signing)?
+        }
+    }
+    let updated = object_with_replaced(store.clone(), slot, pair.clone())
+    write_relay_identity(updated.clone())?
+    scrub_legacy_relay_settings(updated)
+    pair
+}
+
+pub struct RelayCandidateInfo {
+    pub enabled: bool
+    pub relay_url: str
+    pub server_id: str
+    pub host_enc_pub_jwk: std.json.Value
+}
+
+priv fn valid_relay_url_text(value: str) -> bool {
+    let raw = value.trim()
+    if raw.starts_with("ws://") { return raw.len() > 5 }
+    if raw.starts_with("wss://") { return raw.len() > 6 }
+    false
+}
+
+priv fn resolve_relay_url_from_settings(settings: std.json.Value) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    match pinned_relay_url() {
+        .Some(value) => return value,
+        .None => {}
+    }
+    if settings.is_object() {
+        match settings.get_view("privateRelay") {
+            .Some(private_relay) => {
+                if private_relay.is_object() {
+                    match private_relay.get_view("relayUrl") {
+                        .Some(field) => {
+                            let stored = field.as_str() ?? ""
+                            if valid_relay_url_text(stored) { return stored.trim().clone() }
+                        }
+                        .None => {}
+                    }
+                }
+            }
+            .None => {}
+        }
+    }
+    DEFAULT_RELAY_URL.clone()
+}
+
+priv fn relay_enabled_in_settings(settings: std.json.Value) -> bool {
+    if !settings.is_object() { return false }
+    let private_relay = settings.get_view("privateRelay") ?? return false
+    if !private_relay.is_object() { return false }
+    let enabled = private_relay.get_view("enabled") ?? return false
+    enabled.as_bool() ?? false
+}
+
+priv fn jwk_text(jwk: std.json.Value, key: str) -> str {
+    let field = jwk.get_view(key) ?? return ""
+    let text = field.as_str() ?? return ""
+    if text.is_empty() { "null" } else { json_quote(text) }
+}
+
+priv fn build_relay_candidate_info() -> RelayCandidateInfo needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { CliError } {
+    let settings = read_settings_migrated()
+    let relay_url = resolve_relay_url_from_settings(settings.clone())
+    let enabled = relay_enabled_in_settings(settings)
+    let signing = get_or_create_relay_key("signingKey", true)?
+    let encryption = get_or_create_relay_key("encryptionKey", false)?
+    let signing_pub = p256_pair_public(signing)
+    let enc_pub = p256_pair_public(encryption)
+    let canonical = "{\"crv\":${jwk_text(signing_pub.clone(), "crv")},\"kty\":${jwk_text(signing_pub.clone(), "kty")},\"x\":${jwk_text(signing_pub.clone(), "x")},\"y\":${jwk_text(signing_pub, "y")}}"
+    let server_id = std.enc.base64_str(std.crypto.sha256(canonical), .UrlNoPad)
+    RelayCandidateInfo { enabled, relay_url, server_id, host_enc_pub_jwk: enc_pub }
+}
+
+priv fn normalize_server_url_for_connection(value: str) -> Option<str> {
+    let input = value.trim()
+    if input.is_empty() { return .None }
+    let sep = input.find("://") catch { NotFound { .. } => return .None }
+    let scheme_raw = input[0..sep]
+    let scheme = std.text.lower(scheme_raw)
+    if scheme != "http" && scheme != "https" { return .None }
+    let rest = input[sep + 3..input.len()]
+    let mut_end = rest.len()
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c == '/' || c == '?' || c == '#' { mut_end = i; break }
+    }
+    let authority = rest[0..mut_end]
+    if authority.is_empty() { return .None }
+    let mut_host_start: u64 = 0
+    for i in 0..authority.len() {
+        if authority.byte(i) == '@' { mut_host_start = i + 1 }
+    }
+    let userinfo = if mut_host_start > 0 { authority[0..mut_host_start].clone() } else { "" }
+    let host_port = authority[mut_host_start..authority.len()]
+    let host: str = ""
+    let port_part: str = ""
+    if host_port.starts_with("[") {
+        let close = host_port.find("]") catch { NotFound { .. } => return .None }
+        host = host_port[0..close + 1].clone()
+        if close + 1 < host_port.len() && host_port.byte(close + 1) == ':' {
+            port_part = host_port[close + 2..host_port.len()].clone()
+        } else if close + 1 == host_port.len() {
+            port_part = ""
+        } else {
+            return .None
+        }
+    } else {
+        let colon = host_port.find(":") catch { NotFound { .. } => host_port.len() }
+        host = host_port[0..colon].clone()
+        port_part = if colon < host_port.len() { host_port[colon + 1..host_port.len()].clone() } else { "" }
+    }
+    if host.is_empty() { return .None }
+    for c in host.chars() {
+        if c <= 32 || c == '/' || c == '?' || c == '#' || c == '@' { return .None }
+    }
+    if !port_part.is_empty() {
+        for i in 0..port_part.len() {
+            let c = port_part.byte(i)
+            if c < '0' || c > '9' { return .None }
+        }
+    }
+    let path_part = if mut_end < rest.len() { rest[mut_end..rest.len()].clone() } else { "/" }
+    let hash_at = path_part.find("#") catch { NotFound { .. } => path_part.len() }
+    path_part = path_part[0..hash_at].clone()
+    if path_part.is_empty() { path_part = "/" }
+    if !path_part.starts_with("/") && !path_part.starts_with("?") { return .None }
+    if path_part.starts_with("?") { path_part = "/${path_part}" }
+    let host_lower = std.text.lower(host)
+    let port_out = ""
+    if !port_part.is_empty() {
+        let parsed_port = std.num.parse_u64(port_part) catch { _ => return .None }
+        if parsed_port > 65535 { return .None }
+        let default_port = if scheme == "http" { 80 } else { 443 }
+        if parsed_port != default_port { port_out = ":${parsed_port}" }
+    }
+    let user_out = if userinfo.is_empty() { "" } else { "${userinfo}@" }
+    let full = "${scheme}://${user_out}${host_lower}${port_out}${path_part}"
+    .Some(oc_strip_trailing_slashes(full))
+}
+
+priv fn is_wildcard_bind_host(host: str) -> bool {
+    host == "0.0.0.0" || host == "::" || host == "[::]"
+}
+
+priv fn url_hostname(url: str) -> Option<str> {
+    let sep = url.find("://") catch { NotFound { .. } => return .None }
+    let rest = url[sep + 3..url.len()]
+    let end = rest.len()
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c == '/' || c == '?' || c == '#' { end = i; break }
+    }
+    let authority = rest[0..end]
+    let start: u64 = 0
+    for i in 0..authority.len() {
+        if authority.byte(i) == '@' { start = i + 1 }
+    }
+    let host_port = authority[start..authority.len()]
+    let host = if host_port.starts_with("[") {
+        let close = host_port.find("]") catch { NotFound { .. } => return .None }
+        host_port[1..close].clone()
+    } else {
+        let colon = host_port.find(":") catch { NotFound { .. } => host_port.len() }
+        host_port[0..colon].clone()
+    }
+    if host.is_empty() { .None } else { .Some(host) }
+}
+
+priv fn is_loopback_server_url(url: str) -> bool {
+    let host = url_hostname(url.clone()) ?? return false
+    let lower = std.text.lower(host)
+    lower == "127.0.0.1" || lower == "localhost" || lower == "::1"
+}
+
+priv fn parse_ip_route_src(output: str) -> Option<str> {
+    let at = output.find("src ") catch { NotFound { .. } => return .None }
+    let rest = output[at + 4..output.len()].clone()
+    let mut_end = rest.len()
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' { mut_end = i; break }
+    }
+    let candidate = rest[0..mut_end].clone()
+    if candidate.is_empty() || candidate.starts_with("127.") || candidate == "0.0.0.0" { return .None }
+    for i in 0..candidate.len() {
+        let c = candidate.byte(i)
+        if !((c >= '0' && c <= '9') || c == '.') { return .None }
+    }
+    .Some(candidate)
+}
+
+priv fn detect_lan_ipv4() -> Option<str> needs { std.sys.Net, std.sys.Process } {
+    for tool in ["/bin/ip", "/usr/bin/ip", "/sbin/ip", "/usr/sbin/ip"] {
+        let cmd = std.sys.command(tool)
+        cmd.args = ["-4", "route", "get", "8.8.8.8"]
+        let result = std.sys.Process.run_status(cmd) catch { _ => continue }
+        let ok = match result.status { .Code { code } => code == 0, _ => false }
+        if !ok { continue }
+        match parse_ip_route_src(result.stdout.clone()) {
+            .Some(address) => return .Some(address),
+            .None => {}
+        }
+        break
+    }
+    let addrs = std.sys.Net.local_addrs() catch { std.sys.IoError { .. } => return .None }
+    for addr in addrs {
+        let text = addr.text()
+        if !text.starts_with("127.") && text != "0.0.0.0" { return .Some(text) }
+    }
+    .None
+}
+
+pub struct ResolvedConnectServerUrl {
+    pub server_url: str,
+    pub source: str,
+}
+
+priv fn resolve_connect_server_url(options: Options) -> ResolvedConnectServerUrl needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process } {
+    let host_override = options.host.clone()
+    let host_from_user: Option<str> = if injected_env_has("OPENCHAMBER_HOST") {
+        .None
+    } else {
+        match std.sys.Env.var("OPENCHAMBER_HOST") {
+            .Some(value) => if value.is_empty() { .None } else { .Some(value) },
+            .None => .None,
+        }
+    }
+    let chosen_host = host_override
+    if chosen_host.is_none() && host_from_user.is_none() {
+        match read_instance_record(options.port) {
+            .Some(record) => {
+                match record.get_view("host") {
+                    .Some(field) => {
+                        let text = field.as_str() ?? ""
+                        let trimmed = text.trim()
+                        if !trimmed.is_empty() { chosen_host = .Some(trimmed.clone()) }
+                    }
+                    .None => {}
+                }
+            }
+            .None => {}
+        }
+    }
+    let bind_host = configured_bind_host(chosen_host.clone())
+    match normalize_server_url_for_connection(bind_host.clone()) {
+        .Some(url) => return ResolvedConnectServerUrl { server_url: url, source: "configured-host" },
+        .None => {}
+    }
+    if !is_wildcard_bind_host(bind_host.clone()) {
+        let url = oc_strip_trailing_slashes(build_local_url(options.port, "/", chosen_host))
+        return ResolvedConnectServerUrl { server_url: url, source: "configured-host" }
+    }
+    match detect_lan_ipv4() {
+        .None => {
+            let url = oc_strip_trailing_slashes(build_local_url(options.port, "/", .None))
+            ResolvedConnectServerUrl { server_url: url, source: "loopback-fallback" }
+        }
+        .Some(lan) => ResolvedConnectServerUrl {
+            server_url: "http://${format_host_for_url(.Some(lan))}:${options.port}".clone(),
+            source: "lan-detected",
+        },
+    }
+}
+
+priv fn os_hostname() -> str needs { std.sys.Fs, std.sys.Process } {
+    let name = (std.sys.Fs.read_text("/proc/sys/kernel/hostname") ?? "").trim()
+    if !name.is_empty() { return name.clone() }
+    let cmd = std.sys.command("hostname")
+    let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return "localhost" }
+    let trimmed = output.stdout.trim()
+    if trimmed.is_empty() { "localhost" } else { trimmed.clone() }
+}
+
+priv fn health_url_ok(port: u64) -> bool needs { http.Client } {
+    provide_probe_health(port)
+}
+
+priv fn provide_probe_health(port: u64) -> bool needs { http.Client } {
+    let url = "http://127.0.0.1:${port}/health"
+    let req = http.ClientRequest.get(url)
+        .with_timeout(http.ClientTimeout { connect_ms: 5000, headers_ms: 5000, idle_ms: 5000, total_ms: 5000 })
+        .with_max_response_bytes(1_048_576)
+    let response = http.Client.execute(req) catch {
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => return false,
+    }
+    response.status >= 200 && response.status < 300
+}
+
+priv fn native_serve_failure(result: NativeResult) -> str {
+    let raw = if !result.stderr.trim().is_empty() { result.stderr.trim().clone() } else { result.stdout.trim().clone() }
+    if raw.is_empty() { return "Failed to start server in daemon mode" }
+    if raw.starts_with("Error: ") { return raw[7..raw.len()].clone() }
+    raw
+}
+
+priv fn auto_start_server(options: Options) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { CliError } {
+    let ui_password = match options.ui_password.clone() {
+        .Some(value) => if value.len() > 0 { value } else { "" },
+        .None => "",
+    }
+    let explicit_password = options.explicit_ui_password && ui_password.len() > 0
+    let result = native_serve(ServeNativeOptions {
+        port: options.port,
+        explicit_port: true,
+        host: options.host.clone(),
+        ui_password: if explicit_password { .Some(ui_password) } else { .None },
+        explicit_ui_password: explicit_password,
+        api_only: options.api_only,
+        foreground: false,
+        json: false,
+        quiet: false,
+        plain: false,
+    })
+    match result.code {
+        .Some(0) => true,
+        _ => fail CliError { message: native_serve_failure(result), exit_code: 1 },
+    }
+}
+
+priv fn build_connect_payload(v: u64, pairing_id: str, secret: str, label: str, server_id: Option<str>, fingerprint: str, expires_at: str, candidates_json: str) -> str {
+    let out = "{\"v\":${v},\"pairingId\":${json_quote(pairing_id)},\"secret\":${json_quote(secret)}"
+    if !label.is_empty() { out.push(",\"label\":${json_quote(label)}") }
+    match server_id {
+        .Some(value) => if !value.is_empty() { out.push(",\"serverId\":${json_quote(value)}") },
+        .None => {}
+    }
+    if !fingerprint.is_empty() { out.push(",\"fingerprint\":${json_quote(fingerprint)}") }
+    if !expires_at.is_empty() { out.push(",\"expiresAt\":${json_quote(expires_at)}") }
+    out.push(",\"candidates\":[${candidates_json}]}")
+    out
+}
+
+pub fn connect_url_command(options: Options, out: Output) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net } fails { CliError } {
+    assert_safe_browser_port(options.port, "OpenChamber connect-url")?
+    let explicit_server_url: Option<str> = match options.server.clone() {
+        .Some(value) => match normalize_server_url_for_connection(value) {
+            .Some(url) => .Some(url),
+            .None => return fail CliError { message: "Invalid --server URL. Use an http:// or https:// URL.", exit_code: 2 },
+        },
+        .None => .None,
+    }
+    let kind_hub = options.kind == .Some("hub")
+    if kind_hub && are_remote_machines_blocked() {
+        return fail CliError { message: REMOTE_MACHINES_BLOCKED_ERROR.clone(), exit_code: 2 }
+    }
+    if !kind_hub && are_devices_blocked() {
+        return fail CliError { message: DEVICES_BLOCKED_ERROR.clone(), exit_code: 2 }
+    }
+    let running = discover_running_instances(.None, false)
+    let is_running = false
+    if kind_hub {
+        is_running = health_url_ok(options.port)
+    } else {
+        for entry in running {
+            if entry.port == options.port { is_running = true; break }
+        }
+    }
+    if kind_hub && !is_running {
+        return fail CliError {
+            message: "No OpenChamber runs on port ${options.port}. A link for another OpenChamber points at a running instance.".clone(),
+            exit_code: 2,
+        }
+    }
+    let auto_started = false
+    if !is_running {
+        auto_started = auto_start_server(options.clone())?
+    }
+    let resolved = match explicit_server_url {
+        .Some(url) => ResolvedConnectServerUrl { server_url: url, source: "explicit" },
+        .None => resolve_connect_server_url(options.clone()),
+    }
+    let server_url = resolved.server_url.clone()
+    let label = match options.name.clone() {
+        .Some(value) => if value.is_empty() { os_hostname() } else { value },
+        .None => os_hostname(),
+    }
+    let relay = build_relay_candidate_info()?
+    let direct_type = if server_url.starts_with("https://") { "tunnel" } else { "lan" }
+    let include_relay = options.relay == .Some(true) || relay.enabled
+    let candidates_json = if include_relay {
+        "{\"type\":\"${direct_type}\",\"url\":${json_quote(server_url.clone())},\"priority\":10},{\"type\":\"relay\",\"relayUrl\":${json_quote(relay.relay_url.clone())},\"serverId\":${json_quote(relay.server_id.clone())},\"hostEncPubJwk\":${std.json.Value.encode(relay.host_enc_pub_jwk.clone())},\"priority\":30}"
+    } else {
+        "{\"type\":\"${direct_type}\",\"url\":${json_quote(server_url.clone())},\"priority\":10}"
+    }
+    let pairing = create_pairing_session(label.clone(), include_relay, kind_hub)?
+    let server_id_for_payload: Option<str> = if kind_hub { .Some(relay.server_id.clone()) } else { .None }
+    let payload = build_connect_payload(2, pairing.id.clone(), pairing.secret.clone(), label.clone(), server_id_for_payload, pairing.fingerprint.clone(), pairing.expires_at.clone(), candidates_json.clone())
+    let encoded = std.enc.base64_str(std.bytes.of_str(payload), .UrlNoPad)
+    let connect_url = "openchamber://connect?v=2&p=${encoded}"
+    if out.json {
+        let json_text = "{\"status\":\"ok\",\"serverUrl\":${json_quote(server_url.clone())},\"connectUrl\":${json_quote(connect_url)},\"pairingId\":${json_quote(pairing.id)},\"fingerprint\":${json_quote(pairing.fingerprint)},\"expiresAt\":${json_quote(pairing.expires_at)},\"candidates\":[${candidates_json}],\"autoStarted\":${if auto_started { "true" } else { "false" }}}"
+        let parsed = std.json.Value.parse(json_text) catch { std.json.Bad { .. } => std.json.Value.Null }
+        write_out("${json_pretty(parsed, 0)}\n")
+        return 0
+    }
+    if out.quiet {
+        write_out("${connect_url}\n")
+        return 0
+    }
+    intro(out, "OpenChamber pairing link")
+    if auto_started {
+        log_status(out, .Success, "started OpenChamber on port ${options.port}", .None)
+    }
+    log_status(out, .Success, connect_url.clone(), .None)
+    log_status(out, .Info, "Server URL: ${server_url}", .None)
+    if include_relay {
+        log_status(out, .Info, "Relay fallback: ${relay.relay_url}", .None)
+    }
+    if options.relay == .Some(true) && !relay.enabled {
+        log_status(out, .Info, "[RELAY_STARTING]", .Some("Relay is not up yet. A running instance starts it within a minute; a stopped instance starts it on next launch."))
+    }
+    if !pairing.fingerprint.is_empty() {
+        log_status(out, .Info, "Fingerprint: ${pairing.fingerprint}", .None)
+    }
+    if resolved.source == "lan-detected" {
+        log_status(out, .Info, "Detected a LAN address because OpenChamber is bound to all interfaces. Use --server to override it.", .None)
+    } else if resolved.source == "loopback-fallback" {
+        log_status(out, .Warning, "OpenChamber is bound to all interfaces, but no LAN address was detected. Use --server to provide a reachable URL.", .None)
+    } else if is_loopback_server_url(server_url.clone()) {
+        log_status(out, .Info, "[LOOPBACK_URL]", .Some("This link uses localhost for direct connections. For another device, use --server with a reachable address or include --relay."))
+    }
+    log_status(out, .Info, "Scan or paste this link into another OpenChamber client. It is single-use and expires.", .None)
+    if options.qr {
+        write_out("\n📱 Scan this QR code to access the tunnel:\n\n")
+        write_out("${qr_small_text(connect_url)}\n")
+        write_out("\n")
+    }
+    outro(out, "pairing link generated")
+    0
+}

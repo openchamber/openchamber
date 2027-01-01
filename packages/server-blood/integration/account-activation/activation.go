@@ -175,7 +175,7 @@ func (a *activation) Current() bool {
 	// policy, including one we cannot read, invalidates the grant immediately.
 	_, policy := os.Lstat(plat.Policy)
 	dir, err := os.Lstat(a.config)
-	if !os.IsNotExist(policy) || err != nil || !os.SameFile(dir, a.info) || dir.Mode() != os.ModeDir|0700 ||
+	if !os.IsNotExist(policy) || err != nil || !os.SameFile(dir, a.info) || !dir.IsDir() ||
 		a.registration != activationRegistration() {
 		a.Lock()
 		return false

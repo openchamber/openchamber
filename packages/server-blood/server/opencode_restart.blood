@@ -356,7 +356,7 @@ priv fn opencode_launch(config: Access, plugin: ocprocess.RetryPlugin, switches:
         if !duplex_prepare(mut next) { return .Err(OpencodeFault { why: "OpenCode launch failed: the channel for agent tools could not be opened" }) }
         let (file, text) = match launch_config(config, next.config, switches) { .Ok(pair) => pair, .Err(why) => return .Err(OpencodeFault { why }) }
         next.config = text
-        let begun = try ocprocess.begin(binary, "${config.profile.path}/opencode", next, file, program_variables(config, binary), mark)
+        let begun = try ocprocess.begin(binary, own_path(config,"opencode"), next, file, program_variables(config, binary), mark)
         let ready: Option<ocprocess.Child> = match move begun {
             .Ok(child) => .Some(move child),
             .Err(e) => { fault = OpencodeFault { why: opencode_unstarted(binary, e) }; .None },
@@ -385,7 +385,7 @@ priv fn opencode_refused(binary: str, kind: std.sys.IoKind) -> str {
 // Without the program or the settings of the plugins there is no mark of a launch, and nothing to start.
 priv fn opencode_unmarked(binary: str, switches: str) -> str needs { std.sys.Fs, std.os.Libc } {
     // `resolve` accepts a missing last part.
-    let _ = std.os.lstat(std.sys.Fs.resolve(binary) ?? binary) catch {
+    let _ = std.os.lstat(ocdirlock.resolve(binary) ?? binary) catch {
         std.os.Errno { code } => return "spawn $binary ${(std.os.Errno { code }).name()}",
     }
     "OpenCode launch failed: $binary or $switches cannot be read"
@@ -424,7 +424,7 @@ priv fn opencode_ended(config: Access, mut child: ocprocess.Child) -> str needs 
     let words: Vec<str> = []
     let out = child.printed()
     if !out.is_empty() { words.push("stdout:\n$out") }
-    let errors = (std.sys.Fs.read_text("${config.profile.path}/opencode/${ocprocess.ERRORS}") ?? "").trim().clone()
+    let errors = (std.sys.Fs.read_text("${own_path(config,"opencode")}/${ocprocess.ERRORS}") ?? "").trim().clone()
     if !errors.is_empty() { words.push("stderr:\n$errors") }
     let said = if words.is_empty() { "No stdout/stderr captured" } else { std.text.join(words, "\n\n") }
     "OpenCode process exited before serving with ${if how.is_empty() { "code null" } else { how }}. Binary used: ${config.opencode_binary}. $said"

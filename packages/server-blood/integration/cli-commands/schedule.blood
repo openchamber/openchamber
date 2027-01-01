@@ -1,0 +1,198 @@
+namespace occli
+
+// Port of bin/lib/commands-schedule.ts.
+
+priv fn listed(value: std.json.Value, key: str) -> str {
+    let parts: Vec<str> = []
+    for item in rows(value, key) { parts.push((item.as_str() ?? json_pretty(item.clone(), 0)).clone()) }
+    std.text.join(parts, ",")
+}
+
+priv fn task_goal(task: std.json.Value) -> str {
+    let execution = child(task, "execution")
+    if json_bool(execution, "goalEnabled") != .Some(true) { return "goal:no" }
+    if json_f64(execution, "goalTokenBudget").is_none() { return "goal:yes" }
+    "goal:yes budget:${json_pretty(child(execution, "goalTokenBudget"), 0)}"
+}
+
+priv fn task_schedule(task: std.json.Value) -> str {
+    let schedule = child(task, "schedule")
+    let kind = shown(schedule, "kind") ?? return "unknown"
+    if kind == "daily" { return "daily ${listed(schedule, "times")}".trim().clone() }
+    if kind == "weekly" { return "weekly days:${listed(schedule, "weekdays")} time:${listed(schedule, "times")}" }
+    if kind == "once" { return "once ${shown(schedule, "date") ?? ""} ${shown(schedule, "time") ?? ""}".trim().clone() }
+    if kind == "cron" { return "cron ${shown(schedule, "cron") ?? ""}".trim().clone() }
+    kind
+}
+
+priv fn task_status(task: std.json.Value) -> str { shown(child(task, "state"), "lastStatus") ?? "idle" }
+
+priv fn print_tasks(out: Output, body: std.json.Value) needs { std.sys.Stdio } {
+    if out.json {
+        print_fields([("tasks", list_value(body, "tasks"))])
+        return
+    }
+    let tasks = rows(body, "tasks")
+    if out.quiet {
+        for task in tasks {
+            let enabled = json_bool(task, "enabled") != .Some(false)
+            write_out("${shown(task, "id") ?? "undefined"} enabled:${if enabled { "yes" } else { "no" }} ${task_goal(task)} status:${task_status(task)} ${task_schedule(task)} ${shown(task, "name") ?? ""}\n")
+        }
+        return
+    }
+    intro(out, "Scheduled Tasks")
+    if tasks.is_empty() {
+        log_status(out, .Info, "No scheduled tasks found", .None)
+        outro(out, "0 tasks")
+        return
+    }
+    for task in tasks {
+        let id = shown(task, "id") ?? "undefined"
+        let kind: StatusKind = if json_bool(task, "enabled") == .Some(false) { .Warning } else { .Success }
+        log_status(out, kind, shown(task, "name") ?? id.clone(),
+            .Some("id: $id; ${task_goal(task)}; status: ${task_status(task)}; ${task_schedule(task)}"))
+    }
+    outro(out, "${tasks.len()} task(s)")
+}
+
+priv fn boolean(value: bool) -> std.json.Value { std.json.Value.Bool { value } }
+
+priv fn schedule_target(options: Options) -> ControlFields {
+    let input = ControlFields {}
+    input.text("projectId", filled(options.project.clone()))
+    input.text("directory", filled(options.directory.clone()))
+    input
+}
+
+priv fn task_input(options: Options, create: bool, task: str) -> ControlFields fails { CliError } {
+    let budget = goal_budget(options)?
+    let input = schedule_target(options)
+    if !create { input.text("taskId", .Some(task.clone())) }
+    input.text("name", options.name.clone())
+    input.text("prompt", options.prompt.clone())
+    input.text("model", options.model.clone())
+    input.text("daily", options.daily.clone())
+    input.text("weekly", options.weekly.clone())
+    input.text("once", options.once.clone())
+    input.text("time", options.time.clone())
+    input.text("cron", options.cron.clone())
+    input.text("timezone", options.timezone.clone())
+    input.text("agent", options.agent.clone())
+    input.text("variant", options.variant.clone())
+    input.text("targetSessionId", options.target_session.clone())
+    if create || options.goal { input.flag("goal", options.goal) }
+    if budget is .Some(n) { input.raw("goalTokenBudget", "$n") }
+    if create || options.disabled { input.flag("disabled", options.disabled) }
+    input
+}
+
+priv fn schedule_status(options: Options, out: Output, port: u64) needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
+    let body = control_action(port, "schedule.status", ControlFields {}, options)?
+    let enabled = shown(body, "enabledScheduledTasksCount") ?? "0"
+    let running = shown(body, "runningScheduledTasksCount") ?? "0"
+    if out.json {
+        print_result(body)
+    } else if out.quiet {
+        write_out("enabled:$enabled running:$running\n")
+    } else {
+        intro(out, "Scheduled Task Status")
+        log_status(out, if shown(body, "hasEnabledScheduledTasks").is_some() { .Success } else { .Info }, "enabled: $enabled", .None)
+        log_status(out, if shown(body, "hasRunningScheduledTasks").is_some() { .Success } else { .Info }, "running: $running", .None)
+        outro(out, "status loaded")
+    }
+}
+
+priv fn schedule_save(options: Options, out: Output, port: u64, create: bool) needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
+    let id = filled(options.task.clone())
+    if !create && id.is_none() { fail usage_error("Missing required --task.") }
+    let input = task_input(options, create, id ?? "")?
+    let word = if create { "created" } else { "updated" }
+    let body = control_action(port, if create { "schedule.create" } else { "schedule.update" }, input, options)?
+    let task = child(body, "task")
+    if out.json {
+        print_fields([("task", task.clone()), (word, boolean(json_bool(body, word) == .Some(true)))])
+    } else if out.quiet {
+        write_out("${shown(task, "id") ?? ""}\n")
+    } else {
+        intro(out, if create { "Scheduled Task Created" } else { "Scheduled Task Updated" })
+        let name = shown(task, "name") ?? (if create { options.name.clone() } else { id }) ?? "undefined"
+        log_status(out, .Success, name, .Some("id: ${shown(task, "id") ?? "unknown"}; ${task_goal(task)}; ${task_schedule(task)}"))
+        outro(out, word)
+    }
+}
+
+priv fn schedule_run(options: Options, out: Output, port: u64, id: str, input: ControlFields) needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
+    let body = control_action(port, "schedule.run", input, options)?
+    let task = child(body, "task")
+    let name = shown(task, "name") ?? id
+    let session = shown(body, "sessionId")
+    let skipped = filled(json_str(body, "skipped"))
+    if out.json {
+        if skipped is .Some(reason) { print_fields([("task", task), ("skipped", std.json.Value.Str { value: reason })]) }
+        else { print_fields([("task", task), ("sessionId", child(body, "sessionId"))]) }
+    } else if out.quiet {
+        if skipped is .Some(reason) {
+            let parts: Vec<str> = []
+            for line in reason.split("\n") { if !line.trim().is_empty() { parts.push(line.trim().clone()) } }
+            write_out("skipped ${std.text.join(parts, " ")}\n")
+        } else { write_out("${session ?? ""}\n") }
+    } else {
+        intro(out, "Scheduled Task Run")
+        if skipped is .Some(reason) {
+            log_status(out, .Info, name, .Some(reason))
+            outro(out, "skipped")
+        } else {
+            log_status(out, .Success, name, .Some("session: ${session ?? "unknown"}"))
+            outro(out, "started")
+        }
+    }
+}
+
+priv fn schedule_toggle(options: Options, out: Output, port: u64, id: str, move input: ControlFields, requested: bool) needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { CliError } {
+    input.flag("disabled", !requested)
+    let body = control_action(port, "schedule.toggle", input, options)?
+    let task = child(body, "task")
+    let enabled = json_bool(body, "enabled") == .Some(true)
+    let name = shown(task, "name") ?? id.clone()
+    let word = if enabled { "enabled" } else { "disabled" }
+    if enabled != requested { fail CliError { message: "$name is still $word.", exit_code: 1 } }
+    let answer = if enabled { "yes" } else { "no" }
+    if out.json { print_fields([("task", task), ("enabled", boolean(enabled))]) }
+    else if out.quiet { write_out("$id enabled:$answer\n") }
+    else {
+        intro(out, if enabled { "Scheduled Task Enabled" } else { "Scheduled Task Disabled" })
+        log_status(out, .Success, name, .Some("enabled: $answer"))
+        outro(out, word)
+    }
+}
+
+pub fn schedule_command(options: Options, action: str, out: Output) -> u8
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
+    if action == "help" {
+        show_schedule_help()
+        return 0
+    }
+    // The old command looked for the server before it read the rest.
+    let port = control_port(options)?
+    if action == "status" { schedule_status(options, out, port)? }
+    else if action == "list" { print_tasks(out, control_action(port, "schedule.list", schedule_target(options), options)?) }
+    else if action == "create" || action == "update" { schedule_save(options, out, port, action == "create")? }
+    else if contains_text(["run", "delete", "enable", "disable"], action) {
+        let id = filled(options.task.clone()) ?? { fail usage_error("Missing required --task.") }
+        let input = schedule_target(options)
+        input.text("taskId", .Some(id.clone()))
+        if action == "run" { schedule_run(options, out, port, id, input)? }
+        else if action == "delete" {
+            let body = control_action(port, "schedule.delete", input, options)?
+            if out.json {
+                print_fields([("deleted", boolean(true)), ("tasks", list_value(body, "tasks"))])
+            } else if out.quiet { write_out("deleted $id\n") }
+            else {
+                intro(out, "Scheduled Task Deleted")
+                log_status(out, .Success, "deleted $id", .None)
+                outro(out, "deleted")
+            }
+        } else { schedule_toggle(options, out, port, id, move input, action == "enable")? }
+    } else { fail usage_error("Unknown schedule command '$action'.") }
+    0
+}

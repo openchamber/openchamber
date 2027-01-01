@@ -1,7 +1,11 @@
 namespace server
 
+priv fn path_below(a: str, b: str) -> bool {
+    if b.ends_with("/") { a.len() > b.len() && a.starts_with(b) } else { a.starts_with("$b/") }
+}
+
 priv fn separate(a: str, b: str) -> bool {
-    !a.is_empty() && !b.is_empty() && a != b && !a.starts_with("$b/") && !b.starts_with("$a/")
+    !a.is_empty() && !b.is_empty() && a != b && !path_below(a, b) && !path_below(b, a)
 }
 
 priv fn static_route(id: u32) -> bool { id == 36 || id == 37 }

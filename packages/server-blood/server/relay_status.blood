@@ -79,6 +79,8 @@ priv fn relay_status(config: Access, reader: std.sync.Mutex<ocsettings.Reader>, 
     let answer = std.json.object()
     answer.push("enabled", .Bool(relay.enabled))
     let current = if blocked || !relay.enabled || live.is_empty() { "disabled" } else { live.clone() }
+    // The server that leads has the connection of this profile.
+    if current == "disabled" && relay.enabled && !blocked && !leads(config) { current = "standby" }
     answer.push("state", .Str(current.clone()))
     answer.push("serverId", .Str(id))
     answer.push("connectedClients", std.json.Value.from_u64(if current == "connected" { subscribers } else { 0 }))
@@ -90,6 +92,10 @@ priv fn relay_status(config: Access, reader: std.sync.Mutex<ocsettings.Reader>, 
         answer.push("lastError", .Str(if blocked { RELAY_BLOCKED } else { "This server does not connect to a relay" }))
     } else if current == "reconnecting" && !last_error.is_empty() {
         answer.push("lastError", .Str(last_error.clone()))
+    } else if current == "standby" {
+        let pid = (std.sys.Fs.read_text("${config.profile.path}/$LEADER_NAME") ?? "").split(":")[0]
+        let place = if pid.is_empty() { "" } else { " (pid $pid on this computer)" }
+        answer.push("lastError", .Str("relay host is owned by another OpenChamber process sharing this data dir$place"))
     }
     json(200, answer.finish().encode())
 }

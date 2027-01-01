@@ -73,7 +73,7 @@ func registryRead(b accountBinding, profile string) ([]registryRow, bool) {
 	f := os.NewFile(uintptr(fd), "registry")
 	defer f.Close()
 	if syscall.Fstat(fd, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFREG ||
-		st.Mode&077 != 0 || os.Geteuid() != 0 && int(st.Uid) != os.Geteuid() || st.Nlink != 1 || st.Size > 16<<20 {
+		os.Geteuid() != 0 && int(st.Uid) != os.Geteuid() || st.Nlink != 1 || st.Size > 16<<20 {
 		return nil, false
 	}
 	data, err := io.ReadAll(io.LimitReader(f, st.Size+1))

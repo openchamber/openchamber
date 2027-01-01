@@ -1,0 +1,316 @@
+namespace server
+
+// Several servers on one profile, such as the open app and `openchamber serve`. Each holds the lock of its place for
+// as long as it runs, see durable.blood. The next start takes over what a server that is gone left in its place.
+
+/// Who holds a place, so that a start beside a live server does not wait for its lock.
+priv fn place_sign(place: Durable) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let instance = match task_process(own_pid()) { .Alive(name) => name, _ => "" }
+    let _ = try std.sys.write_text("${place.profile.path}/${place.place}server.json", "{\"pid\":${own_pid()},\"instance\":${std.json.encode(instance)}}")
+}
+
+priv fn place_lives(profile: str, place: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let raw = std.sys.Fs.read_text("$profile/${place}server.json") ?? return false
+    let doc = std.json.Value.parse(raw) ?? return false
+    let instance = field_text(doc, "instance")
+    match task_process(durable_number(doc, "pid")) {
+        .Alive(now) => instance.is_empty() || now == instance,
+        // Windows names no process, there the number has to do.
+        .Unknown => instance.is_empty(),
+        .Gone => false,
+    }
+}
+
+/// Takes the first place nobody holds.
+priv fn place_take(mut durable: Durable) -> ProfileWriter
+    needs { std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.os.Errno } {
+    for at in 1..DURABLE_PLACES + 1 {
+        durable.place = durable_place(at)
+        let taken: Result<ProfileWriter, std.os.Errno> = try durable_lock(mut durable, if place_lives(durable.profile.path, durable.place) { 1 } else { 20 })
+        match move taken {
+            .Ok(holder) => {
+                if at > 1 && durable_pin(place_root(durable.profile.path, durable.place)).path.is_empty() {
+                    ocdirlock.make_private(holder.dir, durable.place[0..durable.place.len() - 1]) catch {
+                        std.os.Errno { code } => { writer_close(move holder); fail std.os.Errno { code } },
+                    }
+                }
+                place_sign(durable)
+                return holder
+            },
+            .Err(reason) => {
+                if reason.code != std.os.EAGAIN { fail std.os.Errno { code: reason.code } }
+                // A build from before places signs nothing, takes no turns and does the work of the leader.
+                if !place_lives(durable.profile.path, durable.place) { fail std.os.Errno { code: std.os.EBUSY } }
+            },
+        }
+    }
+    fail std.os.Errno { code: std.os.EAGAIN }
+}
+
+/// Everything servers that are gone left behind. Call before this server reads its own queue, waits and results.
+priv fn places_adopt(config: Access)
+    needs { occrypt.Crypto, ocprocess.Native, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.os.Libc } {
+    if config.durable.home.is_empty() || !valid_profile(config) { return }
+    for at in 2..DURABLE_PLACES + 1 {
+        let place = durable_place(at)
+        if place == config.durable.place || !(std.sys.Fs.exists("${config.profile.path}/${durable_lock_name(place)}") ?? false) { continue }
+        let there = config.clone()
+        there.durable.place = place.clone()
+        // No other server can start in this place meanwhile. One that runs there keeps it.
+        let held: Option<ProfileWriter> = try durable_lock(mut there.durable, 1)
+        let .Some(writer) = move held else { continue }
+        if place_left(config, there) { place_adopt(config, there) }
+        writer_close(move writer)
+    }
+}
+
+// An empty place has only its lock.
+priv fn place_left(config: Access, there: Access) -> bool needs { std.os.Libc } {
+    for name in folder_names(config.profile.path) { if name.starts_with(there.durable.place) && name != durable_lock_name(there.durable.place) { return true } }
+    // The folder of the place stays, empty or with what could not be joined before.
+    !folder_names(own_root(there)).is_empty()
+}
+
+priv fn place_adopt(config: Access, there: Access)
+    needs { occrypt.Crypto, ocprocess.Native, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.os.Libc } {
+    let folder = own_path(there, "opencode")
+    if std.sys.Fs.exists(folder) ?? true {
+        let found: Option<ocprocess.Child> = ocprocess.claim(folder, false) catch {
+            _ => { std.sys.Stdio.eprintln("An OpenCode of ${own_path(there, "")} could not be checked"); return }
+        }
+        if move found is .Some(child) {
+            std.sys.Stdio.eprintln("Stopping an OpenCode left by an earlier server: process ${child.pid()}")
+            ocprocess.retire(move child)
+        }
+    }
+    let kept: Vec<str> = []
+    if !adopt_queue(config, there) { kept.push("message-queue") }
+    if !adopt_waits(config, there) { kept.push(WAITS_FILE.clone()) }
+    if !adopt_results(config, there) { kept.push("dispatch-re") }
+    if !adopt_pulls(config, there) { kept.push(PULLS_FILE.clone()) }
+    adopt_warming(config, there)
+    let root = own_root(there)
+    let stores = [("render-later-pages.json", adopt_pages(config, there)), (REVIEWS, adopt_reviews(config, there))]
+    for (name, done) in stores {
+        if done { std.sys.Fs.remove("$root/$name") ?? () } else { kept.push("") }
+    }
+    for name in kept { std.sys.Stdio.eprintln("State of an earlier server could not be joined and stays in ${own_path(there, name)}") }
+    for name in folder_names(config.profile.path) {
+        if !name.starts_with(there.durable.place) || name == durable_lock_name(there.durable.place) { continue }
+        let rest = name[there.durable.place.len()..name.len()]
+        if kept.any({ one => !one.is_empty() && rest.starts_with(one) }) { continue }
+        let path = "${config.profile.path}/$name"
+        let meta = std.sys.Fs.lstat(path) ?? continue
+        if meta.kind is .Dir { std.sys.Fs.remove_tree(path) ?? () } else { std.sys.Fs.remove(path) ?? () }
+    }
+}
+
+// Both queues are files per project folder and one shared file. A message already here is not taken twice, so a
+// start that stopped halfway is simply repeated.
+priv fn adopt_queue(config: Access, there: Access) -> bool needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    queue_tidy(own_path(there, SHARED_QUEUE))
+    let theirs = shared_queue(own_path(there, SHARED_QUEUE)) ?? return false
+    let mine = shared_queue(own_path(config, SHARED_QUEUE)) ?? return false
+    let head = own_name(there, "message-queue.blood.")
+    // Half a write of either server is settled by the shared file it was made for, so before that file changes.
+    for (place, shared) in [(config.clone(), mine.clone()), (there.clone(), theirs.clone())] {
+        let own = own_name(place, "message-queue.blood.")
+        for name in folder_names(config.profile.path) {
+            if !name.starts_with(own) || !name.ends_with(".json.pending") { continue }
+            if !queue_recover("${config.profile.path}/${name[0..name.len() - ".pending".len()]}", shared) { return false }
+        }
+    }
+    let roots: Map<str, str> = Map.new()
+    let files: Vec<(str, str)> = []
+    for name in folder_names(config.profile.path) {
+        if !name.starts_with(head) || !name.ends_with(".json") { continue }
+        let other = adopt_queue_file("${config.profile.path}/$name", theirs) ?? return false
+        let path = own_path(config, "message-queue.blood.${name[head.len()..name.len()]}")
+        let old = if std.sys.Fs.exists(path) ?? return false { adopt_queue_file(path, mine) ?? return false }
+            else { QueueFile { root: other.root.clone(), snapshot: ocqueue.Queue.new("adopt", 0).checkpoint() } }
+        if old.root != other.root { return false }
+        let snapshot = ocqueue.merge_snapshots(old.snapshot, other.snapshot) ?? return false
+        roots.insert(other.root.clone(), snapshot.clone())
+        files.push((path, std.json.encode(QueueFile { root: other.root.clone(), snapshot })))
+    }
+    let joined = adopt_shared(mine, theirs) ?? return false
+    // The queue is read exactly like this at the start. What would not load is not written.
+    for root in roots.keys() {
+        let queue = ocqueue.Queue.restore(roots.lookup(root) ?? "", "adopt", 0) ?? return false
+        if queue_import(mut queue, root, joined).is_none() { return false }
+    }
+    if joined != mine && !queue_write(config, own_path(config, SHARED_QUEUE), std.json.encode(joined)) { return false }
+    for (path, raw) in files { if !queue_write(config, path, raw) { return false } }
+    true
+}
+
+priv fn adopt_queue_file(path: str, shared: std.json.Value) -> Option<QueueFile> needs { std.sys.Fs } {
+    if !queue_recover(path, shared) { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 536870912) ?? return .None
+    try std.json.decode<QueueFile>(bytes.to_str() ?? return .None)
+}
+
+priv fn adopt_shared(mine: std.json.Value, theirs: std.json.Value) -> Option<std.json.Value> {
+    let .Object { keys, values } = queue_value(theirs, "sessions") else { return .None }
+    if keys.len() == 0 { return .Some(mine.clone()) }
+    let sessions = queue_value(mine, "sessions")
+    for i in 0..keys.len() {
+        let old = queue_value(sessions, keys[i])
+        if old.is_null() { sessions = fork_replace(sessions, keys[i], values[i].clone()); continue }
+        if field_text(old, "directory") != field_text(values[i], "directory") { return .None }
+        let rows: Vec<std.json.Value> = []
+        let known: Set<str> = Set.new()
+        for list in [queue_value(old, "items"), queue_value(values[i], "items")] {
+            for j in 0..list.len() {
+                let row = list.at(j) ?? return .None
+                if known.insert(field_text(row, "id")) { rows.push(move row) }
+            }
+        }
+        sessions = fork_replace(sessions, keys[i], fork_replace(old, "items", queue_list(rows)))
+    }
+    let out = fork_replace(mine, "sessions", sessions)
+    out = fork_replace(out, "revision", std.json.Value.from_u64(std.num.max(durable_number(mine, "revision"), durable_number(theirs, "revision")) + 1))
+    if durable_receipts(out).is_none() { return .None }
+    .Some(out)
+}
+
+priv fn adopt_waits(config: Access, there: Access) -> bool needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let now = machine_time()
+    let raw = adopt_text(own_path(there, WAITS_FILE)) ?? return false
+    if raw.is_empty() { return true }
+    let (theirs, high) = ocwait.saved_read(raw, now) ?? return false
+    let old = adopt_text(own_path(config, WAITS_FILE)) ?? return false
+    let (rows, revision) = if old.is_empty() { (Vec.new<ocwait.Saved>(), 0u64) } else { ocwait.saved_read(old, now) ?? return false }
+    let before = rows.len()
+    for row in theirs { if !rows.any({ one => one.id == row.id }) { rows.push(row.clone()) } }
+    rows.len() == before || occonfig.write_atomic(own_path(config, WAITS_FILE), ocwait.saved_text(rows, std.num.max(revision, high) + 1, now), true)
+}
+
+/// Empty for a file that is not there, nothing for one that cannot be read.
+priv fn adopt_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => return if kind is .NotFound { .Some("") } else { .None },
+        std.Malformed { .. } => return .None,
+    }
+    .Some(text)
+}
+
+priv fn adopt_results(config: Access, there: Access) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !(std.sys.Fs.exists(own_path(there, RESULTS)) ?? return false) && !(std.sys.Fs.exists(own_path(there, RECEIPTS)) ?? return false) { return true }
+    // Results from before this file existed come first, see dispatch_import.
+    let _ = dispatch_import(config)
+    for _ in 0..20 {
+        let locked: Option<ResultOwner> = try read_result_owner(config)
+        let .Some(owner) = move locked else { std.sys.Clock.sleep(std.time.Duration { ns: 50000000 }); continue }
+        defer release_results(move owner)
+        let raw = result_raw(owner.dir, own_name(there, RESULTS)) ?? return false
+        let (file, _) = registration_snapshot(there, owner.dir, raw) ?? return false
+        // All or nothing: a part taken now would be taken and delivered again at the next start.
+        if !owner.file.journal.fits(file.journal) { return false }
+        owner.file.journal.adopt(file.journal)
+        return save_results(mut owner, config)
+    }
+    false
+}
+
+priv fn adopt_pulls(config: Access, there: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let raw = adopt_text(own_path(there, PULLS_FILE)) ?? return false
+    if raw.is_empty() { return true }
+    let (theirs, high) = ocwait.watched_read(raw) ?? return false
+    let old = adopt_text(own_path(config, PULLS_FILE)) ?? return false
+    let (rows, revision) = if old.is_empty() { (Vec.new<ocwait.Watched>(), 0u64) } else { ocwait.watched_read(old) ?? return false }
+    let before = rows.len()
+    for row in theirs { if !rows.any({ one => one.session == row.session && one.url == row.url }) { rows.push(row.clone()) } }
+    rows.len() == before || occonfig.write_atomic(own_path(config, PULLS_FILE), ocwait.watched_text(rows, std.num.max(revision, high) + 1), true)
+}
+
+// Chats to keep warm. The old servers shared one file where the last write counted.
+priv fn adopt_warming(config: Access, there: Access) needs { std.sys.Fs, std.os.Libc } {
+    for name in folder_names(config.profile.path) {
+        if !name.starts_with(own_name(there, "session-warming.")) || !name.ends_with(".json") { continue }
+        let (from, to) = ("${config.profile.path}/$name", own_path(config, name[there.durable.place.len()..name.len()]))
+        let theirs = std.os.lstat(from) ?? continue
+        let mine: Option<std.sys.CStat> = try std.os.lstat(to)
+        let newer = match mine { .Some(one) => stat_ms(theirs) > stat_ms(one), .None => true }
+        if newer { let _ = try std.sys.Fs.rename(from, to) }
+    }
+}
+
+priv fn adopt_pages(config: Access, there: Access) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if !(std.sys.Fs.exists("${own_root(there)}/render-later-pages.json") ?? return false) { return true }
+    let theirs = ocanswers.Runtime.start(own_root(there), machine_time()) ?? return false
+    let mine = ocanswers.Runtime.start(own_root(config), machine_time()) ?? return false
+    mine.adopt(theirs)
+}
+
+priv fn adopt_reviews(config: Access, there: Access) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if !(std.sys.Fs.exists("${own_root(there)}/$REVIEWS") ?? return false) { return true }
+    let theirs = ocgoals.Reviews.open(own_root(there), "adopt", machine_time()) ?? return false
+    let mine = ocgoals.Reviews.open(own_root(config), "adopt", machine_time()) ?? return false
+    (try mine.adopt(theirs)).is_ok()
+}
+
+// ---- Work of the whole profile that must happen once
+
+// Squads, results of other machines and the Relay host. One server leads: the first that
+// gets the lock. Another one asks every second and goes on when the leader stops or dies.
+priv const LEADER_LOCK: str = "leader.lock"
+priv const LEADER_NAME: str = "leader.id"
+// A server that does not lead writes this file when it has something for the leader.
+priv const LEADER_WAKE: str = "leader.wake"
+
+priv fn leader_name(config: Access) -> str { "${own_pid()}:${config.started}" }
+
+priv fn leads(config: Access) -> bool needs { std.sys.Fs } {
+    config.durable.home.is_empty() || (std.sys.Fs.read_text("${config.profile.path}/$LEADER_NAME") ?? "") == leader_name(config)
+}
+
+priv fn leader_poke(config: Access) needs { std.sys.Fs } {
+    let (pid, nonce) = std.sys.Fs.temp_seed(LEADER_WAKE)
+    let _ = try std.sys.write_text("${config.profile.path}/$LEADER_WAKE", "$pid.$nonce")
+}
+
+priv fn leader_called(config: Access) -> str needs { std.sys.Fs } {
+    if config.durable.home.is_empty() { return "" }
+    std.sys.Fs.read_text("${config.profile.path}/$LEADER_WAKE") ?? ""
+}
+
+priv fn leader_take(config: Access) -> Option<std.os.Fd> needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return .None }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    let flags = std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_RDWR | std.os.O_CREAT
+    let fd = dir.open_at_bytes(std.bytes.of_str(LEADER_LOCK), flags, 0o600) ?? return .None
+    let st = fd.fstat() ?? { std.os.close_quiet(move fd); return .None }
+    let held: Result<(), std.os.Errno> = if ocdirlock.owned(fd.borrow(), st, 0o077) { try std.os.flock(fd, .ExclusiveNonBlocking) }
+        else { .Err(std.os.Errno { code: std.os.EINVAL }) }
+    if held is .Err(_) || !(try std.sys.write_text("${config.profile.path}/$LEADER_NAME", leader_name(config))).is_ok() {
+        ocdirlock.release(move fd)
+        return .None
+    }
+    .Some(move fd)
+}
+
+/// Holds the lead until `stop` closes, which is after all work of this server ended.
+priv fn leader_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, stop: std.sync.Channel<u8>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio } {
+    if config.durable.home.is_empty() { return }
+    let held = Vec.new_linear<std.os.Fd>()
+    let waited = false
+    loop {
+        if held.len_linear() == 0 {
+            if leader_take(config) is .Some(fd) {
+                held.push_linear(move fd)
+                if waited {
+                    std.sys.Stdio.eprintln("The other server stopped. This one goes on with its squads and Relay")
+                    queue.with_mutex { mut q => q.squad_due = 0; q.team_due = 0; q.hurry = true }
+                }
+            }
+            waited = true
+        }
+        let again = match move stop.recv_timeout(1000000000) { .Err(.Timeout) => true, _ => false }
+        if !again { break }
+    }
+    if held.len_linear() > 0 { let _ = try std.sys.Fs.remove("${config.profile.path}/$LEADER_NAME") }
+    held.drain_with { move fd => ocdirlock.release(move fd) }
+}

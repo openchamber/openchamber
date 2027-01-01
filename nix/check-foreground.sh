@@ -28,9 +28,9 @@ refuse() {
   [[ $result -gt 0 && $result -lt 124 ]]
   grep -Fq "$1" refusal || { cat refusal >&2; exit 1; }
 }
-refuse 'Network access requires a UI password'
+refuse 'OpenChamber refuses to bind to 192.0.2.10 without UI authentication'
 export OPENCHAMBER_UI_PASSWORD_FILE="$PWD/password"
-OPENCHAMBER_ENTERPRISE_MODE=1 refuse 'permission from policy'
+OPENCHAMBER_ENTERPRISE_MODE=1 refuse 'Enterprise mode keeps OpenChamber on this machine'
 start() {
   origin="http://$1:$port"
   shift
@@ -60,9 +60,9 @@ login() {
     curl -fsS -o /dev/null -c cookie -H "Origin: $origin" -H 'Content-Type: application/json' \
       --data-binary @- "$origin/auth/session"
   expect 200 -b cookie -H "Referer: $origin/"
-  expect 403 -b cookie -H 'Origin: https://example.invalid'
-  expect 403 -H 'Origin: openchamber-ui://app'
-  expect 403 -H 'Authorization: Bearer fixture'
+  expect 401 -H 'Origin: https://example.invalid'
+  expect 401 -H 'Origin: openchamber-ui://app'
+  expect 401 -H 'Authorization: Bearer fixture'
 }
 start 127.0.0.1
 closed 192.0.2.10
@@ -70,7 +70,7 @@ stop
 start 192.0.2.10 --host 192.0.2.10
 closed 127.0.0.1
 closed 192.0.2.11
-expect 403 -H "Host: 192.0.2.11:$port"
+expect 401 -H "Host: 192.0.2.11:$port"
 login
 stop
 start 192.0.2.11 --host=0.0.0.0

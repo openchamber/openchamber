@@ -33,13 +33,19 @@ test "the Git credential helper is answered on this machine alone" {
 test "a server open to the network still answers Git's helper and its own plugins, and no other bare token" {
     let config = Access { port: 4321, token: "owner", root: "/a", upstream: 0, foreground_host: "0.0.0.0", ui_password: "synthetic",
         limit_token: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
-    provide { occrypt.Crypto, std.sys.MemFs } {
-        let asked: Vec<(str, u32, bool)> = [("any", 404, true), ("any", 235, false), ("owner", 235, false), (config.limit_token.clone(), 826, true)]
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+        // An unknown key passes the address, as a paired device does. The sign-in after it refuses.
+        let asked: Vec<(str, u32, bool)> = [("any", 404, true), ("any", 235, true), ("owner", 235, false), (config.limit_token.clone(), 826, true)]
         for (token, route, passes) in asked {
             let fields = http.ClientHeaders.new()
             fields.set("host", "127.0.0.1:4321")?
             fields.set("authorization", "Bearer $token")?
             if local(fields, config, route, "/api/x") != passes { std.test.fail_msg("$token $route") }
+        }
+        for (token, status) in [("any", 401u16), ("oc_client_invented", 401u16), (config.limit_token.clone(), 401u16), ("owner", 403u16)] {
+            let req = forward_test_req("POST", "/api/git/stage", "authorization: Bearer $token\r\n", "{}", 235)?
+            let .Reply(answer) = admission(req, config, BrowserSession {}) else { std.test.fail_msg("$token came in"); return }
+            if answer.status != status { std.test.fail_msg("$token ${answer.status}") }
         }
     }
 }

@@ -8,6 +8,12 @@ priv fn so_cli_env() -> std.sys.EnvMap needs { std.sys.Env } {
         "GITHUB_ENTERPRISE_TOKEN","XDG_CONFIG_HOME","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","GLAB_CONFIG_DIR","GT_CONFIG_DIR"] {
         if std.sys.Env.var(key) is .Some(value) { env = env.set(key,value) ?? return std.sys.EnvMap.empty() }
     }
+    if !(std.os.target() is .Windows) { return env }
+    // gh and glab keep their sign-in below APPDATA, and no program starts without SystemRoot.
+    for key in HOST_NEEDED.split(" ") {
+        if key == "PATH" { continue }
+        if std.sys.Env.var(key) is .Some(value) { env = env.set(key,value) ?? return std.sys.EnvMap.empty() }
+    }
     env
 }
 

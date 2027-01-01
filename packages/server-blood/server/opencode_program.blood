@@ -58,7 +58,7 @@ priv fn program_variables(config: Access, binary: str) -> Vec<(str, str)> needs 
 
 priv fn program_file(path: str) -> Option<std.sys.CStat> needs { std.sys.Fs, std.os.Libc } {
     if path.is_empty() || path.contains("\0") { return .None }
-    try std.os.lstat(std.sys.Fs.resolve(path) ?? return .None)
+    try std.os.lstat(ocdirlock.resolve(path) ?? return .None)
 }
 
 priv fn program_runs(path: str) -> bool needs { std.sys.Fs, std.os.Libc } {

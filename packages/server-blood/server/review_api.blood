@@ -83,7 +83,7 @@ priv fn review_request(req: http.Request, meta: http.RequestMeta, config: Access
     }
     if owner.store.is_none() {
         if review_guard(meta, config, pages) is .Some(denied) { return denied }
-        let opened = ocgoals.Reviews.open(config.profile.path, "${std.sys.Clock.wall().ns}", machine_time()) catch {
+        let opened = ocgoals.Reviews.open(own_root(config), "${std.sys.Clock.wall().ns}", machine_time()) catch {
             ocgoals.ReviewError.Invalid | ocgoals.ReviewError.Storage | ocgoals.ReviewError.Denied => return problem(500, "Failed to load auto-reviews"),
         }
         owner.store = .Some(move opened)
@@ -171,7 +171,7 @@ priv fn review_step(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     let now = machine_time()
     if owner.store.is_none() {
         if !review_trusted(config) { return .None }
-        let store = ocgoals.Reviews.open(config.profile.path, "${std.sys.Clock.wall().ns}", now) ?? return .None
+        let store = ocgoals.Reviews.open(own_root(config), "${std.sys.Clock.wall().ns}", now) ?? return .None
         review_restore_coverage(queue,store)
         owner.store = .Some(move store)
         owner.connected = false

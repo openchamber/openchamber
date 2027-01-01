@@ -82,8 +82,8 @@ if [[ -n $archive ]]; then
     if [[ -f ui-server.sha256 ]]; then sha256sum --strict --quiet -c ui-server.sha256; fi
     if [[ -f ACCOUNT.sha256 ]]; then sha256sum --strict --quiet -c ACCOUNT.sha256; fi
     ln libexec/server "$work/native"
-    rm -f bin/openchamber bin/openchamber-native libexec/oc-session-cli
-    sed -i -E '\#^[0-9a-f]{64}  (bin/openchamber(-native)?|libexec/oc-session-cli)$#d' SHA256SUMS
+    rm -f bin/openchamber bin/openchamber-native libexec/oc-session-cli libexec/oc-cli-commands
+    sed -i -E '\#^[0-9a-f]{64}  (bin/openchamber(-native)?|libexec/oc-(session-cli|cli-commands))$#d' SHA256SUMS
   )
   bash integration/cli-native-package/add.sh "$work/install"
   pack_install
@@ -212,7 +212,7 @@ oc_mark install
 if $resources_only; then
   resources=("$work"/{lib/libocgittransport.a,oc-workflow-vm})
   if [[ ${OC_PRIVATE_WORKFLOW:-paired} == paired ]]; then resources+=("$work/oc-workflow-engine"); fi
-  sha256sum "${resources[@]}" "$work"/{npm-owner,openchamber-native,oc-session-cli}
+  sha256sum "${resources[@]}" "$work"/{npm-owner,openchamber-native,oc-cli-commands}
   if [[ -n $account ]]; then
     cd "$work"
     sha256sum registration.so

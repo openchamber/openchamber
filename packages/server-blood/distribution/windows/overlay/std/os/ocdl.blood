@@ -3,6 +3,7 @@ namespace std;
 priv shareable extern service OcdlNative {
     fn trusted(handle: u64, exclusive: i32) -> i32 = "ocdl_trusted";
     fn canonical(path: [u8], mut out: [u8]) -> i64 = "ocdl_canonical";
+    fn target(path: [u8], mut out: [u8]) -> i64 = "ocdl_target";
     fn named(handle: u64, path: [u8]) -> i32 = "ocdl_named";
     fn access(path: [u8], directory: i32, exclusive: i32) -> i32 = "ocdl_access";
     fn temporary(mut out: [u8]) -> i64 = "ocdl_temporary";
@@ -22,6 +23,9 @@ pub fn std.os.ocdl_trusted(handle: u64, exclusive: i32) -> i32 {
 /// Fixed symbol from ocdirlock. Windows only.
 pub fn std.os.ocdl_canonical(path: [u8], mut out: [u8]) -> i64 {
     provide { OcdlNative } { OcdlNative.canonical(path, mut out) }
+}
+pub fn std.os.ocdl_target(path: [u8], mut out: [u8]) -> i64 {
+    provide { OcdlNative } { OcdlNative.target(path, mut out) }
 }
 /// Fixed symbol from ocdirlock. Windows only.
 pub fn std.os.ocdl_named(handle: u64, path: [u8]) -> i32 {
