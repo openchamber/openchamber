@@ -15,7 +15,7 @@ pub enum Response { Json(str), Error(str), Timeout(str), Missing }
 priv struct Status { syncedAt: Option<i64>, syncing: bool, error: Option<str> }
 priv struct Wait { retry: i64, message: str }
 @derive(Copy, Eq)
-priv enum Stage { Projects, Sessions, Owner, Messages, Log, Overview, Daily }
+priv enum Stage { Projects, Changed, Sessions, Owner, Messages, Log, Overview, Daily }
 
 pub struct Runtime {
     priv dir: str, priv zone: str,
@@ -28,8 +28,21 @@ pub struct Runtime {
     priv projects: Vec<SourceProject> = [], priv index: u64 = 0, priv id: str = "",
     priv catching_up: bool = false, priv earliest: i64 = 0, priv seen: Set<str>,
     priv discovery_end: i64 = 0,
-    priv moved: bool = false,
+    // A full run reads every project. One after an event reads only the projects it names.
+    priv full: bool = true,
+    priv full_due: bool = true,
+    priv full_next: bool = false,
+    priv changed: Vec<str> = [],
+    priv unread: Vec<str> = [],
+    priv changes: Vec<str> = [],
+    priv retries: Vec<str> = [],
+    priv included: Set<str> = Set.new(),
+    priv left: Set<str> = Set.new(),
+    priv owed: bool = false,
+    priv owner_failed: bool = false,
+    priv wrote: bool = false,
     priv moves_seen: u64 = 0,
+    priv moves_before: u64 = 0,
     priv transfer: Transfer = Transfer {},
     priv delayed: Map<str, i64> = Map.new(),
     priv stage: Stage = .Projects, priv window: Window,
@@ -68,34 +81,61 @@ pub fn Runtime.read(r: Runtime, range: Range, roots: Vec<str>, identities: Map<s
     grouped(data.history, range, roots, identities, status.body)
 }
 
-priv fn release(mut r: Runtime) needs { Native } {
-    if r.running { let _ = lock(r.dir, 0) }
+/// A run after an event, which a request for a full one has to wait out.
+pub fn Runtime.partial(r: Runtime) -> bool { r.running && !r.full }
+
+priv fn owners_hold(r: Runtime) -> bool { r.moves_seen == r.moves_before }
+
+priv fn later(mut ids: Vec<str>, id: str) {
+    if !ids.contains(id) { ids.push(id.clone()) }
+}
+
+priv fn release(mut r: Runtime, saved: bool) needs { Native } {
+    if r.running {
+        if r.owed {
+            // An unsaved run has to read everything it meant to read once more.
+            if saved { for id in r.left.items_view() { later(mut r.unread, id) } }
+            else if r.full { for project in r.projects { later(mut r.unread, project.id) } }
+            else { for id in r.included.items_view() { later(mut r.unread, id) } }
+        } else {
+            if r.full { r.full_due = true }
+            for id in r.changes { later(mut r.changed, id) }
+            for id in r.retries { later(mut r.unread, id) }
+        }
+        let _ = lock(r.dir, 0)
+    }
     r.running = false
     r.history = empty_history(r.zone)
     r.window = blank()
     r.projects.clear()
     r.transfer = Transfer {}
+    r.changes.clear()
+    r.retries.clear()
+    r.included = Set.new()
+    r.left = Set.new()
 }
 
 pub fn Runtime.stop(mut r: Runtime) needs { Native } {
     r.stopped = true
-    release(mut r)
+    release(mut r, false)
 }
 
 priv fn failed(mut r: Runtime, message: str) -> Step needs { Native } {
-    release(mut r)
+    release(mut r, false)
     r.error = .Some(message.clone())
     let reason = std.json.encode("OpenCode did not answer: $message")
     .Done(Reply { status: 502, body: "{\"error\":$reason}" })
 }
 
-// A disconnected owner must not advance another project or write a checkpoint.
+// The server stops or loses its profile. Nothing more may reach the disk.
 pub fn Runtime.cancel(mut r: Runtime, ticket: u64) -> Step needs { Native } {
     if !r.running || r.ticket != ticket { return .Idle }
     failed(mut r, "Usage sync cancelled")
 }
 
 priv const DISCOVERY_MS: u64 = 30000
+/// What the OpenCode client of the old server said about a deadline.
+pub const TIMED_OUT: str = "Transport: The operation was aborted due to timeout"
 
 priv fn fetch(mut r: Runtime, stage: Stage, move source: Source, timeout_ms: u64) -> Step {
     r.ticket += 1
@@ -103,62 +143,79 @@ priv fn fetch(mut r: Runtime, stage: Stage, move source: Source, timeout_ms: u64
     .Fetch(Request { ticket: r.ticket, source: move source, timeout_ms })
 }
 
-pub fn Runtime.begin(mut r: Runtime, now: i64, stale_only: bool) -> Step needs { std.sys.Fs, Native } {
+pub fn Runtime.begin(mut r: Runtime, now: i64, stale_only: bool, full: bool = true) -> Step needs { std.sys.Fs, Native } {
     if r.running { return .Join }
     if r.stopped { return .Done(r.status()) }
     if stale_only && r.error.is_none() && r.synced is .Some(at) && now - at < 60000 { return .Done(r.status()) }
     std.sys.Fs.make_dir_all(r.dir) catch { std.sys.IoError { .. } => return failed(mut r, "Usage directory unavailable") }
     let acquired = lock(r.dir, 1)
     if acquired < 0 { return failed(mut r, "Usage lock unavailable") }
-    if acquired == 0 { return .Done(r.status()) }
+    if acquired == 0 {
+        // The server that holds the lock counts these changes too.
+        r.changed.clear()
+        r.unread.clear()
+        return .Done(r.status())
+    }
     r.running = true
+    r.full = full
+    r.owed = false
+    r.owner_failed = false
+    r.changes = std.mem.replace(mut r.changed, [])
+    r.retries = std.mem.replace(mut r.unread, [])
+    if full { r.full_due = false }
     let data = load(r.dir, r.zone, .Some(now)) catch { Failure.File | Failure.Invalid => return failed(mut r, "Usage history unavailable") }
     r.dirty = data.normalized
     r.history = move data.history
     r.settle = midnight(r.history.timeZone, now - 3600000) catch { Failure.File | Failure.Invalid => return failed(mut r, "Invalid usage time zone") }
     r.started = now
-    r.moved = false
+    r.moves_before = r.moves_seen
     r.saved = now
     r.failure = .None
     r.index = 0
     fetch(mut r, .Projects, .Projects, DISCOVERY_MS)
 }
 
-pub fn Runtime.observe_moves(mut r: Runtime, generation: u64, now: i64) {
-    if generation <= r.moves_seen { return }
-    r.moves_seen = generation
-    r.event("session.moved",now)
+priv fn soon(mut r: Runtime, now: i64) {
+    if !r.stopped && r.event_due.is_none() { r.event_due = .Some(now + 3000) }
 }
 
-pub fn Runtime.event(mut r: Runtime, kind: str, now: i64) {
-    if kind == "session.moved" {
-        r.moved = r.running
-        r.synced = .None
-    }
-    if r.stopped || r.event_due.is_some() { return }
+/// Something OpenCode reported. One without a session makes a full run due.
+pub fn Runtime.event(mut r: Runtime, kind: str, session: str, now: i64) {
     match kind {
-        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" | "session.deleted" | "session.moved" => { r.event_due = .Some(now + 3000) },
-        _ => {},
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" | "session.deleted" | "session.moved" => {},
+        _ => return,
     }
+    if kind == "session.moved" { r.moves_seen += 1 }
+    if session.is_empty() { r.full_due = true } else { later(mut r.changed, session) }
+    soon(mut r, now)
+}
+
+/// OpenCode answers again after a pause in which events could have been lost.
+pub fn Runtime.reconnected(mut r: Runtime, now: i64) {
+    r.full_due = true
+    soon(mut r, now)
 }
 
 pub fn Runtime.tick(mut r: Runtime, now: i64) -> Step needs { std.sys.Fs, Native } {
     if r.stopped { return .Idle }
-    let due = false
     if r.first is .Some(at) && now >= at {
         r.first = .None
-        due = true
+        if !r.running || !r.full { r.full_next = true }
     }
     if now >= r.hourly {
         r.hourly += ((now - r.hourly) / 3600000 + 1) * 3600000
-        due = true
+        if !r.running || !r.full { r.full_next = true }
     }
     if r.running { return .Idle }
+    if r.full_next {
+        r.full_next = false
+        return r.begin(now, false)
+    }
     if r.event_due is .Some(at) && now >= at {
         r.event_due = .None
-        due = true
+        if r.full_due { return r.begin(now, false) }
+        if !r.changed.is_empty() || !r.unread.is_empty() { return r.begin(now, false, false) }
     }
-    if due { return r.begin(now, false) }
     .Idle
 }
 
@@ -210,6 +267,7 @@ priv fn discover(mut r: Runtime, now: i64) -> Step needs { Native } fails { Fail
         r.history.projects.insert(project.id.clone(), State {
             canonical: project.canonical.clone(), name: Label { value: move name }, cursor: Position { value: cursor }, read: move last_read,
         })
+        if !r.full && !r.included.contains(project.id) { continue }
         if r.slow.get_view(project.id) is .Some(wait) && r.started < wait.retry {
             r.failure = .Some(wait.message.clone())
             continue
@@ -224,7 +282,7 @@ priv fn discover(mut r: Runtime, now: i64) -> Step needs { Native } fails { Fail
 
 priv fn next_project(mut r: Runtime, now: i64) -> Step needs { Native } fails { Failure } {
     checkpoint(mut r, now, false)?
-    while r.index < r.projects.len() {
+    while r.index < r.projects.len() && owners_hold(r) {
         let project = r.projects[r.index].clone()
         r.index += 1
         if r.transfer.moving.contains(project.id) != r.transfer.applied || r.transfer.blocked.contains(project.id) { continue }
@@ -234,6 +292,7 @@ priv fn next_project(mut r: Runtime, now: i64) -> Step needs { Native } fails { 
         let .Some(state) = r.history.projects.get_view(project.id) else { fail .Invalid }
         let cursor = state.cursor.value
         r.catching_up = true
+        r.wrote = false
         if cursor is .Some(value) {
             // JSON numbers can use fractional or exponent notation. Convert only
             // exact calendar milliseconds, leaving other saved cursors intact.
@@ -259,10 +318,11 @@ priv fn next_project(mut r: Runtime, now: i64) -> Step needs { Native } fails { 
         r.index = 0
         return next_move(mut r, now)?
     }
+    for id in r.transfer.blocked.items_view() { let _ = r.left.insert(id.clone()) }
     checkpoint(mut r, now, true)?
-    r.synced = .Some(r.started)
+    if r.full { r.synced = .Some(r.started) }
     r.error = r.failure.clone()
-    release(mut r)
+    release(mut r, true)
     .Done(r.status())
 }
 
@@ -282,8 +342,7 @@ priv fn handle_stats(mut r: Runtime, text: str, now: i64) -> Step needs { Native
     } else {
         for activity in stats.activity {
             let lo = start(zone, activity.date, 0)?
-            if day_key(zone, lo)? != activity.date || lo >= end { fail .Invalid }
-            if r.window.from is .Some(bound) && lo < bound { fail .Invalid }
+            if day_key(zone, lo)? != activity.date { fail .Invalid }
             r.window.dates.push(activity.date.clone())
         }
     }
@@ -293,14 +352,34 @@ priv fn handle_stats(mut r: Runtime, text: str, now: i64) -> Step needs { Native
         let hi = std.num.min(end, start(zone, date, 1)?)
         return stats_request(mut r, .Daily, .Some(lo), hi)
     }
-    if apply(mut r.history, r.id, mut r.window)? { r.dirty = true }
+    // A session changed its project meanwhile, so these numbers may belong to another one.
+    if !owners_hold(r) { return next_project(mut r, now)? }
+    if apply(mut r.history, r.id, mut r.window, r.wrote)? {
+        r.dirty = true
+        r.wrote = true
+    }
     if !r.window.final_piece {
         checkpoint(mut r, now, false)?
         let cursor = r.window.cursor
         return piece(mut r, .Some(cursor))?
     }
     let _ = r.slow.remove(r.id)
+    let _ = r.left.remove(r.id)
     next_project(mut r, now)?
+}
+
+// Which project each changed session belongs to, known or asked.
+priv fn next_change(mut r: Runtime, now: i64) -> Step needs { Native } fails { Failure } {
+    while r.index < r.changes.len() {
+        let id = r.changes[r.index].clone()
+        r.index += 1
+        if known_owners(r.history).lookup(id) is .Some(owner) { let _ = r.included.insert(owner.clone()); continue }
+        return fetch(mut r, .Changed, .Owner(move id), DISCOVERY_MS)
+    }
+    for id in r.retries { let _ = r.included.insert(id.clone()) }
+    r.left = r.included.clone()
+    r.index = 0
+    discover(mut r, now)?
 }
 
 priv fn process(mut r: Runtime, text: str, now: i64) -> Step needs { Native } fails { Failure } {
@@ -311,7 +390,15 @@ priv fn process(mut r: Runtime, text: str, now: i64) -> Step needs { Native } fa
                 if project.id.is_empty() { fail .Invalid }
             }
             r.projects = move projects
+            r.moves_before = r.moves_seen
+            if !r.full { return next_change(mut r, now)? }
+            for project in r.projects { let _ = r.left.insert(project.id.clone()) }
             discover(mut r, now)?
+        },
+        .Changed => {
+            let item = std.json.decode<Session>(text) catch { std.json.Bad { .. } => { fail .Invalid } }
+            let _ = r.included.insert(item.projectID.clone())
+            next_change(mut r, now)?
         },
         .Sessions => {
             let page = std.json.decode<Page>(text) catch { std.json.Bad { .. } => { fail .Invalid } }
@@ -322,7 +409,7 @@ priv fn process(mut r: Runtime, text: str, now: i64) -> Step needs { Native } fa
             if page.data.len() == 1000 && page.cursor.next is .Some(cursor) && !cursor.is_empty() {
                 if !r.seen.insert(cursor.clone()) { fail .Invalid }
                 // Discovery has one deadline per project, across all pages.
-                if now >= r.discovery_end { return rejected(mut r, "Usage request timed out", true, now) }
+                if now >= r.discovery_end { return rejected(mut r, TIMED_OUT, true, now) }
                 let remaining = std.num.min(DISCOVERY_MS, (r.discovery_end - now).to_u64())
                 return fetch(mut r, .Sessions, .Cursor(cursor.clone()), remaining)
             }
@@ -343,6 +430,11 @@ priv fn rejected(mut r: Runtime, message: str, timeout: bool, now: i64) -> Step 
             Failure.File | Failure.Invalid => return failed(mut r, "Usage checkpoint failed"),
         }
     }
+    if r.stage == .Changed {
+        r.failure = .Some("changed session: $message")
+        later(mut r.changed, r.changes[r.index - 1])
+        return next_change(mut r, now) catch { Failure.File | Failure.Invalid => return failed(mut r, "Usage discovery failed") }
+    }
     let path = r.projects[r.index - 1].canonical.clone()
     let reason = "$path: $message"
     r.failure = .Some(reason.clone())
@@ -361,7 +453,6 @@ priv fn rejected(mut r: Runtime, message: str, timeout: bool, now: i64) -> Step 
 
 pub fn Runtime.advance(mut r: Runtime, ticket: u64, response: Response, now: i64) -> Step needs { Native } {
     if !r.running || r.ticket != ticket { return .Idle }
-    if r.moved { return failed(mut r, "Session ownership changed during usage sync") }
     match response {
         .Json(text) => process(mut r, text, now) catch {
             Failure.File => failed(mut r, "Usage checkpoint failed"),
@@ -374,6 +465,9 @@ pub fn Runtime.advance(mut r: Runtime, ticket: u64, response: Response, now: i64
                 return transfer_failed(mut r, "", false, true, now) catch {
                     Failure.File | Failure.Invalid => return failed(mut r, "Usage checkpoint failed"),
                 }
+            }
+            if r.stage == .Changed {
+                return next_change(mut r, now) catch { Failure.File | Failure.Invalid => return failed(mut r, "Usage discovery failed") }
             }
             rejected(mut r, "Usage request failed", false, now)
         },

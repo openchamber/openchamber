@@ -40,7 +40,7 @@ priv fn moved_neighbor() needs { Native } fails { Failure } {
     assert(right.sessions == 0.0 && right.subagents == 1.0 && right.prompts == 0.0 && right.steps == 3.0)
     assert(right.models[0].cost > 0.59999 && right.models[0].cost < 0.60001)
     let back = Move { source: "b", destination: "a", session: item.session.clone() }
-    let bounds = h.sessionBounds.get("s") ?? fail .Invalid
+    let bounds = known_bounds(h).get("s") ?? fail .Invalid
     transfer(mut h,back,entries,bounds,at + 1)?
     let .Some(after) = h.days.get_view(key) else { fail .Invalid }
     assert(!after.contains("b"))
@@ -71,7 +71,9 @@ priv fn resume_transfer() needs { Native, std.sys.Fs, std.sys.Env } fails { Fail
     let r = Runtime.new(dir,"UTC",now)
     sync(mut r,2,true)?
     let h = load(dir,"UTC",.None)?.history
-    h.sessionProjects.insert("t","a")
+    let owners: Map<str, str> = known_owners(h)
+    owners.insert("t","a")
+    h.sessionProjects = .Some(move owners)
     assert(lock(dir,1) == 1)
     save(dir,h)?
     assert(lock(dir,0) == 0)
@@ -83,15 +85,16 @@ priv fn resume_transfer() needs { Native, std.sys.Fs, std.sys.Env } fails { Fail
     assert(second.source is .Messages { session, .. } && session == "t")
     r.stop()
     let saved = load(dir,"UTC",.None)?.history
-    assert(saved.sessionProjects.lookup("s") == .Some("b") && saved.sessionProjects.lookup("t") == .Some("a"))
+    assert(known_owners(saved).lookup("s") == .Some("b") && known_owners(saved).lookup("t") == .Some("a"))
     let .Some(rows) = saved.days.get_view("2026-11-03") else { fail .Invalid }
     assert(rows.get_view("b") is .Some(b) && b.steps == 1.0)
     assert(rows.get_view("a") is .Some(a) && a.steps == 1.0)
     let resume = Runtime.new(dir,"UTC",now)
     let next = pending_move(mut resume,now + 20000)?
     assert(next.source is .Messages { session, .. } && session == "t")
-    resume.event("session.moved",now + 20001)
-    assert(resume.advance(next.ticket,.Missing,now + 20002) is .Done(reply) && reply.status == 502)
+    resume.event("session.moved","s",now + 20001)
+    resume.stop()
+    resume = Runtime.new(dir,"UTC",now)
     let retry = pending_move(mut resume,now + 20003)?
     assert(retry.source is .Messages { session, .. } && session == "t")
     resume.stop()

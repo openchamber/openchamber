@@ -62,7 +62,7 @@ priv struct Window {
 }
 
 // Validate all calendar operations before changing any rows in the piece.
-priv fn apply(mut h: History, id: str, mut w: Window) -> bool needs { Native } fails { Failure } {
+priv fn apply(mut h: History, id: str, mut w: Window, wrote: bool) -> bool needs { Native } fails { Failure } {
     let lo = if w.from is .Some(ms) { day_key(h.timeZone, ms)? } else { "" }
     let cursor = day_key(h.timeZone, w.cursor)?
     let base: Map<str, Day> = h.baselines.get(id) ?? Map.new()
@@ -72,7 +72,7 @@ priv fn apply(mut h: History, id: str, mut w: Window) -> bool needs { Native } f
         }
     }
     let state = h.projects.get(id) catch { std.NotFound { .. } => { fail .Invalid } }
-    let changed = state.cursor.value != .Some(w.cursor.to_f64())
+    let changed = wrote || state.cursor.value != .Some(w.cursor.to_f64())
     for date in w.reads.keys_view() {
         let .Some(read) = w.reads.lookup(date) else { continue }
         let prior = base.lookup(date)

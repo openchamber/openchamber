@@ -386,10 +386,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/quota/accounts/usage", 1295, read)?
         b.add_with_plan(http.Method.Get, "/api/quota/extensions", 1296, read)?
         b.add_with_plan(http.Method.Get, "/api/quota/{provider}/limit-resets", 1297, read)?
-        b.add_with_plan(http.Method.Post, "/api/quota/{provider}/limit-reset/use", 1298, .Worker { max_bytes: .Some(16384) })?
+        b.add_with_plan(http.Method.Post, "/api/quota/{provider}/limit-reset/use", 1298, .Worker { max_bytes: .Some(1048576) })?
         b.add_with_plan(http.Method.Get, "/api/notifications/channels", 194, read)?
         b.add_with_plan(http.Method.Get, "/api/usage-history", 195, read)?
-        b.add_with_plan(http.Method.Post, "/api/usage-history/sync", 1299, read)?
+        b.add_with_plan(http.Method.Post, "/api/usage-history/sync", 1299, write)?
         b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}", 1250, read)?
         b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, .Worker { max_bytes: .Some(4194304) })?
         b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, write)?
@@ -522,10 +522,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/openchamber/message-search/sessions", 71, read)?
         b.add_with_plan(http.Method.Get, "/api/openchamber/message-search/status", 72, read)?
         b.add_with_plan(http.Method.Delete, "/api/openchamber/message-search/index", 73, read)?
-        let push_write = http.BodyPlan.Worker { max_bytes: .Some(16384) }
+        let push_write = http.BodyPlan.Worker { max_bytes: .Some(52428800) }
         b.add(http.Method.Get, "/api/notifications/stream", 1760)?
         b.add_with_plan(http.Method.Post, "/api/notifications/emit", 1761, push_write)?
-        b.add_with_plan(http.Method.Post, "/api/notifications/auto-accept", 1762, write)?
+        b.add_with_plan(http.Method.Post, "/api/notifications/auto-accept", 1762, push_write)?
         b.add_with_plan(http.Method.Put, "/api/notifications/channels/{id}/account", 1763, push_write)?
         b.add_with_plan(http.Method.Delete, "/api/notifications/channels/{id}/account", 1764, push_write)?
         b.add_with_plan(http.Method.Get, "/api/push/vapid-public-key", 1540, read)?
@@ -725,12 +725,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             notices.push(r#"{"type":"openchamber:themes-changed","properties":{}}"#)
         }
         let watched = pages.with_mutex { mut p => p.desktop_notices.enabled || !p.browser_commands.beats.is_empty() || !p.notice_streams.is_empty() }
-        let online = events.with { mut feeds =>
-            for feed in mut feeds { if !feed.sockets.is_empty() { return true } }
-            false
-        }
         let (queued,scheduled,agent,visible) = queue.with_mutex { mut owner =>
-            owner.agent.watched = watched || online
             let focused = !merges.is_empty() && notice_visible(owner,machine_time())
             (queue_drain(mut owner, config),std.mem.take(mut owner.schedule_notices),std.mem.take(mut owner.agent.frames),focused)
         }
@@ -744,6 +739,12 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         for notice in notices { changes.push(notice.clone()) }
         for frame in pages.with_mutex({ mut p => std.mem.take(mut p.space_frames) }) { changes.push(frame.clone()) }
+        pages.with_mutex { mut p =>
+            for frame in activity_news(mut p) { changes.push(frame.clone()) }
+            if p.activity.cooling() { lively = true }
+            notice_share(mut p,changes)
+            notice_share(mut p,queued)
+        }
         // Global replay already gets these through queued.
         for frame in control_frames(queued) { notices.push(frame.clone()) }
         // A scheduled run can create or remove its worktree.
@@ -1080,6 +1081,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50 {
             head.headers.set("cache-control", if _meta.route_id == 100 && status == 200 { "no-cache" } else { "no-store" }) ?? ()
         }
+        if quota_kept(_meta.route_id, status) { head.headers.remove("cache-control") }
         if _meta.route_id == 220 && status == 200 { head.headers.set("cache-control", "no-store") ?? () }
         if _meta.route_id == 25 { head.headers.set("cache-control", "no-store, no-transform") ?? () }
         if plugin_config_route(_meta.route_id) { head.headers.set("cache-control", "no-store") ?? () }
@@ -1161,7 +1163,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         let browser = pages.with_mutex { mut p =>
             if p.calls.lookup(meta.conn_id.slot) is .Some(ticket) { ticket.browser } else { 0 }
         }
-        if meta.route_id == 1760 { return notice_open(meta,pages) }
+        if meta.route_id == 1760 { return notice_open(meta,req,config,pages) }
         if meta.route_id == 407 || meta.route_id == 650 {
             return browser_callbacks(meta,req,config,pages)
         }

@@ -123,10 +123,6 @@ func SameEntry(dir int, name string, fd int) bool {
 	var b unix.Stat_t
 	return syscall.Fstat(fd, &a) == nil && unix.Fstatat(dir, name, &b, unix.AT_SYMLINK_NOFOLLOW) == nil && a.Dev == b.Dev && a.Ino == b.Ino
 }
-func ReadKey(path string) (*os.File, error) { return os.OpenFile(path, os.O_RDONLY|Safe, 0) }
-func KeyOwner(f *os.File, info os.FileInfo) bool {
-	return info.Mode().Perm()&0077 == 0 && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid())
-}
 func RelayFile(root *os.Root, name string) (*os.File, error) {
 	return root.OpenFile(name, os.O_RDONLY|Safe, 0)
 }

@@ -6,6 +6,7 @@ import "C"
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
@@ -23,12 +24,17 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 )
 
+// One message: to a browser, to a phone, or to the relay when Path names its
+// address. A relay message has its signature in the body already.
 type pushRequest struct {
-	Relay      bool
+	Path       string
+	Proxy      string
 	Background bool
 	Phone      bool
 	Target     struct {
@@ -37,8 +43,7 @@ type pushRequest struct {
 	Config struct {
 		PublicKey, PrivateKey, Subject, P8, TeamID, KeyID, BundleID, Environment string
 	}
-	DeadlineAt *int64
-	Body       json.RawMessage
+	Body json.RawMessage
 }
 
 var badPush = errors.New("invalid push input")
@@ -159,6 +164,7 @@ func webRequest(p pushRequest) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+	req.Header["User-Agent"] = nil
 	req.Header.Set("Authorization", "vapid t="+jwt+", k="+p.Config.PublicKey)
 	req.Header.Set("Content-Encoding", "aes128gcm")
 	req.Header.Set("Content-Type", "application/octet-stream")
@@ -235,6 +241,7 @@ func phoneRequest(p pushRequest) (*http.Request, error) {
 	if cfg.BundleID == "" {
 		cfg.BundleID = "com.openchamber.app"
 	}
+	req.Header["User-Agent"] = nil
 	req.Header.Set("Authorization", "bearer "+jwt)
 	req.Header.Set("apns-topic", cfg.BundleID)
 	if p.Background {
@@ -257,64 +264,103 @@ func phoneRequest(p pushRequest) (*http.Request, error) {
 	return req, nil
 }
 
-// Only result codes cross back to Blood. Never log provider errors, request
-// URLs, response bodies, or headers.
-//
-//export ocpush_post
-func ocpush_post(frame *C.char) C.int {
-	var p pushRequest
-	if json.Unmarshal([]byte(C.GoString(frame)), &p) != nil {
-		return 0
+// What became of a message. Code 1 is delivered, 2 is a dead address, 0 is
+// anything else. The relay answers about each token instead.
+type pushResult struct {
+	Code  int             `json:"code"`
+	Reply json.RawMessage `json:"reply,omitempty"`
+}
+
+// A shutdown ends every send that is still waiting.
+var (
+	pushLifeMu   sync.Mutex
+	pushLife     context.Context
+	pushLifeDone context.CancelFunc
+)
+
+func pushContext() context.Context {
+	pushLifeMu.Lock()
+	defer pushLifeMu.Unlock()
+	if pushLife == nil {
+		pushLife, pushLifeDone = context.WithCancel(context.Background())
+	}
+	return pushLife
+}
+
+func pushStop() {
+	pushLifeMu.Lock()
+	defer pushLifeMu.Unlock()
+	if pushLife != nil {
+		pushLifeDone()
+		pushLife = nil
+	}
+}
+
+func pushOne(p pushRequest) (out pushResult) {
+	if p.Path != "" {
+		out.Reply, _ = relayPost(p.Path, p.Proxy, p.Body)
+		return
 	}
 	build := webRequest
 	if p.Phone {
 		if !directAPNS(&p) {
-			return 0
+			return
 		}
 		build = phoneRequest
 	}
 	req, err := build(p)
 	if err != nil {
-		return 0
+		return
 	}
-	client, err := pushClient(req)
-	if err != nil {
-		return 0
-	}
+	client := pushClient(p.Phone, false)
 	defer client.CloseIdleConnections()
-	if p.DeadlineAt != nil && time.Now().UnixMilli() > *p.DeadlineAt {
-		return 3
-	}
-	res, err := client.Do(req)
+	res, err := client.Do(req.WithContext(pushContext()))
 	if err != nil {
-		return 0
+		return
 	}
 	defer res.Body.Close()
-	if p.Phone && res.ProtoMajor != 2 {
+	switch {
+	case p.Phone && res.ProtoMajor != 2:
+	case res.StatusCode == 410, !p.Phone && res.StatusCode == 404:
+		out.Code = 2
+	case p.Phone && res.StatusCode == 200, !p.Phone && res.StatusCode >= 200 && res.StatusCode < 300:
+		out.Code = 1
+	case p.Phone:
+		var response struct{ Reason string }
+		data, err := io.ReadAll(io.LimitReader(res.Body, 4097))
+		if err == nil && len(data) <= 4096 && json.Unmarshal(data, &response) == nil {
+			switch response.Reason {
+			case "BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic":
+				out.Code = 2
+			}
+		}
+	}
+	return
+}
+
+// Sends every message at once, so a slow service holds up nobody else. Only
+// result codes and relay answers cross back to Blood. Never log provider
+// errors, request URLs, response bodies, or headers.
+//
+//export ocpush_send
+func ocpush_send(frame *C.char, out *C.uchar, size C.ulonglong) C.int {
+	if C.GoString(frame) == `"stop"` {
+		pushStop()
 		return 0
 	}
-	if res.StatusCode == 410 {
-		return 2
+	var list []pushRequest
+	if json.Unmarshal([]byte(C.GoString(frame)), &list) != nil {
+		return -1
 	}
-	if !p.Phone {
-		if res.StatusCode == 404 {
-			return 2
-		}
-		if res.StatusCode >= 200 && res.StatusCode < 300 {
-			return 1
-		}
-		return 0
+	results := make([]pushResult, len(list))
+	var wait sync.WaitGroup
+	for i, p := range list {
+		wait.Go(func() { results[i] = pushOne(p) })
 	}
-	if res.StatusCode == 200 {
-		return 1
+	wait.Wait()
+	data, err := json.Marshal(results)
+	if err != nil || len(data) > int(size) {
+		return -1
 	}
-	var response struct{ Reason string }
-	data, err := io.ReadAll(io.LimitReader(res.Body, 4097))
-	if err == nil && len(data) <= 4096 && json.Unmarshal(data, &response) == nil {
-		switch response.Reason {
-		case "BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic":
-			return 2
-		}
-	}
-	return 0
+	return C.int(copy(unsafe.Slice((*byte)(unsafe.Pointer(out)), int(size)), data))
 }

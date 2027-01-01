@@ -37,12 +37,14 @@ priv fn notice_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
     .Proceed
 }
 
-priv fn notice_open(meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
-    needs { http.SseHub, std.sys.Random, std.sys.Clock } {
-    // Web puts the session cookie here. No client reads it, so send an id
-    // that opens nothing.
+priv fn notice_open(meta: http.RequestMeta, req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
+    needs { http.SseHub, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
+    // The window gets back its own session. The server's own key has none, and
+    // that key never leaves the server.
+    let port = pages.with_mutex { mut p => p.diagnostic_port }
     let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Abort)
-    let ready = "{\"type\":\"openchamber:notification-stream-ready\",\"properties\":{\"uiToken\":\"$id\"}}"
+    if !authorized(request_headers(req) ?? return .Abort,config.token) && ui_token(config,req,port) is .Some((token,_)) { id = token }
+    let ready = "{\"type\":\"openchamber:notification-stream-ready\",\"properties\":{\"uiToken\":${std.json.encode(id)}}}"
     let now = std.sys.Clock.now()
     let full = pages.with_mutex { mut p =>
         if p.notice_streams.len() >= NOTICE_STREAMS { return true }
@@ -100,6 +102,22 @@ priv fn notice_broadcast(mut p: Pages, source: str, now: u64) needs { http.SseHu
     p.notice_streams.for_each { request, _stream => open.push(request) }
     for request in open {
         if !notice_write(mut p,request,frame,now) { let _ = p.notice_streams.remove(request) }
+    }
+}
+
+// The notification stream carries everything windows hear.
+priv fn notice_share(mut p: Pages, frames: Vec<str>) needs { http.SseHub, std.sys.Clock } {
+    if frames.is_empty() || p.notice_streams.is_empty() { return }
+    let now = std.sys.Clock.now()
+    let open: Vec<u64> = []
+    p.notice_streams.for_each { request, _stream => open.push(request) }
+    for request in open {
+        for frame in frames {
+            if !notice_write(mut p,request,frame,now) {
+                let _ = p.notice_streams.remove(request)
+                break
+            }
+        }
     }
 }
 

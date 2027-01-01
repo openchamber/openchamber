@@ -1,0 +1,3680 @@
+{
+  "claude": {
+    "credentials": [
+      {
+        "id": "cred_claude",
+        "integrationID": "anthropic",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "oauth",
+          "methodID": "oauth",
+          "access": "invented-claude-access",
+          "refresh": "invented-claude-refresh",
+          "expires": 4102444800000,
+          "metadata": {
+            "accountID": "acct_claude123"
+          }
+        }
+      }
+    ],
+    "files": {
+      "home/.claude/.credentials.json": {
+        "mcpOAuth": {
+          "linear|abc": {
+            "accessToken": "invented-unrelated-mcp-token"
+          }
+        },
+        "claudeAiOauth": {
+          "accessToken": "invented-claude-file-access",
+          "refreshToken": "invented-claude-file-refresh",
+          "expiresAt": 4102444800000,
+          "subscriptionType": "max"
+        }
+      }
+    },
+    "variants": [
+      {
+        "name": "limits session weekly model and extra usage",
+        "answers": {
+          "GET https://api.anthropic.com/api/oauth/usage": {
+            "status": 200,
+            "json": {
+              "limits": [
+                {
+                  "kind": "session",
+                  "group": "session",
+                  "percent": 5,
+                  "resets_at": "2100-01-01T00:00:00.000Z",
+                  "scope": null,
+                  "is_active": true
+                },
+                {
+                  "kind": "weekly_all",
+                  "group": "weekly",
+                  "percent": 4,
+                  "resets_at": "2100-01-01T00:00:00.000Z",
+                  "scope": null,
+                  "is_active": false
+                },
+                {
+                  "kind": "weekly_scoped",
+                  "group": "weekly",
+                  "percent": 12,
+                  "resets_at": "2100-01-01T00:00:00.000Z",
+                  "scope": {
+                    "model": {
+                      "id": null,
+                      "display_name": "Fable"
+                    },
+                    "surface": null
+                  },
+                  "is_active": false
+                }
+              ],
+              "spend": {
+                "used": {
+                  "amount_minor": 250,
+                  "currency": "USD",
+                  "exponent": 2
+                },
+                "limit": {
+                  "amount_minor": 10000,
+                  "currency": "USD",
+                  "exponent": 2
+                },
+                "percent": 2.5,
+                "enabled": true
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "legacy five hour and seven day windows",
+        "answers": {
+          "GET https://api.anthropic.com/api/oauth/usage": {
+            "status": 200,
+            "json": {
+              "five_hour": {
+                "utilization": 5,
+                "resets_at": "2100-01-01T00:00:00.000Z"
+              },
+              "seven_day": {
+                "utilization": 4,
+                "resets_at": "2100-01-01T00:00:00.000Z"
+              },
+              "seven_day_opus": null,
+              "seven_day_sonnet": null,
+              "spend": {
+                "used": {
+                  "amount_minor": 0,
+                  "currency": "USD",
+                  "exponent": 2
+                },
+                "limit": {
+                  "amount_minor": 10000,
+                  "currency": "USD",
+                  "exponent": 2
+                },
+                "percent": 0,
+                "enabled": false
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "limits with euro extra usage",
+        "answers": {
+          "GET https://api.anthropic.com/api/oauth/usage": {
+            "status": 200,
+            "json": {
+              "limits": [
+                {
+                  "kind": "session",
+                  "percent": 42,
+                  "resets_at": "2100-01-01T00:00:00.000Z",
+                  "scope": null
+                },
+                {
+                  "kind": "weekly_all",
+                  "percent": 18,
+                  "resets_at": "2100-01-01T00:00:00.000Z",
+                  "scope": null
+                }
+              ],
+              "spend": {
+                "used": {
+                  "amount_minor": 1250,
+                  "currency": "EUR",
+                  "exponent": 2
+                },
+                "limit": {
+                  "amount_minor": 10000,
+                  "currency": "EUR",
+                  "exponent": 2
+                },
+                "percent": 12.5,
+                "enabled": true
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "cline-pass": {
+    "credentials": [
+      {
+        "id": "cred_cline",
+        "integrationID": "cline-pass",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-cline-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "five hour weekly monthly windows",
+        "answers": {
+          "GET https://api.cline.bot/api/v1/users/me/plan/usage-limits": {
+            "status": 200,
+            "json": {
+              "data": {
+                "limits": [
+                  {
+                    "type": "five_hour",
+                    "percentUsed": 43,
+                    "resetsAt": "2100-01-01T00:00:00.000Z"
+                  },
+                  {
+                    "type": "weekly",
+                    "percentUsed": 17,
+                    "resetsAt": "2100-01-01T00:00:00.000Z"
+                  },
+                  {
+                    "type": "monthly",
+                    "percentUsed": 8,
+                    "resetsAt": "2100-01-01T00:00:00.000Z"
+                  }
+                ]
+              },
+              "success": true
+            }
+          }
+        }
+      },
+      {
+        "name": "numeric string percentages",
+        "answers": {
+          "GET https://api.cline.bot/api/v1/users/me/plan/usage-limits": {
+            "status": 200,
+            "json": {
+              "data": {
+                "limits": [
+                  {
+                    "type": "five_hour",
+                    "percentUsed": "51",
+                    "resetsAt": "2100-01-01T00:00:00.000Z"
+                  },
+                  {
+                    "type": "weekly",
+                    "percentUsed": "0"
+                  },
+                  {
+                    "type": "monthly",
+                    "percentUsed": "12.5",
+                    "resetsAt": "2100-01-01T00:00:00.000Z"
+                  }
+                ]
+              },
+              "success": true
+            }
+          }
+        }
+      }
+    ]
+  },
+  "codex": {
+    "credentials": [
+      {
+        "id": "cred_codex",
+        "integrationID": "openai",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "oauth",
+          "methodID": "chatgpt-browser",
+          "access": "invented-codex-access",
+          "refresh": "invented-codex-refresh",
+          "expires": 4102444800000,
+          "metadata": {
+            "accountID": "acct_codex123"
+          }
+        }
+      }
+    ],
+    "files": {
+      "home/.codex/auth.json": {
+        "auth_mode": "chatgpt",
+        "tokens": {
+          "access_token": "invented-codex-cli-access",
+          "refresh_token": "invented-codex-cli-refresh",
+          "account_id": "acct_codex_cli"
+        }
+      }
+    },
+    "variants": [
+      {
+        "name": "plus five hour weekly windows and credit balance",
+        "answers": {
+          "GET https://chatgpt.com/backend-api/wham/usage": {
+            "status": 200,
+            "json": {
+              "account_id": "acct_codex123",
+              "email": "work@example.com",
+              "plan_type": "plus",
+              "rate_limit": {
+                "primary_window": {
+                  "used_percent": 10,
+                  "limit_window_seconds": 18000,
+                  "reset_at": 4102444800
+                },
+                "secondary_window": {
+                  "used_percent": 20,
+                  "limit_window_seconds": 604800,
+                  "reset_at": 4102444800
+                }
+              },
+              "credits": {
+                "balance": 62500.5,
+                "unlimited": false
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "business usd spend control",
+        "answers": {
+          "GET https://chatgpt.com/backend-api/wham/usage": {
+            "status": 200,
+            "json": {
+              "account_id": "acct_codex123",
+              "plan_type": "business",
+              "rate_limit": null,
+              "credits": {
+                "has_credits": true,
+                "balance": null,
+                "unlimited": false
+              },
+              "spend_control": {
+                "individual_limit": {
+                  "unit": "usd",
+                  "limit": 150,
+                  "used": 8.104,
+                  "remaining": 141.896,
+                  "used_percent": 5,
+                  "remaining_percent": 95
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "weekly only window and unlimited credits",
+        "answers": {
+          "GET https://chatgpt.com/backend-api/wham/usage": {
+            "status": 200,
+            "json": {
+              "account_id": "acct_codex123",
+              "plan_type": "pro",
+              "rate_limit": {
+                "primary_window": {
+                  "used_percent": 3,
+                  "limit_window_seconds": 604800,
+                  "reset_at": 4102444800
+                },
+                "secondary_window": null
+              },
+              "credits": {
+                "balance": null,
+                "unlimited": true
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "credits spend control in credits",
+        "answers": {
+          "GET https://chatgpt.com/backend-api/wham/usage": {
+            "status": 200,
+            "json": {
+              "account_id": "acct_codex123",
+              "plan_type": "team",
+              "rate_limit": null,
+              "credits": {
+                "balance": null,
+                "unlimited": false
+              },
+              "spend_control": {
+                "individual_limit": {
+                  "unit": "credits",
+                  "limit": 7500,
+                  "used": 2674.8724080324173,
+                  "remaining": 4825.127591967583,
+                  "used_percent": 36,
+                  "remaining_percent": 64
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "cursor": {
+    "credentials": [
+      {
+        "id": "cred_cursor",
+        "integrationID": "cursor",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-cursor-key"
+        }
+      }
+    ],
+    "files": {
+      "data/quota/cursor.json": {
+        "accessToken": "header.eyJzdWIiOiJhdXRoMHx1c2VyX3Rlc3QiLCJleHAiOjQxMDI0NDQ4MDB9.signature",
+        "refreshToken": "invented-cursor-refresh"
+      }
+    },
+    "variants": [
+      {
+        "name": "pro plan with credits balance",
+        "answers": {
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage": {
+            "status": 200,
+            "json": {
+              "enabled": true,
+              "billingCycleEnd": 4102444800000,
+              "planUsage": {
+                "totalPercentUsed": 42,
+                "totalSpend": 2300,
+                "autoPercentUsed": 12,
+                "apiPercentUsed": 30,
+                "limit": 10000,
+                "remaining": 5800
+              }
+            }
+          },
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo": {
+            "status": 200,
+            "json": {
+              "planInfo": {
+                "planName": "Pro",
+                "billingCycleEnd": 4102444800000,
+                "price": "$20"
+              }
+            }
+          },
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance": {
+            "status": 200,
+            "json": {
+              "balanceCents": 1234,
+              "totalBalanceCents": 1234,
+              "amountCents": 1234
+            }
+          },
+          "POST https://api2.cursor.sh/oauth/token": {
+            "status": 200,
+            "json": {
+              "access_token": "header.eyJzdWIiOiJhdXRoMHx1c2VyX3Rlc3QiLCJleHAiOjQxMDI0NDQ4MDB9.signature"
+            }
+          }
+        }
+      },
+      {
+        "name": "enterprise request limits and team spend",
+        "answers": {
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage": {
+            "status": 200,
+            "json": {
+              "billingCycleStart": "4102444800000",
+              "billingCycleEnd": "4102444800000",
+              "displayThreshold": 100
+            }
+          },
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo": {
+            "status": 200,
+            "json": {
+              "planInfo": {
+                "planName": "Enterprise",
+                "price": "Custom",
+                "billingCycleEnd": 4102444800000
+              }
+            }
+          },
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance": {
+            "status": 200,
+            "json": {
+              "totalBalanceCents": 5000
+            }
+          },
+          "GET https://api2.cursor.sh/auth/full_stripe_profile": {
+            "status": 200,
+            "json": {
+              "teamId": 424242,
+              "isTeamMember": true,
+              "membershipType": "enterprise"
+            }
+          },
+          "GET https://api2.cursor.sh/auth/usage": {
+            "status": 200,
+            "json": {
+              "startOfMonth": "2026-08-01",
+              "gpt-4o": {
+                "numRequests": 120,
+                "maxRequestUsage": 500
+              },
+              "gpt-4": {
+                "numRequests": 590,
+                "maxRequestUsage": 1000
+              }
+            }
+          },
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetHardLimit": {
+            "status": 200,
+            "json": {
+              "hardLimit": 12500,
+              "hardLimitPerUser": 250
+            }
+          },
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetTeamSpend": {
+            "status": 200,
+            "json": {
+              "teamMemberSpend": [
+                {
+                  "userId": 999999,
+                  "spendCents": 100
+                },
+                {
+                  "userId": 424242,
+                  "spendCents": 672
+                }
+              ]
+            }
+          },
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetMe": {
+            "status": 200,
+            "json": {
+              "userId": 424242,
+              "email": "me@example.com",
+              "teamId": 424242,
+              "isEnterpriseUser": true
+            }
+          }
+        }
+      },
+      {
+        "name": "enterprise dashboard usage summary fallback",
+        "answers": {
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage": {
+            "status": 200,
+            "json": {
+              "billingCycleStart": "4102444800000",
+              "billingCycleEnd": "4102444800000",
+              "displayThreshold": 100
+            }
+          },
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo": {
+            "status": 200,
+            "json": {
+              "planInfo": {
+                "planName": "Enterprise",
+                "price": "Custom",
+                "billingCycleEnd": 4102444800000
+              }
+            }
+          },
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance": {
+            "status": 200,
+            "json": {
+              "amountCents": 0
+            }
+          },
+          "GET https://api2.cursor.sh/auth/full_stripe_profile": {
+            "status": 200,
+            "json": {
+              "teamId": 424242,
+              "isTeamMember": true,
+              "membershipType": "enterprise"
+            }
+          },
+          "GET https://api2.cursor.sh/auth/usage": {
+            "status": 200,
+            "json": {
+              "startOfMonth": "2026-08-01",
+              "gpt-4": {
+                "numRequests": 90,
+                "maxRequestUsage": null
+              }
+            }
+          },
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetHardLimit": {
+            "status": 200,
+            "json": {
+              "hardLimit": 12500,
+              "hardLimitPerUser": 250
+            }
+          },
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetTeamSpend": {
+            "status": 200,
+            "json": {
+              "teamMemberSpend": [
+                {
+                  "userId": 424242,
+                  "spendCents": 0
+                }
+              ]
+            }
+          },
+          "POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetMe": {
+            "status": 200,
+            "json": {
+              "userId": 424242,
+              "email": "me@example.com",
+              "teamId": 424242,
+              "isEnterpriseUser": true
+            }
+          },
+          "GET https://cursor.com/api/usage-summary": {
+            "status": 200,
+            "json": {
+              "billingCycleEnd": "2100-01-01T00:00:00.000Z",
+              "individualUsage": {
+                "overall": {
+                  "enabled": true,
+                  "used": 1234,
+                  "limit": 15000
+                }
+              },
+              "teamUsage": {
+                "pooled": {
+                  "enabled": true,
+                  "used": 800000,
+                  "limit": 1000000
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "deepinfra": {
+    "credentials": [
+      {
+        "id": "cred_deepinfra",
+        "integrationID": "deepinfra",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-deepinfra-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "ready credits minus recent usage",
+        "answers": {
+          "GET https://api.deepinfra.com/v1/me?checklist=true": {
+            "status": 200,
+            "json": {
+              "uid": "test-user",
+              "checklist": {
+                "stripe_balance": -50.75,
+                "recent": 29.44,
+                "limit": null
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "blank recent usage counted as zero",
+        "answers": {
+          "GET https://api.deepinfra.com/v1/me?checklist=true": {
+            "status": 200,
+            "json": {
+              "uid": "test-user",
+              "checklist": {
+                "stripe_balance": -50.75,
+                "recent": "",
+                "limit": null
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "money owed when recent exceeds credit",
+        "answers": {
+          "GET https://api.deepinfra.com/v1/me?checklist=true": {
+            "status": 200,
+            "json": {
+              "uid": "test-user",
+              "checklist": {
+                "stripe_balance": -10,
+                "recent": 12.5,
+                "limit": null
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "deepseek": {
+    "credentials": [
+      {
+        "id": "cred_deepseek",
+        "integrationID": "deepseek",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-deepseek-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "usd string balance",
+        "answers": {
+          "GET https://api.deepseek.com/user/balance": {
+            "status": 200,
+            "json": {
+              "is_available": true,
+              "balance_infos": [
+                {
+                  "currency": "USD",
+                  "total_balance": "7.54",
+                  "granted_balance": "0.00",
+                  "topped_up_balance": "7.54"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "name": "cny string balance",
+        "answers": {
+          "GET https://api.deepseek.com/user/balance": {
+            "status": 200,
+            "json": {
+              "is_available": true,
+              "balance_infos": [
+                {
+                  "currency": "CNY",
+                  "total_balance": "100.00",
+                  "granted_balance": "0.00",
+                  "topped_up_balance": "100.00"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "name": "usd zero and positive cny",
+        "answers": {
+          "GET https://api.deepseek.com/user/balance": {
+            "status": 200,
+            "json": {
+              "is_available": true,
+              "balance_infos": [
+                {
+                  "currency": "CNY",
+                  "total_balance": "100.00",
+                  "granted_balance": "0.00",
+                  "topped_up_balance": "100.00"
+                },
+                {
+                  "currency": "USD",
+                  "total_balance": "0.00",
+                  "granted_balance": "0.00",
+                  "topped_up_balance": "0.00"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "name": "numeric usd balance",
+        "answers": {
+          "GET https://api.deepseek.com/user/balance": {
+            "status": 200,
+            "json": {
+              "is_available": true,
+              "balance_infos": [
+                {
+                  "currency": "USD",
+                  "total_balance": 12.5,
+                  "granted_balance": 0,
+                  "topped_up_balance": 12.5
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  },
+  "exe-dev": {
+    "credentials": [
+      {
+        "id": "cred_exedev",
+        "integrationID": "exe-dev",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-exe-key"
+        }
+      }
+    ],
+    "files": {
+      "data/quota/exe-dev.json": {
+        "usageToken": "invented-exe-token"
+      }
+    },
+    "variants": [
+      {
+        "name": "monthly credit allowance usage",
+        "answers": {
+          "POST https://exe.dev/exec": {
+            "status": 200,
+            "json": {
+              "allowance_spend_usd": 0.11,
+              "extra_spend_usd": 0,
+              "group": "day",
+              "month": "2026-09",
+              "monthly_allowance_usd": 20,
+              "period_end": "2100-01-01T00:00:00.000Z",
+              "period_start": "2026-09-01T00:00:00Z",
+              "total_cost_usd": 0.11,
+              "total_requests": 17
+            }
+          }
+        }
+      },
+      {
+        "name": "zero spend on monthly allowance",
+        "answers": {
+          "POST https://exe.dev/exec": {
+            "status": 200,
+            "json": {
+              "allowance_spend_usd": 0,
+              "extra_spend_usd": 0,
+              "group": "day",
+              "month": "2099-12",
+              "monthly_allowance_usd": 20,
+              "period_end": "2100-01-01T00:00:00.000Z",
+              "period_start": "2099-12-01T00:00:00Z",
+              "total_cost_usd": 0,
+              "total_requests": 0
+            }
+          }
+        }
+      }
+    ]
+  },
+  "hyper": {
+    "credentials": [
+      {
+        "id": "cred_hyper",
+        "integrationID": "hyper",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-hyper-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "integer hypercredit balance",
+        "answers": {
+          "GET https://hyper.charm.land/v1/credits": {
+            "status": 200,
+            "json": {
+              "balance": 100
+            }
+          }
+        }
+      },
+      {
+        "name": "fractional string hypercredit balance",
+        "answers": {
+          "GET https://hyper.charm.land/v1/credits": {
+            "status": 200,
+            "json": {
+              "balance": "25.5"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "zai-coding-plan": {
+    "credentials": [
+      {
+        "id": "cred_zai",
+        "integrationID": "zai-coding-plan",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-zai-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "tokens limits with gift reset list",
+        "answers": {
+          "GET https://api.z.ai/api/monitor/usage/quota/limit": {
+            "status": 200,
+            "json": {
+              "code": 200,
+              "msg": "success",
+              "success": true,
+              "data": {
+                "limits": [
+                  {
+                    "type": "TOKENS_LIMIT",
+                    "unit": 3,
+                    "number": 5,
+                    "percentage": 0
+                  },
+                  {
+                    "type": "TOKENS_LIMIT",
+                    "unit": 6,
+                    "number": 1,
+                    "percentage": 100,
+                    "nextResetTime": 4102444800000
+                  },
+                  {
+                    "type": "TIME_LIMIT",
+                    "unit": 5,
+                    "number": 1,
+                    "percentage": 0,
+                    "nextResetTime": 4102444800000
+                  }
+                ],
+                "level": "pro"
+              }
+            }
+          },
+          "GET https://api.z.ai/api/biz/customer-package-reset/list?targetType=PERSONAL": {
+            "status": 200,
+            "json": {
+              "code": 200,
+              "success": true,
+              "data": {
+                "targetType": "PERSONAL",
+                "fiveHourResets": [
+                  {
+                    "recordId": 387233,
+                    "expireTime": "2100-06-15 12:30:00",
+                    "available": false
+                  },
+                  {
+                    "recordId": 666002,
+                    "expireTime": "not-a-date",
+                    "available": true
+                  },
+                  {
+                    "recordId": 555501,
+                    "expireTime": "2100-06-15 12:30:00",
+                    "available": true,
+                    "grantType": "GLOBAL"
+                  }
+                ],
+                "weekResets": [
+                  {
+                    "recordId": 777003,
+                    "expireTime": "2100-03-01 08:00:00",
+                    "available": true
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "credit limits with plan level and gift resets",
+        "answers": {
+          "GET https://api.z.ai/api/monitor/usage/quota/limit": {
+            "status": 200,
+            "json": {
+              "code": 200,
+              "msg": "success",
+              "success": true,
+              "data": {
+                "limits": [
+                  {
+                    "type": "CREDIT_LIMIT",
+                    "unit": 3,
+                    "number": 5,
+                    "usage": 12000,
+                    "currentValue": 65,
+                    "remaining": 11934,
+                    "percentage": 1,
+                    "nextResetTime": 4102444800000
+                  },
+                  {
+                    "type": "CREDIT_LIMIT",
+                    "unit": 6,
+                    "number": 1,
+                    "usage": 60000,
+                    "currentValue": 65,
+                    "remaining": 59934,
+                    "percentage": 1,
+                    "nextResetTime": 4102444800000
+                  },
+                  {
+                    "type": "TIME_LIMIT",
+                    "unit": 5,
+                    "number": 1,
+                    "percentage": 0,
+                    "nextResetTime": 4102444800000
+                  }
+                ],
+                "level": "max"
+              }
+            }
+          },
+          "GET https://api.z.ai/api/biz/customer-package-reset/list?targetType=PERSONAL": {
+            "status": 200,
+            "json": {
+              "code": 200,
+              "success": true,
+              "data": {
+                "targetType": "PERSONAL",
+                "fiveHourResets": [
+                  {
+                    "recordId": 555501,
+                    "expireTime": "2100-06-15 12:30:00",
+                    "available": true,
+                    "grantType": "GLOBAL"
+                  }
+                ],
+                "weekResets": [
+                  {
+                    "recordId": 777003,
+                    "expireTime": "2100-03-01 08:00:00",
+                    "available": true
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "zhipuai-coding-plan": {
+    "credentials": [
+      {
+        "id": "cred_zhipu",
+        "integrationID": "zhipuai-coding-plan",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-zhipu-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "credit limits with mcp tools window",
+        "answers": {
+          "GET https://open.bigmodel.cn/api/monitor/usage/quota/limit": {
+            "status": 200,
+            "json": {
+              "code": 200,
+              "msg": "操作成功",
+              "success": true,
+              "data": {
+                "limits": [
+                  {
+                    "type": "CREDIT_LIMIT",
+                    "unit": 3,
+                    "number": 5,
+                    "usage": 2000,
+                    "currentValue": 900,
+                    "remaining": 1100,
+                    "percentage": 45,
+                    "nextResetTime": 4102444800000
+                  },
+                  {
+                    "type": "CREDIT_LIMIT",
+                    "unit": 6,
+                    "number": 1,
+                    "usage": 10000,
+                    "currentValue": 6000,
+                    "remaining": 4000,
+                    "percentage": 60,
+                    "nextResetTime": 4102444800000
+                  },
+                  {
+                    "type": "TIME_LIMIT",
+                    "unit": 5,
+                    "number": 1,
+                    "percentage": 5,
+                    "nextResetTime": 4102444800000
+                  }
+                ],
+                "level": "lite"
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "legacy tokens limit",
+        "answers": {
+          "GET https://open.bigmodel.cn/api/monitor/usage/quota/limit": {
+            "status": 200,
+            "json": {
+              "code": 200,
+              "success": true,
+              "data": {
+                "limits": [
+                  {
+                    "type": "TOKENS_LIMIT",
+                    "unit": 3,
+                    "number": 5,
+                    "percentage": 30
+                  }
+                ],
+                "level": "max"
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "team plan fallback after missing personal plan",
+        "answers": {
+          "GET https://open.bigmodel.cn/api/monitor/usage/quota/limit": {
+            "status": 200,
+            "json": {
+              "code": 500,
+              "msg": "当前用户不存在coding plan",
+              "success": false
+            }
+          },
+          "GET https://open.bigmodel.cn/api/biz/customer/getCustomerInfo": {
+            "status": 200,
+            "json": {
+              "code": 200,
+              "success": true,
+              "data": {
+                "organizations": [
+                  {
+                    "organizationId": "org-team-1",
+                    "projects": [
+                      {
+                        "projectId": "proj-personal",
+                        "projectType": 1
+                      },
+                      {
+                        "projectId": "proj-team",
+                        "projectType": 2
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "GET https://open.bigmodel.cn/api/monitor/usage/quota/limit?type=2": {
+            "status": 200,
+            "json": {
+              "code": 200,
+              "msg": "操作成功",
+              "success": true,
+              "data": {
+                "limits": [
+                  {
+                    "type": "TOKENS_LIMIT",
+                    "unit": 3,
+                    "number": 5,
+                    "percentage": 42,
+                    "nextResetTime": 4102444800000
+                  },
+                  {
+                    "type": "TOKENS_LIMIT",
+                    "unit": 6,
+                    "number": 1,
+                    "percentage": 61,
+                    "nextResetTime": 4102444800000
+                  },
+                  {
+                    "type": "TIME_LIMIT",
+                    "unit": 5,
+                    "number": 1,
+                    "percentage": 5,
+                    "nextResetTime": 4102444800000
+                  }
+                ],
+                "level": "max"
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "kimi-for-coding": {
+    "credentials": [
+      {
+        "id": "cred_kimi",
+        "integrationID": "kimi-code-plan-cn",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-kimi-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "ratio usages five hour weekly monthly",
+        "answers": {
+          "GET https://api.kimi.com/coding/v1/usages": {
+            "status": 200,
+            "json": {
+              "limits": [
+                {
+                  "window": {
+                    "duration": 300,
+                    "timeUnit": "TIME_UNIT_MINUTE"
+                  },
+                  "detail": {
+                    "limit": "100",
+                    "used": "50",
+                    "remaining": "50",
+                    "resetTime": "2100-01-01T00:00:00.000Z"
+                  }
+                }
+              ],
+              "usages": {
+                "limit_5h": {
+                  "used_ratio": 0.495422,
+                  "reset_time": "2100-01-01T00:00:00Z"
+                },
+                "limit_7d": {
+                  "used_ratio": 0.25,
+                  "reset_time": "2100-01-01T00:00:00Z"
+                },
+                "limit_month_total": {
+                  "used_ratio": 0.2636,
+                  "reset_time": "2100-01-01T00:00:00Z"
+                },
+                "limit_month_code": {
+                  "used_ratio": 0.1907,
+                  "reset_time": "2100-01-01T00:00:00Z"
+                }
+              }
+            }
+          },
+          "GET https://api.moonshot.ai/v1/users/me/balance": {
+            "status": 200,
+            "json": {
+              "code": 0,
+              "status": true,
+              "data": {
+                "available_balance": 12.345
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "counted legacy usage and limits with remaining detail",
+        "answers": {
+          "GET https://api.kimi.com/coding/v1/usages": {
+            "status": 200,
+            "json": {
+              "usage": {
+                "limit": "100",
+                "used": "100",
+                "resetTime": "2100-01-01T00:00:00.000Z"
+              },
+              "limits": [
+                {
+                  "window": {
+                    "duration": 300,
+                    "timeUnit": "TIME_UNIT_MINUTE"
+                  },
+                  "detail": {
+                    "limit": "100",
+                    "remaining": "100",
+                    "resetTime": "2100-01-01T00:00:00.000Z"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "name": "counted remaining only weekly usage",
+        "answers": {
+          "GET https://api.kimi.com/coding/v1/usages": {
+            "status": 200,
+            "json": {
+              "usage": {
+                "limit": "2048",
+                "remaining": "512",
+                "resetTime": "2100-01-01T00:00:00.000Z"
+              },
+              "limits": []
+            }
+          }
+        }
+      },
+      {
+        "name": "zero five hour ratio with counted window",
+        "answers": {
+          "GET https://api.kimi.com/coding/v1/usages": {
+            "status": 200,
+            "json": {
+              "limits": [
+                {
+                  "window": {
+                    "duration": 300,
+                    "timeUnit": "TIME_UNIT_MINUTE"
+                  },
+                  "detail": {
+                    "limit": "100",
+                    "used": "34",
+                    "remaining": "66",
+                    "resetTime": "2100-01-01T00:00:00.000Z"
+                  }
+                }
+              ],
+              "usages": {
+                "limit_5h": {
+                  "used_ratio": 0,
+                  "reset_time": "2100-01-01T00:00:00Z"
+                },
+                "limit_month_total": {
+                  "used_ratio": 0.25,
+                  "reset_time": "2100-01-01T00:00:00Z"
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "openrouter": {
+    "credentials": [
+      {
+        "id": "cred_openrouter",
+        "integrationID": "openrouter",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-openrouter-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "documented monthly cap and spending",
+        "answers": {
+          "GET https://openrouter.ai/api/v1/key": {
+            "status": 200,
+            "json": {
+              "data": {
+                "label": "Default",
+                "limit": 30,
+                "limit_remaining": 25,
+                "limit_reset": "monthly",
+                "include_byok_in_limit": false,
+                "usage": 5,
+                "usage_daily": 1,
+                "usage_weekly": 3,
+                "usage_monthly": 5,
+                "byok_usage": 0,
+                "byok_usage_daily": 0,
+                "byok_usage_weekly": 0,
+                "byok_usage_monthly": 0,
+                "is_free_tier": false,
+                "is_management_key": false,
+                "is_provisioning_key": false,
+                "creator_user_id": "user-fixture",
+                "expires_at": null,
+                "rate_limit": null
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "daily cap with funded key counters",
+        "answers": {
+          "GET https://openrouter.ai/api/v1/key": {
+            "status": 200,
+            "json": {
+              "data": {
+                "usage": 3.17561396,
+                "usage_daily": 0.0000018,
+                "usage_weekly": 0.0000018,
+                "usage_monthly": 3.17561396,
+                "limit": 30,
+                "limit_remaining": 29.9999982,
+                "limit_reset": "daily",
+                "is_free_tier": true,
+                "is_management_key": false,
+                "include_byok_in_limit": false,
+                "byok_usage": 0
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "uncapped monthly credits and byok spending",
+        "answers": {
+          "GET https://openrouter.ai/api/v1/key": {
+            "status": 200,
+            "json": {
+              "data": {
+                "limit": null,
+                "limit_remaining": null,
+                "limit_reset": null,
+                "usage_monthly": 14.297788398,
+                "byok_usage_monthly": 212.345956722,
+                "include_byok_in_limit": false,
+                "is_management_key": false
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "weekly cap",
+        "answers": {
+          "GET https://openrouter.ai/api/v1/key": {
+            "status": 200,
+            "json": {
+              "data": {
+                "limit": 30,
+                "limit_remaining": 25,
+                "limit_reset": "weekly",
+                "usage_monthly": 5,
+                "byok_usage_monthly": 0,
+                "is_management_key": false
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "lifetime key limit",
+        "answers": {
+          "GET https://openrouter.ai/api/v1/key": {
+            "status": 200,
+            "json": {
+              "data": {
+                "limit": 30,
+                "limit_remaining": 25,
+                "limit_reset": null,
+                "usage_monthly": 5,
+                "byok_usage_monthly": 0,
+                "is_management_key": false
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "nano-gpt": {
+    "credentials": [
+      {
+        "id": "cred_nanogpt",
+        "integrationID": "nano-gpt",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-nanogpt-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "daily and weekly token quotas",
+        "answers": {
+          "GET https://nano-gpt.com/api/subscription/v1/usage": {
+            "status": 200,
+            "json": {
+              "state": "active",
+              "period": {
+                "currentPeriodEnd": 4102444800000
+              },
+              "limits": {
+                "dailyInputTokens": 1000,
+                "weeklyInputTokens": 10000
+              },
+              "dailyInputTokens": {
+                "used": 100,
+                "limit": 1000,
+                "limits": {
+                  "daily": 1000,
+                  "monthly": 30000
+                },
+                "percentUsed": 0.1,
+                "resetAt": 4102444800000,
+                "degraded": false
+              },
+              "weeklyInputTokens": {
+                "used": 2500,
+                "limit": 10000,
+                "limits": {
+                  "daily": 1428,
+                  "monthly": 40000
+                },
+                "percentUsed": 0.25,
+                "resetAt": 4102444800000,
+                "degraded": false
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "weekly only subscription",
+        "answers": {
+          "GET https://nano-gpt.com/api/subscription/v1/usage": {
+            "status": 200,
+            "json": {
+              "limits": {
+                "dailyInputTokens": null,
+                "weeklyInputTokens": 10000
+              },
+              "dailyInputTokens": null,
+              "weeklyInputTokens": {
+                "used": 2500,
+                "resetAt": 4102444800000
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "legacy daily and monthly windows in grace state",
+        "answers": {
+          "GET https://nano-gpt.com/api/subscription/v1/usage": {
+            "status": 200,
+            "json": {
+              "state": "grace",
+              "period": {
+                "currentPeriodEnd": 4102444800000
+              },
+              "daily": {
+                "percentUsed": 0.4,
+                "used": 40,
+                "limit": 100,
+                "limits": {
+                  "daily": 100,
+                  "monthly": 3000
+                },
+                "resetAt": 4102444800000,
+                "degraded": false
+              },
+              "monthly": {
+                "used": 50,
+                "limit": 100,
+                "limits": {
+                  "daily": null,
+                  "monthly": 100
+                },
+                "percentUsed": 0.5,
+                "resetAt": 4102444800000,
+                "degraded": false
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "degraded quotas with unknown usage",
+        "answers": {
+          "GET https://nano-gpt.com/api/subscription/v1/usage": {
+            "status": 200,
+            "json": {
+              "state": "active",
+              "limits": {
+                "dailyInputTokens": 1000,
+                "weeklyInputTokens": 10000
+              },
+              "dailyInputTokens": {
+                "used": null,
+                "percentUsed": null,
+                "resetAt": null,
+                "degraded": true
+              },
+              "weeklyInputTokens": {
+                "used": null,
+                "percentUsed": null,
+                "resetAt": null,
+                "degraded": true
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "github-copilot": {
+    "credentials": [
+      {
+        "id": "cred_copilot",
+        "integrationID": "github-copilot",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "oauth",
+          "methodID": "oauth",
+          "access": "invented-copilot-access",
+          "refresh": "invented-copilot-refresh",
+          "expires": 4102444800000,
+          "metadata": {
+            "enterpriseUrl": "https://ghe.example.com/"
+          }
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "business metered premium interactions",
+        "answers": {
+          "GET https://api.github.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "access_type_sku": "copilot_for_business_seat",
+              "copilot_plan": "business",
+              "can_signup_for_limited": false,
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "chat": {
+                  "entitlement": 100,
+                  "remaining": 80
+                },
+                "completions": {
+                  "entitlement": 1000,
+                  "remaining": 900
+                },
+                "premium_interactions": {
+                  "overage_count": 0,
+                  "overage_permitted": true,
+                  "percent_remaining": 65.1,
+                  "quota_remaining": 39078.5,
+                  "unlimited": false,
+                  "credits_used": 20910,
+                  "remaining": 39078,
+                  "entitlement": 60000,
+                  "has_quota": true
+                }
+              }
+            }
+          },
+          "GET https://api.ghe.example.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "access_type_sku": "copilot_for_business_seat",
+              "copilot_plan": "business",
+              "can_signup_for_limited": false,
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "chat": {
+                  "entitlement": 100,
+                  "remaining": 80
+                },
+                "completions": {
+                  "entitlement": 1000,
+                  "remaining": 900
+                },
+                "premium_interactions": {
+                  "overage_count": 0,
+                  "overage_permitted": true,
+                  "percent_remaining": 65.1,
+                  "quota_remaining": 39078.5,
+                  "unlimited": false,
+                  "credits_used": 20910,
+                  "remaining": 39078,
+                  "entitlement": 60000,
+                  "has_quota": true
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "pro plus percent remaining fallback",
+        "answers": {
+          "GET https://api.github.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "copilot_plan": "individual_pro",
+              "can_signup_for_limited": false,
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "premium_interactions": {
+                  "unlimited": false,
+                  "entitlement": 0,
+                  "remaining": 0,
+                  "percent_remaining": 75.5,
+                  "credits_used": 0,
+                  "has_quota": true
+                }
+              }
+            }
+          },
+          "GET https://api.ghe.example.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "copilot_plan": "individual_pro",
+              "can_signup_for_limited": false,
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "premium_interactions": {
+                  "unlimited": false,
+                  "entitlement": 0,
+                  "remaining": 0,
+                  "percent_remaining": 75.5,
+                  "credits_used": 0,
+                  "has_quota": true
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "max unlimited with credits used",
+        "answers": {
+          "GET https://api.github.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "copilot_plan": "individual_max",
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "premium_interactions": {
+                  "unlimited": true,
+                  "entitlement": -1,
+                  "remaining": -1,
+                  "credits_used": 3233,
+                  "has_quota": true
+                }
+              }
+            }
+          },
+          "GET https://api.ghe.example.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "copilot_plan": "individual_max",
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "premium_interactions": {
+                  "unlimited": true,
+                  "entitlement": -1,
+                  "remaining": -1,
+                  "credits_used": 3233,
+                  "has_quota": true
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "free limited signup",
+        "answers": {
+          "GET https://api.github.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "access_type_sku": "free_limited_copilot",
+              "can_signup_for_limited": true,
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "premium_interactions": {
+                  "unlimited": false,
+                  "entitlement": 50,
+                  "remaining": 50,
+                  "has_quota": true
+                }
+              }
+            }
+          },
+          "GET https://api.ghe.example.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "access_type_sku": "free_limited_copilot",
+              "can_signup_for_limited": true,
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "premium_interactions": {
+                  "unlimited": false,
+                  "entitlement": 50,
+                  "remaining": 50,
+                  "has_quota": true
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "github-copilot-addon": {
+    "credentials": [
+      {
+        "id": "cred_copilot_addon",
+        "integrationID": "github-copilot",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "oauth",
+          "methodID": "oauth",
+          "access": "invented-copilot-access",
+          "refresh": "invented-copilot-refresh",
+          "expires": 4102444800000,
+          "metadata": {
+            "enterpriseUrl": "https://ghe.example.com/"
+          }
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "business metered premium interactions",
+        "answers": {
+          "GET https://api.github.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "access_type_sku": "copilot_for_business_seat",
+              "copilot_plan": "business",
+              "can_signup_for_limited": false,
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "chat": {
+                  "entitlement": 100,
+                  "remaining": 80
+                },
+                "completions": {
+                  "entitlement": 1000,
+                  "remaining": 900
+                },
+                "premium_interactions": {
+                  "overage_count": 0,
+                  "overage_permitted": true,
+                  "percent_remaining": 65.1,
+                  "quota_remaining": 39078.5,
+                  "unlimited": false,
+                  "credits_used": 20910,
+                  "remaining": 39078,
+                  "entitlement": 60000,
+                  "has_quota": true
+                }
+              }
+            }
+          },
+          "GET https://api.ghe.example.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "access_type_sku": "copilot_for_business_seat",
+              "copilot_plan": "business",
+              "can_signup_for_limited": false,
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "chat": {
+                  "entitlement": 100,
+                  "remaining": 80
+                },
+                "completions": {
+                  "entitlement": 1000,
+                  "remaining": 900
+                },
+                "premium_interactions": {
+                  "overage_count": 0,
+                  "overage_permitted": true,
+                  "percent_remaining": 65.1,
+                  "quota_remaining": 39078.5,
+                  "unlimited": false,
+                  "credits_used": 20910,
+                  "remaining": 39078,
+                  "entitlement": 60000,
+                  "has_quota": true
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "pro plus percent remaining fallback",
+        "answers": {
+          "GET https://api.github.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "copilot_plan": "individual_pro",
+              "can_signup_for_limited": false,
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "premium_interactions": {
+                  "unlimited": false,
+                  "entitlement": 0,
+                  "remaining": 0,
+                  "percent_remaining": 75.5,
+                  "credits_used": 0,
+                  "has_quota": true
+                }
+              }
+            }
+          },
+          "GET https://api.ghe.example.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "copilot_plan": "individual_pro",
+              "can_signup_for_limited": false,
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "premium_interactions": {
+                  "unlimited": false,
+                  "entitlement": 0,
+                  "remaining": 0,
+                  "percent_remaining": 75.5,
+                  "credits_used": 0,
+                  "has_quota": true
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "max unlimited with credits used",
+        "answers": {
+          "GET https://api.github.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "copilot_plan": "individual_max",
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "premium_interactions": {
+                  "unlimited": true,
+                  "entitlement": -1,
+                  "remaining": -1,
+                  "credits_used": 3233,
+                  "has_quota": true
+                }
+              }
+            }
+          },
+          "GET https://api.ghe.example.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "copilot_plan": "individual_max",
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "premium_interactions": {
+                  "unlimited": true,
+                  "entitlement": -1,
+                  "remaining": -1,
+                  "credits_used": 3233,
+                  "has_quota": true
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "free limited signup",
+        "answers": {
+          "GET https://api.github.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "access_type_sku": "free_limited_copilot",
+              "can_signup_for_limited": true,
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "premium_interactions": {
+                  "unlimited": false,
+                  "entitlement": 50,
+                  "remaining": 50,
+                  "has_quota": true
+                }
+              }
+            }
+          },
+          "GET https://api.ghe.example.com/copilot_internal/user": {
+            "status": 200,
+            "json": {
+              "access_type_sku": "free_limited_copilot",
+              "can_signup_for_limited": true,
+              "quota_reset_date": "2100-01-01T00:00:00.000Z",
+              "quota_snapshots": {
+                "premium_interactions": {
+                  "unlimited": false,
+                  "entitlement": 50,
+                  "remaining": 50,
+                  "has_quota": true
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "minimax-coding-plan": {
+    "credentials": [
+      {
+        "id": "cred_minimax",
+        "integrationID": "minimax-coding-plan",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-minimax-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "token plan meters with weekly window",
+        "answers": {
+          "GET https://api.minimax.io/v1/token_plan/remains": {
+            "status": 200,
+            "json": {
+              "base_resp": {
+                "status_code": 0,
+                "status_msg": "success"
+              },
+              "model_remains": [
+                {
+                  "model_name": "MiniMax-M2",
+                  "current_interval_total_count": 1000,
+                  "current_interval_usage_count": 750,
+                  "current_interval_remaining_percent": 75,
+                  "current_interval_status": 1,
+                  "start_time": 4102426800000,
+                  "end_time": 4102444800000,
+                  "remains_time": 18000000,
+                  "current_weekly_total_count": 10000,
+                  "current_weekly_usage_count": 8000,
+                  "current_weekly_remaining_percent": 80,
+                  "current_weekly_status": 1,
+                  "weekly_start_time": 4101840000000,
+                  "weekly_end_time": 4102444800000,
+                  "weekly_remains_time": 604800000
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "name": "legacy coding plan fallback counted usage",
+        "answers": {
+          "GET https://api.minimax.io/v1/token_plan/remains": {
+            "status": 200,
+            "json": {
+              "base_resp": {
+                "status_code": 1004,
+                "status_msg": "cookie is missing, log in again"
+              }
+            }
+          },
+          "GET https://api.minimax.io/v1/api/openplatform/coding_plan/remains": {
+            "status": 200,
+            "json": {
+              "base_resp": {
+                "status_code": 0,
+                "status_msg": "success"
+              },
+              "model_remains": [
+                {
+                  "model_name": "general",
+                  "current_interval_total_count": 100,
+                  "current_interval_usage_count": 25,
+                  "current_interval_status": 1,
+                  "start_time": 4102426800000,
+                  "end_time": 4102444800000,
+                  "remains_time": 18000000,
+                  "current_weekly_total_count": 1000,
+                  "current_weekly_usage_count": 500,
+                  "current_weekly_status": 3,
+                  "weekly_start_time": 4101840000000,
+                  "weekly_end_time": 4102444800000,
+                  "weekly_remains_time": 604800000
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "name": "legacy coding plan percentage only",
+        "answers": {
+          "GET https://api.minimax.io/v1/token_plan/remains": {
+            "status": 200,
+            "json": {
+              "base_resp": {
+                "status_code": 0,
+                "status_msg": "success"
+              },
+              "model_remains": []
+            }
+          },
+          "GET https://api.minimax.io/v1/api/openplatform/coding_plan/remains": {
+            "status": 200,
+            "json": {
+              "base_resp": {
+                "status_code": 0,
+                "status_msg": "success"
+              },
+              "model_remains": [
+                {
+                  "model_name": "MiniMax-M1",
+                  "current_interval_total_count": 0,
+                  "current_interval_usage_count": 0,
+                  "current_interval_remaining_percent": 42.5,
+                  "current_interval_status": 1,
+                  "start_time": null,
+                  "end_time": null,
+                  "remains_time": 18000000,
+                  "current_weekly_total_count": 0,
+                  "current_weekly_remaining_percent": 10,
+                  "current_weekly_status": 3
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  },
+  "minimax-cn-coding-plan": {
+    "credentials": [
+      {
+        "id": "cred_minimax_cn",
+        "integrationID": "minimax-cn-coding-plan",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-minimax-cn-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "token plan meters with weekly window",
+        "answers": {
+          "GET https://api.minimaxi.com/v1/token_plan/remains": {
+            "status": 200,
+            "json": {
+              "base_resp": {
+                "status_code": 0,
+                "status_msg": "success"
+              },
+              "model_remains": [
+                {
+                  "model_name": "MiniMax-M2",
+                  "current_interval_total_count": 1000,
+                  "current_interval_usage_count": 750,
+                  "current_interval_remaining_percent": 75,
+                  "current_interval_status": 1,
+                  "start_time": 4102426800000,
+                  "end_time": 4102444800000,
+                  "remains_time": 18000000,
+                  "current_weekly_total_count": 10000,
+                  "current_weekly_usage_count": 8000,
+                  "current_weekly_remaining_percent": 80,
+                  "current_weekly_status": 1,
+                  "weekly_start_time": 4101840000000,
+                  "weekly_end_time": 4102444800000,
+                  "weekly_remains_time": 604800000
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "name": "legacy coding plan fallback counted usage",
+        "answers": {
+          "GET https://api.minimaxi.com/v1/token_plan/remains": {
+            "status": 200,
+            "json": {
+              "base_resp": {
+                "status_code": 1004,
+                "status_msg": "cookie is missing, log in again"
+              }
+            }
+          },
+          "GET https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains": {
+            "status": 200,
+            "json": {
+              "base_resp": {
+                "status_code": 0,
+                "status_msg": "success"
+              },
+              "model_remains": [
+                {
+                  "model_name": "general",
+                  "current_interval_total_count": 100,
+                  "current_interval_usage_count": 25,
+                  "current_interval_status": 1,
+                  "start_time": 4102426800000,
+                  "end_time": 4102444800000,
+                  "remains_time": 18000000,
+                  "current_weekly_total_count": 1000,
+                  "current_weekly_usage_count": 500,
+                  "current_weekly_status": 3,
+                  "weekly_start_time": 4101840000000,
+                  "weekly_end_time": 4102444800000,
+                  "weekly_remains_time": 604800000
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "name": "legacy coding plan percentage only",
+        "answers": {
+          "GET https://api.minimaxi.com/v1/token_plan/remains": {
+            "status": 200,
+            "json": {
+              "base_resp": {
+                "status_code": 0,
+                "status_msg": "success"
+              },
+              "model_remains": []
+            }
+          },
+          "GET https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains": {
+            "status": 200,
+            "json": {
+              "base_resp": {
+                "status_code": 0,
+                "status_msg": "success"
+              },
+              "model_remains": [
+                {
+                  "model_name": "MiniMax-M1",
+                  "current_interval_total_count": 0,
+                  "current_interval_usage_count": 0,
+                  "current_interval_remaining_percent": 42.5,
+                  "current_interval_status": 1,
+                  "start_time": null,
+                  "end_time": null,
+                  "remains_time": 18000000,
+                  "current_weekly_total_count": 0,
+                  "current_weekly_remaining_percent": 10,
+                  "current_weekly_status": 3
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  },
+  "ollama-cloud": {
+    "credentials": [
+      {
+        "id": "cred_ollama",
+        "integrationID": "ollama-cloud",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-ollama-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "monthly credit pool and purchased credits",
+        "answers": {
+          "GET https://ollama.com/api/balance": {
+            "status": 200,
+            "json": {
+              "included": {
+                "allowance_usd": 60,
+                "balance_usd": 50.12376,
+                "period": {
+                  "from": "2026-09-28T20:49:41Z",
+                  "until": "2100-01-01T00:00:00.000Z"
+                }
+              },
+              "purchased": {
+                "balance_usd": 12.5
+              }
+            }
+          },
+          "POST https://ollama.com/api/me": {
+            "status": 200,
+            "json": {
+              "Plan": "free"
+            }
+          }
+        }
+      },
+      {
+        "name": "legacy session and weekly percent limits",
+        "answers": {
+          "GET https://ollama.com/api/balance": {
+            "status": 200,
+            "json": {
+              "included": {
+                "session": {
+                  "remaining_percent": 75,
+                  "resets_at": "2100-01-01T00:00:00.000Z"
+                },
+                "weekly": {
+                  "remaining_percent": 40,
+                  "resets_at": "2100-01-01T00:00:00.000Z"
+                }
+              },
+              "purchased": {
+                "balance_usd": 25
+              }
+            }
+          },
+          "POST https://ollama.com/api/me": {
+            "status": 200,
+            "json": {
+              "Plan": "pro"
+            }
+          }
+        }
+      },
+      {
+        "name": "monthly pool with string amounts",
+        "answers": {
+          "GET https://ollama.com/api/balance": {
+            "status": 200,
+            "json": {
+              "included": {
+                "allowance_usd": "60",
+                "balance_usd": "50.12376",
+                "period": {
+                  "from": "2026-09-28T20:49:41Z",
+                  "until": "2100-01-01T00:00:00.000Z"
+                }
+              },
+              "purchased": {
+                "balance_usd": 0
+              }
+            }
+          },
+          "POST https://ollama.com/api/me": {
+            "status": 200,
+            "json": {
+              "Plan": "free"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "wafer": {
+    "credentials": [
+      {
+        "id": "cred_wafer",
+        "integrationID": "wafer",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-wafer-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "five hour included request window",
+        "answers": {
+          "GET https://pass.wafer.ai/v1/inference/quota": {
+            "status": 200,
+            "json": {
+              "remaining_included_requests": 900,
+              "included_request_limit": 1000,
+              "overage_request_count": 0,
+              "current_period_used_percent": 10,
+              "window_start": "2099-12-31T19:00:00.000Z",
+              "window_end": "2100-01-01T00:00:00.000Z",
+              "plan_tier": "pro"
+            }
+          }
+        }
+      },
+      {
+        "name": "window with overage requests",
+        "answers": {
+          "GET https://pass.wafer.ai/v1/inference/quota": {
+            "status": 200,
+            "json": {
+              "remaining_included_requests": 0,
+              "included_request_limit": 1000,
+              "overage_request_count": 25,
+              "current_period_used_percent": 105,
+              "window_start": "2099-12-31T19:00:00.000Z",
+              "window_end": "2100-01-01T00:00:00.000Z",
+              "plan_tier": "max"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "opencode-go": {
+    "credentials": [
+      {
+        "id": "cred_opencode_console",
+        "integrationID": "opencode",
+        "label": "Work Console",
+        "active": true,
+        "value": {
+          "type": "oauth",
+          "methodID": "oauth",
+          "access": "invented-console-access",
+          "refresh": "invented-console-refresh",
+          "expires": 4102444800000,
+          "metadata": {
+            "server": "https://opencode.ai/console",
+            "orgID": "org_abc123"
+          }
+        }
+      },
+      {
+        "id": "cred_opencode_go",
+        "integrationID": "opencode-go",
+        "label": "Go fallback",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-opencode-go-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "console go meters and billing balance",
+        "answers": {
+          "GET https://opencode.ai/console/api/go/status": {
+            "status": 200,
+            "json": {
+              "product": "go",
+              "access": {
+                "meters": {
+                  "fiveHour": {
+                    "resetsAt": "2100-01-01T00:00:00.000Z",
+                    "limitMicroCents": "1000000000",
+                    "usedMicroCents": "250000000"
+                  },
+                  "week": {
+                    "resetsAt": "2100-01-01T00:00:00.000Z",
+                    "limitMicroCents": "2000000000",
+                    "usedMicroCents": "800000000"
+                  },
+                  "month": {
+                    "resetsAt": "2100-01-01T00:00:00.000Z",
+                    "limitMicroCents": "6000000000",
+                    "usedMicroCents": "3000000000"
+                  }
+                }
+              }
+            }
+          },
+          "GET https://opencode.ai/console/api/billing/status": {
+            "status": 200,
+            "json": {
+              "availableMicroCents": "250000000"
+            }
+          }
+        }
+      },
+      {
+        "name": "console go-plus partial meters with zero balance",
+        "answers": {
+          "GET https://opencode.ai/console/api/go/status": {
+            "status": 200,
+            "json": {
+              "product": "go-plus",
+              "access": {
+                "meters": {
+                  "fiveHour": {
+                    "resetsAt": "2100-01-01T00:00:00.000Z",
+                    "limitMicroCents": "1000000",
+                    "usedMicroCents": "43690"
+                  },
+                  "week": {
+                    "resetsAt": "2100-01-01T00:00:00.000Z",
+                    "limitMicroCents": "1000000",
+                    "usedMicroCents": "176570"
+                  },
+                  "month": {
+                    "resetsAt": "2100-01-01T00:00:00.000Z",
+                    "limitMicroCents": "1000000",
+                    "usedMicroCents": "268960"
+                  }
+                }
+              }
+            }
+          },
+          "GET https://opencode.ai/console/api/billing/status": {
+            "status": 200,
+            "json": {
+              "availableMicroCents": "0"
+            }
+          }
+        }
+      },
+      {
+        "name": "console go-teams without balance amount",
+        "answers": {
+          "GET https://opencode.ai/console/api/go/status": {
+            "status": 200,
+            "json": {
+              "product": "go-teams",
+              "access": {
+                "meters": {
+                  "fiveHour": {
+                    "resetsAt": "2100-01-01T00:00:00.000Z",
+                    "limitMicroCents": "1000000000",
+                    "usedMicroCents": "100000000"
+                  },
+                  "week": {
+                    "resetsAt": "2100-01-01T00:00:00.000Z",
+                    "limitMicroCents": "2000000000",
+                    "usedMicroCents": "400000000"
+                  },
+                  "month": {
+                    "resetsAt": "2100-02-01T00:00:00.000Z",
+                    "limitMicroCents": "6000000000",
+                    "usedMicroCents": "1500000000"
+                  }
+                }
+              }
+            }
+          },
+          "GET https://opencode.ai/console/api/billing/status": {
+            "status": 200,
+            "json": {}
+          }
+        }
+      },
+      {
+        "name": "api key usage endpoint fallback",
+        "answers": {
+          "GET https://opencode.ai/console/api/go/status": {
+            "status": 200,
+            "json": {
+              "product": null,
+              "access": null
+            }
+          },
+          "GET https://opencode.ai/console/api/billing/status": {
+            "status": 200,
+            "json": {}
+          },
+          "GET https://opencode.ai/zen/go/v1/usage": {
+            "status": 200,
+            "json": {
+              "usage": {
+                "rolling": {
+                  "percent": 25,
+                  "resetsAt": "2100-01-01T00:00:00.000Z"
+                },
+                "weekly": {
+                  "percent": 40,
+                  "resetsAt": "2100-01-01T00:00:00.000Z"
+                },
+                "monthly": {
+                  "percent": 60,
+                  "resetsAt": "2100-01-01T00:00:00.000Z"
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "opencode": {
+    "credentials": [
+      {
+        "id": "cred_opencode",
+        "integrationID": "opencode",
+        "label": "Work Console",
+        "active": true,
+        "value": {
+          "type": "oauth",
+          "methodID": "oauth",
+          "access": "invented-console-access",
+          "refresh": "invented-console-refresh",
+          "expires": 4102444800000,
+          "metadata": {
+            "server": "https://opencode.ai/console",
+            "orgID": "wrk_abc123"
+          }
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "console model usage and service account budgets",
+        "answers": {
+          "GET https://opencode.ai/console/api/usage/models?range=24h&page=1&pageSize=50": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "model": "big-pickle",
+                  "provider": "opencode",
+                  "totalRequests": "292"
+                },
+                {
+                  "model": "go-model",
+                  "provider": "opencode-go",
+                  "totalRequests": "1000"
+                }
+              ],
+              "pageInfo": {
+                "page": 1,
+                "pageSize": 50,
+                "total": 2,
+                "pageCount": 1
+              }
+            }
+          },
+          "GET https://opencode.ai/console/api/usage/models?range=7d&page=1&pageSize=50": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "model": "big-pickle",
+                  "provider": "opencode",
+                  "totalRequests": "3155"
+                }
+              ],
+              "pageInfo": {
+                "page": 1,
+                "pageSize": 50,
+                "total": 1,
+                "pageCount": 1
+              }
+            }
+          },
+          "GET https://opencode.ai/console/api/usage/models?range=30d&page=1&pageSize=50": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "model": "big-pickle",
+                  "provider": "opencode",
+                  "totalRequests": "6979"
+                },
+                {
+                  "model": "minimax-m3.1-flash-free",
+                  "provider": "opencode",
+                  "totalRequests": "6108"
+                },
+                {
+                  "model": "go-model",
+                  "provider": "opencode-go",
+                  "totalRequests": "40000"
+                }
+              ],
+              "pageInfo": {
+                "page": 1,
+                "pageSize": 50,
+                "total": 3,
+                "pageCount": 1
+              }
+            }
+          },
+          "GET https://opencode.ai/console/api/budgets/service-accounts/status": {
+            "status": 200,
+            "json": [
+              {
+                "scope": "service-account",
+                "serviceAccountId": "svcacct_01TEST",
+                "name": "Build",
+                "limitMicroCents": "1000000000",
+                "spentMicroCents": "250000000",
+                "exceeded": false,
+                "resetsAt": "2100-01-01T00:00:00.000Z"
+              },
+              {
+                "scope": "service-account",
+                "serviceAccountId": "svcacct_02TEST",
+                "name": "Review",
+                "limitMicroCents": null,
+                "spentMicroCents": "900000000",
+                "exceeded": false,
+                "resetsAt": "2100-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "name": "zero request counts and empty budgets",
+        "answers": {
+          "GET https://opencode.ai/console/api/usage/models?range=24h&page=1&pageSize=50": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "model": "zero",
+                  "provider": "opencode",
+                  "totalRequests": "0"
+                }
+              ],
+              "pageInfo": {
+                "page": 1,
+                "pageSize": 50,
+                "total": 1,
+                "pageCount": 1
+              }
+            }
+          },
+          "GET https://opencode.ai/console/api/usage/models?range=7d&page=1&pageSize=50": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "model": "zero",
+                  "provider": "opencode",
+                  "totalRequests": "0"
+                }
+              ],
+              "pageInfo": {
+                "page": 1,
+                "pageSize": 50,
+                "total": 1,
+                "pageCount": 1
+              }
+            }
+          },
+          "GET https://opencode.ai/console/api/usage/models?range=30d&page=1&pageSize=50": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "model": "zero",
+                  "provider": "opencode",
+                  "totalRequests": "0"
+                }
+              ],
+              "pageInfo": {
+                "page": 1,
+                "pageSize": 50,
+                "total": 1,
+                "pageCount": 1
+              }
+            }
+          },
+          "GET https://opencode.ai/console/api/budgets/service-accounts/status": {
+            "status": 200,
+            "json": []
+          }
+        }
+      }
+    ]
+  },
+  "neuralwatt": {
+    "credentials": [
+      {
+        "id": "cred_neuralwatt",
+        "integrationID": "neuralwatt",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-neuralwatt-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "subscription and credits balance",
+        "answers": {
+          "GET https://api.neuralwatt.com/v1/quota": {
+            "status": 200,
+            "json": {
+              "snapshot_at": "2026-04-16T18:30:00Z",
+              "balance": {
+                "credits_remaining_usd": 32.6774,
+                "total_credits_usd": 52.34,
+                "credits_used_usd": 19.6626,
+                "accounting_method": "energy"
+              },
+              "usage": {
+                "lifetime": {
+                  "cost_usd": 243.9145,
+                  "requests": 37801,
+                  "tokens": 1235477176,
+                  "energy_kwh": 15.6009
+                },
+                "current_month": {
+                  "cost_usd": 160.1463,
+                  "requests": 23902,
+                  "tokens": 1116658995,
+                  "energy_kwh": 9.7278
+                }
+              },
+              "limits": {
+                "overage_limit_usd": null,
+                "rate_limit_tier": "standard"
+              },
+              "subscription": {
+                "plan": "standard",
+                "status": "active",
+                "billing_interval": "year",
+                "current_period_start": "2026-04-11T05:05:25Z",
+                "current_period_end": "2100-01-01T00:00:00.000Z",
+                "auto_renew": true,
+                "kwh_included": 20,
+                "kwh_used": 13.9023,
+                "kwh_remaining": 6.0977,
+                "kwh_reset_date": "2100-01-01T00:00:00.000Z",
+                "in_overage": false
+              },
+              "key": {
+                "name": "my-production-key",
+                "allowance": null
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "subscription in overage without plan name",
+        "answers": {
+          "GET https://api.neuralwatt.com/v1/quota": {
+            "status": 200,
+            "json": {
+              "balance": {
+                "credits_remaining_usd": 32.6774
+              },
+              "subscription": {
+                "plan": null,
+                "status": "active",
+                "current_period_end": "2100-01-01T00:00:00.000Z",
+                "kwh_included": 20,
+                "kwh_used": 25,
+                "kwh_reset_date": "2100-01-01T00:00:00.000Z",
+                "in_overage": true
+              },
+              "key": {
+                "name": "overage-key",
+                "allowance": null
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "subscription with monthly allowance",
+        "answers": {
+          "GET https://api.neuralwatt.com/v1/quota": {
+            "status": 200,
+            "json": {
+              "balance": {
+                "credits_remaining_usd": 200
+              },
+              "subscription": {
+                "plan": "standard",
+                "status": "active",
+                "current_period_end": "2100-01-01T00:00:00.000Z",
+                "kwh_included": 20,
+                "kwh_used": 13.9023,
+                "kwh_reset_date": "2100-01-01T00:00:00.000Z",
+                "in_overage": false
+              },
+              "key": {
+                "name": "Prod",
+                "allowance": {
+                  "limit_usd": 100,
+                  "period": "monthly",
+                  "spent_usd": 25,
+                  "blocked": false,
+                  "reset_at": "2100-01-01T00:00:00.000Z"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "weekly allowance with subscription null",
+        "answers": {
+          "GET https://api.neuralwatt.com/v1/quota": {
+            "status": 200,
+            "json": {
+              "balance": {
+                "credits_remaining_usd": 30
+              },
+              "subscription": null,
+              "key": {
+                "name": "prod-key",
+                "allowance": {
+                  "limit_usd": 100,
+                  "period": "weekly",
+                  "spent_usd": 20,
+                  "blocked": false,
+                  "reset_at": "2100-01-01T00:00:00.000Z"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "blocked daily allowance and credits only fallback",
+        "answers": {
+          "GET https://api.neuralwatt.com/v1/quota": {
+            "status": 200,
+            "json": {
+              "balance": {
+                "credits_remaining_usd": 30
+              },
+              "subscription": null,
+              "key": {
+                "name": "sample",
+                "allowance": {
+                  "limit_usd": 50,
+                  "period": "daily",
+                  "spent_usd": 10,
+                  "blocked": true,
+                  "reset_at": "2100-01-01T00:00:00.000Z"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "credits balance only",
+        "answers": {
+          "GET https://api.neuralwatt.com/v1/quota": {
+            "status": 200,
+            "json": {
+              "balance": {
+                "credits_remaining_usd": 32.6774
+              },
+              "subscription": null,
+              "key": {
+                "name": "sample",
+                "allowance": null
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "kilo": {
+    "credentials": [
+      {
+        "id": "cred_kilo",
+        "integrationID": "kilo",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-kilo-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "numeric balance",
+        "answers": {
+          "GET https://api.kilo.ai/api/profile/balance": {
+            "status": 200,
+            "json": {
+              "balance": 12.5
+            }
+          }
+        }
+      },
+      {
+        "name": "string balance",
+        "answers": {
+          "GET https://api.kilo.ai/api/profile/balance": {
+            "status": 200,
+            "json": {
+              "balance": "3.5"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "zenmux": {
+    "credentials": [
+      {
+        "id": "cred_zenmux",
+        "integrationID": "zenmux",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-zenmux-key"
+        }
+      }
+    ],
+    "files": {
+      "data/quota/zenmux.json": {
+        "platformApiKey": "invented-zenmux-platform-key"
+      }
+    },
+    "variants": [
+      {
+        "name": "documented payg balance",
+        "answers": {
+          "GET https://zenmux.ai/api/v1/management/payg/balance": {
+            "status": 200,
+            "json": {
+              "success": true,
+              "data": {
+                "currency": "usd",
+                "total_credits": 482.74,
+                "top_up_credits": 35,
+                "bonus_credits": 447.74
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "string total credits",
+        "answers": {
+          "GET https://zenmux.ai/api/v1/management/payg/balance": {
+            "status": 200,
+            "json": {
+              "success": true,
+              "data": {
+                "currency": "usd",
+                "total_credits": "12.5"
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "xai": {
+    "credentials": [
+      {
+        "id": "cred_xai",
+        "integrationID": "xai",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "oauth",
+          "methodID": "oauth",
+          "access": "invented-xai-access",
+          "refresh": "invented-xai-refresh",
+          "expires": 4102444800000,
+          "metadata": {
+            "accountID": "acct_xai123"
+          }
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "minimal protobuf fixed32 used percent",
+        "answers": {
+          "POST https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig": {
+            "status": 200,
+            "base64": "DQAAKEI=",
+            "headers": {
+              "content-type": "application/grpc-web+proto"
+            },
+            "note": "Unframed protobuf: field 1 wire type 5 (fixed32 little-endian float) carrying 42.0."
+          }
+        }
+      },
+      {
+        "name": "framed grpc-web with trailer and reset time",
+        "answers": {
+          "POST https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig": {
+            "status": 200,
+            "base64": "AAAAAA8KDQ0AAChCKgYIgKjWuQeAAAAAEGdycGMtc3RhdHVzOiAwDQo=",
+            "headers": {
+              "content-type": "application/grpc-web+proto"
+            },
+            "note": "gRPC-web frame: byte 0 flags 0x00, bytes 1-4 big-endian message length 15, protobuf field 1 wire2 containing field 1 fixed32 float 42.0 and field 5 wire2 containing field 1 varint reset epoch 2000000000 (parser accepts 1700000000..2100000000), then trailer frame flags 0x80 length 16 containing text \"grpc-status: 0\\r\\n\"."
+          }
+        }
+      },
+      {
+        "name": "framed usage period only with zero percent",
+        "answers": {
+          "POST https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig": {
+            "status": 200,
+            "base64": "AAAAAAwKCjABKgYIgKjWuQeAAAAAEGdycGMtc3RhdHVzOiAwDQo=",
+            "headers": {
+              "content-type": "application/grpc-web+proto"
+            },
+            "note": "gRPC-web frame: flags 0x00, big-endian length 12, protobuf field 1 wire2 containing field 6 varint 1 (usage period) and field 5 wire2 containing field 1 varint reset epoch 2000000000, then trailer frame flags 0x80 length 16 \"grpc-status: 0\\r\\n\". No fixed32 field, so parser reports 0 percent with the reset date."
+          }
+        }
+      }
+    ]
+  },
+  "mistral": {
+    "credentials": [
+      {
+        "id": "cred_mistral",
+        "integrationID": "mistral",
+        "label": "Work",
+        "active": true,
+        "value": {
+          "type": "key",
+          "key": "invented-mistral-key"
+        }
+      }
+    ],
+    "files": {},
+    "variants": [
+      {
+        "name": "pro plan euro vibe and api budgets",
+        "answers": {
+          "GET https://api.mistral.ai/v1/billing/budget": {
+            "status": 200,
+            "json": {
+              "vibe_budget": {
+                "usage_percentage": 42.5,
+                "initial_budget": 300,
+                "currency": "EUR",
+                "reset_at": "2100-01-01T00:00:00.000Z",
+                "payg_enabled": false
+              },
+              "api_budget": {
+                "usage_percentage": 3,
+                "initial_budget": 50,
+                "currency": "EUR",
+                "reset_at": "2100-01-01T00:00:00.000Z"
+              }
+            }
+          },
+          "GET https://api.mistral.ai/v1/billing/subscription": {
+            "status": 200,
+            "json": {
+              "plan_name": "INDIVIDUAL",
+              "payg_enabled": true,
+              "vibe_payg_enabled": true,
+              "enterprise": false
+            }
+          }
+        }
+      },
+      {
+        "name": "team plan usd vibe budget over limit payg",
+        "answers": {
+          "GET https://api.mistral.ai/v1/billing/budget": {
+            "status": 200,
+            "json": {
+              "vibe_budget": {
+                "usage_percentage": 104,
+                "initial_budget": 100,
+                "currency": "USD",
+                "reset_at": null
+              },
+              "api_budget": null
+            }
+          },
+          "GET https://api.mistral.ai/v1/billing/subscription": {
+            "status": 200,
+            "json": {
+              "plan_name": "TEAM",
+              "payg_enabled": true,
+              "vibe_payg_enabled": true
+            }
+          }
+        }
+      },
+      {
+        "name": "free plan usd api budget only",
+        "answers": {
+          "GET https://api.mistral.ai/v1/billing/budget": {
+            "status": 200,
+            "json": {
+              "vibe_budget": null,
+              "api_budget": {
+                "usage_percentage": 0,
+                "initial_budget": 20,
+                "currency": "USD",
+                "reset_at": "2100-01-01T00:00:00.000Z"
+              }
+            }
+          },
+          "GET https://api.mistral.ai/v1/billing/subscription": {
+            "status": 200,
+            "json": {
+              "plan_name": "FREE",
+              "vibe_payg_enabled": false
+            }
+          }
+        }
+      }
+    ]
+  },
+  "consoleBudgets": {
+    "limits": {
+      "workspace": {
+        "id": "wrk_abc123",
+        "name": "Acme Console",
+        "usageURL": "https://opencode.ai/x"
+      },
+      "go": {
+        "rolling": {
+          "percent": 10,
+          "limited": false,
+          "resetsAt": 4102444800000
+        },
+        "weekly": {
+          "percent": 20,
+          "limited": false,
+          "resetsAt": 4102444800000
+        },
+        "monthly": {
+          "percent": 30,
+          "limited": false,
+          "resetsAt": 4102444800000
+        }
+      },
+      "budgets": [
+        {
+          "id": "bud_all",
+          "limit": 50,
+          "spent": 10,
+          "scope": "each",
+          "per": "set",
+          "coverage": "all",
+          "models": [],
+          "vendors": [],
+          "picked": false,
+          "shared": false,
+          "resetsAt": 4102444800000
+        },
+        {
+          "id": "bud_vendors",
+          "limit": 100,
+          "spent": 40,
+          "scope": "combined",
+          "per": "model",
+          "coverage": "models",
+          "models": [
+            {
+              "name": "Claude Sonnet"
+            }
+          ],
+          "vendors": [
+            "Anthropic"
+          ],
+          "picked": false,
+          "shared": true,
+          "resetsAt": 4102444800000
+        },
+        {
+          "id": "bud_price",
+          "limit": 80,
+          "spent": 20,
+          "scope": "combined",
+          "per": "set",
+          "coverage": "models",
+          "models": [
+            {
+              "name": "Sonnet"
+            }
+          ],
+          "vendors": [],
+          "inputPriceAtLeast": 3,
+          "picked": true,
+          "shared": false,
+          "resetsAt": 4102444800000
+        },
+        {
+          "id": "bud_models",
+          "limit": 60,
+          "spent": 15,
+          "scope": "combined",
+          "per": "model",
+          "coverage": "models",
+          "models": [
+            {
+              "name": "Haiku"
+            },
+            {
+              "name": "Opus"
+            }
+          ],
+          "vendors": [],
+          "picked": true,
+          "shared": false,
+          "resetsAt": 4102444800000
+        },
+        {
+          "id": "bud_each",
+          "limit": 20,
+          "spent": 19,
+          "scope": "combined",
+          "per": "set",
+          "coverage": "models",
+          "models": [],
+          "vendors": [],
+          "picked": false,
+          "shared": false,
+          "resetsAt": 4102444800000
+        }
+      ]
+    }
+  },
+  "resets": {
+    "claude": {
+      "variants": [
+        {
+          "name": "weekly and model grants with successful claim",
+          "answers": {
+            "GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1": {
+              "status": 200,
+              "json": {
+                "limits": [
+                  {
+                    "kind": "session",
+                    "group": "session",
+                    "percent": 5,
+                    "resets_at": "2100-01-01T00:00:00.000Z",
+                    "scope": null,
+                    "is_active": true
+                  },
+                  {
+                    "kind": "weekly_all",
+                    "group": "weekly",
+                    "percent": 4,
+                    "resets_at": "2100-01-01T00:00:00.000Z",
+                    "scope": null,
+                    "is_active": false
+                  },
+                  {
+                    "kind": "weekly_scoped",
+                    "group": "weekly",
+                    "percent": 12,
+                    "resets_at": "2100-01-01T00:00:00.000Z",
+                    "scope": {
+                      "model": {
+                        "id": null,
+                        "display_name": "Fable"
+                      },
+                      "surface": null
+                    },
+                    "is_active": false
+                  }
+                ],
+                "cedar_ember": {
+                  "eligible": true,
+                  "next_grant_id": "full_nov_2026",
+                  "grants": [
+                    {
+                      "resets_total": 1,
+                      "resets_left": 1,
+                      "starts_at": "2026-11-09T18:00:00+00:00",
+                      "ends_at": "2100-01-01T00:00:00.000Z",
+                      "clears": [
+                        "seven_day",
+                        "seven_day_overage_included"
+                      ],
+                      "paused": false,
+                      "usable_now": true,
+                      "id": "full_nov_2026"
+                    },
+                    {
+                      "resets_total": 1,
+                      "resets_left": 2,
+                      "starts_at": "2026-11-09T18:00:00+00:00",
+                      "ends_at": "2100-02-01T00:00:00+00:00",
+                      "clears": [
+                        "seven_day_overage_included"
+                      ],
+                      "paused": false,
+                      "usable_now": true,
+                      "id": "fable_launch"
+                    }
+                  ]
+                }
+              }
+            },
+            "GET https://api.anthropic.com/api/oauth/profile": {
+              "status": 200,
+              "json": {
+                "organization": {
+                  "uuid": "0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11"
+                },
+                "account": {
+                  "uuid": "11111111-2222-4333-8444-555555555555"
+                }
+              }
+            },
+            "POST https://api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits": {
+              "status": 200,
+              "json": {
+                "result": "reset",
+                "reset": true,
+                "resets_left": 0,
+                "cleared": [
+                  "seven_day"
+                ],
+                "cooldown_until": "2100-01-01T00:02:00Z"
+              }
+            }
+          }
+        },
+        {
+          "name": "session and waiting model grants",
+          "answers": {
+            "GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1": {
+              "status": 200,
+              "json": {
+                "limits": [
+                  {
+                    "kind": "session",
+                    "group": "session",
+                    "percent": 5,
+                    "resets_at": "2100-01-01T00:00:00.000Z",
+                    "scope": null,
+                    "is_active": true
+                  },
+                  {
+                    "kind": "weekly_all",
+                    "group": "weekly",
+                    "percent": 4,
+                    "resets_at": "2100-01-01T00:00:00.000Z",
+                    "scope": null,
+                    "is_active": false
+                  },
+                  {
+                    "kind": "weekly_scoped",
+                    "group": "weekly",
+                    "percent": 12,
+                    "resets_at": "2100-01-01T00:00:00.000Z",
+                    "scope": {
+                      "model": {
+                        "id": null,
+                        "display_name": "Fable"
+                      },
+                      "surface": null
+                    },
+                    "is_active": false
+                  }
+                ],
+                "cedar_ember": {
+                  "eligible": true,
+                  "next_grant_id": "session_one",
+                  "grants": [
+                    {
+                      "resets_total": 1,
+                      "resets_left": 1,
+                      "starts_at": "2026-11-09T18:00:00+00:00",
+                      "ends_at": null,
+                      "clears": [
+                        "five_hour"
+                      ],
+                      "paused": false,
+                      "usable_now": true,
+                      "id": "session_one"
+                    },
+                    {
+                      "resets_total": 1,
+                      "resets_left": 2,
+                      "starts_at": "2026-11-09T18:00:00+00:00",
+                      "ends_at": "2100-02-01T00:00:00+00:00",
+                      "clears": [
+                        "seven_day_overage_included"
+                      ],
+                      "paused": false,
+                      "usable_now": false,
+                      "id": "fable_waiting",
+                      "use_requires_limit": true
+                    }
+                  ]
+                }
+              }
+            },
+            "GET https://api.anthropic.com/api/oauth/profile": {
+              "status": 200,
+              "json": {
+                "organization": {
+                  "uuid": "0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11"
+                },
+                "account": {
+                  "uuid": "11111111-2222-4333-8444-555555555555"
+                }
+              }
+            },
+            "POST https://api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits": {
+              "status": 200,
+              "json": {
+                "result": "reset",
+                "reset": true,
+                "resets_left": 0,
+                "cleared": [
+                  "five_hour"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "codex": {
+      "variants": [
+        {
+          "name": "available reset credits dated by nearest expiry",
+          "answers": {
+            "GET https://chatgpt.com/backend-api/wham/usage": {
+              "status": 200,
+              "json": {
+                "account_id": "acct_codex123",
+                "plan_type": "plus",
+                "rate_limit": {
+                  "primary_window": {
+                    "used_percent": 10,
+                    "limit_window_seconds": 18000,
+                    "reset_at": 4102444800
+                  }
+                },
+                "rate_limit_reset_credits": {
+                  "available_count": 3
+                }
+              }
+            },
+            "GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits": {
+              "status": 200,
+              "json": {
+                "available_count": 3,
+                "credits": [
+                  {
+                    "id": "credit_1",
+                    "reset_type": "codex_rate_limits",
+                    "status": "available",
+                    "granted_at": "2026-06-17T00:00:00Z",
+                    "expires_at": "2100-06-01T00:00:00.000Z"
+                  },
+                  {
+                    "id": "credit_2",
+                    "reset_type": "codex_rate_limits",
+                    "status": "available",
+                    "granted_at": "2026-06-17T00:00:00Z",
+                    "expires_at": "2100-01-01T00:00:00.000Z"
+                  },
+                  {
+                    "id": "credit_3",
+                    "reset_type": "codex_rate_limits",
+                    "status": "redeemed",
+                    "granted_at": "2026-06-17T00:00:00Z",
+                    "expires_at": "2099-01-01T00:00:00.000Z"
+                  }
+                ]
+              }
+            },
+            "POST https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume": {
+              "status": 200,
+              "json": {
+                "code": "reset",
+                "windows_reset": 2
+              }
+            }
+          }
+        },
+        {
+          "name": "one reset credit without expiry",
+          "answers": {
+            "GET https://chatgpt.com/backend-api/wham/usage": {
+              "status": 200,
+              "json": {
+                "account_id": "acct_codex123",
+                "plan_type": "business",
+                "rate_limit": {
+                  "primary_window": {
+                    "used_percent": 20,
+                    "limit_window_seconds": 18000,
+                    "reset_at": 4102444800
+                  }
+                },
+                "rate_limit_reset_credits": {
+                  "available_count": 1
+                }
+              }
+            },
+            "GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits": {
+              "status": 200,
+              "json": {
+                "available_count": 1,
+                "credits": [
+                  {
+                    "id": "credit_none",
+                    "reset_type": "codex_rate_limits",
+                    "status": "available",
+                    "granted_at": "2026-06-17T00:00:00Z",
+                    "expires_at": null
+                  }
+                ]
+              }
+            },
+            "POST https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume": {
+              "status": 200,
+              "json": {
+                "code": "reset",
+                "windows_reset": 1
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "gift": {
+    "variants": [
+      {
+        "name": "activate personal five hour reset with grant type",
+        "answers": {
+          "POST https://api.z.ai/api/biz/customer-package-reset/use": {
+            "status": 200,
+            "json": {
+              "code": 200,
+              "msg": "success",
+              "data": 462029,
+              "success": true
+            }
+          }
+        }
+      },
+      {
+        "name": "activate weekly reset",
+        "answers": {
+          "POST https://api.z.ai/api/biz/customer-package-reset/use": {
+            "status": 200,
+            "json": {
+              "code": 200,
+              "msg": "success",
+              "data": 777003,
+              "success": true
+            }
+          }
+        }
+      }
+    ]
+  }
+}
