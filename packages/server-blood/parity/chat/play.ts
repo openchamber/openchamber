@@ -8,6 +8,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { createServer } from 'node:net';
 import { homedir, hostname } from 'node:os';
 import path from 'node:path';
+import { ordinaryFolders } from '../fixtures.ts';
 import type { Json } from '../model.ts';
 import { startOpenCode, type Control } from './opencode.ts';
 import { Timeline, clockLibrary } from './timeline.ts';
@@ -320,6 +321,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     open.set(name, { close: () => { open.delete(name); ws.close(); } });
   };
   const start = async () => {
+    ordinaryFolders(root);
     child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...offline, ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
       '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old, ...mounts, ...(world ? world.world.binds(world.number) : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []), '--bind', root, '/p', '--chdir', '/p/project', '--clearenv',
       ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command], { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(root, 'log.txt')), stderr: Bun.file(path.join(root, 'err.txt')) });

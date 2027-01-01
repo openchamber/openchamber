@@ -196,7 +196,7 @@ fn etk_parse_tokens(payload: std.json.Value) -> Result<EtkTokens, Fail> needs { 
         else { -1.0 }
     let now = Host.now()
     let expires = if seconds.is_nan() || seconds <= 0.0 { now + 86400000 }
-        else { now + seconds.to_i64().to_u64() * 1000 }
+        else { now + millis(seconds.to_i64().to_f64()) }
     .Ok(EtkTokens { access, refresh: if refresh.is_empty() { .Null } else { s(refresh) }, token_type: if token_type.is_empty() { "bearer".clone() } else { token_type }, expires_at: expires })
 }
 

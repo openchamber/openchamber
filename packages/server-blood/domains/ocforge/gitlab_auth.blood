@@ -48,8 +48,7 @@ priv fn lab_renew_once(provider: str, origin: str, credential_id: str, mode: str
         let next = with(stored, "token", s(token.clone()))
         if !refresh.is_empty() && valid_text(s(refresh.clone())) { next = with(next, "refreshToken", s(refresh.clone())) }
         if expires is .Some(seconds) {
-            let millis = (seconds * 1000.0).to_u64()
-            next = with(next, "expiresAt", n(Host.now() + millis))
+            next = with(next, "expiresAt", n(Host.now() + millis(seconds)))
         } else { next = without(next, "expiresAt") }
         let rows: Vec<std.json.Value> = []
         for x in arr(g(current, "credentials")) {

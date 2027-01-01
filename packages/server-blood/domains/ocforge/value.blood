@@ -78,6 +78,10 @@ pub fn is_int(v: std.json.Value) -> bool { int(v).is_some() }
 pub fn safe_int(v: std.json.Value, least: i64) -> bool {
     int(v) is .Some(x) && x >= least && x <= 9007199254740991 && x >= -9007199254740991
 }
+// How long ago a moment was. A clock set back makes it now.
+pub fn since(now: u64, at: u64) -> u64 { if now > at { now - at } else { 0 } }
+// Seconds of a service as milliseconds, at most a thousand years of them.
+pub fn millis(seconds: f64) -> u64 { if seconds >= 31536000000.0 { 31536000000000 } else if seconds > 0.0 { (seconds * 1000.0).to_u64() } else { 0 } }
 pub fn count(v: std.json.Value, key: str) -> u64 {
     if int(g(v, key)) is .Some(x) && x > 0 { return x.to_u64() }
     0

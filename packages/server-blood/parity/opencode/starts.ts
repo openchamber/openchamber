@@ -109,7 +109,8 @@ try {
   // The servers take turns, so that a busy minute of the machine meets them all.
   for (let run = 0; run < runs; run += 1) for (const name of ['old', ...packages.keys()]) {
     const dir = path.join(root, `${name}-${run}-run`);
-    for (const part of ['home', 'data', 'project', 'tmp']) mkdirSync(path.join(dir, part), { recursive: true });
+    // The server makes its own profile.
+    for (const part of ['home', 'project', 'tmp']) mkdirSync(path.join(dir, part), { recursive: true });
     for (const profile of ['clean', 'used']) (seen[`${name} ${profile}`] ??= []).push(await start(name, dir));
     rmSync(dir, { recursive: true, force: true });
   }

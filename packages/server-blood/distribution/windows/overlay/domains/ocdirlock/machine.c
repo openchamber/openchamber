@@ -187,3 +187,16 @@ int64_t ocdl_program_data(uint8_t *out, uint64_t capacity) {
     if (!units || capacity > INT32_MAX) return 0;
     return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, full, (int)units, (char *)out, (int)capacity, NULL, NULL);
 }
+
+// This process's own variables as UTF-8, each ending with a zero.
+int64_t ocdl_variables(uint8_t *out, uint64_t capacity) {
+    wchar_t *block = GetEnvironmentStringsW();
+    uint64_t used = 0;
+    for (wchar_t *at = block; at && *at; at += wcslen(at) + 1) {
+        int n = WideCharToMultiByte(CP_UTF8, 0, at, -1, (char *)out + used, (int)(capacity - used), NULL, NULL);
+        if (n <= 0) break;
+        used += n;
+    }
+    if (block) FreeEnvironmentStringsW(block);
+    return (int64_t)used;
+}

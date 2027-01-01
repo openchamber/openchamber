@@ -1,0 +1,100 @@
+namespace server
+
+// Programs of this machine and the environment they start with. Lists written
+// for POSIX stay as they are there. Windows has neither /usr/bin nor /dev/null,
+// and a program without SystemRoot cannot open a socket, so there the same
+// command gets what the person's own terminal would give it.
+
+priv const HOST_NEEDED: str = "PATH SystemRoot windir SystemDrive ComSpec PATHEXT TEMP TMP USERPROFILE HOMEDRIVE HOMEPATH APPDATA LOCALAPPDATA ProgramData ALLUSERSPROFILE ProgramFiles ProgramFiles(x86) ProgramW6432 CommonProgramFiles USERNAME USERDOMAIN COMPUTERNAME NUMBER_OF_PROCESSORS PROCESSOR_ARCHITECTURE OS"
+
+// The home folder as Node's os.homedir() names it.
+priv fn host_home() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows { return ocdirlock.wire(std.sys.Env.var("USERPROFILE") ?? "") }
+    std.sys.Env.var("HOME") ?? ""
+}
+
+// The folders Git is looked for in, in the order of web's getGitBinary: the
+// person's choice, their PATH, then the folders of an ordinary installation.
+// A program is never taken out of the folder a command runs in.
+priv fn host_path(path: str, vars: Vec<(str, str)>) -> str {
+    let out: Vec<str> = []
+    for name in ["GIT_BINARY", "OPENCHAMBER_GIT_BINARY"] {
+        let chosen = ocdirlock.windows_wire(host_variable(vars, name).trim())
+        if std.text.ascii_lower_str(chosen).ends_with("/git.exe") { out.push(chosen[0..chosen.len() - 8].clone()) }
+    }
+    for folder in path.split(";") { out.push(folder.trim()) }
+    for name in ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"] {
+        let root = host_variable(vars, name).trim()
+        for rest in ["Git/cmd", "Git/bin", "Git/mingw64/bin", "Programs/Git/cmd", "Programs/Git/bin"] { out.push("$root/$rest") }
+    }
+    for item in [("SystemRoot", "System32/OpenSSH"), ("ProgramFiles", "Git/usr/bin")] { out.push("${host_variable(vars, item.0).trim()}/${item.1}") }
+    out.retain { folder => ocdirlock.drive(folder) || folder.starts_with("\\\\") }
+    std.text.join(out, ";")
+}
+
+priv fn host_variable(vars: Vec<(str, str)>, name: str) -> str {
+    let wanted = std.text.ascii_upper_str(name)
+    for (key, value) in vars { if std.text.ascii_upper_str(key) == wanted { return value.clone() } }
+    ""
+}
+
+// A command written for POSIX, ready to start on this machine.
+priv fn host_ready(cmd: std.sys.Command) -> std.sys.Command {
+    let ready = cmd.clone()
+    if std.os.target() is .Windows { host_windows(mut ready, ocdirlock.windows_variables()) }
+    ready
+}
+
+priv fn host_windows(mut cmd: std.sys.Command, vars: Vec<(str, str)>) {
+    for folder in ["/usr/bin/", "/bin/"] {
+        if cmd.program.starts_with(folder) { cmd.program = cmd.program[folder.len()..cmd.program.len()].clone() }
+    }
+    let args: Vec<str> = []
+    for word in cmd.args { args.push(if word.ends_with("=/dev/null") { "${word[0..word.len() - 9]}NUL" } else { word.clone() }) }
+    cmd.args = args
+    if cmd.env is .Some(list) { cmd.env = .Some(host_env(list, vars)) }
+}
+
+priv fn host_env(list: Vec<str>, vars: Vec<(str, str)>) -> Vec<str> {
+    let wanted = std.text.ascii_upper_str(HOST_NEEDED).split(" ")
+    let out: Vec<str> = []
+    let given: Vec<str> = []
+    for item in list {
+        let at = item.find("=") ?? continue
+        let name = item[0..at].clone()
+        let value = item[at + 1..item.len()].clone()
+        if value == "/dev/null" { value = "NUL" }
+        // The folders of another system and an empty home say nothing here.
+        if (name == "PATH" || name == "HOME") && (value.is_empty() || value.starts_with("/")) { continue }
+        given.push(std.text.ascii_upper_str(name))
+        out.push("$name=$value")
+    }
+    for (name, value) in vars {
+        let upper = std.text.ascii_upper_str(name)
+        if !wanted.contains(upper) || given.contains(upper) { continue }
+        given.push(upper.clone())
+        out.push(if upper == "PATH" { "PATH=${host_path(value, vars)}" } else { "$name=$value" })
+    }
+    out
+}
+
+// The ssh that Git's shell starts. Git for Windows brings its own.
+priv fn host_ssh() -> str { if std.os.target() is .Windows { "ssh" } else { "/usr/bin/ssh" } }
+
+priv fn host_has(name: str) -> bool needs { std.os.Libc } {
+    if !(std.os.target() is .Windows) { return !repo_missing("/usr/bin/$name") }
+    let vars = ocdirlock.windows_variables()
+    for folder in host_path(host_variable(vars, "PATH"), vars).split(";") {
+        if !repo_missing("$folder/$name.exe") { return true }
+    }
+    false
+}
+
+// A new folder inside the profile that only its owner can open.
+priv fn private_stage(profile: str, prefix: str) -> Option<str> needs { std.os.Libc, std.sys.Random } {
+    let name = "$prefix${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}"
+    let dir = std.os.DirFd.open_dir_nofollow(profile) ?? return .None
+    defer dir.close_quiet()
+    ocdirlock.make_private(dir,name) ?? return .None
+    .Some("$profile/$name")
+}

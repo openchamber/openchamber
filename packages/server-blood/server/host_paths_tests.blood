@@ -26,3 +26,30 @@ test "every Git request finds the folder a person named, however it is written" 
         assert net_clone_folder("$folder/new/../copy") == "$folder/copy"
     }
 }
+
+test "a command written for POSIX starts on Windows as in the person's own terminal" {
+    let vars: Vec<(str, str)> = [("Path", "C:\\Tools;.;bin;;D:\\Scoop\\shims; C:\\Windows\\System32 "), ("SystemRoot", "C:\\Windows"),
+        ("USERPROFILE", "C:\\Users\\Київ"), ("SECRET_TOKEN", "x"), ("ProgramFiles", "C:\\Program Files"), ("GIT_BINARY", "E:\\Git\\bin\\git.exe")]
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.args = ["-c", "core.hooksPath=/dev/null", "diff", "--no-index", "--", "/dev/null", "a=b"]
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=", "LC_ALL=C", "GIT_CONFIG_GLOBAL=/dev/null", "systemroot=D:\\Other"])
+    host_windows(mut cmd, vars)
+    let env = cmd.env ?? []
+    assert cmd.program == "git"
+    assert cmd.args == ["-c", "core.hooksPath=NUL", "diff", "--no-index", "--", "/dev/null", "a=b"]
+    assert env.slice(0, 3) == ["LC_ALL=C", "GIT_CONFIG_GLOBAL=NUL", "systemroot=D:\\Other"]
+    let path = ""
+    for item in env {
+        if item.starts_with("PATH=") { path = item[5..item.len()].clone() }
+        assert !item.starts_with("SECRET") && !item.starts_with("HOME=") && !item.starts_with("SystemRoot=")
+    }
+    assert path.starts_with("E:/Git/bin;C:\\Tools;D:\\Scoop\\shims;C:\\Windows\\System32;C:\\Program Files/Git/cmd;")
+    assert env.contains("USERPROFILE=C:\\Users\\Київ")
+}
+
+test "a command keeps its POSIX form where POSIX is" {
+    if std.os.target() is .Windows { return }
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null"])
+    assert host_ready(cmd).program == "/usr/bin/git" && host_ready(cmd).env == cmd.env
+}

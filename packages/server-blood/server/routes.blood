@@ -934,6 +934,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         } else {
             ScopeState { peer: pages.with_mutex { mut p => peer_of(p.peers, _meta.conn_id) } }
         }
+        scope_state.near = helper_peer(config, route_peer(pages, _meta.conn_id))
         let started = std.sys.Clock.now()
         let stale = key_stale(req, config)
         key_passed(req, config)
@@ -976,7 +977,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             move answer
         }
         let secret = (_meta.route_id == 293 || _meta.route_id == 298 || _meta.route_id == 2111) && verdict is .Proceed &&
-            request_headers(req) is .Some(sent) && secret_channel(sent, config, pages.with_mutex { mut p => peer_of(p.peers, _meta.conn_id) })
+            request_headers(req) is .Some(sent) && secret_channel(sent, config, route_peer(pages, _meta.conn_id))
         if _meta.route_id == 298 && verdict is .Proceed { return .Reply(answer_connection_reply(secret)) }
         if verdict is .Proceed {
             if place_archive_guard(req,config) is .Some(refusal) { return .Reply(refusal) }
