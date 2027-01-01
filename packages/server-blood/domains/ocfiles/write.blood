@@ -98,18 +98,16 @@ priv fn settle(root: str, full: str, mut dir: std.os.DirFd, follow: bool) -> Pla
             if !follow && pending.is_empty() && !linked {
                 return Place { leaf: name, path: std.path.join(current, name), info: .Some(info) }
             }
-            // As in `walk`: std cannot read a link through its parent handle there.
-            if std.os.target() is .Windows { fail SaveError.File(Error.LinkLoop) }
             hops += 1
             if hops > 40 { fail SaveError.File(Error.LinkLoop) }
-            let buf = std.bytes.Bytes.zeroed(4096)
-            let n = std.os.readlinkat(dir, name, mut buf.slice_mut(0, 4096))?
-            if n == 4096 { fail SaveError.File(Error.NameTooLong) }
-            let link = std.text.from_utf8_slice(buf.view_of()[0..n]) catch {
-                std.Malformed { .. } => { fail SaveError.File(Error.InvalidPath) },
+            let link = link_text(dir, current, name) catch {
+                std.os.Errno { code } => fail std.os.Errno { code },
+                Error.InvalidPath => fail SaveError.File(Error.InvalidPath),
+                Error.NameTooLong => fail SaveError.File(Error.NameTooLong),
+                _ => fail SaveError.File(Error.LinkLoop),
             }
             if !linked { floor = pending.len() }
-            if link.starts_with("/") {
+            if ocdirlock.rooted(link) {
                 let inside = relative(root, link) catch { _ => fail SaveError.Denied }
                 prepend(mut pending, inside)
                 current = root.clone()

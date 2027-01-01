@@ -27,10 +27,15 @@ pub fn ancestors(from: str, stop: str) -> Vec<str> {
     let result: Vec<str> = []
     if from.is_empty() { return result }
     let current = std.path.normalize(from)
+    // normalize reads //server/share as /server/share.
+    if std.os.target() is .Windows && from.starts_with("//") { current = "/$current" }
     loop {
         result.push(current.clone())
         if current == stop || current == "/" { break }
-        current = folder_of(current)
+        let up = folder_of(current)
+        // Above C: there is nothing, and above a share only its server.
+        if up.is_empty() || (std.os.target() is .Windows && up == "/") { break }
+        current = up
     }
     result
 }

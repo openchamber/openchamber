@@ -27,7 +27,10 @@ priv fn peer_folders(config: Access) -> Vec<str> needs { std.sys.Fs } {
     instructions_strings(std.json.Value.parse(std.sys.Fs.read_text("${config.profile.path}/$HUB_FOLDERS") ?? "[]") ?? .Null)
 }
 
-priv fn peer_folder_keep(config: Access, folder: str) needs { std.sys.Fs } {
+priv fn peer_folder_keep(config: Access, folder: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if peer_folders(config).contains(folder) { return }
+    let turn = store_turn(config.profile.path, "hub-folders")
+    defer store_done(turn)
     let known = peer_folders(config)
     if known.contains(folder) { return }
     let kept: Vec<str> = []

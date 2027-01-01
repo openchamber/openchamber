@@ -248,7 +248,7 @@ priv fn tree_inside(root: str, path: str) -> Option<bool> needs { std.sys.Fs } {
     // Resolve links in the part that still exists.
     let end = plain.len()
     while end > 0 {
-        if (try std.sys.Fs.resolve(plain[0..end].clone())) is .Ok(found) {
+        if (try ocdirlock.resolve(plain[0..end].clone())) is .Ok(found) {
             real = std.path.normalize("${ocdirlock.wire(found)}${plain[end..plain.len()]}")
             break
         }

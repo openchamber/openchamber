@@ -109,7 +109,7 @@ priv struct TreesSetup {
 }
 
 // The commands a project runs in its new checkouts. Shared ones the person has not trusted stay out.
-priv fn trees_setup(config: Access, folder: str) -> TreesSetup needs { ProjectFiles, std.sys.Fs, std.os.Libc } {
+priv fn trees_setup(config: Access, folder: str) -> TreesSetup needs { std.sys.Clock, ProjectFiles, std.sys.Fs, std.os.Libc } {
     let doc = project_setup(config, folder)
     let shared = queue_value(queue_value(doc, "shared"), "setupWorktree")
     let personal = queue_value(doc, "personal")

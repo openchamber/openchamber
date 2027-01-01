@@ -304,12 +304,19 @@ priv fn ext_remove(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     }
     if !ocextauth.forget(ext_auth_file(config), id) { return broken }
     ext_hold(pages, "instructions")
+    let listed = store_turn(config.profile.path, "instructions")
     let _ = ocextwork.instructions_remove(config.profile.path, id)
+    store_done(listed)
     ext_release(pages, "instructions")
     pages.with_mutex { mut p => p.forge.gone.push((id.clone(), true)) }
     ext_deactivated(pages, id)
     // Who installs another extension under this name must not get the account of the old one.
-    if reports.with_mutex({ mut state => state.channels.deactivate(id, true).status }) != 200 { return broken }
+    let left = reports.with_mutex { mut state =>
+        let turn = store_turn(config.profile.path, CHANNELS_TURN)
+        defer store_done(turn)
+        state.channels.deactivate(id, true).status
+    }
+    if left != 200 { return broken }
     http.Response { status: 204, content_type: "", headers: "", body: .Text("") }
 }
 
@@ -496,6 +503,8 @@ priv fn ext_storage(req: http.Request, config: Access, pages: std.sync.Shared<st
     let known: Option<ocguest.Guest> = if guest.is_null() { .None } else {
         .Some(ocguest.Guest { id: id.clone(), frame: ocext.has_frame(guest), bundled: false, git: false, requested: ocext.requested(guest), granted: ocext.granted(guest), blocked: [], schemes: [] })
     }
+    let turn = store_turn(config.profile.path, GUEST_STORE_TURN)
+    defer store_done(turn)
     let reply = ocgueststore.apply(config.profile.path, id, std.text.from_utf8_slice(req.body_bytes()) ?? "", known, !guest.is_null() && ocext.enabled(guest))
     plain_json(reply.status, reply.body.clone())
 }

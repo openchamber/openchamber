@@ -118,8 +118,8 @@ priv fn linked_worktree(path: str) -> str needs { std.os.Libc } {
     let at = path.clone()
     loop {
         if (try std.os.lstat(std.path.join(at, ".git"))) is .Ok(st) { return if std.sys.stat_meta(st).kind == .File { at } else { "" } }
-        if at == "/" { return "" }
-        at = std.path.parent(at) ?? return ""
+        at = ocdirlock.above(at)
+        if at.is_empty() { return "" }
     }
 }
 

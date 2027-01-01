@@ -139,7 +139,7 @@ priv fn service_folder(config: Access, given: str) -> str needs { std.sys.Fs, st
         },
     }
     if !(info.kind is .Dir) { fail ServiceStop { status: 400, message: "Specified path is not a directory" } }
-    ocdirlock.wire(std.sys.Fs.resolve(path) ?? path)
+    ocdirlock.wire(ocdirlock.resolve(path) ?? path)
 }
 
 priv fn service_settings(config: Access) -> std.json.Value needs { std.sys.Fs, std.os.Libc } {
@@ -166,7 +166,7 @@ priv fn service_place(config: Access, body: std.json.Value) -> ServicePlace need
         return ServicePlace { folder: service_folder(config, path)?, project, path }
     }
     let folder = service_folder(config, service_text(body, "directory"))?
-    for root in [chats_root(config), ocdirlock.wire(std.sys.Fs.resolve(chats_root(config)) ?? "")] {
+    for root in [chats_root(config), ocdirlock.wire(ocdirlock.resolve(chats_root(config)) ?? "")] {
         if !root.is_empty() && (folder == root || folder.starts_with("$root/")) { return ServicePlace { folder, chats: true } }
     }
     let row = service_project(doc, "path", folder)

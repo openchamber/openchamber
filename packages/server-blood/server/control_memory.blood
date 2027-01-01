@@ -17,7 +17,7 @@ priv fn memory_uuid() -> str needs { std.sys.Random } {
 // has already been checked against the root. sessionId is metadata only.
 priv fn control_memory(call: occaller.Call, config: Access, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ModelCollation } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, ModelCollation } {
     let folder = knowledge_root(config)
     let project = if call.directory.is_empty() { "" } else { ocknowledge.project_id(folder) }
     let ctx = ocmemory.Context { profile: config.profile.path.clone(),enabled: memory_enabled(config),
@@ -28,6 +28,8 @@ priv fn control_memory(call: occaller.Call, config: Access, meta: http.RequestMe
     // A tidying pass may change only the memories it took.
     page_wait(pages, MEMORY_TURN)
     defer page_done(pages, MEMORY_TURN)
+    let turn = store_turn(config.profile.path, MEMORY_TURN)
+    defer store_done(turn)
     let passes = pages.with_mutex { mut p => std.mem.replace(mut p.dreams, ocmemory.Passes.new()) }
     let reply = provide { MemoryWords } { ocmemory.control(ctx,call.action,call.input,fresh,call.session,mut passes) }
     pages.with_mutex { mut p => p.dreams = move passes }

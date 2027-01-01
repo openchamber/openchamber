@@ -62,7 +62,7 @@ priv fn safe_id(id: str) -> bool {
 priv fn canonical(path: str) -> bool needs { std.sys.Fs } {
     // Only a filesystem or drive root ends with a slash here.
     ocdirlock.absolute(path) && !path.ends_with("/") &&
-        ocdirlock.wire(std.sys.Fs.resolve(path) ?? "") == path
+        ocdirlock.wire(ocdirlock.resolve(path) ?? "") == path
 }
 
 priv fn checked(path: str, expected: str) -> Option<str> needs { std.sys.Fs } {

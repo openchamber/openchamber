@@ -149,9 +149,12 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     let upload_rules = web_rules(config)
     // Addresses resolve to themselves, names through the system, as with fetch of the old server.
     provide { Managed(children), Routes(rules, version, config, blocked, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), EnvironmentWorker(config, pages, reg), WebWork(rules), http.WorkerLane.FromPool(pool), http.DnsLookup, http.PipeLane.Live(http.PipeConfig { client }), MovePipe(config), Projected(pages, config), Squeezed(pages, rules) } {
+        let lead_stop = std.sync.Channel.new<u8>(1)
+        defer lead_stop.release()
         let share_stop = std.sync.Channel.new<u8>(1)
         defer share_stop.release()
         scope {
+            let leading = fork { leader_loop(config, queue, lead_stop) }
             // First, or it would wait in the same line as the loops it watches.
             let threads = fork { threads_watch(queue) }
             let previews = fork { preview_loop(pages,queue,bells) }
@@ -291,6 +294,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 loop {
                     let _ = cron_ready.recv() ?? break
                     if queue.with_mutex({ mut q => q.stopped }) { break }
+                    if !leads(config) { continue }
                     workflow_pass(config,pages)
                 }
             }
@@ -306,7 +310,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 loop {
                     let _ = pull_ready.recv() ?? break
                     if queue.with_mutex({ mut q => q.stopped }) { break }
-                    provide { StartupLease(config,children) } { automation_event_pass(config,pages) }
+                    if leads(config) { provide { StartupLease(config,children) } { automation_event_pass(config,pages) } }
                 }
             } }
             // A worker history read must not hold up the prompt queue.
@@ -315,7 +319,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 loop {
                     let _ = squad_ready.recv() ?? break
                     if queue.with_mutex({ mut q => q.stopped }) { break }
-                    local_squad_tick(config,pages,queue,mut squads)
+                    if leads(config) { local_squad_tick(config,pages,queue,mut squads) }
+                    else if queue.with_mutex({ mut q => std.mem.replace(mut q.squad_due, std.u64.MAX) != std.u64.MAX }) { leader_poke(config) }
                 }
             }
             let scheduled = fork { task_lanes(config, tree_env, pages, queue, task_ready, task_sweep) }
@@ -323,6 +328,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let flows_done = fork { provide { std.sys.Env.Fixed(tree_env.clone()), LivePullReader } { runs_lanes(config, tree_env, linear, pages, queue, runs_due_now) } }
             let dispatch = fork {
                 let next = boot
+                let called = leader_called(config)
                 let taken = config.writer_pin.path != "schedule.lock" || dispatch_import(config)
                 while !queue.with_mutex({ mut q => q.stopped }) {
                     queue_tick(config, queue,pages)
@@ -338,6 +344,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                         }
                         let _ = pull_ready.try_send(1)
                         if config.local_guests { let _ = guest_ready.try_send(1) }
+                        let call = leader_called(config)
+                        if call != called && leads(config) { queue.with_mutex { mut q => q.squad_due = 0; q.team_due = 0 } }
+                        called = call
                         task_tick(config, queue, task_ready, task_sweep)
                         if queue.with_mutex({ mut q => q.team_due <= machine_time() }) {
                             let _ = quota_ready.try_send(1)
@@ -496,6 +505,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move environments)
                 std.tasks.Task.join_ok<()>(move services)
                 pages.with_mutex { mut p => warming_stop(mut p.warming, config) }
+                // Last, so that the next leader starts when nothing of this one runs.
+                lead_stop.close()
+                std.tasks.Task.join_ok<()>(move leading)
             }
             let ext_parked = std.sync.Shared.new_mutex(Set.new<u64>())
             defer ext_parked.release_mutex()
@@ -604,11 +616,12 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                     .Ok(found) => durable = found.clone(),
                     .Err(reason) => { std.sys.Stdio.eprintln("Profile unavailable: $reason"); return 78 },
                 }
-                let taken: Result<ProfileWriter, std.os.Errno> = try durable_lock(mut durable)
+                let taken: Result<ProfileWriter, std.os.Errno> = try place_take(mut durable)
                 match move taken {
                     .Ok(holder) => holders.push_linear(move holder),
                     .Err(reason) => {
-                        std.sys.Stdio.eprintln(if reason.code == std.os.EAGAIN { "Another server already uses ${durable.profile.path}" }
+                        std.sys.Stdio.eprintln(if reason.code == std.os.EBUSY { "Another server already uses ${durable.profile.path}: an earlier OpenChamber that cannot share it. Stop it first" }
+                            else if reason.code == std.os.EAGAIN { "$DURABLE_PLACES servers already use ${durable.profile.path}" }
                             else { "Profile unavailable: ${durable.profile.path}/$DURABLE_LOCK is not a private file of yours" })
                         return 78
                     },
@@ -621,9 +634,10 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                     std.sys.Stdio.eprintln("Another server already uses ${durable.profile.path}: the web server with process $web")
                     return 78
                 }
-                queue_tidy(durable.profile.path)
-                if durable_web_receipts(durable.profile.path).is_none() {
-                    pending_web = durable_pending(durable.profile.path)
+                let common = "${durable.profile.path}/${durable.place}$SHARED_QUEUE"
+                queue_tidy(common)
+                if durable_web_receipts(common).is_none() {
+                    if durable.place.is_empty() { pending_web = durable_pending(durable.profile.path) }
                     if pending_web.is_none() {
                         std.sys.Stdio.eprintln("Profile unavailable: check and finish the message queue in web before switching servers")
                         return 78
@@ -911,6 +925,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                     if profile_identity(config) is .Some(id) { config.server_id = id.clone() }
                     else if config.embedded_forward { return startup_refused("embedded machine identity") }
                 }
+                places_adopt(config)
                 let queue = std.sync.Shared.new_mutex(queue_init(config))
                 defer queue.release_mutex()
                 if config.managed {
@@ -1051,7 +1066,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
             }
             let reviewing = fork {
                 if review_enabled(config) {
-                    let file = std.path.join(config.profile.path, REVIEWS)
+                    let file = std.path.join(own_root(config), REVIEWS)
                     let active = std.sys.Fs.exists(file) ?? false
                     loop {
                         if !active { let _ = review_wake.recv() ?? break }

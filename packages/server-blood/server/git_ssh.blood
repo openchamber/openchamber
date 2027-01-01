@@ -38,6 +38,7 @@ priv fn sb_ssh_start(config: Access) needs { std.sys.Fs, std.os.Libc, std.sys.Ra
     let settings = std.json.object()
     settings.push("root",.Str(config.root.clone()))
     settings.push("profile",.Str(config.profile.path.clone()))
+    settings.push("place",.Str(config.durable.place.clone()))
     settings.push("home",.Str(if config.git_live.home.is_empty() { config.durable.home.clone() } else { config.git_live.home.clone() }))
     settings.push("port",std.json.Value.from_u64(config.upstream.to_u64()))
     settings.push("auth",.Str(config.upstream_auth.clone()))

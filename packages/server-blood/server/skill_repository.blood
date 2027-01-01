@@ -144,12 +144,11 @@ priv fn catalog_truthy(value: std.json.Value) -> bool {
 }
 
 priv fn skill_sweep(dir: std.os.DirFd, now: u64) needs { std.os.Libc } {
-    let uid = std.os.current_euid() ?? return
     let entries = dir.list_dir() ?? return
     for entry in entries {
         if !entry.name.starts_with(SKILL_TEMP) { continue }
         let st = dir.fstatat(entry.name, std.os.AT_SYMLINK_NOFOLLOW) ?? continue
-        if std.sys.stat_meta(st).kind != .Dir || std.sys.stat_uid(st) != uid { continue }
+        if std.sys.stat_meta(st).kind != .Dir || !ocdirlock.mine(st) { continue }
         let changed = (std.sys.stat_meta(st).modified.ns / 1000000).to_u64()
         if changed + 3600000 < now { dir.remove_tree_at_bytes(std.bytes.of_str(entry.name)) ?? () }
     }
@@ -463,7 +462,7 @@ priv fn skill_source_request(config: Access, dir: str, entry: ocskills.CatalogSo
 // umask 002 leaves that permission out. A stricter umask still applies.
 priv fn skill_parent(config: Access, base: str, leaf: str, project: bool, create: bool) -> Option<str>
     needs { std.sys.Fs, std.os.Libc } {
-    let path = ocdirlock.wire(std.sys.Fs.resolve(base) ?? base.clone())
+    let path = ocdirlock.wire(ocdirlock.resolve(base) ?? base.clone())
     if project && path != config.root { return .None }
     let missing = false
     for part in leaf.split("/") {
@@ -475,7 +474,7 @@ priv fn skill_parent(config: Access, base: str, leaf: str, project: bool, create
             defer dir.close_quiet()
             dir.mkdir_at_bytes(std.bytes.of_str(part), 0o755) catch { std.os.Errno { code } => { if code != std.os.EEXIST { return .None } } }
         }
-        path = ocdirlock.wire(std.sys.Fs.resolve(next) ?? return .None)
+        path = ocdirlock.wire(ocdirlock.resolve(next) ?? return .None)
         if project && !path.starts_with("${config.root}/") { return .None }
     }
     .Some(path)
