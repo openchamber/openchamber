@@ -414,8 +414,9 @@ priv fn runs_hosted(config: Access, whole: std.sys.EnvMap, linear: str, pages: s
 }
 
 /// Answers how long nothing else is due, and wakes the lanes for what is.
-priv fn runs_tick(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>) -> u64 needs { std.sys.Clock } {
+priv fn runs_tick(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>) -> u64 needs { AutomationVM, std.sys.Clock } {
     if !task_runs_here(config) { return 1000 }
+    AutomationVM.rest()
     let clock = task_clock()
     let (now, next) = queue.with_mutex { mut q => runs_due(mut q, clock) }
     if now { let _ = ready.try_send(1) }
