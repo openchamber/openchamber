@@ -31,7 +31,7 @@ const [record, replay] = [option('--record'), option('--replay')];
 const saved = (replay ? JSON.parse(readFileSync(replay, 'utf8')) : {}) as Record<string, Record<string, unknown>>;
 const old = realpathSync(checkout);
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-life-'));
-const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
+const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
 for (const [name, text] of Object.entries({ 'resolv.conf': '', 'nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files\n' })) writeFileSync(path.join(root, name), text, { mode: 0o644 });
 const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version: string }).version;
 const freePort = () => new Promise<number>((done) => {

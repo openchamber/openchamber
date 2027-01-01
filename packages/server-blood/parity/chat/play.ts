@@ -68,7 +68,7 @@ export type Took = { at: string; status?: number; headers?: Record<string, strin
 export type Transcript = { scene: string; took: Took[]; events: string[]; queue: string[]; aside: string[]; sent: string[]; marks: string[]; sockets: Record<string, string[]>; reads: string[]; asked?: string[] };
 
 process.umask(0o077);
-const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
+const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
 const DOOR = `#!/usr/bin/node
 const net = require('node:net');
 const args = process.argv.slice(2);
