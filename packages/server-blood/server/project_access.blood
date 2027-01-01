@@ -63,19 +63,65 @@ priv fn project_grants(profile: str) -> Option<ProjectGrants> needs { std.sys.Fs
     .Some(move doc)
 }
 
-// Confirmed folders that are still the same folders, read again for every request.
+// The projects of this profile that exist: the saved list, then folders confirmed by command. It says what to
+// look through without a request, never what a request may name. That is folder_open.
 priv fn project_paths(config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
     let out: Vec<str> = []
+    if folder_fixed(config) { return out }
+    let rows = limit_settings(config).get("projects") ?? .Null
+    for i in 0..rows.len() {
+        let path = folder_real(config, ocdirlock.wire(field_text(rows.at(i) ?? .Null, "path")))
+        if !path.is_empty() && path != config.root && !out.contains(path) { out.push(path) }
+    }
     if std.os.target() is .Windows { return out }
-    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() ||
-        config.profile.path.is_empty() { return out }
     let .Some(doc) = project_grants(config.profile.path) else { return out }
     if doc.projects.is_empty() || !valid_profile(config) || folder_pin(config.profile.path) != .Some(doc.profile.clone()) { return out }
     for grant in doc.projects {
-        if grant.path != config.root && separate(grant.path, config.profile.path) &&
+        if grant.path != config.root && !out.contains(grant.path) && separate(grant.path, config.profile.path) &&
             folder_pin(grant.path) == .Some(grant.clone()) { out.push(grant.path.clone()) }
     }
     out
+}
+
+// A server whose folder was chosen by its launcher: an isolated space, a session move or a satellite.
+priv fn folder_fixed(config: Access) -> bool {
+    config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() || config.profile.path.is_empty()
+}
+
+// Another machine or a container is named this way, never a folder of this computer.
+priv fn folder_away(path: str) -> bool {
+    path == "/nodes" || path.starts_with("/nodes/") || path == "/spaces" || path.starts_with("/spaces/")
+}
+
+// Whoever may use this server may use any folder of this computer, listed as a project or not. What the
+// folder may run through OpenCode is asked separately, see folder_trust.
+priv fn folder_open(config: Access, folder: str) -> bool needs { std.sys.Fs } {
+    if folder_fixed(config) { return !folder.is_empty() && folder == config.root }
+    !folder_away(folder) && !directory(folder).is_empty()
+}
+
+// The folder a caller wrote, under its real path. Empty when it is no folder of this computer.
+priv fn folder_real(config: Access, path: str) -> str needs { std.sys.Fs } {
+    if folder_open(config, path) { return path.clone() }
+    if folder_fixed(config) || !ocdirlock.rooted(path) || path.contains("\0") || folder_away(std.path.normalize(path)) { return "" }
+    let real = resolved_path(path)
+    if folder_open(config, real) { real } else { "" }
+}
+
+// Why the folder a caller named cannot be used.
+priv fn folder_error(path: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    if path.trim().is_empty() { return "Directory parameter is required" }
+    let plain = std.path.normalize(path)
+    if plain == "/nodes" || plain.starts_with("/nodes/") {
+        return "A directory under /nodes/ belongs to another machine and is named in the query or the directory header of a request to it"
+    }
+    // Opening follows a link, so a broken one is a missing folder.
+    match (try std.os.DirFd.open_dir(plain)) {
+        .Ok(dir) => { dir.close_quiet(); "Failed to validate directory" }
+        .Err(reason) => if reason.code == std.os.ENOENT { "Directory not found" }
+            else if reason.code == std.os.EACCES { "Access to directory denied" }
+            else if reason.code == std.os.ENOTDIR { "Specified path is not a directory" } else { "Failed to validate directory" },
+    }
 }
 
 // The launch folder comes first.
@@ -149,8 +195,8 @@ priv fn git_group_scope(config: Access, folder: str) -> Access needs { std.sys.F
     scope
 }
 
-// Requests that work in a confirmed folder. Everything else keeps the launch folder: it holds state
-// or a lock that belongs to that folder alone.
+// Requests that work in the folder they name and answer 400 when it cannot be used. Other requests go there
+// too when the folder is in their query, and a header alone does not concern them.
 priv fn project_route(id: u32) -> bool {
     if git_group_route(id) { return true }
     if forward_proxy(id) { return true }
@@ -158,11 +204,12 @@ priv fn project_route(id: u32) -> bool {
     if id == 100 || id == 2215 || node_bootstrap(id) || file_open_route(id) { return true }
     if id >= 110 && id <= 117 || id == 130 { return true }
     if id >= 178 && id <= 180 { return true }
-    if connection_route(id) || node_provider_route(id) || id == 184 || id == 185 || id == 188 || id == 189 || id == 190 { return true }
+    if connection_route(id) || (node_provider_route(id) && id != 2213) || id == 184 || id == 185 || id == 188 || id == 189 || id == 190 { return true }
     // Watches belong to the profile. The handler checks each saved folder itself.
     if pull_watch_route(id) { return true }
     // Owner-side reads only. A hub still sees just the launch checkout.
     if id == 1920 || id == 1924 || id == 1925 { return true }
+    if id == 1700 || id == 1701 || id == 1702 || file_change_route(id) || id == 1709 { return true }
     // Walkthroughs of the folder's own changes.
     if id >= 610 && id <= 615 { return true }
     match id {
@@ -190,9 +237,27 @@ priv fn request_folder(req: http.Request) -> str {
     ""
 }
 
-// The same server for a request that names a confirmed folder, otherwise the launch folder.
+// The folder this request works in, under its real path. Empty for the launch folder.
+priv fn folder_named(req: http.Request, config: Access) -> str needs { std.sys.Fs } {
+    let named = request_folder(req)
+    if named.is_empty() || folder_away(named) { return named }
+    let id = req.route_id
+    if directory_present(req) && !project_route(id) && !git_folder_route(id) && !browser_work_route(id) && !managed_chat_defaults(req) &&
+        !folder_queried(req) { return "" }
+    let real = folder_real(config, named)
+    if real.is_empty() { named } else { real }
+}
+
+priv fn folder_queried(req: http.Request) -> bool {
+    for (name, _) in request_query(std.text.from_utf8_slice(req.query()) ?? "") ?? return false {
+        if name == "directory" || name == "location[directory]" { return true }
+    }
+    false
+}
+
+// The same server for a request that names a folder, otherwise the launch folder.
 priv fn project_access(req: http.Request, config: Access) -> Access needs { std.sys.Fs, std.os.Libc } {
-    project_request_scope(req, config, request_folder(req))
+    project_request_scope(req, config, folder_named(req, config))
 }
 
 // What a person does to a chat besides writing in it. The route table fixes the path.
@@ -387,7 +452,7 @@ priv fn git_folder_scope(id: u32, config: Access, folder: str) -> Option<Access>
     if !config.git_writes || !config.queue_root.is_empty() || !git_folder_route(id) || folder == config.root ||
         directory(folder).is_empty() { return .None }
     let primary = if folder.starts_with("${config.profile.path}/worktrees/") { worktree_primary(folder) } else { folder.clone() }
-    if !project_roots(config).contains(primary) { return .None }
+    if !folder_open(config, primary) { return .None }
     // Worktree routes run in the project and name the checkout.
     let root = if tree_route(id) { primary.clone() } else { folder.clone() }
     if root == config.root { return .Some(config.clone()) }
@@ -430,7 +495,7 @@ priv fn chat_work_scope(config: Access, folder: str, id: str) -> Option<Access> 
 }
 
 priv fn project_for_folder(config: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc } {
-    if folder.is_empty() || folder == config.root || (!managed_chat_open(config, folder) && !project_paths(config).contains(folder)) { return config.clone() }
+    if folder == config.root || !folder_open(config, folder) { return config.clone() }
     project_scoped(config, folder)
 }
 
@@ -452,31 +517,22 @@ priv fn project_scoped(config: Access, folder: str) -> Access {
     scope
 }
 
+// A request that works in a folder never falls back to the launch folder when the named one cannot be used.
+// A request about a chat goes where the chat is.
 priv fn project_refused(req: http.Request, config: Access, scope: Access) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc } {
     if git_group_route(req.route_id) { return .None }
-    if scope.checkout_pin.is_some() && req.method() == .Get && (req.route_id == 683 || req.route_id == 881 || req.route_id == 1723 || req.route_id == 230) { return .None }
-    if scope.checkout_pin.is_some() && checkout_change(req) { return .None }
-    if scope.root == config.root || project_route(req.route_id) || (!scope.git_primary.is_empty() && git_folder_route(req.route_id)) { return .None }
-    if managed_chat_defaults(req) && (managed_chat_root(config, scope.root) || managed_chat_name(config, scope.root)) { return .None }
-    // The worktree batch is a read despite its POST body. git_batch restricts
-    // each row to the selected root, and project_scoped drops live Git access.
-    let read = (req.method() == .Get && match req.route_id {
-        13 | 154 | 155 | 230 | 683 | 881 | 1630 | 1670 | 1723 => true,
-        _ => false,
-    }) ||
-        (req.method() == .Post && req.route_id == 147)
-    if read && project_paths(config).contains(scope.root) { return .None }
-    if browser_work_route(req.route_id) && browser_work(scope) && managed_chat_name(config, scope.root) { return .None }
-    .Some(json(403, r#"{"error":"Only the folder this server was started in has this","code":"project_route_unavailable"}"#))
+    let named = request_folder(req)
+    if named.is_empty() || !project_route(req.route_id) || !request_chat(req).is_empty() || named == scope.root ||
+        folder_real(config, named) == scope.root || named == config.root { return .None }
+    .Some(problem(400, folder_error(named)))
 }
 
-// A worker can start after a grant was revoked. A directory header already had to
-// match an open root at admission. Some query-only routes also accept subfolders.
+// Asked again when a worker starts, because the folder may be gone by then.
 priv fn project_dispatch(req: http.Request, config: Access) -> ChatScope needs { std.sys.Fs, std.os.Libc } {
     if git_group_route(req.route_id) {
         return ChatScope { config: project_request_scope(req, config, git_group_folder(req)), refused: .None }
     }
-    let named = request_folder(req)
+    let named = folder_named(req, config)
     // The query selects a checkout within the launch repository, not a
     // different project. git_write_pinned verifies it through tree_scope.
     if tree_route(req.route_id) && !directory_present(req) && !named.is_empty() {
@@ -494,12 +550,6 @@ priv fn project_dispatch(req: http.Request, config: Access) -> ChatScope needs {
         let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
         let folder = field_text(body, "directory")
         if managed_chat_name(config, folder) { scope = project_request_scope(req, config, folder) }
-    }
-    let id = req.route_id
-    if !named.is_empty() && named != scope.root && (directory_present(req) || id == 683 || id == 1723 ||
-        (id >= 15 && id <= 18) || file_change_route(id) || git_route(id) || git_write_route(id) ||
-        (id >= 110 && id <= 117) || terminal_project_route(id)) {
-        return ChatScope { config: scope, refused: .Some(problem(403, "Directory not authorized")) }
     }
     let refused = project_refused(req, config, scope)
     ChatScope { config: scope, refused }
@@ -657,24 +707,20 @@ priv fn chat_learn_row(mut places: ChatPlaces, row: std.json.Value) -> str needs
 priv fn chat_home(places: ChatPlaces, config: Access, roots: Vec<str>, id: str, now: u64, named: str = "") -> ChatHome {
     let .Some(place) = places.known.get_view(id) else {
         if places.absent.lookup(id) is .Some(until) && now < until {
-            if named.starts_with("${config.profile.path}/worktrees/") { return .Foreign }
             return .Absent
         }
         return .Unknown
     }
-    // Admission checked the MOVE journal. Core must independently place
-    // the same session in that exact checkout, including on a cold read.
-    if named.starts_with("${config.profile.path}/worktrees/") {
-        if place.directory == named && place.primary == config.root && roots.contains(config.root) { return .In(named.clone()) }
-        return .Foreign
-    }
+    if !named.is_empty() && place.directory == named { return .In(named.clone()) }
     if (config.local_spaces || config.place_enabled) && place.directory.starts_with("/spaces/") { return .In(config.root.clone()) }
     if place.canonical_chat && managed_chat_name(config, place.directory) { return .In(place.directory.clone()) }
     let home = project_nearest(roots, place.directory)
     if home.is_empty() && !place.primary.is_empty() { home = project_nearest(roots, place.primary) }
     if !home.is_empty() { return .In(home) }
     if place.gone && places.projects.lookup(place.project) is .Some(root) && roots.contains(root) { return .In(root) }
-    .Foreign
+    if folder_fixed(config) || folder_away(place.directory) { return .Foreign }
+    // A chat outlives its folder, and its history can still be read.
+    .In(if place.gone { config.root.clone() } else { place.directory.clone() })
 }
 
 // Chats that other parts of the server may still remember from before a folder was closed.
@@ -756,15 +802,13 @@ priv fn chat_scope(req: http.Request, config: Access, pages: std.sync.Shared<std
         .Absent => ChatScope { config: scope },
         .Foreign => ChatScope { config: scope, refused: .Some(chat_foreign()) },
         .In(root) => {
-            if !request_folder(req).is_empty() && root != scope.root { return ChatScope { config: scope, refused: .Some(chat_foreign()) } }
             if request_folder(req).is_empty() && checkout_action(req.route_id) {
                 if chat_checkout_scope(req, config, pages, id) is .Some(away) { return ChatScope { config: away.clone() } }
             }
             let next = if scope.root == root && scope.checkout_pin.is_some() { scope.clone() }
                 else if req.route_id == 61 || managed_chat_name(config, root) { project_request_scope(req, config, root) } else { project_scoped(config, root) }
             if next.root != root { return ChatScope { config: scope, refused: .Some(chat_foreign()) } }
-            let answer = project_refused(req, config, next)
-            ChatScope { config: next, refused: answer }
+            ChatScope { config: next }
         }
     }
 }
@@ -785,7 +829,7 @@ priv fn chat_checkout_scope(req: http.Request, config: Access, pages: std.sync.S
 
 // Asked again right before a change is sent. The folder may have closed since the request came.
 priv fn chat_folder_open(req: http.Request, launch: Access, folder: str) -> bool needs { std.sys.Fs, std.os.Libc } {
-    project_roots(launch).contains(folder) || managed_chat_open(launch, folder) || checkout_request(req, launch, folder)
+    folder_open(launch, folder) || checkout_request(req, launch, folder)
 }
 
 // For a worker, which may ask OpenCode itself.

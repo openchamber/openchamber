@@ -138,7 +138,7 @@ test "file routes need the owner, a live request, the profile and the pinned roo
             sent(http.TestReq.post("/api/fs/create").host("localhost:4321").bearer("wrong").body_json(body), 401, "Authentication required")
             sent(http.TestReq.post("/api/fs/create").host("localhost:4321").bearer(TEST_TOKEN).header("content-type", "text/plain").body_text(body), 415, "application/json")
             sent(http.TestReq.post("/api/fs/create").host("localhost:4321").header("origin", "http://evil.test").body_json(body), 403, "Cross-origin")
-            sent(post("create", body).header("x-opencode-directory", "/tmp/opencode"), 403, "Directory not authorized")
+            sent(post("create", body).header("x-opencode-directory", "/tmp/opencode"), 401, "Authentication required")
             sent(post("create", body), 401, "Authentication required")
             live(pages)
             std.sys.Fs.rename(config.profile.path, "${config.profile.path}-gone")?
@@ -319,7 +319,7 @@ priv fn checkout_case(name: str) -> CheckoutCase
     CheckoutCase { config, tree: tree.clone(), moved, plain, stranger, foreign, admin, journal, claim, done, seal }
 }
 
-test "a save reaches a worktree of the project, moved or ordinary, and no other folder" {
+test "a save reaches the folder it names, a worktree of the project or any other" {
     if !(std.os.target() is .Linux) { return }
     provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let case = checkout_case("fs-checkouts")?
@@ -346,7 +346,7 @@ test "a save reaches a worktree of the project, moved or ordinary, and no other 
                 }
             }
             for action in ["read", "stat", "raw"] {
-                assert http.call_req(read_in(stranger, action, "$stranger/.git")).status == 403
+                assert http.call_req(read_in(stranger, action, "$stranger/.git")).status == 200
                 assert http.call_req(read_in(plain, action, "$moved/docs/a.txt")).status >= 400
             }
             // A paired machine saves in the launch folder alone, and nowhere once it is revoked.
@@ -364,10 +364,11 @@ test "a save reaches a worktree of the project, moved or ordinary, and no other 
             }
             assert std.sys.Fs.read_text("$root/docs/a.txt")? == "hub"
             // Folders the project does not own.
-            for folder in [stranger.clone(), foreign.clone(), "$plain/docs", "${tree.root}/ghost", tree.root.clone(), path] {
-                sent(save_in(folder, "$folder/no"), 403, "Directory not authorized")
-                assert !(std.sys.Fs.exists("$folder/no") ?? true)
+            for folder in [stranger.clone(), foreign.clone(), "$plain/docs", tree.root.clone()] {
+                sent(save_in(folder, "$folder/yes"), 200, "$folder/yes")
+                std.sys.Fs.remove("$folder/yes")?
             }
+            sent(save_in("${tree.root}/ghost", "${tree.root}/ghost/no"), 400, "Directory not found")
             // A folder that is allowed does not lend its access to another one.
             for (folder, target) in [(plain.clone(), moved.clone()), (plain.clone(), root.clone()), (moved.clone(), foreign.clone()),
                 (plain.clone(), "$plain/../moved"), (root.clone(), plain.clone())] {
@@ -387,23 +388,12 @@ test "a save reaches a worktree of the project, moved or ordinary, and no other 
                 assert answer.status == 401 || answer.status == 403
             }
             assert !std.sys.Fs.exists("$plain/no")?
-            // A MOVE that has not finished.
+            // A MOVE that has not finished leaves a folder like any other.
             for text in [done.replace("\"done\"", "\"target\""), done.replace(claim, "forged"), "{"] {
                 std.sys.write_text(journal, text)?
-                sent(save_in(moved, "$moved/no"), 403, "Directory not authorized")
+                sent(save_in(moved, "$moved/docs/a.txt"), 200, "success")
             }
             std.sys.write_text(journal, done)?
-            std.sys.write_text("$journal.pending", done)?
-            sent(save_in(moved, "$moved/no"), 403, "Directory not authorized")
-            std.sys.Fs.remove("$journal.pending")?
-            std.sys.Fs.remove("$admin/openchamber-move")?
-            sent(save_in(moved, "$moved/no"), 403, "Directory not authorized")
-            std.sys.write_text("$admin/openchamber-move", seal)?
-            let next = "${tree.journal}.move-ses_next.pending"
-            std.sys.write_text(next, done.replace(moved, plain))?
-            sent(save_in(plain, "$plain/no"), 403, "Directory not authorized")
-            std.sys.Fs.remove(next)?
-            assert !std.sys.Fs.exists("$moved/no")? && !std.sys.Fs.exists("$plain/no")?
             sent(save_in(moved, "$moved/docs/a.txt"), 200, "success")
             sent(save_in(plain, "$plain/no").header("x-test-replace", "1"), 403, "")
             assert !std.sys.Fs.exists("$plain/no")?

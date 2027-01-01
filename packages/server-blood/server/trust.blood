@@ -176,7 +176,7 @@ priv fn trust_request(req: http.Request, config: Access) -> http.Response needs 
         }
     }
     if path.is_empty() { return problem(400, "directory is required") }
-    let config = if path != config.root && project_paths(config).contains(path) { project_scoped(config, path) } else { config.clone() }
+    let config = project_for_folder(config, path)
     let .Some(store) = load_store(config) else { return problem(503, "Trust store unavailable") }
     let .Some(report) = assessment(config, path) else { return problem(403, "Could not assess project configuration") }
     let scan = report.scan

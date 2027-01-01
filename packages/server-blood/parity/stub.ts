@@ -94,6 +94,11 @@ export function startStub() {
         return finish(new Response(bodyText, { status, headers: headersOut }));
       }
 
+      if (rawPath === '/api/echo-big') {
+        const data = Array.from({ length: 20_000 }, (_, i) => ({ id: `msg_${i}`, role: 'assistant', text: `Рядок ${(i * 7919) % 20_011} of a long chat, ${(i * 104_729) % 99_991}` }));
+        return Response.json({ data });
+      }
+
       if (rawPath === '/api/echo-stream' || rawPath === '/api/echo-drop') {
         const encoder = new TextEncoder();
         const drop = rawPath === '/api/echo-drop';

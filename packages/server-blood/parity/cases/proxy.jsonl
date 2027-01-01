@@ -839,3 +839,6 @@
 {"method":"PATCH","path":"/api/config/mcp-apps","headers":{"content-type":"application/json"},"body":"{}","who":"none","note":"a method the address does not have"}
 {"method":"PATCH","path":"/api/openchamber/settings/catalog","headers":{"content-type":"application/json"},"body":"{}","who":"owner","note":"a method the address does not have"}
 {"method":"PATCH","path":"/api/openchamber/settings/catalog","headers":{"content-type":"application/json"},"body":"{}","who":"none","note":"a method the address does not have"}
+{"method":"GET","path":"/api/echo-big","headers":{"accept-encoding":"gzip"},"body":null,"who":"owner","note":"a long answer, accept-encoding gzip"}
+{"method":"GET","path":"/api/echo-big","headers":{"accept-encoding":"gzip, deflate, br"},"body":null,"who":"owner","note":"a long answer, accept-encoding gzip, deflate, br"}
+{"method":"GET","path":"/api/echo-big","headers":{"accept-encoding":"identity"},"body":null,"who":"owner","note":"a long answer, accept-encoding identity"}

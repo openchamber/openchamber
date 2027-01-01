@@ -26,33 +26,57 @@ test "a chat belongs to the open folder that holds it, its worktree or its delet
         assert chat_home(places, config, ["/a"], id, 0) == .Foreign
     }
     for id in ["ses_near", "ses_clone", "ses_space"] { assert chat_home(places, config, both, id, 0) == .Foreign }
+    let served = config.clone()
+    served.profile = Profile { path: "/profile" }
+    assert chat_home(places, served, both, "ses_deep", 0) == .In("/b") && chat_home(places, served, both, "ses_deep", 0, "/b/c/d") == .In("/b/c/d")
+    assert chat_home(places, served, ["/a"], "ses_deep", 0) == .In("/b/c/d") && chat_home(places, served, ["/a"], "ses_gone", 0) == .In("/a")
+    assert chat_home(places, served, both, "ses_near", 0) == .In("/bc") && chat_home(places, served, both, "ses_space", 0) == .Foreign
     assert chat_home(places, config, both, "ses_none", 9) == .Absent
     assert chat_home(places, config, both, "ses_none", 10) == .Unknown
     config.local_spaces = true
     assert chat_home(places, config, both, "ses_space", 0) == .In("/a")
 }
 
-test "a pending MOVE read waits for Core and matches the exact checkout and project" {
+test "a request goes to its own folder before the folder of its project" {
     let tree = "/profile/worktrees/key/reader"
     let config = Access { port: 0, token: "", root: "/a", upstream: 0, profile: Profile { path: "/profile" } }
     let places = placed([])
     assert chat_home(places, config, places.roots, "ses_reader", 0, tree) == .Unknown
     places.absent.insert("ses_reader", 10)
-    assert chat_home(places, config, places.roots, "ses_reader", 0, tree) == .Foreign
-    places.known.insert("ses_reader", ChatPlace { directory: tree.clone(), primary: "/b" })
-    assert chat_home(places, config, places.roots, "ses_reader", 0, tree) == .Foreign
+    assert chat_home(places, config, places.roots, "ses_reader", 0, tree) == .Absent
     places.known.insert("ses_reader", ChatPlace { directory: tree.clone(), primary: "/a" })
     assert chat_home(places, config, places.roots, "ses_reader", 0, tree) == .In(tree.clone())
-    assert chat_home(places, config, places.roots, "ses_reader", 0, "${tree}2") == .Foreign
+    assert chat_home(places, config, places.roots, "ses_reader", 0, "${tree}2") == .In("/a")
     assert chat_home(places, config, places.roots, "ses_reader", 0) == .In("/a")
 }
 
-test "a confirmed folder gets only the routes that keep nothing of the launch folder" {
-    for id in [2u32, 19, 20, 21, 22, 25, 26, 28, 38, 15, 18, 80, 147, 287, 2041] { assert project_route(id) }
-    assert !project_route(41)
-    for id in [110u32, 111, 112, 113, 114, 115, 116, 117, 130] { assert project_route(id) }
-    for id in [5u32, 6, 7, 8, 9, 11, 12, 840, 841, 842] { assert project_route(id) }
-    for id in [14u32, 172, 288, 307, 851, 1700, 1705] { assert !project_route(id) }
+test "any folder is open, except one of another machine, of a container or of a server with one folder" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("oc-folders")?
+        defer temp.close_quiet()
+        let base = std.sys.Fs.resolve(temp.path())?
+        std.sys.Fs.make_dir_all("$base/plain")?
+        std.sys.write_text("$base/file", "x")?
+        std.os.symlink("$base/plain", "$base/link")?
+        std.os.symlink("$base/none", "$base/broken")?
+        let config = Access { port: 0, token: "", root: "$base/launch", upstream: 0, profile: Profile { path: "$base/profile" } }
+        assert folder_open(config, "$base/plain") && project_for_folder(config, "$base/plain").root == "$base/plain"
+        for (path, why) in [("$base/file", "Specified path is not a directory"), ("$base/none", "Directory not found"), ("$base/broken", "Directory not found"),
+            ("  ", "Directory parameter is required"),
+            ("/nodes/abcdefabcdef/x", "A directory under /nodes/ belongs to another machine and is named in the query or the directory header of a request to it")] {
+            assert !folder_open(config, path) && folder_real(config, path).is_empty() && folder_error(path) == why
+            assert project_for_folder(config, path).root == config.root
+        }
+        for path in ["$base/link", "$base/plain/", "$base/./plain"] {
+            assert !folder_open(config, path) && folder_real(config, path) == "$base/plain"
+        }
+        assert !folder_open(config, "/spaces/x/app") && folder_real(config, "$base/../../nodes/x").is_empty()
+        for set in 0..3 {
+            let one = config.clone()
+            if set == 0 { one.satellite = "peer" } else if set == 1 { one.move_session = "ses_x" } else { one.profile = Profile {} }
+            assert !folder_open(one, "$base/plain") && folder_open(one, one.root) && folder_real(one, "$base/plain").is_empty()
+        }
+    }
 }
 
 priv layer ProjectRequest(config: Access): http.App needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
@@ -115,10 +139,13 @@ priv fn project_requests(config: Access, parent: str) needs { std.sys.Fs, std.os
         assert queue.status == 200 && std.text.from_utf8_lossy(queue.body) == "$parent/café%2F"
         let terminal = http.call_req(http.TestReq.post("/api/terminal/create").header("x-opencode-directory", "$parent/caf%C3%A9%252F").header("x-opencode-directory-encoding", "uri"))
         assert terminal.status == 200 && std.text.from_utf8_lossy(terminal.body) == "$parent/café%2F"
-        let denied = http.call_req(http.TestReq.post("/api/fs/write?directory=$parent%2Fcaf%C3%A9%252F"))
-        assert denied.status == 403 && std.text.from_utf8_lossy(denied.body).contains("project_route_unavailable")
-        let staged = http.call_req(http.TestReq.post("/api/git/stage?directory=$parent%2Fcaf%C3%A9%252F"))
-        assert staged.status == 200 && std.text.from_utf8_lossy(staged.body) == "$parent/café%2F"
+        for path in ["/api/fs/write", "/api/git/stage"] {
+            let other = http.call_req(http.TestReq.post("$path?directory=$parent%2Fcaf%C3%A9%252F"))
+            assert other.status == 200 && std.text.from_utf8_lossy(other.body) == "$parent/café%2F"
+        }
+        // This one works for the whole server, so a folder in the header says nothing to it.
+        let whole = http.call_req(http.TestReq.get("/api/provider/disabled").header("x-opencode-directory", "$parent/none"))
+        assert whole.status == 200 && std.text.from_utf8_lossy(whole.body) == config.root
     }
 }
 
@@ -171,18 +198,17 @@ test "a browser directory and its encoded query choose the same confirmed folder
             let rows = "{\"data\":[{\"id\":\"ses_chat\",\"location\":{\"directory\":\"$leaf\"}},{\"id\":\"ses_project\",\"location\":{\"directory\":\"$root\"}},{\"id\":\"ses_link\",\"location\":{\"directory\":\"$day/session-link\"}}],\"cursor\":{}}"
             let places = ChatPlaces {}
             assert managed_chat_create(config, "$path/chats")
-            assert project_for_folder(config, "$path/chats").root == root
+            assert project_for_folder(config, "$path/chats").root == "$path/chats"
             for other in [path.clone(), day.clone(), "$day/session-link", "$day/session-first/nested",
                 "$day/../session-other", "$path/chats/2026-12-31/session-next", "$path/chats-other/2026-12-30/session-lookalike"] {
                 assert !managed_chat_create(config, other)
-                assert project_for_folder(config, other).root == root
             }
             assert !std.sys.Fs.exists("$second/session-next")?
             provide { ProjectRequest(config) } {
                 std.sys.write_text("$leaf/marker", "default")?
                 let opened = http.call_req(http.TestReq.get("/api/fs/read?path=marker&directory=$leaf"))
                 assert opened.status == 200 && std.text.from_utf8_lossy(opened.body) == "default"
-                assert http.call_req(http.TestReq.get("/api/fs/list?directory=${projects.path()}%2Fcaf%C3%A9%252F")).status == 403
+                assert http.call_req(http.TestReq.get("/api/fs/list?directory=${projects.path()}%2Fcaf%C3%A9%252F")).status == 200
                 for route in ["/api/git/status", "/api/config/plugins", "/api/plugin"] {
                     let reply = http.call_req(http.TestReq.get("$route?directory=$path/chats"))
                     assert reply.status == 200 && std.text.from_utf8_lossy(reply.body) == "$path/chats"
@@ -194,13 +220,9 @@ test "a browser directory and its encoded query choose the same confirmed folder
                         assert reply.status == 200 && std.text.from_utf8_lossy(reply.body) == folder
                         assert http.call_req(http.TestReq.get("$route?directory=$folder")).status == 200
                     }
-                    assert http.call_req(http.TestReq.get(route).header("x-opencode-directory", second)).status == 403
                 }
-                assert http.call_req(http.TestReq.post("/api/config/commands/review").header("x-opencode-directory", leaf)).status == 403
-                assert http.call_req(http.TestReq.get("/api/git/status?directory=$day")).status == 200
-                assert http.call_req(http.TestReq.get("/api/git/status?directory=$day/session-link")).status == 200
-                assert http.call_req(http.TestReq.get("/api/fs/list?directory=$path/chats")).status == 403
-                assert http.call_req(http.TestReq.post("/api/git/stage?directory=$path/chats")).status == 200
+                let linked = http.call_req(http.TestReq.get("/api/git/status?directory=$day/session-link"))
+                assert linked.status == 200 && std.text.from_utf8_lossy(linked.body) == second
             }
             let relocated = projects.join("conversation-store")?
             let custom = std.sys.EnvMap.empty().set("OPENCHAMBER_CHATS_DIR", "  $relocated/./  ")?
@@ -218,7 +240,7 @@ test "a browser directory and its encoded query choose the same confirmed folder
             provide { ProjectRequest(config) } {
                 let opened = http.call_req(http.TestReq.get("/api/fs/read?path=marker&directory=$target"))
                 assert opened.status == 200 && std.text.from_utf8_lossy(opened.body) == "moved"
-                assert http.call_req(http.TestReq.get("/api/fs/read?path=marker&directory=$leaf")).status == 403
+                assert http.call_req(http.TestReq.get("/api/fs/read?path=marker&directory=$leaf")).status == 200
             }
             chat_learn(mut places, "ses_moved", target, "")
             assert chat_home(places, config, [root.clone()], "ses_moved", 0) == .In(target.clone())
@@ -233,7 +255,7 @@ test "a browser directory and its encoded query choose the same confirmed folder
     }
 }
 
-test "a moved chat reads its search and integration catalogs, other folders do not" {
+test "a moved chat reads its search and integration catalogs" {
     if !(std.os.target() is .Linux) { return }
     provide { std.sys.Host, std.os.Libc, ocrepo.Native } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
@@ -280,25 +302,23 @@ test "a moved chat reads its search and integration catalogs, other folders do n
                     let moved = http.call_req(http.TestReq.get(route).header("x-opencode-directory", target))
                     if moved.status != 200 { std.test.fail_msg("$route ${moved.status}") }
                     assert std.text.from_utf8_lossy(moved.body) == target
-                    for folder in [plain.clone(), "$target/sub", "${tree.root}/ghost", path.clone(), "/unconfirmed"] {
-                        assert http.call_req(http.TestReq.get(route).header("x-opencode-directory", folder)).status == 403
+                    let other = http.call_req(http.TestReq.get(route).header("x-opencode-directory", plain))
+                    assert other.status == 200 && std.text.from_utf8_lossy(other.body) == plain
+                    for folder in ["$target/sub", "${tree.root}/ghost"] {
+                        assert http.call_req(http.TestReq.get(route).header("x-opencode-directory", folder)).status == 400
                     }
-                    std.sys.write_text("$admin/openchamber-move", seal.replace(claim, "forged"))?
-                    assert http.call_req(http.TestReq.get(route).header("x-opencode-directory", target)).status == 403
-                    std.sys.write_text("$admin/openchamber-move", seal)?
                 }
-                assert http.call_req(http.TestReq.get("/api/provider/disabled").header("x-opencode-directory", target)).status == 403
             }
         }
     }
 }
 
-test "a closed project never falls back to the launch folder" {
+test "a missing folder never falls back to the launch folder" {
     provide { std.sys.Host, std.os.Libc, ProjectRequest(Access { port: 0, token: "", root: "/a", upstream: 0 }) } {
-        assert http.call_req(http.TestReq.post("/api/terminal/create").header("x-opencode-directory", "/unconfirmed")).status == 403
+        assert http.call_req(http.TestReq.post("/api/terminal/create").header("x-opencode-directory", "/unconfirmed")).status == 400
         for path in ["/api/fs/list", "/api/git/status", "/api/message-queue", "/api/terminal/sessions"] {
-            assert http.call_req(http.TestReq.get("$path?directory=%2Fcaf%C3%A9%252F")).status == 403
-            assert http.call_req(http.TestReq.get(path).header("x-opencode-directory", "%2Fcaf%C3%A9%252F")).status == 403
+            assert http.call_req(http.TestReq.get("$path?directory=%2Fcaf%C3%A9%252F")).status == 400
+            assert http.call_req(http.TestReq.get(path).header("x-opencode-directory", "%2Fcaf%C3%A9%252F")).status == 400
             assert http.call_req(http.TestReq.get("$path?directory=%2Fa")).status == 200
         }
     }

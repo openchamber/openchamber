@@ -31,7 +31,7 @@ priv fn mcp_edit(method: http.Method, folder: str, body: str = "") -> http.TestR
     req.body_json(body)
 }
 
-test "MCP settings edit the confirmed project only and stop after revocation" {
+test "MCP settings edit the folder the request names" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
@@ -52,8 +52,6 @@ test "MCP settings edit the confirmed project only and stop after revocation" {
         let dir = std.os.DirFd.open_dir(path)?
         defer dir.close_quiet()
         std.os.fchmod(dir.raw_fd(), 0o700)?
-        let .Some(owner) = folder_pin(path) else { assert false; return }
-        let .Some(pin) = folder_pin(other) else { assert false; return }
         let config = Access { port: 4321, token: "owner", root: root.clone(), upstream: 0, profile: profile(path, root),
             policy: .Some(occapabilities.PolicyEnv.capture()),
             options: octrust.Options { home: "$root/home", global_dirs: [user.clone()] } }
@@ -63,19 +61,11 @@ test "MCP settings edit the confirmed project only and stop after revocation" {
             let app = http.TestServer.new()?
             let draft = r#"{"type":"remote","url":"https://docs.invalid/mcp","scope":"project","disabled":true}"#
             let edited = r#"{"type":"remote","url":"https://docs.invalid/mcp","disabled":false,"codemode":false}"#
-            let grants = std.json.encode(ProjectGrants { profile: owner, projects: [pin] })
-            assert app.call(mcp_edit(.Post, other, draft)).status == 403
-            assert project_save(dir, grants)
             assert app.call(mcp_edit(.Post, other, draft)).status == 200
             assert app.call(mcp_edit(.Patch, other, edited)).status == 200
             assert app.call(mcp_edit(.Get, root)).status == 404
             let file = "$other/.opencode/opencode.json"
-            let saved = std.sys.Fs.read_text(file)?
-            assert saved.contains("codemode")
-            assert project_save(dir, std.json.encode(ProjectGrants {}))
-            assert app.call(mcp_edit(.Delete, other)).status == 403
-            assert std.sys.Fs.read_text(file)? == saved
-            assert project_save(dir, grants)
+            assert std.sys.Fs.read_text(file)?.contains("codemode")
             assert app.call(mcp_edit(.Delete, other)).status == 200
             assert app.call(mcp_edit(.Get, other)).status == 404
             let local = r#"{"type":"local","command":["inert"],"scope":"project","disabled":true}"#

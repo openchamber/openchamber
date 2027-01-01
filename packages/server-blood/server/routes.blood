@@ -927,7 +927,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if _meta.route_id == 298 && verdict is .Proceed { return .Reply(answer_connection_reply(secret)) }
         if verdict is .Proceed {
             if place_archive_guard(req,config) is .Some(refusal) { return .Reply(refusal) }
-            if project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
+            if !folder_away(request_folder(req)) && project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
             let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
             let ticket_fields = if cookie_wins { forward_without_authorization(fields) } else { fields.clone() }
             let grant = session.with { mut current => browser_grant(ticket_fields, current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832, started) }
@@ -949,7 +949,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                 // Terminal, tool, voice and preview streams carry input over GET.
                 let streaming = _meta.route_id == 9 || _meta.route_id == 410 || _meta.route_id == 442 || _meta.route_id == 832
                 let chat = fields.get("origin") == .Some("openchamber-ui://app") && desktop_chat(_meta.route_id, std.text.from_utf8_slice(req.path()) ?? "")
-                p.calls.insert(_meta.conn_id.slot, CallTicket { id: _meta.request_id, browser, until, terminal_busy, desktop_chat: chat, writing: writing || streaming, endless: endless_route(_meta.route_id), secret })
+                p.calls.insert(_meta.conn_id.slot, CallTicket { id: _meta.request_id, browser, until, terminal_busy, desktop_chat: chat, writing: writing || streaming, endless: endless_route(_meta.route_id), secret,
+                    gzip: web_takes_gzip(req.header("accept-encoding") ?? "") && !(req.header("accept") ?? "").contains("text/event-stream") })
                 0
             }
             if refusal == 503 { return .Reply(problem(503, "Server stopping")) }

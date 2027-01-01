@@ -297,7 +297,7 @@ test "a paired hub reads and stops this machine's waits and follows them until i
         provide { WaitApp(config,pages) } {
             let app = http.TestServer.new()?
             for relay in [false,true] {
-                for (path,folder,status) in [(waits.clone(),"",200u16),("$stop?waitId=a","",200),(waits.clone(),"/another",403),("$waits?waitId=a","",0),("$stop?url=a","",0)] {
+                for (path,folder,status) in [(waits.clone(),"",200u16),("$stop?waitId=a","",200),(waits.clone(),"/another",0),("$waits?waitId=a","",0),("$stop?url=a","",0)] {
                     let req = wait_call(path,folder,hub,path.starts_with(stop))
                     let reply = app.call(if relay { relay_sent(req) } else { req })
                     assert if status == 0 { reply.status >= 400 } else { reply.status == status }
