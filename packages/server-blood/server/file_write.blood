@@ -71,15 +71,6 @@ priv fn file_checked(req: http.Request, meta: http.RequestMeta, config: Access, 
     if root.path != config.root { root = ocfiles.Root.pin(config.root) ?? return problem(403, "Directory not authorized") }
     if req.route_id == 1709 { return file_clone(req, root, home, config) }
     if req.route_id >= 1703 { return file_change(req, root, config) }
-    let auth = req.header("authorization") ?? ""
-    if node_save(req) && auth.starts_with("Bearer oc_client_") && !local_client_token(auth,config,pages) &&
-        device_key(auth,config,relayed(req,config)).is_none() {
-        let peer = hub(req,config) ?? return problem(401,"Authentication required")
-        if !node_save_allowed(config) || !directory_present(req) || request_folder(req) != root.path ||
-            req.query().len != 0 { return problem(403,"Directory not authorized") }
-        peer.guard("/api/fs/write",[root.path.clone()]) ?? return transit()
-        return file_write(req,root,home,config,true)
-    }
     file_write(req, root, home, config)
 }
 
@@ -110,7 +101,7 @@ priv fn file_path(value: str, home: str) -> str {
     path
 }
 
-priv fn file_write(req: http.Request, root: ocfiles.Root, home: str, config: Access, paired: bool = false) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+priv fn file_write(req: http.Request, root: ocfiles.Root, home: str, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
     let .Some(query) = parameters(req) else { return problem(400, "Invalid query") }
     for (key, value) in query {
         if key != "directory" { return problem(400, "Invalid query") }
@@ -119,9 +110,6 @@ priv fn file_write(req: http.Request, root: ocfiles.Root, home: str, config: Acc
     let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
     if !body.is_object() || !answer_unique(body) { return problem(400, "Invalid JSON") }
     let path = wire_path(file_path(field_text(body, "path"), home))
-    if paired && (path != field_text(body,"path") || !path.starts_with("${root.path}/") || path.split("/").contains("..")) {
-        return problem(403,"Directory not authorized")
-    }
     if path.is_empty() { return problem(400, "Path is required") }
     if !path_rooted(path) { return problem(400, "Path is outside of active workspace") }
     if req.route_id == 1702 && (body.get("allowOutsideWorkspace") ?? .Bool(false)) != .Bool(false) {
@@ -141,7 +129,7 @@ priv fn file_write(req: http.Request, root: ocfiles.Root, home: str, config: Acc
                 let text = (body.get("content") ?? .Null).as_str() ?? return problem(400, "Content is required")
                 let named = field_text(body, "encoding")
                 let known = named == "utf-8" || named == "windows-1252" || named == "unknown"
-                ocfiles.write_text(root, path, text, if known { named } else { "" },paired)?
+                ocfiles.write_text(root, path, text, if known { named } else { "" })?
             }
             1701 => ocfiles.create(root, path)?,
             _ => ocfiles.make_directory(root, path)?,

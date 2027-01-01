@@ -15,13 +15,6 @@ priv struct PlanGrant {
     until: u64,
 }
 
-// A window's stream on this hub. It ends with the pairing or the policy.
-priv struct NodeView {
-    conn: http.ConnId,
-    id: str,
-    binding: str,
-}
-
 priv fn view_route(id: u32) -> bool {
     id == 290 || id == 410 || (id >= 651 && id <= 654) || id == TOOL_PLAN || id == NODE_VERSION
 }
@@ -179,7 +172,7 @@ priv fn view_admit(req: http.Request, config: Access, fields: http.ClientHeaders
     }
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Some(.Reply(problem(404,"Not found"))) }
     let .Some(identity) = tool_hub(fields.get("authorization") ?? "",config,relayed(req,config)) else { return .Some(.Reply(problem(401,"Authentication required"))) }
-    if fields.get("cookie").is_some() || fields.get("origin").is_some() || directory_present(req) || req.query().len != 0 { return .Some(.Reply(transit())) }
+    if fields.get("cookie").is_some() || fields.get("origin").is_some() || machine_transit(req) { return .Some(.Reply(transit())) }
     identity.guard(std.text.from_utf8_slice(req.path()) ?? "",[config.root.clone()]) ?? return .Some(.Reply(transit()))
     if req.method() == .Post && !session_project_json(req) { return .Some(.Reply(problem(415,"Expected application/json"))) }
     .Some(.Proceed)
@@ -197,115 +190,8 @@ priv fn view_here(req: http.Request, meta: http.RequestMeta, config: Access, pag
     }
     let config = config.clone()
     desktop_refresh(mut config,pages)
-    if authorized(request_headers(req) ?? return .Reply(problem(400,"Invalid headers")),config.token) { return browser_callbacks(meta,req,config,pages) }
-    // The pairing can end while the answer waits for a worker.
-    if tool_hub(req.header("authorization") ?? "",config,relayed(req,config)).is_none() { return .Reply(problem(401,"Authentication required")) }
+    // A pairing can end while the answer waits for a worker.
+    if !call_live(pages,meta) { return .Reply(problem(401,"Authentication required")) }
+    if tool_hub(req.header("authorization") ?? "",config,relayed(req,config)).is_none() { return browser_callbacks(meta,req,config,pages) }
     browser_callbacks(meta,req,config,pages,.Hub(node_save_allowed(config)))
-}
-
-// The hub side.
-
-priv fn node_view(req: http.Request) -> bool { view_route(req.route_id) && request_folder(req).starts_with("/nodes/") }
-
-// The folder only selects the machine. It never travels further, because the
-// machine finds the session's folder itself.
-priv fn view_query(route: u32, folder: str, pairs: Vec<(str,str)>) -> Option<str> {
-    let query = ""
-    for (key,value) in pairs {
-        if key == "directory" || key == "location[directory]" {
-            if value != folder { return .None }
-            continue
-        }
-        if !((route == 410 && (key == "heartbeat" || key == "browser")) || (route == 290 && key == "sessionId")) { return .None }
-        query.push(if query.is_empty() { "?" } else { "&" })
-        query.push("$key=${ocproxy.encode_directory(value,false)}")
-    }
-    .Some(query)
-}
-
-priv fn node_view_scope(req: http.Request, fields: http.ClientHeaders) -> bool {
-    let folder = request_folder(req)
-    if folder.len() < 19 || !folder.is_char_boundary(19) || !ph_hex(folder[7..19],12) { return false }
-    if folder.len() > 19 && (folder.byte(19) != 47 || node_local_path(folder[7..19],folder).is_none()) { return false }
-    let marker = fields.get("x-opencode-directory-encoding")
-    if marker.is_some() && marker != .Some("uri") { return false }
-    if fields.get("x-opencode-directory") is .Some(header) {
-        if !(marker.is_none() && header == folder) && header != ocproxy.encode_directory(folder,false) { return false }
-    } else if marker.is_some() { return false }
-    view_query(req.route_id,folder,parameters(req) ?? return false).is_some()
-}
-
-priv fn view_files(route: u32) -> bool { route == 653 || route == 654 }
-
-priv fn view_refused() -> http.Response {
-    // The machine's 401 is about the hub's key. Passed on, it would sign the person out here.
-    node_failure(502,"node_refused","The machine no longer accepts the hub's token; add it again.")
-}
-
-priv fn node_view_send(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
-    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
-    if machine_action_guard(req,config) is .Some(answer) { return .Reply(answer) }
-    let route = meta.route_id
-    if view_files(route) && !node_save_allowed(config) {
-        return .Reply(node_failure(403,"enterprise_mode","The administrator turned off sending project files to other machines: files that git ignores stay on the computer they are on."))
-    }
-    if !node_view_scope(req,request_headers(req) ?? return .Reply(transit())) { return .Reply(transit()) }
-    let folder = request_folder(req)
-    let id = folder[7..19].clone()
-    let path = if route == NODE_VERSION { "/api/version" } else { std.text.from_utf8_slice(req.path()) ?? return .Reply(problem(400,"Invalid path")) }
-    path.push(view_query(route,folder,parameters(req) ?? return .Reply(transit())) ?? return .Reply(transit()))
-    let away = node_failure(503,"node_unreachable","The machine cannot be reached right now.")
-    let book = machine_book(config) ?? return .Reply(away)
-    if machine_named(book.rows,id).is_none() { return .Reply(node_failure(404,"node_not_found","There is no such machine.")) }
-    let binding = machine_binding(book,id) ?? return .Reply(away)
-    let peer = verified_machine(config,pages,id) ?? return .Reply(away)
-    if !machine_current(config,book) { return .Reply(away) }
-    let body: Option<str> = if req.method() == .Post { .Some(std.text.from_utf8_slice(req.body_bytes()) ?? return .Reply(problem(400,"Invalid JSON"))) } else { .None }
-    let url = "http://127.0.0.1:${peer.port}$path"
-    let call = if body is .Some(text) { http.ClientRequest.post(url).with_json_body(text) } else { http.ClientRequest.get(url) }
-    call = call.with_header("Authorization","Bearer ${peer.token}") ?? return .Reply(away)
-    call = call.with_header("accept-encoding","identity") ?? return .Reply(away)
-    if route == 410 {
-        call = call.with_header("accept","text/event-stream") ?? return .Reply(away)
-        call = call.with_timeout(http.ClientTimeout { connect_ms: 1000, headers_ms: 15000, idle_ms: 45000, total_ms: 0 })
-            .with_max_response_bytes(1073741824)
-        let kept = pages.with_mutex { mut p =>
-            let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
-            if p.admission.closed || ticket.id != meta.request_id { return false }
-            p.node_events.views.insert(meta.request_id,NodeView { conn: meta.conn_id, id: id.clone(), binding: binding.clone() })
-            true
-        }
-        if !kept { return .Abort }
-        return .Pipe { upstream: move call, flight: http.FlightId.new(1) }
-    }
-    let total: u64 = if view_files(route) { 60000 } else { 15000 }
-    let reply = http.Client.execute(call.with_max_response_bytes(33554432).with_timeout(http.ClientTimeout { total_ms: total }))
-        ?? return .Reply(away)
-    if !machine_current(config,book) { return .Reply(away) }
-    if reply.status == 401 { return .Reply(view_refused()) }
-    if reply.status < 200 || (reply.status >= 300 && reply.status < 400) { return .Reply(node_failure(502,"node_redirected","The machine sent an unusable answer.")) }
-    upstream_response(move reply)
-}
-
-// The stream has no answer body to replace. Only its status could sign out.
-priv fn view_head(mut p: Pages, meta: http.RequestMeta, mut head: http.ResponseHead) {
-    if meta.route_id == 410 && head.status == 401 && p.node_events.views.contains(meta.request_id) { head.status = 502 }
-}
-
-/// Ends the streams of a removed machine or a forbidden connection.
-priv fn view_sweep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
-    if pages.with_mutex({ mut p => p.node_events.views.is_empty() }) { return }
-    let book = machine_book(config)
-    pages.with_mutex { mut p => view_end(mut p,book) }
-}
-
-priv fn view_end(mut p: Pages, book: Option<MachineBook>) {
-    let ended: Vec<u64> = []
-    p.node_events.views.for_each { key, view =>
-        let live = if book is .Some(known) { machine_binding(known,view.id) == .Some(view.binding.clone()) } else { false }
-        if !live { ended.push(key) }
-    }
-    for key in ended {
-        if p.node_events.views.remove(key) is .Some(view) { p.revoked.insert(view.conn.raw(),view.conn) }
-    }
 }

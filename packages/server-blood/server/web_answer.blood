@@ -346,6 +346,10 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
             if head.headers.get(name).is_none() { head.headers.set(name, value) ?? () }
         }
     }
+    if head.headers.get("x-oc-machine") is .Some(answered) {
+        head.headers.remove("x-oc-machine")
+        if answered == "1" { head.headers.append("content-security-policy", "default-src 'none'; sandbox") ?? () }
+    }
     web_cors(rules, ask, forwarded, mut head.headers)
     if head.status == 401 && (rules.clear_session || !rules.ended.is_empty()) && ask.path.starts_with("/api/") && head.headers.get("x-oc-signed-out").is_some() {
         let cookie = if !rules.ended.is_empty() { rules.ended.clone() }

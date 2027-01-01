@@ -22,9 +22,7 @@ priv fn node_guest_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
     b.add_with_plan(http.Method.Post, "$base/{guestId}/generate", 2106, .Worker { max_bytes: .Some(524288) })?
 }
 
-// A paired phone sees what the browser sees. Another hub does not: a machine
-// never passes requests on to its own machines.
-priv fn node_guest_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool, keyed: bool)
+priv fn node_guest_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool)
     -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404, "Not found"))
@@ -33,12 +31,9 @@ priv fn node_guest_admit(req: http.Request, config: Access, fields: http.ClientH
         return .Reply(problem(400, "Ambiguous credentials"))
     }
     if !valid {
-        if hub(req, config).is_some() {
-            return .Reply(json(403, r#"{"error":"A machine does not pass requests on to its own machines","code":"hub_internal_only"}"#))
-        }
+        if hub(req, config).is_some() { return .Reply(problem(403, "Owner access required")) }
         return .Reply(problem(401, "Authentication required"))
     }
-    if keyed { return .Reply(problem(403, "Owner access required")) }
     if machine_action_guard(req, config) is .Some(answer) { return .Reply(answer) }
     .Proceed
 }

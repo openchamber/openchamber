@@ -1,0 +1,129 @@
+namespace server
+
+priv fn node_provider_route(id: u32) -> bool {
+    oauth_route(id) || id == 2202 || (id >= 2211 && id <= 2214) || id == 1665 || id == 1720 || (id >= 1750 && id <= 1753)
+}
+
+priv fn node_bootstrap(id: u32) -> bool { id >= 2250 && id <= 2260 }
+
+priv fn node_batch(id: u32) -> bool { id == 26 || id == 147 || id == 1707 }
+
+priv fn node_project_read(req: http.Request) -> bool {
+    if node_watch(req.route_id) { return req.method() == .Post || req.method() == .Delete }
+    if node_batch(req.route_id) { return req.method() == .Post }
+    if req.method() != .Get { return false }
+    let id = req.route_id
+    if node_boot_read(id) { return true }
+    if id >= 15 && id <= 17 { return true }
+    if id != 2215 && !projection_route(id) { return false }
+    let path = std.text.from_utf8_slice(req.path()) ?? return false
+    ocproxy.candidate(path) && (projection_route(id) || path.ends_with("/inbox"))
+}
+
+priv fn node_boot_read(id: u32) -> bool {
+    node_bootstrap(id) || node_batch(id) || node_watch(id) || node_quota(id) || match id {
+        4 | 5 | 13 | 81 | 110 | 148 | 150 | 154 | 155 | 168 | 184 | 230 | 683 | 881 | 1780 => true,
+        _ => false,
+    }
+}
+
+priv fn node_quota(id: u32) -> bool { id == 193 || id == 1296 }
+
+priv fn node_watch(id: u32) -> bool { id == 2261 || id == 2262 }
+
+priv fn node_file_watch(req: http.Request, config: Access) -> http.Outcome
+    needs { http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Reply(problem(400,"Invalid JSON"))
+    let relative = field_text(doc,"path")
+    if relative.is_empty() || relative.contains("\0") || relative.split("/").contains("..") { return .Reply(problem(403,"Path outside authorized directory")) }
+    let removing = req.route_id == 2262
+    if config.upstream == 0 { return .Reply(problem(503,"OpenCode unavailable")) }
+    if refusal(config,config.root,false) is .Some(answer) { return .Reply(answer) }
+    // Unwatch must also work after the file has been removed. Core resolves
+    // the same relative name in the selected location for both operations.
+    if !removing {
+        let file = ocfiles.open_regular(config.root,relative) catch {
+            error => return .Reply(file_error(error,17,relative,false))
+        }
+        std.os.close_quiet(move file)
+    }
+    let target = "/api/experimental/fs/watch"
+    let call = if removing {
+        let delete = signed_request(config,target,.None,true) ?? return .Reply(problem(503,"OpenCode unavailable"))
+        delete.with_json_body(doc.encode())
+    } else { signed_request(config,target,.Some(doc.encode())) ?? return .Reply(problem(503,"OpenCode unavailable")) }
+    let reply = opencode_execute(call.with_max_response_bytes(65536)) ?? return .Reply(problem(502,"OpenCode unavailable"))
+    upstream_response(move reply)
+}
+
+priv fn node_create(req: http.Request) -> bool {
+    req.route_id == 22 && req.method() == .Post && (std.text.from_utf8_slice(req.path()) ?? "") == "/api/session"
+}
+
+priv fn node_save_allowed(config: Access) -> bool needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let env = config.policy ?? return false
+    let policy = env.policy()
+    policy.policyError.is_none() && policy.remoteMachines && policy.remoteMachineFiles && !policy.devicesBlocked
+}
+
+priv fn node_local_path(id: str, path: str) -> Option<str> {
+    let prefix = "/nodes/$id/"
+    let local = path.clone()
+    if path.starts_with(prefix) {
+        local = path[prefix.len() - 1..path.len()].clone()
+        if local.len() >= 4 && local.byte(2) == 58 && local.byte(3) == 47 {
+            local = local[1..local.len()].clone()
+        }
+    }
+    if local == "/nodes" || local.starts_with("/nodes/") || local == "/spaces" || local.starts_with("/spaces/") ||
+        local.contains("\\") || local.contains("//") || local.contains("\0") || local.split("/").contains("..") { return .None }
+    .Some(local)
+}
+
+priv fn node_keyed(id: str, row: std.json.Value, key: str, project: bool = false) -> std.json.Value {
+    let path = field_text(row,key).replace("\\","/")
+    if path.is_empty() { return row.clone() }
+    let suffix = if path == "/" { "" } else if path.starts_with("/") { path.clone() } else { "/$path" }
+    let value = "/nodes/$id$suffix"
+    let next = fork_replace(row,key,.Str(value.clone()))
+    if project { fork_replace(next,"id",.Str(ocknowledge.project_id(value))) } else { next }
+}
+
+priv fn node_location(id: str, location: std.json.Value) -> std.json.Value {
+    let next = node_keyed(id,location,"directory")
+    if location.get_view("project") is .Some(project) {
+        next = fork_replace(next,"project",node_keyed(id,project,"directory",true))
+    }
+    next
+}
+
+priv fn node_record(id: str, row: std.json.Value) -> std.json.Value {
+    let .Some(location) = row.get_view("location") else { return row.clone() }
+    fork_replace(row,"location",node_location(id,location))
+}
+
+priv fn node_answer(id: str, doc: std.json.Value) -> std.json.Value {
+    let key = "data"
+    let outer = node_record(id, doc)
+    let rows = doc.get_view(key) ?? doc
+    if rows.is_array() {
+        let items: Vec<std.json.Value> = []
+        for i in 0..rows.len() {
+            items.push(node_record(id,rows.at(i) ?? .Null))
+        }
+        let data = std.json.Value.List { items: items.items }
+        if doc.is_array() { return data }
+        return fork_replace(outer,key,data)
+    }
+    if doc.get_view(key).is_some() && rows.is_object() {
+        return fork_replace(outer,key,node_record(id,rows))
+    }
+    outer
+}
+
+// Events of one folder of a machine are kept apart by that folder.
+priv fn node_event_scope(req: http.Request) -> bool {
+    let folder = request_folder(req)
+    let (id,path) = node_folder_parts(folder) ?? return false
+    directory_present(req) && path != "/" && node_local_path(id,folder).is_some()
+}

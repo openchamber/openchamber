@@ -66,7 +66,7 @@ priv fn node_session_move(req: http.Request, meta: http.RequestMeta, config: Acc
     needs { DesktopChannel, MoveWriters, PushDisk, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let access = call_access(req, config)
     if access.authority is .Denied || !call_live(pages, meta) { return problem(401, "Unauthorized") }
-    if access.authority is .Hub(_) {
+    if access.authority is .Hub(_) && meta.route_id != 1943 {
         return json(403, r#"{"code":"no_transit","error":"Start a move from the window that sees both computers"}"#)
     }
     let .Some(store) = node_store(config) else { return problem(503, "Machine configuration unavailable") }

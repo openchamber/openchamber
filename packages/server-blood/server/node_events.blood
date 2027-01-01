@@ -5,13 +5,11 @@ namespace server
 priv struct NodeEvents {
     exports: Map<u64,NodeListener> = Map.new(),
     scoped: Map<u64,NodeListener> = Map.new(),
-    // Which machine made a session, for machines with an open event stream.
+    // Which machine a session belongs to, until that machine is removed.
     claims: Map<str,str> = Map.new(),
-    followed: Set<str> = Set.new(),
+    index: NodeIndex = NodeIndex {},
     // Sessions by machine whose owner OpenCode here has not confirmed.
     doubts: Map<str,Set<str>> = Map.new(),
-    // Streams of what agents do on a machine, by request. See node_view.blood.
-    views: Map<u64,NodeView> = Map.new(),
     // What machines told this host's windows, until the next tick.
     notices: Vec<str> = [],
     // What this host knows about the sessions of each machine it follows.
@@ -72,7 +70,7 @@ priv fn node_event_ticket(mut p: Pages, meta: http.RequestMeta) -> bool {
 
 priv fn node_event_export(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, client: str) -> http.Outcome needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
-    if !node_event_host(config) || directory_present(req) || refusal(config,config.root,false).is_some() {
+    if !node_event_host(config) || refusal(config,config.root,false).is_some() {
         return .Reply(transit())
     }
     let auth = req.header("authorization") ?? return .Reply(transit())
@@ -90,7 +88,7 @@ priv fn node_event_export(req: http.Request, meta: http.RequestMeta, config: Acc
 priv fn node_event_subscribe(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    if !node_event_host(config) || !node_oauth_scope(req,request_headers(req) ?? return .Reply(transit())) { return .Reply(transit()) }
+    if !node_event_host(config) || !node_event_scope(req) { return .Reply(transit()) }
     let folder = request_folder(req)
     let id = folder[7..19].clone()
     let root = node_local_path(id,folder) ?? return .Reply(transit())
@@ -256,7 +254,7 @@ priv fn node_event_payload(id: str, payload: std.json.Value) -> std.json.Value {
     next
 }
 
-priv fn node_event_import(mut p: Pages, read: NodeRead, payload: std.json.Value, at: u64) {
+priv fn node_event_import(mut p: Pages, read: NodeRead, payload: std.json.Value, at: u64) needs { std.sys.Clock } {
     node_claim_event(mut p,read.id,payload)
     let room = field_text(payload.get("location") ?? .Null,"directory")
     let session = field_text(payload.get("data") ?? .Null,"sessionID")
@@ -380,7 +378,7 @@ priv fn node_event_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     loop {
         let now = std.sys.Clock.now()
         if now >= swept {
-            view_sweep(config,pages)
+            node_claims_save(config,pages)
             swept = now + 1000000000
         }
         let scoped = Set.new<str>()
@@ -395,7 +393,11 @@ priv fn node_event_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         if now >= refresh {
             snapshot = machine_book(config)
             linked.clear()
-            if snapshot.is_some() {
+            if snapshot is .Some(book) {
+                node_claims_load(config,pages,book.rows)
+                let known = Set.new<str>()
+                for row in book.rows { let _ = known.insert(field_text(row,"id")) }
+                pages.with_mutex { mut p => node_index_forget(mut p,known); node_reply_sweep(mut p,known) }
                 for view in machine_views(config,cold_nodes()) ?? [] {
                     if (view.get("linked") ?? .Null) == .Bool(true) { linked.push(field_text(view,"id")) }
                 }
@@ -468,16 +470,14 @@ priv fn node_event_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         } else if !reads.is_empty_linear() {
             std.mem.replace(mut reads,Vec.new_linear<NodeRead>()).drain_with { move r => node_event_ended(pages,r); node_event_close(move r) }
         }
-        let live = Set.new<str>()
-        for read in reads { if !read.control { let _ = live.insert(read.id.clone()) } }
         pages.with_mutex { mut p =>
-            node_follow(mut p,live)
             node_remotes_keep(mut p,kept,linked)
             node_doubt_ask(mut p,std.sys.Clock.now())
         }
         match move stop.recv_timeout(if reads.is_empty_linear() { 250000000 } else { 20000000 }) {
             .Err(.Timeout) => (),
-            _ => return,
+            _ => break,
         }
     }
+    node_claims_save(config,pages,true)
 }

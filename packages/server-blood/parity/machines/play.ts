@@ -36,6 +36,7 @@ export class Play {
       let text = value;
       for (const [own, name] of [[this.door.url, '<machine>'], [this.hub.url, '<hub>'], [this.peer.url, '<peer>'], [this.relay.url, '<relay>'], [`127.0.0.1:${this.door.port}`, '<machine host>'],
         [`127.0.0.1:${this.relay.port}`, '<relay host>'], [this.hub.serverId, '<hub id>'], [this.peer.serverId, '<machine id>'], [PASSWORD, '<password>']] as const) text = text.replaceAll(own, name);
+      text = text.replace(/\bpath_([A-Za-z0-9_-]{20,})/g, (_, code) => `path_(${Buffer.from(code, 'base64url')})`);
       return text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (date) => Math.abs(Date.parse(date) - Date.now()) < 7 * 86_400_000 ? '<now>' : date)
         .replace(/oc_(client|url)_[\w-]{20,}/g, (found) => this.name('token', found))
         .replace(/pair_[0-9a-f]{24}/g, (found) => this.name('pairing', found))
@@ -43,7 +44,7 @@ export class Play {
         .replace(/\b[0-9a-f]{24}\b/g, (found) => this.name('client', found))
         .replace(/\b[0-9a-f]{12}\b/g, (found) => this.name('node', found))
         .replace(/\b[0-9A-F]{4}-[0-9A-F]{4}\b/g, '<fingerprint>')
-        .replace(/oc_ui_session_\d+=[^;]+/g, 'oc_ui_session=<session>')
+        .replace(/oc_ui_session_\d+=[^;]*/g, 'oc_ui_session=<session>')
         .replace(/\b[0-9a-f]{64}\b/g, '<hash>')
         .replace(new RegExp(`\\b(${this.hub.port}|${this.peer.port}|${this.door.port}|${this.relay.port})\\b`, 'g'), '<port>');
     }

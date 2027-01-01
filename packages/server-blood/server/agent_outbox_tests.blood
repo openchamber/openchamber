@@ -31,7 +31,7 @@ priv fn remote_entries(config: Access) -> std.json.Value needs { std.sys.Fs,std.
     queue_value(std.json.Value.parse(return_body(outbox_list(config,RETURN_HUB,"",true,true))) ?? .Null,"entries")
 }
 
-priv fn remote_run(config: Access, stub: http.ClientStubConfig) needs { ocrepo.Native, std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
+priv fn follow_remote(config: Access, stub: http.ClientStubConfig) needs { ocrepo.Native, std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
     let watch = RemoteWatch {}
     provide { ReturnGate,http.Client.Stub(stub.clone()) } { remote_pass(config,mut watch) }
 }
@@ -42,14 +42,14 @@ test "a finished remote turn enters its hub's outbox once, even if the journal l
             let work = RemoteWork { owner:ocdispatch.Remote { hub:RETURN_HUB.clone(),label:"Desk",session:"ses_parent" } }
             assert(remote_start(node,work))
             let row = remote_row(node.root,work.owner.metadata().encode())
-            remote_run(node,remote_core(row,"[]"))
+            follow_remote(node,remote_core(row,"[]"))
             // Its one reminder went out with an earlier answer.
             let kept = std.sys.Fs.read_text("${node.profile.path}/$RESULTS") ?? ""
             assert(kept.contains("\"unreported\":false"))
             std.sys.write_text("${node.profile.path}/$RESULTS",kept.replace("\"unreported\":false","\"unreported\":true")) ?? fail std.NotFound {}
             assert(remote_entries(node).len() == 0 && remote_pending(node) == 1)
             let journal = std.sys.Fs.read_text("${node.profile.path}/$RESULTS") ?? ""
-            remote_run(node,remote_core(row,REMOTE_TURN))
+            follow_remote(node,remote_core(row,REMOTE_TURN))
             let first = remote_entries(node)
             assert(first.len() == 1 && remote_pending(node) == 1)
             let entry = first.at(0) ?? fail std.NotFound {}
@@ -62,7 +62,7 @@ test "a finished remote turn enters its hub's outbox once, even if the journal l
                 outcome:"succeeded",answer:"Built it",message:field_text(entry,"id"),title:"Build",work_known:true }
             assert(minted.journal.tick(live).is_some())
             std.sys.write_text("${node.profile.path}/$RESULTS",std.json.encode(minted)) ?? fail std.NotFound {}
-            for _ in 0..2 { remote_run(node,remote_core(row,REMOTE_TURN)) }
+            for _ in 0..2 { follow_remote(node,remote_core(row,REMOTE_TURN)) }
             assert(remote_entries(node).len() == 1)
         }?
     }
@@ -73,7 +73,7 @@ test "a requested single answer ends its follower and an owned child keeps repor
         return_pair() { _hub,node =>
             let work = RemoteWork { owner:ocdispatch.Remote { hub:RETURN_HUB.clone(),label:"",session:"ses_parent" },own:false }
             assert(remote_start(node,work))
-            remote_run(node,remote_core(remote_row(node.root,""),REMOTE_TURN))
+            follow_remote(node,remote_core(remote_row(node.root,""),REMOTE_TURN))
             let entry = remote_entries(node).at(0) ?? fail std.NotFound {}
             assert(queue_flag(entry,"final") && queue_flag(queue_value(entry,"metadata"),"oneShot") && remote_pending(node) == 0)
         }?
@@ -86,10 +86,10 @@ test "a child taken over or deleted on its machine sends one last notice, and an
             return_pair() { _hub,node =>
                 let work = RemoteWork { owner:ocdispatch.Remote { hub:RETURN_HUB.clone(),label:"",session:"ses_parent" } }
                 assert(remote_start(node,work))
-                remote_run(node,remote_core("{}","[]",503))
+                follow_remote(node,remote_core("{}","[]",503))
                 assert(remote_entries(node).len() == 0 && remote_pending(node) == 1)
                 let row = if taken { remote_row(node.root,"") } else { r#"{"_tag":"SessionNotFoundError"}"# }
-                for _ in 0..2 { remote_run(node,remote_core(row,"[]",status)) }
+                for _ in 0..2 { follow_remote(node,remote_core(row,"[]",status)) }
                 let rows = remote_entries(node)
                 assert(rows.len() == 1 && remote_pending(node) == 0)
                 let entry = rows.at(0) ?? fail std.NotFound {}

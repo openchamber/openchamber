@@ -62,7 +62,9 @@ priv struct Pages {
     priv satellites: ocsatellite.Book = ocsatellite.Book.new(),
     priv node_satellites: NodeSatellites = NodeSatellites {},
     priv workflow_holds: Vec<ocnodes.Hold> = [],
-    priv node_marks: Map<u64,str> = Map.new(),
+    priv node_marks: Map<u64,NodePage> = Map.new(),
+    // Answers of other machines on their way to a window.
+    priv node_replies: Map<u64,NodeReply> = Map.new(),
     priv tracker: Option<TrackerOwner> = .Some(TrackerOwner {}),
     priv linear_events: Vec<str> = [],
     priv card_job: Option<CardJob> = .None,
@@ -225,6 +227,7 @@ priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO, SherpaCancella
 
 priv fn Pages.clear(mut p: Pages, id: u64) {
     let _ = p.forward_conns.remove(id)
+    let _ = p.node_replies.remove(id)
     let _ = p.node_marks.remove(id)
     let _ = p.published.remove(id)
     let _ = p.streams.remove(id)
@@ -239,6 +242,8 @@ priv fn Pages.clear(mut p: Pages, id: u64) {
     let _ = p.ready.remove(id)
     let _ = p.places.streams.remove(id)
 }
+
+priv fn pages_clear(mut p: Pages, id: u64) { p.clear(id) }
 
 priv fn Pages.emit(mut p: Pages, mut out: Vec<http.PipeAction>) {
     let queue = move p.ready
@@ -264,6 +269,7 @@ priv fn Pages.pass_on(mut p: Pages, id: u64) {
 
 priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<http.PipeAction>, now: u64, config: Access) -> Option<http.ConnId>
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
+    if p.node_replies.contains(node_action_conn(action)) { return node_reply_step(mut p,move action,mut out,config) }
     match move action {
         .OpenedHead { conn, meta, status, headers, head_only, minor, has_body } => {
             let id = conn.raw()
@@ -321,11 +327,7 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
                 ok = p.buffers.transform(id) { raw => published_page(config,owner,query,raw) }
             }
             if ok && p.node_marks.remove(id) is .Some(marks) {
-                ok = p.buffers.transform(id) { raw =>
-                    let doc = std.json.Value.parse(raw) ?? return .None
-                    if !doc.is_object() { return .Some(raw.clone()) }
-                    .Some(chat_answer(doc, ["nodes"], "\"nodes\":$marks"))
-                }
+                ok = p.buffers.transform(id) { raw => node_page_merge(marks,raw) }
             }
             if ok && profiled {
                 let reading = p.baseline.get((std.sys.Clock.wall().ns / 1000000).to_u64())

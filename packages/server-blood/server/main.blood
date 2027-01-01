@@ -879,20 +879,29 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
     defer checks.release()
     let refreshes = std.sync.Channel.new<u8>(1)
     defer refreshes.release()
-    provide { tls.Unaudited, WatchDatabase(db, timer), ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), worker_env()) } {
+    let lists = std.sync.Channel.new<u8>(64)
+    defer lists.release()
+    provide { tls.Unaudited, WatchDatabase(db, timer), ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), worker_env()) } {
         scope {
             let chooser = fork { draft_loop(config,pages,drafts,checks) }
             let preferred = fork { draft_checks(config,pages,checks) }
             let fallback_check = fork { draft_checks(config,pages,checks) }
             let refresh_reports = fork { machine_refresh(config,pages,refreshes) }
+            let first_lists = fork { node_list_loop(config,pages,lists) }
+            let second_lists = fork { node_list_loop(config,pages,lists) }
+            let third_lists = fork { node_list_loop(config,pages,lists) }
             defer {
                 drafts.close()
                 checks.close()
                 refreshes.close()
+                lists.close()
                 std.tasks.Task.join_ok<()>(move chooser)
                 std.tasks.Task.join_ok<()>(move preferred)
                 std.tasks.Task.join_ok<()>(move fallback_check)
                 std.tasks.Task.join_ok<()>(move refresh_reports)
+                std.tasks.Task.join_ok<()>(move first_lists)
+                std.tasks.Task.join_ok<()>(move second_lists)
+                std.tasks.Task.join_ok<()>(move third_lists)
             }
             let account_stop = std.sync.Channel.new<u8>(1)
             defer account_stop.release()

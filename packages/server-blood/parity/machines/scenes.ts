@@ -133,4 +133,144 @@ export const scenes: { [name: string]: Scene } = {
     await play.ask('relay off', play.peer, 'POST', '/api/openchamber/relay/disable', { body: {} });
     play.file('relay off', play.peer, 'settings.json', 'privateRelay');
   },
+  'sessions of another computer': async (play) => {
+    const place = (directory: string) => ({ directory, project: { id: 'project', directory } });
+    const row = (id: string, title: string, updated: number, more = {}) => ({ id, title, location: place('/p/project'), time: { created: 1700000000000, updated }, cost: 0, extra: 'not shown', ...more });
+    const first = 'ses_remote00000001';
+    const second = 'ses_remote00000002';
+    const gone = 'ses_remote00000003';
+    const rows = [row(first, 'First', 1700000003000), row(second, 'Second', 1700000002000, { metadata: { openchamber: { knowledge_context_delivered: 1, pinned: true } } }), row(gone, 'Third', 1700000001000)];
+    const scene = (list: any[]) => play.peer.stub.scene({
+      'GET /api/session': { json: { data: list, cursor: {} } },
+      ...Object.fromEntries(list.flatMap((item) => [[`GET /api/session/${item.id}`, { json: { data: item } }], [`GET /api/session/${item.id}/message`, { json: { data: [{ id: 'msg_1', type: 'user', text: 'hello', time: { created: 1700000000000 } }], cursor: {} } }]])),
+      [`GET /api/session/${gone}`]: { status: 404, json: { _tag: 'SessionNotFoundError', sessionID: gone, message: 'Session not found' } },
+      [`POST /api/session/${first}/prompt`]: { json: { data: { id: 'msg_sent', sessionID: first } } },
+      [`POST /api/session/${first}/interrupt`]: { json: { data: { interrupted: true } } },
+      [`POST /api/session/${first}/rename`]: { json: { data: null } },
+      'POST /api/session': { json: { data: row('ses_remote00000009', 'Made there', 1700000004000) } },
+    });
+    const missing = { status: 404, json: { _tag: 'SessionNotFoundError', message: 'Session not found' } };
+    play.hub.stub.scene(Object.fromEntries([first, second, gone, 'ses_remote00000009', 'ses_nowhere0000001'].map((id) => [`GET /api/session/${id}`, missing])));
+    scene(rows);
+    // A removed machine is still listed for a moment.
+    await settle();
+    await play.ask('list without machines', play.hub, 'GET', '/api/session');
+    const id = nodeOf(await play.send(play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } }));
+    await play.until('online', play.hub, NODES, online(id));
+    const stream = await play.listen(play.hub, '/api/event');
+    const listed = (count: number) => (body: any) => body?.data?.length === count && body?.nodes?.[0]?.state !== 'unknown' && body?.nodes?.[0]?.state !== 'stale';
+    await play.until('list', play.hub, '/api/session', listed(3));
+    await settle();
+    play.file('owners', play.hub, 'nodes/claims.json');
+    play.passed('list', (item) => item.path.startsWith('/api/session'));
+    await play.ask('short list', play.hub, 'GET', '/api/session?limit=2');
+    await play.ask('one machine only', play.hub, 'GET', '/api/session?limit=50', { headers: { 'x-openchamber-machine-head': id } });
+    await play.ask('own list', play.hub, 'GET', '/api/session?origin=own');
+    const at = `/nodes/${id}/p/project`;
+    const folder = `directory=${encodeURIComponent(at)}`;
+    const here = { 'x-opencode-directory': encodeURIComponent(at), 'x-opencode-directory-encoding': 'uri' };
+    await settle();
+    play.passed('between');
+    await play.ask('open with a folder', play.hub, 'GET', `/api/session/${first}?${folder}`);
+    await play.ask('open without a folder', play.hub, 'GET', `/api/session/${first}`);
+    await play.ask('open nowhere', play.hub, 'GET', '/api/session/ses_nowhere0000001');
+    await play.ask('messages', play.hub, 'GET', `/api/session/${first}/message?limit=20`, { headers: here });
+    await play.ask('prompt', play.hub, 'POST', `/api/session/${first}/prompt`, { body: { id: 'msg_sent', text: 'hello' }, headers: here });
+    await play.ask('stop', play.hub, 'POST', `/api/session/${first}/interrupt`);
+    await play.ask('rename', play.hub, 'POST', `/api/session/${first}/rename`, { body: { title: 'Other name' } });
+    await play.ask('create', play.hub, 'POST', '/api/session', { body: { title: 'Made there', location: { directory: at } }, headers: here });
+    await play.ask('list of a folder', play.hub, 'GET', `/api/session?${folder}`);
+    await play.ask('metadata', play.hub, 'GET', `/api/openchamber/sessions/${first}/metadata`, { headers: here });
+    play.passed('session work', (item) => item.path.includes('/session'));
+    play.peer.stub.send([{ id: 'evt_1', type: 'session.updated', location: place('/p/project'), data: { sessionID: second, info: row(second, 'Second renamed', 1700000005000) } }]);
+    scene([row(first, 'First', 1700000003000), row(second, 'Second renamed', 1700000005000)]);
+    await Bun.sleep(500);
+    play.note('events', stream.events.filter((event: any) => JSON.stringify(event).includes(second)));
+    await play.until('list after a change', play.hub, '/api/session', listed(2));
+    await settle();
+    play.peer.stub.send([{ id: 'evt_2', type: 'session.deleted', location: place('/p/project'), data: { sessionID: second } }]);
+    scene([row(first, 'First', 1700000003000)]);
+    await Bun.sleep(1000);
+    await play.until('list after a removal', play.hub, '/api/session', listed(1));
+    play.file('owners at the end', play.hub, 'nodes/claims.json');
+    play.door.set('closed');
+    await Bun.sleep(3000);
+    await play.ask('list while away', play.hub, 'GET', '/api/session');
+    await play.ask('open while away', play.hub, 'GET', `/api/session/${first}`);
+    await play.ask('create while away', play.hub, 'POST', '/api/session', { body: {}, headers: here });
+    play.door.set('open');
+    await Bun.sleep(2100);
+    await play.send(play.hub, 'POST', `${NODES}/${id}/retry`);
+    await play.until('back', play.hub, NODES, online(id));
+    play.door.set('refusing');
+    await play.ask('a key no longer accepted', play.hub, 'GET', `/api/session/${first}`);
+    play.door.set('open');
+    play.peer.stub.scene({}); play.hub.stub.scene({});
+    await remove(play, id);
+    play.file('owners without the machine', play.hub, 'nodes/claims.json');
+  },
+  'files and work of another computer': async (play) => {
+    const id = nodeOf(await play.send(play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } }));
+    await play.until('online', play.hub, NODES, online(id));
+    await settle();
+    play.passed('before');
+    const at = `/nodes/${id}/p/project`;
+    const here = { 'x-opencode-directory': encodeURIComponent(at), 'x-opencode-directory-encoding': 'uri' };
+    const settings = { 'x-opencode-directory': encodeURIComponent(`/nodes/${id}@settings`), 'x-opencode-directory-encoding': 'uri' };
+    const q = (value: string) => encodeURIComponent(value);
+    const get = (step: string, target: string, headers: any = here) => play.ask(step, play.hub, 'GET', target, { headers });
+    const post = (step: string, target: string, body: any, headers: any = here) => play.ask(step, play.hub, 'POST', target, { body, headers });
+    await post('write a file', '/api/fs/write', { path: `${at}/note.txt`, content: 'one\ntwo\n' });
+    await post('make a folder', '/api/fs/mkdir', { path: `${at}/more` });
+    await get('folder', `/api/fs/list?path=${q(at)}`);
+    await get('file', `/api/fs/read?path=${q(`${at}/note.txt`)}`);
+    await get('raw file', `/api/fs/raw?path=${q(`${at}/note.txt`)}`);
+    await get('part of a raw file', `/api/fs/raw?path=${q(`${at}/note.txt`)}`, { ...here, range: 'bytes=0-2' });
+    await get('stat', `/api/fs/stat?path=${q(`${at}/note.txt`)}`);
+    await get('missing file', `/api/fs/read?path=${q(`${at}/missing.txt`)}`);
+    await get('home', '/api/fs/home');
+    await get('git dirs', `/api/fs/git-dirs?path=${q(at)}`);
+    await post('rename', '/api/fs/rename', { oldPath: `${at}/note.txt`, newPath: `${at}/more/note.txt` });
+    await post('delete', '/api/fs/delete', { path: `${at}/more` });
+    await get('git check', `/api/git/check?directory=${q(at)}`, {});
+    await get('git status', `/api/git/status?directory=${q(at)}`, {});
+    await post('git status of folders', '/api/git/status/batch', { directories: [at, `${at}/missing`] });
+    await post('git projects', '/api/git/projects', { directories: [at] });
+    await get('worktrees', `/api/git/worktrees?directory=${q(at)}`, {});
+    await get('terminals', '/api/terminal/sessions');
+    await get('shells', '/api/terminal/shells');
+    await get('commands', '/api/command');
+    await get('agents', '/api/agent');
+    await get('models', '/api/model');
+    await get('providers', '/api/provider', settings);
+    await get('config', '/api/config', settings);
+    await get('mcp', '/api/config/mcp', settings);
+    await get('plugins', '/api/config/plugins', settings);
+    await get('provider source', '/api/provider/stub/source', settings);
+    await get('version', '/api/openchamber/node/version');
+    await get('update', '/api/openchamber/node/update-check');
+    await get('usage', '/api/quota/stub', settings);
+    await get('waits', `/api/extension-waits?directory=${q(at)}`, {});
+    await get('statuses', `/api/sessions/status?directory=${q(at)}`, {});
+    await get('queue', '/api/message-queue');
+    await get('guests', '/api/guests');
+    await get('knowledge', `/api/session-knowledge/ses_parity`);
+    await get('host settings', '/api/config/settings');
+    await get('themes', '/api/config/themes');
+    await get('credentials', '/api/quota/credentials');
+    await post('reveal', '/api/fs/reveal', { path: at });
+    await post('provider write', '/api/provider/stub', {});
+    await get('routing', '/api/routing');
+    await get('hub only', '/api/openchamber/node/outbox');
+    await play.ask('other folder with it', play.hub, 'GET', `/api/fs/list?path=${q('/nodes/bbbbbbbbbbbb/x')}`, { headers: here });
+    await play.ask('two machines', play.hub, 'GET', `/api/fs/list?directory=${q('/nodes/bbbbbbbbbbbb/x')}`, { headers: here });
+    await play.ask('unknown machine', play.hub, 'GET', `/api/fs/list?directory=${q('/nodes/bbbbbbbbbbbb/x')}`);
+    await play.ask('signed out', play.hub, 'GET', `/api/fs/list?directory=${q(at)}`, { who: 'none' });
+    await play.ask('not JSON', play.hub, 'POST', '/api/fs/write', { raw: '{', headers: here });
+    await post('no folder in the body', '/api/fs/write', { path: '/nodes/bbbbbbbbbbbb/x', content: '' });
+    const made = await play.send(play.hub, 'POST', '/api/client-auth/clients', { body: { label: 'Other', clientKind: 'hub', hubServerId: play.peer.serverId } });
+    await play.ask('through this computer', play.hub, 'GET', `/api/fs/list?directory=${q(at)}`, { who: made.body.token });
+    play.passed('work', (item) => !item.path.includes('/event') && !item.path.includes('/node/status') && !item.path.includes('/node/projects') && !item.path.includes('/node/outbox'));
+    await remove(play, id);
+  },
 };

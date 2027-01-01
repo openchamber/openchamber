@@ -30,6 +30,7 @@ import (
 
 const (
 	bridgeHeader   = "X-Openchamber-Bridge"
+	bridgeCheck    = "X-Openchamber-Bridge-Check"
 	bridgeFailed   = 599
 	bridgeMax      = 512
 	bridgeIdle     = 4 * time.Second
@@ -46,6 +47,8 @@ type machineError struct {
 
 // Marks a caller that wants to hear why a request failed.
 type bridgeTold struct{}
+
+type bridgeChecked struct{}
 
 type machineFailure struct{ machineError }
 
@@ -175,15 +178,25 @@ func (b *machineBridge) listen(version string) error {
 	b.port = listener.Addr().(*net.TCPAddr).Port
 	quiet := log.New(io.Discard, "", 0)
 	proxy := &httputil.ReverseProxy{Transport: carrier, FlushInterval: -1, ErrorLog: quiet, Rewrite: b.rewrite,
-		ModifyResponse: func(res *http.Response) error { res.Header.Del(bridgeHeader); return nil }, ErrorHandler: b.failed}
+		ModifyResponse: func(res *http.Response) error {
+			res.Header.Del(bridgeHeader)
+			if res.StatusCode == 401 && res.Request.Context().Value(bridgeChecked{}) != nil {
+				return b.refused(carrier, res)
+			}
+			return nil
+		}, ErrorHandler: b.failed}
 	server := &http.Server{ErrorLog: quiet, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !b.known(r) {
 				http.Error(w, "Unauthorized", 401)
 				return
 			}
-			if r.Header.Get(bridgeHeader) != "" {
+			checked := r.Header.Get(bridgeCheck) != ""
+			if r.Header.Get(bridgeHeader) != "" || checked {
 				r = r.WithContext(context.WithValue(r.Context(), bridgeTold{}, true))
+			}
+			if checked {
+				r = r.WithContext(context.WithValue(r.Context(), bridgeChecked{}, true))
 			}
 			proxy.ServeHTTP(w, r)
 		})}
@@ -244,16 +257,52 @@ func (b *machineBridge) rewrite(p *httputil.ProxyRequest) {
 	p.Out.URL.RawQuery = p.In.URL.RawQuery
 	h := p.Out.Header
 	h.Del(bridgeHeader)
-	if h.Get("Accept") == "*/*" {
-		h.Del("Accept")
+	h.Del(bridgeCheck)
+	// A window's own request goes on as it came.
+	if p.In.Context().Value(bridgeChecked{}) == nil {
+		if h.Get("Accept") == "*/*" {
+			h.Del("Accept")
+		}
+		h["User-Agent"] = nil
+	} else if h.Get("User-Agent") == "" {
+		h["User-Agent"] = nil
 	}
-	h["User-Agent"] = nil
 	h.Set("Accept-Encoding", "identity")
 	for name, value := range b.route.Headers {
 		if h.Get(name) == "" {
 			h.Set(name, value)
 		}
 	}
+}
+
+// A window's request can be turned away by the machine for its own reasons, or
+// because the machine no longer knows this computer. Only the second is about
+// the key, and passed on as it is, it would sign the person out here.
+func (b *machineBridge) refused(carrier http.RoundTripper, res *http.Response) error {
+	from := res.Request
+	ctx, cancel := context.WithTimeout(from.Context(), 15*time.Second)
+	defer cancel()
+	ask, err := http.NewRequestWithContext(ctx, "GET", "http://machine/api/openchamber/node/status", nil)
+	if err != nil {
+		return nil
+	}
+	ask.URL.Host, ask.Host = from.URL.Host, b.authority
+	for name := range b.route.Headers {
+		ask.Header.Set(name, from.Header.Get(name))
+	}
+	ask.Header.Set("Authorization", from.Header.Get("Authorization"))
+	ask.Header.Set("Accept-Encoding", "identity")
+	ask.Header["User-Agent"] = nil
+	answer, err := carrier.RoundTrip(ask)
+	if err != nil {
+		return nil
+	}
+	defer answer.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(answer.Body, 1<<20))
+	if answer.StatusCode != 401 && answer.StatusCode != 403 {
+		return nil
+	}
+	return machineFailed("node_refused", "The machine no longer accepts the hub's token; add it again")
 }
 
 // A failure is no answer: the connection just ends. Only the probe and the

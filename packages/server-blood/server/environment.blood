@@ -397,7 +397,7 @@ priv fn environment_agent(config: Access, pages: std.sync.Shared<std.sync.Mutex<
 priv layer EnvironmentWorker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry): http.WorkerHandler
     needs { http.WorkerHandler, occapabilities.Idna, ocpairing.Native, ocrepo.Native, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, octerminal.ProcessTable, std.os.Libc } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
-        if !environment_slow(meta.route_id) && (meta.route_id != 5 || request_folder(req).starts_with("/nodes/")) {
+        if !environment_slow(meta.route_id) && (meta.route_id != 5 || node_dispatched(req)) {
             return http.WorkerHandler.handle(meta, mut req, body)
         }
         if meta.cancelled { return .Abort }
@@ -407,20 +407,6 @@ priv layer EnvironmentWorker(config: Access, pages: std.sync.Shared<std.sync.Mut
         if meta.route_id == 5 {
             let scoped = project_dispatch(req,config)
             if scoped.refused is .Some(answer) { return .Reply(answer) }
-            let auth = req.header("authorization") ?? ""
-            if auth.starts_with("Bearer oc_client_") && !local_client_token(auth,config,pages) &&
-                device_key(auth,config,relayed(req,config)).is_none() {
-                let peer = hub(req,config) ?? return .Reply(problem(401,"Authentication required"))
-                let root = config.root
-                let pairs = parameters(req) ?? return .Reply(transit())
-                if root.is_empty() || !directory_present(req) || request_folder(req) != root ||
-                    pairs.len() != 1 || pairs[0].0 != "cwd" || pairs[0].1 != root || directory(root).is_empty() {
-                    return .Reply(transit())
-                }
-                peer.guard("/api/terminal/sessions",[root.clone()]) ?? return .Reply(transit())
-                let result = octerminal.sessions(reg,root)
-                return .Reply(json(result.status,result.body))
-            }
             return terminal(req,reg,scoped.config.root,0)
         }
         if meta.route_id == 1746 { return .Reply(environment_reload(req, meta, config, pages)) }

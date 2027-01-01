@@ -32,6 +32,37 @@ priv fn machine_refused(verdict: http.ExchangeHeadVerdict) -> bool {
     answer.status == 401 || (answer.status == 403 && text == r#"{"error":"Owner access required"}"#)
 }
 
+// What the old server kept from the key of another machine: saved secrets of
+// the environment, and the keys of classification. Both are set here.
+priv fn machine_kept(path: str) -> Option<http.Response> {
+    let lower = std.text.ascii_lower_str(path)
+    if lower == "/api/environment" || lower.starts_with("/api/environment/") {
+        return .Some(json(403, r#"{"error":"Environment variables and saved secrets are set in OpenChamber on this machine itself.","code":"host_only_route"}"#))
+    }
+    if lower == "/api/routing" || lower.starts_with("/api/routing/") { return .Some(http.Response.text(403, "Forbidden")) }
+    .None
+}
+
+// The old server had one gate for every client key. The rules of `admission`
+// name what only another machine may ask; the rest is open to it as to a
+// paired device.
+priv fn key_admission(req: http.Request, scope: Access, mut current: BrowserSession, state: ScopeState) -> http.ExchangeHeadVerdict
+    needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let first = admission(req, scope, current, false, state)
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if req.method() == .Options || !key_read(req.route_id, path) { return move first }
+    if machine_kept(path) is .Some(answer) && hub(req, scope).is_some() && !machine_transit(req) { return .Reply(answer) }
+    if machine_refused(first) && !machine_transit(req) && hub(req, scope).is_some() {
+        current.machine = true
+        first = admission(req, scope, current, false, state)
+        current.machine = false
+    }
+    // Whatever rule turned it away, the old server named the real reason.
+    if first is .Reply(answer) && (answer.status == 401 || answer.status == 403) && answer.header("x-oc-frame").is_none() &&
+        machine_transit(req) && hub(req, scope).is_some() { return .Reply(transit()) }
+    move first
+}
+
 // Another machine reaches this computer's own work only, never a third one or a space through it.
 priv fn machine_transit(req: http.Request) -> bool {
     let path = std.text.ascii_lower_str(std.text.from_utf8_slice(req.path()) ?? "/api/spaces/")

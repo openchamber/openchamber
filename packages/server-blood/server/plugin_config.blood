@@ -388,6 +388,14 @@ priv fn plugin_config_reply(req: http.Request, meta: http.RequestMeta, config: A
         return plugin_config_file(req, meta, config, pages, project, id, body)?
     }
     if prefix != "config" { return problem(404, "Plugin entry not found") }
+    if route == 1634 && paired && plugin_config_sources(config, project) is .Some(src) {
+        for entry in ocplugins.entries(src.layers) {
+            let spec = (body.get("spec") ?? .Null).as_str() ?? entry.item.spec.clone()
+            if entry.id == id && !entry.item.options.is_null() && (body.get_view("options").is_some() || spec != entry.item.spec) {
+                return problem(409, "Edit this plugin on the machine that stores its options.")
+            }
+        }
+    }
     if route == 1634 || route == 1635 { return plugin_config_entry_write(req, meta, config, pages, project, id, body)? }
     let .Some(src) = plugin_config_sources(config, project) else { return problem(500, "Failed to get plugin entry") }
     for entry in ocplugins.entries(src.layers) {
@@ -415,7 +423,6 @@ priv fn plugin_config_request(req: http.Request, meta: http.RequestMeta, config:
     let access = call_access(req, config)
     if access.authority is .Denied { return problem(401, "Unauthorized") }
     let paired = access.authority is .Hub(_)
-    if paired && (changing || req.route_id == 1631) { return problem(403, "Owner access required") }
     let body = std.json.object().finish()
     if changing {
         let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }

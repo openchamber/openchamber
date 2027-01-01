@@ -57,9 +57,7 @@ priv fn node_satellite_files_blocked(config: Access) -> bool needs { std.sys.Fs,
     !env.policy().remoteMachineFiles
 }
 
-// Only the person at this computer changes what other machines keep. A hub
-// never reaches a second machine through this one.
-priv fn node_satellite_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool, restricted: bool)
+priv fn node_satellite_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool)
     -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404, "Not found"))
@@ -67,9 +65,8 @@ priv fn node_satellite_admit(req: http.Request, config: Access, fields: http.Cli
     if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
         return .Reply(problem(400, "Ambiguous credentials"))
     }
-    if restricted { return .Reply(problem(403, "Owner access required")) }
     if !valid {
-        if hub(req, config).is_some() { return .Reply(json(403, r#"{"code":"no_transit","error":"Owner access required"}"#)) }
+        if hub(req, config).is_some() { return .Reply(problem(403, "Owner access required")) }
         return .Reply(problem(401, "Authentication required"))
     }
     if !valid_profile(config) { return .Reply(problem(503, "Profile unavailable")) }

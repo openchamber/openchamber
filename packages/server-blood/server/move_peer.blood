@@ -42,7 +42,7 @@ priv fn move_peer(req: http.Request, meta: http.RequestMeta, config: Access,
     input.push("owner", .Str(peer.server_id.clone()))
     input.push("wire", .Str(move wire))
     let fields = input.finish()
-    let invalid = json(409, r#"{"code":"move_proof_invalid","error":"The session move could not verify the other computer’s answer"}"#)
+    let invalid = json(409, r#"{"error":"The session move could not verify the other computer’s answer","code":"move_proof_invalid"}"#)
     let checked = project_native(config, root, "move-peer-check", config.server_id, fields) ?? return invalid
     let step = std.json.Value.parse(checked) ?? return invalid
     let action = field_text(step, "action")

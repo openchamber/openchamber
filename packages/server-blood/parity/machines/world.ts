@@ -180,8 +180,8 @@ echo "${name}: not available in this stand" >&2
 exit 1
 `;
 
-export async function startServer(name: string, kind: 'old' | 'blood', { old, blood, identity, extra = {}, seed, password = PASSWORD, tools = {} }:
-  { old: string; blood: string; identity: Identity; extra?: Record<string, string>; seed?: (data: string) => void; password?: string; tools?: Record<string, string> }): Promise<Server> {
+export async function startServer(name: string, kind: 'old' | 'blood', { old, blood, identity, extra = {}, seed, password = PASSWORD, tools = {}, answers = {} }:
+  { old: string; blood: string; identity: Identity; extra?: Record<string, string>; seed?: (data: string) => void; password?: string; tools?: Record<string, string>; answers?: Record<string, unknown> }): Promise<Server> {
   const dir = path.join(root, name);
   for (const part of ['home', 'data', 'project', 'tmp', 'tools', 'calls', 'answers']) mkdirSync(path.join(dir, part), { recursive: true });
   writeFileSync(path.join(dir, 'project/opencode.json'), '{}');
@@ -196,7 +196,7 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
   const checkout = realpathSync(old);
   const version = (JSON.parse(readFileSync(path.join(checkout, 'package.json'), 'utf8')) as { version: string }).version;
   // An empty plugin list means that OpenCode is still starting, and a status would wait for it.
-  const stub = startStub({ '/api/plugin': { location: { directory: '/p/project' }, data: [{ id: 'parity' }] } });
+  const stub = startStub({ '/api/plugin': { location: { directory: '/p/project' }, data: [{ id: 'parity' }] }, ...answers });
   stops.push(() => stub.stop());
   const port = await freePort();
   const serverId = serverIdOf(identity);

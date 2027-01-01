@@ -50,7 +50,7 @@ priv fn forward_worker_pipe(move outcome: http.Outcome) -> bool {
 priv fn forward_worker_case(mode: str, config: Access,
     walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>, reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>,
     review_wake: std.sync.Channel<u8>, drafts: std.sync.Channel<DraftJob>, checks: std.sync.Channel<DraftCheck>,
-    refreshes: std.sync.Channel<u8>, account_turn: std.sync.Mutex<u64>, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
+    refreshes: std.sync.Channel<u8>, lists: std.sync.Channel<u8>, account_turn: std.sync.Mutex<u64>, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, skills: std.sync.Shared<std.sync.Mutex<Skills>>,
     search: std.sync.Shared<std.sync.Mutex<SearchOwner>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
@@ -81,7 +81,7 @@ priv fn forward_worker_case(mode: str, config: Access,
     }
     let stub = http.ClientStubConfig { routes }
     provide { tls.Unaudited, ForwardNoWatch, http.SseHub.Memory(http.SseHubConfig {}), http.Client.Stub(move stub),
-        ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, account_turn, config, "/tmp", todos, queue,
+        ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, config, "/tmp", todos, queue,
             skills, search, theme_change, links, output, pages, reports, "", std.sys.EnvMap.empty()) } {
         if mode == "route27" {
             let auto = forward_worker_req("POST", "/api/session/ses_auto/model", "ses_auto", 27,
@@ -177,9 +177,11 @@ priv fn forward_worker_state_case(mode: str, config: Access) -> bool
     defer checks.release()
     let refreshes = std.sync.Channel.new<u8>(1)
     defer refreshes.release()
+    let lists = std.sync.Channel.new<u8>(1)
+    defer lists.release()
     let account_turn: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     defer { let _ = account_turn.into_inner() }
-    forward_worker_case(mode, config, walks, pending, reviews, review_wake, drafts, checks, refreshes, account_turn,
+    forward_worker_case(mode, config, walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn,
         todos, queue, skills, search, theme_change, links, output, pages, reports)?
 }
 

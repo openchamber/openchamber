@@ -1,0 +1,596 @@
+namespace server
+
+// Every request that names another machine, or a session that lives there, goes
+// to that machine through here. node_route_rules.blood says what may cross.
+
+priv enum NodeChange { Plain, Sessions, Metadata(str), Status, Waits, Paths(Vec<str>), Lines(Vec<str>) }
+
+// How the answer of a machine is given to the window that asked.
+priv struct NodeReply {
+    id: str,
+    conn: http.ConnId,
+    path: str,
+    change: NodeChange,
+    minor: u8 = 1,
+    // Set when the machine gave no usable answer.
+    fault: Option<NodeRefusal> = .None,
+    // The bridge says why the machine was not reached.
+    bridged: bool = false,
+    lined: bool = false,
+    // Kept until the whole body came.
+    head: Option<http.PipeAction> = .None,
+    status: u16 = 502,
+    large: bool = false,
+    line: std.bytes.Bytes = std.bytes.Bytes.new(),
+}
+
+priv enum NodeAim { Here, Denied(NodeRefusal), Away(str), Held(str,str), Unknown(str) }
+
+priv fn node_denied(r: NodeRefusal) -> http.Outcome { .Reply(json_plain(r.status,node_fault_text(r)).with_header("X-Oc-Machine","0")) }
+
+// Every folder a request names to say where it works, empty ones included.
+priv fn node_named_folders(req: http.Request) -> Vec<str> {
+    let out: Vec<str> = []
+    let query = std.text.from_utf8_slice(req.query()) ?? ""
+    for name in ["directory","location[directory]"] {
+        for (key,value) in forward_query(query) { if key == name { out.push(value.clone()) } }
+    }
+    let fields = request_headers(req) ?? return out
+    let raw = fields.get("x-opencode-directory") ?? ""
+    if !raw.is_empty() { out.push(forward_decode_directory(raw,fields.get("x-opencode-directory-encoding"))) }
+    out
+}
+
+priv fn node_addressed(req: http.Request) -> bool {
+    if !std.text.ascii_lower_str(std.text.from_utf8_slice(req.path()) ?? "").starts_with("/api/") { return false }
+    for folder in node_named_folders(req) { if node_rooted(folder) { return true } }
+    false
+}
+
+// The session a path is about.
+priv fn node_path_session(path: str) -> str {
+    let p = path.split("/")
+    if p.len() >= 4 && p[1] == "api" && p[2] == "session" { return p[3].clone() }
+    if p.len() >= 5 && p[1] == "api" && p[2] == "openchamber" && p[3] == "sessions" { return p[4].clone() }
+    ""
+}
+
+priv fn node_aim(req: http.Request, path: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> NodeAim {
+    if !std.text.ascii_lower_str(path).starts_with("/api/") { return .Here }
+    let folders = node_named_folders(req)
+    let id = ""
+    let named: u64 = 0
+    let one = true
+    for folder in folders {
+        if !node_rooted(folder) { continue }
+        named += 1
+        let other = match node_folder_parts(folder) { .Some((found,_)) => found.clone(), .None => "" }
+        if other.is_empty() || !id.is_empty() && other != id { one = false }
+        id = other
+    }
+    if named > 0 {
+        if !one || named != folders.len() { return .Denied(node_outside()) }
+        return .Away(id)
+    }
+    if !folders.is_empty() { return .Here }
+    let session = node_path_session(path)
+    if session.is_empty() { return .Here }
+    pages.with_mutex { mut p =>
+        if host_session(p.places,session) { return .Here }
+        if p.node_events.claims.lookup(session) is .Some(holder) { return .Held(holder,session.clone()) }
+        if work_id(session) { return .Unknown(session.clone()) }
+        .Here
+    }
+}
+
+priv fn node_outside() -> NodeRefusal {
+    NodeRefusal { status: 400, code: "directory_outside_node", message: "A request to a machine may name directories of that machine only." }
+}
+
+priv fn node_fault_status(code: str) -> u16 {
+    match code { "enterprise_mode" => 403, "node_not_found" => 404, "node_unreachable" => 503, "node_request_body_consumed" => 500, _ => 502 }
+}
+
+priv fn node_fault(code: str, message: str) -> NodeRefusal {
+    NodeRefusal { status: node_fault_status(code), code: code.clone(), message: message.clone() }
+}
+
+priv fn node_form(pairs: Vec<(str,str)>) -> str {
+    let parts: Vec<str> = []
+    for (key,value) in pairs { parts.push("${node_form_part(key)}=${node_form_part(value)}") }
+    std.text.join(parts,"&")
+}
+
+priv fn node_form_part(text: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out,text,.Component)
+    out.replace("%20","+").replace("~","%7E").replace("!","%21").replace("'","%27").replace("(","%28").replace(")","%29")
+}
+
+priv fn node_query_wire(id: str, req: http.Request, path: str, drop: Vec<str>, extra: Option<(str,str)>) -> Option<str> {
+    let pairs: Vec<(str,str)> = []
+    let settings = "/nodes/$id@settings"
+    let machine = false
+    for (key,value) in forward_query(std.text.from_utf8_slice(req.query()) ?? "") {
+        if key == "oc_url_token" || key == "oc_client_token" || drop.contains(key) { continue }
+        if (key == "directory" || key == "location[directory]") && value == settings { continue }
+        pairs.push((key.clone(),value.clone()))
+    }
+    if node_named_folders(req).contains(settings) && (forward_settings_route(path) || path.starts_with("/api/config/") || path == "/api/provider" || path.starts_with("/api/provider/")) {
+        machine = true
+    }
+    if machine { pairs = pairs.filter { pair => pair.0 != "machineOnly" }; pairs.push(("machineOnly","1")) }
+    // The old server moved each translated field to the end.
+    for name in ["directory","location[directory]","sessionDirectory","path","cwd","root","file","worktree","target"] {
+        let moved: Vec<(str,str)> = []
+        for (key,value) in pairs { if key == name { moved.push((key.clone(),node_own_path(id,value)?)) } }
+        if moved.is_empty() { continue }
+        pairs = pairs.filter { pair => pair.0 != name }
+        for pair in moved { pairs.push(pair.clone()) }
+    }
+    if extra is .Some(pair) { pairs.push(pair.clone()) }
+    .Some(if pairs.is_empty() { "" } else { "?${node_form(pairs)}" })
+}
+
+priv fn node_dropped_header(name: str) -> bool {
+    forward_strip_header(name) && !name.starts_with("sec-fetch-") || name == "sec-fetch-site" || name == "proxy-authorization" || name == "origin" || name == "referer" ||
+        name == "proxy-connection" || name.starts_with("forwarded") || name.starts_with("sec-websocket-") || name.starts_with("x-forwarded-") ||
+        name == "x-real-ip" || name == "cf-connecting-ip" || name == "true-client-ip" || name == RELAY_PROOF || name == RELAY_MARKER ||
+        name.starts_with("x-openchamber-embedded-") || name == "x-openchamber-bridge" || name == "x-openchamber-via-message" ||
+        name == "x-opencode-directory" || name == "x-opencode-directory-encoding"
+}
+
+// The id of the message in a prompt, which the machine needs to know who sent it.
+priv fn node_prompt_message(method: str, path: str, body: std.json.Value) -> str {
+    let p = path.split("/")
+    if method != "POST" || p.len() != 5 || p[2] != "session" || p[4] != "prompt" && p[4] != "command" { return "" }
+    for name in ["id","messageID"] { if body.get_view(name) is .Some(value) && !(value.as_str() ?? "x").is_empty() && value.is_str() { return value.as_str() ?? "" } }
+    ""
+}
+
+priv fn node_control_refusal(body: std.json.Value, files: bool) -> Option<NodeRefusal> {
+    let input = body.get("input") ?? return .None
+    if !input.is_object() { return .None }
+    if field_text(body,"action") == "lead.poolDetails" && input.get_view("artifactId").is_some() && !files {
+        return node_refusal(403,"enterprise_mode","The administrator turned off sharing squad attachments between machines.")
+    }
+    if input.get_view("remoteOwner").is_some() || input.get_view("requireSlot").is_some() { return node_internal() }
+    .None
+}
+
+// Event streams, sockets and previews of a machine have their own ways.
+priv fn node_dispatched(req: http.Request) -> bool {
+    req.route_id != FORWARD_OPTIONS && !node_event_request(req) && !event_socket(req.route_id) && !ws_route(req.route_id) && !node_preview_away(req) && node_addressed(req)
+}
+
+// Whoever may use this server may use its machines. Another machine may not
+// come through it to a third one.
+priv fn node_admission(req: http.Request, fields: http.ClientHeaders, config: Access, session: BrowserSession) -> http.ExchangeHeadVerdict
+    needs { std.sys.Clock, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc } {
+    if authorized(fields,config.token) || browser_authorized(fields,session,false) { return .Proceed }
+    if fields.get("cookie").is_some() && browser_authorized(forward_without_authorization(fields),session,false) { return .Proceed }
+    if hub(req,config).is_some() { return .Reply(transit()) }
+    .Reply(json(401,r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
+}
+
+priv fn node_enterprise(config: Access) -> (bool,bool) needs { occapabilities.Idna, std.sys.Fs } {
+    let env = config.policy ?? return (false,false)
+    let policy = env.policy()
+    (policy.remoteMachines && !policy.devicesBlocked,policy.enterpriseMode)
+}
+
+// None when this server answers itself. `wait` lets it look for a machine or a
+// session, which takes time, so the reactor asks without it.
+priv fn node_dispatch(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, asked: std.sync.Channel<u8>) -> Option<http.Outcome>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let path = std.text.from_utf8_slice(req.path()) ?? return .None
+    let id = match node_aim(req,path,pages) {
+        .Here => return .None,
+        .Denied(r) => return .Some(node_denied(r)),
+        .Away(found) => found.clone(),
+        .Held(holder,session) => {
+            if hub(req,config).is_some() { return .None }
+            node_session_confirm(config,pages,session,holder)?
+        },
+        .Unknown(session) => {
+            if hub(req,config).is_some() { return .None }
+            node_session_find(config,pages,session,asked)?
+        },
+    }
+    let peer = match node_dispatch_peer(req,path,id,config,pages) { .Ok(found) => found.clone(), .Err(r) => return .Some(node_denied(r)) }
+    .Some(node_dispatch_send(req,meta,path,id,peer,config,pages))
+}
+
+// The same on the reactor, for a machine that answers already.
+priv fn node_dispatch_now(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Outcome>
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let path = std.text.from_utf8_slice(req.path()) ?? return .None
+    let id = match node_aim(req,path,pages) {
+        .Here | .Held(_,_) | .Unknown(_) => return .None,
+        .Denied(r) => return .Some(node_denied(r)),
+        .Away(found) => found.clone(),
+    }
+    if node_dispatch_refusal(req,path,config) is .Some(r) { return .Some(node_denied(r)) }
+    let away = node_fault("node_unreachable","The machine cannot be reached right now")
+    let book = machine_book(config) ?? return .Some(node_denied(away))
+    if machine_named(book.rows,id).is_none() { return .Some(node_denied(node_fault("node_not_found","There is no such machine."))) }
+    let peer = machine_known(pages,book,id) ?? return .Some(node_denied(away))
+    .Some(node_dispatch_send(req,meta,path,id,peer,config,pages))
+}
+
+priv fn node_dispatch_refusal(req: http.Request, path: str, config: Access) -> Option<NodeRefusal> needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let (open,enterprise) = node_enterprise(config)
+    if !open { return node_refusal(403,"enterprise_mode",NODE_MACHINES_BLOCKED) }
+    node_route_refusal(http.method_name(req.method()),path,enterprise,node_save_allowed(config))
+}
+
+priv fn node_dispatch_peer(req: http.Request, path: str, id: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Result<MachinePeer,NodeRefusal>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    if node_dispatch_refusal(req,path,config) is .Some(r) { return .Err(r) }
+    let method = http.method_name(req.method())
+    let away = node_fault("node_unreachable","The machine cannot be reached right now.")
+    let book = machine_book(config) ?? return .Err(away)
+    if machine_named(book.rows,id).is_none() { return .Err(node_fault("node_not_found","There is no such machine.")) }
+    let key = machine_binding(book,id) ?? return .Err(away)
+    let held: Option<MachineSample> = pages.with_mutex { mut p => p.machine_live.samples.get_cloned(key) }
+    if held is .Some(sample) { if sample.seen.reach is .Refused || sample.seen.reach is .NeedsUpdate { return .Err(away) } }
+    let found = machine_known(pages,book,id)
+    if found.is_none() {
+        let seen = machine_sample(config,pages,book,id,key,false,false,true)
+        found = machine_known(pages,book,id)
+        if found.is_none() {
+            if method == "POST" && (path == "/api/session" || path == "/api/session/") { return .Err(away) }
+            if seen is .Some(view) && view.error_code is .Some(code) { return .Err(node_fault(code,view.error ?? "The machine cannot be reached right now")) }
+            return .Err(node_fault("node_unreachable","The machine cannot be reached right now"))
+        }
+    }
+    let .Some(peer) = found else { return .Err(away) }
+    if !node_secret_write(method,path) || node_route_private(peer.route) { return .Ok(peer) }
+    node_private_peer(config,book,id,peer)
+}
+
+// A connection nobody between the two computers can read.
+priv fn node_route_private(route: std.json.Value) -> bool {
+    if field_text(route,"kind") != "direct" { return !field_text(route,"kind").is_empty() }
+    let url = std.text.ascii_lower_str(field_text(route,"url"))
+    if url.starts_with("https://") { return true }
+    if !url.starts_with("http://") { return false }
+    let rest = url[7..url.len()].clone()
+    let host = rest.split("/")[0].clone()
+    if host.starts_with("[::1]") { return true }
+    let name = host.split(":")[0].clone()
+    if name == "localhost" { return true }
+    let parts = name.split(".")
+    if parts.len() != 4 || parts[0] != "127" { return false }
+    for part in parts { if (std.num.parse_u64(part) ?? 999) > 255 { return false } }
+    true
+}
+
+priv fn node_private_peer(config: Access, book: MachineBook, id: str, peer: MachinePeer) -> Result<MachinePeer,NodeRefusal>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let all = queue_value(machine_named(book.rows,id) ?? .Null,"routes")
+    let routes: Vec<std.json.Value> = []
+    for i in 0..all.len() {
+        let route = all.at(i) ?? continue
+        if node_route_private(route) { routes.push(route) }
+    }
+    let refused = node_fault("insecure_route","Sign-in needs an HTTPS, SSH or relay connection to this machine.")
+    if routes.is_empty() { return .Err(refused) }
+    let choice = machine_choose(config,routes,[peer.server_id.clone()],peer.token)
+    let .Some(way) = choice.way else { return .Err(refused) }
+    if !machine_current(config,book) { return .Err(node_fault("node_unreachable","The machine is unavailable")) }
+    let next = peer.clone()
+    next.port = way.port
+    next.route = routes[way.index].clone()
+    .Ok(next)
+}
+
+priv fn node_dispatch_send(req: http.Request, meta: http.RequestMeta, path: str, id: str, peer: MachinePeer, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let method = http.method_name(req.method())
+    let outside = node_outside()
+    let fields = request_headers(req) ?? return .Reply(problem(400,"Invalid headers"))
+    let update = node_update_path(method,path)
+    let drop: Vec<str> = if update.is_some() { ["directory","location[directory]","installId","currentVersion","reportUsage"] } else { [] }
+    let extra: Option<(str,str)> = if update.is_some() && method == "GET" { .Some(("reportUsage","false")) } else { .None }
+    let query = node_query_wire(id,req,path,drop,extra) ?? return node_denied(outside)
+    let directory: Option<str> = .None
+    let raw = fields.get("x-opencode-directory") ?? ""
+    if !raw.is_empty() {
+        let value = forward_decode_directory(raw,fields.get("x-opencode-directory-encoding"))
+        if value != "/nodes/$id@settings" { directory = .Some(node_own_path(id,value) ?? return node_denied(outside)) }
+    }
+    let data: Vec<u8> = []
+    data.push_bytes(req.body_bytes())
+    let message = ""
+    let names = node_body_fields(method,path)
+    let control = method == "POST" && node_under(std.text.ascii_lower_str(path),["/api/openchamber/control"]) && path.len() <= 25
+    if control && !(fields.get("content-encoding") ?? "identity").eq_ignore_ascii_case("identity") {
+        return node_denied(NodeRefusal { status: 415, code: "unsupported_encoding", message: "Send machine control requests as uncompressed JSON." })
+    }
+    if (names.is_some() || control) && data.len() > 0 {
+        if data.len() > 52428800 { return node_denied(NodeRefusal { status: 413, code: "body_too_large", message: "This request body is larger than the hub reads for a machine." }) }
+        let body = std.json.Value.parse_bytes(data.view_of()) ?? {
+            return node_denied(NodeRefusal { status: 400, code: "invalid_body", message: "This request body is not JSON." })
+        }
+        if control && node_control_refusal(body,node_save_allowed(config)) is .Some(r) { return node_denied(r) }
+        message = node_prompt_message(method,path,body)
+        let own = node_body_own(id,body,names ?? []) ?? return node_denied(outside)
+        data = std.bytes.of_str(own.encode())
+    }
+    let caps = queue_value(peer.status,"capabilities")
+    let can = Set.new<str>()
+    for i in 0..caps.len() { let _ = can.insert((caps.at(i) ?? .Null).as_str() ?? "") }
+    if update.is_some() && !can.contains("node.update.v1") {
+        return node_denied(NodeRefusal { status: 409, code: "needs_update", message: "Update OpenChamber on this machine itself once; after that it can be updated from here." })
+    }
+    if node_quota_path(path) && !can.contains("node.quota.v1") {
+        return node_denied(NodeRefusal { status: 409, code: "needs_update", message: "Update OpenChamber on this machine to see its usage here." })
+    }
+    if node_quota_kind(method,path) == 3 && !can.contains("node.quota-limit-resets.v1") {
+        return node_denied(NodeRefusal { status: 409, code: "needs_update", message: "Update OpenChamber on this machine to see and use its limit resets here." })
+    }
+    if req.route_id == 311 && method == "DELETE" {
+        let session = req.param(0) ?? ""
+        if pages.with_mutex({ mut p => node_session_foreign(p,id,session,Set.new()) }) {
+            return node_denied(NodeRefusal { status: 409, code: "session_id_conflict", message: "This session belongs to another server." })
+        }
+    }
+    let target = if update is .Some(next) { next.clone() } else if method == "GET" && path == "/api/openchamber/node/version" { "/api/version" }
+        else { node_read_path(method,path) ?? return node_denied(NodeRefusal { status: 400, code: "invalid_path", message: "Invalid machine request path." }) }
+    let upstream = http.ClientRequest.new(req.method(),"http://127.0.0.1:${peer.port}$target$query")
+    for entry in fields.entries() {
+        let lower = std.text.ascii_lower_str(entry.name)
+        if node_dropped_header(lower) { continue }
+        let value = std.text.from_utf8_slice(entry.value.view_of()) ?? continue
+        upstream = upstream.with_added_header(lower,value) ?? return .Reply(problem(400,"Invalid header"))
+    }
+    let bad = problem(400,"Invalid header")
+    if directory is .Some(folder) {
+        let coded = ""
+        std.enc.push_percent(mut coded,folder,.Component)
+        upstream = upstream.with_header("x-opencode-directory",coded) ?? return .Reply(bad)
+        upstream = upstream.with_header("x-opencode-directory-encoding","uri") ?? return .Reply(bad)
+    }
+    if !message.is_empty() { upstream = upstream.with_header("x-openchamber-via-message",message) ?? return .Reply(bad) }
+    upstream = upstream.with_header("accept-encoding","identity") ?? return .Reply(bad)
+    upstream = upstream.with_header("Authorization","Bearer ${peer.token}") ?? return .Reply(bad)
+    upstream = upstream.with_header("X-Openchamber-Bridge-Check","1") ?? return .Reply(bad)
+    if data.len() > 0 { upstream = upstream.with_bytes_body(move data) }
+    let read = method == "GET" && (target == "/api/openchamber/node/status" || target == "/api/version" ||
+        target.starts_with("/api/session/") && (target.split("/").len() == 4 || target.split("/").len() == 5 && (target.ends_with("/message") || target.ends_with("/inbox"))))
+    let wait: u64 = if read { 30000 } else if node_wait(req) || method == "GET" && path.starts_with("/api/openchamber/render/later") { 15000 } else { 0 }
+    upstream = upstream.with_timeout(http.ClientTimeout { connect_ms: 30000, headers_ms: if wait > 0 { wait } else { 86400000 }, idle_ms: if wait > 0 { wait } else { 86400000 }, total_ms: wait })
+        .with_max_response_bytes(std.u64.MAX)
+    let paths = node_answer_paths(path)
+    let change: NodeChange = if path == "/api/git/status/batch" { .Lines(["directory"]) } else if !paths.is_empty() { .Paths(paths) }
+        else if node_session_answer(method,path) { .Sessions } else if method == "GET" && (path == "/api/sessions/status" || path == "/api/sessions/status/") { .Status }
+        else if req.route_id == 310 && method == "GET" { .Waits }
+        else if method == "POST" && node_metadata_write(path) { .Metadata(path.split("/")[4].clone()) } else { .Plain }
+    pages.with_mutex { mut p => p.node_replies.insert(meta.conn_id.raw(),NodeReply { id: id.clone(), conn: meta.conn_id, path: path.clone(), change }) }
+    .Pipe { upstream: move upstream, flight: http.FlightId.new(1) }
+}
+
+priv fn node_metadata_write(path: str) -> bool {
+    let p = path.split("/")
+    path.starts_with("/api/openchamber/sessions/") && (p.len() == 6 && (p[5] == "metadata" || p[5] == "links") || p.len() == 7 && p[5] == "metadata" && p[6] == "compare-and-set")
+}
+
+priv const NODE_KEPT_HEADERS: Vec<str> = ["content-length","content-disposition","content-range","accept-ranges","cache-control","expires","pragma","etag",
+    "last-modified","vary","date","x-accel-buffering","x-next-cursor","x-file-encoding"]
+
+priv fn node_plain_type(kind: str) -> bool {
+    let parts = std.text.ascii_lower_str(kind).split(";")
+    if parts.len() > 2 || parts.len() == 2 && parts[1].trim().replace("\"","") != "charset=utf-8" { return false }
+    let base = parts[0].trim()
+    base == "application/json" || base == "application/x-ndjson" || base == "application/ndjson" || base == "application/octet-stream" || base == "text/plain" || base == "text/event-stream"
+}
+
+priv fn node_media_type(kind: str) -> bool {
+    let k = std.text.ascii_lower_str(kind)
+    if k.starts_with("image/") {
+        let known: Vec<str> = ["png","jpeg","gif","webp","avif","bmp","x-icon","vnd.microsoft.icon"]
+        return known.contains(k[6..k.len()].clone())
+    }
+    if !k.starts_with("video/") && !k.starts_with("audio/") { return false }
+    for c in k[6..k.len()].chars() { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '+' || c == '-') { return false } }
+    k.len() > 6
+}
+
+// The head of a machine's answer as this server gives it, and whether the body
+// waits for its end.
+priv fn node_reply_head(mut reply: NodeReply, mut status: u16, mut headers: http.ClientHeaders, body: bool) -> bool {
+    let kind = (headers.get("content-type") ?? "").trim()
+    reply.bridged = status == 599 && headers.get("x-openchamber-bridge").is_some()
+    if status >= 300 && status < 400 && status != 304 { reply.fault = .Some(node_fault("node_redirected","The machine answered with a redirect, which is not followed")) }
+    let held = reply.bridged || reply.fault.is_some()
+    let json = std.text.ascii_lower_str(kind).starts_with("application/json")
+    let good = status >= 200 && status < 300
+    if !held && good && body {
+        if reply.change is .Lines(_) { reply.lined = json || std.text.ascii_lower_str(kind).starts_with("application/x-ndjson") }
+        else if !(reply.change is .Plain) { held = json }
+    }
+    for entry in headers.clone().entries() {
+        let name = std.text.ascii_lower_str(entry.name)
+        if reply.bridged || reply.fault.is_some() || !NODE_KEPT_HEADERS.contains(name) { headers.remove(name) }
+    }
+    if reply.bridged || reply.fault.is_some() {
+        headers.set("content-type","application/json; charset=utf-8") ?? ()
+        status = 502
+        return true
+    }
+    if held || reply.lined { headers.remove("content-length") }
+    headers.set("x-content-type-options","nosniff") ?? ()
+    headers.set("x-oc-machine","1") ?? ()
+    let raw = std.text.ascii_lower_str(reply.path) == "/api/fs/raw"
+    if node_media_type(kind) || !raw && node_plain_type(kind) { headers.set("content-type",kind) ?? () }
+    else if raw || kind.contains(",") {
+        headers.set("content-type","application/octet-stream") ?? ()
+        headers.set("content-disposition","attachment") ?? ()
+    } else { headers.set("content-type","text/plain; charset=utf-8") ?? () }
+    if std.text.ascii_lower_str(kind).contains("text/event-stream") {
+        headers.set("cache-control","no-cache") ?? ()
+        headers.set("x-accel-buffering","no") ?? ()
+    }
+    held
+}
+
+// The whole body of an answer that waited, with the status it gets.
+priv fn node_reply_body(p: Pages, reply: NodeReply, status: u16, raw: str, config: Access) -> (u16,str) needs { std.sys.Fs, std.os.Libc } {
+    if reply.bridged {
+        let doc = std.json.Value.parse(raw) ?? .Null
+        let fault = node_fault(field_text(doc,"code"),field_text(doc,"error"))
+        return (fault.status,node_fault_text(fault))
+    }
+    if reply.fault is .Some(fault) { return (fault.status,node_fault_text(fault)) }
+    if raw.len() > 8388608 {
+        let fault = node_fault("node_answer_too_large","The machine sent a larger answer than the hub adapts")
+        return (fault.status,node_fault_text(fault))
+    }
+    let doc = std.json.Value.parse(raw) ?? return (status,raw.clone())
+    let text = match reply.change {
+        .Sessions => node_answer(reply.id,return_view(config,reply.id,doc)).encode(),
+        .Status => if doc.is_object() { push_change(doc,"machine",.Str(reply.id.clone())).encode() } else { raw.clone() },
+        .Paths(paths) => node_show(reply.id,doc,paths).encode(),
+        .Metadata(session) => node_metadata_view(config,reply.id,session,doc),
+        .Waits => node_wait_snapshot(p,reply.id,doc).encode(),
+        .Plain | .Lines(_) => raw.clone(),
+    }
+    (status,text)
+}
+
+priv fn node_fault_text(fault: NodeRefusal) -> str {
+    squad_fields([("error",.Str(fault.message.clone())),("code",.Str(fault.code.clone()))]).encode()
+}
+
+// A session this server started there shows its parent here.
+priv fn node_metadata_view(config: Access, id: str, session: str, doc: std.json.Value) -> str needs { std.sys.Fs, std.os.Libc } {
+    let held = doc.get("metadata") ?? return doc.encode()
+    let row = squad_fields([("id",.Str(session.clone())),("metadata",held.clone())])
+    let seen = return_view(config,id,row).get("metadata") ?? return doc.encode()
+    if seen.encode() == held.encode() { return doc.encode() }
+    push_change(doc,"viewMetadata",seen).encode()
+}
+
+// Each line is an answer of its own and goes on as soon as it is whole.
+priv fn node_reply_lines(mut reply: NodeReply, bytes: [u8], done: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let paths: Vec<str> = if reply.change is .Lines(list) { list.clone() } else { [] }
+    for byte in bytes {
+        if byte != 10 { reply.line.push_byte(byte); continue }
+        out.push_bytes(std.bytes.of_str(node_reply_line(reply.id,reply.line.to_str() ?? "",paths)).view_of())
+        out.push_byte(10)
+        reply.line.clear()
+    }
+    if done && reply.line.len() > 0 {
+        out.push_bytes(std.bytes.of_str(node_reply_line(reply.id,reply.line.to_str() ?? "",paths)).view_of())
+        reply.line.clear()
+    }
+    out
+}
+
+priv fn node_reply_line(id: str, line: str, paths: Vec<str>) -> str {
+    let whole: Option<std.json.Value> = try std.json.Value.parse(line)
+    if whole is .Some(doc) { return node_show(id,doc,paths).encode() }
+    // The folder comes first, so a broken line still says which one failed.
+    let lead = "{\"directory\":\""
+    if !line.starts_with(lead) { return line.clone() }
+    let end = line.find_from("\"",lead.len()) ?? return line.clone()
+    let name = std.json.Value.parse(line[lead.len() - 1..end + 1]) ?? return line.clone()
+    let shown = std.json.encode(node_shown_path(id,name.as_str() ?? ""))
+    "{\"directory\":$shown${line[end + 1..line.len()]}\n{\"directory\":$shown,\"error\":\"The machine's answer for this folder could not be read.\",\"code\":\"node_answer_unreadable\"}"
+}
+
+priv fn node_list_query(query: str, limit: u64) -> str {
+    let pairs: Vec<(str,str)> = []
+    let found = false
+    for (key,value) in forward_query(query) {
+        if key != "limit" { pairs.push((key.clone(),value.clone())); continue }
+        if !found { pairs.push((key.clone(),"$limit")) }
+        found = true
+    }
+    if !found { pairs.push(("limit","$limit")) }
+    node_form(pairs)
+}
+
+priv fn node_action_conn(action: http.PipeAction) -> u64 {
+    match action {
+        .OpenedHead { conn, .. } => conn.raw(),
+        .Chunk { conn, .. } => conn.raw(),
+        .Abort { conn } => conn.raw(),
+        .OpenFailed { conn, .. } => conn.raw(),
+    }
+}
+
+// A machine's answer never touches what is kept about this computer's own.
+priv fn node_reply_step(mut p: Pages, move action: http.PipeAction, mut out: Vec<http.PipeAction>, config: Access) -> Option<http.ConnId>
+    needs { std.sys.Fs, std.os.Libc } {
+    match move action {
+        .OpenedHead { conn, meta, status, headers, head_only, minor, has_body } => {
+            let id = conn.raw()
+            let reply = p.node_replies.remove(id) ?? return .None
+            let code = status
+            let held = node_reply_head(mut reply,mut code,mut headers,has_body && !head_only)
+            reply.minor = minor
+            if held && has_body && !head_only {
+                reply.head = .Some(.OpenedHead { conn, meta, status:code, headers, head_only, minor, has_body })
+                reply.status = code
+                p.node_replies.insert(id,move reply)
+                return .None
+            }
+            if held {
+                if reply.fault.is_none() { reply.fault = .Some(node_fault("node_unreachable","The machine cannot be reached right now")) }
+                node_reply_text(mut p,reply,conn,meta,headers,head_only,minor,0,config,mut out)
+                return .None
+            }
+            if has_body { p.node_replies.insert(id,move reply) } else { pages_clear(mut p,id) }
+            out.push(.OpenedHead { conn, meta, status:code, headers, head_only, minor, has_body })
+        }
+        .Chunk { conn, meta, flight, chunk, done, minor } => {
+            let id = conn.raw()
+            let reply = p.node_replies.remove(id) ?? return .None
+            if reply.head is .None {
+                let bytes: Vec<u8> = if reply.lined { std.bytes.Bytes.into_vec(node_reply_lines(mut reply,chunk.view_of(),done)) } else { move chunk }
+                if done { pages_clear(mut p,id) } else { p.node_replies.insert(id,move reply) }
+                if done || !bytes.is_empty() { out.push(.Chunk { conn, meta, flight, chunk:move bytes, done, minor }) }
+                return .None
+            }
+            if reply.line.len() + chunk.len() <= NODE_LIST_BYTES + 1 { reply.line.push_bytes(chunk.view_of()) } else { reply.large = true }
+            if !done { p.node_replies.insert(id,move reply); return .None }
+            let .Some(head) = std.mem.replace(mut reply.head,.None) else { return .None }
+            let .OpenedHead { headers, head_only, .. } = move head else { return .None }
+            node_reply_text(mut p,reply,conn,meta,headers,head_only,minor,flight.raw(),config,mut out)
+        }
+        .Abort { conn } => {
+            pages_clear(mut p,conn.raw())
+            out.push(.Abort { conn })
+        }
+        .OpenFailed { conn, meta, status, head_only } => {
+            let reply = p.node_replies.remove(conn.raw()) ?? return .None
+            reply.fault = .Some(if status == 504 { node_fault("node_timeout","The machine did not answer in time") }
+                else { node_fault("node_unreachable","The machine cannot be reached right now") })
+            let headers = http.ClientHeaders.new()
+            headers.set("content-type","application/json; charset=utf-8") ?? ()
+            node_reply_text(mut p,reply,conn,meta,headers,head_only,reply.minor,1,config,mut out)
+        }
+    }
+    .None
+}
+
+priv fn node_reply_text(mut p: Pages, reply: NodeReply, conn: http.ConnId, meta: http.RequestMeta, move headers: http.ClientHeaders, head_only: bool,
+    minor: u8, flight: u64, config: Access, mut out: Vec<http.PipeAction>) needs { std.sys.Fs, std.os.Libc } {
+    let (status,text) = if reply.large {
+        let fault = node_fault("node_answer_too_large","The machine sent a larger answer than the hub adapts")
+        (fault.status,node_fault_text(fault))
+    } else { node_reply_body(p,reply,reply.status,reply.line.to_str() ?? "",config) }
+    pages_clear(mut p,conn.raw())
+    out.push(.OpenedHead { conn, meta, status, headers, head_only, minor, has_body:!head_only })
+    if !head_only { out.push(.Chunk { conn, meta, flight:http.FlightId.new(flight), chunk:std.bytes.of_str(text), done:true, minor }) }
+}
+
+// Ends what a machine still sends after it was removed here.
+priv fn node_reply_sweep(mut p: Pages, known: Set<str>) {
+    let ended: Vec<http.ConnId> = []
+    for reply in p.node_replies.values_view() { if !known.contains(reply.id) { ended.push(reply.conn) } }
+    for conn in ended { p.revoked.insert(conn.raw(),conn) }
+}

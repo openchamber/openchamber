@@ -78,7 +78,7 @@ priv fn overlay(item: std.json.Value, archive: Map<str, std.json.Value>) -> std.
     replace(item, "time", replace(time, "archived", timestamp))
 }
 
-priv fn session_summary(item: std.json.Value) -> std.json.Value {
+pub fn session_summary(item: std.json.Value) -> std.json.Value {
     if !item.is_object() { return item.clone() }
     let out = std.json.object()
     for key in ["id", "parentID", "projectID", "location", "subpath", "title", "agent",

@@ -28,7 +28,6 @@ priv fn mcp_request(req: http.Request, meta: http.RequestMeta, config: Access, p
     let access = call_access(req, config)
     if access.authority is .Denied { return problem(401, "Unauthorized") }
     let paired = access.authority is .Hub(_)
-    if changing && paired { return problem(403, "Owner access required") }
     let machine = paired || req.route_id == 186 || req.route_id == 187
     let name = ""
     std.enc.push_percent_decode(mut name, req.param(0) ?? "") ?? return problem(400, "Invalid name")

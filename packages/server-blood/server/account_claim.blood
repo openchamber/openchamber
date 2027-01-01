@@ -46,7 +46,7 @@ priv fn provision_admit(req: http.Request, fields: http.ClientHeaders, config: A
     let known = (!relayed(req, config) && authorized(fields, config.token)) || browser_authorized(fields, session, false)
     let peer = !known && hub(req, config).is_some()
     if session.keyed.is_some() || (!known && !peer) { return .Some(.Reply(problem(401, "Authentication required"))) }
-    if directory_present(req) { return .Some(.Reply(transit())) }
+    if peer && machine_transit(req) { return .Some(.Reply(transit())) }
     if req.route_id == 2664 {
         if !peer { return .Some(.Reply(claim_hub_only())) }
     } else if peer {

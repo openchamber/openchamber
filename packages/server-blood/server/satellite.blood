@@ -27,7 +27,7 @@ priv fn satellite_admit(req: http.Request, fields: http.ClientHeaders, config: A
     if fields.get("authorization").is_none() || fields.get("cookie").is_some() { return .Reply(problem(401, "Authentication required")) }
     if satellite_blocked(config) { return .Reply(policy_refusal()) }
     let peer = hub(req, config) ?? return .Reply(problem(401, "Authentication required"))
-    if req.query().len != 0 || directory_present(req) { return .Reply(transit()) }
+    if machine_transit(req) { return .Reply(transit()) }
     peer.guard("/api/openchamber/node/satellite/projects", [config.root.clone()]) ?? return .Reply(transit())
     .Proceed
 }
