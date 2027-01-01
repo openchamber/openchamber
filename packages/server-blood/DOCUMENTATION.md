@@ -2034,8 +2034,8 @@ new pairing route. The policy refuses kinds as `client-policy.ts` does.
 `device_bearer` and `device_live` in `server/pairing.blood` answer for one
 device without a cache, for anything issued on its behalf.
 
-Set `OPENCHAMBER_LOCAL_SERVER_ID` to the launcher's stable UUID for owner-issued
-hub pairing. Devices work without it.
+Other computers know this server by the thumbprint of the signing key in its
+profile, with Relay on or off. `OPENCHAMBER_LOCAL_SERVER_ID` replaces it in a test.
 POST `{"allowedClientKinds":["hub"]}` to `/api/client-auth/pairing/sessions`.
 GET on the same path returns only public fields of pending invitations. A
 device or paired hub cannot list them.
