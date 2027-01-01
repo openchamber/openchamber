@@ -18,33 +18,31 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     needs { occrypt.Crypto, tls.Tls, ocsqueeze.Native, ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, SyncIO, VoiceProcs, LaunchImage, GuestWait, IndexProcess, ExternalCore, DesktopChannel, DuplexIO, ModelCollation, ocorchestrator.Native, ocsquad.Files, PushDisk, PushWire, MoveWriters, WatchProbe, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { signals.close() ?? () }
-    let pool = http.WorkerPool.new(http.WorkerConfig { workers: 2, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    let jobs = jobs_checked(std.tasks.Tasks.carrier_limit())
+    let pool = http.WorkerPool.new(http.WorkerConfig { workers: 8, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
     defer pool.release()
     // A repository download can take a minute. It must not hold a normal worker.
-    let slow = http.WorkerPool.new(http.WorkerConfig { workers: 2, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    let slow = http.WorkerPool.new(http.WorkerConfig { workers: 4, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
     defer slow.release()
-    // Blood runs at most 254 tasks at once, and a task above that never starts.
-    // Pools and loops take about 226 here. The rest is for tasks of single
-    // requests, such as the model call of a walkthrough. Count before adding.
-    let usage = git_pool(4)?
+    let usage = git_pool(8)?
     defer usage.release()
-    let commands = http.WorkerPool.new(http.WorkerConfig { workers: 4, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    let commands = http.WorkerPool.new(http.WorkerConfig { workers: 8, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
     defer commands.release()
     let transfers = git_pool(8)?
     defer transfers.release()
-    let repositories = git_pool(2)?
+    let repositories = git_pool(8)?
     defer repositories.release()
-    let checkouts = git_pool(8)?
+    let checkouts = git_pool(16)?
     defer checkouts.release()
     let cancels = git_pool(4)?
     defer cancels.release()
-    let voices = git_pool(4)?
+    let voices = git_pool(8)?
     defer voices.release()
     let forwards = git_pool(FORWARD_WORKERS)?
     defer forwards.release()
-    let calls = git_pool(28)?
+    let calls = git_pool(96)?
     defer calls.release()
-    let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 12, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 12 } })?
+    let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 64, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 64 } })?
     defer helpers.release()
     // What services of extensions ask of this server.
     let callers = git_pool(4)?
@@ -146,25 +144,25 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 if config.native_voice { dictation_lanes(config, pages, voice, bells) }
             }
             let voices_kept = fork { if config.native_voice { voice_lanes(config, pages) } }
-            let forward_workers = fork { forwards.run() }
-            let call_workers = fork { calls.run() }
-            let helper_workers = fork { helpers.run() }
-            let workers = fork { pool.run() }
-            let speaking = fork { voices.run() }
-            let downloads = fork { slow.run() }
-            let running = fork { commands.run() }
-            let readings = fork { usage.run() }
-            let git_transfers = fork { transfers.run() }
-            let git_repositories = fork { repositories.run() }
-            let git_checkouts = fork { checkouts.run() }
-            let git_cancels = fork { cancels.run() }
+            let forward_workers = fork { forwards.run_within(jobs, KEPT_JOBS) }
+            let call_workers = fork { calls.run_within(jobs, KEPT_JOBS) }
+            let helper_workers = fork { helpers.run_within(jobs, KEPT_JOBS) }
+            let workers = fork { pool.run_within(jobs, KEPT_JOBS) }
+            let speaking = fork { voices.run_within(jobs, KEPT_JOBS) }
+            let downloads = fork { slow.run_within(jobs, KEPT_JOBS) }
+            let running = fork { commands.run_within(jobs, KEPT_JOBS) }
+            let readings = fork { usage.run_within(jobs, KEPT_JOBS) }
+            let git_transfers = fork { transfers.run_within(jobs, KEPT_JOBS) }
+            let git_repositories = fork { repositories.run_within(jobs, KEPT_JOBS) }
+            let git_checkouts = fork { checkouts.run_within(jobs, KEPT_JOBS) }
+            let git_cancels = fork { cancels.run_within(jobs, KEPT_JOBS) }
             let services = fork { if ext_open(config) { ext_supervise(config, pages, bells) } }
             let asked_env = worker_env()
             let panel_env = worker_env()
             let panels = fork { if ext_open(config) { ext_workers(config, pages, queue, reports, panel_env, bells) } }
             let duty_zone = report_zone(reports)
             let duties = fork { if ext_open(config) { ext_duties(config, pages, queue, reports, panel_env, duty_zone, bells) } }
-            let asked = fork { if ext_open(config) { ext_calls_serve(config, pages, queue, asked_env, callers) } }
+            let asked = fork { if ext_open(config) { ext_calls_serve(config, pages, queue, asked_env, callers, jobs) } }
             let environments = fork { environment_loop(config, pages, bells) }
             let restarts = fork { opencode_loop(config, pages, children, handle, bells) }
             let share_stop = std.sync.Channel.new<u8>(1)
@@ -310,6 +308,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     local_squad_tick(config,pages,queue,mut squads)
                 }
             }
+            let threads = fork { threads_watch(queue) }
             let scheduled = fork { task_lanes(config, tree_env, pages, queue, task_ready, task_sweep) }
             let waits = fork { waits_lanes(config, pages, queue, waits_ready) }
             let dispatch = fork {
@@ -463,6 +462,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move inside)
                 std.tasks.Task.join_ok<()>(move moves)
                 std.tasks.Task.join_ok<()>(move renames)
+                std.tasks.Task.join_ok<()>(move threads)
                 std.tasks.Task.join_ok<()>(move scheduled)
                 std.tasks.Task.join_ok<()>(move waits)
                 std.tasks.Task.join_ok<()>(move workers)
