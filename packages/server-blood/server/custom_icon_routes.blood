@@ -94,9 +94,10 @@ priv fn icon_change(config: Access, meta: http.RequestMeta, pages: std.sync.Shar
     result.push("project", saved)
     if !image.path.is_empty() { result.push("discoveredPath", .Str(image.path.clone())) }
     let .Some(env) = config.policy else { return bad }
-    if !env.policy().workflows.enabled {
+    let policy = env.policy()
+    if agent_policy_rules(policy) {
         let fields: Map<str, std.json.Value> = std.json.decode(updated.encode()) ?? return bad
-        fields.insert("agentWorkflowToolEnabled", .Bool(false))
+        agent_policy_apply(policy, mut fields)
         result.push("settings", std.json.Value.parse(std.json.encode(fields)) ?? return bad)
     } else { result.push("settings", updated) }
     json(200, result.finish().encode())

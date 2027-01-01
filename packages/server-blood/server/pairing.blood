@@ -408,11 +408,6 @@ priv fn pairing_request(req: http.Request, config: Access, mut rate: Rate, mut e
         rate.redeem = move limits
         return redeem_with_headers(json_plain(400, invalid), decision, false)
     }
-    let kind = input.clientKind.trim()
-    if store.refuses(kind) || (kind == "hub" && !config.server_id.is_empty() && !store.hubs_allowed) {
-        rate.redeem = move limits
-        return redeem_with_headers(json_plain(403, r#"{"error":"Device pairing is disabled","code":"enterprise_mode"}"#), decision, false)
-    }
     let grant = store.redeem(input,relayed(req,config)) ?? {
         rate.redeem = move limits
         return redeem_with_headers(json_plain(400, invalid), decision, false)
