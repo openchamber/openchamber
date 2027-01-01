@@ -231,7 +231,7 @@ priv fn space_provider_model_to_entity(raw: std.json.Value) -> std.json.Value {
                 break
             }
         }
-        if !found { settings_pairs.push(("baseURL".clone(), api.clone())) }
+        if !found { settings_pairs.push(("baseURL", api.clone())) }
     }
     let pairs: Vec<(str, std.json.Value)> = []
     let model_id = {
@@ -239,37 +239,37 @@ priv fn space_provider_model_to_entity(raw: std.json.Value) -> std.json.Value {
         let chosen = if first.is_null() { space_provider_field(source, "id") } else { first }
         space_provider_trimmed(chosen)
     }
-    if model_id is .Some(value) { pairs.push(("modelID".clone(), space_provider_str(value))) }
+    if model_id is .Some(value) { pairs.push(("modelID", space_provider_str(value))) }
     let name = space_provider_trimmed(space_provider_field(source, "name"))
-    if name is .Some(value) { pairs.push(("name".clone(), space_provider_str(value))) }
+    if name is .Some(value) { pairs.push(("name", space_provider_str(value))) }
     let kind = space_provider_trimmed(space_provider_field(source, "type"))
-    if kind is .Some(value) { pairs.push(("type".clone(), space_provider_str(value))) }
+    if kind is .Some(value) { pairs.push(("type", space_provider_str(value))) }
     let family = space_provider_trimmed(space_provider_field(source, "family"))
-    if family is .Some(value) { pairs.push(("family".clone(), space_provider_str(value))) }
+    if family is .Some(value) { pairs.push(("family", space_provider_str(value))) }
     let compatibility = space_provider_field(source, "compatibility")
     if compatibility.is_object() {
-        if space_keys(compatibility).len() > 0 { pairs.push(("compatibility".clone(), compatibility.clone())) }
+        if space_keys(compatibility).len() > 0 { pairs.push(("compatibility", compatibility.clone())) }
     }
     let pkg_source = {
         let first = space_provider_field(source, "package")
         if first.is_null() && provider.is_object() { space_provider_field(provider, "npm") } else { first }
     }
     let pkg = space_provider_to_package(pkg_source)
-    if pkg is .Some(value) { pairs.push(("package".clone(), space_provider_str(value))) }
-    if settings_pairs.len() > 0 { pairs.push(("settings".clone(), space_provider_obj(settings_pairs))) }
+    if pkg is .Some(value) { pairs.push(("package", space_provider_str(value))) }
+    if settings_pairs.len() > 0 { pairs.push(("settings", space_provider_obj(settings_pairs))) }
     let headers = space_provider_clean_map(space_provider_field(source, "headers"))
-    if headers is .Some(value) { pairs.push(("headers".clone(), value)) }
+    if headers is .Some(value) { pairs.push(("headers", value)) }
     let body = space_provider_field(source, "body")
-    if body.is_object() { pairs.push(("body".clone(), body.clone())) }
+    if body.is_object() { pairs.push(("body", body.clone())) }
     let limit = space_provider_field(source, "limit")
-    if limit.is_object() { pairs.push(("limit".clone(), limit.clone())) }
+    if limit.is_object() { pairs.push(("limit", limit.clone())) }
     let disabled: Option<bool> = {
         let flag = space_provider_field(source, "disabled")
         if flag.is_bool() { Option.Some(flag.as_bool() ?? false) }
         else if (space_provider_field(source, "status").as_str() ?? "") == "deprecated" { Option.Some(true) }
         else { Option.None }
     }
-    if disabled is .Some(value) { pairs.push(("disabled".clone(), space_provider_bool(value))) }
+    if disabled is .Some(value) { pairs.push(("disabled", space_provider_bool(value))) }
     space_provider_obj(pairs)
 }
 
@@ -300,17 +300,17 @@ priv fn space_provider_to_entity(raw: std.json.Value) -> std.json.Value {
                 break
             }
         }
-        if !found { settings_pairs.push(("baseURL".clone(), space_provider_str(value))) }
+        if !found { settings_pairs.push(("baseURL", space_provider_str(value))) }
     }
     let pairs: Vec<(str, std.json.Value)> = []
     let name = space_provider_trimmed(space_provider_field(source, "name"))
-    if name is .Some(value) { pairs.push(("name".clone(), space_provider_str(value))) }
+    if name is .Some(value) { pairs.push(("name", space_provider_str(value))) }
     let pkg_source = {
         let pkg = space_provider_field(source, "package")
         if pkg.is_null() { space_provider_field(source, "npm") } else { pkg }
     }
     let pkg = space_provider_to_package(pkg_source)
-    if pkg is .Some(value) { pairs.push(("package".clone(), space_provider_str(value))) }
+    if pkg is .Some(value) { pairs.push(("package", space_provider_str(value))) }
     let env_value = space_provider_field(source, "env")
     if env_value.is_array() {
         let env_items: Vec<std.json.Value> = []
@@ -321,23 +321,23 @@ priv fn space_provider_to_entity(raw: std.json.Value) -> std.json.Value {
                 if !trimmed.is_empty() { env_items.push(space_provider_str(trimmed)) }
             }
         }
-        pairs.push(("env".clone(), space_provider_array(env_items)))
+        pairs.push(("env", space_provider_array(env_items)))
     }
-    if settings_pairs.len() > 0 { pairs.push(("settings".clone(), space_provider_obj(settings_pairs))) }
+    if settings_pairs.len() > 0 { pairs.push(("settings", space_provider_obj(settings_pairs))) }
     let headers_source = if space_provider_has(source, "headers") && !space_provider_field(source, "headers").is_null() {
         space_provider_field(source, "headers")
     } else { legacy_headers }
     let headers = space_provider_clean_map(headers_source)
-    if headers is .Some(value) { pairs.push(("headers".clone(), value)) }
+    if headers is .Some(value) { pairs.push(("headers", value)) }
     let body = if space_provider_has(source, "body") && !space_provider_field(source, "body").is_null() { space_provider_field(source, "body") } else { legacy_body }
-    if body.is_object() { pairs.push(("body".clone(), body.clone())) }
+    if body.is_object() { pairs.push(("body", body.clone())) }
     let models_value = space_provider_field(source, "models")
     if models_value.is_object() {
         let model_pairs: Vec<(str, std.json.Value)> = []
         for key in space_keys(models_value) {
             model_pairs.push((key.clone(), space_provider_model_to_entity(models_value.get(key) ?? .Null)))
         }
-        pairs.push(("models".clone(), space_provider_obj(model_pairs)))
+        pairs.push(("models", space_provider_obj(model_pairs)))
     }
     space_provider_obj(pairs)
 }
@@ -476,16 +476,16 @@ priv fn space_provider_entity_models(entity: std.json.Value) -> std.json.Value {
 
 priv fn space_provider_definition_pairs(provider_id: str, entity: std.json.Value) -> Vec<(str, std.json.Value)> {
     let pairs: Vec<(str, std.json.Value)> = [
-        ("id".clone(), space_provider_str(provider_id)),
-        ("name".clone(), space_provider_str(space_provider_entity_name(entity, provider_id))),
+        ("id", space_provider_str(provider_id)),
+        ("name", space_provider_str(space_provider_entity_name(entity, provider_id))),
     ]
     if entity.is_object() {
         let pkg = entity.get("package") ?? .Null
-        if pkg.is_str() { pairs.push(("package".clone(), pkg.clone())) }
+        if pkg.is_str() { pairs.push(("package", pkg.clone())) }
     }
-    pairs.push(("baseURL".clone(), space_provider_entity_base_url(entity)))
-    pairs.push(("headers".clone(), space_provider_entity_headers(entity)))
-    pairs.push(("models".clone(), space_provider_entity_models(entity)))
+    pairs.push(("baseURL", space_provider_entity_base_url(entity)))
+    pairs.push(("headers", space_provider_entity_headers(entity)))
+    pairs.push(("models", space_provider_entity_models(entity)))
     pairs
 }
 
@@ -505,7 +505,7 @@ priv fn space_provider_read(
     }
     let key = space_provider_resolve_key(entity, stored, environment)
     let pairs = space_provider_definition_pairs(provider_id, entity)
-    pairs.push(("key".clone(), key))
+    pairs.push(("key", key))
     space_provider_obj(pairs)
 }
 
@@ -526,18 +526,18 @@ priv fn space_provider_list(layers_input: std.json.Value, stored_keys: std.json.
         let header = space_provider_header_of_provider(entity)
         let supported = !header.is_null() && !base_url.is_null() && space_provider_is_http_url(base_url.clone())
         let pairs: Vec<(str, std.json.Value)> = [
-            ("id".clone(), space_provider_str(provider_id)),
-            ("name".clone(), space_provider_str(space_provider_entity_name(entity, provider_id))),
+            ("id", space_provider_str(provider_id)),
+            ("name", space_provider_str(space_provider_entity_name(entity, provider_id))),
         ]
         if entity.is_object() {
             let pkg = entity.get("package") ?? .Null
-            if pkg.is_str() { pairs.push(("package".clone(), pkg.clone())) }
+            if pkg.is_str() { pairs.push(("package", pkg.clone())) }
         }
-        pairs.push(("baseURL".clone(), base_url))
-        pairs.push(("loopback".clone(), space_provider_bool(loopback)))
-        pairs.push(("models".clone(), space_provider_array(model_names)))
-        pairs.push(("hasKey".clone(), space_provider_bool(has_key)))
-        pairs.push(("supported".clone(), space_provider_bool(supported)))
+        pairs.push(("baseURL", base_url))
+        pairs.push(("loopback", space_provider_bool(loopback)))
+        pairs.push(("models", space_provider_array(model_names)))
+        pairs.push(("hasKey", space_provider_bool(has_key)))
+        pairs.push(("supported", space_provider_bool(supported)))
         items.push(space_provider_obj(pairs))
     }
     space_provider_array(items)
@@ -628,7 +628,7 @@ priv fn space_catalog_header_push(mut headers: Vec<Option<str>>, package_name: s
 
 priv fn space_catalog_window_of(definition: std.json.Value) -> std.json.Value {
     let id_value = space_provider_field(definition, "id")
-    let id = if id_value.is_str() { (id_value.as_str() ?? "").clone() } else { "".clone() }
+    let id = if id_value.is_str() { (id_value.as_str() ?? "").clone() } else { "" }
     if id == "opencode" { return std.json.Value.Null }
     let addresses: Vec<std.json.Value> = []
     let base_url = space_provider_field(definition, "baseURL")
@@ -683,11 +683,11 @@ priv fn space_catalog_window_of(definition: std.json.Value) -> std.json.Value {
             for i in 0..without.len() {
                 if std.text.byte(without, i) == 47 { at = i.to_i64() }
             }
-            prefix = if at >= 0 { without[0..(at + 1).to_u64()].clone() } else { "".clone() }
+            prefix = if at >= 0 { without[0..(at + 1).to_u64()].clone() } else { "" }
         }
     }
     let upstream = "${origin}${prefix}"
-    space_provider_obj([("upstream".clone(), space_provider_str(upstream)), ("header".clone(), space_provider_str(header))])
+    space_provider_obj([("upstream", space_provider_str(upstream)), ("header", space_provider_str(header))])
 }
 
 priv fn space_catalog_address_through_window(address: str, upstream: str, window_url: str) -> std.json.Value {
@@ -804,30 +804,30 @@ priv fn space_catalog_parsed_models(document: std.json.Value) -> Vec<SpaceCatalo
 
 priv fn space_catalog_definition_of(provider: SpaceCatalogProvider, models: Vec<SpaceCatalogModel>) -> std.json.Value {
     let pairs: Vec<(str, std.json.Value)> = []
-    pairs.push(("id".clone(), space_provider_str(provider.id)))
+    pairs.push(("id", space_provider_str(provider.id)))
     let name = if provider.name is .Some(text) { if text.is_empty() { provider.id.clone() } else { text.clone() } } else { provider.id.clone() }
-    pairs.push(("name".clone(), space_provider_str(name)))
+    pairs.push(("name", space_provider_str(name)))
     let integration = if provider.integration_id is .Some(text) { text.clone() } else { provider.id.clone() }
-    pairs.push(("integration".clone(), space_provider_str(integration)))
-    if provider.package is .Some(text) { pairs.push(("package".clone(), space_provider_str(text.clone()))) }
-    pairs.push(("baseURL".clone(), match provider.base_url { .Some(text) => space_provider_str(text.clone()), .None => std.json.Value.Null }))
-    pairs.push(("headers".clone(), match provider.headers { .Some(value) => value.clone(), .None => std.json.Value.parse("{}") ?? .Null }))
+    pairs.push(("integration", space_provider_str(integration)))
+    if provider.package is .Some(text) { pairs.push(("package", space_provider_str(text.clone()))) }
+    pairs.push(("baseURL", match provider.base_url { .Some(text) => space_provider_str(text.clone()), .None => std.json.Value.Null }))
+    pairs.push(("headers", match provider.headers { .Some(value) => value.clone(), .None => std.json.Value.parse("{}") ?? .Null }))
     let model_items: Vec<std.json.Value> = []
     for model in models {
         if model.provider_id == provider.id {
             let mpairs: Vec<(str, std.json.Value)> = []
-            mpairs.push(("id".clone(), space_provider_str(model.id)))
-            if model.package is .Some(text) { mpairs.push(("package".clone(), space_provider_str(text.clone()))) }
-            mpairs.push(("baseURL".clone(), match model.base_url { .Some(text) => space_provider_str(text.clone()), .None => std.json.Value.Null }))
+            mpairs.push(("id", space_provider_str(model.id)))
+            if model.package is .Some(text) { mpairs.push(("package", space_provider_str(text.clone()))) }
+            mpairs.push(("baseURL", match model.base_url { .Some(text) => space_provider_str(text.clone()), .None => std.json.Value.Null }))
             model_items.push(space_provider_obj(mpairs))
         }
     }
-    pairs.push(("models".clone(), space_provider_array(model_items)))
+    pairs.push(("models", space_provider_array(model_items)))
     let definition = space_provider_obj(pairs)
     let window = space_catalog_window_of(definition)
     let out_pairs: Vec<(str, std.json.Value)> = []
     for key in space_keys(definition) { out_pairs.push((key.clone(), definition.get(key) ?? .Null)) }
-    out_pairs.push(("window".clone(), window))
+    out_pairs.push(("window", window))
     space_provider_obj(out_pairs)
 }
 
@@ -836,7 +836,7 @@ priv fn space_catalog_read(source: Result<std.json.Value, SpaceFault>, provider_
     let providers = space_catalog_parsed_providers(document)
     let models = space_catalog_parsed_models(document)
     for provider in providers {
-        if provider.id == provider_id { return space_catalog_definition_of(provider, models.clone()) }
+        if provider.id == provider_id { return space_catalog_definition_of(provider, models) }
     }
     std.json.Value.Null
 }
@@ -853,9 +853,9 @@ priv fn space_catalog_list(source: Result<std.json.Value, SpaceFault>, stored_ke
     let items: Vec<std.json.Value> = []
     for provider in providers {
         let id = provider.id.clone()
-        let definition = space_catalog_definition_of(provider, models.clone())
+        let definition = space_catalog_definition_of(provider, models)
         let integration = space_provider_field(definition, "integration")
-        let integration_id = if integration.is_str() { (integration.as_str() ?? "").clone() } else { id.clone() }
+        let integration_id = if integration.is_str() { (integration.as_str() ?? "").clone() } else { id }
         let window = space_provider_field(definition, "window")
         let supported = !window.is_null()
         let key_value = if stored_keys.is_object() { stored_keys.get(integration_id) ?? .Null } else { std.json.Value.Null }
@@ -865,11 +865,11 @@ priv fn space_catalog_list(source: Result<std.json.Value, SpaceFault>, stored_ke
             space_provider_truthy(value)
         } else { false }
         items.push(space_provider_obj([
-            ("id".clone(), space_provider_field(definition, "id")),
-            ("name".clone(), space_provider_field(definition, "name")),
-            ("supported".clone(), space_provider_bool(supported)),
-            ("storedKey".clone(), space_provider_bool(stored_key)),
-            ("storedLogin".clone(), space_provider_bool(login)),
+            ("id", space_provider_field(definition, "id")),
+            ("name", space_provider_field(definition, "name")),
+            ("supported", space_provider_bool(supported)),
+            ("storedKey", space_provider_bool(stored_key)),
+            ("storedLogin", space_provider_bool(login)),
         ]))
     }
     space_provider_array(items)
@@ -922,11 +922,11 @@ priv fn space_grant_model(
     host_secrets: std.json.Value,
 ) -> std.json.Value fails { SpaceFault } {
     let provider_value = space_provider_field(asked, "provider")
-    let provider = if provider_value.is_str() { (provider_value.as_str() ?? "").clone() } else { "".clone() }
+    let provider = if provider_value.is_str() { (provider_value.as_str() ?? "").clone() } else { "" }
     let known = space_grant_known_header(provider)
     let secret_asked = space_provider_field(asked, "secret")
     let secret_kind_value = space_provider_field(secret_asked, "kind")
-    let secret_kind = if secret_kind_value.is_str() { (secret_kind_value.as_str() ?? "").clone() } else { "".clone() }
+    let secret_kind = if secret_kind_value.is_str() { (secret_kind_value.as_str() ?? "").clone() } else { "" }
     let needs_definition = known is .None || secret_kind == "stored"
     let definition: std.json.Value = if needs_definition {
         match catalog_read {
@@ -959,11 +959,11 @@ priv fn space_grant_model(
         if integration.is_str() { (integration.as_str() ?? "").clone() } else { provider.clone() }
     }
     let source: std.json.Value = if secret_kind == "typed" {
-        space_provider_obj([("kind".clone(), space_provider_str("typed"))])
+        space_provider_obj([("kind", space_provider_str("typed"))])
     } else if secret_kind == "stored" {
-        space_provider_obj([("kind".clone(), space_provider_str("stored")), ("integration".clone(), space_provider_str(key_integration.clone()))])
+        space_provider_obj([("kind", space_provider_str("stored")), ("integration", space_provider_str(key_integration.clone()))])
     } else {
-        space_provider_obj([("kind".clone(), space_provider_str("env")), ("name".clone(), space_provider_field(secret_asked, "name"))])
+        space_provider_obj([("kind", space_provider_str("env")), ("name", space_provider_field(secret_asked, "name"))])
     }
     let secret: std.json.Value = if secret_kind == "typed" {
         space_provider_field(secret_asked, "value")
@@ -981,30 +981,30 @@ priv fn space_grant_model(
         }
         let name_text = if secret_asked.is_object() && space_provider_has(secret_asked, "name") {
             space_provider_js_text(space_provider_field(secret_asked, "name"))
-        } else { "undefined".clone() }
+        } else { "undefined" }
         fail space_fault("secret_source_missing", "The environment variable $name_text is not set for OpenChamber, so there is no key to give.")
     }
     let secret_text = secret.as_str() ?? ""
     let window_pairs: Vec<(str, std.json.Value)> = [
-        ("upstream".clone(), space_provider_str(upstream.clone())),
-        ("header".clone(), space_provider_str(header.clone())),
-        ("secret".clone(), space_provider_str(secret_text)),
+        ("upstream", space_provider_str(upstream.clone())),
+        ("header", space_provider_str(header.clone())),
+        ("secret", space_provider_str(secret_text)),
     ]
     if known is .None {
         let headers = space_grant_headers_of(definition)
-        if !headers.is_null() { window_pairs.push(("headers".clone(), headers)) }
+        if !headers.is_null() { window_pairs.push(("headers", headers)) }
     }
     let grant = space_provider_obj([
-        ("kind".clone(), space_provider_str("model")),
-        ("id".clone(), space_provider_str(provider.clone())),
-        ("provider".clone(), space_provider_str(provider.clone())),
-        ("upstream".clone(), space_provider_str(upstream)),
-        ("header".clone(), space_provider_str(header)),
-        ("source".clone(), source),
+        ("kind", space_provider_str("model")),
+        ("id", space_provider_str(provider.clone())),
+        ("provider", space_provider_str(provider.clone())),
+        ("upstream", space_provider_str(upstream)),
+        ("header", space_provider_str(header)),
+        ("source", source),
     ])
     space_provider_obj([
-        ("grant".clone(), grant),
-        ("window".clone(), space_provider_obj(window_pairs)),
+        ("grant", grant),
+        ("window", space_provider_obj(window_pairs)),
     ])
 }
 
@@ -1032,8 +1032,8 @@ priv fn space_grant_catalog_definitions_of(grants: std.json.Value, catalog_reads
                 fail space_fault("host_catalog_unreadable", "The provider $provider could not be read from OpenCode on this computer, so the space's model configuration was not written.")
             }
             let entry = space_provider_obj([
-                ("baseURL".clone(), space_provider_field(definition, "baseURL")),
-                ("models".clone(), space_provider_field(definition, "models")),
+                ("baseURL", space_provider_field(definition, "baseURL")),
+                ("models", space_provider_field(definition, "models")),
             ])
             let found = false
             for j in 0..providers.len() {
@@ -1070,16 +1070,16 @@ priv fn space_grant_list_catalog_providers(list: Result<std.json.Value, SpaceFau
                         else { provider.get(key) ?? .Null }
                     pairs.push((key.clone(), value))
                 }
-                if !space_provider_has(provider, "supported") { pairs.push(("supported".clone(), space_provider_bool(true))) }
-                if !space_provider_has(provider, "storedKey") { pairs.push(("storedKey".clone(), space_provider_bool(has_key))) }
-                if !space_provider_has(provider, "storedLogin") { pairs.push(("storedLogin".clone(), space_provider_bool(false))) }
+                if !space_provider_has(provider, "supported") { pairs.push(("supported", space_provider_bool(true))) }
+                if !space_provider_has(provider, "storedKey") { pairs.push(("storedKey", space_provider_bool(has_key))) }
+                if !space_provider_has(provider, "storedLogin") { pairs.push(("storedLogin", space_provider_bool(false))) }
                 items.push(space_provider_obj(pairs))
             } else {
                 items.push(provider)
             }
         }
     }
-    space_provider_obj([("providers".clone(), space_provider_array(items))])
+    space_provider_obj([("providers", space_provider_array(items))])
 }
 
 // The addresses and the header a door of the network filter needs.

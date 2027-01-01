@@ -88,8 +88,17 @@ if [[ $group == machines ]]; then
   server=${PARITY_SERVER:-$(cd ../../.. && bun run --silent build:blood | grep '^/' | tail -1)}
   [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
   place=${PARITY_RECORD:-$(cd ../../.. && pwd -P)}
-  if [[ -n ${PARITY_RECORD:-} ]]; then set -- old-old --record cases/machines.jsonl; else set -- blood-blood --replay cases/machines.jsonl --accepted cases/machines.accepted.tsv; fi
-  exec unshare -rn sh -c 'ip link set lo up; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
+# Moves of chats start a real OpenCode on both computers, so a machine without one plays the rest.
+  #   PARITY_ONLY=<regexp>   plays some scenes
+  machines() {
+    local kind=$1; shift
+    if [[ -n ${PARITY_RECORD:-} ]]; then set -- old-old --record "cases/$kind.jsonl" "$@"; else set -- blood-blood --replay "cases/$kind.jsonl" --accepted cases/machines.accepted.tsv "$@"; fi
+    unshare -rn sh -c 'ip link set lo up; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
+  }
+  rc=0; machines machines || rc=$?
+  machines machines-domain --domain || rc=$?
+  if [[ -x ${PARITY_OPENCODE:-$HOME/.opencode/bin/opencode} ]]; then machines machines-moves --moves || rc=$?; else echo 'No OpenCode here, moves of chats not played'; fi
+  exit "$rc"
 fi
 log=$(mktemp)
 own=
