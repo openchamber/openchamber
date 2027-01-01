@@ -149,8 +149,49 @@ priv fn update_host_platform() -> str {
     }
 }
 
-priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime, route: u32, query: std.json.Value, web: bool)
-    -> std.json.Value needs { http.Client, std.sys.Fs, std.os.Libc } {
+priv fn update_host_arch() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows {
+        let raw = std.text.ascii_upper_str((std.sys.Env.var("PROCESSOR_ARCHITECTURE") ?? "").trim())
+        return match raw { "ARM64" => "arm64", "AMD64" => "x64", _ => "unknown" }
+    }
+    match std.os.uname_arch() {
+        .Some(.X86_64) => "x64",
+        .Some(.Aarch64) => "arm64",
+        .None => "unknown",
+    }
+}
+
+// package-manager.ts getOrCreateInstallId: one file per app type in the
+// user's ~/.config/openchamber, created as 0600 when it is first needed.
+priv fn update_install_id(scope: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let normalized = if scope == "desktop-electron" || scope == "vscode" || scope == "web" || scope == "mobile-capacitor" {
+        scope.clone()
+    } else { "web".clone() }
+    let home = if std.os.target() is .Windows {
+        (std.sys.Env.var("USERPROFILE") ?? "").trim()
+    } else {
+        (std.sys.Env.var("HOME") ?? "").trim()
+    }
+    if home.is_empty() { return .None }
+    let dir = if std.os.target() is .Windows {
+        let app = (std.sys.Env.var("APPDATA") ?? "").trim()
+        if app.is_empty() { "$home\\.config\\openchamber" } else { "$app\\openchamber" }
+    } else { "$home/.config/openchamber" }
+    let path = "$dir/install-id-$normalized"
+    let existing = (std.sys.Fs.read_text(path) ?? "").trim()
+    if !existing.is_empty() { return .Some(existing.clone()) }
+    let fresh = std.Uuid.v4() catch { std.os.Errno { .. } => return .None }
+    let generated = fresh.text()
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return .None }
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC
+    let fd = std.os.open(path, flags, 0o600) catch { std.os.Errno { .. } => return .None }
+    defer std.os.close_quiet(move fd)
+    std.os.write_all(fd, "${generated}\n") catch { std.os.Errno { .. } => return .None }
+    .Some(move generated)
+}
+
+priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime, route: u32, query: std.json.Value, web: bool, usage_allowed: bool = true)
+    -> std.json.Value needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Random } {
     let requested = if route == 803 { host.version.clone() } else { update_text(query, "currentVersion").trim() }
     let current = if requested.is_empty() { host.version.clone() } else { requested }
     let app = update_text(query, "appType").trim()
@@ -162,14 +203,15 @@ priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime
         platform_value.clone()
     } else { host_platform }
     let arch_value = update_text(query, "arch").trim()
-    let arch = if trusted && (arch_value == "arm64" || arch_value == "x64" || arch_value == "unknown") { arch_value.clone() } else { "x64" }
+    let host_arch = update_host_arch()
+    let arch = if trusted && (arch_value == "arm64" || arch_value == "x64" || arch_value == "unknown") { arch_value.clone() } else { host_arch }
     let class = update_text(query, "deviceClass").trim()
     let ua = std.text.ascii_lower_str(user_agent)
     let inferred = if ua.is_empty() { "unknown" } else if ua.contains("ipad") || ua.contains("tablet") { "tablet" }
         else if ua.contains("mobi") || ua.contains("android") || ua.contains("iphone") { "mobile" } else { "desktop" }
     let device_class = if class.is_empty() { inferred } else if class == "mobile" || class == "tablet" || class == "desktop" || class == "unknown" { class.clone() } else { "unknown" }
     let report_raw = std.text.ascii_lower_str(update_text(query, "reportUsage").trim())
-    let report = !(report_raw == "false" || report_raw == "0" || report_raw == "no")
+    let report = usage_allowed && !(report_raw == "false" || report_raw == "0" || report_raw == "no")
     let channel = if current.contains("-canary.") { "canary" } else { "stable" }
     let payload = std.json.object()
     payload.push("appType", .Str(app_type.clone()))
@@ -178,14 +220,21 @@ priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime
     payload.push("arch", .Str(arch.clone()))
     payload.push("channel", .Str(channel.clone()))
     payload.push("currentVersion", .Str(current.clone()))
+    let remote_allowed = true
     if report {
         let install = update_text(query, "installId").trim()
-        payload.push("installId", .Str(if install.is_empty() { "00000000-0000-4000-8000-000000000000" } else { install.clone() }))
+        if !install.is_empty() {
+            payload.push("installId", .Str(install.clone()))
+        } else if update_install_id(app_type.clone()) is .Some(id) {
+            payload.push("installId", .Str(id))
+        } else {
+            remote_allowed = false
+        }
     }
     let mode = update_text(query, "instanceMode").trim()
     payload.push("instanceMode", .Str(if mode.is_empty() { "unknown" } else { mode.clone() }))
     payload.push("reportUsage", .Bool(report))
-    let remote = update_api_fetch(config.update_api_url, payload.finish().encode())
+    let remote = if remote_allowed { update_api_fetch(config.update_api_url, payload.finish().encode()) } else { std.json.Value.Null }
     let remote_row: std.json.Value = .Null
     let needs_tags = false
     if remote.is_object() {
@@ -232,7 +281,7 @@ priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime
 }
 
 priv fn update_request(req: http.Request, config: Access) -> http.Response
-    needs { DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    needs { DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let route = req.route_id
     if route == 808 { return update_shells_response(config) }
     let .Some(params) = parameters(req) else { return problem(400,"Invalid query") }
@@ -280,7 +329,8 @@ priv fn update_request(req: http.Request, config: Access) -> http.Response
     }
     let web = route == 801 && update_text(query,"appType").trim() == "web"
     if (route == 801 || route == 803) && feed.is_null() && !host.enterprise_hub && !host.desktop {
-        feed = update_network_feed(req.header("user-agent") ?? "", config, host, route, query, update_text(query,"appType").trim().is_empty() || update_text(query,"appType").trim() == "web")
+        let usage_allowed = !hub(req, config).is_some() && !policy.enterpriseMode && !policy.doNotTrack
+        feed = update_network_feed(req.header("user-agent") ?? "", config, host, route, query, update_text(query,"appType").trim().is_empty() || update_text(query,"appType").trim() == "web", usage_allowed)
     }
     if config.embedded_updates && !host.enterprise_hub && (web || route == 803) {
         return embedded_update(route == 803, update_text(query,"updateStatus") == "true")

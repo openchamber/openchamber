@@ -65,18 +65,81 @@ test "a failed npm lookup keeps the old error words and install stays unavailabl
 }
 
 test "a local update stub and npm registry feed the update check" {
-    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
-        http.ClientStubCtrl.on_post("/api/update", 200, r#"{"latestVersion":"2.0.0","updateAvailable":true,"releaseNotes":"new","nextSuggestedCheckInSec":60}"#)
-        http.ClientStubCtrl.on_get("/@openchamber%2Fweb", 200, r#"{"dist-tags":{"latest":"2.0.0","canary":"2.1.0-canary.1.1"}}"#)
-        let config = Access { root:"/", port:1, token:"owner", upstream:0, update_api_url:"http://127.0.0.1:9/api/update", npm_registry:"http://127.0.0.1:9" }
-        let host = UpdateRuntime { version:"1.0.0", manager:"manual" }
-        let query = std.json.Value.parse(r#"{"currentVersion":"1.0.0"}"#) ?? .Null
-        let feed = update_network_feed("",config,host,801,query,true)
-        assert update_text(update_field(feed,"tags"),"latest") == "2.0.0"
-        assert update_text(update_field(feed,"remote"),"latestVersion") == "2.0.0"
-        assert update_text(update_field(feed,"remote"),"releaseNotes") == "new"
-        assert update_field(feed,"remote").get_view("nextSuggestedCheckInSec").is_some()
-        let sent = http.ClientStubCtrl.requests()
-        assert sent.len() == 2
+    provide { std.sys.Host, std.os.Libc } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let folder = std.r#test.TempDir.with_prefix("update-home")?
+        defer folder.close_quiet()
+        let env = std.sys.EnvMap.empty().set("HOME", folder.path())?.set("DO_NOT_TRACK", "0")?
+        provide { std.sys.Env.Fixed(move env), http.Client.Stub(http.ClientStubConfig.empty()) } {
+            http.ClientStubCtrl.on_post("/api/update", 200, r#"{"latestVersion":"2.0.0","updateAvailable":true,"releaseNotes":"new","nextSuggestedCheckInSec":60}"#)
+            http.ClientStubCtrl.on_get("/@openchamber%2Fweb", 200, r#"{"dist-tags":{"latest":"2.0.0","canary":"2.1.0-canary.1.1"}}"#)
+            let config = Access { root:"/", port:1, token:"owner", upstream:0, update_api_url:"http://127.0.0.1:9/api/update", npm_registry:"http://127.0.0.1:9" }
+            let host = UpdateRuntime { version:"1.0.0", manager:"manual" }
+            let query = std.json.Value.parse(r#"{"currentVersion":"1.0.0"}"#) ?? .Null
+            let feed = update_network_feed("",config,host,801,query,true)
+            assert update_text(update_field(feed,"tags"),"latest") == "2.0.0"
+            assert update_text(update_field(feed,"remote"),"latestVersion") == "2.0.0"
+            assert update_text(update_field(feed,"remote"),"releaseNotes") == "new"
+            assert update_field(feed,"remote").get_view("nextSuggestedCheckInSec").is_some()
+            let sent = http.ClientStubCtrl.requests()
+            assert sent.len() == 2
+            let .Json { data } = sent[0].body else { assert false; return }
+            let posted = std.json.Value.parse(data) ?? .Null
+            let id = field_text(posted, "installId")
+            assert id.len() == 36
+            assert field_text(posted, "appType") == "web" && field_text(posted, "platform") == "linux" &&
+                field_text(posted, "arch") == update_host_arch() && field_text(posted, "currentVersion") == "1.0.0" &&
+                field_text(posted, "channel") == "stable" && field_text(posted, "instanceMode") == "unknown" &&
+                (posted.get("reportUsage") ?? .Null) == .Bool(true)
+            let file = "${folder.path()}/.config/openchamber/install-id-web"
+            assert (std.sys.Fs.read_text(file) ?? "") == "$id\n"
+            let mode = std.sys.stat_mode(std.os.lstat(file)?) & 0o777
+            assert mode == 0o600
+            assert update_install_id("web") == .Some(id.clone())
+            assert update_install_id("other") == .Some(id.clone())
+        }
+    }
+}
+
+test "the update payload trusts a client app type and its platform, arch and install id" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let folder = std.r#test.TempDir.with_prefix("update-client")?
+        defer folder.close_quiet()
+        let env = std.sys.EnvMap.empty().set("HOME", folder.path())?.set("DO_NOT_TRACK", "0")?
+        provide { std.sys.Env.Fixed(move env), http.Client.Stub(http.ClientStubConfig.empty()) } {
+            http.ClientStubCtrl.on_post("/api/update", 500, "{}")
+            http.ClientStubCtrl.on_get("/@openchamber%2Fweb", 200, r#"{"dist-tags":{"latest":"2.0.0","canary":"2.0.0-canary.1.1"}}"#)
+            let config = Access { root:"/", port:1, token:"owner", upstream:0, update_api_url:"http://127.0.0.1:9/api/update", npm_registry:"http://127.0.0.1:9" }
+            let host = UpdateRuntime { version:"1.0.0", manager:"manual" }
+            let query = std.json.Value.parse(r#"{"currentVersion":"1.0.0","appType":"vscode","platform":"windows","arch":"arm64","installId":"11111111-2222-4333-8444-555555555555","instanceMode":"remote"}"#) ?? .Null
+            let _ = update_network_feed("Mozilla/5.0 (iPhone)", config, host, 801, query, false)
+            let sent = http.ClientStubCtrl.requests()
+            assert sent.len() == 2
+            let .Json { data } = sent[0].body else { assert false; return }
+            let posted = std.json.Value.parse(data) ?? .Null
+            assert field_text(posted, "appType") == "vscode" && field_text(posted, "deviceClass") == "mobile" &&
+                field_text(posted, "platform") == "windows" && field_text(posted, "arch") == "arm64" &&
+                field_text(posted, "installId") == "11111111-2222-4333-8444-555555555555" &&
+                field_text(posted, "instanceMode") == "remote"
+        }
+        let folder2 = std.r#test.TempDir.with_prefix("update-notrack")?
+        defer folder2.close_quiet()
+        let env2 = std.sys.EnvMap.empty().set("HOME", folder2.path())?.set("DO_NOT_TRACK", "1")?
+        provide { std.sys.Env.Fixed(move env2), http.Client.Stub(http.ClientStubConfig.empty()) } {
+            http.ClientStubCtrl.on_post("/api/update", 200, "{}")
+            http.ClientStubCtrl.on_get("/@openchamber%2Fweb", 200, r#"{"dist-tags":{"latest":"2.0.0","canary":"2.0.0-canary.1.1"}}"#)
+            let config = Access { root:"/", port:1, token:"owner", upstream:0, update_api_url:"http://127.0.0.1:9/api/update", npm_registry:"http://127.0.0.1:9" }
+            let host = UpdateRuntime { version:"1.0.0", manager:"manual" }
+            let query = std.json.Value.parse(r#"{"currentVersion":"1.0.0","appType":"web","arch":"arm64","platform":"macos"}"#) ?? .Null
+            let _ = update_network_feed("", config, host, 801, query, true, false)
+            let sent = http.ClientStubCtrl.requests()
+            assert sent.len() == 2
+            let .Json { data } = sent[0].body else { assert false; return }
+            let posted = std.json.Value.parse(data) ?? .Null
+            assert posted.get_view("installId").is_none() && (posted.get("reportUsage") ?? .Null) == .Bool(false)
+            assert field_text(posted, "arch") == update_host_arch() && field_text(posted, "platform") == "linux"
+            assert !(std.sys.Fs.exists("${folder2.path()}/.config/openchamber/install-id-web") ?? true)
+        }
     }
 }
