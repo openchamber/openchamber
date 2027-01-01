@@ -90,6 +90,10 @@ priv fn move_text(state: MoveState) -> str {
         ("jobs", move_object(state.jobs)), ("participants", move_object(state.participants))]).encode()
 }
 
+priv fn move_edits(edit: MoveEdit, op: str) -> bool {
+    match edit { .Job(one, _) => one == op, _ => false }
+}
+
 priv layer MoveBook(config: Access): MoveWriters needs { std.sys.Clock, PushDisk, std.sys.Fs, std.os.Libc } {
     let held: std.sync.Mutex<MoveMemory> = move_memory(config)
     fn enter(session: str) -> MoveGate {
@@ -140,7 +144,13 @@ priv layer MoveBook(config: Access): MoveWriters needs { std.sys.Clock, PushDisk
                 m.broken = true
                 return false
             }
+            // A move another server has under way is its own. Only a start takes what is left.
+            let mine: Map<str, std.json.Value> = Map.new()
+            for op in next.jobs.keys_view() {
+                if (m.state.jobs.contains(op) || move_edits(edit, op)) && next.jobs.get_cloned(op) is .Some(job) { mine.insert(op.clone(), job) }
+            }
             m.state = next
+            m.state.jobs = mine
             true
         }
     }
