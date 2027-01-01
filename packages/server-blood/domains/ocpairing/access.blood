@@ -28,11 +28,11 @@ priv fn authenticate_with(store: Store, token: str, relay: bool, approved_only: 
             (!absent(row, "expiresAt") && timestamp(text(row, "expiresAt")) <= at) { fail .Unauthorized }
         let hub = key[4..key.len()].clone()
         if !valid_id(hub) || hub == store.server_id { fail .Unauthorized }
+        // A row without the switch was written before it existed, when agents were on.
         let switch = (row.get("agentsOff") ?? .Null).as_bool()
         let client_id = text(row, "id")
-        let known = switch.is_some() && canonical_client_id(client_id)
-        if known && used(mut rows[i], relay, at) { save(dir, CLIENTS, rows)? }
-        return Hub { client_id, server_id: hub, agents_off: switch ?? false, agents_known: known,
+        if used(mut rows[i], relay, at) { save(dir, CLIENTS, rows)? }
+        return Hub { client_id, server_id: hub, agents_off: switch ?? false, agents_known: true,
             label: text(row, "label"), method: trim(text(row, "authMethod")) }
     }
     fail .Unauthorized
@@ -48,6 +48,13 @@ pub fn Store.revoke(store: Store, client_id: str) -> bool
 pub fn Store.cancel(store: Store, pairing_id: str) -> bool
     needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
 {
+    store.cancel_shown(pairing_id)?.is_some()
+}
+
+/// Cancels an invitation and returns how it is shown now.
+pub fn Store.cancel_shown(store: Store, pairing_id: str) -> Option<Pending>
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
     let dir = locked(store.profile)?
     defer dir.close_quiet()
     let rows = load(dir, PAIRS)?
@@ -57,7 +64,7 @@ pub fn Store.cancel(store: Store, pairing_id: str) -> bool
             rows[i].insert("cancelledAt", .Str(iso(now())))
             save(dir, PAIRS, rows)?
         }
-        return true
+        return .Some(pending_view(rows[i]))
     }
-    false
+    .None
 }

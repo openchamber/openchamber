@@ -124,9 +124,6 @@ priv fn space_intercept(meta: http.RequestMeta, req: http.Request, config: Acces
         if id.is_none() && space_under(dir,"/spaces") { id = .Some(dir.split("/").get_cloned(2) ?? "") }
     }
     let .Some(selected) = id else { return .Pass }
-    // The host owns the desktop preflight. It has no bearer and must never
-    // reach the guest. The corresponding GET still needs the desktop token.
-    if meta.route_id == 833 { return .Pass }
     if !config.place_enabled || !config.local_spaces || config.dist.is_empty() || config.supervised.is_some() ||
         !config.move_session.is_empty() || !config.satellite.is_empty() || pages.with_mutex({ mut p => p.admission.closed }) {
         return .Reply(problem(404,"Not found"))

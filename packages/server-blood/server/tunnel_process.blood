@@ -16,6 +16,8 @@ priv struct TunnelOwner {
     metadata: str = "null"
     links: RemoteLinks = RemoteLinks {}
     bootstrap: str = ""
+    // Ending the tunnel reports its link as withdrawn, used or not.
+    linked: bool = false
     deadline: Option<u64> = .None
     // The account session that made the connect link. Its visit ends with it.
     claim: Option<ocuisecret.Claim> = .None

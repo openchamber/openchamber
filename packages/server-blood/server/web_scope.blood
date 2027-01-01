@@ -1,0 +1,1168 @@
+namespace server
+
+// JavaScript string length counts UTF-16 units.
+priv fn sc_text_units(value: str) -> u64 {
+    let units: u64 = 0
+    for c in value.chars() { units += if c > 65535 { 2 } else { 1 } }
+    units
+}
+
+priv fn sc_find(value: str, needle: str) -> u64 {
+    let at = value.len()
+    if (try value.find(needle)) is .Ok(found) { at = found }
+    at
+}
+
+priv fn sc_found(value: str, needle: str) -> bool {
+    (try value.find(needle)) is .Ok(_)
+}
+
+// Request scope and admission rules shared by local(), login and the API gate.
+// The old server kept these in host-guard.ts, request-security.ts,
+// client-address.ts, tunnel-auth.ts and ui-auth.ts. Keep every rule here pure
+// so it can be tested without a socket.
+
+priv enum RequestScope { Local, Tunnel, UnknownPublic }
+
+priv struct ScopeState {
+    scope: RequestScope = .Local,
+    // The public host of the running tunnel, without a port.
+    tunnel_host: str = "",
+    tunnel_origin: str = "",
+    // The request carries a live tunnel session cookie.
+    tunnel_session: bool = false,
+    // Digest of that session, and when it ends on the monotonic clock.
+    tunnel_digest: str = "",
+    tunnel_until: u64 = 0,
+    // Socket peer as an IPv4 number, when the server recorded it.
+    peer: Option<u32> = .None,
+    account_ready: bool = false,
+}
+
+priv const SC_PRIVATE_SUFFIXES: [str; 5] = [".localhost", ".local", ".internal", ".home.arpa", ".lan"]
+
+// Parses the host name a URL parser would find in a Host header. Returns the
+// lower-case name without brackets or port. None means the URL parser refused
+// the value.
+priv fn sc_hostname(host_header: str) -> Option<str> {
+    let raw = ""
+    for c in host_header.trim().chars() {
+        if c == '\t' || c == '\r' || c == '\n' { continue }
+        std.text.push_char(mut raw, c)
+    }
+    if raw.is_empty() { return .None }
+    // A URL's authority ends at the first path, query, fragment or backslash.
+    let end = raw.len()
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if c == '/' || c == '?' || c == '#' || c == '\\' { end = i; break }
+    }
+    let authority = raw[0..end].clone()
+    if authority.is_empty() { return .None }
+    // User information ends at the last @.
+    let has_at = sc_found(authority.clone(), "@")
+    let hostport = if has_at {
+        let last: u64 = 0
+        for i in 0..authority.len() { if authority.byte(i) == '@' { last = i + 1 } }
+        authority[last..authority.len()].clone()
+    } else { authority.clone() }
+    if hostport.is_empty() { return .None }
+    if hostport.byte(0) == '[' {
+        let close = sc_find(hostport.clone(), "]")
+        if close >= hostport.len() { return .None }
+        let inner = std.text.ascii_lower_str(hostport[1..close].clone())
+        if inner.is_empty() || inner.contains("%") { return .None }
+        match http.parse_ip(inner.clone()) {
+            .Some(.V6 { .. }) => (),
+            _ => return .None,
+        }
+        let rest = hostport[close + 1..hostport.len()].clone()
+        if !rest.is_empty() {
+            if !rest.starts_with(":") { return .None }
+            let port = rest[1..rest.len()].clone()
+            if !sc_valid_port(port) { return .None }
+        }
+        return .Some(inner)
+    }
+    let host = hostport.clone()
+    let colon = sc_find(hostport.clone(), ":")
+    if colon < hostport.len() {
+        let more = hostport[colon + 1..hostport.len()].clone()
+        if more.contains(":") { return .None }
+        if !sc_valid_port(more) { return .None }
+        host = hostport[0..colon].clone()
+    }
+    if host.is_empty() { return .None }
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if c <= 32 || c >= 127 { return .None }
+        if c == '"' || c == '\'' || c == '<' || c == '>' || c == '`' || c == '{' || c == '}' ||
+            c == '|' || c == '^' || c == '[' || c == ']' || c == ':' || c == '\\' { return .None }
+    }
+    let lower = std.text.ascii_lower_str(host)
+    let ipv4 = sc_normalize_ipv4(lower.clone())
+    .Some(ipv4)
+}
+
+priv fn sc_valid_port(port: str) -> bool {
+    if port.is_empty() { return true }
+    if port.len() > 5 { return false }
+    let value: u64 = 0
+    for i in 0..port.len() {
+        let c = port.byte(i)
+        if c < '0' || c > '9' { return false }
+        value = value * 10 + (c - '0').to_u64()
+    }
+    // The URL parser accepts port 0 through 65535; an empty port is omitted.
+    value <= 65535
+}
+
+// The URL parser turns short or partially numeric IPv4 spellings into four
+// dotted decimal parts.
+priv fn sc_normalize_ipv4(name: str) -> str {
+    let bare = if name.ends_with(".") { name[0..name.len() - 1].clone() } else { name.clone() }
+    let parts = bare.split(".")
+    if parts.len() == 0 || parts.len() > 4 { return name.clone() }
+    let last = parts[parts.len() - 1].clone()
+    let last_numeric = !last.is_empty() && (sc_all_digits(last.clone()) || sc_hex_number(last.clone()))
+    if !last_numeric { return name.clone() }
+    let value: u64 = 0
+    for i in 0..parts.len() {
+        let n = sc_ipv4_number(parts[i].clone()) ?? return name.clone()
+        if i + 1 < parts.len() {
+            if n > 255 { return name.clone() }
+            value = value * 256 + n
+        } else {
+            let room: u64 = 1
+            for _ in 0..(4 - i) { room = room * 256 }
+            if n >= room { return name.clone() }
+            value = value * room + n
+        }
+    }
+    "${value / 16777216}.${(value / 65536) % 256}.${(value / 256) % 256}.${value % 256}"
+}
+
+priv fn sc_all_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return false } }
+    true
+}
+
+priv fn sc_hex_number(s: str) -> bool {
+    if !s.starts_with("0x") && !s.starts_with("0X") { return false }
+    for i in 2..s.len() {
+        let c = s.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return false }
+    }
+    s.len() > 2
+}
+
+priv fn sc_ipv4_number(part: str) -> Option<u64> {
+    if part.is_empty() { return .None }
+    let base: u64 = 10
+    let start: u64 = 0
+    if part.starts_with("0x") || part.starts_with("0X") { base = 16; start = 2 }
+    else if part.len() > 1 && part.byte(0) == '0' { base = 8; start = 1 }
+    let n: u64 = 0
+    for i in start..part.len() {
+        let c = part.byte(i)
+        let d: u64 = if c >= '0' && c <= '9' { (c - '0').to_u64() }
+            else if c >= 'a' && c <= 'f' { (c - 'a').to_u64() + 10 }
+            else if c >= 'A' && c <= 'F' { (c - 'A').to_u64() + 10 }
+            else { return .None }
+        if d >= base { return .None }
+        n = n * base + d
+        if n > 4294967295 { return .None }
+    }
+    .Some(n)
+}
+
+priv fn sc_private_name(hostname: str) -> bool {
+    let name = if hostname.ends_with(".") { hostname[0..hostname.len() - 1].clone() } else { hostname.clone() }
+    if http.parse_ip(name.clone()) is .Some(_) { return true }
+    if !name.contains(".") { return true }
+    for suffix in SC_PRIVATE_SUFFIXES { if name.ends_with(suffix) { return true } }
+    false
+}
+
+priv fn sc_rebind_safe(host_header: str, trusted_hostname: str) -> bool {
+    if host_header.is_empty() { return true }
+    let name = sc_hostname(host_header) ?? return false
+    if !trusted_hostname.is_empty() && name == trusted_hostname { return true }
+    sc_private_name(name)
+}
+
+priv fn sc_host_refusal(host_header: str) -> str {
+    let name = sc_hostname(host_header) ?? "this name"
+    "OpenChamber without a UI password answers only on localhost or an IP address. Open it that way, or set a UI password to use it at $name."
+}
+
+// The hostname of OPENCHAMBER_LAN_URL when it is a plain http(s) origin.
+priv fn sc_lan_hostname(raw: str) -> str {
+    let value = raw.trim()
+    let lower = std.text.ascii_lower_str(value)
+    let rest = ""
+    if lower.starts_with("http://") { rest = value[7..value.len()].clone() }
+    else if lower.starts_with("https://") { rest = value[8..value.len()].clone() }
+    else { return "" }
+    if rest.contains("?") || rest.contains("#") { return "" }
+    let slash = sc_find(rest.clone(), "/")
+    let has_slash = sc_found(rest.clone(), "/")
+    let authority = if has_slash {
+        if slash + 1 != rest.len() { return "" }
+        rest[0..slash].clone()
+    } else { rest.clone() }
+    if authority.contains("@") { return "" }
+    sc_hostname(authority) ?? ""
+}
+
+// ---- Session cookies ----------------------------------------------------
+
+priv fn sc_header_first(fields: http.ClientHeaders, name: str) -> str {
+    let all = fields.get_all(name)
+    if all.is_empty() { return "" }
+    all[0].trim().clone()
+}
+
+// Node joins duplicate headers with ", "; this keeps the same first entry.
+priv fn sc_header_value(fields: http.ClientHeaders, name: str) -> str {
+    let all = fields.get_all(name)
+    if all.is_empty() { return "" }
+    if all.len() == 1 { return all[0].clone() }
+    let joined: Vec<str> = []
+    for value in all { joined.push(value.clone()) }
+    std.text.join(joined, ", ")
+}
+
+priv fn sc_header_all(fields: http.ClientHeaders, name: str) -> str {
+    let all = fields.get_all(name)
+    let joined: Vec<str> = []
+    for value in all { joined.push(value.clone()) }
+    std.text.join(joined, ",")
+}
+
+priv fn sc_host_port(host: str) -> str {
+    if host.starts_with("[") {
+        let end = sc_find(host.clone(), "]")
+        if end >= host.len() { return "" }
+        let rest = host[end + 1..host.len()].clone()
+        if !rest.starts_with(":") { return "" }
+        let port = rest[1..rest.len()].clone()
+        if port.is_empty() || !sc_all_digits(port) { return "" }
+        return port
+    }
+    let colon = sc_find(host.clone(), ":")
+    if colon == host.len() { return "" }
+    let last: u64 = 0
+    for i in 0..host.len() { if host.byte(i) == ':' { last = i } }
+    let port = host[last + 1..host.len()].clone()
+    if port.is_empty() || !sc_all_digits(port) { return "" }
+    port
+}
+
+priv fn sc_cookie_name_for(host_header: str, forwarded_header: str, base: str) -> str {
+    let forwarded = forwarded_header.trim()
+    let host = if !forwarded.is_empty() {
+        let first = forwarded.split(",")[0].trim()
+        first
+    } else { host_header.trim() }
+    if host.is_empty() { return base.clone() }
+    let port = sc_host_port("$host")
+    if port.is_empty() { return base.clone() }
+    let nonzero = false
+    for i in 0..port.len() { if port.byte(i) != '0' { nonzero = true } }
+    if !nonzero { return base.clone() }
+    "${base}_$port"
+}
+
+priv fn sc_session_cookie_name(fields: http.ClientHeaders, base: str = "oc_ui_session") -> str {
+    sc_cookie_name_for(sc_header_value(fields, "host"), sc_header_value(fields, "x-forwarded-host"), base)
+}
+
+priv fn sc_ui_clear_cookie_for(host_header: str, forwarded_header: str, forwarded_proto: str) -> str {
+    let name = sc_cookie_name_for(host_header, forwarded_header, "oc_ui_session")
+    let first = forwarded_proto.split(",")[0].trim()
+    let secure = std.text.ascii_lower_str(first) == "https"
+    sc_cookie(name, "", 0, secure, "Strict", 0, 0)
+}
+
+priv fn sc_secure_request(fields: http.ClientHeaders) -> bool {
+    let proto = sc_header_value(fields, "x-forwarded-proto")
+    if proto.is_empty() { return false }
+    let first = proto.split(",")[0].trim()
+    std.text.ascii_lower_str(first) == "https"
+}
+
+priv fn sc_cookie(name: str, value: str, max_age: u64, secure: bool, same_site: str, wall_ms: u64, wall_seconds: u64) -> str {
+    let out = "$name=$value; Path=/; HttpOnly; SameSite=$same_site; Max-Age=$max_age; "
+    if max_age == 0 {
+        out.push("Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+    } else {
+        let line = http.date_header(std.time.Timestamp { ns: (wall_seconds + max_age).to_i64() * 1000000000 })
+        out.push("Expires=${std.text.from_utf8_slice(line[6..35]) ?? ""}")
+    }
+    if secure { out.push("; Secure") }
+    let _ = wall_ms
+    move out
+}
+
+priv fn sc_ui_cookie_header(fields: http.ClientHeaders, value: str, max_age: u64, wall_seconds: u64) -> str {
+    sc_cookie(sc_session_cookie_name(fields), value, max_age, sc_secure_request(fields), "Strict", 0, wall_seconds)
+}
+
+priv fn sc_ui_clear_cookie(fields: http.ClientHeaders, wall_seconds: u64 = 0) -> str {
+    sc_ui_cookie_header(fields, "", 0, wall_seconds)
+}
+
+priv fn sc_tunnel_cookie(fields: http.ClientHeaders, value: str, max_age: u64, wall_seconds: u64) -> str {
+    sc_cookie("oc_tunnel_session", value, max_age, sc_secure_request(fields), "Lax", 0, wall_seconds)
+}
+
+priv fn sc_tunnel_clear_cookie(fields: http.ClientHeaders) -> str {
+    sc_tunnel_cookie(fields, "", 0, 0)
+}
+
+priv fn sc_cookie_value(fields: http.ClientHeaders, name: str) -> Option<str> {
+    let all = fields.get_all("cookie")
+    if all.is_empty() { return .None }
+    let header = std.text.join(all, "; ")
+    let found: Option<str> = .None
+    for segment in header.split(";") {
+        let equals = sc_find(segment.clone(), "=")
+        let key_raw = if equals < segment.len() { segment[0..equals].clone() } else { segment.clone() }
+        let key = key_raw.trim()
+        if key != name { continue }
+        let value = if equals < segment.len() { segment[equals + 1..segment.len()].clone().trim() } else { "" }
+        let decoded = ""
+        std.enc.push_percent_decode(mut decoded, value.clone()) catch {
+            std.Malformed { .. } => { decoded = value.clone() }
+        }
+        found = .Some(decoded)
+    }
+    found
+}
+
+priv fn sc_cookie_has(fields: http.ClientHeaders, name: str, value: str) -> bool {
+    let header = sc_header_value(fields, "cookie")
+    if header.is_empty() { return false }
+    let wanted = "$name=$value"
+    for part in header.split(";") {
+        if part.trim() == wanted { return true }
+    }
+    false
+}
+
+priv fn sc_ended_cookie(fields: http.ClientHeaders, secure: bool, marked: bool, reported: bool) -> str {
+    let sent = sc_cookie_has(fields, "oc_account_ended", "browser_removed")
+    if !marked && !(reported && sent) { return "" }
+    let value = if marked { "browser_removed" } else { "" }
+    let age: u64 = if marked { 600 } else { 0 }
+    let out = "oc_account_ended=$value; Path=/auth/session; HttpOnly; SameSite=Strict; Max-Age=$age"
+    if secure { out.push("; Secure") }
+    move out
+}
+
+// ---- Origins and forwarding --------------------------------------------
+
+priv const SC_CLIENT_ORIGINS: [str; 4] = ["openchamber-ui://app", "capacitor://localhost", "http://localhost", "https://localhost"]
+
+priv fn sc_local_dev_origin(origin: str) -> bool {
+    let lower = std.text.ascii_lower_str(origin)
+    let prefix = ""
+    let rest = ""
+    if lower.starts_with("http://") { prefix = "http://"; rest = lower[7..lower.len()].clone() }
+    else if lower.starts_with("https://") { prefix = "https://"; rest = lower[8..lower.len()].clone() }
+    else { return false }
+    let _ = prefix
+    let colon = sc_find(rest.clone(), ":")
+    if colon >= rest.len() { return false }
+    let host = rest[0..colon].clone()
+    let port = rest[colon + 1..rest.len()].clone()
+    if host != "localhost" && host != "127.0.0.1" && host != "openchamber-preview.localhost" { return false }
+    if port.is_empty() { return false }
+    for i in 0..port.len() { if port.byte(i) < '0' || port.byte(i) > '9' { return false } }
+    true
+}
+
+priv fn sc_web_origin(origin: str, dev: bool) -> bool {
+    for known in SC_CLIENT_ORIGINS { if origin == known { return true } }
+    dev && sc_local_dev_origin(origin)
+}
+
+priv struct ParsedOrigin {
+    host: str,
+    origin: str,
+}
+
+priv fn sc_url_origin(raw: str) -> Option<ParsedOrigin> {
+    let value = raw.trim()
+    let lower = std.text.ascii_lower_str(value)
+    let scheme = ""
+    let rest = ""
+    if lower.starts_with("http://") { scheme = "http"; rest = value[7..value.len()].clone() }
+    else if lower.starts_with("https://") { scheme = "https"; rest = value[8..value.len()].clone() }
+    else { return .None }
+    let end = rest.len()
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c == '/' || c == '?' || c == '#' || c == '\\' { end = i; break }
+    }
+    let authority = rest[0..end].clone()
+    if authority.is_empty() { return .None }
+    let has_at = sc_found(authority.clone(), "@")
+    let hostport = if has_at {
+        let last: u64 = 0
+        for i in 0..authority.len() { if authority.byte(i) == '@' { last = i + 1 } }
+        authority[last..authority.len()].clone()
+    } else { authority.clone() }
+    if hostport.is_empty() { return .None }
+    let hostname = sc_hostname(hostport.clone()) ?? return .None
+    let port = sc_host_port(hostport.clone())
+    let display_host = if hostname.contains(":") { "[$hostname]" } else { hostname.clone() }
+    let default = if scheme == "http" { "80" } else { "443" }
+    let port_part = if port.is_empty() || port == default { "" } else { ":$port" }
+    let host = "$display_host$port_part"
+    .Some(ParsedOrigin { host: host.clone(), origin: "$scheme://$host" })
+}
+
+priv fn sc_origin_allowed(fields: http.ClientHeaders, dev: bool, public_origin: str) -> bool {
+    let origin = sc_header_value(fields, "origin").trim()
+    if origin.is_empty() { return false }
+    // The web page of a mobile client on plain HTTP may call the API, but not open a socket.
+    if origin != "http://localhost" && sc_web_origin(origin.clone(), dev) { return true }
+    let parsed = sc_url_origin(origin.clone()) ?? return false
+    let forwarded_host = sc_header_value(fields, "x-forwarded-host")
+    let forwarded_first = forwarded_host.split(",")[0].trim()
+    let host_header = sc_header_value(fields, "host").trim()
+    let host = if !forwarded_first.is_empty() { forwarded_first } else { host_header }
+    if !host.is_empty() && std.text.ascii_lower_str(host.clone()) == std.text.ascii_lower_str(parsed.host.clone()) {
+        return true
+    }
+    let forwarded_proto = sc_header_value(fields, "x-forwarded-proto")
+    let protocol = if !forwarded_proto.is_empty() {
+        std.text.ascii_lower_str(forwarded_proto.split(",")[0].trim())
+    } else { "http" }
+    let raw_host = if !forwarded_first.is_empty() { forwarded_first } else { host_header }
+    let origins: Vec<str> = []
+    let hosts: Vec<str> = []
+    if !raw_host.is_empty() {
+        hosts.push(std.text.ascii_lower_str(raw_host.clone()))
+        origins.push("$protocol://$raw_host")
+        let pieces = raw_host.split(":")
+        let hostname = std.text.ascii_lower_str(pieces[0].clone())
+        let port = if pieces.len() > 1 { pieces[1].clone() } else { "" }
+        let suffix = if !port.is_empty() { ":$port" } else { "" }
+        if hostname == "localhost" {
+            origins.push("$protocol://127.0.0.1$suffix")
+            origins.push("$protocol://[::1]$suffix")
+        } else if hostname == "127.0.0.1" || hostname == "[::1]" {
+            origins.push("$protocol://localhost$suffix")
+        }
+    }
+    if !public_origin.trim().is_empty() {
+        if sc_url_origin(public_origin) is .Some(public) {
+            origins.push(public.origin.clone())
+        }
+    }
+    if origins.contains(parsed.origin.clone()) { return true }
+    hosts.contains(std.text.ascii_lower_str(parsed.host.clone()))
+}
+
+priv fn sc_opaque_origin(fields: http.ClientHeaders) -> bool {
+    sc_header_value(fields, "origin").trim() == "null"
+}
+
+priv fn sc_passwordless_socket_origin(fields: http.ClientHeaders, dev: bool, public_origin: str) -> bool {
+    let header = sc_header_value(fields, "origin")
+    if header.trim().is_empty() { return true }
+    sc_origin_allowed(fields, dev, public_origin)
+}
+
+priv fn sc_normalize_address(address: str) -> str {
+    let value = std.text.ascii_lower_str(address.trim()).clone()
+    if value.starts_with("::ffff:") && value.contains(".") { return value[7..value.len()].clone() }
+    value.clone()
+}
+
+priv fn sc_loopback_address(address: str) -> bool {
+    let value = sc_normalize_address(address)
+    value == "::1" || value.starts_with("127.")
+}
+
+priv fn sc_is_ip(address: str) -> bool {
+    let value = sc_normalize_address(address)
+    http.parse_ip(value) is .Some(_)
+}
+
+priv fn sc_forwarding_header(name: str) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    if lower == "forwarded" || lower == "x-real-ip" || lower == "cf-connecting-ip" || lower == "true-client-ip" { return true }
+    lower.starts_with("x-forwarded-")
+}
+
+priv fn sc_forwarded(fields: http.ClientHeaders) -> bool {
+    for h in fields.entries() { if sc_forwarding_header(h.name.clone()) { return true } }
+    false
+}
+
+priv fn sc_split_outside_quotes(value: str, separator: u8) -> Option<Vec<str>> {
+    let parts: Vec<str> = []
+    let part = ""
+    let quoted = false
+    let i: u64 = 0
+    while i < value.len() {
+        let c = value.byte(i)
+        if quoted && c == '\\' {
+            if i + 1 < value.len() {
+                part.push(value[i..i + 2].clone())
+                i += 2
+                continue
+            }
+        } else if !quoted && c == separator {
+            parts.push(part.clone())
+            part = ""
+            i += 1
+            continue
+        } else if c == '"' {
+            quoted = !quoted
+        }
+        part.push(value[i..i + 1].clone())
+        i += 1
+    }
+    if quoted { return .None }
+    parts.push(part)
+    .Some(parts)
+}
+
+priv fn sc_unquote(value: str) -> str {
+    let trimmed = value.trim()
+    if trimmed.len() >= 2 && trimmed.byte(0) == '"' && trimmed.byte(trimmed.len() - 1) == '"' {
+        let inner = trimmed[1..trimmed.len() - 1].clone()
+        let out = ""
+        let i: u64 = 0
+        while i < inner.len() {
+            if inner.byte(i) == '\\' && i + 1 < inner.len() {
+                out.push(inner[i + 1..i + 2].clone())
+                i += 2
+            } else {
+                out.push(inner[i..i + 1].clone())
+                i += 1
+            }
+        }
+        return out
+    }
+    trimmed
+}
+
+priv fn sc_standard_protocols(header: str) -> Vec<str> {
+    let hops = sc_split_outside_quotes(header, ',') ?? [""]
+    let out: Vec<str> = []
+    for hop in hops {
+        let pairs = sc_split_outside_quotes(hop, ';') ?? [""]
+        let protocols: Vec<str> = []
+        for pair in pairs {
+            let t = pair.trim()
+            let lower = std.text.ascii_lower_str(t.clone())
+            if !lower.starts_with("proto") { continue }
+            let rest = t[5..t.len()].clone()
+            if !rest.trim().starts_with("=") { continue }
+            let eq = sc_find(rest.clone(), "=")
+            if !sc_found(rest.clone(), "=") { continue }
+            let value = rest[eq + 1..rest.len()].clone()
+            protocols.push(sc_unquote(value))
+        }
+        if protocols.len() == 1 { out.push(protocols[0].clone()) } else { out.push("") }
+    }
+    move out
+}
+
+priv fn sc_forwarded_protocols(fields: http.ClientHeaders) -> Vec<str> {
+    let legacy = sc_header_all(fields, "x-forwarded-proto")
+    let standard = sc_header_all(fields, "forwarded")
+    let protocols: Vec<str> = []
+    if !legacy.is_empty() { for p in legacy.split(",") { protocols.push(p.clone()) } }
+    if !standard.is_empty() { for p in sc_standard_protocols(standard) { protocols.push(p.clone()) } }
+    if protocols.is_empty() { return [""] }
+    move protocols
+}
+
+priv fn sc_is_trusted_proxy(peer: str, trusted_env: str) -> bool {
+    let address = sc_normalize_address(peer)
+    if address.is_empty() { return false }
+    if sc_loopback_address(address.clone()) { return true }
+    let ip = http.parse_ip(address.clone()) ?? return false
+    for raw in trusted_env.split(",") {
+        let entry = raw.trim()
+        if entry.is_empty() { continue }
+        let slash = sc_find(entry.clone(), "/")
+        let has_slash = sc_found(entry.clone(), "/")
+        let net_text = if has_slash { entry[0..slash].clone() } else { entry.clone() }
+        let normal = sc_normalize_address(net_text)
+        let network = http.parse_ip(normal) ?? continue
+        if !has_slash {
+            if sc_same_ip(ip, network) { return true }
+            continue
+        }
+        let prefix_text = entry[slash + 1..entry.len()].clone()
+        if prefix_text.is_empty() { continue }
+        let prefix: u64 = 0
+        for i in 0..prefix_text.len() {
+            let c = prefix_text.byte(i)
+            if c < '0' || c > '9' { prefix = 999; break }
+            prefix = prefix * 10 + (c - '0').to_u64()
+        }
+        match ip {
+            .V4 { addr } => {
+                match network {
+                    .V4 { addr: net } => {
+                        if prefix > 32 { continue }
+                        let mask: u32 = if prefix == 0 { 0 } else { 4294967295u32 << (32 - prefix).to_u32() }
+                        if (addr & mask) == (net & mask) { return true }
+                    },
+                    _ => (),
+                }
+            },
+            .V6 { hi, lo } => {
+                match network {
+                    .V6 { hi: nhi, lo: nlo } => {
+                        if prefix > 128 { continue }
+                        if sc_v6_prefix_eq(hi, lo, nhi, nlo, prefix) { return true }
+                    },
+                    _ => (),
+                }
+            },
+        }
+    }
+    false
+}
+
+priv fn sc_same_ip(a: http.Ip, b: http.Ip) -> bool {
+    match a {
+        .V4 { addr } => match b {
+            .V4 { addr: other } => addr == other,
+            _ => false,
+        },
+        .V6 { hi, lo } => match b {
+            .V6 { hi: h2, lo: l2 } => hi == h2 && lo == l2,
+            _ => false,
+        },
+    }
+}
+
+priv fn sc_v6_prefix_eq(ahi: u64, alo: u64, bhi: u64, blo: u64, prefix: u64) -> bool {
+    if prefix == 0 { return true }
+    if prefix <= 64 {
+        let mask = if prefix == 64 { 0xffffffffffffffffu64 } else { 0xffffffffffffffffu64 << (64 - prefix).to_u32() }
+        return (ahi & mask) == (bhi & mask)
+    }
+    if ahi != bhi { return false }
+    let rest = prefix - 64
+    let mask = if rest == 64 { 0xffffffffffffffffu64 } else { 0xffffffffffffffffu64 << (64 - rest).to_u32() }
+    (alo & mask) == (blo & mask)
+}
+
+priv fn sc_secure_or_local(fields: http.ClientHeaders, peer: str, relayed: bool, trusted_env: str) -> bool {
+    if relayed && sc_loopback_address(peer) { return true }
+    if !sc_is_trusted_proxy(peer, trusted_env) { return false }
+    if !sc_forwarded(fields) {
+        return sc_loopback_address(peer) && sc_loopback_host_header(sc_header_value(fields, "host"))
+    }
+    for proto in sc_forwarded_protocols(fields) {
+        if std.text.ascii_lower_str(proto.trim()) != "https" { return false }
+    }
+    true
+}
+
+priv fn sc_loopback_host_header(host: str) -> bool {
+    let parsed = sc_url_origin("http://$host") ?? return false
+    let bare = if parsed.host.starts_with("[") {
+        let end = sc_find(parsed.host.clone(), "]")
+        if end >= parsed.host.len() { return false }
+        parsed.host[1..end].clone()
+    } else {
+        let colon = sc_find(parsed.host.clone(), ":")
+        parsed.host[0..colon].clone()
+    }
+    bare == "localhost" || bare == "::1" || (bare.starts_with("127.") && http.parse_ip(bare.clone()) is .Some(_))
+}
+
+priv fn sc_rate_limit_key(fields: http.ClientHeaders, peer: str, relayed: bool, trusted_env: str, fallback: str) -> str {
+    let near = sc_normalize_address(peer)
+    if near.is_empty() { return fallback.clone() }
+    if sc_loopback_address(near.clone()) && relayed { return "relay" }
+    let forwarded_header = sc_header_all(fields, "x-forwarded-for")
+    let forwarded: Vec<str> = []
+    if !forwarded_header.is_empty() {
+        let parts = forwarded_header.split(",")
+        let i = parts.len()
+        while i > 0 {
+            i -= 1
+            forwarded.push(sc_normalize_address(parts[i]))
+        }
+    }
+    let client = "$near"
+    for hop in forwarded {
+        if !sc_is_trusted_proxy(client.clone(), trusted_env) || !sc_is_ip(hop.clone()) { break }
+        client = "$hop"
+    }
+    client.clone()
+}
+
+priv fn sc_peer_text(peer: Option<u32>) -> str {
+    let .Some(ip) = peer else { return "" }
+    "${ip >> 24}.${(ip >> 16) & 255}.${(ip >> 8) & 255}.${ip & 255}"
+}
+
+// ---- Tunnel request scope -----------------------------------------------
+
+priv fn sc_normalize_tunnel_host(candidate: str) -> str {
+    let trimmed = std.text.ascii_lower_str(candidate.trim()).clone()
+    if trimmed.is_empty() { return "" }
+    let last = trimmed.len()
+    if trimmed.contains(":") {
+        let colon = 0
+        for i in 0..trimmed.len() { if trimmed.byte(i) == ':' { colon = i } }
+        if colon + 1 < trimmed.len() {
+            let tail = trimmed[colon + 1..trimmed.len()].clone()
+            if sc_all_digits(tail) { return trimmed[0..colon].clone() }
+        }
+    }
+    let _ = last
+    trimmed.clone()
+}
+
+priv fn sc_normalize_ip_candidate(candidate: str) -> str {
+    let trimmed = std.text.ascii_lower_str(candidate.trim()).clone()
+    if trimmed.is_empty() { return "" }
+    let bare = if trimmed.starts_with("[") && trimmed.ends_with("]") {
+        trimmed[1..trimmed.len() - 1].clone()
+    } else { trimmed.clone() }
+    let zone = sc_find(bare.clone(), "%")
+    let without = bare[0..zone].clone()
+    if without.is_empty() { return "" }
+    if without.starts_with("::ffff:") {
+        let mapped = without[7..without.len()].clone()
+        let parts = mapped.split(".")
+        if parts.len() == 4 {
+            let good = true
+            for part in parts {
+                if !sc_all_digits(part) { good = false; break }
+                let n = std.num.parse_u64(part) ?? 256
+                if n > 255 { good = false; break }
+            }
+            if good { return mapped }
+        }
+    }
+    without.clone()
+}
+
+priv fn sc_private_or_loopback_ip(candidate: str) -> bool {
+    let value = sc_normalize_ip_candidate(candidate)
+    if value.is_empty() { return false }
+    if value.contains(":") {
+        if value == "::1" { return true }
+        if value.starts_with("fc") || value.starts_with("fd") { return true }
+        return value.starts_with("fe8") || value.starts_with("fe9") ||
+            value.starts_with("fea") || value.starts_with("feb")
+    }
+    let parts = value.split(".")
+    if parts.len() != 4 { return false }
+    let octets: [u64; 4] = [0, 0, 0, 0]
+    for i in 0..4 {
+        if !sc_all_digits(parts[i]) { return false }
+        let n = std.num.parse_u64(parts[i]) ?? 256
+        if n > 255 { return false }
+        octets[i] = n
+    }
+    let first = octets[0]
+    let second = octets[1]
+    first == 127 || first == 10 || (first == 172 && second >= 16 && second <= 31) ||
+        (first == 192 && second == 168) || (first == 169 && second == 254)
+}
+
+priv fn sc_loopback_ip(candidate: str) -> bool {
+    let value = sc_normalize_ip_candidate(candidate)
+    value == "::1" || value.starts_with("127.")
+}
+
+priv fn sc_forwarded_for_remote(fields: http.ClientHeaders) -> bool {
+    let value = sc_header_all(fields, "x-forwarded-for")
+    if value.is_empty() { return false }
+    for entry in value.split(",") {
+        let trimmed = entry.trim()
+        if !trimmed.is_empty() && !sc_loopback_ip(trimmed.clone()) { return true }
+    }
+    false
+}
+
+priv fn sc_express_trusted_proxy(peer: str) -> bool {
+    let value = sc_normalize_address(peer)
+    if sc_loopback_address(value.clone()) { return true }
+    let ip = http.parse_ip(value) ?? return false
+    match ip {
+        .V4 { addr } => {
+            let first = addr >> 24
+            let second = (addr >> 16) & 255
+            first == 10 || (first == 172 && second >= 16 && second <= 31) ||
+                (first == 192 && second == 168) || (first == 169 && second == 254)
+        },
+        .V6 { hi, lo } => {
+            // fe80::/10 and fc00::/7
+            let first10 = hi >> 54
+            (first10 >= 0x3fa && first10 <= 0x3fb) || (hi >> 57) == 0x7e
+        },
+    }
+}
+
+priv fn sc_scope(fields: http.ClientHeaders, peer: str, tunnel_host: str) -> RequestScope {
+    if tunnel_host.is_empty() { return .Local }
+    let host_header = sc_normalize_tunnel_host(sc_header_value(fields, "host"))
+    let forwarded_raw = sc_header_value(fields, "x-forwarded-host")
+    let forwarded_first = forwarded_raw.split(",")[0].trim()
+    let peer_trusted = sc_express_trusted_proxy(peer)
+    let req_hostname_defined = !host_header.is_empty() || (peer_trusted && !forwarded_first.is_empty())
+    let req_host_raw = if peer_trusted && !forwarded_first.is_empty() { forwarded_first } else { sc_header_value(fields, "host") }
+    let req_host = sc_normalize_tunnel_host(req_host_raw)
+    if req_host.is_empty() { req_host = host_header.clone() }
+    if !tunnel_host.is_empty() && req_host == tunnel_host { return .Tunnel }
+    let raw_public_forward = !req_hostname_defined && !forwarded_raw.is_empty() &&
+        !sc_local_host(sc_normalize_tunnel_host(forwarded_first), peer.clone())
+    let local_host = sc_local_host(req_host, peer)
+    if local_host && !sc_forwarded_for_remote(fields) && !raw_public_forward { return .Local }
+    .UnknownPublic
+}
+
+priv fn sc_local_host(host: str, peer: str) -> bool {
+    if host.is_empty() { return false }
+    let name = host.clone()
+    let named = name == "localhost" || name == "host.docker.internal" || sc_private_or_loopback_ip(name)
+    named && sc_private_or_loopback_ip(peer)
+}
+
+// ---- API gate exemptions from api-auth-gate.ts --------------------------
+
+priv fn sc_strip_query(path: str) -> str {
+    let mark = sc_find(path.clone(), "?")
+    path[0..mark].clone()
+}
+
+priv fn sc_lower_ascii_matches(text: str, pattern: str) -> bool {
+    std.text.ascii_lower_str(text) == pattern
+}
+
+priv fn sc_alnum(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') }
+
+priv fn sc_safe_segment(value: str, first_lower: bool) -> bool {
+    if value.is_empty() { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let a = c >= 'a' && c <= 'z'
+        let d = c >= '0' && c <= '9'
+        let dash = c == '-'
+        if i == 0 && first_lower { if !a { return false } }
+        else if !(a || d || (dash && !first_lower)) { return false }
+    }
+    true
+}
+
+priv fn sc_guest_oauth_callback(method: str, path: str) -> bool {
+    if method != "GET" { return false }
+    let prefix = ""
+    let rest = ""
+    if path.starts_with("/api/guests/") { prefix = "/api/guests/"; rest = path[12..path.len()].clone() }
+    else if path.starts_with("/api/tracker/ext-") { prefix = "/api/tracker/ext-"; rest = path[17..path.len()].clone() }
+    else { return false }
+    let _ = prefix
+    let marker = "/oauth/callback"
+    if !rest.ends_with(marker) { return false }
+    let id = rest[0..rest.len() - marker.len()].clone()
+    if id.is_empty() { return false }
+    if prefix == "/api/tracker/ext-" { return sc_safe_segment(id, true) }
+    sc_safe_segment(id, true)
+}
+
+priv fn sc_mcp_oauth_callback(method: str, path: str) -> bool {
+    if method != "GET" { return false }
+    let prefix = "/api/mcp/oauth/"
+    if !path.starts_with(prefix) { return false }
+    let rest = path[prefix.len()..path.len()].clone()
+    let marker = "/callback"
+    if !rest.ends_with(marker) { return false }
+    let id = rest[0..rest.len() - marker.len()].clone()
+    if id.is_empty() { return false }
+    if id.contains("/") { return false }
+    let first = id.byte(0)
+    let last = id.byte(id.len() - 1)
+    if !sc_alnum(first) { return false }
+    if id.len() == 1 { return true }
+    if !sc_alnum(last) { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn sc_path_after_grant(path: str, prefix: str) -> bool {
+    if !path.starts_with(prefix) { return false }
+    let rest = path[prefix.len()..path.len()].clone()
+    let slash = sc_find(rest.clone(), "/")
+    if slash >= rest.len() || slash == 0 { return false }
+    slash + 1 < rest.len()
+}
+
+priv fn sc_file_preview_read(method: str, path: str) -> bool {
+    method == "GET" && sc_path_after_grant(path, "/api/fs/preview/")
+}
+
+priv fn sc_guest_frame_file_read(method: str, path: str) -> bool {
+    method == "GET" && sc_path_after_grant(path, "/api/guest-files/")
+}
+
+priv fn sc_free_port_request(method: str, path: str) -> bool {
+    if method != "GET" && method != "HEAD" { return false }
+    let clean = if path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() }
+    sc_lower_ascii_matches(clean, "/api/system/free-port")
+}
+
+priv fn sc_inbound_webhook(method: str, path: str) -> bool {
+    if method != "POST" { return false }
+    let prefix = "/api/hooks/"
+    if !path.starts_with(prefix) { return false }
+    let id = path[prefix.len()..path.len()].clone()
+    if id.len() != 22 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        let a = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+        if !a { return false }
+    }
+    true
+}
+
+priv fn sc_notification_emit(method: str, path: str) -> bool {
+    method == "POST" && path == "/api/notifications/emit"
+}
+
+// Paths api-auth-gate.ts lets past both the tunnel and the UI gate.
+priv fn sc_api_gate_exempt(method: str, path: str) -> bool {
+    if path == "/api/git/repository-credential" { return true }
+    if sc_guest_oauth_callback(method, path) { return true }
+    if sc_mcp_oauth_callback(method, path) { return true }
+    if sc_file_preview_read(method, path) { return true }
+    if sc_guest_frame_file_read(method, path) { return true }
+    false
+}
+
+// Routes registered before app.use('/api', requireApiAuth) in the old server.
+// Some read their own credential; the tunnel gate does not demand a tunnel
+// session before them.
+priv fn sc_tunnel_gate_exempt(route: u32, method: str, path: str) -> bool {
+    if route == 43 || route == 2652 || route == 201 || route == 209 || route == 50 { return true }
+    if route >= 202 && route <= 208 { return true }
+    if route == 3 || route == 140 || route == 2620 { return true }
+    if route == 811 || route == 812 { return true }
+    if sc_api_gate_exempt(method, path) { return true }
+    if sc_inbound_webhook(method, path) { return true }
+    false
+}
+
+// ---- Rate limits -------------------------------------------------------
+
+priv struct LoginRateEntry {
+    count: u64 = 0,
+    last: u64 = 0,
+    locked: u64 = 0,
+}
+
+priv struct LoginRates {
+    entries: Map<str, LoginRateEntry> = Map.new(),
+}
+
+priv struct RateDecision {
+    allowed: bool = false,
+    limit: u64 = 0,
+    remaining: u64 = 0,
+    reset: u64 = 0,
+    retry: u64 = 0,
+}
+
+priv const SC_LOGIN_WINDOW_MS: u64 = 300000
+priv const SC_LOGIN_LOCK_MS: u64 = 900000
+priv const SC_LOGIN_CLEAN_MS: u64 = 3600000
+
+priv fn sc_seconds(ms: u64) -> u64 { (ms + 999) / 1000 }
+
+priv fn sc_login_admit(mut rates: LoginRates, key: str, now: u64, max_attempts: u64, no_ip_max: u64) -> RateDecision {
+    let max = if key == "rate-limit:no-ip" { no_ip_max } else { max_attempts }
+    // Drop expired locks and stale entries, as the old cleanup timer did.
+    let stale: Vec<str> = []
+    rates.entries.for_each { k, record =>
+        if (record.locked != 0 && now >= record.locked) || (record.last != 0 && now > record.last && now - record.last > SC_LOGIN_CLEAN_MS) {
+            stale.push(k.clone())
+        }
+    }
+    for k in stale { let _ = rates.entries.remove(k) }
+    let found = rates.entries.lookup(key)
+    let .Some(record) = found else {
+        return RateDecision { allowed: true, limit: max, remaining: max, reset: sc_seconds(now + SC_LOGIN_WINDOW_MS) }
+    }
+    if record.locked != 0 && now >= record.locked {
+        let _ = rates.entries.remove(key)
+        return RateDecision { allowed: true, limit: max, remaining: max, reset: sc_seconds(now + SC_LOGIN_WINDOW_MS) }
+    }
+    if record.locked != 0 && now < record.locked {
+        return RateDecision { allowed: false, limit: max, remaining: 0,
+            reset: sc_seconds(record.locked), retry: sc_seconds(record.locked - now) }
+    }
+    if now - record.last > SC_LOGIN_WINDOW_MS {
+        return RateDecision { allowed: true, limit: max, remaining: max, reset: sc_seconds(now + SC_LOGIN_WINDOW_MS) }
+    }
+    if record.count >= max {
+        let locked = now + SC_LOGIN_LOCK_MS
+        rates.entries.insert(key.clone(), LoginRateEntry { count: record.count + 1, last: now, locked })
+        return RateDecision { allowed: false, limit: max, remaining: 0, reset: sc_seconds(locked), retry: sc_seconds(SC_LOGIN_LOCK_MS) }
+    }
+    let remaining = max - record.count
+    return RateDecision { allowed: true, limit: max, remaining, reset: sc_seconds(record.last + SC_LOGIN_WINDOW_MS) }
+}
+
+priv fn sc_login_failed(mut rates: LoginRates, key: str, now: u64) {
+    let found = rates.entries.lookup(key)
+    match found {
+        .None => { rates.entries.insert(key.clone(), LoginRateEntry { count: 1, last: now }) },
+        .Some(record) => {
+            if now - record.last > SC_LOGIN_WINDOW_MS {
+                rates.entries.insert(key.clone(), LoginRateEntry { count: 1, last: now })
+            } else {
+                rates.entries.insert(key.clone(), LoginRateEntry { count: record.count + 1, last: now })
+            }
+        },
+    }
+}
+
+priv fn sc_login_clear(mut rates: LoginRates, key: str) {
+    let _ = rates.entries.remove(key)
+}
+
+priv const SC_CONNECT_WINDOW_MS: u64 = 300000
+priv const SC_CONNECT_LOCK_MS: u64 = 600000
+priv const SC_CONNECT_MAX: u64 = 20
+priv const SC_CONNECT_NO_IP_MAX: u64 = 5
+
+priv struct ConnectRateEntry {
+    count: u64 = 0,
+    last: u64 = 0,
+    locked: u64 = 0,
+}
+
+priv struct ConnectRates {
+    entries: Map<str, ConnectRateEntry> = Map.new(),
+}
+
+priv struct ConnectDecision {
+    allowed: bool = true,
+    retry: u64 = 0,
+}
+
+priv fn sc_connect_check(mut rates: ConnectRates, key: str, now: u64) -> ConnectDecision {
+    let max = if key == "connect-rate-limit:no-ip" { SC_CONNECT_NO_IP_MAX } else { SC_CONNECT_MAX }
+    let record = rates.entries.lookup(key)
+    match record {
+        .None => ConnectDecision { allowed: true, retry: 0 },
+        .Some(r) => {
+            if r.locked != 0 && now < r.locked {
+                return ConnectDecision { allowed: false, retry: sc_seconds(r.locked - now) }
+            }
+            if now - r.last > SC_CONNECT_WINDOW_MS {
+                return ConnectDecision { allowed: true, retry: 0 }
+            }
+            if r.count >= max {
+                let locked = now + SC_CONNECT_LOCK_MS
+                rates.entries.insert(key.clone(), ConnectRateEntry { count: r.count + 1, last: now, locked })
+                return ConnectDecision { allowed: false, retry: sc_seconds(SC_CONNECT_LOCK_MS) }
+            }
+            ConnectDecision { allowed: true, retry: 0 }
+        },
+    }
+}
+
+priv fn sc_connect_failed(mut rates: ConnectRates, key: str, now: u64) {
+    let record = rates.entries.lookup(key)
+    match record {
+        .None => { rates.entries.insert(key.clone(), ConnectRateEntry { count: 1, last: now, locked: 0 }) },
+        .Some(r) => {
+            if now - r.last > SC_CONNECT_WINDOW_MS {
+                rates.entries.insert(key.clone(), ConnectRateEntry { count: 1, last: now, locked: 0 })
+            } else {
+                let locked = if r.locked != 0 && now < r.locked { r.locked } else { 0 }
+                rates.entries.insert(key.clone(), ConnectRateEntry { count: r.count + 1, last: now, locked })
+            }
+        },
+    }
+}
+
+priv fn sc_connect_clear(mut rates: ConnectRates, key: str) {
+    let _ = rates.entries.remove(key)
+}
+
+priv const SC_REDEEM_WINDOW_MS: u64 = 300000
+priv const SC_REDEEM_MAX: u64 = 10
+priv const SC_REDEEM_MAX_KEYS: u64 = 4096
+
+priv struct RedeemEntry {
+    count: u64 = 0,
+    first: u64 = 0,
+}
+
+priv struct RedeemRates {
+    entries: Map<str, RedeemEntry> = Map.new(),
+}
+
+priv struct RedeemDecision {
+    allowed: bool = true,
+    limit: u64 = 10,
+    remaining: u64 = 0,
+    reset: u64 = 0,
+    retry: u64 = 0,
+}
+
+priv fn sc_redeem_check(mut rates: RedeemRates, key: str, now: u64) -> RedeemDecision {
+    let expired: Vec<str> = []
+    rates.entries.for_each { k, entry =>
+        if entry.first == 0 || (now >= entry.first && now - entry.first >= SC_REDEEM_WINDOW_MS) {
+            expired.push(k.clone())
+        }
+    }
+    for k in expired { let _ = rates.entries.remove(k) }
+    let found = rates.entries.lookup(key)
+    let .Some(entry) = found else {
+        if rates.entries.len() >= SC_REDEEM_MAX_KEYS {
+            let keys = rates.entries.keys_view()
+            if keys.len() > 0 { let _ = rates.entries.remove(keys[0].clone()) }
+        }
+        rates.entries.insert(key.clone(), RedeemEntry { count: 1, first: now })
+        return RedeemDecision { allowed: true, limit: SC_REDEEM_MAX, remaining: SC_REDEEM_MAX - 1,
+            reset: sc_seconds(now + SC_REDEEM_WINDOW_MS) }
+    }
+    let reset = sc_seconds(entry.first + SC_REDEEM_WINDOW_MS)
+    if entry.count >= SC_REDEEM_MAX {
+        let left = entry.first + SC_REDEEM_WINDOW_MS - now
+        let retry = if left == 0 { 1 } else { sc_seconds(left) }
+        return RedeemDecision { allowed: false, limit: SC_REDEEM_MAX, remaining: 0, reset, retry }
+    }
+    let next = entry.count + 1
+    rates.entries.insert(key.clone(), RedeemEntry { count: next, first: entry.first })
+    RedeemDecision { allowed: true, limit: SC_REDEEM_MAX, remaining: SC_REDEEM_MAX - next, reset }
+}
+
+priv fn sc_redeem_clear(mut rates: RedeemRates, key: str) {
+    let _ = rates.entries.remove(key)
+}
+
+priv fn sc_env_number(raw: str, fallback: u64) -> u64 {
+    let text = raw.trim()
+    if text.is_empty() { return fallback }
+    let value = std.num.parse_u64(text) ?? return fallback
+    if value == 0 { return fallback }
+    value
+}

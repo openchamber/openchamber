@@ -49,6 +49,16 @@ function token(text: string, jwk?: JsonWebKey): Json {
   return { head: json(Buffer.from(head, 'base64url').toString()), body, ...(jwk ? { signed: signed(jwk, `${head}.${claims}`, signature) } : {}) };
 }
 const sealedText = (text: string): Json => { try { const raw = Buffer.from(text.slice(3), 'base64'); return json(open(Buffer.from(pushKey, 'base64'), raw.subarray(0, 12), raw.subarray(12)).toString()); } catch { return 'cannot be opened'; } };
+// A phone of the account has its own key pair, and the seal names the server and the phone.
+export const accountPhone = { kty: 'EC', crv: 'P-256', x: jwkOf('parity account phone').x, y: jwkOf('parity account phone').y };
+const accountText = (text: string, device: string): Json => { try {
+  const raw = Buffer.from(text.slice(3), 'base64'), own = createECDH('prime256v1');
+  own.setPrivateKey(digest('parity account phone'));
+  const sealed = raw.subarray(77), plain = createDecipheriv('aes-256-gcm', hkdf(Buffer.alloc(32), own.computeSecret(raw.subarray(0, 65)), Buffer.from('openchamber-push-v2'), 32), raw.subarray(65, 77));
+  plain.setAAD(Buffer.from(`inst_parity.${device}`));
+  plain.setAuthTag(sealed.subarray(-16));
+  return json(Buffer.concat([plain.update(sealed.subarray(0, -16)), plain.final()]).toString());
+} catch { return 'cannot be opened'; } };
 // The times that number notices.
 export const stamps = (value: Json): Json => JSON.parse(JSON.stringify(value).replace(/("(?:nid|nativeNid)":")\d{13}"/g, '$1<nid>"').replace(/@1[78]\d{11}(?=[",])/g, '@<nid>')) as Json;
 
@@ -65,6 +75,7 @@ export function unseal(item: { method: string; url: string; headers: Record<stri
   if (body && typeof body === 'object' && !Array.isArray(body)) {
     const fields = body as Record<string, Json>;
     const data = (fields.data && typeof fields.data === 'object' ? fields.data : fields) as Record<string, Json>;
+    if (Array.isArray(fields.notifications)) for (const row of fields.notifications as Record<string, Json>[]) row.sealed = accountText(row.sealed as string, row.deviceId as string);
     if (typeof data.enc === 'string') data.enc = sealedText(data.enc);
     if (fields.sig && fields.publicKeyJwk) {
       const jwk = fields.publicKeyJwk as Record<string, string>;

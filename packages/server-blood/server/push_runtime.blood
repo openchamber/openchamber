@@ -58,7 +58,7 @@ priv fn ui_token(config: Access, req: http.Request, port: u16) -> Option<(str,bo
     }
     if !config.web_session || !web_available(config) || fields.get("authorization").is_some() ||
         fields.get_all("cookie").len() != 1 { return .None }
-    let prefix = "oc_ui_session_${port}="
+    let prefix = "${sc_session_cookie_name(fields)}="
     for raw in (fields.get("cookie") ?? "").split(";") {
         let pair = raw.trim()
         if !pair.starts_with(prefix) { continue }
@@ -306,7 +306,7 @@ priv fn push_http(config: Access, req: http.Request, meta: http.RequestMeta,
 }
 
 priv fn push_job(config: Access, job: PushJob, clients: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { ocrepo.Native, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
+    needs { AccountOffers, ocrepo.Native, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
     let session = PushTag { tag: "", session: job.session.clone() }
     match job.kind {
         "read" | "turn" | "deleted" => {
@@ -335,7 +335,7 @@ priv fn push_claimed(mut q: QueueOwner, event: str) -> bool {
 }
 
 priv fn push_deliver(config: Access, job: PushJob, clients: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
-    current: (str,bool) -> bool) needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    current: (str,bool) -> bool) needs { AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     let .Some(notice) = job.notice else { return }
     let .Some(settings) = assist_settings(config) else { return }
     let .Some(env) = config.policy else { return }
@@ -398,8 +398,8 @@ priv fn push_deliver(config: Access, job: PushJob, clients: std.json.Value, queu
     let delivered = account_push(config,content,push_plan(about))
     dir = push_profile_lock(config)
     if dir < 0 { return }
-    about = push_change(push_change(about,"part",.Str("phones")),"accountDelivered",delivered)
     if delivered.len() > 0 { about = push_change(about,"accountBySession",account_by_session(config)) }
+    about = push_change(push_change(about,"part",.Str("phones")),"accountDelivered",delivered)
     let phones = push_messages(config,dir,push_load(dir),about,content,current)
     PushDisk.unlock(dir)
     push_send(config,phones,queue)
@@ -424,7 +424,7 @@ priv fn push_wanted(doc: std.json.Value) -> bool {
     push_get(doc,"subscriptionsBySession").len() > 0 || push_get(doc,"tokensBySession").len() > 0
 }
 
-priv fn push_restore(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { PushDisk } {
+priv fn push_restore(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { PushDisk, std.sys.Fs, occapabilities.Idna } {
     let dir = push_profile_lock(config)
     if dir < 0 { return }
     defer PushDisk.unlock(dir)
@@ -433,7 +433,7 @@ priv fn push_restore(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
 }
 
 priv fn push_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
-    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocuisecret.Native, ocpairing.Native, ocrepo.Native, std.tasks.Tasks } {
+    needs { AccountOffers, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocuisecret.Native, ocpairing.Native, ocrepo.Native, std.tasks.Tasks } {
     if !push_enabled(config) { return }
     push_restore(config,queue)
     scope {

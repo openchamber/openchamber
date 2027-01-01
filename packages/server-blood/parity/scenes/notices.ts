@@ -2,7 +2,7 @@
 // what is kept about it. Every scene has its own sessions, because the servers remember them.
 import type { Json } from '../model.ts';
 import type { Answer, Scene, Step } from '../scenes.ts';
-import { appleKey, identity, pushKey, subscriber, vapidKeys } from '../unseal.ts';
+import { accountPhone, appleKey, identity, pushKey, subscriber, vapidKeys } from '../unseal.ts';
 
 const out: Scene[] = [];
 const run = (Math.floor(Date.now() / 1000) % 1e7).toString(36);
@@ -115,6 +115,38 @@ for (const [name, answers] of told) for (const [which, set] of Object.entries({ 
   scene(`the answer: ${name}, told ${which}`, set, (kit) => { Object.assign(kit.files, judge); return [...both, { ...wait(kit.turn(), 2500), world: answers }]; });
 scene('waiting, but the chat was read', { notifyOnWaitingOnYou: true }, (kit) => { Object.assign(kit.files, judge); return [...both, { ...wait(kit.turn(), 300), world: { ...world, 'POST https://gateway.example.com/jev': { ...(say(0, 0, 0.9, 0)['POST https://gateway.example.com/jev'] as Answer), wait: 1000 } } }, { method: 'POST', target: `/api/sessions/${kit.id}/view`, settle: 2500 }]; });
 if (process.env.LONG) scene('work looks done for ten minutes', { notifyOnWorkDone: true }, (kit) => { Object.assign(kit.files, judge); return [...both, { ...wait(kit.turn(), 604_000), world: say(0.9, 0.1, 0.1, 0.1) }]; });
+
+// Phones of the server's OpenChamber account. Needs a stand with --env=OPENCHAMBER_ACCOUNT_API_URL=https://api.openchamber.dev
+if (process.env.ACCOUNT) {
+  const api = 'https://api.openchamber.dev';
+  const signed = (more: Record<string, Json> = {}): Record<string, Json> => ({ 'data/openchamber-account.json': { version: 1, pendingRevocations: [], accounts: [{ apiUrl: api, accountId: 'acc_parity01', deviceId: 'dev_parity_000001', siteUrl: 'https://openchamber.dev', token: 'oc_app_invented', profile: { id: 'acc_parity01', email: 'lab@example.com', name: 'Lab', avatarUrl: null }, avatar: null, installId: null, signedInAt: Date.now(), checkedAt: Date.now(),
+    machine: { instanceId: 'inst_parity', relayServerId: null, relayClaim: 'none', lastHeartbeatAt: Date.now(), accessEpoch: 1, liveDeviceIds: ['dev_parity_000001'], pushDevicesVersion: `v${number}`, ...more } }] } });
+  const list = (ids: string[], more: Record<string, Json> = {}): Answer => ({ json: { version: `v${number}`, devices: ids.map((deviceId) => ({ deviceId, platform: 'ios', sealPublicJwk: accountPhone, ...more })) } });
+  const sent = (...ids: string[]): Answer => ({ json: { results: ids.map((deviceId) => ({ deviceId, ok: true, status: 200 })), skipped: [] } });
+  const service = (phones: Answer, result: Answer): Record<string, Answer> => ({ ...world, [`GET ${api}/v1/push/devices`]: phones, [`POST ${api}/v1/push/account/send`]: result, [`POST ${api}/v1/push/account/clear`]: result,
+    [`POST ${api}/v1/instances/heartbeat`]: { json: { instance: { id: 'inst_parity' }, nextHeartbeatSec: 3600, owner: { accountId: 'acc_parity01', accessEpoch: 1 }, liveDeviceIds: ['dev_parity_000001'], pushDevicesVersion: `v${number}` } } });
+  const play = (name: string, phones: () => Answer, result: Answer, steps: (kit: Kit) => Step[], machine: Record<string, Json> = {}, set: Record<string, Json> = {}) => scene(`account: ${name}`, set, (kit) => { Object.assign(kit.files, signed(machine)); return [...both, ...steps(kit)]; }, { world: service(phones(), result),
+    // Staying signed in belongs to the account, not to its phones.
+    skip: `${skip}|^openchamber-account|^\\w+ https://api.openchamber.dev/v1/(keys|account|instances)\\b` });
+  const view = (kit: Kit): Step => ({ method: 'POST', target: `/api/sessions/${kit.id}/view`, settle: 900 });
+  const known = (id: string): Step => phone('aa01', { accountDeviceIds: [id] });
+  play('two phones', () => list(['phone-1', 'phone-2']), sent('phone-1', 'phone-2'), (kit) => [wait(kit.turn(), 1300), view(kit)]);
+  play('a phone that also has a token', () => list(['phone-1']), sent('phone-1'), (kit) => [known('phone-1'), wait(kit.turn(), 1300), view(kit)]);
+  play('a phone the service could not reach', () => list(['phone-1']), { json: { results: [{ deviceId: 'phone-1', ok: false, status: 410, reason: 'gone' }] } }, (kit) => [known('phone-1'), wait(kit.turn(), 1300)]);
+  play('a question', () => list(['phone-1']), sent('phone-1'), (kit) => [wait([form(kit.id)], 1500), view(kit)]);
+  play('a plugin notice of no session', () => list(['phone-1']), sent('phone-1'), () => [{ method: 'POST', target: '/api/notifications/emit', body: { title: 'Hello', tag: 'long tag '.repeat(6) }, settle: 1000 }]);
+  play('no phones', () => list([]), sent(), (kit) => [wait(kit.turn(), 1300)]);
+  play('many phones', () => list(Array.from({ length: 53 }, (_, i) => `phone-${i}`)), sent(), (kit) => [wait(kit.turn(), 1600), view(kit)]);
+  play('a broken key', () => list(['phone-1'], { sealPublicJwk: { ...accountPhone, x: 'AAAA' } }), sent('phone-1'), (kit) => [wait(kit.turn(), 1300)]);
+  play('a key of another kind', () => list(['phone-1'], { sealPublicJwk: { kty: 'RSA' } }), sent('phone-1'), (kit) => [wait(kit.turn(), 1300)]);
+  play('an unknown platform', () => list(['phone-1'], { platform: 'watch' }), sent('phone-1'), (kit) => [wait(kit.turn(), 1300)]);
+  for (const status of [401, 404, 429, 500]) play(`the list says ${status}`, () => ({ status, json: { error: 'no' } }), sent('phone-1'), (kit) => [wait(kit.turn(), 1300)]);
+  for (const status of [401, 500]) play(`sending says ${status}`, () => list(['phone-1']), { status, json: { error: 'no' } }, (kit) => [known('phone-1'), wait(kit.turn(), 1300), view(kit)]);
+  play('a long reply', () => list(['phone-1']), sent('phone-1'), (kit) => { kit.core[`GET /api/session/${kit.id}/message`] = { json: { data: [{ id: 'msg_reply', type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'я'.repeat(1800) }], time: { created: 1, completed: 2 } }] } }; return [wait(kit.turn(), 1300)]; }, {}, { maxLastMessageLength: 2000 });
+  play('the lease ended', () => list(['phone-1']), sent('phone-1'), (kit) => [wait(kit.turn(), 1300)], { lastHeartbeatAt: 1 });
+  play('not registered yet', () => list(['phone-1']), sent('phone-1'), (kit) => [wait(kit.turn(), 1300)], { instanceId: null });
+  play('the computer is in use', () => list(['phone-1']), sent('phone-1'), (kit) => [post('/api/push/visibility', { visible: true, clientId: 'window', platform: 'web' }), wait(kit.turn(), 1300)]);
+}
 
 // What plugins send.
 const emit = (body: Json, settle = 400, more: Partial<Step> = {}): Step => ({ method: 'POST', target: '/api/notifications/emit', body, settle, ...more });

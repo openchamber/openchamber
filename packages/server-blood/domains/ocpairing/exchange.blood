@@ -1,31 +1,27 @@
 namespace ocpairing
 
-// The parent and child are read under one lock. A stale desktop login,
-// another pairing or a missing issuer cannot authorize the hub.
+priv fn in_force(row: Map<str, std.json.Value>, at: i64) -> bool {
+    if !absent(row, "revokedAt") { return false }
+    let until = timestamp(trim(text(row, "expiresAt")))
+    until == 0 || until > at
+}
+
+// What one client issued ends with that client.
 priv fn issuer_valid(store: Store, rows: Vec<Map<str, std.json.Value>>, row: Map<str, std.json.Value>, at: i64) -> bool {
-    if absent(row, "issuedBy") { return true }
-    if !store.hubs_allowed || !is_hub(row) || text(row, "authMethod") != "pairing" ||
-        !flag(row, "localOnly") || flag(row, "usesRelay") || !canonical_client_id(text(row, "issuedBy")) { return false }
-    for parent in rows {
-        if text(parent, "id") != text(row, "issuedBy") { continue }
-        return desktop_parent(parent, at) && text(parent, "hubExchangeKey") == text(row, "dedupeKey") &&
-            text(parent, "pairingId") == text(row, "pairingId") && text(parent, "hubExchangeClient") == text(row, "id")
-    }
+    let issuer = text(row, "issuedBy")
+    if issuer.is_empty() { return true }
+    if issuer == "desktop-local" { return store.desktop }
+    for parent in rows { if text(parent, "id") == issuer { return in_force(parent, at) } }
     false
 }
 
-priv fn desktop_parent(row: Map<str, std.json.Value>, at: i64) -> bool {
-    text(row, "clientKind") == "desktop" && text(row, "authMethod") == "pairing" &&
-        !text(row, "pairingId").is_empty() && !text(row, "tokenHash").is_empty() &&
-        flag(row, "localOnly") && !flag(row, "usesRelay") && absent(row, "issuedBy") &&
-        absent(row, "accountId") && absent(row, "revokedAt") && !flag(row, "denyHubAccess") &&
-        !flag(row, "denyAccountAccess") && (absent(row, "expiresAt") || timestamp(text(row, "expiresAt")) > at)
-}
+/// Why the store would not let one client issue a key to its own hub.
+pub enum ExchangeRefusal { Account, Hub, Held }
 
-/// One local desktop and one hub per explicit dual-kind invitation.
-pub fn Store.exchange(store: Store, token: str, server: str, name: str) -> Grant
+/// A paired client gives the hub `server` a key of its own, which ends with the client.
+pub fn Store.exchange(store: Store, token: str, server: str, name: str) -> Result<Grant, ExchangeRefusal>
     needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno } {
-    if !store.hubs_allowed || store.refuses("desktop") || !valid_id(store.server_id) ||
+    if !store.hubs_allowed || store.refuses("hub") || !valid_id(store.server_id) ||
         !valid_id(server) || server == store.server_id { fail .Policy }
     if !token.starts_with("oc_client_") || token.len() != 53 { fail .Unauthorized }
     let dir = locked(store.profile)?
@@ -37,24 +33,29 @@ pub fn Store.exchange(store: Store, token: str, server: str, name: str) -> Grant
     let key = "hub:$server"
     for row in rows {
         if !matches(text(row, "tokenHash"), hash) { continue }
-        if !desktop_parent(row, at) || !canonical_client_id(text(row, "id")) ||
-            timestamp(text(row, "hubExchangeUntil")) <= at || !absent(row, "hubExchangeKey") { fail .Unauthorized }
-        for held in rows {
-            if text(held, "dedupeKey") == key { fail .Policy }
-        }
-        let client = client_row(row, if name.trim().is_empty() { "Remote computer" } else { label(name) },
-            "hub", "pairing", Redemption { pairingId: "", secret: "" }, false, at)
-        client.insert("pairingId", .Str(text(row, "pairingId")))
-        client.insert("issuedBy", .Str(text(row, "id")))
+        if trim(text(row, "clientKind")) == "hub" || !opens(store, row, at, rows) || closed_to(store, dir, row) { fail .Unauthorized }
+        let issuer = text(row, "id")
+        let client = client_row(Map.new(), "", "hub", trim(text(row, "authMethod")), Redemption { pairingId: "", secret: "" }, false, at)
+        client.insert("issuedBy", .Str(issuer.clone()))
         client.insert("expiresAt", row.get("expiresAt") ?? .Null)
-        let state = Admitted { kept: rows.clone() }
-        for parent in mut state.kept {
-            if text(parent, "id") != text(row, "id") { continue }
-            parent.insert("hubExchangeKey", .Str(key.clone()))
-            parent.insert("hubExchangeClient", .Str(text(client, "id")))
+        let account = account_hub(client)
+        let access = identity_of(client, rows)
+        for held in rows {
+            if denies(held, access) { return .Err(.Account) }
+            if flag(held, "denyHubAccess") && text(held, "dedupeKey") == key { return .Err(.Hub) }
         }
+        for held in rows {
+            if text(held, "dedupeKey") != key || account_hub(held) != account || flag(held, "denyAccountAccess") { continue }
+            if in_force(held, at) && issuer_valid(store, rows, held, at) && text(held, "issuedBy") != issuer { return .Err(.Held) }
+            break
+        }
+        let state = admit(rows, key, true, at, account)?
+        let shown = trim(name)
+        if shown.is_empty() { shown = trim(state.existing) }
+        client.insert("label", .Str(label(if shown.is_empty() { "Remote client" } else { shown })))
+        client.insert("agentsOff", .Bool(state.off))
         let issued = publish(dir, client, key, move state)?
-        return Grant { client: view_new(client, key), clientToken: issued.0, fingerprint: "", replacedClientIds: issued.1 }
+        return .Ok(Grant { client: view_new(client, key), clientToken: issued.0, fingerprint: "", replacedClientIds: issued.1 })
     }
     fail .Unauthorized
 }

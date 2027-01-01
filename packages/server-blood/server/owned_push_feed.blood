@@ -3,7 +3,7 @@ namespace server
 // The membership observer is the only consumer of the durable Core stream.
 // The tool dispatch channel and the initial SQLite snapshot have no turns.
 priv fn owned_push_feed(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>, host: OwnedHost)
-    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
+    needs { AccountOffers, ocpairing.Native, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
         ocruntimebinding.Wire, ocunlockedsource.Wire, ochandoff.Channel, ocsessionmembership.Wire } {
     if host.pushes.is_empty() || !ochandoff.has_membership() || !ochandoff.has_managed_host() { return }
     let .Some(m) = ocruntimebinding.membership() else { return }
@@ -26,7 +26,7 @@ priv fn owned_push_feed(config: Access, gate: std.sync.Shared<std.sync.Mutex<Hos
 priv fn owned_push_dispatch(config: Access, event: ocsessionmembership.Completion,
     m: ocruntimebinding.Membership, rows: Vec<OwnedPush>, clients: std.json.Value,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, live: OwnedPush -> bool)
-    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    needs { AccountOffers, ocpairing.Native, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     let key: Vec<str> = [m.instance.clone(),m.generation.clone(),"${m.epoch}",event.session.clone(),"${event.seq}"]
     // The managed feed knows only the title.
     let notice = PushNotice { title: push_title(event.kind), body: event.title.clone(), session: event.session.clone(),

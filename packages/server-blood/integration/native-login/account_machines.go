@@ -108,6 +108,11 @@ func machineOwner(q machineAsk) (*machineAccount, bool) {
 		if o = loginLoad(q.loginWire); o == nil {
 			return nil, false
 		}
+	} else if strings.HasPrefix(q.Op, "push") && !o.files.current() {
+		// Another process changed the account. Notices follow the file.
+		if o = loginLoad(q.loginWire); o == nil {
+			return nil, false
+		}
 	}
 	if q.API != o.api || q.Path != o.files.path || q.Dev != o.files.dev || q.Inode != o.files.ino || !o.files.current() {
 		return nil, false
@@ -355,6 +360,7 @@ func (a *machineAccount) verify(ctx context.Context, q machineAsk) map[string]an
 
 func machineExchange(q machineAsk) any {
 	setLoginProxy(q.Proxy)
+	setLoginVersion(q.Version)
 	a, ok := machineOwner(q)
 	if !ok {
 		return nil

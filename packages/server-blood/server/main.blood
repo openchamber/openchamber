@@ -164,7 +164,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
             let spaces = fork {
                 if config.place_enabled { space_loop(config,pages) }
             }
-            let pushes = fork { push_loop(config,queue,bells) }
+            let pushes = fork { provide { NativeOffers } { push_loop(config,queue,bells) } }
             let assistance = fork { assist_loop(config, queue, bells) }
             let goals = fork { goal_loop(config, pages, queue, bells) }
             let linear = linear_env()
@@ -589,7 +589,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                     !durable_requested() || !config.desktop_embedded || !desktop_window(config) ||
                     config.dist.is_empty() || DesktopChannel.open() != 1 { return 78 }
                 config.desktop_channel = true
-                config.desktop_notify = std.sys.Env.var("OPENCHAMBER_DESKTOP_NOTIFY") == .Some("true")
+                if std.sys.Env.var("OPENCHAMBER_DESKTOP_NOTIFY") == .Some("true") { config.desktop_notify = true }
             }
             if durable_requested() {
                 if !valid_profile(config) { return 78 }
@@ -762,7 +762,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
             defer output.release_mutex()
             let state = pages_new(config.root)
             state.diagnostics = move diagnostics
-            state.opencode = OpencodeLink { port: config.upstream, auth: config.upstream_auth.clone(), shortage: move shortage }
+            state.opencode = OpencodeLink { port: config.upstream, pid: config.move_pid, auth: config.upstream_auth.clone(), shortage: move shortage }
             provide { GitSsh } { sb_ssh_start(config) }
             defer { provide { GitSsh } { GitSsh.stop() } }
             if valid_profile(config) {

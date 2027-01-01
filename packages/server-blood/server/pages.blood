@@ -12,7 +12,7 @@ priv fn page_answer_current(config: Access, witness: SessionWitness) -> bool
 // The supervised page owner has no HTTP event hub. Its authenticated
 // supervisor receives these frames on the same channel as page changes.
 priv fn page_announce(config: Access, mut host: OwnedHost, now: u64)
-    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
+    needs { AccountOffers, ocpairing.Native, LaunchImage, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
         std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Clock, PushDisk, PushWire, ocprincipal.Native } {
     if host.page_answers.pending.is_empty() || now < host.page_answers.due { return }
     let batch = std.mem.replace(mut host.page_answers,PageAnswers {})
@@ -72,7 +72,7 @@ priv fn page_result(config:Access, pending:AgentRead, call:CoreCall, registry:st
 }
 
 priv fn page_tick(config:Access,mut host:OwnedHost,now:u64)
-    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+    needs { AccountOffers, ocpairing.Native, LaunchImage, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
         ocsessionmembership.Wire, ocisolation.Wire, std.sys.Fs, std.os.Libc, occapabilities.Idna,
         std.sys.Clock, PushDisk, PushWire, ocprincipal.Native } {
     page_announce(config,mut host,now)

@@ -162,7 +162,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
     .replace(/(\\"at\\":)\d{13}/g, '$1\\"<now ms>\\"')
     .replace(/plugin-([0-9a-f]{16})/g, (whole, tag) => (pluginTags.includes(tag as string) ? whole : 'plugin-<random>'));
   const plain = (value: Json) => JSON.parse(hide(JSON.stringify(value)).replaceAll(token, '<session>').replaceAll(key, '<session hash>').replaceAll(uuid, '<uuid>').replace(moment, (text) => (Math.abs(Number(text) - Date.now()) < 300_000 ? '<now>' : text))) as Json;
-  return { answers: plain(answers), asked: plain(asked.filter((item) => ours(item.body)).map(unseal).map(phones)
+  return { answers: plain(answers), asked: plain(asked.filter((item) => ours(item.body) && !skip?.test(`${item.method} ${item.url}`)).map(unseal).map(phones)
       .filter((item, i, all) => !cut || item.request.startsWith('POST') || all.findIndex((one) => one.request === item.request) === i)
       // Requests that run at once arrive in any order.
       .sort((x, y) => (ordered(x) < ordered(y) ? -1 : 1))),

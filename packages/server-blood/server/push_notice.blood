@@ -70,7 +70,7 @@ priv fn notice_cut(text: str) -> str {
 }
 
 priv fn push_plugin(config: Access, job: PushJob, clients: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { ocrepo.Native, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
+    needs { AccountOffers, ocrepo.Native, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
     let .Some(given) = job.notice else { return }
     // OpenCode must know the session. An id from the caller alone never
     // reaches a push.

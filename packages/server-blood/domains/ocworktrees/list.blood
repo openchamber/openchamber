@@ -160,8 +160,7 @@ pub fn registry(root: str) -> Listing needs { std.sys.Fs, std.sys.Env } fails { 
     read_registry(root, false)?
 }
 
-priv fn read_registry(root: str, probe: bool) -> Listing needs { std.sys.Fs, std.sys.Env } fails { Error } {
-    let .Some(repo) = repository(root)? else { return Listing { rows: [] } }
+priv fn read_repo(repo: git.Repo, probe: bool) -> Listing needs { std.sys.Fs } fails { Error } {
     let config = settings(repo)?
     let common = repo.common_dir
     let linked: Vec<Worktree> = []
@@ -197,4 +196,60 @@ priv fn read_registry(root: str, probe: bool) -> Listing needs { std.sys.Fs, std
     }
     for row in linked { rows.push(row.clone()) }
     Listing { rows }
+}
+
+priv fn read_registry(root: str, probe: bool) -> Listing needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    let .Some(repo) = repository(root)? else { return Listing { rows: [] } }
+    read_repo(repo, probe)?
+}
+
+/// The worktree list of the repository that contains `root`, whether `root` is
+/// its main checkout, a linked checkout or a folder inside one. Absent and
+/// non-repository folders have no rows; damaged repositories fail.
+pub fn list_containing(root: str) -> Listing needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    let .Some(repo) = containing(root)? else { return Listing { rows: [] } }
+    read_repo(repo, true)?
+}
+
+/// The folder's path from the top of its checkout, "" at the top, or nothing
+/// when Git cannot name a working tree.
+pub fn prefix_of(root: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let repo = match (try containing(root)) {
+        .Ok(.Some(found)) => found,
+        _ => return .None,
+    }
+    if (try settings(repo)).is_err() { return .None }
+    let top = ocdirlock.wire(repo.root)
+    let dir = normalize_dir(root)
+    if dir == top { return .Some("") }
+    if dir.starts_with("$top/") { return .Some(dir[top.len() + 1..dir.len()].clone()) }
+    .None
+}
+
+/// The branch refs/remotes/origin/HEAD points at, as
+/// `git symbolic-ref --short refs/remotes/origin/HEAD` reports it and the old
+/// server strips "origin/". A symbolic target does not have to exist.
+pub fn default_branch_of(root: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let repo = match (try containing(root)) {
+        .Ok(.Some(found)) => found,
+        _ => return .None,
+    }
+    if (try settings(repo)).is_err() { return .None }
+    let raw = std.sys.Fs.read_text("${repo.common_dir}/refs/remotes/origin/HEAD") catch { _ => return .None }
+    let value = raw.trim()
+    if !value.starts_with("ref: ") { return .None }
+    let target = value[5..value.len()].clone().trim()
+    let short = if target.starts_with("refs/remotes/") {
+        target[13..target.len()].clone()
+    } else if target.starts_with("refs/heads/") {
+        target[11..target.len()].clone()
+    } else if target.starts_with("refs/tags/") {
+        target[10..target.len()].clone()
+    } else if target.starts_with("refs/") {
+        target[5..target.len()].clone()
+    } else {
+        return .None
+    }
+    if !short.starts_with("origin/") { return .None }
+    .Some(short[7..short.len()].clone())
 }

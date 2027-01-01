@@ -47,7 +47,7 @@ test "routing settings save, reload and refuse strangers" {
         provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}), RoutingOnly(config, pages) } {
             let app = http.TestServer.new()?
             assert app.call(routing_get()).status == 401
-            assert app.call(routing_owner().header("cookie", "a=b")).status == 400
+            assert app.call(routing_owner().header("cookie", "a=b")).status == app.call(routing_owner()).status
             assert app.call(routing_get().header("origin", "http://evil.test")).status == 401
             assert app.call(routing_get().header("origin", "http://evil.test").bearer("secret")).status == 200
             assert app.call(http.TestReq.put("/api/routing").host("localhost:4321").header("origin", "http://evil.test").body_json("{}")).status == 403

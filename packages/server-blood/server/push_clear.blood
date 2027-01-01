@@ -118,7 +118,7 @@ priv fn push_record(mut ledger: PushLedger, tag: str, phone: bool, session: str,
 
 // Removes notices from the phones. Browsers learn of it with their next push.
 priv fn push_clear(config: Access, wanted: Vec<PushTag>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, turn: bool = false)
-    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, ocpairing.Native, occapabilities.Idna } {
+    needs { AccountOffers, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, ocpairing.Native, occapabilities.Idna } {
     if wanted.is_empty() { return }
     let invalid = push_invalid(config)
     let dir = push_profile_lock(config)

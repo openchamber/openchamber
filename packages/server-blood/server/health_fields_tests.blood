@@ -1,0 +1,188 @@
+namespace server
+
+priv fn health_body(reply: http.Response) -> std.json.Value {
+    std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null
+}
+
+test "health names the managed binary source and launch wrapper from what Blood runs" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-health-fields")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(), path)?
+        defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+        let folder = std.r#test.TempDir.with_prefix("health-root")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        std.sys.write_text("$path/settings.json", "{\"opencodeBinary\":\"/opt/settings/opencode\"}")?
+        let base = Access { root: root.clone(), port: 4321, token: "owner", upstream: 0, managed: true,
+            server_id: "server-health-fields", profile: profile(path, root),
+            options: octrust.Options { home: path.clone(), global_dirs: [] }, policy: .Some(occapabilities.PolicyEnv.capture()) }
+        let bundled = "/app/libexec/opencode-server/serve.mjs"
+        let with_bundled = base.clone()
+        with_bundled.opencode_binary = bundled.clone()
+        assert health_binary_source(with_bundled, bundled.clone()) == "bundled"
+        let launch = health_opencode_launch(with_bundled, true)
+        assert launch.binary == .Some("/usr/bin/node")
+        assert launch.args == ["--title=OpenCode", bundled]
+        assert launch.wrapper == .Some("bundled-server")
+        let inactive = health_opencode_launch(with_bundled, false)
+        assert inactive.binary.is_none() && inactive.args.is_empty() && inactive.wrapper.is_none()
+        let direct = base.clone()
+        direct.opencode_binary = "/opt/direct/opencode"
+        let direct_launch = health_opencode_launch(direct.clone(), true)
+        assert direct_launch.binary == .Some("/opt/direct/opencode") && direct_launch.args.is_empty() && direct_launch.wrapper.is_none()
+        assert health_binary_source(direct.clone(), "/opt/direct/opencode") == "unknown"
+        let from_settings = base.clone()
+        assert health_binary_source(from_settings, "/opt/settings/opencode") == "settings"
+        assert health_binary_source(from_settings, "/opt/settings/opencode") != "env"
+        let environment = base.clone()
+        environment.shell_env = [occapabilities.Variable { name: "OPENCODE_BINARY", value: "\"/opt/env/opencode\"" }]
+        assert health_binary_source(environment, "/opt/env/opencode") == "env"
+        let on_path = base.clone()
+        on_path.shell_env = [occapabilities.Variable { name: "PATH", value: "/opt/custom/bin:/usr/bin" }]
+        assert health_binary_source(on_path, "/opt/custom/bin/opencode") == "path"
+        let fallback = base.clone()
+        fallback.shell_env = [occapabilities.Variable { name: "HOME", value: "/home/person" }]
+        assert health_binary_source(fallback, "/home/person/.opencode/bin/opencode") == "fallback"
+    }
+}
+
+test "health reports managed readiness, launch, last process, errors and desktop notifications" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        let folder = std.r#test.TempDir.with_prefix("health-pages")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let bundled = "/app/libexec/opencode-server/serve.mjs"
+        let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 5000, managed: true, opencode_binary: bundled.clone(),
+            desktop_notify: true, runtime: "web", server_id: "server-health-pages",
+            policy: .Some(occapabilities.PolicyEnv.capture()) }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        pages.with_mutex { mut p =>
+            p.opencode.port = 5000
+            p.opencode.pid = 42
+        }
+        let reply = health_response("1.2.3", config.clone(), pages)
+        assert reply.status == 200
+        let doc = health_body(reply)
+        assert field_text(doc, "serverId") == "server-health-pages"
+        assert field_text(doc, "opencodeBinaryResolved") == bundled
+        assert field_text(doc, "opencodeBinarySource") == "bundled"
+        assert (doc.get("openCodeRunning") ?? .Null) == .Bool(true)
+        assert (doc.get("openCodePort") ?? .Null).as_u64() == .Some(5000)
+        assert field_text(doc, "opencodeLaunchBinary") == "/usr/bin/node"
+        assert (doc.get("opencodeLaunchArgs") ?? .Null).encode() == "[\"--title=OpenCode\",\"$bundled\"]"
+        assert field_text(doc, "opencodeLaunchWrapperType") == "bundled-server"
+        assert (doc.get("lastManagedOpenCodeProcess") ?? .Str("")).is_null()
+        assert (doc.get("lastOpenCodeError") ?? .Str("")).is_null()
+        assert (doc.get("desktopNotifyEnabled") ?? .Null) == .Bool(true)
+        // A restart keeps the previous process snapshot as an object and reports the real error.
+        pages.with_mutex { mut p =>
+            p.opencode.restarting = true
+            p.opencode.error = "OpenCode process exited before serving with code 1"
+            p.opencode.last_process = managed_process_snapshot(77)
+        }
+        let restarted = health_body(health_response("1.2.3", config.clone(), pages))
+        assert field_text(restarted, "opencodeLaunchBinary") == ""
+        assert ((restarted.get("opencodeLaunchArgs") ?? .Null).is_array()) && (restarted.get("opencodeLaunchArgs") ?? .Null).len() == 0
+        assert (restarted.get("opencodeLaunchWrapperType") ?? .Str("")).is_null()
+        let last = restarted.get("lastManagedOpenCodeProcess") ?? .Null
+        assert last.is_object() && (last.get("pid") ?? .Null).as_u64() == .Some(77)
+        assert last.get_view("exitCode").is_some() && (last.get("exitCode") ?? .Null).is_null()
+        assert field_text(restarted, "lastOpenCodeError") == "OpenCode process exited before serving with code 1"
+        // The old server keeps lastOpenCodeError null while a normal restart is in progress.
+        pages.with_mutex { mut p => p.opencode.error = "OpenCode is restarting" }
+        let restarting = health_body(health_response("1.2.3", config.clone(), pages))
+        assert (restarting.get("lastOpenCodeError") ?? .Str("")).is_null()
+        // External mode keeps its source and readiness without invented launch fields.
+        let external = config.clone()
+        external.managed = false
+        external.opencode_binary = ""
+        external.external_core = true
+        external.external_password = true
+        external.desktop_notify = false
+        pages.with_mutex { mut p =>
+            p.opencode.port = 0
+            p.opencode.external_ready = true
+            p.opencode.error = "External OpenCode server on port 5000 is not responding"
+            p.opencode.last_process = ""
+        }
+        let ext = health_body(health_response("1.2.3", external, pages))
+        assert field_text(ext, "opencodeBinarySource") == "external"
+        assert (ext.get("opencodeBinaryResolved") ?? .Str("")).is_null()
+        assert field_text(ext, "openCodeAuthSource") == "user-env"
+        assert (ext.get("openCodeRunning") ?? .Null) == .Bool(true)
+        assert (ext.get("opencodeLaunchBinary") ?? .Str("")).is_null()
+        assert (ext.get("opencodeLaunchWrapperType") ?? .Str("")).is_null()
+        assert (ext.get("lastManagedOpenCodeProcess") ?? .Str("")).is_null()
+        assert field_text(ext, "lastOpenCodeError") == "External OpenCode server on port 5000 is not responding"
+        assert (ext.get("desktopNotifyEnabled") ?? .Null) == .Bool(false)
+    }
+}
+
+test "the advertised server and machine capabilities match what Blood serves" {
+    let server = installed()
+    assert server == ["api.health.v1", "api.runtime-url.v1", "api.raw-file.v1", "api.notifications.emit.v1",
+        "realtime.sse.v1", "realtime.websocket.global-events.v1", "terminal.websocket.v1",
+        "api.message-part-shells.v1", "api.cold-message-window.v1", "api.session-index.v1",
+        "api.session-roots-only.v1"]
+    let local = ocnodes.Local { name: "test", platform: "linux", version: "1", capabilities: [], cores: 1, memory_bytes: 1, now_ms: 0 }
+    machine_capabilities(mut local)
+    assert local.capabilities == ["node.hub.v1","node.delegation.v1","node.satellite.v1","node.project-files.sealed.v1",
+        "node.update.v1","node.quota.v1","node.quota-limit-resets.v1","node.agent-tools.v1",
+        "node.schedule-approval.v1","node.secret-answer.v1","node.squad.v1","node.squad.coordinator.v1",
+        "node.squad.coordinator.v2","node.squad.coordinator.v3","node.session-move-worktree.v1"]
+}
+
+test "desktop notifications follow the old environment and runtime flags" {
+    provide { std.sys.Host, std.os.Libc } {
+        let desktop = std.sys.EnvMap.empty().set("OPENCHAMBER_RUNTIME", "desktop")?
+        assert provide { std.sys.Env.Fixed(move desktop) } { desktop_notify_enabled() }
+        let notify = std.sys.EnvMap.empty().set("OPENCHAMBER_DESKTOP_NOTIFY", "true")?
+        assert provide { std.sys.Env.Fixed(move notify) } { desktop_notify_enabled() }
+        let web = std.sys.EnvMap.empty().set("OPENCHAMBER_RUNTIME", "web")?
+        assert !provide { std.sys.Env.Fixed(move web) } { desktop_notify_enabled() }
+    }
+}
+
+test "public health hides launch details and summarizes the startup error" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        let folder = std.r#test.TempDir.with_prefix("health-public")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let bundled = "/app/libexec/opencode-server/serve.mjs"
+        let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 5000, managed: true,
+            opencode_binary: bundled.clone(), desktop_notify: true, runtime: "web",
+            server_id: "server-public-health", policy: .Some(occapabilities.PolicyEnv.capture()) }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        pages.with_mutex { mut p =>
+            p.opencode.port = 5000
+            p.opencode.error = "OpenCode process exited before serving with code 1. Binary used: /secret/opencode. stderr: secret"
+            p.opencode.last_process = managed_process_snapshot(99)
+        }
+        let full = health_response("1.2.3", config, pages)
+        let public = health_public_response(move full)
+        let doc = health_body(public)
+        let encoded = doc.encode()
+        assert field_text(doc, "serverId") == "server-public-health"
+        assert field_text(doc, "lastOpenCodeError") == "OpenCode process exited before serving with code 1"
+        assert !encoded.contains("opencodeBinaryResolved") && !encoded.contains("opencodeLaunchBinary") &&
+            !encoded.contains("opencodeLaunchArgs") && !encoded.contains("lastManagedOpenCodeProcess") &&
+            !encoded.contains("desktopNotifyEnabled") && !encoded.contains("/secret") && !encoded.contains("99")
+        for (message, expected) in [
+            ("spawn /home/me/bin/opencode ENOENT", "OpenCode binary not found (ENOENT)"),
+            ("spawn /home/EACCES/opencode ENOENT", "OpenCode binary not found (ENOENT)"),
+            ("token=secret-123 at /home/me", "OpenCode failed to start; details are available on the server machine"),
+            ("External OpenCode server on port 5000 is not responding", "External OpenCode server on port 5000 is not responding"),
+        ] {
+            assert health_summarize_start_error(message) == .Some(expected.clone())
+        }
+    }
+}

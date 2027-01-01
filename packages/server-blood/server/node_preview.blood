@@ -96,7 +96,7 @@ priv fn node_preview_elsewhere() -> http.Response needs { std.sys.Fs } {
     json(403,body.encode())
 }
 
-priv fn node_preview_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool) -> http.ExchangeHeadVerdict
+priv fn node_preview_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool, on_hub: bool = true) -> http.ExchangeHeadVerdict
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404,"Not found"))
@@ -110,7 +110,7 @@ priv fn node_preview_admit(req: http.Request, config: Access, fields: http.Clien
     if !valid { return .Reply(problem(401,"Authentication required")) }
     if machine_action_guard(req,config) is .Some(answer) { return .Reply(answer) }
     if req.route_id != NODE_PREVIEW { return .Proceed }
-    if node_preview_forwarded(fields) || !node_preview_host(fields.get("host") ?? "") { return .Reply(node_preview_elsewhere()) }
+    if !on_hub || node_preview_forwarded(fields) || !node_preview_host(fields.get("host") ?? "") { return .Reply(node_preview_elsewhere()) }
     if !session_project_json(req) { return .Reply(problem(415,"Expected application/json")) }
     .Proceed
 }
@@ -267,14 +267,15 @@ priv fn node_preview_intercept(meta: http.RequestMeta, req: http.Request, config
     if pages.with_mutex({ mut p => p.admission.closed }) { return .Reply(problem(503,"Server stopping")) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let fields = request_headers(req) ?? return .Reply(problem(400,"Invalid headers"))
+    let state = scope_state(pages, fields.clone(), meta.conn_id)
     let verdict = session.with { mut current =>
-        if local(fields,config,req.route_id,path) {
+        if state.scope is .Local && local(fields,config,req.route_id,path) {
             if config.web_session && fields.get("cookie").is_some() && !restore_browser(fields,config,mut current,false) {
                 return http.ExchangeHeadVerdict.Reply(problem(401,"Authentication required"))
             }
             restore_device(fields,config,mut current)
         }
-        admission(req,config,current)
+        admission(req,config,current,false,state)
     }
     match move verdict {
         .Proceed => (),

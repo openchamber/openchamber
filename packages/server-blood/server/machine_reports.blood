@@ -131,6 +131,10 @@ priv fn machine_catalog_models(config: Access, pages: std.sync.Shared<std.sync.M
         if cached.is_some() { return cached }
     }
     let bytes: u64 = 0
+    // The old catalog reader waited for the location's plugins before asking
+    // models. A stand-in without a plugin array fails the read and reports none.
+    let plugins = call_page(config,"/api/plugin",mut bytes) ?? return .None
+    if !plugins.is_array() || plugins.len() == 0 { return .None }
     let doc = call_page(config,"/api/model",mut bytes)?
     let rows = doc.get("data") ?? return .None
     if !rows.is_array() { return .None }
@@ -164,10 +168,16 @@ priv fn machine_notice(pages: std.sync.Shared<std.sync.Mutex<Pages>>, status: st
 }
 
 priv fn machine_capabilities(mut local: ocnodes.Local) {
-    for capability in ["node.agent-tools.v1","node.schedule-approval.v1",NODE_SECRET_FEATURE,
-        "node.squad.v1","node.squad.coordinator.v1","node.squad.coordinator.v2","node.squad.coordinator.v3"] {
-        local.capabilities.push(capability.clone())
-    }
+    // Each capability names behavior this machine serves:
+    // node pairing/status; outbox 1930/1931; satellite 2140/2141;
+    // project key/sealed copy 1921/1922; update-check/install 801/803;
+    // quota 193 and 1294-1297; limit resets 1297/1298; agent-action 183;
+    // schedule approval on 183; node secret 2113-2115; squad 183;
+    // coordinator versions on 183; session move 1940-1943.
+    local.capabilities = ["node.hub.v1","node.delegation.v1","node.satellite.v1","node.project-files.sealed.v1",
+        "node.update.v1","node.quota.v1","node.quota-limit-resets.v1","node.agent-tools.v1",
+        "node.schedule-approval.v1",NODE_SECRET_FEATURE,"node.squad.v1","node.squad.coordinator.v1",
+        "node.squad.coordinator.v2","node.squad.coordinator.v3","node.session-move-worktree.v1"]
 }
 
 // No catalog or session calls while the control stream is closed. A change

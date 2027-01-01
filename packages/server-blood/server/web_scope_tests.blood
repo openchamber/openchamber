@@ -1,0 +1,210 @@
+namespace server
+
+priv fn scope_fields(pairs: Vec<(str, str)>) -> http.ClientHeaders {
+    let fields = http.ClientHeaders.new()
+    for (name, value) in pairs { fields.set(name, value) ?? () }
+    fields
+}
+
+priv fn scope_req_host(host: str, extra: Vec<(str, str)>) -> http.ClientHeaders {
+    let pairs: Vec<(str, str)> = [("host", host.clone())]
+    for pair in extra { pairs.push(pair.clone()) }
+    scope_fields(pairs)
+}
+
+priv fn scope_req_xff(host: str, xff: str) -> http.ClientHeaders {
+    let pairs: Vec<(str, str)> = [("host", host.clone())]
+    if !xff.is_empty() { pairs.push(("x-forwarded-for", xff.clone())) }
+    scope_fields(pairs)
+}
+
+priv fn scope_secure_check(peer_addr: str, pairs: Vec<(str, str)>) -> bool {
+    sc_secure_or_local(scope_fields(pairs), peer_addr, false, "")
+}
+
+test "rebind safe hosts follow the old host guard" {
+    for host in ["", "localhost:3000", "127.0.0.1:3000", "[::1]:3000", "192.168.1.20",
+        "app.localhost", "mybox.local", "openchamber:3000", "nas.home.arpa", "LOCALHOST.", "127.1"] {
+        assert(sc_rebind_safe(host, ""))
+    }
+    assert(!sc_rebind_safe("evil.example:3000", ""))
+    assert(!sc_rebind_safe("localhost.evil.example", ""))
+    assert(!sc_rebind_safe("oc.corp.example", ""))
+    assert(sc_rebind_safe("oc.corp.example:3000", "oc.corp.example"))
+    assert(sc_hostname("evil.example:bad") == .None)
+    assert(sc_host_refusal("evil.example:3000").contains("use it at evil.example."))
+    assert(sc_host_refusal("evil.example:bad").contains("use it at this name."))
+    assert(sc_lan_hostname("http://192.168.1.20:3000/") == "192.168.1.20")
+    assert(sc_lan_hostname("http://192.168.1.20:3000/x").is_empty())
+}
+
+test "session cookie names follow x-forwarded-host and its port" {
+    assert(sc_session_cookie_name(scope_fields([("host", "192.168.0.1")])) == "oc_ui_session")
+    assert(sc_session_cookie_name(scope_fields([("host", "192.168.0.1:3000")])) == "oc_ui_session_3000")
+    assert(sc_session_cookie_name(scope_fields([("host", "[::1]:3000")])) == "oc_ui_session_3000")
+    assert(sc_session_cookie_name(scope_fields([("host", "[::1]")])) == "oc_ui_session")
+    assert(sc_session_cookie_name(scope_fields([("host", "127.0.0.1:3902"), ("x-forwarded-host", "203.0.113.9:8443")])) == "oc_ui_session_8443")
+    assert(sc_session_cookie_name(scope_fields([("host", "127.0.0.1:3902"), ("x-forwarded-host", ", proxy:9000")])) == "oc_ui_session")
+    assert(sc_session_cookie_name(scope_fields([("host", "192.168.0.1:notaport")])) == "oc_ui_session")
+    assert(sc_session_cookie_name(scope_fields([("host", "192.168.0.1:0")])) == "oc_ui_session")
+    let clear = sc_ui_clear_cookie(scope_fields([("host", "192.168.0.1:3000")]))
+    assert(clear == "oc_ui_session_3000=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+    let secure = sc_ui_clear_cookie(scope_fields([("host", "box:3000"), ("x-forwarded-proto", "https, http")]))
+    assert(secure.ends_with("; Secure"))
+    let ended = sc_ended_cookie(scope_fields([("cookie", "oc_account_ended=browser_removed")]), false, false, true)
+    assert(ended == "oc_account_ended=; Path=/auth/session; HttpOnly; SameSite=Strict; Max-Age=0")
+    let marked = sc_ended_cookie(scope_fields([]), true, true, false)
+    assert(marked == "oc_account_ended=browser_removed; Path=/auth/session; HttpOnly; SameSite=Strict; Max-Age=600; Secure")
+}
+
+test "the origin check accepts what the old server accepted" {
+    assert(sc_origin_allowed(scope_req_host("192.168.1.130:1202", [("origin", "openchamber-ui://app")]), false, ""))
+    assert(sc_origin_allowed(scope_req_host("192.168.1.130:1202", [("origin", "capacitor://localhost")]), false, ""))
+    assert(sc_origin_allowed(scope_req_host("192.168.1.130:1202", [("origin", "https://localhost")]), false, ""))
+    assert(!sc_origin_allowed(scope_req_host("192.168.1.130:1202", [("origin", "https://evil.example.com")]), false, ""))
+    assert(sc_origin_allowed(scope_req_host("devchamber.example.com", [("origin", "https://devchamber.example.com"), ("x-forwarded-proto", "http")]), false, ""))
+    assert(sc_origin_allowed(scope_req_host("127.0.0.1:3000", [("origin", "https://devchamber.example.com"), ("x-forwarded-host", "devchamber.example.com"), ("x-forwarded-proto", "http")]), false, ""))
+    assert(!sc_origin_allowed(scope_req_host("127.0.0.1:3000", [("origin", "https://evil.example.com"), ("x-forwarded-host", "devchamber.example.com")]), false, ""))
+    assert(sc_origin_allowed(scope_req_host("127.0.0.1:3000", [("origin", "http://localhost:3000")]), false, ""))
+    assert(sc_origin_allowed(scope_req_host("127.0.0.1:3000", [("origin", "http://127.0.0.1:3000")]), false, ""))
+    assert(sc_origin_allowed(scope_req_host("localhost:3000", [("origin", "http://127.0.0.1:3000")]), false, ""))
+    assert(!sc_origin_allowed(scope_req_host("[::1]:3000", [("origin", "http://localhost:3000")]), false, ""))
+    assert(sc_origin_allowed(scope_req_host("internal:3000", [("origin", "https://public.example")]), false, " https://public.example/path "))
+    assert(!sc_origin_allowed(scope_req_host("internal:3000", [("origin", "https://public.example")]), false, "invalid"))
+    assert(!sc_origin_allowed(scope_req_host("127.0.0.1:3902", [("origin", "http://127.0.0.1:5180")]), false, ""))
+    assert(sc_origin_allowed(scope_req_host("127.0.0.1:3902", [("origin", "http://127.0.0.1:5180")]), true, ""))
+    assert(sc_origin_allowed(scope_req_host("127.0.0.1:3902", [("origin", "http://openchamber-preview.localhost:42889")]), true, ""))
+    assert(!sc_origin_allowed(scope_req_host("localhost:3902", [("origin", "http://app.localhost:42889")]), true, ""))
+    assert(sc_passwordless_socket_origin(scope_req_host("127.0.0.1:3000", []), false, ""))
+    assert(!sc_passwordless_socket_origin(scope_req_host("127.0.0.1:3000", [("origin", "https://evil.example.com")]), false, ""))
+    assert(sc_passwordless_socket_origin(scope_req_host("127.0.0.1:3000", [("origin", "openchamber-ui://app")]), false, ""))
+    assert(sc_opaque_origin(scope_req_host("x", [("origin", " null ")])))
+}
+
+test "forwarded headers make a request secure only through a trusted proxy" {
+    assert(scope_secure_check("127.0.0.1", [("host", "127.0.0.1:3000")]))
+    assert(scope_secure_check("127.0.0.1", [("host", "localhost:3000")]))
+    assert(scope_secure_check("::1", [("host", "[::1]:3000")]))
+    assert(!scope_secure_check("127.0.0.1", [("host", "192.168.1.36:3631")]))
+    assert(!scope_secure_check("127.0.0.1", []))
+    assert(!scope_secure_check("192.168.1.20", []))
+    assert(scope_secure_check("127.0.0.1", [("x-forwarded-proto", "https"), ("x-forwarded-for", "203.0.113.9")]))
+    assert(scope_secure_check("127.0.0.1", [("x-forwarded-proto", "https, https")]))
+    assert(!scope_secure_check("127.0.0.1", [("x-forwarded-proto", "http")]))
+    assert(!scope_secure_check("127.0.0.1", [("x-forwarded-proto", "https, http")]))
+    assert(!scope_secure_check("127.0.0.1", [("x-forwarded-proto", "https,")]))
+    assert(scope_secure_check("127.0.0.1", [("forwarded", "for=203.0.113.9;proto=https")]))
+    assert(scope_secure_check("127.0.0.1", [("forwarded", "for=203.0.113.9;Proto=\"https\", for=10.0.0.2;proto=https")]))
+    assert(!scope_secure_check("127.0.0.1", [("forwarded", "for=203.0.113.9;proto=https, for=10.0.0.2;proto=http")]))
+    assert(!scope_secure_check("127.0.0.1", [("forwarded", "for=203.0.113.9;proto=https, for=10.0.0.2")]))
+    assert(!scope_secure_check("127.0.0.1", [("forwarded", "for=203.0.113.9;proto=https;proto=http")]))
+    assert(!scope_secure_check("127.0.0.1", [("forwarded", "for=\"203.0.113.9;proto=https\"")]))
+    assert(!scope_secure_check("127.0.0.1", [("forwarded", "for=\"x\\\";proto=https\";proto=http")]))
+    assert(!scope_secure_check("127.0.0.1", [("forwarded", "for=\"203.0.113.9;proto=https")]))
+    assert(scope_secure_check("127.0.0.1", [("forwarded", "for=\"_proxy, east\";proto=https")]))
+    assert(!scope_secure_check("127.0.0.1", [("forwarded", "proto=https"), ("x-forwarded-proto", "http")]))
+    assert(!scope_secure_check("192.168.1.20", [("forwarded", "proto=https")]))
+    assert(sc_secure_or_local(scope_fields([("x-forwarded-proto", "https")]), "10.0.0.5", false, "10.0.0.5"))
+    assert(!sc_secure_or_local(scope_fields([]), "10.0.0.5", false, "10.0.0.5"))
+    assert(sc_secure_or_local(scope_fields([("host", "127.0.0.1:3000")]), "127.0.0.1", true, ""))
+}
+
+test "secret channel follows the old secure or local connection rule" {
+    provide { std.sys.Host } {
+        let config = Access { root: "", port: 4321, token: "owner", upstream: 0, trusted_proxies: "10.0.0.5" }
+        let near_peer: Option<u32> = .Some(2130706433u32)
+        assert(sc_text_units("abc") == 3 && sc_text_units("a😀") == 3)
+        assert(secret_channel(scope_fields([("host", "localhost:4321")]), config, near_peer))
+        assert(secret_channel(scope_fields([("host", "127.0.0.1:4321")]), config, near_peer))
+        assert(!secret_channel(scope_fields([("host", "192.168.1.5:4321")]), config, near_peer))
+        assert(secret_channel(scope_fields([("host", "localhost:4321"), ("x-forwarded-proto", "https")]), config, near_peer))
+        assert(!secret_channel(scope_fields([("host", "localhost:4321"), ("x-forwarded-proto", "http")]), config, near_peer))
+        assert(!secret_channel(scope_fields([("host", "localhost:4321"), ("x-forwarded-for", "203.0.113.9")]), config, near_peer))
+        assert(secret_channel(scope_fields([("host", "localhost:4321"), ("forwarded", "for=203.0.113.9;proto=https")]), config, near_peer))
+        assert(!secret_channel(scope_fields([("host", "localhost:4321"), ("forwarded", "proto=https"), ("x-forwarded-proto", "http")]), config, near_peer))
+        let far: Option<u32> = .Some(167772165u32)
+        let strict = Access { root: "", port: 4321, token: "owner", upstream: 0 }
+        assert(!secret_channel(scope_fields([("host", "localhost:4321"), ("x-forwarded-proto", "https")]), strict, far))
+        assert(secret_channel(scope_fields([("host", "localhost:4321"), ("x-forwarded-proto", "https")]), config, far))
+        assert(!secret_channel(scope_fields([("host", "localhost:4321")]), config, far))
+    }
+}
+
+test "rate limit keys follow the client through trusted proxies only" {
+    assert(sc_rate_limit_key(scope_fields([("x-forwarded-for", "203.0.113.1")]), "127.0.0.1", false, "", "no-ip") == "203.0.113.1")
+    assert(sc_rate_limit_key(scope_fields([("x-forwarded-for", "203.0.113.1")]), "192.168.1.50", false, "", "no-ip") == "192.168.1.50")
+    assert(sc_rate_limit_key(scope_fields([("x-forwarded-for", "203.0.113.1")]), "::ffff:192.168.1.50", false, "", "no-ip") == "192.168.1.50")
+    assert(sc_rate_limit_key(scope_fields([("x-forwarded-for", "203.0.113.1")]), "127.0.0.1", true, "", "no-ip") == "relay")
+    assert(sc_rate_limit_key(scope_fields([("x-forwarded-for", "198.51.100.1, 203.0.113.211")]), "::ffff:10.0.0.7", false, "10.0.0.0/24, fd00::5", "no-ip") == "203.0.113.211")
+    assert(sc_rate_limit_key(scope_fields([("x-forwarded-for", "203.0.113.1")]), "10.0.1.7", false, "10.0.0.0/24", "no-ip") == "10.0.1.7")
+    assert(sc_rate_limit_key(scope_fields([]), "", false, "", "no-ip") == "no-ip")
+}
+
+test "tunnel scope keeps a forwarded local request out of local scope" {
+    assert(sc_scope(scope_req_xff("localhost", "203.0.113.10"), "127.0.0.1", "box.tail1234.ts.net") is .UnknownPublic)
+    assert(sc_scope(scope_req_xff("192.168.1.5", "fd7a:115c:a1e0::1234"), "127.0.0.1", "box.tail1234.ts.net") is .UnknownPublic)
+    assert(sc_scope(scope_req_xff("box.tail1234.ts.net", "203.0.113.10"), "127.0.0.1", "box.tail1234.ts.net") is .Tunnel)
+    assert(sc_scope(scope_req_xff("localhost", "127.0.0.1"), "127.0.0.1", "box.tail1234.ts.net") is .Local)
+    assert(sc_scope(scope_req_xff("192.168.1.5:57123", ""), "203.0.113.10", "tunnel.example.com") is .UnknownPublic)
+    assert(sc_scope(scope_req_xff("localhost", "203.0.113.10"), "127.0.0.1", "") is .Local)
+    assert(sc_scope(scope_req_xff("BOX.TAIL1234.TS.NET:443", ""), "127.0.0.1", "box.tail1234.ts.net") is .Tunnel)
+}
+
+test "API gate exemptions follow the old path shapes" {
+    assert(sc_api_gate_exempt("GET", "/api/guests/panel/oauth/callback"))
+    assert(sc_api_gate_exempt("GET", "/api/tracker/ext-panel/oauth/callback"))
+    assert(!sc_api_gate_exempt("GET", "/api/tracker/panel/oauth/callback"))
+    assert(sc_api_gate_exempt("GET", "/api/mcp/oauth/docs/callback"))
+    assert(!sc_api_gate_exempt("GET", "/api/mcp/oauth/Docs/callback"))
+    assert(!sc_api_gate_exempt("POST", "/api/mcp/oauth/docs/callback"))
+    assert(sc_api_gate_exempt("GET", "/api/fs/preview/grant-1/index.html"))
+    assert(!sc_api_gate_exempt("GET", "/api/fs/preview/grant-1"))
+    assert(sc_api_gate_exempt("GET", "/api/guest-files/grant-1/index.html"))
+    assert(sc_inbound_webhook("POST", "/api/hooks/aaaaaaaaaaaaaaaaaaaaaa"))
+    assert(!sc_inbound_webhook("POST", "/api/hooks/aaaaaaaaaaaaaaaaaaaaa"))
+    assert(sc_free_port_request("GET", "/api/system/free-port/"))
+    assert(sc_free_port_request("HEAD", "/API/SYSTEM/FREE-PORT"))
+}
+
+test "login rate limit locks after the attempts and resets after clear" {
+    let rates = LoginRates {}
+    for i in 0..10u64 {
+        let d = sc_login_admit(mut rates, "127.0.0.1", 1000, 10, 3)
+        assert(d.allowed && d.limit == 10 && d.remaining == 10 - i && d.reset == 301)
+        sc_login_failed(mut rates, "127.0.0.1", 1000)
+    }
+    let locked = sc_login_admit(mut rates, "127.0.0.1", 1000, 10, 3)
+    assert(!locked.allowed && locked.limit == 10 && locked.remaining == 0 && locked.retry == 900)
+    let no_ip = sc_login_admit(mut rates, "rate-limit:no-ip", 1000, 10, 3)
+    assert(no_ip.allowed && no_ip.limit == 3)
+    sc_login_clear(mut rates, "127.0.0.1")
+    let cleared = sc_login_admit(mut rates, "127.0.0.1", 1011, 10, 3)
+    assert(cleared.allowed && cleared.remaining == 10)
+}
+
+test "redeem rate limit keeps a bounded per-key window" {
+    let rates = RedeemRates {}
+    for i in 0..10u64 {
+        let d = sc_redeem_check(mut rates, "203.0.113.7:pairing", 1000000 + i)
+        assert(d.allowed && d.remaining == 9 - i)
+    }
+    let denied = sc_redeem_check(mut rates, "203.0.113.7:pairing", 1000010)
+    assert(!denied.allowed && denied.remaining == 0 && denied.retry == 300)
+    let freed = sc_redeem_check(mut rates, "203.0.113.7:pairing", 1300000)
+    assert(freed.allowed)
+    sc_redeem_clear(mut rates, "203.0.113.7:pairing")
+    assert(rates.entries.len() == 0)
+}
+
+test "connect rate limit counts failed exchanges per key" {
+    let rates = ConnectRates {}
+    for i in 0..20u64 {
+        assert(sc_connect_check(mut rates, "192.168.1.50", 1000 + i).allowed)
+        sc_connect_failed(mut rates, "192.168.1.50", 1000 + i)
+    }
+    let denied = sc_connect_check(mut rates, "192.168.1.50", 1020)
+    assert(!denied.allowed && denied.retry == 600)
+    assert(sc_connect_check(mut rates, "203.0.113.32", 1020).allowed)
+    sc_connect_clear(mut rates, "192.168.1.50")
+    assert(sc_connect_check(mut rates, "192.168.1.50", 1021).allowed)
+}

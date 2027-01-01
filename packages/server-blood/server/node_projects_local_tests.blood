@@ -1,0 +1,157 @@
+namespace server
+
+priv fn np_git(root: str, args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(["HOME=$root", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=a", "GIT_AUTHOR_EMAIL=a@b", "GIT_COMMITTER_NAME=a", "GIT_COMMITTER_EMAIL=a@b"])
+    cmd.args = args.clone()
+    let _ = std.sys.Process.run(cmd)?
+}
+
+priv fn np_project(doc: std.json.Value, directory: str) -> std.json.Value needs { std.test.Asserts } {
+    let rows = doc.get("projects") ?? .Null
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if field_text(row, "directory") == directory { return row }
+    }
+    std.test.fail_msg("project $directory is missing")
+    .Null
+}
+
+priv fn np_tree(worktrees: std.json.Value, directory: str) -> std.json.Value needs { std.test.Asserts } {
+    for i in 0..worktrees.len() {
+        let row = worktrees.at(i) ?? .Null
+        if field_text(row, "directory") == directory { return row }
+    }
+    std.test.fail_msg("worktree $directory is missing")
+    .Null
+}
+
+test "node projects report real Git identity, prefix, default branch and worktrees" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocsatellite.Native } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-node-projects")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(), path)?
+        defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+        let repoHold = std.r#test.TempDir.with_prefix("np-repo")?
+        defer repoHold.close_quiet()
+        let root = std.sys.Fs.resolve(repoHold.path())?
+        let wtHold = std.r#test.TempDir.with_prefix("np-worktree")?
+        defer wtHold.close_quiet()
+        let worktree = "${wtHold.path()}/wt"
+        np_git(root, ["init", "-q", "-b", "main"])?
+        std.sys.Fs.make_dir_all("$root/apps")?
+        std.sys.write_text("$root/tracked", "x")?
+        np_git(root, ["add", "tracked"])?
+        np_git(root, ["commit", "-qm", "init"])?
+        np_git(root, ["remote", "add", "origin", "https://github.com/Acme/App.git"])?
+        np_git(root, ["config", "branch.main.description", "  Main work\nsecond line"])?
+        np_git(root, ["config", "branch.main.openchamberpinned", "1700000000 listA"])?
+        // A dangling origin/HEAD still names the default branch.
+        np_git(root, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"])?
+        np_git(root, ["worktree", "add", "-q", "-b", "fixture", worktree.clone()])?
+        np_git(root, ["config", "branch.fixture.description", "Fix thing"])?
+        np_git(root, ["config", "branch.fixture.openchamberpinned", "1700000001"])?
+        let plain = std.r#test.TempDir.with_prefix("np-plain")?
+        defer plain.close_quiet()
+        let plainRoot = std.sys.Fs.resolve(plain.path())?
+        let bareRepo = std.r#test.TempDir.with_prefix("np-noremote")?
+        defer bareRepo.close_quiet()
+        let noRemote = std.sys.Fs.resolve(bareRepo.path())?
+        np_git(noRemote, ["init", "-q", "-b", "main"])?
+        np_git(noRemote, ["commit", "-q", "--allow-empty", "-m", "init"])?
+        let brokenHold = std.r#test.TempDir.with_prefix("np-broken")?
+        defer brokenHold.close_quiet()
+        let broken = std.sys.Fs.resolve(brokenHold.path())?
+        np_git(broken, ["init", "-q", "-b", "main"])?
+        np_git(broken, ["commit", "-q", "--allow-empty", "-m", "init"])?
+        std.sys.write_text("$broken/.git/config", "[broken\n")?
+        let missing = "${root}-missing-dir"
+        let rows: Vec<str> = []
+        for place in [root.clone(), "$root/apps", worktree.clone(), noRemote.clone(), plainRoot.clone(), broken.clone(), missing.clone()] {
+            rows.push("{\"id\":${std.json.encode(ocknowledge.project_id(place))},\"path\":${std.json.encode(place)}}")
+        }
+        std.sys.write_text("$path/settings.json", "{\"projects\":[${std.text.join(rows, ",")}]}")?
+        let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 0, managed: true,
+            server_id: "server-node-projects-identity", profile: profile(path, root),
+            options: octrust.Options { home: path.clone(), global_dirs: [] }, policy: .Some(occapabilities.PolicyEnv.capture()) }
+        let reader = settings_reader(config)
+        defer { let _ = reader.into_inner() }
+        let answer = node_projects_local(config, reader)
+        assert answer.status == 200
+        let doc = std.json.Value.parse_bytes(answer.body.as_bytes())?
+        // The root project: identity, empty prefix, dangling default branch and its linked worktree.
+        let rootRow = np_project(doc, root)
+        assert field_text(rootRow, "identity") == "github.com/acme/app"
+        assert (rootRow.get("identityUnread") ?? .Null) == .Bool(false)
+        assert (rootRow.get("prefix") ?? .Null).as_str() == .Some("")
+        assert field_text(rootRow, "defaultBranch") == "main"
+        let rootTrees = rootRow.get("worktrees") ?? .Null
+        assert rootTrees.is_array() && rootTrees.len() == 1
+        let rootTree = np_tree(rootTrees, worktree)
+        assert (rootTree.get("branch") ?? .Null).as_str() == .Some("fixture")
+        assert field_text(rootTree, "title") == "Fix thing"
+        assert (rootTree.get("pinnedAt") ?? .Null).as_u64() == .Some(1700000001)
+        assert rootTree.get_view("pinList").is_none()
+        // A folder inside the checkout has a prefix and lists the main and linked worktrees.
+        let appsRow = np_project(doc, "$root/apps")
+        assert field_text(appsRow, "identity") == "github.com/acme/app"
+        assert (appsRow.get("identityUnread") ?? .Null) == .Bool(false)
+        assert field_text(appsRow, "prefix") == "apps"
+        assert field_text(appsRow, "defaultBranch") == "main"
+        let appsTrees = appsRow.get("worktrees") ?? .Null
+        assert appsTrees.is_array() && appsTrees.len() == 2
+        let mainTree = np_tree(appsTrees, root)
+        assert (mainTree.get("branch") ?? .Null).as_str() == .Some("main")
+        assert field_text(mainTree, "title") == "Main work"
+        assert (mainTree.get("pinnedAt") ?? .Null).as_u64() == .Some(1700000000)
+        assert field_text(mainTree, "pinList") == "listA"
+        let linkedTree = np_tree(appsTrees, worktree)
+        assert (linkedTree.get("branch") ?? .Null).as_str() == .Some("fixture")
+        // The linked worktree itself is also a project root of the same repository.
+        let wtRow = np_project(doc, worktree)
+        assert field_text(wtRow, "identity") == "github.com/acme/app"
+        assert (wtRow.get("identityUnread") ?? .Null) == .Bool(false)
+        assert (wtRow.get("prefix") ?? .Null).as_str() == .Some("")
+        assert field_text(wtRow, "defaultBranch") == "main"
+        assert ((wtRow.get("worktrees") ?? .Null).is_array())
+        assert (wtRow.get("worktrees") ?? .Null).len() == 1
+        let wtMain = np_tree(wtRow.get("worktrees") ?? .Null, root)
+        assert field_text(wtMain, "title") == "Main work"
+        // A repository with no remote is read, one without Git is unread.
+        let noRemoteRow = np_project(doc, noRemote)
+        assert (noRemoteRow.get("identity") ?? .Null).is_null()
+        assert (noRemoteRow.get("identityUnread") ?? .Null) == .Bool(false)
+        assert (noRemoteRow.get("prefix") ?? .Null).as_str() == .Some("")
+        assert (noRemoteRow.get("defaultBranch") ?? .Null).is_null()
+        assert ((noRemoteRow.get("worktrees") ?? .Null).is_array()) && (noRemoteRow.get("worktrees") ?? .Null).len() == 0
+        assert noRemoteRow.get_view("worktreesUnread").is_none()
+        let plainRow = np_project(doc, plainRoot)
+        assert (plainRow.get("identity") ?? .Null).is_null()
+        assert (plainRow.get("identityUnread") ?? .Null) == .Bool(true)
+        assert plainRow.get_view("prefix").is_none()
+        assert (plainRow.get("defaultBranch") ?? .Null).is_null()
+        assert ((plainRow.get("worktrees") ?? .Null).is_array()) && (plainRow.get("worktrees") ?? .Null).len() == 0
+        assert plainRow.get_view("worktreesUnread").is_none()
+        // A damaged repository cannot be read: both its identity and worktrees are unread.
+        let brokenRow = np_project(doc, broken)
+        assert (brokenRow.get("identity") ?? .Null).is_null()
+        assert (brokenRow.get("identityUnread") ?? .Null) == .Bool(true)
+        assert brokenRow.get_view("prefix").is_none()
+        assert (brokenRow.get("defaultBranch") ?? .Null).is_null()
+        assert ((brokenRow.get("worktrees") ?? .Null).is_array()) && (brokenRow.get("worktrees") ?? .Null).len() == 0
+        assert (brokenRow.get("worktreesUnread") ?? .Null) == .Bool(true)
+        // A missing folder cannot be read for identity, but has no worktrees flag.
+        let missingRow = np_project(doc, missing)
+        assert (missingRow.get("identity") ?? .Null).is_null()
+        assert (missingRow.get("identityUnread") ?? .Null) == .Bool(true)
+        assert missingRow.get_view("prefix").is_none()
+        assert (missingRow.get("defaultBranch") ?? .Null).is_null()
+        assert ((missingRow.get("worktrees") ?? .Null).is_array()) && (missingRow.get("worktrees") ?? .Null).len() == 0
+        assert missingRow.get_view("worktreesUnread").is_none()
+    }
+}

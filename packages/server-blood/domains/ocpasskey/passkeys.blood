@@ -148,15 +148,10 @@ priv fn Runtime.begin(mut r: Runtime, store: Store, ctx: Context, rp: str, regis
     let descriptors: Vec<str> = []
     for k in store.passkeys {
         if k.rpID == rp {
-            if !register {
-                let xy: Option<Vec<u8>> = try { point(bytes(k.publicKey)?)? }
-                if xy.is_none() { continue }
-            }
             descriptors.push("{\"type\":\"public-key\",\"id\":${std.json.encode(k.id)},\"transports\":${std.json.encode(k.transports)}}")
         }
     }
     if !register && descriptors.is_empty() {
-        if count(store, rp) > 0 { return error(422, "No supported passkeys are registered for this host") }
         return error(404, "No passkeys are registered for this host yet")
     }
     if r.pending.len() >= 1024 { return error(429, "Too many pending passkey requests") }
@@ -323,8 +318,13 @@ priv fn guard(ctx: Context, op: Operation, enabled: bool) -> Option<Reply> needs
     if op is .Confirm(_) && ctx.session == .Account {
         return .Some(error(403, "A passkey is a local way in; add it after signing in with the password"))
     }
-    let rp = if op is .Status { status_rp(ctx.origin) } else { rp_id(ctx.origin) }
-    if rp.is_empty() { return .Some(error(400, "Unable to resolve a valid passkey origin for this request")) }
+    let rp = if op is .Register(_) || op is .Confirm(_) || op is .Verify(_) { rp_id(ctx.origin) } else { status_rp(ctx.origin) }
+    if rp.is_empty() {
+        return match op {
+            .List | .Rename(_, _) | .Revoke(_) | .Authenticate => .None,
+            _ => .Some(error(400, "Unable to resolve a valid passkey origin for this request")),
+        }
+    }
     .None
 }
 
@@ -392,7 +392,7 @@ priv fn Runtime.checked(mut r: Runtime, ctx: Context, op: Operation, password: s
         r.pending = []
         r.binding = binding.clone()
     }
-    let rp = if op is .Status { status_rp(ctx.origin) } else { rp_id(ctx.origin) }
+    let rp = if op is .Register(_) || op is .Confirm(_) || op is .Verify(_) { rp_id(ctx.origin) } else { status_rp(ctx.origin) }
     let .Some(store) = read_store(dir)? else {
         r.pending = []
         // No key or pending challenge can match this in-memory empty store.

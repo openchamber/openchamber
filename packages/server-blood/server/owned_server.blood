@@ -363,7 +363,7 @@ priv fn owned_timer(pages:std.sync.Shared<std.sync.Mutex<Pages>>,book:std.sync.S
             if owned_live(gate) && ochandoff.has_binding() {
                 writer.with_mutex { mut host =>
                     owned_push_tick(config,mut host)
-                    if owned_live(gate) { owned_push_feed(config,gate,host) }
+                    if owned_live(gate) { provide { NativeOffers } { owned_push_feed(config,gate,host) } }
                 }
                 writer.with_mutex { mut host => managed_wait_tick(config,mut host,machine_time()) }
                 if pages.with_mutex({ mut p => !p.cron_timers.is_empty() }) &&
@@ -395,7 +395,7 @@ priv fn owned_timer(pages:std.sync.Shared<std.sync.Mutex<Pages>>,book:std.sync.S
         if ACCOUNT_IMAGE {
             writer.with_mutex { mut host =>
                 prompt_sweep(config,mut host,book)
-                if owned_live(gate) { page_tick(config,mut host,machine_time()) }
+                if owned_live(gate) { provide { NativeOffers } { page_tick(config,mut host,machine_time()) } }
             }
         }
         if owned_live(gate) && ochandoff.core_pid() != 0 && !core_step(config,writer,book,gate) {

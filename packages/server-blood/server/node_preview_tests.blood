@@ -10,7 +10,8 @@ priv layer PreviewApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         b.add(http.Method.Get,"/api/dev-tunnel",832)?
     }
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
-        admission(req,project_access(req,config),BrowserSession {})
+        admission(req,project_access(req,config),BrowserSession {}, false,
+            ScopeState { peer: .Some(2130706433u32) })
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot,CallTicket { id:meta.request_id,browser:0,until:0 }) }

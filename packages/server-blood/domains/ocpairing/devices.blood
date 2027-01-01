@@ -63,13 +63,6 @@ priv fn account_hub(row: Map<str, std.json.Value>) -> bool {
     trim(text(row, "clientKind")) == "hub" && trim(text(row, "authMethod")) == "account-grant"
 }
 
-// Issued without an account, on this machine or by its invitation.
-priv fn local_method(row: Map<str, std.json.Value>) -> bool {
-    let method = text(row, "authMethod")
-    if method == "pairing" { return !text(row, "pairingId").is_empty() }
-    method.is_empty() || method == "password" || method == "desktop" || method == "open"
-}
-
 // The account's lease and the devices that hold its keys live outside this
 // store. 1 current, 2 a check is running, anything else ended. Without an
 // account owner in this build nothing is current.
@@ -82,12 +75,11 @@ priv fn account_lease(row: Map<str, std.json.Value>) -> i32 needs { Native } {
     Native.account(account, device)
 }
 
-// Let in here, or by the account while it holds and no refusal stands.
+// No refusal of the owner stands, and the account holds where one let this client in.
 priv fn admitted_by(row: Map<str, std.json.Value>, rows: Vec<Map<str, std.json.Value>>, lease: i32) -> bool {
-    if local_method(row) { return absent(row, "accountId") }
     let access = identity_of(row, rows)
     for denial in rows { if denies(denial, access) { return false } }
-    lease == 1
+    absent(row, "accountId") || lease == 1
 }
 
 /// This key was refused only because the account is still being asked about
@@ -180,7 +172,7 @@ pub fn Store.device(store: Store, token: str, relay: bool, approved_only: bool =
 }
 
 /// Whether this client's own key would work right now. For something issued to it earlier.
-pub fn Store.live(store: Store, client_id: str, push: bool = false) -> bool
+pub fn Store.live(store: Store, client_id: str, push: bool = false, machine: bool = false) -> bool
     needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
 {
     let dir = locked(store.profile)?
@@ -189,7 +181,7 @@ pub fn Store.live(store: Store, client_id: str, push: bool = false) -> bool
     let at = now()
     for row in rows {
         if text(row, "id") == client_id {
-            return (!push || !flag(row, "localOnly")) && trim(text(row, "clientKind")) != "hub" &&
+            return (!push || !flag(row, "localOnly")) && (trim(text(row, "clientKind")) == "hub") == machine && (!machine || store.hubs_allowed) &&
                 !text(row, "tokenHash").is_empty() && opens(store, row, at, rows) && !closed_to(store, dir, row)
         }
     }
@@ -223,13 +215,13 @@ priv struct Admitted {
 
 // A new credential with the same key replaces the old one. What the old one
 // had issued ends with it.
-priv fn admit(rows: Vec<Map<str, std.json.Value>>, key: str, hub: bool, at: i64) -> Admitted fails { Error } {
+priv fn admit(rows: Vec<Map<str, std.json.Value>>, key: str, hub: bool, at: i64, account: bool = false) -> Admitted fails { Error } {
     let out = Admitted {}
     for source in rows {
         let row = source.clone()
         if !key.is_empty() && text(row, "dedupeKey") == key {
             out.off = out.off || (if hub { agents_disabled(row)? } else { flag(row, "agentsOff") })
-            if !account_hub(row) && !flag(row, "denyAccountAccess") {
+            if account_hub(row) == account && !flag(row, "denyAccountAccess") {
                 if out.replaced.is_empty() { out.existing = text(row, "label") }
                 out.replaced.push(text(row, "id"))
                 continue
