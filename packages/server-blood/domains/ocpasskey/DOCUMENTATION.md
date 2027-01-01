@@ -10,7 +10,8 @@ with `ocuisecret.storesTurn`, covers recovery, binding checks and writes.
 Contention returns 503. The file stays in the profile. The lock of the profile
 directory is not used, because an archive holds it while OpenCode answers. Only an authorized local
 `Register` initializes a missing secret and store. A changed signing generation
-invalidates pending challenges. A mismatched store returns 503 and stays intact.
+invalidates pending challenges. Keys of another password or session
+secret are gone: the store starts a new list under the same user, as the old server did.
 Corrupt or unsafe stores fail closed. An I/O error after rename can leave the
 new file in place. Never issue a session on a write failure.
 
@@ -47,7 +48,7 @@ UI password or the empty string for disabled authentication. Provide
 descriptor, under one lock. A missing store counts as zero when the secret is
 valid or both files are absent before first login. Other secret failures
 return 503 without opening the store.
-An unsafe or malformed store or a binding mismatch returns 503 without writing.
+An unsafe or malformed store returns 503 without writing. Keys of another binding count as zero.
 At startup call `ocpasskey.recover(profile, password)` with the same services
 as `status_readonly`. False means unavailable. Disabled authentication skips
 the profile. Status, list, authentication options and anonymous assertion
