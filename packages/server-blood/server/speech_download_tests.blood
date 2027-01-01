@@ -102,7 +102,7 @@ test "who leaves the line for an engine gives up the place" {
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
         // Somebody else speaks and the line has one place.
-        pages.with_mutex { mut p => p.voice_files.engines.insert(HOLOS, move VoiceEngine { busy: true }) }
+        pages.with_mutex { mut p => p.voice_files.engines.insert(HOLOS.clone(), VoiceEngine { busy: true }) }
         let launch = VoiceLaunch { id: HOLOS, dir: "/nowhere", python: "python", backend: "onnx" }
         let asked = std.sync.Shared.new_mutex(0u64)
         defer asked.release_mutex()
