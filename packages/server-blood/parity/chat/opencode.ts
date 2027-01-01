@@ -44,13 +44,13 @@ export function startOpenCode(known: string[] = ['/p/project']) {
   const readers = new Set<ReadableStreamDefaultController<Uint8Array>>();
   const text = new TextEncoder();
   let streaming = true;
-  // A message named by the caller gets a counted id too, or one server would shift the numbers of the other.
+  // A message named by the caller keeps its name, as in OpenCode: a server looks for it in the chat.
+  // It takes a counted one too for the comparison, or one server would shift the numbers of the other.
   const given = new Map<string, string>();
   const naming = (id: unknown) => {
     if (typeof id !== 'string' || id.includes('scene')) return typeof id === 'string' ? id : next('msg');
-    const known = given.get(id) ?? next('msg');
-    given.set(id, known);
-    return known;
+    if (!given.has(id)) given.set(id, next('msg'));
+    return id;
   };
   const counts = new Map<string, number>();
   const next = (prefix: string) => { const count = (counts.get(prefix) ?? 0) + 1; counts.set(prefix, count); return `${prefix}_stub${String(count).padStart(8, '0')}`; };
@@ -144,13 +144,13 @@ export function startOpenCode(known: string[] = ['/p/project']) {
       }
     }
     if (method === 'GET') {
-      if (what === 'message' && item) { const found = listOf(id).find((entry) => entry.id === (given.get(item) ?? item)); return found ? answer(200, { data: { ...found, id: item } }) : answer(404, { _tag: 'MessageNotFoundError', sessionID: id, messageID: item, message: `Message not found: ${item}` }); }
+      if (what === 'message' && item) { const found = listOf(id).find((entry) => entry.id === item); return found ? answer(200, { data: found }) : answer(404, { _tag: 'MessageNotFoundError', sessionID: id, messageID: item, message: `Message not found: ${item}` }); }
       if (what === 'message') {
         const type = url.searchParams.get('type');
         const list = listOf(id).filter((entry) => !type || entry.type === type);
         return answer(200, page((url.searchParams.get('order') === 'asc' ? list : list.toReversed()) as Json[], url));
       }
-      if (what === 'inbox') return answer(200, { data: (inbox.get(id) ?? []).map((entry) => ({ ...entry, id: [...given].find(([, own]) => own === entry.id)?.[0] ?? entry.id })) });
+      if (what === 'inbox') return answer(200, { data: inbox.get(id) ?? [] });
       if (what === 'context') return answer(200, { data: listOf(id) });
       return answer(200, { data: [] });
     }
@@ -293,5 +293,5 @@ export function startOpenCode(known: string[] = ['/p/project']) {
       case 'stream': streaming = act.open; if (!act.open) for (const reader of readers) { readers.delete(reader); try { reader.close(); } catch { /* gone */ } } return;
     }
   };
-  return { port: server.port as number, log, control, chats, given: named, messages, connected: () => readers.size > 0, ahead: (ms: number) => { ahead = ms; }, stop: () => server.stop(true) };
+  return { port: server.port as number, log, control, chats, given: named, posted: given, messages, connected: () => readers.size > 0, ahead: (ms: number) => { ahead = ms; }, stop: () => server.stop(true) };
 }

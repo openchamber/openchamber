@@ -116,7 +116,12 @@ export class Names {
     this.seen.set(value, `<${kind} ${count}>`);
     return `<${kind} ${count}>`;
   }
-  constructor(private given: ReadonlyMap<string, string> = new Map()) {}
+  constructor(private given: ReadonlyMap<string, string> = new Map(), private posted: ReadonlyMap<string, string> = new Map()) {}
+  // Events name a message as the stand-in counts it.
+  event(value: string): string {
+    for (const [id, name] of this.posted) value = value.replaceAll(id, name);
+    return value;
+  }
   text(value: string): string {
     for (const [id, name] of this.given) value = value.replaceAll(id, name);
     return value
@@ -177,7 +182,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   if (scene.repo) for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'First'], ...scene.repo])
     Bun.spawnSync(['/usr/bin/git', ...args], { cwd: path.join(root, 'project'), env: REPO_ENV });
   chmodSync(path.join(root, door), 0o700);
-  const names = new Names(stub.given);
+  const names = new Names(stub.given, stub.posted);
   const password = randomBytes(24).toString('hex');
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
@@ -454,7 +459,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     await settle();
     if (process.env.PARITY_TIME) console.error(`${scene.id}: start ${(clock[1] as number) - (clock[0] as number)} ms, scene ${Date.now() - (clock[1] as number)} ms`);
     await gatherWorld();
-    const tidy = (line: string) => JSON.stringify(names.value(parse(line)));
+    const tidy = (line: string) => JSON.stringify(names.value(parse(names.event(line))));
     // Background writers announce themselves when they are done, so their order against the turn is chance.
     const aside = /"type":"(openchamber:session-metadata|openchamber:auto-review\.updated|openchamber:session-assist|session\.metadata\.updated|openchamber:session-todos|openchamber:session-folders-changed|openchamber:session-archived|session.archived|session.unarchived|openchamber:render-later\.updated)"|"phase":"idle"/;
     // So is the order of a queue against the events of OpenCode, but not the order of its own changes.
