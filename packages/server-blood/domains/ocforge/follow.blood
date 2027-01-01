@@ -1,0 +1,114 @@
+namespace ocforge
+
+// Pull requests somebody asked GitHub to merge later, as github/merge-follow.ts keeps them.
+// The file is github-merge-follow.json: {"version":1,"entries":[{item, directory, startedAt, last, observedAt}]}.
+pub struct FollowStep {
+    pub entries: Vec<std.json.Value>
+    pub changed: bool = false
+}
+pub struct FollowNews {
+    pub item: std.json.Value
+    pub event: str
+    pub directory: str
+}
+priv const FOLLOW_SEEN: str = r#"{"state":"open|closed|merged","headSha?":"string","checks?~":{"state":"string"},"isInMergeQueue?":"bool","autoMergeRequest?~":{"enabledAt":"string","mergeMethod":"string"}}"#
+
+// None when the file cannot be read as such a list.
+pub fn follow_list(raw: str) -> Option<Vec<std.json.Value>> {
+    if raw.is_empty() { return .Some([]) }
+    let held = std.json.Value.parse(raw) ?? return .None
+    if int(g(held, "version")) != .Some(1) || !g(held, "entries").is_array() || g(held, "entries").len() > 200 { return .None }
+    let out: Vec<std.json.Value> = []
+    for x in arr(g(held, "entries")) {
+        let item = g(x, "item")
+        let last = fits(FOLLOW_SEEN, g(x, "last")) ?? continue
+        if t(item, "provider") != "github" || t(item, "kind") != "pull" || g(x, "startedAt").as_f64().is_none() || has(x, "directory") && t(x, "directory").is_empty() || has(x, "observedAt") && g(x, "observedAt").as_f64().is_none() { continue }
+        out.push(with(x, "last", last))
+    }
+    .Some(out)
+}
+pub fn follow_text(entries: Vec<std.json.Value>) -> str { dump(obj([("version", n(1)), ("entries", list([x.clone() for x in entries]))])) }
+// The pull request a merge is about, as tracked items name it. None for any other change.
+pub fn follow_item(notice: std.json.Value) -> std.json.Value {
+    let target = g(notice, "target")
+    if text(gg(notice, "context.provider")) != "github" || t(notice, "kind") != "change-request-merge" || count(target, "number") == 0 { return .Null }
+    obj([("provider", s("github")), ("instance", gg(notice, "context.instance")), ("accountId", gg(notice, "context.accountId")), ("kind", s("pull")), ("owner", gg(target, "project.owner")), ("repo", gg(target, "project.name")), ("number", g(target, "number"))])
+}
+pub fn follow_cancels(notice: std.json.Value) -> bool { truthy(gg(notice, "input.cancel")) }
+pub fn follow_waits(notice: std.json.Value) -> bool {
+    !follow_cancels(notice) && !truthy(gg(notice, "record.result.merged")) && one_of(text(gg(notice, "record.result.outcome")), ["queued", "auto-merge", "merging"])
+}
+priv fn follow_same(a: std.json.Value, other: std.json.Value) -> bool {
+    for key in ["instance", "owner", "repo"] { if lower(t(a, key)) != lower(t(other, key)) { return false } }
+    t(a, "accountId") == t(other, "accountId") && same(g(a, "number"), g(other, "number"))
+}
+// After a merge was asked for, done or cancelled.
+pub fn follow_after(entries: Vec<std.json.Value>, notice: std.json.Value, item: std.json.Value, directory: str, now: u64) -> FollowStep fails { Fail } {
+    let held = entries.find { x => follow_same(g(x, "item"), item) }
+    let rest = entries.filter { x => !follow_same(g(x, "item"), item) }
+    if follow_cancels(notice) || truthy(gg(notice, "record.result.merged")) { return FollowStep { changed: held.is_some(), entries: [x.clone() for x in rest] } }
+    if !follow_waits(notice) { return FollowStep { entries: [x.clone() for x in entries] } }
+    if held.is_none() && entries.len() >= 200 { fail err("Too many followed pull requests") }
+    let outcome = text(gg(notice, "record.result.outcome"))
+    let auto = if outcome == "auto-merge" { obj([("enabledAt", s(iso_ms(now))), ("mergeMethod", s(text(gg(notice, "input.method")).upper()))]) } else { std.json.Value.Null }
+    let last = obj([("state", s("open")), ("headSha", gg(notice, "target.headSha")), ("isInMergeQueue", b(outcome == "queued")), ("autoMergeRequest", auto)])
+    let entry = obj([("item", item.clone()), ("directory", text_or_undef(directory)), ("startedAt", n(now)), ("last", last)])
+    let out: Vec<std.json.Value> = []
+    let put = false
+    for x in entries { if follow_same(g(x, "item"), item) { out.push(entry.clone()); put = true } else { out.push(x.clone()) } }
+    if !put { out.push(entry) }
+    FollowStep { entries: out, changed: true }
+}
+priv fn follow_events(before: std.json.Value, now: std.json.Value) -> Vec<str> {
+    let state = t(now, "state")
+    if state != "open" { return [state] }
+    let out: Vec<str> = []
+    let waited = flag(before, "isInMergeQueue") || truthy(g(before, "autoMergeRequest"))
+    if waited && !flag(now, "isInMergeQueue") && !truthy(g(now, "autoMergeRequest")) { out.push("removed") }
+    if text(gg(now, "checks.state")) == "failure" && (text(gg(before, "checks.state")) != "failure" || !same(g(before, "headSha"), g(now, "headSha"))) { out.push("checks-failed") }
+    out
+}
+// What a fresh state of one followed pull request changes. A cancel in progress hides its own removal.
+pub fn follow_seen(entries: Vec<std.json.Value>, item: std.json.Value, state: std.json.Value, at: u64, cancelling: bool) -> (FollowStep, Vec<FollowNews>) {
+    let same_list = FollowStep { entries: entries.clone() }
+    let held = std.json.Value.Null
+    for x in entries { if follow_same(g(x, "item"), item) { held = x.clone() } }
+    if held.is_null() { return (same_list, []) }
+    let next = fits(FOLLOW_SEEN, state) ?? return (same_list, [])
+    let floor = std.num.max(count(held, "startedAt"), count(held, "observedAt"))
+    if at < floor && t(next, "state") != "merged" || dump(g(held, "last")) == dump(next) { return (same_list, []) }
+    let news: Vec<FollowNews> = []
+    let was = g(held, "last")
+    for event in follow_events(was, next) { if event != "removed" || !cancelling { news.push(FollowNews { item: item.clone(), event: event.clone(), directory: t(held, "directory") }) } }
+    let out: Vec<std.json.Value> = []
+    for x in entries {
+        if !follow_same(g(x, "item"), item) { out.push(x.clone()) }
+        else if t(next, "state") == "open" { out.push(with(with(x, "last", next), "observedAt", n(at))) }
+    }
+    (FollowStep { entries: out, changed: true }, news)
+}
+
+test "a followed pull request reports what happened to it once" {
+    let notice = obj([("context", obj([("provider", s("github")), ("instance", s("github.com")), ("accountId", s("a"))])), ("kind", s("change-request-merge")), ("input", obj([("method", s("squash"))])),
+        ("target", obj([("project", obj([("owner", s("acme")), ("name", s("widget"))])), ("number", n(3)), ("headSha", s("aa"))])), ("record", obj([("result", obj([("merged", b(false)), ("outcome", s("auto-merge"))]))]))])
+    let item = follow_item(notice)
+    let step = (try follow_after([], notice, item, "/p", 1000)).ok() ?? FollowStep { entries: [] }
+    assert step.changed && step.entries.len() == 1
+    let again = follow_list(follow_text(step.entries)) ?? []
+    assert again.len() == 1
+    let open = obj([("state", s("open")), ("headSha", s("aa")), ("checks", obj([("state", s("failure"))])), ("isInMergeQueue", b(false)), ("autoMergeRequest", .Null)])
+    let (_, early) = follow_seen(again, item, open, 500, false)
+    assert early.is_empty()
+    let (after, news) = follow_seen(again, item, open, 2000, false)
+    assert [x.event.clone() for x in news] == ["removed", "checks-failed"]
+    let (_, quiet) = follow_seen(after.entries, item, open, 3000, false)
+    assert quiet.is_empty()
+    let (gone_now, last) = follow_seen(after.entries, item, obj([("state", s("merged"))]), 1, false)
+    assert gone_now.entries.is_empty() && last.len() == 1
+}
+
+pub fn iso_ms(ms: u64) -> str {
+    let full = std.time.format_rfc3339(std.time.Timestamp { ns: ms.to_i64() * 1000000 })
+    let part = "${1000 + ms % 1000}"
+    "${full[0..19]}.${part[1..4]}Z"
+}

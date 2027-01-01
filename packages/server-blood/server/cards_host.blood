@@ -3,6 +3,8 @@ namespace server
 priv struct Cards {
     service: octracked.Service = octracked.Service {},
     opened: bool = false,
+    // The pull requests to follow were read from their file.
+    followed: bool = false,
     next: u64 = 0,
 }
 
@@ -31,7 +33,21 @@ priv fn cards_save(mut c: Cards, config: Access, now: u64) needs { std.sys.Fs, s
 }
 
 priv fn cards_tick(mut c: Cards, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64)
-    needs { http.SseHub, std.sys.Fs, std.os.Libc } {
+    needs { http.SseHub, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if !c.followed {
+        c.followed = true
+        let kept = follow_read(config)
+        if !kept.is_empty() && cards_open(mut c,config,now) { c.service.hold(follow_items(kept)); c.next = 0 }
+    }
+    let (touched,follows) = pages.with_mutex { mut p => (std.mem.replace(mut p.forge.touched,[]),std.mem.replace(mut p.forge.follows,.None)) }
+    if follows is .Some(items) && cards_open(mut c,config,now) { c.service.hold(items); c.next = 0 }
+    if c.opened {
+        for one in touched {
+            let provider = field_text(one,"provider")
+            if one.get_view("number").is_some() || one.get_view("identifier").is_some() { c.service.refresh_item(provider,one) } else { c.service.refresh_provider(provider) }
+            c.next = 0
+        }
+    }
     if !c.opened || now < c.next { return }
     c.next = now + 250
     for id in c.service.connections() {
@@ -52,6 +68,8 @@ priv fn cards_tick(mut c: Cards, config: Access, pages: std.sync.Shared<std.sync
                 c.service.disconnect(event.connection)
             }
         }
+        let heard = c.service.hear()
+        if !heard.is_empty() { follow_heard(config,pages,heard) }
     }
     if c.service.connections().is_empty() && !busy && !c.service.waiting() {
         c.next = std.u64.MAX

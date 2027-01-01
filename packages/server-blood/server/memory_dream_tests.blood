@@ -1,0 +1,23 @@
+namespace server
+
+test "a tidying session reports in its last line, and its model follows the saved settings" {
+    let rows = std.json.Value.parse(r#"[{"type":"idle","outcome":"succeeded"},{"type":"assistant","content":[{"type":"text","text":"DREAM later\nDREAM {\"project\": 2, \"global\": -1, \"toDocs\": [\"a\", \"b\"]} end"}]}]"#)?
+    assert dream_failure(rows).is_empty()
+    let said = dream_report(rows)
+    assert said.project == 2 && said.global == 0 && said.docs == ["a", "b"]
+    assert dream_failure(std.json.Value.parse(r#"[{"type":"idle","outcome":"failed","error":{"message":"No credit"}}]"#)?) == "No credit"
+    assert dream_failure(queue_list([])) == "The model never answered"
+    let settings = std.json.Value.parse(r#"{"agentMemoryDreamingModel":"","defaultModel":"a/b/c","defaultVariant":"high","chatsDefaultModel":"openchamber/auto"}"#)?
+    let row = std.json.Value.parse(r#"{"defaultModel":"a/b/c"}"#)?
+    assert dream_model(settings, row, false).encode() == r#"{"providerID":"a","id":"b/c","variant":"high"}"#
+    assert dream_model(settings, std.json.Value.parse(r#"{"defaultModel":"x/y"}"#)?, false).encode() == r#"{"providerID":"x","id":"y"}"#
+    assert dream_model(settings, .Null, true).is_null()
+    let chosen = page_set(settings, "agentMemoryDreamingModel", .Str("m/n"))
+    assert dream_model(page_set(chosen, "agentMemoryDreamingVariant", .Str("low")), row, false).encode() == r#"{"providerID":"m","id":"n","variant":"low"}"#
+}
+
+test "memory of an account waits for its first round" {
+    for (row, ready) in [("null", true), (r#"{"state":"idle","lastSyncedAt":null}"#, false), (r#"{"state":"error","lastSyncedAt":5}"#, true), (r#"{"state":"retired","lastSyncedAt":null}"#, true)] {
+        assert dream_settled(std.json.Value.parse("{\"namespaces\":{\"memory\":$row}}")?) == ready
+    }
+}

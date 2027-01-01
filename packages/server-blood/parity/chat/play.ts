@@ -137,6 +137,8 @@ export class Names {
       .replace(/\bses_[A-Za-z0-9]{12,}\b/g, (all) => this.chosen.get(all) ?? all)
       .replace(/\b(msg|ses|frm|per|evt|prt)_(?!stub|scene)[A-Za-z0-9]{12,}\b/g, (all, kind: string) => this.name(kind, all))
       .replace(/\bevt_stub\d+/g, (all) => this.name('event', all))
+      // A start of a process, written down with the boot of this computer.
+      .replace(/\blinux:[0-9a-f-]{36}:\d+/g, '<process>')
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (all) => this.name('uuid', all))
       .replace(/(?<=\/api\/hooks\/)[\w-]{22}/g, (all) => this.name('hook', all))
       .replace(/\b(wf)_[A-Za-z0-9]{16}\b/g, (all, kind: string) => this.name(kind, all))

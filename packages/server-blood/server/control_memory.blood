@@ -25,7 +25,12 @@ priv fn control_memory(call: occaller.Call, config: Access, meta: http.RequestMe
     if !ctx.project_id.is_empty() { ctx.storage_id = memory_key(config, folder) }
     let fresh = if call.action == "memory.save" { memory_uuid() } else { "" }
     if !call_live(pages,meta) { return problem(401,"Unauthorized") }
-    let reply = provide { MemoryWords } { ocmemory.control(ctx,call.action,call.input,fresh) }
+    // A tidying pass may change only the memories it took.
+    page_wait(pages, MEMORY_TURN)
+    defer page_done(pages, MEMORY_TURN)
+    let passes = pages.with_mutex { mut p => std.mem.replace(mut p.dreams, ocmemory.Passes.new()) }
+    let reply = provide { MemoryWords } { ocmemory.control(ctx,call.action,call.input,fresh,call.session,mut passes) }
+    pages.with_mutex { mut p => p.dreams = move passes }
     if reply.changed {
         pages.with_mutex { mut p =>
             if ocknowledge.clean(field_text(call.input,"scope")) == "global" { p.global_memory_changed = true }

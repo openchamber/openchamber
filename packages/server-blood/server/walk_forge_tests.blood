@@ -1,0 +1,60 @@
+namespace server
+
+// The answers of a provider, by address. Anything else is missing.
+priv layer ForgePages(pages: Map<str,str>): WalkForge {
+    fn get(path: str, _accept: str) -> WalkPage {
+        let .Some(text) = pages.lookup(path) else { return WalkPage { status: 404, body: walk_bytes(std.bytes.of_str("{\"message\":\"Not Found\"}")) } }
+        WalkPage { status: 200, body: walk_bytes(std.bytes.of_str(text)) }
+    }
+}
+
+priv fn forge_case(provider: str) -> ScmBinding {
+    ScmBinding { provider: provider.clone(), instance: "", directory: "/p", repositoryId: "r", primaryRemote: "origin",
+        bindingRevision: 1, accountId: "a", owner: "o", repo: "r" }
+}
+
+test "a pull request is read from its own network, and GitHub's answer must be a diff" {
+    let pages: Map<str,str> = Map.new()
+    pages.insert("/repos/o/r/pulls/4","diff --git a/x b/x\n")
+    pages.insert("/repos/o/r","{\"parent\":{\"full_name\":\"Up/r\"}}")
+    pages.insert("/repos/up/r/pulls/4","oops")
+    let github = forge_case("github")
+    provide { ForgePages(pages) } {
+        let own = try walk_forge_patch(github,std.json.Value.parse("{\"number\":4,\"sourceRepo\":null}") ?? .Null)
+        assert(own is .Ok(text) && text == "diff --git a/x b/x\n")
+        let parent = try walk_forge_patch(github,std.json.Value.parse("{\"number\":4,\"sourceRepo\":{\"owner\":\"up\",\"repo\":\"r\"}}") ?? .Null)
+        assert(parent is .Err(a) && a.reply.body.contains("invalid pull request diff"))
+        let other = try walk_forge_patch(github,std.json.Value.parse("{\"number\":4,\"sourceRepo\":{\"owner\":\"x\",\"repo\":\"r\"}}") ?? .Null)
+        assert(other is .Err(b) && b.reply.status == 409 && b.reply.body.contains("PULL_REQUEST_REPOSITORY_MISMATCH"))
+        let linked = try walk_forge_patch(github,std.json.Value.parse("{\"number\":4,\"context\":{\"linked\":true},\"sourceRepo\":{\"owner\":\"x\",\"repo\":\"r\"}}") ?? .Null)
+        assert(linked is .Err(c) && c.reply.status == 404)
+    }
+}
+
+test "GitLab hunks get a Git header and a Gerrit mail loses its message and signature" {
+    let row = std.json.Value.parse("{\"old_path\":\"a\",\"new_path\":\"b\",\"renamed_file\":true,\"diff\":\"@@ -1 +1 @@\\n-x\\n+y\"}") ?? .Null
+    assert(walk_gitlab_file(row) == .Some("diff --git a/a b/b\nrename from a\nrename to b\n--- a/a\n+++ b/b\n@@ -1 +1 @@\n-x\n+y\n"))
+    assert(walk_mail_diff("From x\n\n---\ndiff --git a/a b/a\n@@ -1 +1 @@\n-x\n+y\n-- \n2.40.1\n\n") == "diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+y\n")
+}
+
+test "a file is read at the merge base and at the head" {
+    let (base,head,fork) = ("1111111111111111111111111111111111111111","2222222222222222222222222222222222222222","3333333333333333333333333333333333333333")
+    let pages: Map<str,str> = Map.new()
+    pages.insert("/repos/o/r/pulls/4","{\"head\":{\"sha\":\"$head\"},\"base\":{\"sha\":\"$base\"}}")
+    pages.insert("/repos/o/r/compare/$base...$head","{\"merge_base_commit\":{\"sha\":\"$fork\"}}")
+    pages.insert("/repos/o/r/contents/d%2Fold?ref=$fork","before")
+    pages.insert("/repos/o/r/contents/d%2Fnew?ref=$head","after")
+    provide { ForgePages(pages) } {
+        let ask = std.json.Value.parse("{\"number\":4,\"path\":\"d/new\",\"previousPath\":\"d/old\",\"status\":\"R\"}") ?? .Null
+        let found = try walk_forge_file(forge_case("github"),ask)
+        assert(found is .Ok(doc) && field_text(doc,"original") == "before" && field_text(doc,"modified") == "after")
+    }
+}
+
+test "one server has one name" {
+    assert(walk_instance("github","https://GitHub.com/") == .Some("github.com"))
+    assert(walk_instance("github","github.com:8443").is_none() && walk_instance("gitlab","http://gitlab.com").is_none())
+    assert(walk_instance("gitlab","gitlab.com") == .Some("https://gitlab.com"))
+    assert(walk_instance("gitea","http://127.0.0.1:3000/") == .Some("http://127.0.0.1:3000"))
+    assert(walk_host("git@github.com:o/r.git") == "github.com")
+}

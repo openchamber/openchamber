@@ -59,17 +59,28 @@ priv fn system_text(tag: str, preferences: str) -> str {
     move s
 }
 
-priv fn outline(w: Walkthrough) -> str {
+priv fn outline(w: std.json.Value) -> Result<str,str> {
+    let chapters: Vec<str> = []
+    for c in rows(w,"chapters") {
+        if c.is_null() { return .Err("Cannot read properties of null (reading 'stops')") }
+        let stops = get(c,"stops")
+        if !stops.is_array() && !(stops is .Null | .Bool(false)) && stops != .Str("") {
+            return .Err("(chapter.stops || []).map is not a function")
+        }
+        let lines: Vec<str> = []
+        for stop in rows(c,"stops") {
+            if stop.is_null() { return .Err("Cannot read properties of null (reading 'title')") }
+            lines.push("  - ${js(field(stop,"title"))}: ${js(field(stop,"prose"))}")
+        }
+        let blurb = js(field(c,"blurb"))
+        let tail = if blurb == "" || blurb == "undefined" || blurb == "null" { "" } else { " — $blurb" }
+        chapters.push("- ${js(field(c,"title"))}$tail\n${std.text.join(lines,"\n")}")
+    }
+    if chapters.is_empty() { return .Ok("") }
     let s = "\nA previous walkthrough of an earlier state of this change is below. The code has moved on since it was written, so its anchors are gone — deliberately, so you re-anchor everything against the current digest."
     s.push("\n\nDerive the paths and stops from the current digest first. Reuse previous wording only where the current patches support it. The previous outline is not evidence.")
-    s.push("\n\nPrevious walkthrough — \"${w.title}\":")
-    for c in w.chapters {
-        s.push("\n- ${c.title}")
-        if c.blurb != "" { s.push(" — ${c.blurb}") }
-        for stop in c.stops { s.push("\n  - ${stop.title}: ${stop.prose}") }
-    }
-    s.push("\n")
-    move s
+    s.push("\n\nPrevious walkthrough — \"${js(field(w,"title"))}\":\n${std.text.join(chapters,"\n")}\n")
+    .Ok(s)
 }
 
 priv fn prompt(src: Source, d: Digest, previous: str) -> str {

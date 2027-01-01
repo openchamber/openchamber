@@ -1,0 +1,361 @@
+namespace ocforge
+
+// Saved sign-ins: github.com in github-auth.json, every other address in
+// source-control-auth.json. In memory both are { provider: { instances } }.
+priv const GITHUB_FILE: str = "github-auth.json"
+priv const SOURCE_FILE: str = "source-control-auth.json"
+priv const RENEW_MARGIN: u64 = 300000
+
+priv fn bad_source() -> Fail { err("Source control auth storage is invalid", "INVALID_SOURCE_CONTROL_AUTH") }
+priv fn bad_github() -> Fail { err("GitHub auth storage is invalid", "INVALID_GITHUB_AUTH") }
+priv fn blank_instance() -> std.json.Value {
+    obj([("activeCredentialId", .Null), ("credentials", list([])), ("cliDisabled", b(false)), ("cliActive", b(false))])
+}
+pub fn valid_text(v: std.json.Value) -> bool {
+    let x = text(v)
+    is_text(v) && !x.is_empty() && trim(x) == x && !broken_line(x)
+}
+pub fn only_keys(v: std.json.Value, required: Vec<str>, optional: Vec<str>) -> bool {
+    if !v.is_object() { return false }
+    for key in required { if !has(v, key) { return false } }
+    for key in names(v) { if !required.contains(key) && !optional.contains(key) { return false } }
+    true
+}
+
+priv fn stored_user(v: std.json.Value, provider: str) -> Option<std.json.Value> {
+    let id = g(v, "id")
+    let extension = provider.starts_with("ext-")
+    let valid = if extension { is_int(id) && (int(id) ?? 0) > 0 || is_text(id) && !text(id).is_empty() && units(text(id)) <= 256 } else { is_int(id) }
+    if !valid || !valid_text(g(v, "login")) || !only_keys(v, ["id", "login"], ["avatarUrl", "name", "email"]) { return .None }
+    let out = obj([("id", id), ("login", g(v, "login"))])
+    for key in ["avatarUrl", "name", "email"] {
+        let value = g(v, key)
+        if !gone(value) && !value.is_str() { return .None }
+        if is_text(value) { out = with(out, key, value) }
+    }
+    .Some(out)
+}
+
+// A credential as it is written, or None when the file is damaged.
+priv fn stored_credential(v: std.json.Value, provider: str, key: str) -> Option<std.json.Value> {
+    let github = provider == "github"
+    let extension = provider.starts_with("ext-")
+    let secret = if github { "accessToken" } else { "token" }
+    let required: Vec<str> = ["credentialId", "revision", "providerUserId", secret.clone(), "user", "source", "scope", "status"]
+    if github { required.push("tokenType"); required.push("createdAt") }
+    if !only_keys(v, required, if github { ["invalidReason"] } else { ["invalidReason", "refreshToken", "expiresAt"] }) { return .None }
+    let source = t(v, "source")
+    let status = t(v, "status")
+    if !valid_text(g(v, "credentialId")) || !safe_int(g(v, "revision"), 1) || !(extension || valid_text(g(v, "providerUserId"))) ||
+        !valid_text(g(v, secret)) || !is_text(g(v, "scope")) || source != "oauth" && source != "pat" ||
+        status != "valid" && status != "invalid" { return .None }
+    if github && (!valid_text(g(v, "tokenType")) || (g(v, "createdAt").as_f64() ?? -1.0) < 0.0) { return .None }
+    let user = stored_user(g(v, "user"), provider) ?? return .None
+    if "$key#${show(g(user, "id"))}" != t(v, "providerUserId") { return .None }
+    let reason = g(v, "invalidReason")
+    if !is_undef(reason) && (!valid_text(reason) || status == "valid") { return .None }
+    if !is_undef(g(v, "refreshToken")) && (source != "oauth" || !valid_text(g(v, "refreshToken"))) { return .None }
+    if !is_undef(g(v, "expiresAt")) && !safe_int(g(v, "expiresAt"), 0) { return .None }
+    let out: Vec<(str, std.json.Value)> = []
+    let order: Vec<str> = if github { ["credentialId", "revision", "providerUserId", "accessToken", "scope", "tokenType", "createdAt", "user", "source", "status", "invalidReason"] }
+        else { ["credentialId", "revision", "providerUserId", "token", "user", "source", "scope", "status", "invalidReason", "refreshToken", "expiresAt"] }
+    for name in order { out.push((name.clone(), if name == "user" { user.clone() } else { g(v, name) })) }
+    .Some(obj(out))
+}
+
+priv fn stored_instances(raw: std.json.Value, provider: str, ssh: bool) -> Option<std.json.Value> {
+    if !raw.is_object() { return .None }
+    let out = obj([])
+    for key in names(raw) {
+        let v = g(raw, key)
+        if provider == "github" { if !valid_text(s(key)) { return .None } }
+        else if (origin_instance(key, provider, true) ?? "") != key { return .None }
+        let optional: Vec<str> = ["cliLogin"]
+        if ssh { optional.push("sshUrl") }
+        if !only_keys(v, ["activeCredentialId", "credentials", "cliDisabled", "cliActive"], optional) { return .None }
+        let active = g(v, "activeCredentialId")
+        let login = g(v, "cliLogin")
+        if !(active.is_null() || valid_text(active)) || !g(v, "credentials").is_array() || !g(v, "cliDisabled").is_bool() ||
+            !g(v, "cliActive").is_bool() || !(gone(login) || valid_text(login)) || flag(v, "cliDisabled") && flag(v, "cliActive") { return .None }
+        let address = g(v, "sshUrl")
+        if !is_undef(address) && (!is_text(address) || (normalize_ssh(text(address), "SSH") ?? "") != text(address)) { return .None }
+        let credentials: Vec<std.json.Value> = []
+        let seen: Set<str> = Set.new()
+        for row in arr(g(v, "credentials")) {
+            let one = stored_credential(row, provider, key) ?? return .None
+            if !seen.insert(t(one, "credentialId")) { return .None }
+            credentials.push(one)
+        }
+        if !active.is_null() && !seen.contains(text(active)) { return .None }
+        out = with(out, key, obj([("activeCredentialId", active), ("credentials", list(credentials)), ("cliDisabled", g(v, "cliDisabled")),
+            ("cliActive", g(v, "cliActive")), ("cliLogin", if gone(login) { undef() } else { login }), ("sshUrl", address)]))
+    }
+    .Some(out)
+}
+
+priv fn section_of(v: std.json.Value, provider: str, ssh: bool) -> std.json.Value fails { Fail } {
+    if !only_keys(v, ["instances"], []) { fail bad_source() }
+    obj([("instances", stored_instances(g(v, "instances"), provider, ssh) ?? fail bad_source())])
+}
+
+// Providers beyond GitHub and GitLab stay as they were read until one is used.
+priv fn source_state() -> std.json.Value needs { Host } fails { Fail } {
+    let .Some(raw) = Host.load(SOURCE_FILE)? else { return obj([("gitlab", obj([("instances", obj([]))])), ("github", obj([("instances", obj([]))]))]) }
+    let v = std.json.Value.parse(raw) ?? fail bad_source()
+    let version = int(g(v, "version")) ?? 0
+    let sections = g(v, "providers")
+    if version == 2 {
+        if !only_keys(sections, ["gitlab"], []) { fail bad_source() }
+        return obj([("gitlab", section_of(g(sections, "gitlab"), "gitlab", false)?), ("github", obj([("instances", obj([]))]))])
+    }
+    if !only_keys(v, ["version", "providers"], []) || version < 3 || version > 5 || !has(sections, "gitlab") || !has(sections, "github") { fail bad_source() }
+    let ssh = version == 5
+    let out = obj([("gitlab", section_of(g(sections, "gitlab"), "gitlab", ssh)?), ("github", section_of(g(sections, "github"), "github", ssh)?)])
+    for id in names(sections) {
+        if id == "gitlab" || id == "github" { continue }
+        if version == 3 || !is_provider_id(id) || !g(sections, id).is_object() { fail bad_source() }
+        out = with(out, id, g(sections, id))
+    }
+    with(out, "", b(ssh))
+}
+
+priv fn source_text(state: std.json.Value) -> str {
+    let extras: Vec<str> = []
+    for id in names(state) {
+        if id.is_empty() || id == "gitlab" || id == "github" { continue }
+        let v = g(state, id)
+        if only_keys(v, ["instances"], []) && g(v, "instances").is_object() && g(v, "instances").len() == 0 { continue }
+        extras.push(id.clone())
+    }
+    let providers = obj([("gitlab", g(state, "gitlab")), ("github", g(state, "github"))])
+    for id in extras { providers = with(providers, id, g(state, id)) }
+    let ssh = false
+    for id in names(providers) {
+        for origin in names(gg(providers, "$id.instances")) { if has(g(gg(providers, "$id.instances"), origin), "sshUrl") { ssh = true } }
+    }
+    let version: u64 = if ssh { 5 } else if !extras.is_empty() { 4 } else { 3 }
+    if version == 3 && gg(state, "github.instances").len() == 0 { return "${pretty(obj([("version", n(2)), ("providers", without(providers, "github"))]))}\n" }
+    "${pretty(obj([("version", n(version)), ("providers", providers)]))}\n"
+}
+
+priv fn legacy_credential(v: std.json.Value) -> Option<std.json.Value> {
+    let user = g(v, "user")
+    if !valid_text(g(v, "accessToken")) || !user.is_object() || !is_int(g(user, "id")) || !valid_text(g(user, "login")) { return .None }
+    let kept = obj([("id", g(user, "id")), ("login", g(user, "login"))])
+    for key in ["avatarUrl", "name", "email"] {
+        if !gone(g(user, key)) && !is_text(g(user, key)) { return .None }
+        if is_text(g(user, key)) { kept = with(kept, key, g(user, key)) }
+    }
+    let id = s("github.com#${show(g(user, "id"))}")
+    let invalid = t(v, "status") == "invalid"
+    let born = g(v, "createdAt")
+    .Some(obj([("credentialId", id.clone()), ("revision", n(1)), ("providerUserId", id), ("accessToken", g(v, "accessToken")), ("scope", s(t(v, "scope"))),
+        ("tokenType", if valid_text(g(v, "tokenType")) { g(v, "tokenType") } else { s("bearer") }), ("createdAt", if (born.as_f64() ?? -1.0) >= 0.0 { born } else { n(0) }),
+        ("user", kept), ("source", s(if t(v, "source") == "pat" { "pat" } else { "oauth" })), ("status", s(if invalid { "invalid" } else { "valid" })),
+        ("invalidReason", if !invalid { undef() } else if valid_text(g(v, "invalidReason")) { g(v, "invalidReason") } else { s("unauthorized") }),
+        ("current", b(flag(v, "current")))]))
+}
+
+priv fn github_state() -> std.json.Value needs { Host } fails { Fail } {
+    let empty = obj([("github", obj([("instances", obj([]))]))])
+    let .Some(raw) = Host.load(GITHUB_FILE)? else { return empty }
+    let v = std.json.Value.parse(raw) ?? fail bad_github()
+    if v.is_object() && has(v, "version") {
+        let instances = g(v, "instances")
+        if int(g(v, "version")) == .Some(2) {
+            if !only_keys(v, ["version", "activeCredentialId", "credentials"], ["cliLogin"]) { fail bad_github() }
+            instances = obj([("github.com", spread(without(v, "version"), obj([("cliDisabled", b(false)), ("cliActive", b(false))])))])
+        } else if int(g(v, "version")) != .Some(3) || !only_keys(v, ["version", "instances"], []) { fail bad_github() }
+        for host in names(instances) { if lower(trim(host)) != host { fail bad_github() } }
+        return obj([("github", obj([("instances", stored_instances(instances, "github", false) ?? fail bad_github())]))])
+    }
+    let picked: Vec<std.json.Value> = []
+    let rows: Vec<std.json.Value> = if v.is_array() { arr(v) } else { [v.clone()] }
+    for row in rows {
+        let one = legacy_credential(row) ?? fail bad_github()
+        let found: u64 = picked.len()
+        for i in 0..picked.len() { if t(picked[i], "providerUserId") == t(one, "providerUserId") { found = i } }
+        if found == picked.len() { picked.push(one) }
+        else if flag(one, "current") || !flag(picked[found], "current") && (g(one, "createdAt").as_f64() ?? 0.0) >= (g(picked[found], "createdAt").as_f64() ?? 0.0) { picked[found] = one }
+    }
+    if v.is_array() && v.len() == 0 { Host.save(GITHUB_FILE, github_text(empty))?; return empty }
+    let active = ""
+    for row in picked { if active.is_empty() && flag(row, "current") { active = t(row, "credentialId") } }
+    for row in picked { if active.is_empty() && t(row, "status") == "valid" { active = t(row, "credentialId") } }
+    if active.is_empty() && !picked.is_empty() { active = t(picked[0], "credentialId") }
+    let state = obj([("github", obj([("instances", obj([("github.com", obj([("activeCredentialId", text_or_null(active)),
+        ("credentials", list([without(x, "current") for x in picked])), ("cliDisabled", b(false)), ("cliActive", b(false))]))]))]))])
+    Host.save(GITHUB_FILE, github_text(state))?
+    state
+}
+
+priv fn github_text(state: std.json.Value) -> str {
+    let instances = gg(state, "github.instances")
+    let one = or(g(instances, "github.com"), blank_instance())
+    let simple = !flag(one, "cliDisabled") && !flag(one, "cliActive") && !has(one, "cliLogin")
+    for host in names(instances) { if host != "github.com" { simple = false } }
+    if simple { return "${pretty(obj([("version", n(2)), ("activeCredentialId", g(one, "activeCredentialId")), ("credentials", g(one, "credentials"))]))}\n" }
+    "${pretty(obj([("version", n(3)), ("instances", instances)]))}\n"
+}
+
+priv fn auth_file(provider: str, instance: str) -> str { if provider == "github" && instance == "github.com" { GITHUB_FILE } else { SOURCE_FILE } }
+
+priv fn auth_state(file: str, provider: str) -> std.json.Value needs { Host } fails { Fail } {
+    if file == GITHUB_FILE { return github_state()? }
+    let state = source_state()?
+    if provider != "gitlab" && provider != "github" && has(state, provider) {
+        state = with(state, provider, section_of(g(state, provider), provider, flag(state, ""))?)
+    }
+    state
+}
+
+// Every saved instance of a provider: { address: instance }.
+pub fn auth_instances(provider: str, file: str = SOURCE_FILE) -> std.json.Value needs { Host } fails { Fail } {
+    Host.lock(file)?
+    defer Host.unlock(file)
+    let state = auth_state(file, provider)?
+    or(gg(state, "$provider.instances"), obj([]))
+}
+pub fn auth_instance(provider: str, instance: str) -> std.json.Value needs { Host } fails { Fail } {
+    or(g(auth_instances(provider, auth_file(provider, instance))?, instance), blank_instance())
+}
+
+pub struct Change {
+    pub changed: bool = false
+    pub value: std.json.Value = .Null
+}
+pub fn kept(value: std.json.Value) -> Change { Change { value: value.clone() } }
+pub fn changed(value: std.json.Value) -> Change { Change { changed: true, value: value.clone() } }
+
+pub fn auth_change(provider: str, instance: str, op: (mut std.json.Value) -> Change) -> std.json.Value needs { Host } fails { Fail } {
+    let file = auth_file(provider, instance)
+    Host.lock(file)?
+    defer Host.unlock(file)
+    let state = auth_state(file, provider)?
+    let section = or(g(state, provider), obj([("instances", obj([]))]))
+    let instances = g(section, "instances")
+    let one = or(g(instances, instance), blank_instance())
+    let done = op(mut one)
+    if !done.changed { return done.value }
+    let idle = g(one, "credentials").len() == 0 && !flag(one, "cliDisabled") && !flag(one, "cliActive") && !has(one, "sshUrl")
+    instances = if idle { without(instances, instance) } else { with(instances, instance, one) }
+    state = with(state, provider, obj([("instances", instances)]))
+    Host.save(file, if file == GITHUB_FILE { github_text(state) } else { source_text(state) })?
+    done.value
+}
+
+pub fn credential_in(one: std.json.Value, id: str) -> std.json.Value {
+    for row in arr(g(one, "credentials")) { if t(row, "credentialId") == id { return row.clone() } }
+    undef()
+}
+priv fn choose_active(one: std.json.Value) -> std.json.Value {
+    if t(credential_in(one, t(one, "activeCredentialId")), "status") == "valid" { return one.clone() }
+    let rows = arr(g(one, "credentials"))
+    for row in rows { if t(row, "status") == "valid" { return with(one, "activeCredentialId", g(row, "credentialId")) } }
+    with(one, "activeCredentialId", if rows.is_empty() { .Null } else { g(rows[0], "credentialId") })
+}
+
+pub struct Login {
+    pub token: str
+    pub user: std.json.Value
+    pub source: str = "pat"
+    pub scope: str = ""
+    pub token_type: str = "bearer"
+    pub refresh: str = ""
+    // Seconds.
+    pub expires_in: f64 = 0.0
+}
+
+// Returns the saved credential.
+pub fn auth_add(provider: str, instance: str, login: Login) -> std.json.Value needs { Host } fails { Fail } {
+    let github = provider == "github"
+    let refused = if github && instance == "github.com" { bad_github() } else { bad_source() }
+    let user = login.user.clone()
+    for key in names(login.user) { if gone(g(user, key)) { user = without(user, key) } }
+    if github && instance == "github.com" {
+        if !valid_text(s(login.token)) { fail err("Valid GitHub credential is required") }
+        user = obj([("id", g(user, "id")), ("login", g(user, "login")), ("avatarUrl", g(user, "avatarUrl")), ("name", g(user, "name")), ("email", g(user, "email"))])
+    } else if !valid_text(s(login.token)) { fail refused }
+    user = stored_user(user, provider) ?? fail refused
+    let now = Host.now()
+    let id = s("occred:v1:$provider:${uuid()}:r1")
+    let who = s("$instance#${show(g(user, "id"))}")
+    let row = if github {
+        obj([("credentialId", id.clone()), ("revision", n(1)), ("providerUserId", who), ("accessToken", s(login.token)), ("scope", s(login.scope)),
+            ("tokenType", s(if login.token_type.is_empty() { "bearer" } else { login.token_type })), ("createdAt", n(now)), ("user", user),
+            ("source", s(login.source)), ("status", s("valid"))])
+    } else {
+        obj([("credentialId", id.clone()), ("revision", n(1)), ("providerUserId", who), ("token", s(login.token)), ("user", user), ("source", s(login.source)),
+            ("scope", s(login.scope)), ("status", s("valid")), ("refreshToken", if login.source == "oauth" && valid_text(s(login.refresh)) { s(login.refresh) } else { undef() }),
+            ("expiresAt", if login.source == "oauth" && login.expires_in > 0.0 { n(now + (login.expires_in * 1000.0).to_u64()) } else { undef() })])
+    }
+    auth_change(provider, instance) { mut one =>
+        let rows = arr(g(one, "credentials"))
+        rows.push(row.clone())
+        one = without(with(with(with(one, "credentials", list(rows)), "activeCredentialId", id), "cliActive", b(false)), "cliLogin")
+        changed(row)
+    }?
+}
+
+pub fn auth_activate(provider: str, instance: str, id: str) -> bool needs { Host } fails { Fail } {
+    auth_change(provider, instance) { mut one =>
+        if t(credential_in(one, id), "status") != "valid" { return kept(b(false)) }
+        let moved = t(one, "activeCredentialId") != id || flag(one, "cliActive")
+        one = with(with(one, "activeCredentialId", s(id)), "cliActive", b(false))
+        if provider == "github" { one = without(one, "cliLogin") }
+        Change { changed: moved, value: b(true) }
+    }?.as_bool() == .Some(true)
+}
+
+pub fn auth_remove(provider: str, instance: str, id: str) -> bool needs { Host } fails { Fail } {
+    auth_change(provider, instance) { mut one =>
+        let row = credential_in(one, id)
+        if is_undef(row) { return kept(b(false)) }
+        let rows = arr(g(one, "credentials")).filter { x => t(x, "credentialId") != id }
+        one = choose_active(with(one, "credentials", list(rows)))
+        // Enterprise GitHub reports only a working account as removed.
+        changed(b(provider != "github" || instance == "github.com" || t(row, "status") == "valid"))
+    }?.as_bool() == .Some(true)
+}
+
+pub fn auth_invalid(provider: str, instance: str, id: str, reason: str = "unauthorized") -> bool needs { Host } fails { Fail } {
+    auth_change(provider, instance) { mut one =>
+        let row = credential_in(one, id)
+        if is_undef(row) || t(row, "status") == "invalid" && t(row, "invalidReason") == reason { return kept(b(false)) }
+        let rows: Vec<std.json.Value> = []
+        for x in arr(g(one, "credentials")) {
+            rows.push(if t(x, "credentialId") == id { with(with(x, "status", s("invalid")), "invalidReason", s(if valid_text(s(reason)) { reason } else { "unauthorized" })) } else { x.clone() })
+        }
+        one = choose_active(with(one, "credentials", list(rows)))
+        changed(b(true))
+    }?.as_bool() == .Some(true)
+}
+
+// Empty removes the address.
+pub fn auth_ssh(provider: str, instance: str, address: str) needs { Host } fails { Fail } {
+    auth_change(provider, instance) { mut one =>
+        let moved = t(one, "sshUrl") != address
+        one = with(one, "sshUrl", text_or_undef(address))
+        Change { changed: moved }
+    }?
+    ()
+}
+pub fn auth_cli_disabled(provider: str, instance: str, disabled: bool) -> bool needs { Host } fails { Fail } {
+    auth_change(provider, instance) { mut one =>
+        let active = !disabled && flag(one, "cliActive")
+        let login = if disabled { undef() } else { g(one, "cliLogin") }
+        let moved = flag(one, "cliDisabled") != disabled || flag(one, "cliActive") != active || t(one, "cliLogin") != text(login)
+        one = with(with(with(one, "cliDisabled", b(disabled)), "cliActive", b(active)), "cliLogin", login)
+        Change { changed: moved, value: b(disabled) }
+    }?.as_bool() == .Some(true)
+}
+// An undefined login keeps the one chosen before.
+pub fn auth_cli_active(provider: str, instance: str, active: bool, login: std.json.Value = undef()) -> bool needs { Host } fails { Fail } {
+    auth_change(provider, instance) { mut one =>
+        let next = active && !flag(one, "cliDisabled")
+        let name = if !next || provider != "github" { undef() } else if is_undef(login) { g(one, "cliLogin") } else if valid_text(login) { login.clone() } else { undef() }
+        let moved = flag(one, "cliActive") != next || t(one, "cliLogin") != text(name)
+        one = with(with(one, "cliActive", b(next)), "cliLogin", name)
+        Change { changed: moved, value: b(next) }
+    }?.as_bool() == .Some(true)
+}

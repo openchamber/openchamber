@@ -274,7 +274,7 @@ priv layer OwnedWorker(config: Access,
         }
         if managed_local(meta.route_id) { return image_local_request(config,pages,changed,gate,writer,meta,req) }
         if ochandoff.has_binding() {
-            if account_worker_route(req.route_id) { return image_bound_request(config,gate,writer,book,meta,req) }
+            if account_worker_route(req.route_id) { return image_bound_request(config,gate,writer,book,meta,mut req) }
             if req.route_id == 1548 || req.route_id == 1549 {
                 return .Reply(writer.with_mutex { mut host => page_answer_read_request(config,req,mut host.page_answers) })
             }

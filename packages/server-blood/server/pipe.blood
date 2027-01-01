@@ -15,6 +15,8 @@ priv struct BrowserPipe {
 priv struct Pages {
     priv render_port: u16 = 0,
     priv npm: Map<str, NpmSaved> = Map.new(),
+    // See forge_host.blood.
+    priv forge: ForgeMemory = ForgeMemory {},
     priv modes: ModeWork = ModeWork {},
     // The Core whose agents have openchamber_secret now.
     priv secret_port: u16 = 0,
@@ -76,6 +78,8 @@ priv struct Pages {
     priv linear_events: Vec<str> = [],
     priv card_job: Option<CardJob> = .None,
     priv cards_changed: bool = false,
+    // When this server first told of its pull request watches.
+    priv pulls_since: u64 = 0,
     // What a chat did that may have cost something, with its session. An empty kind is a new connection.
     priv usage_events: Vec<(str, str)> = [],
     // Chats whose agents may have runs of project actions: true once the chat is gone.
@@ -98,7 +102,7 @@ priv struct Pages {
     priv tool_streams: Map<u64, ToolStream> = Map.new(),
     priv notice_streams: Map<u64, NoticeStream> = Map.new(),
     // Merge frames wait for the reactor to check window visibility before delivery.
-    priv merge_notices: Vec<(str,bool)> = [],
+    priv merge_notices: Vec<MergeNotice> = [],
     // For the event WebSocket, where windows read notices.
     priv notice_frames: Vec<str> = [],
     priv admission: HostAdmission = HostAdmission {},
@@ -114,9 +118,12 @@ priv struct Pages {
     priv goal_busy: bool = false,
     // Unlike review events these also go to /api/openchamber/events.
     priv routing_events: Vec<str> = [],
+    priv dreams: ocmemory.Passes = ocmemory.Passes.new(),
     priv safety_seen: Vec<SafetySeen> = [],
     priv identities: Identities = Identities {},
     priv page_work: PageWork = PageWork {},
+    // Shared pages and publications that are being changed right now.
+    priv page_turns: Set<str> = Set.new(),
     // For the global stream alone.
     priv socket_events: Vec<str> = [],
     // The same for events of one folder: the folder and the event.

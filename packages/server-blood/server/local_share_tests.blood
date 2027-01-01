@@ -23,15 +23,13 @@ test "a view clears only its own standalone share answer and the desktop frame g
     }
 }
 
-test "the same PIN answer keeps its Core id until admission and cannot be labelled verified" {
-    let group = std.json.Value.parse(r#"{"sessionId":"ses_sender","callId":"call_a","title":"Question"}"#)?
-    let row = std.json.Value.parse(r#"{"shareId":"QMXhT1DwWmv1lD7Hl6TQZA","recipientId":"r1","label":"A","status":"open"}"#)?
-    let state = std.json.Value.parse(r#"{"status":"answered","answer":{"v":1,"summary":" Reply ","data":{}}}"#)?
-    let .Some(item) = pin_observed(row,state) else { assert false; return }
-    assert pin_observed(row,state) == .Some(item.clone())
-    let message = page_message(group,item,.Null)
-    assert field_text(queue_value(message,"body"),"text").contains("verified=\"false\"")
-    assert field_text(message,"summary") == "Reply"
-    let .Some(saved) = page_receipted(group,item,.Null,message) else { assert false; return }
-    assert page_receipted(group,saved,.Null,message).is_none()
+test "answers to a plan and a message read as comments and a reply, without markup of their own" {
+    let row = std.json.Value.parse(r#"{"recipientId":"r1","label":"A","delivery":{"messageId":"msg_a","delivered":false},"answer":{"summary":"","data":{"comments":[{"stepId":"s1","text":" <b>no</b> "},{"stepId":"x","text":"y"}]}}}"#)?
+    let group = std.json.Value.parse(r#"{"sessionId":"ses_sender","callId":"call_a","title":"Q","kind":"plan","plan":[{"id":"s1","title":"First"}]}"#)?
+    let text = field_text(queue_value(page_message(group,row,.Null),"body"),"text")
+    assert text.contains("verified=\"false\"") && text.contains("Summary: (none)\nComments by step:\n- \"s1\" \"First\": \"\\u003cb>no\\u003c/b>\"\n- \"x\" (not a step of the plan): \"y\"\n<")
+    let silent = page_set(row,"answer",std.json.Value.parse(r#"{"summary":"Fine","data":{"comments":[]}}"#)?)
+    assert field_text(queue_value(page_message(group,silent,.Null),"body"),"text").contains("Decision: they approved the plan")
+    let reply = page_set(row,"answer",std.json.Value.parse(r#"{"summary":"x","data":{"reply":"Yes"}}"#)?)
+    assert field_text(queue_value(page_message(page_set(group,"kind",.Str("message")),reply,.Null),"body"),"text").contains("\nReply: \"Yes\"\n")
 }

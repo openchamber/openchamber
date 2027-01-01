@@ -88,20 +88,11 @@ priv fn ext_send(config: Access, ask: ocextauth.Ask) -> Result<ocextauth.Got, st
 }
 
 // The account of the server itself. Only Linear lends one to extensions.
-priv fn ext_linear(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear_config: str, starts: bool,
+priv fn ext_linear(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear_config: str,
     act: (mut oclinear.State) -> http.Response) -> str
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } {
-    for _ in 0..1500 {
-        let slot = pages.with_mutex { mut p => std.mem.take(mut p.tracker) }
-        if slot is .Some(owner) {
-            let held = owner.clone()
-            let answer = linear_session(mut held, config, linear_config, pages.with_mutex { mut p => linear_tunnel(p) }, starts, act)
-            pages.with_mutex { mut p => p.tracker = .Some(held.clone()) }
-            return if answer.body is .Text(text) { text.clone() } else { "" }
-        }
-        std.sys.Clock.sleep(NATIVE_WAIT)
-    }
-    ""
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let answer = linear_session(pages,config,linear_config,false,act)
+    if answer.body is .Text(text) { text.clone() } else { "" }
 }
 
 priv fn ext_host_failure(message: str) -> std.json.Value {
@@ -136,12 +127,12 @@ priv layer ExtWire(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     fn send(ask: ocextauth.Ask) -> Result<ocextauth.Got, str> { ext_send(config, ask) }
     fn host(op: str, provider: str) -> std.json.Value {
         if provider != "linear" { return .Null }
-        let raw = ext_linear(config, pages, linear_config, op == "start") { mut state =>
+        let raw = ext_linear(config, pages, linear_config) { mut state =>
             match op {
-                "token" => json(200, ocext.one("token", if oclinear.host_access_token(mut state, { request => linear_send(request) }) is .Some(token) { .Str(token) } else { .Null }).encode()),
+                "token" => json(200, ocext.one("token", if oclinear.host_access_token(mut state, { request => linear_send(config, request) }) is .Some(token) { .Str(token) } else { .Null }).encode()),
                 "start" | "disconnect" => {
                     let (method, path) = if op == "start" { ("POST", "/api/linear/auth/start") } else { ("DELETE", "/api/linear/auth") }
-                    let reply = oclinear.route(mut state, method, path, r#"{"origin":"web"}"#, { request => linear_send(request) })
+                    let reply = oclinear.route(mut state, method, path, r#"{"origin":"web"}"#, { request => linear_send(config, request) })
                     if reply is .Some(done) {
                         let value = std.json.Value.parse(done.body) ?? std.json.Value.Null
                         json(200, ocext.one(if done.status < 400 { "value" } else { "wrong" }, value).encode())

@@ -49,13 +49,13 @@ priv fn encoded_root(config: Access) -> str {
     encoded
 }
 
-priv fn signed_request(config: Access, path: str, body: Option<str>, deleting: bool = false, patching: bool = false) -> Option<http.ClientRequest> {
+priv fn signed_request(config: Access, path: str, body: Option<str>, deleting: bool = false, patching: bool = false, posting: bool = false) -> Option<http.ClientRequest> {
     let url = "http://127.0.0.1:${config.upstream}$path"
     let req = if body is .Some(data) {
             let write = if patching { http.ClientRequest.patch(url) } else { http.ClientRequest.post(url) }
             write.with_json_body(data)
         }
-        else if deleting { http.ClientRequest.delete(url) } else { http.ClientRequest.get(url) }
+        else if deleting { http.ClientRequest.delete(url) } else if posting { http.ClientRequest.post(url) } else { http.ClientRequest.get(url) }
     if path != "/api/credential" && !config.root.is_empty() {
         req = req.with_header("x-opencode-directory", encoded_root(config)) ?? return .None
     }

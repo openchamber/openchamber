@@ -41,9 +41,16 @@ pub struct Standing {
     pub checkout: Option<Checkout> = .None
 }
 
-priv fn memory_block(memory: Memory) -> str {
+/// How many titles a session does not get because they no longer fit.
+pub fn omitted(global: Vec<str>, project: Vec<str>) -> u64 {
+    memory_index(Memory { enabled: true, complete: true, global: global.clone(), project: project.clone() }).1
+}
+
+priv fn memory_block(memory: Memory) -> str { memory_index(memory).0 }
+
+priv fn memory_index(memory: Memory) -> (str, u64) {
     if memory.global.is_empty() && memory.project.is_empty() {
-        return if memory.enabled && memory.complete { "Nothing is stored yet." } else { "" }
+        return (if memory.enabled && memory.complete { "Nothing is stored yet." } else { "" }, 0)
     }
     let scopes: Vec<(str, Vec<str>)> = []
     if !memory.global.is_empty() { scopes.push(("### About the user", memory.global.clone())) }
@@ -68,7 +75,7 @@ priv fn memory_block(memory: Memory) -> str {
         if !kept.is_empty() { sections.push("$heading\n\n${std.text.join(kept, "\n")}") }
     }
     if omitted > 0 { sections.push("$omitted older titles did not fit here; memory.list gives every title.") }
-    std.text.join(sections, "\n\n")
+    (std.text.join(sections, "\n\n"), omitted)
 }
 
 priv fn utf16_len(text: str) -> u64 {

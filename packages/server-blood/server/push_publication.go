@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -16,9 +17,11 @@ import (
 	"net/url"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 var publicationID = regexp.MustCompile(`^[a-zA-Z0-9_-]{22}$`)
@@ -29,6 +32,8 @@ type publicationPacket struct {
 	Kind                         string
 	ExpiresAt                    int64
 	Document                     json.RawMessage
+	IDs                          []string
+	Answer                       string
 }
 
 func publicationHash(data []byte) string {
@@ -37,7 +42,7 @@ func publicationHash(data []byte) string {
 }
 
 func (p *publicationPacket) seal() ([]byte, string, error) {
-	if p.Action == "create" {
+	if p.Action == "create" && p.Key == "" {
 		key := make([]byte, 32)
 		rand.Read(key)
 		p.Key = url64.EncodeToString(key)
@@ -64,15 +69,10 @@ func (p *publicationPacket) seal() ([]byte, string, error) {
 }
 
 func (p publicationPacket) keys() ([]byte, []byte, error) {
-	key, err := url64.Strict().DecodeString(p.Key)
-	if err != nil || len(key) != 32 {
-		return nil, nil, badPush
-	}
+	key := publicationBytes(p.Key)
 	salt := p.Pin
 	if p.Access == "public" {
 		salt = "openchamber-public-walkthrough-v1"
-	} else if p.Access != "pin" || len(salt) != 6 {
-		return nil, nil, badPush
 	}
 	auth, err := hkdf.Key(sha256.New, key, []byte(salt), "openchamber-share-v1 auth", 32)
 	if err != nil {
@@ -93,14 +93,15 @@ func publicationCipher(enc []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-func publicationPost(in relayFrame, key *ecdsa.PrivateKey, path, meta string, body []byte) ([]byte, error) {
+func publicationPost(in relayFrame, key *ecdsa.PrivateKey, path, meta string, body []byte, viewer string) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodPost, in.Path+path, bytes.NewReader(body))
 	if err != nil || req.URL.User != nil || req.URL.Host == "" || req.URL.RawQuery != "" || req.URL.Fragment != "" {
 		return nil, badPush
 	}
 	if key == nil {
 		req.Header.Set("Content-Type", "application/json")
-		return publicationRequest(in, req, false)
+		raw, _, err := publicationRequest(in, req, false, viewer)
+		return raw, err
 	}
 	ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	sig, err := relaySignature(key, strings.Join([]string{ts, "share", in.ServerID, "POST", req.URL.EscapedPath(), publicationHash(body), meta}, "."))
@@ -123,12 +124,27 @@ func publicationPost(in relayFrame, key *ecdsa.PrivateKey, path, meta string, bo
 		req.Header.Set("Content-Type", "application/octet-stream")
 		req.Header.Set("X-OpenChamber-Share", meta)
 	}
-	return publicationRequest(in, req, strings.HasPrefix(path, "/w") || path == "/p")
+	raw, _, err := publicationRequest(in, req, strings.HasPrefix(path, "/w") || path == "/p", "")
+	return raw, err
 }
 
-func publicationRequest(in relayFrame, req *http.Request, upload bool) ([]byte, error) {
+// What the person reads when the relay did not do what was asked. Code is the
+// status the relay gave, zero when it was not reached.
+type publicationFailure struct {
+	Failure string `json:"failure"`
+	Code    int    `json:"code"`
+}
+
+func (f publicationFailure) Error() string { return f.Failure }
+
+var publicationUnreached = publicationFailure{Failure: "fetch failed"}
+
+// The statuses in which the relay describes a share to its reader.
+var viewerStatuses = map[string][]int{"status": {200, 404}, "open": {403, 404, 409, 410, 423}, "answer": {200, 403, 404, 409, 410, 423}}
+
+func publicationRequest(in relayFrame, req *http.Request, upload bool, viewer string) ([]byte, int, error) {
 	client := http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DisableKeepAlives: true},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		CheckRedirect: func(*http.Request, []*http.Request) error { return publicationUnreached }}
 	if upload {
 		client.Timeout = 5 * time.Minute
 	}
@@ -137,71 +153,105 @@ func publicationRequest(in relayFrame, req *http.Request, upload bool) ([]byte, 
 		allowed = policyRevisionMatches("/Library/Application Support/OpenChamber/policy.json", in.Content)
 	}
 	if !allowed {
-		return nil, badPush
+		return nil, 0, badPush
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		var slow interface{ Timeout() bool }
+		if errors.As(err, &slow) && slow.Timeout() {
+			return nil, 0, publicationFailure{Failure: "The operation was aborted due to timeout"}
+		}
+		return nil, 0, publicationUnreached
 	}
 	defer res.Body.Close()
-	if strings.HasSuffix(req.URL.Path, "/answer") {
-		switch res.StatusCode {
-		case 409, 410, 423:
-			return []byte(`{"refused":true}`), nil
-		case 200:
-		default:
-			return nil, badPush
-		}
+	limit := int64(16 << 20)
+	if viewer == "open" {
+		limit = (32 << 20) + 1
 	}
-	if req.Method == http.MethodGet && res.StatusCode == 404 {
-		return io.ReadAll(io.LimitReader(res.Body, 65536))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, limit))
+	if err != nil {
+		return nil, 0, publicationFailure{Failure: "terminated"}
 	}
-	if strings.HasSuffix(req.URL.Path, "/open") {
-		if res.StatusCode == 200 {
-			blob, err := io.ReadAll(io.LimitReader(res.Body, (32<<20)+1))
-			if err != nil || len(blob) < 29 || len(blob) > 32<<20 || blob[0] != 1 {
-				return nil, badPush
-			}
-			return blob, nil
+	answered := fmt.Sprintf("The relay answered %d", res.StatusCode)
+	if viewer == "open" && res.StatusCode == 200 {
+		return raw, 200, nil
+	}
+	if viewer != "" {
+		if !slices.Contains(viewerStatuses[viewer], res.StatusCode) {
+			return nil, 0, publicationFailure{Failure: answered, Code: res.StatusCode}
 		}
-		switch res.StatusCode {
-		case 403, 404, 409, 410, 423:
-			return io.ReadAll(io.LimitReader(res.Body, 65536))
+		state, err := viewerState(raw, res.StatusCode)
+		if err != nil {
+			return nil, 0, publicationFailure{Failure: answered + " without a share state", Code: res.StatusCode}
 		}
+		return state, res.StatusCode, nil
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, badPush
+		if detail := utf16.Encode([]rune(string(raw))); len(detail) > 0 {
+			answered += ": " + string(utf16.Decode(detail[:min(len(detail), 200)]))
+		}
+		return nil, 0, publicationFailure{Failure: answered, Code: res.StatusCode}
 	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 65537))
-	if err != nil || len(raw) > 65536 || !json.Valid(raw) {
-		return nil, badPush
+	if !json.Valid(raw) {
+		return nil, 0, publicationFailure{Failure: "Unexpected token in the answer of the relay"}
 	}
-	return raw, nil
+	return raw, res.StatusCode, nil
+}
+
+// Link keys come from saved files too, so they are read as loosely as Node
+// reads them.
+func publicationBytes(text string) []byte {
+	var kept strings.Builder
+	for _, c := range text {
+		if c == '=' {
+			break
+		}
+		switch {
+		case c == '+':
+			c = '-'
+		case c == '/':
+			c = '_'
+		}
+		if c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
+			kept.WriteRune(c)
+		}
+	}
+	clean := kept.String()
+	if len(clean)%4 == 1 {
+		clean = clean[:len(clean)-1]
+	}
+	out, _ := url64.DecodeString(clean)
+	return out
 }
 
 func publicationRelay(dir int, in relayFrame) ([]byte, error) {
+	out, err := publicationWork(dir, in)
+	var failure publicationFailure
+	if errors.As(err, &failure) {
+		return json.Marshal(failure)
+	}
+	return out, err
+}
+
+func publicationWork(dir int, in relayFrame) ([]byte, error) {
 	var p publicationPacket
-	if json.Unmarshal(in.Body, &p) != nil || (p.Action != "create" && !publicationID.MatchString(p.ID)) {
+	if json.Unmarshal(in.Body, &p) != nil {
 		return nil, badPush
 	}
 	if p.Action == "status" {
-		req, err := http.NewRequest(http.MethodGet, in.Path+"/p/"+p.ID+"/status", nil)
-		if err != nil || req.URL.Scheme != "https" || req.URL.User != nil || req.URL.Host == "" || req.URL.RawQuery != "" || req.URL.Fragment != "" {
+		req, err := http.NewRequest(http.MethodGet, in.Path+"/p/"+url.PathEscape(p.ID)+"/status", nil)
+		if err != nil || req.URL.User != nil || req.URL.Host == "" || req.URL.RawQuery != "" || req.URL.Fragment != "" {
 			return nil, badPush
 		}
-		raw, err := publicationRequest(in, req, false)
-		if err != nil {
-			return nil, err
-		}
-		return viewerState(raw)
+		raw, _, err := publicationRequest(in, req, false, "status")
+		return raw, err
 	}
 	if p.Action == "answer" {
-		auth, err := url64.Strict().DecodeString(p.Secrets.Auth)
-		if err != nil || len(auth) != 32 || !strings.HasPrefix(in.Path, "https://") || p.Access != "pin" {
-			return nil, badPush
+		enc := publicationBytes(p.Secrets.Enc)
+		if len(enc) != 16 && len(enc) != 32 {
+			return []byte(`{"fault":"Invalid key length"}`), nil
 		}
-		enc, err := url64.Strict().DecodeString(p.Secrets.Enc)
-		if err != nil || len(enc) != 32 || !json.Valid(p.Document) {
+		if !json.Valid(p.Document) {
 			return nil, badPush
 		}
 		gcm, err := publicationCipher(enc)
@@ -213,78 +263,54 @@ func publicationRelay(dir int, in relayFrame) ([]byte, error) {
 		rand.Read(header[1:])
 		sealed := gcm.Seal(header, header[1:], p.Document, []byte("openchamber-share-v1 answer"))
 		body, _ := json.Marshal(map[string]string{"auth": p.Secrets.Auth, "answer": url64.EncodeToString(sealed)})
-		return publicationPost(in, nil, "/p/"+p.ID+"/answer", "", body)
+		return publicationPost(in, nil, "/p/"+url.PathEscape(p.ID)+"/answer", "", body, "answer")
 	}
 	if p.Action == "open" {
 		auth, enc, err := p.keys()
-		if err != nil || p.Access != "pin" || !strings.HasPrefix(in.Path, "https://") {
-			return nil, badPush
-		}
-		body, _ := json.Marshal(map[string]string{"auth": url64.EncodeToString(auth)})
-		raw, err := publicationPost(in, nil, "/p/"+p.ID+"/open", "", body)
-		if err != nil || len(raw) == 0 {
-			return nil, badPush
-		}
-		if raw[0] != 1 {
-			return viewerState(raw)
-		}
-		if len(raw) < 29 {
-			return nil, badPush
-		}
-		gcm, err := publicationCipher(enc)
 		if err != nil {
 			return nil, err
 		}
-		plain, err := gcm.Open(nil, raw[1:13], raw[13:], []byte("openchamber-share-v1 document"))
-		if err != nil || !json.Valid(plain) {
-			return nil, badPush
+		body, _ := json.Marshal(map[string]string{"auth": url64.EncodeToString(auth)})
+		raw, err := publicationPost(in, nil, "/p/"+url.PathEscape(p.ID)+"/open", "", body, "open")
+		if err != nil {
+			return nil, err
+		}
+		if bytes.HasPrefix(raw, []byte(`{"httpStatus":`)) {
+			return raw, nil
+		}
+		plain, ok := publicationOpen(enc, raw, "openchamber-share-v1 document")
+		if !ok {
+			return []byte(`{"sealed":true}`), nil
 		}
 		return json.Marshal(map[string]any{"document": json.RawMessage(plain), "secrets": map[string]string{"auth": url64.EncodeToString(auth), "enc": url64.EncodeToString(enc)}})
+	}
+	// What the relay kept for the sender opens with the key of the link.
+	if p.Action == "unseal" {
+		_, enc, err := p.keys()
+		if err != nil {
+			return nil, err
+		}
+		plain, ok := publicationOpen(enc, publicationBytes(p.Answer), "openchamber-share-v1 answer")
+		if !ok {
+			return []byte(`{"sealed":true}`), nil
+		}
+		return json.Marshal(map[string]any{"answer": json.RawMessage(plain)})
 	}
 	key, err := relaySigningKey(dir, in)
 	if err != nil || relayIdentity(key) != in.ServerID {
 		return nil, badPush
 	}
 	switch p.Action {
-	case "poll":
-		raw, err := publicationPost(in, key, "/p/states", "", []byte(`{"ids":["`+p.ID+`"]}`))
+	case "states":
+		body, err := json.Marshal(map[string][]string{"ids": p.IDs})
 		if err != nil {
 			return nil, err
 		}
-		var reply struct {
-			States []struct {
-				ID, Status, Answer string
-				AnsweredAt         int64
-			}
-		}
-		if json.Unmarshal(raw, &reply) != nil || len(reply.States) != 1 || reply.States[0].ID != p.ID {
-			return nil, badPush
-		}
-		state := reply.States[0]
-		if state.Status != "answered" {
-			return json.Marshal(map[string]string{"status": state.Status})
-		}
-		_, enc, err := p.keys()
-		if err != nil || p.Access != "pin" {
-			return nil, badPush
-		}
-		gcm, err := publicationCipher(enc)
-		if err != nil {
-			return nil, err
-		}
-		blob, err := url64.Strict().DecodeString(state.Answer)
-		if err != nil || len(blob) < 29 || blob[0] != 1 {
-			return nil, badPush
-		}
-		plain, err := gcm.Open(nil, blob[1:13], blob[13:], []byte("openchamber-share-v1 answer"))
-		if err != nil || !json.Valid(plain) {
-			return nil, badPush
-		}
-		return json.Marshal(map[string]any{"status": state.Status, "answeredAt": state.AnsweredAt, "answer": json.RawMessage(plain)})
+		return publicationPost(in, key, "/p/states", "", body, "")
 	case "read":
-		return publicationPost(in, key, "/p/states", "", []byte(`{"ids":["`+p.ID+`"]}`))
+		return publicationPost(in, key, "/p/states", "", []byte(`{"ids":["`+p.ID+`"]}`), "")
 	case "revoke":
-		return publicationPost(in, key, "/p/"+p.ID+"/close", "", []byte("{}"))
+		return publicationPost(in, key, "/p/"+url.PathEscape(p.ID)+"/close", "", []byte("{}"), "")
 	case "update", "create":
 		if len(p.Document)+29 > 32<<20 {
 			return []byte(`{"oversize":true}`), nil
@@ -294,7 +320,7 @@ func publicationRelay(dir int, in relayFrame) ([]byte, error) {
 			return nil, err
 		}
 		if p.Action == "update" {
-			raw, err := publicationPost(in, key, "/w/"+p.ID, "", blob)
+			raw, err := publicationPost(in, key, "/w/"+p.ID, "", blob, "")
 			if err != nil {
 				return nil, err
 			}
@@ -318,22 +344,23 @@ func publicationRelay(dir int, in relayFrame) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		raw, err := publicationPost(in, key, path, url64.EncodeToString(meta), blob)
+		raw, err := publicationPost(in, key, path, url64.EncodeToString(meta), blob, "")
 		if err != nil {
 			return nil, err
 		}
+		if path == "/p" {
+			return raw, nil
+		}
 		var created struct{ ID, URL string }
 		if json.Unmarshal(raw, &created) != nil || !publicationID.MatchString(created.ID) {
-			return nil, badPush
+			return nil, publicationFailure{Failure: "The relay answered without a share id"}
 		}
 		u, err := url.Parse(created.URL)
 		base, _ := url.Parse(in.Path)
-		if err != nil || u.Host == "" || u.User != nil || !strings.HasSuffix(u.EscapedPath(), path+"/"+created.ID) || len(created.URL) > 8192 ||
-			(path == "/w" && u.EscapedPath() != "/w/"+created.ID) ||
-			(path == "/p" && created.URL != in.Path+"/p/"+created.ID && !(in.Path == "https://relay.openchamber.dev" && created.URL == "https://share.openchamber.dev/p/"+created.ID)) ||
+		if err != nil || base == nil || u.Host == "" || u.User != nil || u.EscapedPath() != "/w/"+created.ID ||
 			strings.ContainsAny(created.URL, "?#\\") || (u.Scheme != "https" && (u.Scheme != base.Scheme || u.Host != base.Host)) {
-			_, _ = publicationPost(in, key, "/p/"+created.ID+"/close", "", []byte("{}"))
-			return nil, badPush
+			_, _ = publicationPost(in, key, "/p/"+url.PathEscape(created.ID)+"/close", "", []byte("{}"), "")
+			return nil, publicationFailure{Failure: "Invalid publication URL", Code: 502}
 		}
 		var pin any
 		if p.Access == "pin" {
@@ -344,20 +371,42 @@ func publicationRelay(dir int, in relayFrame) ([]byte, error) {
 	return nil, badPush
 }
 
-func viewerState(raw []byte) ([]byte, error) {
-	var state struct {
-		Status       string `json:"status"`
-		Kind         string `json:"kind,omitempty"`
-		ExpiresAt    *int64 `json:"expiresAt,omitempty"`
-		WantsAnswer  *bool  `json:"wantsAnswer,omitempty"`
-		AttemptsLeft *int   `json:"attemptsLeft,omitempty"`
-		Error        string `json:"error,omitempty"`
-		PinRejected  bool   `json:"pinRejected"`
+func publicationOpen(enc, blob []byte, label string) ([]byte, bool) {
+	if len(blob) < 29 || blob[0] != 1 {
+		return nil, false
 	}
-	if json.Unmarshal(raw, &state) != nil {
+	gcm, err := publicationCipher(enc)
+	if err != nil {
+		return nil, false
+	}
+	plain, err := gcm.Open(nil, blob[1:13], blob[13:], []byte(label))
+	return plain, err == nil && json.Valid(plain)
+}
+
+// Only the fields the reader's card knows, and only in their own kinds.
+func viewerState(raw []byte, status int) ([]byte, error) {
+	var state struct {
+		HTTPStatus   int      `json:"httpStatus"`
+		Status       string   `json:"status"`
+		Kind         *string  `json:"kind,omitempty"`
+		ExpiresAt    *float64 `json:"expiresAt,omitempty"`
+		WantsAnswer  *bool    `json:"wantsAnswer,omitempty"`
+		AttemptsLeft *float64 `json:"attemptsLeft,omitempty"`
+		AnsweredAt   *float64 `json:"answeredAt,omitempty"`
+		Error        *string  `json:"error,omitempty"`
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || json.Unmarshal(raw, &state) != nil {
 		return nil, badPush
 	}
-	state.PinRejected = state.Error == "wrong-pin"
-	state.Error = ""
+	for _, name := range []string{"kind", "expiresAt", "wantsAnswer", "attemptsLeft", "error"} {
+		if string(fields[name]) == "null" {
+			return nil, badPush
+		}
+	}
+	if !slices.Contains([]string{"open", "locked", "answered", "expired", "cancelled", "missing"}, state.Status) {
+		return nil, badPush
+	}
+	state.HTTPStatus = status
 	return json.Marshal(state)
 }
