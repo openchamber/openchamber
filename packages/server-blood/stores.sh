@@ -93,3 +93,22 @@ oc_tidy() {
     oc_tidy_now
   ) </dev/null >/dev/null 2>&1 8>&- 9>&- &
 }
+
+# oc_turn ROOT: a whole compilation of the server needs up to 6.5 GB. Without a
+# limit the kernel kills builds of other checkouts. The turn ends with this shell;
+# close descriptor 5 for children, or a program they leave behind would keep it.
+oc_turn() {
+  local turns i told=
+  [[ -r /proc/meminfo ]] || return 0
+  turns=$(awk '/^MemTotal/ { print int($2 / 1048576 / 6) }' /proc/meminfo)
+  ((turns > 0)) || turns=1
+  while :; do
+    for ((i = 1; i <= turns; i++)); do
+      exec 5>>"$1/turn-$i.lock"
+      ! flock -n 5 || return 0
+    done
+    exec 5>&-
+    [[ -n $told ]] || { echo "All $turns compilations this machine has memory for are running, waiting for one to end" >&2; told=1; }
+    sleep 2
+  done
+}

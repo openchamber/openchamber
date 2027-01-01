@@ -12,9 +12,6 @@ priv shareable extern service PushDisk {
     fn unlock(dir: i32) = "ocpush_unlock"
     fn load(dir: i32, name: std.ffi.CStr, mut bytes: [u8]) -> i32 = "ocpush_load"
     fn save(dir: i32, name: std.ffi.CStr, body: std.ffi.CStr) -> i32 = "ocpush_save"
-    // The Windows transport predates the publication operation.
-    fn walk_sign(key:[u8],digest:[u8],mut signature:[u8]) -> i32 = "ocpush_walk_sign"
-    fn walk_seal(key:[u8],salt:[u8],doc:[u8],mut blob:[u8],mut hash:[u8]) -> i32 = "ocpush_walk_seal"
 }
 
 priv const PUSH_TAGS: str = "push-open-tags.json"

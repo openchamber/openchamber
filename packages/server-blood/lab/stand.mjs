@@ -60,7 +60,7 @@ if (kind === 'blood') {
   }
   Object.assign(env, {
     LD_LIBRARY_PATH: [path.join(path.dirname(command), 'lib'), path.join(kit, 'sysroot/usr/lib/x86_64-linux-gnu')].join(':'),
-    OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_SERVER_ID: `lab-${randomBytes(8).toString('hex')}`,
+    OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1',
     OPENCHAMBER_LOCAL_DIRECTORY: project, OPENCHAMBER_LOCAL_UI_PASSWORD: password,
     OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_OPENCODE_BINARY: core,
     OPENCHAMBER_LOCAL_DIST: dist,

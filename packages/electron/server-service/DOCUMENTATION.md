@@ -125,8 +125,11 @@ renderer skip a duplicate. If the bounded queue fills the renderer handles
 the overflow. Core can also finish a turn with only a session ID. Blood
 checks the session's known directory against the exact launch root and reads
 the session again before notifying the attached window. These notices use
-only fd 3, with no push or UI stream fallback. The child has no callback channel for the desktop updater,
-SSH forwarding or outside-file grants.
+only fd 3, with no push or UI stream fallback. The child asks
+for the desktop updater and the port of a machine linked over SSH on fd 4,
+one numbered JSON line per call, so a long download does not hold up a port.
+`desktopHostCalls` answers through main, or as an app without a window when
+main is gone. Outside-file grants have no such channel.
 
 ## Invariants
 

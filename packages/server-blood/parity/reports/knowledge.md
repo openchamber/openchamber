@@ -78,15 +78,14 @@ A broken JSON body without a sign-in gets 401 at once. The old server looked at 
 ## Differs
 
 - The old server prints `[memory-dreaming]` lines to its console, the new one does not.
-- A server stopped during a memory pass waits for the request it sent to OpenCode, up to a minute if OpenCode is silent. Found by reading the code.
 - Creating a folder under `/proc/1/fd` made the old server hang in Node. The new one answers 500.
-- Missing on Windows: sending a page to a person and opening a received one. The old server could do both there. The transport for it is built for Linux and macOS only, and this was so before this work. Walkthrough links work.
+- Pages for people on Windows go through the same transport as everywhere else. The Windows library builds and passes its kit check; the requests themselves have not been played on a real Windows yet.
 
 ## Not compared
 
 - Walkthroughs of real pull requests, GitLab, Gitea and Gerrit cards and the matching of SSH aliases. Refusals are compared, the rest has Blood tests.
 - Walkthrough store: eviction above 200 entries, `instructions-unreadable`, trust that changes between two checks.
-- Success of `answer`, `document`, `cancel` and `resend` for a person's page and the opening of a link made by the new server: keys, PIN and nonce are random. The relay side has Go tests.
+- Not in the recorded scenes, because keys, PIN and nonce are random: success of `answer`, `document`, `cancel` and a wrong PIN. The same 23 requests were played by hand on Linux against both servers with a stand-in relay that opens the pages and checks the signatures, and the answers were equal. `resend` is not compared.
 - Pages sent through an account, which needs a signed-in service. Memory of an account waits for its first sync round before a pass; only the rule itself is tested.
 - An agent's changes inside a memory pass, a pass stopped by the 30 minute limit and a server stopped in the middle of one. What a pass may change, its record and undo have Blood tests.
 - A failed write (500, 503), the 2 second limit of a repository check, a delayed adoption of an environment.

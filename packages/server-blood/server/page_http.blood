@@ -43,18 +43,15 @@ pub fn PageSide.bases(side: PageSide) -> Vec<str> {
 priv fn page_relay(config: Access, side: PageSide, base: str, packet: std.json.Value) -> std.json.Value
     needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, PushDisk, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna } {
     let lost = squad_fields([("failure", .Str("fetch failed")), ("code", std.json.Value.from_u64(0))])
-    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return lost
-    defer profile.close_quiet()
     let server = ""
     if !"open status answer unseal".split(" ").contains(field_text(packet, "action")) {
         match relay_identity(config, side.key) {
             .Err(text) => return page_set(lost, "failure", .Str(text.clone())),
-            .Ok(expected) => server = publication_signer(config, profile, expected),
+            .Ok(expected) => server = publication_signer(config, expected),
         }
         if server.is_empty() { return page_set(lost, "failure", .Str("Relay identity is unavailable")) }
     }
-    let reply = publication_call(config, profile, squad_fields([("path", .Str(base.clone())),
-        ("content", .Str(side.revision.clone())), ("serverId", .Str(server))]), packet)
+    let reply = publication_call(config, base, side.revision, server, packet)
     if reply.is_null() { lost } else { reply }
 }
 

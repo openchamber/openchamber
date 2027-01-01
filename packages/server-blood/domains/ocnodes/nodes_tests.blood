@@ -194,12 +194,12 @@ priv fn icon_roundtrip() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.
     let options = ocsettings.Options { home:temp.path().clone(),cwd:temp.path().clone() }
     let detector = ocsettings.Reader.new(temp.path())
     assert detector.read(options).settings == .Missing
-    detector.seed_icon(dev,inode,"server",options,1,{ _ => false })
+    assert detector.seed_icon(dev,inode,"server",options,1,{ _ => false })
     let writer = ocsettings.Reader.new(temp.path())
     assert std.json.Value.parse(writer.read(options).json)?.get("nodeIcon")? == .Str("server")
     let update = std.json.Value.parse(r#"{"nodeIcon":"docker"}"#)?
     assert writer.save(dev,inode,update,options,2,{ _ => false },false,{ => false })
-    detector.seed_icon(dev,inode,"tower",options,3,{ _ => false })
+    let _ = detector.seed_icon(dev,inode,"tower",options,3,{ _ => false })
     let reopened = ocsettings.Reader.new(temp.path())
     assert std.json.Value.parse(reopened.read(options).json)?.get("nodeIcon")? == .Str("docker")
 }

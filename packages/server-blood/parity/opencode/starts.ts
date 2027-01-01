@@ -9,8 +9,9 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { PASSWORD, SERVER_ID } from '../fixtures.ts';
+import { PASSWORD } from '../fixtures.ts';
 
+process.umask(0o077);
 const args = process.argv.slice(2);
 const at = args.indexOf('--runs');
 const runs = at < 0 ? 10 : Number(args.splice(at, 2)[1]);
@@ -42,7 +43,8 @@ const listening = (port: number) => readFileSync('/proc/net/tcp', 'utf8').split(
 // The OpenCode of this run, found by its mount of the run's own folder.
 const program = (dir: string) => readdirSync('/proc').filter((pid) => /^\d+$/.test(pid)).find((pid) => {
   try {
-    return / serve( |$)/.test(readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ')) && readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('serve.mjs')
+    // Node shows the title OpenCode instead of its command line once it runs.
+    return /^OpenCode|serve\.mjs/.test(readFileSync(`/proc/${pid}/cmdline`, 'utf8')) && !readFileSync(`/proc/${pid}/comm`, 'utf8').startsWith('bwrap')
       && readFileSync(`/proc/${pid}/mountinfo`, 'utf8').includes(dir);
   } catch { return false; }
 });
@@ -66,7 +68,7 @@ async function start(name: string, dir: string): Promise<Times> {
     const launcher = path.join(place, 'bin/openchamber-server');
     command = [existsSync(launcher) ? launcher : path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, { OPENCHAMBER_VERSION: '2.12.1', LD_LIBRARY_PATH: `${place}/libexec/lib:${place}/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1',
-      OPENCHAMBER_LOCAL_OPENCODE_DISCOVER: '1', OPENCHAMBER_LOCAL_SERVER_ID: SERVER_ID, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: PASSWORD,
+      OPENCHAMBER_LOCAL_OPENCODE_DISCOVER: '1', OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: PASSWORD,
       OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist` });
   } else {
     command = ['/usr/bin/node', path.join(old, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];

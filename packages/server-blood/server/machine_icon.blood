@@ -88,22 +88,20 @@ priv fn detect_machine_icon(env: Vec<str>) -> str needs { ocpairing.Native, std.
     device_icon("$board $vendor $model",std.sys.Fs.read_text("/sys/class/dmi/id/chassis_type") ?? "")
 }
 
-priv fn seed_machine_icon(config: Access) -> bool
+// Chooses the picture of this computer once. Until one is saved it is asked
+// again, so a profile that could not be read or written at first gets it later.
+priv fn seed_machine_icon(config: Access, mut icon: str) -> bool
     needs { ocpairing.Native, occapabilities.Idna, std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Clock } {
     let reader = ocsettings.Reader.new(config.profile.path)
     let options = ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }
     let initial = reader.read(options)
-    // Let the CLI register its first project before creating the settings file.
-    if config.cli_ui && config.managed && initial.settings == .Missing && initial.preferences == .Missing { return false }
-    if initial.settings == .Invalid || initial.settings == .Unavailable { return true }
-    let doc = std.json.Value.parse(initial.json) ?? return true
+    if initial.settings == .Invalid || initial.settings == .Unavailable { return false }
+    let doc = std.json.Value.parse(initial.json) ?? return false
     if ocsettings.machine_icon(doc.get("nodeIcon") ?? .Null).is_some() { return true }
-    let icon = detect_machine_icon(config.helper_env)
-    if valid_profile(config) {
-        let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
-        reader.seed_icon(config.profile.dev,config.profile.inode,icon,options,now,occomposer.profile_key)
-    }
-    true
+    if !valid_profile(config) { return false }
+    if icon.is_empty() { icon = detect_machine_icon(config.helper_env) }
+    let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    reader.seed_icon(config.profile.dev,config.profile.inode,icon,options,now,occomposer.profile_key)
 }
 
 priv fn remember_machine_icon(mut rows: Vec<std.json.Value>, seen: ocnodes.Observation) -> bool {
