@@ -123,8 +123,8 @@ priv fn environment_primary(checkout: str) -> Option<str> needs { std.sys.Fs } {
     let back = environment_line("$git/gitdir").trim()
     if back.is_empty() { return .None }
     if !ocdirlock.rooted(back) { back = "$git/$back" }
-    let linked = ocdirlock.wire(std.sys.Fs.resolve(std.path.normalize(back)) ?? return .None)
-    let real = ocdirlock.wire(std.sys.Fs.resolve(checkout) ?? return .None)
+    let linked = ocdirlock.wire(ocdirlock.resolve(std.path.normalize(back)) ?? return .None)
+    let real = ocdirlock.wire(ocdirlock.resolve(checkout) ?? return .None)
     if linked != "$real/.git" || !(std.sys.Fs.exists(linked) ?? false) { return .None }
     let at = git.find("/.git/worktrees/") ?? return .None
     if at == 0 { return .None }
@@ -161,8 +161,8 @@ priv fn environment_linked(projects: Vec<str>, dir: str) -> Option<EnvironmentSp
             if info.kind != .File { return .None }
             break
         }
-        let up = std.path.parent(checkout) ?? return .None
-        if up == checkout || up == "/" || up.is_empty() { return .None }
+        let up = ocdirlock.above(checkout)
+        if up.is_empty() || up == "/" { return .None }
         checkout = up
     }
     let primary = environment_primary(checkout)?
@@ -470,7 +470,7 @@ priv fn environment_shell(req: http.Request, config: Access, pages: std.sync.Sha
     needs { occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let bad = problem(400, "Invalid shell command")
     if !session_project_json(req) { return bad }
-    let home = occapabilities.found(config.shell_env, "HOME") ?? ""
+    let home = occapabilities.found(config.shell_env, "HOME") ?? config.options.home
     let ask = occapabilities.shell_request(std.text.from_utf8_slice(req.body_bytes()) ?? return bad, home) ?? return bad
     json(200, occapabilities.shell_changes(ask, environment_agent(config, pages, ask.directory)))
 }

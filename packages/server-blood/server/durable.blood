@@ -68,7 +68,7 @@ priv fn durable_spelled(path: str) -> str {
 // and a Homebrew prefix are all normal. Windows still goes through durable_tree.
 priv fn durable_real(path: str, create: bool) -> str needs { std.sys.Fs } {
     if create { let _ = try std.sys.Fs.make_dir_all(path) }
-    let real = std.sys.Fs.resolve(path) ?? return ""
+    let real = ocdirlock.resolve(path) ?? return ""
     directory(real)
 }
 
@@ -198,12 +198,12 @@ priv fn durable_windows_real(raw: str, links: bool = false) -> Result<str, str> 
         let parent = std.path.parent_in(.Windows, path) ?? return .Err("$raw is not a folder path")
         let name = std.path.file_name_in(.Windows, path) ?? return .Err("$raw is not a folder path")
         let _ = try std.sys.Fs.make_dir_all(parent)
-        let realParent = ocdirlock.wire(std.sys.Fs.resolve(parent) ?? return .Err("Cannot open the folder $parent"))
+        let realParent = ocdirlock.wire(ocdirlock.resolve(parent) ?? return .Err("Cannot open the folder $parent"))
         let full = if realParent.ends_with("/") { "$realParent$name" } else { "$realParent/$name" }
         let _ = try std.sys.Fs.make_dir_all(full)
         full
     }
-    let real = ocdirlock.wire(std.sys.Fs.resolve(candidate) ?? return .Err("Cannot create the folder $candidate"))
+    let real = ocdirlock.wire(ocdirlock.resolve(candidate) ?? return .Err("Cannot create the folder $candidate"))
     if std.text.ascii_lower_str(real) != std.text.ascii_lower_str(candidate) && !links {
         return .Err("$candidate is a link, or it cannot be opened")
     }
@@ -272,7 +272,7 @@ priv fn durable_open(root: str) -> Result<Durable, str> needs { std.sys.Env, std
         if std.sys.Env.var(name).is_some() { return .Err("$name belongs to a disposable launch") }
     }
     let home = if std.os.target() is .Windows { path_env("USERPROFILE") ?? "" }
-        else { std.sys.Fs.resolve(std.sys.Env.var("HOME") ?? "") ?? "" }
+        else { ocdirlock.resolve(std.sys.Env.var("HOME") ?? "") ?? "" }
     let named = path_env("OPENCHAMBER_DATA_DIR") ?? ""
     // A service account can name a home that is missing or is the root of a container.
     if !(std.os.target() is .Windows) && !named.is_empty() && home.is_empty() { home = std.sys.Env.var("HOME") ?? "" }
@@ -280,7 +280,7 @@ priv fn durable_open(root: str) -> Result<Durable, str> needs { std.sys.Env, std
     let path = if named.is_empty() { "$home/.config/openchamber" } else { durable_spelled(named) }
     if !durable_plain(path) { return .Err("OPENCHAMBER_DATA_DIR must be a full path") }
     let asked = path_env("OPENCHAMBER_LOCAL_PROFILE") ?? ""
-    if !asked.is_empty() && asked != path && (std.sys.Fs.resolve(asked) ?? "") != (std.sys.Fs.resolve(path) ?? path) { return .Err("OPENCHAMBER_LOCAL_PROFILE names another folder than $path") }
+    if !asked.is_empty() && asked != path && (ocdirlock.resolve(asked) ?? "") != (ocdirlock.resolve(path) ?? path) { return .Err("OPENCHAMBER_LOCAL_PROFILE names another folder than $path") }
     if std.os.target() is .Windows {
         if path == home || home.starts_with("$path/") { return .Err("$path would contain the home folder") }
         if !separate(path, root) { return .Err("The project folder and $path must not contain each other") }

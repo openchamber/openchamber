@@ -188,3 +188,12 @@ test "the answer of a turn longer than what is read is not lost" {
         }?
     }
 }
+
+test "a chat is read half a second after its turn ended, not before" {
+    let ended: Map<str, u64> = Map.new()
+    ended.insert("ses_a",1000)
+    ended.insert("ses_b",1400)
+    let (ready,fresh) = chats_settled(mut ended,1500)
+    assert ready.contains("ses_a") && !ready.contains("ses_b") && fresh.contains("ses_b")
+    assert ended.len() == 1
+}

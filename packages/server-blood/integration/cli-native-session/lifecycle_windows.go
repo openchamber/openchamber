@@ -1111,15 +1111,26 @@ func startDirectory(profile string) (string, error) {
 	return dir, nil
 }
 
+func serverHealthy(host string, port int) bool {
+	client := &http.Client{Timeout: 800 * time.Millisecond}
+	resp, err := client.Get("http://" + net.JoinHostPort(legacyDialHost(host), strconv.Itoa(port)) + "/health")
+	if err != nil {
+		return false
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
 func waitRestarting(host string, port int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if probeSystemInfo(host, port).PID > 0 {
+		if serverHealthy(host, port) {
 			return true
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	return probeSystemInfo(host, port).PID > 0
+	return serverHealthy(host, port)
 }
 
 func (o *options) execute() error {

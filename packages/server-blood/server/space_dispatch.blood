@@ -267,7 +267,7 @@ priv fn place_archive_guard(req: http.Request, config: Access) -> Option<http.Re
     let fields = request_headers(req)?
     let names: Vec<str> = []
     for value in fields.get_all("x-opencode-directory") { names.push(value.clone()) }
-    let env = std.sys.EnvMap.empty().set("HOME",occapabilities.found(config.shell_env,"HOME") ?? "") ?? std.sys.EnvMap.empty()
+    let env = std.sys.EnvMap.empty().set("HOME",occapabilities.found(config.shell_env,"HOME") ?? config.options.home) ?? std.sys.EnvMap.empty()
     let found = provide { std.sys.Env.Fixed(move env) } {
         space_archive_guard(config.profile.path,http.method_name(req.method()),path,std.text.from_utf8_slice(req.query()) ?? "",names,fields.get("x-opencode-directory-encoding") ?? "")
     }

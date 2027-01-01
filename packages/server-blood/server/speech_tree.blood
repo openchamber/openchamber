@@ -292,6 +292,28 @@ priv fn SpeechWriter.tar(mut w: SpeechWriter, packed: [u8], windows: bool) needs
 }
 
 /// Wheels unpack side by side into `runtime`. Two wheels never own one path.
+// The wheel format keeps packages also in NAME.data/platlib and NAME.data/purelib,
+// whose files belong beside the others. packages/web left them there, so the
+// marisa-trie of Windows missed its C++ library and Holos never spoke.
+priv fn speech_spread(path: str) -> str {
+    let parts = path.split("/")
+    if parts.len() < 3 || !parts[0].ends_with(".data") || (parts[1] != "platlib" && parts[1] != "purelib") { return path.clone() }
+    path[parts[0].len() + parts[1].len() + 2..].clone()
+}
+
+/// Moves what an earlier version left in those folders. The caller checks the
+/// whole tree again before anything runs.
+priv fn speech_tree_repair(root: str) needs { std.sys.Fs } {
+    for entry in speech_entries(root, std.os.target() is .Windows) ?? [] {
+        if entry.kind != std.sys.FileKind.File || !entry.path.starts_with("runtime/") { continue }
+        let inner = entry.path[8..].clone()
+        let place = "$root/runtime/${speech_spread(inner)}"
+        if speech_spread(inner) == inner || (std.sys.Fs.exists(place) ?? true) { continue }
+        std.sys.Fs.make_dir_all(std.path.parent(place) ?? root) ?? ()
+        std.sys.Fs.rename("$root/${entry.path}", place) ?? ()
+    }
+}
+
 priv fn SpeechWriter.wheel(mut w: SpeechWriter, b: [u8], asset: str) needs { std.sys.Fs } fails { SpeechTreeError } {
     let bad: SpeechTreeError = .Asset(asset.clone())
     if b.len() < 22 { fail bad }
@@ -323,6 +345,8 @@ priv fn SpeechWriter.wheel(mut w: SpeechWriter, b: [u8], asset: str) needs { std
         }
         let data = from + 30 + speech_le16(b, from + 26) + speech_le16(b, from + 28)
         if !speech_member(name) || data + packed > end { fail bad }
+        name = speech_spread(name)
+        if !speech_member(name) { fail bad }
         let plain: Vec<u8> = []
         if method == 8 {
             std.compress.deflate.inflate_into(b[data..data + packed], std.compress.deflate.Options { max_out: size, size_hint: size }, mut plain) ?? fail bad
