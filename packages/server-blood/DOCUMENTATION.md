@@ -11,7 +11,7 @@ bun run test:blood domains/ocreplay/ring_tests.blood domains/oclivemembers/live_
 bun run verify:blood unread activity quiet admission
 ```
 
-`test:blood` runs Blood 0.0.29 directly. Domain paths use
+`test:blood` runs Blood 0.0.30 directly. Domain paths use
 [their own workspace](domains/workspace.blood) so a broken server edit
 cannot block them. Keep both locks identical when changing dependencies.
 `verify:blood` builds the current server once and runs the named checks
@@ -36,9 +36,9 @@ checkout builds, including on restart.
 
 Use the [Linux toolchain and offline inputs](distribution/DOCUMENTATION.md).
 `BLOOD` selects an absolute compiler path, otherwise `dev.sh` looks in
-`~/.local/opt/blood-0.0.29` and then PATH. Set `OC_BLOOD_KIT` to the kit
+`~/.local/opt/blood-0.0.30` and then PATH. Set `OC_BLOOD_KIT` to the kit
 containing `blood/pkgs` with receipts, `sdk` and `sysroot/usr`. Its default
-is `~/.local/share/openchamber-build/linux-x64-v3`. The paired workflow
+is `~/.local/share/openchamber-build/linux-x64-v4`. The paired workflow
 engine requires Bun 1.4.5 in `~/.local/opt/bun-1.4.5` or PATH and local
 psychoscript 0.20.0 and acorn 8.16.0
 in `node_modules/.bun` or `BUN_INSTALL_CACHE_DIR`. The latter defaults to
@@ -124,8 +124,8 @@ Blood never prunes it. A failed trim prints a warning and the command
 still runs. Never run `blood cache prune` against the shared `blood-cache`
 while others build.
 
-`domains/http/` contains the MIT-licensed Blood v0.0.29 HTTP package at
-`e81cbcb1b714fe58b5f7105029795fb684385674` with local router, exchange and
+`domains/http/` contains the MIT-licensed Blood v0.0.30 HTTP package at
+`c28f09053cb2fdabfd3bd6ee6aa8222ad3614309` with local router, exchange and
 connection changes. It is a fork merged three ways with upstream and keeps
 a local `from_fetch_headers`. Both development and release use it directly.
 The trie

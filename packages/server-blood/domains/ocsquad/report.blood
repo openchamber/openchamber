@@ -69,7 +69,7 @@ priv fn report(db: ocorchestrator.Db, s: Scope, mut p: std.json.Value, key: str,
         if !only(help,"task title reason") || has(help,"title") && !valid_text(text(help,"title"),160) ||
             !valid_text(text(help,"task"),3900) || !valid_text(text(help,"reason"),3900) ||
             text(body,"state") != "needs-decision" || has(body,"question") || has(body,"target") || get(body,"tasks").len() > 0 || has(body,"outcome") {
-            return bad("Request help with state needs-decision, summary and help:{task,reason}. Only the owner can assign the helper.")
+            return bad("Request help with state needs-decision, summary and help:{task,title,reason}. Only the owner can assign the helper.")
         }
         body = omit(body,"help")
         put(mut body,"requestedTask",trimmed(text(help,"task")))
@@ -108,7 +108,7 @@ priv fn report(db: ocorchestrator.Db, s: Scope, mut p: std.json.Value, key: str,
         if get(body,"knowledge").len() > 32 { return bad("Too many facts") }
         for entry in items(body,"knowledge") {
             if entry.is_str() { local.push(entry.clone()); continue }
-            if key != "coordinator" || !has(p,"requests") { return bad("Only the coordinator can publish team facts") }
+            if key != "coordinator" || !has(p,"requests") { return bad("Members do not publish team facts. Put the fact in knowledge in your report; your coordinator decides whether the whole team needs it.") }
             if !only(entry,"team key text") || !flag(entry,"team") || !valid_key(text(entry,"key")) ||
                 !valid_text(text(entry,"text"),8000) { return bad("Invalid team fact") }
             team.push(entry.clone())

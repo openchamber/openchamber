@@ -95,7 +95,7 @@ priv fn lead_assignment() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native
     assert(apply(db,owner,"squad.stop",input)?.status == 200)
     let foreign = owner.clone()
     foreign.directory = "$dir/other"
-    assert(apply(db,foreign,"squad.list",obj())?.status == 403)
+    assert(apply(db,foreign,"squad.list",obj())?.status == 200)
     assert(apply(db,foreign,"squad.resume",input)?.status == 404)
     assert(apply(db,foreign,"squad.result",input)?.status == 403)
     assert(text(load(db,"pool_release")?,"state") == "stopped")

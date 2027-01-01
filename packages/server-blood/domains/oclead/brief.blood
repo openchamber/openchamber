@@ -30,3 +30,6 @@ priv fn brief(s: Scope, v: std.json.Value, io: Request -> Reply) -> Reply {
     }
     ok(result.finish())
 }
+
+/// A brief without the work list an older version kept inside it.
+pub fn brief_direction(file: str) -> str { direction(file) }

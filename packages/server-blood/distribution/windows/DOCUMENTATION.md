@@ -2,7 +2,7 @@
 
 Use an offline Linux x64 build namespace with no `packages/web`, a private
 HOME, Bash, Bun, Node, Go 1.27 with the modules pinned in `launcher/go.sum`,
-GNU patch, Clang and LLVM 18, MinGW headers and Blood 0.0.29. Use new output
+GNU patch, Clang and LLVM 18, MinGW headers and Blood 0.0.30. Use new output
 paths. Mount the SDK and compiler inputs read-only. `UI` contains `dist` and
 `ui-dist.sha256` from `bun run build:blood:ui`. Mount the Blood package cache
 with its `.git-*`, `.tag-*` and `.ws-*` receipts at `$HOME/.cache/blood/v1/pkgs`.

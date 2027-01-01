@@ -1,0 +1,158 @@
+namespace server
+
+// How long the team of each lead has worked. `oclead.Team` counts in memory
+// from the events of OpenCode, here it is filled after a connect and saved.
+
+priv const LEAD_CHECKPOINT_MS: u64 = 60000
+priv const LEAD_LOAD_MAX_MS: u64 = 30000
+
+priv fn lead_clock_kept(config: Access) -> bool {
+    config.managed && config.supervised.is_none() && config.satellite.is_empty() && config.move_session.is_empty() && !config.profile.path.is_empty()
+}
+
+priv fn lead_told(mut team: oclead.Team) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in team.take_told() { out.push("{\"type\":\"openchamber:lead-overview-changed\",\"properties\":{\"sessionId\":${std.json.encode(id)}}}") }
+    out
+}
+
+// Returns what windows should hear before the event itself.
+priv fn lead_clock_event(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    payload: std.json.Value) -> Vec<str> needs { std.sys.Clock } {
+    if !lead_clock_kept(config) { return [] }
+    let (told,busy) = pages.with_mutex { mut p =>
+        p.lead_time.hear(payload,machine_time())
+        let told = lead_told(mut p.lead_time)
+        (told,p.lead_time.unwritten())
+    }
+    if busy || !told.is_empty() { queue.with_mutex { mut q => q.hurry = true } }
+    told
+}
+
+priv fn lead_clock_load(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
+    pages.with_mutex { mut p => p.lead_time.loading() }
+    let rows: Vec<std.json.Value> = []
+    let _ = session_inventory(config) { row =>
+        rows.push(squad_fields([("id",queue_value(row,"id")),("parentID",queue_value(row,"parentID")),("metadata",queue_value(row,"metadata")),("time",queue_value(row,"time"))]))
+    } ?? return false
+    let now = machine_time()
+    pages.with_mutex { mut p => for row in rows { p.lead_time.learn(row,now) } }
+    if !pages.with_mutex({ mut p => p.lead_time.has_leads() }) {
+        pages.with_mutex { mut p => p.lead_time.restore([],Map.new(),now) }
+        return true
+    }
+    let active = dispatch_active(config) ?? return false
+    let bytes: u64 = 0
+    let asked = call_waiting(config,active,"",mut bytes) ?? return false
+    let ids: Vec<str> = []
+    let waiting: Map<str,Vec<str>> = Map.new()
+    if active is .Object { keys, .. } { for i in 0..keys.len() { ids.push(keys.get(i).clone()) } }
+    if asked is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let list: Vec<str> = []
+            for k in 0..values.get(i).len() { list.push(field_text(values.get(i).at(k) ?? .Null,"id")) }
+            waiting.insert(keys.get(i).clone(),list)
+        }
+    }
+    pages.with_mutex { mut p => p.lead_time.restore(ids,waiting,machine_time()) }
+    lead_clock_jobs(config,pages)
+    lead_replies_tick(config,queue)
+    true
+}
+
+priv fn lead_clock_jobs(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let found: Option<Vec<std.json.Value>> = .None
+    if dispatch_get(config,"/api/experimental/job?status=running") is .Some(page) {
+        let rows = queue_value(page,"data")
+        if rows.is_array() {
+            let list: Vec<std.json.Value> = []
+            for i in 0..rows.len() { list.push(rows.at(i) ?? .Null) }
+            found = .Some(list)
+        }
+    }
+    pages.with_mutex { mut p =>
+        p.lead_time.restore_jobs(found,machine_time())
+        p.lead_time.jobs_at = machine_time() + LEAD_CHECKPOINT_MS
+    }
+}
+
+// Writes what the clocks counted. Time that could not be written waits for the next try.
+priv fn lead_clock_save(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { ocorchestrator.Native, std.sys.Fs } {
+    if !pages.with_mutex({ mut p => p.lead_time.unwritten() }) { return }
+    // Nothing was ever saved here, so a deleted chat left nothing behind.
+    if !(std.sys.Fs.exists("${config.profile.path}/openchamber.sqlite") ?? return) && pages.with_mutex({ mut p => !p.lead_time.has_leads() }) {
+        pages.with_mutex { mut p => p.lead_time.gone = [] }
+        return
+    }
+    let db = ocorchestrator.open(config.profile.path) ?? return
+    defer db.close()
+    let (spans,spent,prompts,gone) = pages.with_mutex { mut p =>
+        (std.mem.replace(mut p.lead_time.spans,[]),std.mem.replace(mut p.lead_time.spent,[]),
+            std.mem.replace(mut p.lead_time.prompts,[]),std.mem.replace(mut p.lead_time.gone,[]))
+    }
+    if (try db.transaction { tx => try oclead.save_time(tx,spans,spent) }).is_err() {
+        pages.with_mutex { mut p =>
+            for s in spans { p.lead_time.spans.push(s.clone()) }
+            for (id,ms) in spent { p.lead_time.spent.push((id.clone(),ms)) }
+        }
+    }
+    for prompt in prompts {
+        let continued = pages.with_mutex { mut p => p.lead_time.continuing.contains(prompt.member) }
+        let (kept,changed) = db.transaction({ tx => try oclead.save_prompt(tx,prompt,continued) }) ?? continue
+        pages.with_mutex { mut p =>
+            if kept != "" { p.lead_time.continuing.insert(prompt.member.clone(),kept) }
+            else if !prompt.peer { let _ = p.lead_time.continuing.remove(prompt.member) }
+        }
+        if changed { lead_changed(queue,prompt.owner) }
+    }
+    for (owner,message,carried) in pages.with_mutex({ mut p => std.mem.replace(mut p.lead_time.answers,[]) }) {
+        let reply = oclead.reply_input(carried) ?? continue
+        if oclead.reply_matches(db,owner,message,reply) ?? false { let _ = oclead.confirm_reply(db,owner,message) ?? false }
+    }
+    for id in gone { let _ = try db.transaction { tx => try oclead.remove_lead(tx,id) } }
+}
+
+priv fn lead_clock_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
+    if !lead_clock_kept(config) { return }
+    let now = machine_time()
+    let (load,jobs) = pages.with_mutex { mut p =>
+        let t = p.lead_time.jobs_at <= now && p.lead_time.ready && p.lead_time.has_leads() && (p.lead_time.has_jobs() || !p.lead_time.jobs_known)
+        (p.connected && !p.lead_time.ready && p.lead_time.load_at <= now,p.connected && t)
+    }
+    provide { TimerGate(config,pages) } {
+        if load && dispatch_allowed(config) && !lead_clock_load(config,pages,queue) {
+            pages.with_mutex { mut p =>
+                p.lead_time.load_at = machine_time() + p.lead_time.load_wait
+                p.lead_time.load_wait = std.num.min(2 * p.lead_time.load_wait,LEAD_LOAD_MAX_MS)
+            }
+        }
+        if jobs && dispatch_allowed(config) { lead_clock_jobs(config,pages) }
+    }
+    let called = pages.with_mutex { mut p => p.lead_time.called(now) }
+    for owner in called {
+        pages.with_mutex { mut p => if p.lead_time.planned(owner) { p.lead_time.checkpoint(owner,machine_time()) } }
+    }
+    lead_clock_save(config,pages,queue)
+    if !called.is_empty() {
+        let db = ocorchestrator.open(config.profile.path) ?? return
+        defer db.close()
+        for owner in called {
+            let left = oclead.review_in(db,owner,0) ?? LEAD_CHECKPOINT_MS
+            pages.with_mutex { mut p => p.lead_time.plan(owner,now + (if left == 0 { LEAD_CHECKPOINT_MS } else { std.num.min(left,LEAD_CHECKPOINT_MS) })) }
+        }
+    }
+    let told = pages.with_mutex { mut p => lead_told(mut p.lead_time) }
+    if !told.is_empty() { queue.with_mutex { mut q => for frame in told { q.events.push(frame.clone()) } } }
+}
+
+// The server stops: what ran until now still counts.
+priv fn lead_clock_stop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { std.sys.Clock, std.sys.Fs, ocorchestrator.Native } {
+    if !lead_clock_kept(config) { return }
+    pages.with_mutex { mut p => p.lead_time.lose(machine_time()) }
+    lead_clock_save(config,pages,queue)
+}

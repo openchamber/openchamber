@@ -162,7 +162,7 @@ priv fn piper_install(stage: str, file: str, url: str, weights: str, about: str,
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let request = http.ClientRequest.get("$url.json").with_max_response_bytes(4194304)
         .with_timeout(http.ClientTimeout { connect_ms: 30000, headers_ms: 60000, idle_ms: 60000, total_ms: 0 })
-    let reply = http.Client.execute(request) catch { _ => return "fetch failed" }
+    let .Ok(reply) = try http.Client.execute(request) else { return "fetch failed" }
     if !reply.is_ok() { return "Failed to download $file.json: ${reply.status}" }
     let wrong = "does not match its checksum. Retry the download."
     if std.enc.hex_32(std.crypto.sha256(reply.body)) != about { return "$file.json $wrong" }
@@ -267,7 +267,7 @@ priv fn voice_pull(url: str, path: str, limit: u64, seen: (u64, u64) -> ()) -> s
     // A stalled connection ends after a minute. A slow one may take hours.
     let request = http.ClientRequest.get(url).with_max_response_bytes(if limit == 0 { 16000000000 } else { limit + 1048576 })
         .with_timeout(http.ClientTimeout { connect_ms: 30000, headers_ms: 60000, idle_ms: 60000, total_ms: 0 })
-    let opened = http.Client.open(request) catch { _ => return "fetch failed" }
+    let .Ok(opened) = try http.Client.open(request) else { return "fetch failed" }
     let (status, headers, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
     defer http.Client.close_body_quiet(move body)
     if status < 200 || status >= 300 { return "Failed to download $url: $status ${http.reason(status)}" }
@@ -278,7 +278,7 @@ priv fn voice_pull(url: str, path: str, limit: u64, seen: (u64, u64) -> ()) -> s
     defer std.sys.Fs.close_quiet(move file)
     let size: u64 = 0
     loop {
-        let http.ClientBodyChunk { data, done } = http.Client.read_body(mut body, 262144) catch { _ => return "terminated" }
+        let .Ok(http.ClientBodyChunk { data, done }) = try http.Client.read_body(mut body, 262144) else { return "terminated" }
         size += data.len()
         std.os.write_all(file, data) catch { std.os.Errno { .. } => return "$name could not be saved. Check the free disk space." }
         if !data.is_empty() { seen(size, total) }

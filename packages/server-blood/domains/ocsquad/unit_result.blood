@@ -107,16 +107,8 @@ priv fn unit_status(p: std.json.Value, overview: std.json.Value, full: bool) -> 
         if state == "queued" || waiting_peer {
             let row = pick(t,"key title")
             let detail = find(details,"key",text(t,"key"))
-            if waiting_peer { put(mut row,"why",text(detail,"parked")) }
-            let blockers = items(detail,"waitingFor")
-            let reasons: Vec<str> = []
-            for b in blockers {
-                let reason = text(b,"reason")
-                if reason == "resource" { reasons.push("Waiting for resource ${text(b,"name")}") }
-                else if reason == "dependency" { reasons.push("Waiting for ${text(b,"key")}") }
-                else { reasons.push(reason.clone()) }
-            }
-            if !reasons.is_empty() { put(mut row,"why",std.text.join(reasons,", ")) }
+            let why = if waiting_peer { text(detail,"parked") } else { text(detail,"why") }
+            if why != "" { put(mut row,"why",why) }
             queue.push(move row)
         }
     }
