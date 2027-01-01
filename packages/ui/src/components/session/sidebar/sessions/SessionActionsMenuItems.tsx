@@ -69,6 +69,7 @@ import { machineCheckoutScopesOf as machineCheckoutScopesOfNodes } from '../list
 import { canShowSessionWorktreeMenu, getSessionWorktreeMenuDisabled } from './sessionNodeItemUtils';
 import { collectSessionMoveDescendants } from './sessionSubtreeActions';
 import { HandToLeadMenu, LeadAppearanceMenuItem } from './HandToLeadMenu';
+import { NewFromSessionItems } from './NewFromSessionItems';
 import { TrackBlockedByPinItem } from './TrackBlockedByPinItem';
 import { SessionMachineMoveItems } from './SessionMachineMoveItems';
 
@@ -576,6 +577,7 @@ export function SessionActionsMenuItems({
         </SessionMenuItemHint>
       ) : null}
       {canLead && leadAvatar ? <LeadAppearanceMenuItem session={session} avatar={leadAvatar} Item={Item} /> : null}
+      <NewFromSessionItems session={session} Item={Item} touch={touch} />
       {open && canLead && !isLead ? <HandToLeadMenu session={session} projectId={projectId} slots={slots} /> : null}
       <PinToMenu
         slots={slots}
