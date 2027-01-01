@@ -1,6 +1,6 @@
 // One scene on one pair of computers: what was asked, what came back, what the other computer got
 // and what stayed on disk, with random and local values replaced by stable names.
-import { existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
 import { PASSWORD } from '../fixtures.ts';
@@ -69,6 +69,7 @@ export class Play {
         .replace(/\b[0-9a-f]{64}\b/g, '<hash>')
         .replace(new RegExp(`\\b(${this.hub.port}|${this.peer.port}|${this.door.port}|${this.relay.port})\\b`, 'g'), '<port>');
     }
+    if (key === 'imagePulling' && typeof value === 'boolean') return '<measured>';
     if (Array.isArray(value)) return value.map((item) => this.calm(item, key));
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value)
       // When a machine's picture is first known is a matter of time.
@@ -90,6 +91,8 @@ export class Play {
     const payload = raw ?? (body === undefined ? undefined : JSON.stringify(body));
     if (payload !== undefined && !all['content-type']) all['content-type'] = 'application/json';
     const reply = await fetch(server.url + target, { method, headers: all, body: payload, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
+    // Which addresses a run reached, for reports/machines.md.
+    if (process.env.PARITY_COVER) appendFileSync(process.env.PARITY_COVER, `${method}\t${target.split('?')[0]}\t${reply.status}\n`);
     const text = await reply.text();
     let parsed: any = text;
     try { parsed = JSON.parse(text); } catch { /* text */ }

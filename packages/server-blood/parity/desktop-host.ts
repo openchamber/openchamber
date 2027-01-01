@@ -264,6 +264,16 @@ async function live(base: string, token: string, show: (config: Json) => void, n
   for (const target of [`ws://${at}/api/terminal/ws`, `ws://${at}/api/spaces/0123456789ab/terminal/ws`, `ws://${at}/api/spaces/x/terminal/ws`, `ws://${at}/api/guests/demo/surface/ws`, `ws://${at}/api/dev-tunnel`, `wss://${at}/api/event/ws`, `http://${at}/api/event/ws`]) await socket(`target ${target.replace(at, '<far>')}`, target);
   await stream('another page', `http://${at}/api/event`, { origin: 'https://foreign.example' });
   await socket('socket of another page', `ws://${at}/api/event/ws`, 'https://foreign.example');
+  await stream('no key', `http://${at}/api/event`, {}, '');
+  await socket('socket with no key', `ws://${at}/api/event/ws`, base, '');
+  for (const way of ['', '?oc_url_token=oc_url_wrong']) {
+    for (const plain of ['/api/openchamber/events', '/api/fs/home', '/api/openchamber/nodes']) {
+      const abort = new AbortController();
+      const reply = await fetch(`${base}${plain}${way}`, { headers: { origin: base }, signal: abort.signal }).catch((error) => String(error));
+      note(`plain ${plain}${way}`, typeof reply === 'string' ? reply : reply.status);
+      abort.abort();
+    }
+  }
   await stream('wrong key', `http://${at}/api/event`, {}, 'oc_url_wrong');
   await socket('socket with a wrong key', `ws://${at}/api/event/ws`, base, 'oc_url_wrong');
   far.closeAllConnections(); far.close();

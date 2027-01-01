@@ -148,8 +148,11 @@ priv fn realtime_carry(meta: http.RequestMeta, req: http.Request, fields: http.C
     let ws = fields.get("upgrade").is_some()
     let state = scope_state(pages,fields.clone(),meta.conn_id)
     let (verdict,browser) = space_entry(meta,req,fields,config,scope,ws,session,state)
-    if move verdict is .Reply(answer) {
-        let signed = answer.status != 401
+    let refused: Option<u16> = if move verdict is .Reply(answer) { .Some(if answer.status == 401 { 401 } else { 403 }) }
+        // A page of another site could otherwise read this window's live updates. A missing origin counts as another one.
+        else if !sc_origin_allowed(fields,config.allow_dev_origins,saved_public_origin(config)) { .Some(403) } else { .None }
+    if refused is .Some(status) {
+        let signed = status != 401
         if ws { return .Reply(http.Response { status: if signed { 403 } else { 401 }, content_type: "", headers: "X-Oc-Raw-Error: 1\r\nConnection: close\r\n", body: .Empty }) }
         return .Reply(json_plain(if signed { 403 } else { 401 },if signed { "{\"error\":\"Realtime proxy origin is not allowed\"}" } else { "{\"error\":\"UI authentication required\"}" }))
     }
