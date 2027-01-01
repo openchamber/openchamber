@@ -457,7 +457,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if account_loading(fields,session,path) is .Some(answer) { return .Reply(answer) }
     if disabled_account(path,config) is .Some(answer) {
         // The sign-in page asks some of these. The ones about machines want to know the caller first.
-        if std.text.ascii_lower_str(path).starts_with("/api/openchamber/node") && node_admission(req,fields,config,session) is .Reply(refusal) { return .Reply(refusal) }
+        if std.text.ascii_lower_str(path).starts_with("/api/openchamber/node") && node_admission(req,fields,config,session) is .Reply(refusal) && refusal.status == 401 { return .Reply(refusal) }
         return .Reply(answer)
     }
     if relay_route(req.route_id) && !relay_owner_host(config) && req.route_id != 1740 { return .Reply(problem(404,"Not found")) }

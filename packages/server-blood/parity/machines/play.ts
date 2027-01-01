@@ -33,6 +33,7 @@ export class Play {
       // How loaded the test computer is says nothing about a server.
       if (key === 'kind' && value === 'busy') return 'idle';
       if (key === 'state' && value === 'connecting') return 'connected';
+      if (key === 'reason' && value === 'pressure') return 'only';
       let text = value;
       for (const [own, name] of [[this.door.url, '<machine>'], [this.hub.url, '<hub>'], [this.peer.url, '<peer>'], [this.relay.url, '<relay>'], [`127.0.0.1:${this.door.port}`, '<machine host>'],
         [`127.0.0.1:${this.relay.port}`, '<relay host>'], [this.hub.serverId, '<hub id>'], [this.peer.serverId, '<machine id>'], [PASSWORD, '<password>'], [startGit(), '<git>'], [startGit().slice(7), '<git host>']] as const) text = text.replaceAll(own, name);
@@ -44,6 +45,8 @@ export class Play {
         .replace(/git_network_[\w-]+|git_[0-9a-f-]{20,}/g, (found) => this.name('operation', found))
         .replace(/%2F(spaces|nodes)%2F([0-9a-f]{12})/g, (_, kind, id) => `%2F${kind}%2F${this.name('node', id)}`)
         .replace(/\b[0-9a-f]{40}\b/g, '<commit>')
+        // Where express failed is a list of its own files.
+        .replace(/(<pre>[^<]*)<br>[\s\S]*?<\/pre>/g, '$1</pre>')
         .replace(/(?<=password\\*":\\*"|< )[\w-]{43}(?![\w-])/g, (found) => this.name('token', found))
         .replace(/\b[0-9a-f]{24}\b/g, (found) => this.name('client', found))
         .replace(/\b[0-9a-f]{12}\b/g, (found) => this.name('node', found))

@@ -160,9 +160,11 @@ priv fn node_read(req: http.Request, meta: http.RequestMeta, config: Access, pag
     }
     if directory_present(req) { request.directories.push(config.root.clone()) }
     if req.route_id == 192 {
+        // Every window of this server sees the same list, a phone as well.
+        request.caller = .Owner
         let live = cold_nodes()
         let reported = pairs.contains(("reported","1"))
-        if request.caller is .Owner && !device_request(req, config) {
+        {
             if machine_book(config) is .Some(book) {
                 live = machine_cached(config,pages,book)
                 if !book.rows.is_empty() { let _ = refreshes.try_send(if reported { 1 } else { 2 }) }

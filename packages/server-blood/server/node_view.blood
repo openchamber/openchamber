@@ -142,8 +142,8 @@ priv fn plan_text(launch: Access, grant: PlanGrant) -> Option<str> needs { Proje
 priv fn plan_read(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { ProjectFiles, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let denied = problem(403,"This session has no grant for that plan.")
-    let identity = tool_hub(req.header("authorization") ?? "",config,relayed(req,config)) ?? return problem(401,"Authentication required")
-    let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"A JSON body is required")
+    let identity = tool_hub(req.header("authorization") ?? "",config,relayed(req,config)) ?? return denied
+    let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return denied
     let session = req.param(0) ?? return denied
     let key = field_text(doc,"grant")
     let now = std.sys.Clock.now()
@@ -159,7 +159,7 @@ priv fn view_admit(req: http.Request, config: Access, fields: http.ClientHeaders
     let id = req.route_id
     if id != TOOL_PLAN && !(id >= 651 && id <= 654) { return .None }
     if valid || restricted {
-        return if id == TOOL_PLAN { .Some(.Reply(problem(403,"This session has no grant for that plan."))) } else { .None }
+        return if id == TOOL_PLAN { .Some(.Proceed) } else { .None }
     }
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Some(.Reply(problem(404,"Not found"))) }
     let .Some(identity) = tool_hub(fields.get("authorization") ?? "",config,relayed(req,config)) else { return .Some(.Reply(problem(401,"Authentication required"))) }

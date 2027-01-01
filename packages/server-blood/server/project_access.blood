@@ -540,7 +540,7 @@ priv fn project_scoped(config: Access, folder: str) -> Access {
 // A request about a chat goes where the chat is.
 priv fn project_refused(req: http.Request, config: Access, scope: Access) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc } {
     // The knowledge summary answers an unknown folder with an empty summary.
-    if (req.route_id == 148 && req.method() == .Get) || req.route_id == 100 { return .None }
+    if (req.route_id == 148 && req.method() == .Get) || req.route_id == 100 || req.route_id == 1924 || req.route_id == 1925 { return .None }
     if git_group_route(req.route_id) || knowledge_group(req.route_id) { return .None }
     let named = request_folder(req)
     if named.is_empty() || settings_folder_route(req.route_id) || (req.route_id >= 33 && req.route_id <= 35) || forward_proxy(req.route_id) || !project_route(req.route_id) || !request_chat(req).is_empty() || named == scope.root ||

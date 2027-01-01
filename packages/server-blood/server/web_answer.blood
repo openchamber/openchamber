@@ -392,7 +392,8 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
     if web_uncached(ask.route) && head.status >= (if ask.route == 167 || ask.route == 47 || ask.route == 205 { 400 } else { 200 }) && head.status != 201 { head.headers.remove("cache-control") }
     // Calls to an extension of another machine, and a folder another computer adds here.
     let passed = ask.path == "/api/openchamber/node/projects/register" ||
-        ask.path.starts_with("/api/openchamber/nodes/") && ask.path.contains("/guests/") && !ask.read
+        ask.path == "/api/openchamber/node/session-move/v3" && head.status == 403 ||
+        ask.path.starts_with("/api/openchamber/nodes/") && ask.path.contains("/guests") && (!ask.read || head.status == 400)
     if head.headers.get("cache-control") == .Some("no-store") && (passed || !web_private(ask.path) || git_public || batch_refused || (ask.path == "/api/permission-auto-accept" && head.status != 200) || (rules.open && head.status == 401 && ask.route != 1901 && ask.path.starts_with("/api/"))) { head.headers.remove("cache-control") }
     if web_squeezes(rules, ask, head.headers.get("content-type") ?? "", head.headers.get("cache-control") ?? "",
         head.headers.get("content-range").is_some()) && (ask.path != "/robots.txt" || !ask.read) &&
@@ -605,6 +606,7 @@ priv fn web_body(mut req: http.Request) -> Option<http.Response> {
             if last == 123 {
                 return .Some(web_error_page(400, "SyntaxError: Expected property name or '}' in JSON at position $n (line 1 column ${n + 1})"))
             }
+            if last == ':' || last == '[' || last == ',' && raw.byte(0) == '[' { return .Some(web_error_page(400, "SyntaxError: Unexpected end of JSON input")) }
             return .Some(web_error_page(400, "SyntaxError: Expected ',' or '}' after property value in JSON at position $n (line 1 column ${n + 1})"))
         }
         return .Some(web_broken(400))

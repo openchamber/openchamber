@@ -41,6 +41,7 @@ export const sweep = async (play: Play, node: string) => {
   const fill = (address: string, first: string) => { let n = 0; return address.replace(/\{\}/g, () => (n++ === 0 ? first : 'ses_invented0000001')); };
   const one = async (who: string, token: string, route: (typeof addresses)[number], target: string, name: string, body?: Json, raw?: string) => {
     const reply = await play.send(play.hub, route.method, target, { who: token, ...(raw === undefined ? {} : { raw }), ...(body === undefined ? {} : { body }) }).catch((error) => ({ status: 0, headers: {}, body: String(error) }));
+    if (route.key === 'POST relay/reset-identity' && typeof (reply.body as Body)?.serverId === 'string') reply.body = { ...(reply.body as Body), serverId: '<a new id>' };
     play.note(`${route.key} ${who} ${name}`, { status: reply.status, headers: { 'content-type': (reply.headers as Body)['content-type'] ?? '', 'cache-control': (reply.headers as Body)['cache-control'] ?? '' }, body: reply.body });
   };
   for (const route of [...addresses.filter((item) => !last.includes(item.key)), ...addresses.filter((item) => last.includes(item.key))]) {
