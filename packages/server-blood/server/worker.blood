@@ -375,6 +375,9 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 return repo.with { mut _state => http.Outcome.Reply(sa_http(req, meta, config, pages)) }
             }
         }
+        if forge_wide(meta.route_id) {
+            provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(forge_http(req, config, home, pages)) }
+        }
         if meta.route_id == 453 { return .Reply(project_identity_request(req, meta, config, pages)) }
         if (meta.route_id >= 450 && meta.route_id <= 452) || forge_route(meta.route_id) ||
             (meta.route_id >= 712 && meta.route_id <= 715) || (meta.route_id >= 500 && meta.route_id <= 505) ||

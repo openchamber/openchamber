@@ -43,6 +43,8 @@ priv shareable extern service FetchNative {
     fn models(proxy: std.ffi.CStr, limit: u64, timeout: u64) -> u64 = "ocfetch_models"
     // One proxied quota request, encoded as JSON, in out. 0 when it could not be encoded.
     fn quota(input: [u8], mut out: [u8]) -> u64 = "ocfetch_quota"
+    // Starts requests, a JSON list. models_state and models_read give the replies.
+    fn forge(input: [u8]) -> u64 = "ocfetch_forge"
     fn guest_zip(url: std.ffi.CStr) -> u64 = "ocfetch_guest_zip"
     fn models_state(id: u64) -> i64 = "ocfetch_models_state"
     fn models_read(id: u64, mut out: [u8]) = "ocfetch_models_read"

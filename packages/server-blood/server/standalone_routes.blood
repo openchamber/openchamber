@@ -10,12 +10,9 @@ priv fn extension_route(id: u32) -> bool {
 priv fn standalone_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     local_page_routes(mut b)?
     native_account_routes(mut b)?
+    forge_routes(mut b)?
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
     let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
-    b.add_with_plan(http.Method.Get, "/api/source-control/providers", 680, read)?
-    b.add_with_plan(http.Method.Get, "/api/source-control/instances", 681, read)?
-    b.add_with_plan(http.Method.Get, "/api/source-control/repository-context", 682, read)?
-    b.add_with_plan(http.Method.Get, "/api/source-control/binding", 683, read)?
     b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/auth/accounts", 684, read)?
     b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/auth/status", 685, read)?
     b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/me", 686, read)?
@@ -26,12 +23,6 @@ priv fn standalone_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
     b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/auth/ssh-url", 691, .Worker { max_bytes: .Some(262144) })?
     b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/auth/start", 692, .Worker { max_bytes: .Some(262144) })?
     b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/auth/token", 693, .Worker { max_bytes: .Some(262144) })?
-    b.add_with_plan(http.Method.Post, "/api/source-control/instances/aliases", 694, .Worker { max_bytes: .Some(262144) })?
-    b.add_with_plan(http.Method.Post, "/api/source-control/binding/provider", 695, .Worker { max_bytes: .Some(262144) })?
-    b.add_with_plan(http.Method.Post, "/api/source-control/binding/reset", 696, .Worker { max_bytes: .Some(262144) })?
-    b.add_with_plan(http.Method.Post, "/api/source-control/binding/transport", 697, .Worker { max_bytes: .Some(262144) })?
-    b.add_with_plan(http.Method.Post, "/api/source-control/binding/transport/remove", 698, .Worker { max_bytes: .Some(262144) })?
-    b.add_with_plan(http.Method.Post, "/api/source-control/binding/auxiliary", 699, .Worker { max_bytes: .Some(262144) })?
     b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/repo/branches", 450, read)?
     b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/issues/comment", 451, .Worker { max_bytes: .Some(262144) })?
     b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/repo/upstream", 452, read)?

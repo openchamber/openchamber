@@ -261,11 +261,21 @@ pub fn pat_current(provider: str, instance: str) -> str needs { Host } fails { F
 }
 
 // The ways each provider signs in.
-pub fn status_of(provider: str, instance: str) -> std.json.Value needs { Host } fails { Fail } { pat_status(provider, instance)? }
-pub fn session_of(provider: str, instance: str, account: str) -> Session needs { Host } fails { Fail } { pat_session(provider, instance, account)? }
-pub fn verify(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } { gitea_verify(provider, instance, token)? }
-pub fn probe(provider: str, instance: str, token: str, username: str) -> Probe needs { Host } fails { Fail } { gitea_probe(provider, instance, token)? }
-pub fn cli_token(provider: str, instance: str) -> CliToken needs { Host } { if provider == "gitea" { gt_token(instance) } else { CliToken {} } }
+pub fn status_of(provider: str, instance: str) -> std.json.Value needs { Host } fails { Fail } {
+    match provider { "gitlab" => lab_auth_status(provider, instance)?, "github" => hub_auth_status(provider, instance)?, _ => pat_status(provider, instance)? }
+}
+pub fn session_of(provider: str, instance: str, account: str) -> Session needs { Host } fails { Fail } {
+    match provider { "gitlab" => lab_session(provider, instance, account)?, "github" => hub_session(provider, instance, account)?, _ => pat_session(provider, instance, account)? }
+}
+pub fn verify(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } {
+    match provider { "gitlab" => lab_verify(provider, instance, token, username)?, "gerrit" => gerrit_verify(provider, instance, token, username)?, "github" => hub_verify(provider, instance, token, username)?, _ => gitea_verify(provider, instance, token)? }
+}
+pub fn probe(provider: str, instance: str, token: str, username: str) -> Probe needs { Host } fails { Fail } {
+    match provider { "gitlab" => lab_probe(provider, instance, token, username)?, "gerrit" => gerrit_probe(provider, instance, token, username)?, "github" => hub_probe(provider, instance, token, username)?, _ => gitea_probe(provider, instance, token)? }
+}
+pub fn cli_token(provider: str, instance: str) -> CliToken needs { Host } {
+    match provider { "gitlab" => lab_cli_token(provider, instance), "gerrit" => gerrit_cli_token(provider, instance), "github" => hub_cli_token(provider, instance), _ => if provider == "gitea" { gt_token(instance) } else { CliToken {} } }
+}
 pub fn instances_of(provider: str) -> Vec<str> needs { Host } fails { Fail } {
     let out = names(auth_instances(provider)?)
     if provider == "gitea" { for x in gt_instances() { if !out.contains(x) { out.push(x.clone()) } } }

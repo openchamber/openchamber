@@ -809,6 +809,10 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         return .Proceed
     }
+    if forge_wide(req.route_id) {
+        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Reply(problem(404, "Not found")) }
+        return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) }
+    }
     if space_route(req.route_id) { return space_admit(req,fields,config,valid) }
     if (req.route_id >= 740 && req.route_id <= 763) || hub_route(req.route_id) {
         if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {

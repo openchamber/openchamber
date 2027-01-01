@@ -1,0 +1,57 @@
+namespace server
+
+// Addresses of source control services. Their rules are in ocforge, and this
+// file only passes them a request and sends the answer.
+
+priv fn forge_wide(id: u32) -> bool { id >= 2760 && id <= 2779 }
+
+priv fn forge_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let plan = http.BodyPlan.Worker { max_bytes: .Some(WEB_WIRE) }
+    b.add_with_plan(http.Method.Get, "/api/source-control/*path", 2760, plan)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/*path", 2761, plan)?
+    b.add_with_plan(http.Method.Put, "/api/source-control/*path", 2762, plan)?
+    b.add_with_plan(http.Method.Delete, "/api/source-control/*path", 2763, plan)?
+    b.add_with_plan(http.Method.Patch, "/api/source-control/*path", 2764, plan)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/gitea/*path", 2765, plan)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitea/*path", 2766, plan)?
+    b.add_with_plan(http.Method.Delete, "/api/source-control/gitea/*path", 2767, plan)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/forgejo/*path", 2770, plan)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/forgejo/*path", 2771, plan)?
+    b.add_with_plan(http.Method.Delete, "/api/source-control/forgejo/*path", 2772, plan)?
+}
+
+// A name given twice is a list, as Express reads it.
+priv fn forge_query(req: http.Request) -> std.json.Value {
+    let out = ocforge.obj([])
+    for (name, value) in request_query(url_rest(req)) ?? [] {
+        let held = out.get(name) ?? .Null
+        let next: std.json.Value = if held.is_null() { .Str(value.clone()) } else if held.is_array() {
+            let all = ocforge.arr(held)
+            all.push(.Str(value.clone()))
+            ocforge.list(all)
+        } else { ocforge.list([held, .Str(value.clone())]) }
+        out = ocforge.with(out, name, next)
+    }
+    out
+}
+
+priv fn forge_reply(answer: ocforge.Answer) -> http.Response {
+    let headers = ""
+    for (name, value) in answer.headers { headers.push("$name: $value\r\n") }
+    if answer.kind == "none" { return http.Response { status: answer.status, content_type: "", headers, body: .Text("") } }
+    if !answer.kind.is_empty() { return http.Response { status: answer.status, content_type: answer.kind.clone(), headers, body: .Bytes(answer.bytes.clone()) } }
+    http.Response { status: answer.status, content_type: "application/json; charset=utf-8", headers, body: .Text(ocforge.dump(answer.body)) }
+}
+
+priv fn forge_http(req: http.Request, config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let base = "/api/source-control"
+    if path.len() < base.len() { return problem(404, "Not found") }
+    let turn = std.sync.Shared.new_mutex(ForgeTurn {})
+    defer turn.release_mutex()
+    let call = ocforge.Req { method: http.method_name(req.method()), path: path[base.len()..].clone(), query: forge_query(req),
+        body: std.json.Value.parse_bytes(req.body_bytes()) ?? .Null, range: req.header("range") ?? "" }
+    provide { ForgeHost(config, home, pages, turn) } { forge_reply(ocforge.answer(call)) }
+}

@@ -1,0 +1,44 @@
+namespace ocforge
+
+// GitLab, as gitlab/*.ts of the old server reads and writes it.
+pub fn lab_intent(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } { fail cannot() }
+pub fn lab_resolve(work: Work) -> Resolved needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_perform(work: Work) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_reconcile(work: Work) -> Settled needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_after_write(work: Work, target: std.json.Value) needs { Host } { () }
+pub fn lab_status(session: Session, context: Context, branch: str, force: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_pulls(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_issues(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_pull(session: Session, context: Context, ask: ContextAsk) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_issue(session: Session, context: Context, number: u64, project: std.json.Value, links: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_issue_comments(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_upstream(session: Session, context: Context) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_branches(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_labels(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_people(session: Session, context: Context, project: std.json.Value, role: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_review_state(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_across(provider: str, body: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_patch(session: Session, context: Context, number: u64, project: std.json.Value, revision: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_file(session: Session, context: Context, ask: FileAsk) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_head(session: Session, context: Context, number: u64) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_source(session: Session, context: Context, number: u64, project: std.json.Value, expected: str, remote: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_live(session: Session, refs: Vec<std.json.Value>, issues: Vec<std.json.Value>, discussions: Vec<std.json.Value>, details: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_search(session: Session, context: Context, ask: Search) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_detail(session: Session, context: Context, number: u64, project: std.json.Value, host: str, kind: str, links: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_states(context: Context, pulls: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_upload(session: Session, context: Context, project: std.json.Value, secret: str, filename: str, range: str) -> Heard needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_device_start(provider: str, instance: str) -> Device needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_device_complete(provider: str, instance: str, flow: std.json.Value, id: str) -> Signed needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_capabilities(provider: str, instance: str, no_device: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_accounts(provider: str, instance: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_connect(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_activate(provider: str, instance: str, account: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_cli_switch(provider: str, instance: str, disabled: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_remove(provider: str, instance: str, account: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_current(provider: str, instance: str) -> str needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_write_error(provider: str, why: Fail) -> Option<Answer> { .None }
+pub fn lab_auth_status(provider: str, instance: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_session(provider: str, instance: str, account: str) -> Session needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_verify(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_probe(provider: str, instance: str, token: str, username: str) -> Probe needs { Host } fails { Fail } { fail cannot() }
+pub fn lab_cli_token(provider: str, instance: str) -> CliToken needs { Host } { CliToken {} }

@@ -15,7 +15,7 @@ pub struct Heard {
     pub status: u16 = 0
     pub headers: Vec<(str, str)> = []
     pub body: Vec<u8> = []
-    // timeout, network, redirect or large. Empty when the host answered.
+    // timeout, network, redirect, blocked or large. Empty when the host answered.
     pub error: str = ""
     pub url: str = ""
 }

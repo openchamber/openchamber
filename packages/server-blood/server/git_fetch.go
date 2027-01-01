@@ -10,6 +10,8 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -27,6 +29,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 )
@@ -1240,3 +1243,189 @@ func ocfetch_models_read(id C.uint64_t, out unsafe.Pointer, size C.uint64_t) {
 
 //export ocfetch_models_stop
 func ocfetch_models_stop() { modelsStop() }
+
+// Requests to source control services. One call carries several requests, which
+// run together, and the proxy of each was chosen by the caller.
+type forgeRequest struct {
+	URL      string      `json:"url"`
+	Method   string      `json:"method"`
+	Headers  [][2]string `json:"headers"`
+	Body     *[]byte     `json:"body"`
+	MS       uint64      `json:"ms"`
+	Redirect string      `json:"redirect"`
+	Max      int64       `json:"max"`
+	Proxy    string      `json:"proxy"`
+}
+
+type forgeReply struct {
+	Status  int         `json:"status"`
+	Headers [][2]string `json:"headers"`
+	Body    []byte      `json:"body"`
+	URL     string      `json:"url"`
+	// timeout, network, redirect, blocked or large.
+	Error string `json:"error"`
+}
+
+// Trusts the extra certificates Node took from NODE_EXTRA_CA_CERTS: servers of
+// a company often have their own.
+var forgeRoots = sync.OnceValue(func() *tls.Config {
+	extra, err := os.ReadFile(os.Getenv("NODE_EXTRA_CA_CERTS"))
+	if err != nil {
+		return nil
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		pool = x509.NewCertPool()
+	}
+	pool.AppendCertsFromPEM(extra)
+	return &tls.Config{RootCAs: pool}
+})
+
+var errForgeRedirect = errors.New("redirect refused")
+
+func sameOrigin(a, b *url.URL) bool {
+	port := func(u *url.URL) string {
+		if u.Port() != "" {
+			return u.Port()
+		}
+		if u.Scheme == "https" {
+			return "443"
+		}
+		return "80"
+	}
+	return a.Scheme == b.Scheme && strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
+}
+
+// Ports fetch of Node never opens.
+var forgePorts = func() map[string]bool {
+	out := map[string]bool{}
+	for _, port := range strings.Fields("1 7 9 11 13 15 17 19 20 21 22 23 25 37 42 43 53 69 77 79 87 95 101 102 103 104 109 110 111 113 115 117 119 123 135 137 139 143 161 179 389 427 465 512 513 514 515 526 530 531 532 540 548 554 556 563 587 601 636 989 990 993 995 1719 1720 1723 2049 3659 4045 4190 5060 5061 6000 6566 6665 6666 6667 6668 6669 6679 6697 10080") {
+		out[port] = true
+	}
+	return out
+}()
+
+func forgeFetch(q forgeRequest) forgeReply {
+	failed := forgeReply{Error: "network"}
+	u, err := url.Parse(q.URL)
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Hostname() == "" {
+		return failed
+	}
+	if forgePorts[u.Port()] {
+		return forgeReply{Error: "blocked"}
+	}
+	via, ok := outboundProxyURL(q.Proxy)
+	if !ok {
+		return failed
+	}
+	ctx, cancel := context.WithCancel(modelsLife)
+	if q.MS > 0 {
+		cancel()
+		ctx, cancel = context.WithTimeout(modelsLife, time.Duration(q.MS)*time.Millisecond)
+	}
+	defer cancel()
+	var body io.Reader
+	if q.Body != nil {
+		body = bytes.NewReader(*q.Body)
+	}
+	req, err := http.NewRequestWithContext(ctx, q.Method, u.String(), body)
+	if err != nil {
+		return failed
+	}
+	for _, header := range q.Headers {
+		if !quotaHeaderSafe(header[0], header[1]) {
+			return failed
+		}
+		req.Header.Add(header[0], header[1])
+	}
+	// What fetch of Node sends when the caller names nothing.
+	for _, header := range [][2]string{{"Accept", "*/*"}, {"Accept-Language", "*"}, {"Sec-Fetch-Mode", "cors"}, {"User-Agent", "node"}} {
+		if req.Header.Get(header[0]) == "" {
+			req.Header.Set(header[0], header[1])
+		}
+	}
+	tr := &http.Transport{MaxResponseHeaderBytes: 1 << 20, TLSClientConfig: forgeRoots().Clone()}
+	if via != nil {
+		tr.Proxy = http.ProxyURL(via)
+	}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, CheckRedirect: func(next *http.Request, seen []*http.Request) error {
+		if q.Redirect == "manual" {
+			return http.ErrUseLastResponse
+		}
+		if q.Redirect == "error" || len(seen) > 20 {
+			return errForgeRedirect
+		}
+		if !sameOrigin(next.URL, seen[len(seen)-1].URL) {
+			for _, name := range []string{"Authorization", "Proxy-Authorization", "Cookie"} {
+				next.Header.Del(name)
+			}
+		}
+		next.Header.Del("Referer")
+		return nil
+	}}
+	res, err := client.Do(req)
+	if err != nil {
+		if errors.Is(err, errForgeRedirect) {
+			return forgeReply{Error: "redirect"}
+		}
+		if ctx.Err() != nil || os.IsTimeout(err) && q.MS > 0 {
+			return forgeReply{Error: "timeout"}
+		}
+		return failed
+	}
+	defer res.Body.Close()
+	out := forgeReply{Status: res.StatusCode, URL: res.Request.URL.String()}
+	for name, values := range res.Header {
+		out.Headers = append(out.Headers, [2]string{strings.ToLower(name), strings.Join(values, ", ")})
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, q.Max+1))
+	if err != nil {
+		if ctx.Err() != nil {
+			out.Error = "timeout"
+		} else {
+			out.Error = "network"
+		}
+		return out
+	}
+	if int64(len(raw)) > q.Max {
+		out.Error = "large"
+		return out
+	}
+	out.Body = raw
+	return out
+}
+
+// Starts the requests and returns at once. Ask ocfetch_models_state for the end
+// and take the replies, a JSON list, with ocfetch_models_read.
+//
+//export ocfetch_forge
+func ocfetch_forge(input unsafe.Pointer, n C.uint64_t) C.uint64_t {
+	var asks []forgeRequest
+	job := &modelsJob{done: make(chan struct{})}
+	if input == nil || json.Unmarshal(unsafe.Slice((*byte)(input), int(n)), &asks) != nil {
+		job.code = -1
+		close(job.done)
+		return C.uint64_t(cgo.NewHandle(job))
+	}
+	go func() {
+		defer close(job.done)
+		replies := make([]forgeReply, len(asks))
+		var wait sync.WaitGroup
+		for i := range asks {
+			wait.Add(1)
+			go func(i int) {
+				defer wait.Done()
+				replies[i] = forgeFetch(asks[i])
+			}(i)
+		}
+		wait.Wait()
+		raw, err := json.Marshal(replies)
+		if err != nil {
+			job.code = -1
+			return
+		}
+		job.body = raw
+	}()
+	return C.uint64_t(cgo.NewHandle(job))
+}

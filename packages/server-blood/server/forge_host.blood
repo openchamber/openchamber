@@ -1,0 +1,348 @@
+namespace server
+
+// What the source control rules of ocforge need from this machine: requests to
+// the services, the files of the profile, Git, sign-ins of gh, glab and gt.
+
+priv const FORGE_TICK: std.time.Duration = std.time.Duration { ns: 5000000 }
+
+// One request: the locks it holds and when its service calls must end.
+priv struct ForgeTurn {
+    priv locks: Map<str, Profile> = Map.new(),
+    priv end: u64 = 0,
+}
+
+// Process memory of the source control routes.
+priv struct ForgeMemory {
+    priv kept: Map<str, str> = Map.new(),
+    priv busy: Set<str> = Set.new(),
+}
+
+priv fn forge_text(key: str, value: str) -> (str, std.json.Value) { (key.clone(), .Str(value.clone())) }
+
+priv fn forge_ask(ask: ocforge.Ask, ms: u64, proxy: str) -> std.json.Value {
+    let headers: Vec<std.json.Value> = []
+    for (name, value) in ask.headers { headers.push(ocforge.texts([name.clone(), value.clone()])) }
+    let body: std.json.Value = if ask.body is .Some(raw) { .Str(std.enc.base64_str(raw, .Standard)) } else { .Null }
+    ocforge.obj([forge_text("url", ask.url), forge_text("method", ask.method), ("headers", ocforge.list(headers)), ("body", body),
+        ("ms", ocforge.n(ms)), forge_text("redirect", ask.redirect), ("max", ocforge.n(ask.max)), forge_text("proxy", proxy)])
+}
+
+priv fn forge_heard(row: std.json.Value) -> ocforge.Heard {
+    let headers: Vec<(str, str)> = []
+    let list = row.get("headers") ?? .Null
+    for i in 0..list.len() {
+        let pair = list.at(i) ?? .Null
+        headers.push(((pair.at(0) ?? .Null).as_str() ?? "", (pair.at(1) ?? .Null).as_str() ?? ""))
+    }
+    let text = field_text(row, "body")
+    let body: Vec<u8> = if text.is_empty() { [] } else { std.enc.base64_decode_vec(text, .Standard) ?? [] }
+    ocforge.Heard { status: ((row.get("status") ?? .Null).as_u64() ?? 0).to_u16(), headers, body, error: field_text(row, "error"), url: field_text(row, "url") }
+}
+
+priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64) -> Vec<ocforge.Heard>
+    needs { FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    let rows: Vec<std.json.Value> = []
+    let now = diagnostic_clock()
+    for ask in asks {
+        let ms = ask.ms
+        if end > 0 {
+            let left = if end > now { end - now } else { 1 }
+            if ms == 0 || left < ms { ms = left }
+        }
+        rows.push(forge_ask(ask, ms, outbound_proxy_raw(config, ask.url)))
+    }
+    let failed: Vec<ocforge.Heard> = [ocforge.Heard { error: "network" } for _ask in asks]
+    let id = FetchNative.forge(std.bytes.of_str(ocforge.list(rows).encode()))
+    let state = FetchNative.models_state(id)
+    while state == 0 {
+        std.sys.Clock.sleep(FORGE_TICK)
+        state = FetchNative.models_state(id)
+    }
+    if state < 0 { return failed }
+    let size = state.to_u64()
+    let bytes = std.bytes.Bytes.zeroed(size)
+    FetchNative.models_read(id, mut bytes.slice_mut(0, size))
+    let reply = std.json.Value.parse_bytes(bytes.view_of()) ?? return failed
+    let out: Vec<ocforge.Heard> = []
+    for i in 0..reply.len() { out.push(forge_heard(reply.at(i) ?? .Null)) }
+    if out.len() == asks.len() { out } else { failed }
+}
+
+// Runs a program of this machine without a shell. The code is -1 when it did not end by itself.
+priv fn forge_run(name: str, args: Vec<str>, extra: Vec<(str, str)>, ms: u64) -> ocforge.Ran
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let missing = ocforge.Ran { code: -1, err: "spawn $name ENOENT" }
+    let program = ""
+    for folder in (std.sys.Env.var("PATH") ?? "/usr/local/bin:/usr/bin:/bin").split(":") {
+        if folder.starts_with("/") && (std.sys.Fs.exists("$folder/$name") ?? false) { program = "$folder/$name"; break }
+    }
+    if program.is_empty() { return missing }
+    let cmd = std.sys.command(program)
+    let env: Vec<str> = []
+    for (key, value) in std.sys.Env.vars() {
+        if key.starts_with("OPENCHAMBER_") || key.starts_with("OPENCODE_") { continue }
+        if (extra.find { pair => pair.0 == key }).is_none() { env.push("$key=$value") }
+    }
+    for (key, value) in extra { env.push("$key=$value") }
+    cmd.env = .Some(env)
+    cmd.cwd = "/"
+    cmd.args = args.clone()
+    cmd.timeout_ns = (if ms == 0 { 30000 } else { ms }) * 1000000
+    let output = std.sys.Process.run_status(cmd) ?? return missing
+    let code: i32 = match output.status { .Code(n) => n.to_i32(), _ => -1 }
+    ocforge.Ran { code, out: output.stdout.clone(), err: output.stderr.clone() }
+}
+
+priv fn forge_lock_fault(busy: bool) -> ocforge.Fail {
+    if busy { ocforge.err("Source control store is busy", "SOURCE_CONTROL_LOCK_BUSY", 503) }
+    else { ocforge.err("Source control store lock failed", "SOURCE_CONTROL_LOCK_FAILED", 500) }
+}
+
+priv fn forge_save(config: Access, name: str, text: str) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Random } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) { return false }
+    let temp = ".$name.${std.text.ascii_lower_str(net_uuid())}.tmp"
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(temp), flags, 0o600) ?? return false
+    let written = (try std.os.write_all(fd, text)).is_ok() && (try std.os.sync(fd)).is_ok()
+    std.os.close_quiet(move fd)
+    if written && (try ocdirlock.rename_at(dir, temp, dir, name)).is_ok() {
+        dir.sync() ?? ()
+        return true
+    }
+    dir.unlink_at(temp, 0) ?? ()
+    false
+}
+
+priv fn forge_remote(raw: str) -> std.json.Value { ocforge.with(net_point(raw), "rawUrl", ocforge.s(raw)) }
+
+priv fn forge_repository(config: Access, folder: str) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative } fails { ocforge.Fail } {
+    if tree_call(folder, ["rev-parse", "--absolute-git-dir"]).code != 0 {
+        return ocforge.obj([("supported", .Bool(false)), ("reason", ocforge.s("not-a-git-repository"))])
+    }
+    let repo = net_repository(config, folder) catch { NetFault { text, .. } => fail ocforge.err(if text.is_empty() { "Git repository is unavailable" } else { text }) }
+    let rows: Vec<std.json.Value> = []
+    for item in repo.remotes { rows.push(ocforge.obj([("name", ocforge.s(item.name)), ("fetch", forge_remote(item.fetch)), ("push", forge_remote(item.push))])) }
+    ocforge.with(repo.view, "remotes", ocforge.list(rows))
+}
+
+// What a checkout needs from a submodule or an LFS server.
+priv fn forge_auxiliary(pages: std.sync.Shared<std.sync.Mutex<Pages>>, folder: str, parent: str, remote: str, kind: str, path: str) -> std.json.Value
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } fails { ocforge.Fail } {
+    let turn = NetTurn { pages: pages.share(), id: "", root: folder.clone(), end: std.sys.Clock.now() + NET_LIMIT }
+    defer net_over(move turn)
+    let scan = net_inspect(turn, folder, parent, remote) catch { NetStop { code, text, .. } => fail ocforge.err(text, code) }
+    for need in scan.needs {
+        if need.kind != kind || need.path != path { continue }
+        return ocforge.obj([("kind", ocforge.s(kind)), ("path", ocforge.s(path)),
+            ("endpoint", ocforge.obj([("displayUrl", ocforge.s(need.display)), ("fingerprint", ocforge.s(need.finger))])),
+            ("rawEndpoint", ocforge.text_or_undef(need.url)), ("derivedFromRemote", ocforge.text_or_undef(need.parent))])
+    }
+    .Null
+}
+
+// Git in a terminal uses the credentials of the binding, as configureRepositoryTransport of the old server wrote them.
+priv fn forge_git_config(folder: str, args: Vec<str>, quiet: i32) -> Option<str>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { ocforge.Fail } {
+    let all: Vec<str> = ["config", "--local"]
+    for item in args { all.push(item.clone()) }
+    let ran = tree_call(folder, all)
+    if ran.code == 0 { return .Some(ran.out.clone()) }
+    if ran.code != quiet { fail ocforge.err(if ran.err.is_empty() { "Failed to update the repository Git configuration" } else { ran.err.trim() }) }
+    .None
+}
+
+priv fn forge_transport(config: Access, folder: str, read: std.json.Value)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client } fails { ocforge.Fail } {
+    let grants = (read.get("binding") ?? .Null).get("remotes") ?? .Null
+    let (https, ssh) = (false, false)
+    for i in 0..grants.len() {
+        let grant = grants.at(i) ?? .Null
+        if field_text(grant, "readiness") != "ready" || field_text(grant, "mode") != "managed" { continue }
+        let id = field_text(grant, "credentialId")
+        if id.starts_with("ocgit:v2:https:") { https = true }
+        else if id.starts_with("ocgit:v1:ssh:") && sb_key(config.profile.path, id, .Some(config.clone())).is_some() { ssh = true }
+    }
+    let command = ""
+    if https || ssh {
+        let exe = sb_shell_path(std.sys.Fs.resolve("/proc/self/exe") ?? "") ?? fail ocforge.err("The server program cannot be named in Git configuration")
+        let profile = sb_shell_path(config.profile.path) ?? fail ocforge.err("The data folder cannot be named in Git configuration")
+        command = "$exe git-credential-openchamber $profile"
+    }
+    let listed = forge_git_config(folder, ["--get-all", "credential.helper"], 1)?
+    let current: Vec<str> = []
+    if listed is .Some(text) { current = (if text.ends_with("\n") { text[0..text.len() - 1].clone() } else { text.clone() }).split("\n") }
+    let wanted: Vec<str> = []
+    for value in current {
+        if !(value.starts_with("!") && value.contains("git-credential-openchamber")) { wanted.push(value.clone()); continue }
+        if !wanted.is_empty() && wanted[wanted.len() - 1].is_empty() { wanted.truncate(wanted.len() - 1) }
+    }
+    if https { wanted.push(""); wanted.push("!$command") }
+    if current != wanted {
+        let _ = forge_git_config(folder, ["--unset-all", "credential.helper"], 5)?
+        for value in wanted { let _ = forge_git_config(folder, ["--add", "credential.helper", value.clone()], 0)? }
+    }
+    let owner = "openchamber.credentialusehttppath"
+    let owned = (try forge_git_config(folder, ["--get", owner.clone()], 1)) is .Ok(.Some(_))
+    if https && !owned {
+        if forge_git_config(folder, ["--get", "credential.useHttpPath"], 1)?.is_none() {
+            for key in ["credential.useHttpPath", owner.clone()] { let _ = forge_git_config(folder, [key.clone(), "true"], 0)? }
+        }
+    } else if !https && owned {
+        for key in ["credential.useHttpPath", owner.clone()] { let _ = forge_git_config(folder, ["--unset-all", key.clone()], 5)? }
+    }
+    let saved = ((try forge_git_config(folder, ["--get", "core.sshCommand"], 1)).ok() ?? .None) ?? ""
+    if ssh {
+        if saved.trim() != "$command ssh" { let _ = forge_git_config(folder, ["core.sshCommand", "$command ssh"], 0)? }
+    } else if saved.contains("git-credential-openchamber") || saved.contains("ssh-wrapper.js") { let _ = forge_git_config(folder, ["--unset", "core.sshCommand"], 5)? }
+}
+
+// The Git identity of an account that has signed in, and identities of the accounts it renews.
+priv fn forge_identities(config: Access, account: std.json.Value, user: std.json.Value, renewed: Vec<std.json.Value>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native } {
+    let context = ocrepo.Context { data_dir: config.profile.path.clone(), directory: "", global_config: "", worktree_root: "", checkout: .None }
+    let listed = ocrepo.apply(context, .List)
+    if listed.status != 200 { return }
+    let rows = std.json.Value.parse(listed.body) ?? return
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        for old in renewed {
+            if (row.get("account") ?? .Null) != old { continue }
+            let _ = ocrepo.apply(context, .Update(field_text(row, "id"), service_replace(row, "account", .Some(account.clone())).encode()))
+        }
+    }
+    let fresh = ocrepo.apply(context, .List)
+    let signed = SignedIn { provider: field_text(account, "provider"), instance: field_text(account, "instance"), id: field_text(account, "accountId"), user: user.clone() }
+    let op = identity_wanted(signed, std.json.Value.parse(fresh.body) ?? return) ?? return
+    let _ = ocrepo.apply(context, op)
+}
+
+priv fn forge_ssh_name(alias: str, user: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let key = "ssh:$user@$alias"
+    let now = diagnostic_clock()
+    let held = pages.with_mutex { mut p => p.forge.kept.get_cloned(key) }
+    if held is .Some(raw) {
+        let parts = raw.split(" ")
+        if (std.num.parse_u64(parts[0]) ?? 0) > now { return parts.get_cloned(1) ?? "" }
+    }
+    let args: Vec<str> = ["-G"]
+    if !user.is_empty() { args.push("-l"); args.push(user.clone()) }
+    args.push(alias.clone())
+    let ran = forge_run("ssh", args, [], 5000)
+    let name = ""
+    if ran.code == 0 {
+        for line in ran.out.lines() {
+            let text = std.text.ascii_lower_str(line.trim())
+            if text.starts_with("hostname ") { name = text[9..].trim(); break }
+        }
+    }
+    pages.with_mutex { mut p => p.forge.kept.insert(key.clone(), "${now + 60000} $name") }
+    name
+}
+
+priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Shared<std.sync.Mutex<ForgeTurn>>): ocforge.Host
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
+    fn send(ask: ocforge.Ask) -> ocforge.Heard {
+        let out = forge_send(config, [ask.clone()], turn.with_mutex { mut t => t.end })
+        out[0].clone()
+    }
+    fn send_all(asks: Vec<ocforge.Ask>) -> Vec<ocforge.Heard> {
+        if asks.is_empty() { return [] }
+        forge_send(config, asks, turn.with_mutex { mut t => t.end })
+    }
+    fn now() -> u64 { diagnostic_clock() }
+    fn sleep(ms: u64) {
+        let end = turn.with_mutex { mut t => t.end }
+        let now = diagnostic_clock()
+        let wait = if end == 0 || now + ms < end { ms } else if end > now { end - now } else { 0 }
+        std.sys.Clock.sleep(std.time.Duration { ns: (wait * 1000000).to_i64() })
+    }
+    // Without random bytes nothing here may be named or signed.
+    fn random(n: u64) -> Vec<u8> {
+        loop { if (try std.sys.Random.bytes(n)) is .Ok(bytes) { return bytes.clone() } }
+    }
+    fn sha256(text: str) -> Vec<u8> {
+        let out: Vec<u8> = []
+        for c in std.crypto.sha256(text) { out.push(c) }
+        out
+    }
+    fn load(name: str) -> Option<str> fails { ocforge.Fail } {
+        let path = "${config.profile.path}/$name"
+        if repo_missing(path) { return .None }
+        .Some(std.sys.Fs.read_text(path) catch { _ => fail ocforge.err("EACCES: permission denied, open '$path'", "EACCES") })
+    }
+    fn save(name: str, text: str) fails { ocforge.Fail } {
+        if !forge_save(config, name, text) { fail ocforge.err("EACCES: permission denied, open '${config.profile.path}/$name'", "EACCES") }
+    }
+    fn exists(path: str) -> bool { std.sys.Fs.exists(path) ?? false }
+    fn lock(name: str) fails { ocforge.Fail } {
+        let dir = std.os.DirFd.open_dir(config.profile.path) catch { _ => fail forge_lock_fault(false) }
+        defer dir.close_quiet()
+        let pin = source_lock_take(dir, "$name.lock") ?? fail forge_lock_fault(!repo_missing("${config.profile.path}/$name.lock"))
+        turn.with_mutex { mut t => t.locks.insert(name.clone(), pin.clone()) }
+    }
+    fn unlock(name: str) {
+        let pin = turn.with_mutex { mut t => t.locks.remove(name) } ?? return
+        let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
+        defer dir.close_quiet()
+        source_lock_release(dir, pin)
+    }
+    fn recall(key: str) -> Option<str> { pages.with_mutex { mut p => p.forge.kept.get_cloned(key) } }
+    fn keep(key: str, value: Option<str>) {
+        pages.with_mutex { mut p =>
+            if value is .Some(text) { p.forge.kept.insert(key.clone(), text.clone()) } else { let _ = p.forge.kept.remove(key) }
+        }
+    }
+    fn enter(name: str) {
+        while !pages.with_mutex({ mut p => p.forge.busy.insert(name.clone()) }) { std.sys.Clock.sleep(FORGE_TICK) }
+    }
+    fn leave(name: str) { pages.with_mutex { mut p => let _ = p.forge.busy.remove(name) } }
+    fn settings() -> std.json.Value { service_settings(config) }
+    fn remotes(directory: str) -> std.json.Value fails { ocforge.Fail } {
+        let listed = tree_call(directory, ["remote"])
+        if listed.code != 0 { fail ocforge.err(listed.err) }
+        let rows: Vec<std.json.Value> = []
+        for item in net_remotes(directory) {
+            rows.push(ocforge.obj([("name", ocforge.s(item.name)), ("fetchUrl", ocforge.s(item.fetch)), ("pushUrl", ocforge.s(item.push))]))
+        }
+        ocforge.list(rows)
+    }
+    fn tracking(directory: str) -> str { tree_probe(directory, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]) }
+    fn repository(directory: str) -> std.json.Value fails { ocforge.Fail } { forge_repository(config, directory)? }
+    fn ssh_name(alias: str, user: str) -> str { forge_ssh_name(alias, user, pages) }
+    fn ssh_key(reference: str) -> Option<str> {
+        let row = sb_key(config.profile.path, reference, .Some(config.clone()))?
+        .Some(field_text(row, "fingerprint"))
+    }
+    fn auxiliary(directory: str, parent: str, remote: str, kind: str, path: str) -> std.json.Value fails { ocforge.Fail } {
+        forge_auxiliary(pages, directory, parent, remote, kind, path)?
+    }
+    fn redact(url: str) -> str { net_address(url, false) }
+    fn fingerprint(url: str) -> str { fetch_digest(net_address(url, true)) }
+    fn identities(account: std.json.Value, user: std.json.Value, renewed: Vec<std.json.Value>) { forge_identities(config, account, user, renewed) }
+    fn git(directory: str, args: Vec<str>, input: str, env: Vec<(str, str)>) -> ocforge.Ran {
+        let ran = tree_call(directory, args, ["$key=$value" for (key, value) in env], input)
+        ocforge.Ran { code: ran.code, out: ran.out.clone(), err: ran.err.clone() }
+    }
+    fn cli(tool: str, args: Vec<str>, env: Vec<(str, str)>, ms: u64) -> ocforge.Ran { forge_run(tool, args, env, ms) }
+    fn env(name: str) -> str {
+        // The environment a worker sees has lost the settings of this server.
+        match name {
+            "OPENCHAMBER_RUNTIME" => config.runtime.clone(),
+            "OPENCHAMBER_GITHUB_CLIENT_ID" => config.github_client.clone(),
+            "OPENCHAMBER_GITHUB_SCOPES" => config.github_scopes.clone(),
+            "OPENCHAMBER_GITLAB_CLIENT_ID" => config.gitlab_client.clone(),
+            _ => std.sys.Env.var(name) ?? "",
+        }
+    }
+    fn read(path: str) -> Option<str> { try std.sys.Fs.read_text(path) }
+    fn home() -> str { home.clone() }
+    fn log(text: str) { pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(), text, 0, "") } }
+    fn until(ms: u64) { turn.with_mutex { mut t => t.end = if ms == 0 { 0 } else { diagnostic_clock() + ms } } }
+    fn event(name: str, detail: std.json.Value) fails { ocforge.Fail } {
+        if name == "transport-changed" { forge_transport(config, field_text(detail, "directory"), detail.get("read") ?? .Null)? }
+    }
+}

@@ -2,31 +2,75 @@ namespace ocforge
 
 // Sends each question to the service that knows it.
 priv fn cannot() -> Fail { err("This source control provider does not support this operation", "SOURCE_CONTROL_CAPABILITY_UNSUPPORTED", 501) }
-pub fn intent_of(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } { gitea_intent(provider, route, input, context)? }
+pub fn intent_of(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } {
+    match provider { "gitlab" => lab_intent(provider, route, input, context)?, "gerrit" => gerrit_intent(provider, route, input, context)?, "github" => hub_intent(provider, route, input, context)?, _ => gitea_intent(provider, route, input, context)? }
+}
 pub fn writes(provider: str, route: str) -> bool { !standard_kind(provider, route).is_empty() }
-pub fn resolve(work: Work) -> Resolved needs { Host } fails { Fail } { gitea_resolve(work)? }
-pub fn perform(work: Work) -> std.json.Value needs { Host } fails { Fail } { gitea_perform(work)? }
-pub fn reconcile(work: Work) -> Settled needs { Host } fails { Fail } { gitea_reconcile(work)? }
+pub fn resolve(work: Work) -> Resolved needs { Host } fails { Fail } {
+    match work.session.provider { "gitlab" => lab_resolve(work)?, "gerrit" => gerrit_resolve(work)?, "github" => hub_resolve(work)?, _ => gitea_resolve(work)? }
+}
+pub fn perform(work: Work) -> std.json.Value needs { Host } fails { Fail } {
+    match work.session.provider { "gitlab" => lab_perform(work)?, "gerrit" => gerrit_perform(work)?, "github" => hub_perform(work)?, _ => gitea_perform(work)? }
+}
+pub fn reconcile(work: Work) -> Settled needs { Host } fails { Fail } {
+    match work.session.provider { "gitlab" => lab_reconcile(work)?, "gerrit" => gerrit_reconcile(work)?, "github" => hub_reconcile(work)?, _ => gitea_reconcile(work)? }
+}
 // After a write that succeeded; its failure changes nothing.
-pub fn after_write(work: Work, target: std.json.Value) needs { Host } {}
+pub fn after_write(work: Work, target: std.json.Value) needs { Host } {
+    match work.session.provider { "gitlab" => lab_after_write(work, target), "gerrit" => gerrit_after_write(work, target), "github" => hub_after_write(work, target), _ => () }
+}
 
-pub fn read_status(session: Session, context: Context, branch: str, force: bool) -> std.json.Value needs { Host } fails { Fail } { gitea_status(session, context.directory, branch, context.remote)? }
-pub fn read_pulls(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } { gitea_pulls(session, context.directory, context.remote, ask)? }
-pub fn read_issues(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } { gitea_issues(session, context.directory, context.remote, ask)? }
-pub fn read_pull(session: Session, context: Context, ask: ContextAsk) -> std.json.Value needs { Host } fails { Fail } { gitea_context(session, context, ask)? }
-pub fn read_issue(session: Session, context: Context, number: u64, project: std.json.Value, links: bool) -> std.json.Value needs { Host } fails { Fail } { gitea_issue_read(session, context, number, project, links)? }
-pub fn read_issue_comments(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { gitea_issue_comments(session, context, number, project)? }
-pub fn read_upstream(session: Session, context: Context) -> std.json.Value needs { Host } fails { Fail } { gitea_upstream(session, context.directory, context.remote)? }
-pub fn read_branches(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { gitea_branches(session, context.directory, project, context.remote)? }
-pub fn read_labels(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { gitea_label_list(session, context.directory, project, context.remote)? }
-pub fn read_people(session: Session, context: Context, project: std.json.Value, role: str) -> std.json.Value needs { Host } fails { Fail } { gitea_people(session, context.directory, project, context.remote, role)? }
-pub fn read_review_state(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { gitea_review_state(session, context, number, project)? }
-pub fn read_across(provider: str, body: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { gitea_across(provider, body)? }
-pub fn read_patch(session: Session, context: Context, number: u64, project: std.json.Value, revision: str) -> std.json.Value needs { Host } fails { Fail } { gitea_patch(session, context, number, project)? }
-pub fn read_file(session: Session, context: Context, ask: FileAsk) -> std.json.Value needs { Host } fails { Fail } { gitea_file_pair(session, context, ask)? }
-pub fn read_head(session: Session, context: Context, number: u64) -> std.json.Value needs { Host } fails { Fail } { gitea_head(session, context, number)? }
-pub fn read_source(session: Session, context: Context, number: u64, project: std.json.Value, expected: str, remote: str) -> std.json.Value needs { Host } fails { Fail } { gitea_source(session, context, number, project, expected, remote)? }
-pub fn read_live(session: Session, refs: Vec<std.json.Value>, issues: Vec<std.json.Value>, discussions: Vec<std.json.Value>, details: bool) -> std.json.Value needs { Host } fails { Fail } { gitea_live(session, refs, issues)? }
+pub fn read_status(session: Session, context: Context, branch: str, force: bool) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_status(session, context, branch, force)?, "gerrit" => gerrit_status(session, context, branch, force)?, "github" => hub_status(session, context, branch, force)?, _ => gitea_status(session, context.directory, branch, context.remote)? }
+}
+pub fn read_pulls(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_pulls(session, context, ask)?, "gerrit" => gerrit_pulls(session, context, ask)?, "github" => hub_pulls(session, context, ask)?, _ => gitea_pulls(session, context.directory, context.remote, ask)? }
+}
+pub fn read_issues(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_issues(session, context, ask)?, "gerrit" => gerrit_issues(session, context, ask)?, "github" => hub_issues(session, context, ask)?, _ => gitea_issues(session, context.directory, context.remote, ask)? }
+}
+pub fn read_pull(session: Session, context: Context, ask: ContextAsk) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_pull(session, context, ask)?, "gerrit" => gerrit_pull(session, context, ask)?, "github" => hub_pull(session, context, ask)?, _ => gitea_context(session, context, ask)? }
+}
+pub fn read_issue(session: Session, context: Context, number: u64, project: std.json.Value, links: bool) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_issue(session, context, number, project, links)?, "gerrit" => gerrit_issue(session, context, number, project, links)?, "github" => hub_issue(session, context, number, project, links)?, _ => gitea_issue_read(session, context, number, project, links)? }
+}
+pub fn read_issue_comments(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_issue_comments(session, context, number, project)?, "gerrit" => gerrit_issue_comments(session, context, number, project)?, "github" => hub_issue_comments(session, context, number, project)?, _ => gitea_issue_comments(session, context, number, project)? }
+}
+pub fn read_upstream(session: Session, context: Context) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_upstream(session, context)?, "gerrit" => gerrit_upstream(session, context)?, "github" => hub_upstream(session, context)?, _ => gitea_upstream(session, context.directory, context.remote)? }
+}
+pub fn read_branches(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_branches(session, context, project)?, "gerrit" => gerrit_branches(session, context, project)?, "github" => hub_branches(session, context, project)?, _ => gitea_branches(session, context.directory, project, context.remote)? }
+}
+pub fn read_labels(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_labels(session, context, project)?, "gerrit" => gerrit_labels(session, context, project)?, "github" => hub_labels(session, context, project)?, _ => gitea_label_list(session, context.directory, project, context.remote)? }
+}
+pub fn read_people(session: Session, context: Context, project: std.json.Value, role: str) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_people(session, context, project, role)?, "gerrit" => gerrit_people(session, context, project, role)?, "github" => hub_people(session, context, project, role)?, _ => gitea_people(session, context.directory, project, context.remote, role)? }
+}
+pub fn read_review_state(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_review_state(session, context, number, project)?, "gerrit" => gerrit_review_state(session, context, number, project)?, "github" => hub_review_state(session, context, number, project)?, _ => gitea_review_state(session, context, number, project)? }
+}
+pub fn read_across(provider: str, body: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    match provider { "gitlab" => lab_across(provider, body)?, "gerrit" => gerrit_across(provider, body)?, "github" => hub_across(provider, body)?, _ => gitea_across(provider, body)? }
+}
+pub fn read_patch(session: Session, context: Context, number: u64, project: std.json.Value, revision: str) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_patch(session, context, number, project, revision)?, "gerrit" => gerrit_patch(session, context, number, project, revision)?, "github" => hub_patch(session, context, number, project, revision)?, _ => gitea_patch(session, context, number, project)? }
+}
+pub fn read_file(session: Session, context: Context, ask: FileAsk) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_file(session, context, ask)?, "gerrit" => gerrit_file(session, context, ask)?, "github" => hub_file(session, context, ask)?, _ => gitea_file_pair(session, context, ask)? }
+}
+pub fn read_head(session: Session, context: Context, number: u64) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_head(session, context, number)?, "gerrit" => gerrit_head(session, context, number)?, "github" => hub_head(session, context, number)?, _ => gitea_head(session, context, number)? }
+}
+pub fn read_source(session: Session, context: Context, number: u64, project: std.json.Value, expected: str, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_source(session, context, number, project, expected, remote)?, "gerrit" => gerrit_source(session, context, number, project, expected, remote)?, "github" => hub_source(session, context, number, project, expected, remote)?, _ => gitea_source(session, context, number, project, expected, remote)? }
+}
+pub fn read_live(session: Session, refs: Vec<std.json.Value>, issues: Vec<std.json.Value>, discussions: Vec<std.json.Value>, details: bool) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_live(session, refs, issues, discussions, details)?, "gerrit" => gerrit_live(session, refs, issues, discussions, details)?, "github" => hub_live(session, refs, issues, discussions, details)?, _ => gitea_live(session, refs, issues)? }
+}
 
 // Reference search and uploads, which only some services have.
 pub struct Search {
@@ -35,10 +79,18 @@ pub struct Search {
     pub cursor: str = ""
 }
 pub fn searches(provider: str) -> bool { false }
-pub fn read_search(session: Session, context: Context, ask: Search) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn read_detail(session: Session, context: Context, number: u64, project: std.json.Value, host: str, kind: str, links: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn read_states(context: Context, pulls: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn read_upload(session: Session, context: Context, project: std.json.Value, secret: str, filename: str, range: str) -> Heard needs { Host } fails { Fail } { fail cannot() }
+pub fn read_search(session: Session, context: Context, ask: Search) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_search(session, context, ask)?, "gerrit" => gerrit_search(session, context, ask)?, "github" => hub_search(session, context, ask)?, _ => fail cannot() }
+}
+pub fn read_detail(session: Session, context: Context, number: u64, project: std.json.Value, host: str, kind: str, links: bool) -> std.json.Value needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_detail(session, context, number, project, host, kind, links)?, "gerrit" => gerrit_detail(session, context, number, project, host, kind, links)?, "github" => hub_detail(session, context, number, project, host, kind, links)?, _ => fail cannot() }
+}
+pub fn read_states(context: Context, pulls: str) -> std.json.Value needs { Host } fails { Fail } {
+    match context.provider { "gitlab" => lab_states(context, pulls)?, "gerrit" => gerrit_states(context, pulls)?, "github" => hub_states(context, pulls)?, _ => fail cannot() }
+}
+pub fn read_upload(session: Session, context: Context, project: std.json.Value, secret: str, filename: str, range: str) -> Heard needs { Host } fails { Fail } {
+    match session.provider { "gitlab" => lab_upload(session, context, project, secret, filename, range)?, "gerrit" => gerrit_upload(session, context, project, secret, filename, range)?, "github" => hub_upload(session, context, project, secret, filename, range)?, _ => fail cannot() }
+}
 
 // Sign-in in a browser on another device.
 pub struct Device {
@@ -52,16 +104,36 @@ pub struct Signed {
     pub body: std.json.Value
 }
 pub fn has_device(provider: str) -> bool { gg(describe(provider), "authMethods.device").as_bool() == .Some(true) }
-pub fn device_start(provider: str, instance: str) -> Device needs { Host } fails { Fail } { fail cannot() }
+pub fn device_start(provider: str, instance: str) -> Device needs { Host } fails { Fail } {
+    match provider { "gitlab" => lab_device_start(provider, instance)?, "gerrit" => gerrit_device_start(provider, instance)?, "github" => hub_device_start(provider, instance)?, _ => fail cannot() }
+}
 // Consumes the flow once the service has given a token.
-pub fn device_complete(provider: str, instance: str, flow: std.json.Value, id: str) -> Signed needs { Host } fails { Fail } { fail cannot() }
+pub fn device_complete(provider: str, instance: str, flow: std.json.Value, id: str) -> Signed needs { Host } fails { Fail } {
+    match provider { "gitlab" => lab_device_complete(provider, instance, flow, id)?, "gerrit" => gerrit_device_complete(provider, instance, flow, id)?, "github" => hub_device_complete(provider, instance, flow, id)?, _ => fail cannot() }
+}
 
-pub fn capabilities_of(provider: str, instance: str, no_device: bool) -> std.json.Value needs { Host } fails { Fail } { pat_capabilities(provider, instance)? }
-pub fn accounts_of(provider: str, instance: str) -> std.json.Value needs { Host } fails { Fail } { pat_accounts(provider, instance)? }
-pub fn connect_of(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } { pat_connect(provider, instance, token, username)? }
-pub fn activate_of(provider: str, instance: str, account: str) -> std.json.Value needs { Host } fails { Fail } { pat_activate(provider, instance, account)? }
-pub fn cli_switch_of(provider: str, instance: str, disabled: bool) -> std.json.Value needs { Host } fails { Fail } { pat_cli_switch(provider, instance, disabled)? }
-pub fn remove_of(provider: str, instance: str, account: str) -> std.json.Value needs { Host } fails { Fail } { pat_remove(provider, instance, account)? }
-pub fn current_of_provider(provider: str, instance: str) -> str needs { Host } fails { Fail } { pat_current(provider, instance)? }
+pub fn capabilities_of(provider: str, instance: str, no_device: bool) -> std.json.Value needs { Host } fails { Fail } {
+    match provider { "gitlab" => lab_capabilities(provider, instance, no_device)?, "github" => hub_capabilities(provider, instance, no_device)?, _ => pat_capabilities(provider, instance)? }
+}
+pub fn accounts_of(provider: str, instance: str) -> std.json.Value needs { Host } fails { Fail } {
+    match provider { "gitlab" => lab_accounts(provider, instance)?, "github" => hub_accounts(provider, instance)?, _ => pat_accounts(provider, instance)? }
+}
+pub fn connect_of(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } {
+    match provider { "gitlab" => lab_connect(provider, instance, token, username)?, "github" => hub_connect(provider, instance, token, username)?, _ => pat_connect(provider, instance, token, username)? }
+}
+pub fn activate_of(provider: str, instance: str, account: str) -> std.json.Value needs { Host } fails { Fail } {
+    match provider { "gitlab" => lab_activate(provider, instance, account)?, "github" => hub_activate(provider, instance, account)?, _ => pat_activate(provider, instance, account)? }
+}
+pub fn cli_switch_of(provider: str, instance: str, disabled: bool) -> std.json.Value needs { Host } fails { Fail } {
+    match provider { "gitlab" => lab_cli_switch(provider, instance, disabled)?, "github" => hub_cli_switch(provider, instance, disabled)?, _ => pat_cli_switch(provider, instance, disabled)? }
+}
+pub fn remove_of(provider: str, instance: str, account: str) -> std.json.Value needs { Host } fails { Fail } {
+    match provider { "gitlab" => lab_remove(provider, instance, account)?, "github" => hub_remove(provider, instance, account)?, _ => pat_remove(provider, instance, account)? }
+}
+pub fn current_of_provider(provider: str, instance: str) -> str needs { Host } fails { Fail } {
+    match provider { "gitlab" => lab_current(provider, instance)?, "github" => hub_current(provider, instance)?, _ => pat_current(provider, instance)? }
+}
 // A provider's own words for a refused write; None takes the shared ones.
-pub fn write_error(provider: str, why: Fail) -> Option<Answer> { .None }
+pub fn write_error(provider: str, why: Fail) -> Option<Answer> {
+    match provider { "gitlab" => lab_write_error(provider, why), "gerrit" => gerrit_write_error(provider, why), "github" => hub_write_error(provider, why), _ => .None }
+}
