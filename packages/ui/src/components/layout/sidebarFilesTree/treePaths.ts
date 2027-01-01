@@ -1,4 +1,5 @@
 import { getParentDirectoryPath, isAbsolutePath, normalizePath } from '@/components/views/files/view/fileViewPaths';
+import { machinePathOf } from '@/lib/locations/location';
 
 export { getParentDirectoryPath as getParentPath, isAbsolutePath, normalizePath };
 
@@ -11,7 +12,7 @@ export const getRelativePath = (root: string, path: string): string => {
   }
   const normalizedRoot = normalizePath(root).replace(/\/+$/, '');
   if (!normalizedRoot || !normalizedPath.startsWith(`${normalizedRoot}/`)) {
-    return normalizedPath;
+    return machinePathOf(normalizedPath);
   }
   return normalizedPath.slice(normalizedRoot.length + 1);
 };

@@ -33,7 +33,7 @@ import { normalizePath as normalizePathImpl } from '@/lib/pathNormalization';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { ContextMenuGroup, ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import { toast } from '@/components/ui';
-import { copyTextToClipboard } from '@/lib/clipboard';
+import { copyPathToClipboard } from '@/lib/clipboard';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { guestActionsWhere, type GuestActionEntry } from '@/lib/guests/actions';
@@ -406,7 +406,7 @@ const MobileFileRow: React.FC<{
     </button>
   );
   const copyPath = () => {
-    void copyTextToClipboard(path).then((result) => {
+    void copyPathToClipboard(path).then((result) => {
       if (result.ok) {
         toast.success(t('sidebarFilesTree.toast.pathCopied'));
         return;

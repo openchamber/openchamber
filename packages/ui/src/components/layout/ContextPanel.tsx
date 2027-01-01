@@ -17,7 +17,7 @@ import { trackerPresentation } from '@/lib/trackers/presentation';
 import { isDesktopShell } from '@/lib/desktop';
 import { getDisambiguatingFolders } from '@/lib/path-utils';
 import { getRelativePathLabel } from './contextPanelPaths';
-import { copyTextToClipboard } from '@/lib/clipboard';
+import { copyPathToClipboard } from '@/lib/clipboard';
 import { toast } from '@/components/ui';
 
 import { getSessionIDFromDedupeKey, useSessionTitleMap } from './contextPanelSessionTitles';
@@ -734,7 +734,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       const targetTab = tabs.find((tab) => tab.id === id);
       const filePath = targetTab?.mode === 'file' ? targetTab.targetPath : undefined;
       const copyPath = (value: string, relative: boolean) => {
-        void copyTextToClipboard(value).then((result) => {
+        void copyPathToClipboard(value).then((result) => {
           if (result.ok) {
             toast.success(t(relative ? 'filesView.toast.relativePathCopied' : 'sidebarFilesTree.toast.pathCopied'));
           } else {

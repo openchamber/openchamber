@@ -4,6 +4,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { machinePathOf } from '@/lib/locations/location';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { FileTreeChevron, FileTreeFileMarkers, FileTreeFolderBadge, FileTreeIndentGuides, FileTreeRowEnd } from '../FileTreeRowParts';
 import { fileTreeRowMenuFillClassName, fileTreeRowPaddingLeft, fileTreeRowStateClassName, type FileTreeGitStatus } from '../fileTreeRow';
@@ -154,7 +155,7 @@ export const FileRow: React.FC<FileRowProps> = ({
         )}
         <span
           className="oc-file-tree-row-name typography-meta"
-          title={node.path}
+          title={machinePathOf(node.path)}
         >
           {node.name}
         </span>

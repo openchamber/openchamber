@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { formatSessionDateLabel } from '@/components/session/sidebar/utils';
 import type { GitWorktreeArchive } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
+import { machinePathOf } from '@/lib/locations/location';
 import { archivedWorktreeLabel } from '@/lib/worktrees/worktreeArchive';
 
 export function ArchivedWorktreeRow({ archive, busy, onRestore, onDelete, touch = false }: {
@@ -63,7 +64,7 @@ export function ArchivedWorktreeRow({ archive, busy, onRestore, onDelete, touch 
   return (
     <div className="group/worktree flex min-w-0 items-center gap-2 py-1 ps-2 pe-1">
       <Icon name="worktree" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span dir="auto" className="min-w-0 truncate oc-ui-start-align typography-ui-label font-medium text-foreground" title={archive.path}>{label}</span>
+      <span dir="auto" className="min-w-0 truncate oc-ui-start-align typography-ui-label font-medium text-foreground" title={machinePathOf(archive.path)}>{label}</span>
       <span className="min-w-0 shrink truncate typography-micro text-muted-foreground">
         {showBranch ? <span className="font-mono">{archive.branch}</span> : null}
         {showBranch ? ' · ' : null}

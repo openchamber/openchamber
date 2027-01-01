@@ -22,6 +22,7 @@ import { isHexColor } from '@/lib/colorPresets';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { machinePathOf } from '@/lib/locations/location';
 import type { useProjectIdentityForm } from './useProjectIdentityForm';
 
 type ProjectIdentityFormState = ReturnType<typeof useProjectIdentityForm>;
@@ -244,8 +245,8 @@ export const ProjectSettingsHeader: React.FC<{ form: ProjectIdentityFormState }>
           aria-label={t('settings.projects.page.field.projectName')}
           className="-ms-2 w-full max-w-[24rem] bg-transparent px-2 [&:not(:hover):not(:focus)]:shadow-none typography-settings-section-title md:typography-settings-section-title"
         />
-        <p className="truncate typography-meta text-muted-foreground" title={form.project.path}>
-          {form.project.path}
+        <p className="truncate typography-meta text-muted-foreground" title={machinePathOf(form.project.path)}>
+          {machinePathOf(form.project.path)}
         </p>
       </div>
     </div>

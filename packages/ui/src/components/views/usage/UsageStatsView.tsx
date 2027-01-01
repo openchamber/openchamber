@@ -17,6 +17,7 @@ import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import type { UsageModel, UsageStats } from '@/lib/opencode/session-stats';
 import { formatDateTimeForPreference, formatTimeForPreference } from '@/lib/timeFormat';
 import { cn } from '@/lib/utils';
+import { machinePathOf } from '@/lib/locations/location';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useProjectsInSidebarOrder } from '@/components/session/sidebar/list/useProjectsInSidebarOrder';
@@ -187,7 +188,7 @@ export function UsageStatsView({ className }: { className?: string }): React.Rea
               <SelectItem value={ALL_PROJECTS}>{t('usageStats.scope.all')}</SelectItem>
               {projects.map((project) => (
                 <SelectItem key={project.id} value={project.id}>
-                  <span className="truncate" title={project.path}>{projectDisplayName(project)}</span>
+                  <span className="truncate" title={machinePathOf(project.path)}>{projectDisplayName(project)}</span>
                 </SelectItem>
               ))}
             </SelectContent>

@@ -4,7 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
-import { nodeIdOfLocation } from '@/lib/locations/location';
+import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
 import { useNodeMark } from '@/lib/locations/nodes-store';
 import { formatDirectoryName } from '@/lib/utils';
 import { useFolderGoneMove } from './useFolderGoneMove';
@@ -47,7 +47,7 @@ export const SessionFolderMissingRow: React.FC<{ sessionId: string; directory: s
     return (
         <div role="group" className="flex oc-composer-row min-w-0 items-center gap-2 border-b border-edge ps-3 pe-1.5">
             <Icon name="alert" className="size-3.5 shrink-0 text-status-warning" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground" title={directory}>
+            <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground" title={machinePathOf(directory)}>
                 {nodeId ? t('chat.folderMissing.textOnMachine', { name, machine }) : t('chat.folderMissing.text', { name })}
             </span>
             <FolderGoneMoveButton sessionId={sessionId} directory={directory} busy={busy} />

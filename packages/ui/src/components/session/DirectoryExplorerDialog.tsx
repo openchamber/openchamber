@@ -949,7 +949,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
         children: (
           <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
             <span dir="auto" className="min-w-0 truncate typography-ui-label text-foreground">{project.name}</span>
-            <span dir="ltr" title={project.path} className="min-w-0 truncate typography-meta text-muted-foreground">
+            <span dir="ltr" title={formatPathForDisplay(project.path, explorerRootDirectory)} className="min-w-0 truncate typography-meta text-muted-foreground">
               {formatPathForDisplay(project.parent, explorerRootDirectory)}
             </span>
           </span>

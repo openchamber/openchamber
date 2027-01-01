@@ -1,7 +1,7 @@
 import React from 'react';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
-import { copyTextToClipboard } from '@/lib/clipboard';
+import { copyPathToClipboard, copyTextToClipboard } from '@/lib/clipboard';
 import { type useFileKinds } from './useFileKinds';
 import { type useFileDocument } from './useFileDocument';
 
@@ -46,7 +46,7 @@ export function useFileClipboard({ fileDocument, fileKinds, t }: {
     };
 
     const copyPath = async (announce: boolean, path = displaySelectedPath) => {
-      const result = await copyTextToClipboard(path);
+      const result = await copyPathToClipboard(path);
       if (!result.ok) {
         toast.error(t('filesView.toast.copyFailed'));
         return;

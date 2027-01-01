@@ -8,6 +8,7 @@ import { SettingsSidebarItem } from '@/components/sections/shared/SettingsSideba
 import { Icon } from "@/components/icon/Icon";
 import { PROJECT_ICON_MAP, resolveProjectColor, ProjectIconImage } from '@/lib/projectMeta';
 import { cn } from '@/lib/utils';
+import { machinePathOf } from '@/lib/locations/location';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
@@ -96,7 +97,7 @@ export const ProjectsSidebar: React.FC<{ onItemSelect?: () => void }> = ({ onIte
         return (
           <SettingsSidebarItem
             key={project.id}
-            title={project.label || project.path}
+            title={project.label || machinePathOf(project.path)}
             icon={icon}
             selected={selected}
             onSelect={() => {
