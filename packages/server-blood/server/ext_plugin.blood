@@ -85,12 +85,10 @@ priv fn ext_entry_files(folder: str) -> Vec<str> needs { std.sys.Fs } {
     out
 }
 
-priv fn ext_real(path: str) -> Option<str> needs { std.sys.Fs } { if std.sys.Fs.exists(path) ?? false { .Some(occonfig.real(path)) } else { .None } }
-
 // Node's path.resolve(root, name).
 priv fn ext_under(root: str, name: str) -> str {
-    let path = ocdirlock.joined(root, ocdirlock.wire(name))
-    if path.len() > 1 && path.ends_with("/") && !(std.os.target() is .Windows && path.len() == 3 && path.byte(1) == ':') { path[0..path.len() - 1].clone() } else { path }
+    let path = ocext.below(root, name)
+    if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path }
 }
 
 // The folder of a plugin inside its package, empty when it is not one.
@@ -98,11 +96,11 @@ priv fn ext_plugin_folder(guest: std.json.Value) -> str needs { std.sys.Fs, std.
     let given = ocext.field(guest, "opencodePlugin")
     let entry = if given.as_str() is .Some(text) { text.clone() } else { ocext.text(given, "entry") }
     if entry.is_empty() { return "" }
-    let root = ext_real(ocext.text(guest, "packageRoot")) ?? return ""
-    let folder = ext_real(ext_under(root, entry)) ?? return ""
+    let root = ocext.real(ocext.text(guest, "packageRoot")) ?? return ""
+    let folder = ocext.real(ext_under(root, entry)) ?? return ""
     if !folder.starts_with("$root/") || !ocext.is_dir(folder) { return "" }
     for name in ext_entry_files(folder) {
-        let file = ext_real(ext_under(folder, name)) ?? continue
+        let file = ocext.real(ext_under(folder, name)) ?? continue
         if file.starts_with("$folder/") && ocext.is_file(file) { return folder }
     }
     ""
@@ -125,7 +123,7 @@ priv fn ext_share(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
         let active: Vec<std.json.Value> = []
         for guest in ext_list(config, pages) ?? [] {
             let skills = ocext.text(guest, "skills")
-            if !skills.is_empty() && ext_gives(guest, "skills") { out.skills.push(ext_under(ocext.text(guest, "packageRoot"), skills)) }
+            if !skills.is_empty() && ext_gives(guest, "skills") { out.skills.push(ocext.native(ext_under(ocext.text(guest, "packageRoot"), skills))) }
             if occonfig.truthy(ocext.field(guest, "opencodePlugin")) && ext_gives(guest, "opencodePlugin") { active.push(guest.clone()) }
         }
         let bindings: Vec<ocextplugin.Binding> = []
@@ -155,7 +153,8 @@ priv fn ext_share(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
             let all = options.clone()
             // Another OpenCode would take the sign for the value itself.
             if written.is_ok() && secret { for name in ocext.names(markers) { all = ocext.assign(all, name, ocext.field(markers, name)) } }
-            out.plugins.push(if ocext.names(all).is_empty() { std.json.Value.Str(folder.clone()) } else { ocext.assign(ocext.one("package", .Str(folder.clone())), "options", all) })
+            let named = ocext.native(folder)
+            out.plugins.push(if ocext.names(all).is_empty() { std.json.Value.Str(named) } else { ocext.assign(ocext.one("package", .Str(named)), "options", all) })
         }
     }
     out
@@ -224,7 +223,7 @@ priv fn ext_plugins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     let targets: Vec<str> = []
     if (try bridge_list(config)) is .Ok(list) {
         path = list.path.clone()
-        for layer in list.layers { for entry in ocplugins.entries([plugin_config_layer(layer, false)]) { if ocplugins.local_path(entry.item.spec, layer.path) is .Some(spec) { targets.push(occonfig.real(spec)) } } }
+        for layer in list.layers { for entry in ocplugins.entries([plugin_config_layer(layer, false)]) { if ocplugins.local_path(entry.item.spec, layer.path) is .Some(spec) { targets.push(ocext.real(spec) ?? ocdirlock.wire(spec)) } } }
     }
     let any = false
     for guest in guests { if occonfig.truthy(ocext.field(guest, "opencodePlugin")) { any = true } }
@@ -234,7 +233,7 @@ priv fn ext_plugins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         let folder = ext_plugin_folder(guest)
         if !folder.is_empty() && targets.contains(folder) { listed.push(ocext.text(guest, "id")) }
     }
-    out.push("globalConfigPath", if path.is_empty() { .Null } else { .Str(path) })
+    out.push("globalConfigPath", if path.is_empty() { .Null } else { .Str(ocext.native(path)) })
     out.push("inGlobalConfig", ocext.string_list(listed))
     out.finish()
 }
@@ -286,13 +285,13 @@ priv fn ext_plugin_listed(config: Access, pages: std.sync.Shared<std.sync.Mutex<
     let list = bridge_list(config)?
     if !list.broken.is_empty() { return bridge_broken(list.broken) }
     for layer in list.layers { for entry in ocplugins.entries([plugin_config_layer(layer, false)]) {
-        if ocplugins.local_path(entry.item.spec, layer.path) is .Some(spec) && occonfig.real(spec) == folder { return ext_answer(200, ocext.one("path", .Str(list.path.clone()))) }
+        if ocplugins.local_path(entry.item.spec, layer.path) is .Some(spec) && ocext.real(spec) == .Some(folder.clone()) { return ext_answer(200, ocext.one("path", .Str(ocext.native(list.path)))) }
     } }
     let doc = occonfig.read_config(list.path)?
-    let edit = ocplugins.create(ocplugins.Layer { path: list.path.clone(), doc }, folder, .Null) ?? return bridge_broken("")
+    let edit = ocplugins.create(ocplugins.Layer { path: list.path.clone(), doc }, ocext.native(folder), .Null) ?? return bridge_broken("")
     occonfig.write_config(edit.path, edit.doc)?
     ext_announce(pages)
-    ext_answer(200, ocext.one("path", .Str(list.path.clone())))
+    ext_answer(200, ocext.one("path", .Str(ocext.native(list.path))))
 }
 
 // The same options, asked by the service of the extension.

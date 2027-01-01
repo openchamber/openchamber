@@ -86,6 +86,7 @@ layer Host.TrackerFake(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>): H
     fn sleep(ms: u64) {}
     fn random(n: u64) -> Vec<u8> { [7 for _ in 0..n] }
     fn sha256(text: str) -> Vec<u8> { [0 for _ in 0..32] }
+    fn place(name: str) -> str { name.clone() }
     fn load(name: str) -> Option<str> fails { Fail } { st_get(state, "file:$name") }
     fn save(name: str, text: str) fails { Fail } { st_set(state, "file:$name", text) }
     fn exists(path: str) -> bool { false }

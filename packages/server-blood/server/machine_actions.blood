@@ -20,11 +20,15 @@ priv fn machine_action_guard(req: http.Request, config: Access) -> Option<http.R
     needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) { return .Some(problem(503, "Profile unavailable")) }
     let id = req.route_id
-    if id == 1960 || id == 1961 { return .None }
+    // Where a session moved to is this server's own record.
+    if id == 1960 || id == 1961 || id == 1943 { return .None }
     let .Some(env) = config.policy else { return .Some(policy_refusal()) }
     let policy = env.policy()
-    if policy.policyError.is_some() || !policy.remoteMachines || policy.devicesBlocked {
-        return .Some(policy_refusal())
+    if policy.policyError.is_some() || !policy.remoteMachines {
+        // The key of a machine is no key at all then.
+        if hub_only_route(id) { return .Some(problem(401, "Authentication required")) }
+        if id == 1901 { return .Some(policy_refusal()) }
+        return .Some(node_failure(403, "enterprise_mode", NODE_MACHINES_BLOCKED))
     }
     if (id == 1922 || id == 2671 || id == 2672) && !policy.remoteMachineFiles {
         return .Some(json(403, r#"{"code":"enterprise_mode","error":"The administrator turned off sending project files to other machines: files that git ignores stay on the computer they are on."}"#))

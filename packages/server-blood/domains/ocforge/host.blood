@@ -45,6 +45,8 @@ pub service Host {
     fn random(n: u64) -> Vec<u8>;
     fn sha256(text: str) -> Vec<u8>;
     // None when the file is not there.
+    // Where a file of the data folder is, for messages.
+    fn place(name: str) -> str;
     fn load(name: str) -> Option<str> fails { Fail };
     // Replaces the file at once, readable by the owner only.
     fn save(name: str, text: str) fails { Fail };

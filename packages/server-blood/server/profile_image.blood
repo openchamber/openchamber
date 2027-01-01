@@ -109,10 +109,11 @@ priv fn checked_settings(req: http.Request, meta: http.RequestMeta, config: Acce
     if !owned && ocsettings.project_change(update) {
         if project_settled(config, opened, std.json.Value.parse(snapshot.json) ?? .Null, update) is .Some(answer) { return answer }
     }
-    let workflows = env.policy().workflows.enabled
-    if !workflows || config.desktop_embedded {
+    let policy = env.policy()
+    let ruled = agent_policy_rules(policy)
+    if ruled || config.desktop_embedded {
         let fields: Map<str, std.json.Value> = std.json.decode(snapshot.json) ?? return problem(500, "Invalid settings")
-        if !workflows { fields.insert("agentWorkflowToolEnabled", .Bool(false)) }
+        if ruled { agent_policy_apply(policy, mut fields) }
         if config.desktop_embedded {
             fields.insert("desktopLanAccessActive", .Bool(config.desktop_lan))
             fields.insert("desktopLanAccessBlockedReason", match config.desktop_lan_blocked {

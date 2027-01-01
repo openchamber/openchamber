@@ -59,3 +59,21 @@ priv fn permission_request(req: http.Request, config: Access, pages: std.sync.Sh
     let reply = pages.with_mutex { mut p => p.modes.runtime.saved(put, index, policy, now) }
     http.Response { status: reply.status.to_u16(), content_type: "application/json; charset=utf-8", headers: "", body: .Text(reply.body.clone()) }
 }
+
+// What the administrator decided for agents stands over what the person saved, so the settings show what really holds.
+priv fn agent_policy_rules(policy: occapabilities.Policy) -> bool {
+    !policy.workflows.enabled || policy.workflows.autoApprove.is_some() || policy.permissionDefaultMode.is_some() || policy.permissionModes.is_some()
+}
+
+priv fn agent_policy_apply(policy: occapabilities.Policy, mut fields: Map<str, std.json.Value>) {
+    let saved = (fields.get("permissionDefaultMode") ?? .Null).as_str() ?? ""
+    if policy.permissionDefaultMode is .Some(mode) { fields.insert("permissionDefaultMode", .Str(mode.clone())) }
+    else if policy.permissionModes is .Some(modes) {
+        if ocpermissions.Mode.parse(saved).is_some() && !modes.contains(saved) { fields.insert("permissionDefaultMode", .Str("ask")) }
+    }
+    if !policy.workflows.enabled { fields.insert("agentWorkflowToolEnabled", .Bool(false)) }
+    if policy.workflows.autoApprove is .Some(approve) {
+        fields.insert("agentWorkflowAutoApprove", .Bool(approve == "always"))
+        fields.insert("agentWorkflowAutoApproveLeads", .Bool(approve != "never"))
+    }
+}

@@ -44,10 +44,11 @@ priv fn ext_folders(config: Access, value: std.json.Value) -> Option<Vec<str>> {
     for i in 0..value.len() {
         let raw = occonfig.js_trim((value.at(i) ?? .Null).as_str()?)
         if raw.is_empty() || occonfig.js_length(raw) > 512 || raw.contains("\0") { return .None }
-        let full = ocdirlock.wire(ocext.expand_home(raw, gh_home(config)))
+        let full = ocdirlock.wire(if raw.starts_with("~\\") { raw.clone() } else { ocext.expand_home(raw, gh_home(config)) })
         if !ocdirlock.rooted(full) { return .None }
         let path = ocdirlock.normalized(full)
-        if path.len() > 1 && path.ends_with("/") && !(std.os.target() is .Windows && path.len() == 3 && path.byte(1) == ':') { path = path[0..path.len() - 1].clone() }
+        if path.is_empty() { return .None }
+        if path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
         if !out.contains(path) { out.push(path) }
     }
     .Some(out)
@@ -347,6 +348,7 @@ priv fn ext_update(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 }
 
 priv fn ext_own_folder(path: str) -> bool needs { std.os.Libc } {
+    if std.os.target() is .Windows { return true }
     let st = std.os.lstat(path) ?? return false
     std.os.current_euid() == .Some(std.sys.stat_uid(st))
 }
