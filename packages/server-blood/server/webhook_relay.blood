@@ -215,20 +215,29 @@ priv fn hook_target(run: ocrun.Run) -> HookTarget {
     .GitHub(host, parts[0].clone(), parts[1].clone(), number)
 }
 
-priv fn hook_post(target: HookTarget, text: str) -> str needs { ocforge.Host } fails { ServiceStop } {
+priv fn hook_post(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear: str, target: HookTarget, text: str) -> str needs { ocforge.Host, tls.Tls, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } fails { ServiceStop } {
     match target {
         .Refused(why) => fail run_fault(400, why),
         .GitHub(host, owner, repo, number) => {
             let hub = (ocforge.hub_plain(host) catch { ocforge.Fail { message, .. } => fail run_fault(500, message) }) ?? fail run_fault(500, "Connect a GitHub account for $host in Settings first")
             let made = ocforge.hub_post(hub, "POST", "/repos/${ocforge.seg(owner)}/${ocforge.seg(repo)}/issues/$number/comments", octasks.fields([("body", .Str("$text\n\n$HOOK_MARKER"))])) catch { ocforge.Fail { message, .. } => fail run_fault(500, message) }
-            octasks.text(made, "html_url")
+            let url = octasks.text(made, "html_url")
+            if url.is_empty() { fail run_fault(500, "GitHub did not answer with the address of the comment") }
+            url
         },
-        .Linear(_, _) => fail run_fault(500, "Connect the Linear workspace of this event in Settings first"),
+        .Linear(space, issue) => {
+            let said: Result<str, str> = .Err("Connect the Linear workspace of this event in Settings first")
+            let _ = linear_session(pages, config, linear, true) { mut state =>
+                said = oclinear.comment(mut state, space, issue, text, { request => linear_send(config, request) })
+                json(200, "{}")
+            }
+            match said { .Ok(url) => url.clone(), .Err(why) => fail run_fault(500, why) }
+        },
     }
 }
 
 /// Posts what reply() says, once, whatever a restart does.
-priv fn runs_answer_hook(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, w: RunWork) needs { ocforge.Host, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+priv fn runs_answer_hook(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear: str, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, w: RunWork) needs { FetchNative, std.sys.Random, tls.Tls, ocforge.Host, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     let key = "reply-${ocrun.content_hash(octasks.list([.Str(w.prompt.clone())]))}-${w.attempt}"
     let (run, known): (Option<ocrun.Run>, str) = queue.with_mutex { mut q =>
         let i = q.flows.at(id) ?? return (.None, "")
@@ -245,7 +254,7 @@ priv fn runs_answer_hook(config: Access, queue: std.sync.Shared<std.sync.Mutex<Q
         if runs_hooks_readonly(config) { why = "reply() is off: the enterprise policy makes webhook runs read-only" } else {
             let target = hook_target(r)
             quiet = target is .Refused(_)
-            match try hook_post(target, w.prompt) { .Ok(link) => url = link.clone(), .Err(stop) => why = stop.message.clone() }
+            match try hook_post(config, pages, linear, target, w.prompt) { .Ok(link) => url = link.clone(), .Err(stop) => why = stop.message.clone() }
         }
     }
     let now = machine_time()

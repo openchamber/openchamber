@@ -1,4 +1,8 @@
 // Workflows: proposed, approved, run, stopped, resumed, and started by events.
+import { createCipheriv, createECDH, createHash, hkdfSync } from 'node:crypto';
+import { IDENTITY } from '../../../fixtures.ts';
+import { account, repository, signedIn, url } from '../../../scm/build.ts';
+import { graphql, summary, world } from '../../../scenes/scm-github.ts';
 import type { Json } from '../../../model.ts';
 import type { Ask, Scene, Step } from '../../play.ts';
 import { CLOCK, S, T, at, chat, end, roles, sent, tool, wait } from './kit.ts';
@@ -27,7 +31,8 @@ const saved: Ask = { path: `${base}/saved?directory=${project}` };
 const file = (name: string) => `project/.openchamber/workflows/${name}.js`;
 const go = (script: string, more: Record<string, Json> = {}): Step[] => [run(script, more), act('approve')];
 const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `run-${id}`, bundled: true, clock: CLOCK, chats: [chat()], steps, ...more, settings: { agentWorkflowToolEnabled: true, ...more.settings } });
-const allow = (name: string, enabled = true): Ask => post('/saved/triggers', { directory: '/p/project', name, enabled });
+// The panel turns a file on in the version it showed.
+const allow = (name: string, enabled = true): Ask[] => [...(enabled ? [{ ...saved, keep: { mark: 'workflows.0.fingerprint' } }] : []), post('/saved/triggers', { directory: '/p/project', name, enabled, ...(enabled ? { fingerprint: '{{mark}}' } : {}) })];
 const hooked: Ask = { ...saved, keep: { hook: 'workflows.0.webhook.directPath', secret: 'workflows.0.webhook.secret' } };
 const hook = (body: Json, sign?: Ask['sign'], headers: Record<string, string> = {}): Ask => ({ method: 'POST', path: '{{hook}}', as: 'none', body, headers, ...(sign ? { sign } : {}) });
 const onHook = (provider: string, more = '') => code('hooked', 'return args.trigger', `, triggers: [{ webhook: '${provider}'${more} }]`);
@@ -37,9 +42,39 @@ const secretOf = (value: string) => post('/saved/webhook/secret', { directory: '
 const seconds = (now: number) => String(Math.floor(now / 1000));
 // What each service sends, signed as it signs: right, with a wrong key, without a signature, and with an old time.
 const service = (provider: string, key: string, body: Json | ((now: number) => Json), sign: NonNullable<Ask['sign']>, headers: Record<string, string> = {}): Scene =>
-  scene(`hook-${provider}`, [allow('hooked'), hooked, ...(key ? [hook(body as Json, sign, headers), secretOf(key)] : []), hook(body as Json, sign, headers), wait(800), hook(body as Json, sign, headers), hook(body as Json, undefined, headers),
+  scene(`hook-${provider}`, [...allow('hooked'), hooked, ...(key ? [hook(body as Json, sign, headers), secretOf(key)] : []), hook(body as Json, sign, headers), wait(800), hook(body as Json, sign, headers), hook(body as Json, undefined, headers),
     hook(body as Json, (given) => Object.fromEntries(Object.entries(sign(given)).map(([name, value]) => [name, value.replace(/.$/, (last) => (last === '0' ? '1' : '0'))])), headers),
     hook(body as Json, (given) => sign({ ...given, now: given.now - 600_000 }), headers), listed, saved, { path: `${base}?directory=${project}` }], { files: { [file('hooked')]: onHook(provider) } });
+
+const hub = { ...repository({ origin: url('github') }), ...signedIn([['github', account('github', 9)]]) };
+const comment = (body: string): Json => ({ action: 'created', issue: { number: 4 }, comment: { body, html_url: 'https://github.com/acme/widget/issues/4#issuecomment-6' }, repository: { full_name: 'acme/widget', html_url: 'https://github.com/acme/widget' } });
+const contexts = (state: string) => ({ nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [{ __typename: 'StatusContext', context: 'ci', state, targetUrl: null, description: null, createdAt: '2026-01-01T00:00:00Z' }] } } } }] });
+const pull = (state: string) => { const data = { a0: { pullRequest: { ...summary, commits: contexts(state) }, queueRemoval: { timelineItems: { nodes: [] } } } }; return { ...world, ...graphql({ 'a0:': { data }, 'a0 ': { data } }) } as NonNullable<Scene['world']>; };
+const { crv, kty, x: hostX, y: hostY } = IDENTITY.signingKey.publicJwk;
+const host = createHash('sha256').update(JSON.stringify({ crv, kty, x: hostX, y: hostY })).digest('base64url');
+const HOOK = 'RelayedHook_0123456789'.slice(0, 22);
+const RELAYED = code('hooked', 'return args.trigger', ", triggers: [{ webhook: 'generic' }]");
+const registered: Ask = post('/saved/webhook/github', { directory: '/p/project', name: 'hooked' });
+const cut = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 24);
+const mailbox = (): Record<string, Json> => {
+  const row = { key: cut('/p/project\0hooked'), directory: '/p/project', name: 'hooked' };
+  return { 'data/relay-identity.json': IDENTITY as unknown as Json, 'data/workflow-triggers.json': { version: 1, workflows: [{ ...row, approved: createHash('sha256').update(RELAYED).digest('hex'), queue: [] }] },
+    'data/workflow-webhooks.json': { version: 1, hooks: [{ ...row, id: HOOK, secret: null, createdAt: 1772445000000, log: [], seen: {} }] } };
+};
+// An event as the relay seals it for the key of this computer.
+const letter = (id: string, body: string, aad = id): Json => {
+  const own = createECDH('prime256v1');
+  own.setPrivateKey(createHash('sha256').update(`letter ${id}`).digest());
+  const { x, y } = IDENTITY.encryptionKey.publicJwk;
+  const shared = own.computeSecret(Buffer.concat([Buffer.from([4]), Buffer.from(x ?? '', 'base64url'), Buffer.from(y ?? '', 'base64url')]));
+  const raw = own.getPublicKey(), iv = Buffer.alloc(12, 7), head = Buffer.from(JSON.stringify({ v: 1, receivedAt: 1772445600000, headers: { 'content-type': 'application/json', 'x-plain': 'seen' } }));
+  const size = Buffer.alloc(4);
+  size.writeUInt32BE(head.length);
+  const cipher = createCipheriv('aes-256-gcm', Buffer.from(hkdfSync('sha256', shared, raw, 'openchamber-hook-v1', 32)), iv);
+  cipher.setAAD(Buffer.from(`${host}.${HOOK}.${aad}`));
+  return { id, hookId: HOOK, receivedAt: 1772445600000, blob: Buffer.concat([Buffer.from([1]), raw, iv, cipher.update(Buffer.concat([size, head, Buffer.from(body)])), cipher.final(), cipher.getAuthTag()]).toString('base64url') };
+};
+const letters = [letter('m1', '{"from":"relay"}'), letter('m2', '{"from":"someone else"}', 'other')];
 
 export const scenes: Scene[] = [
   scene('checks', [...[ONE, '', 'x', code('bad name!', 'return 1'), 'return 1', code('one', 'return ('), code('one', "import fs from 'fs'"), code('one', 'return missing()'), code('one', 'return 1', ", args: { prs: { type: 'array', items: 'number', required: true } }"), code('one', 'return 1', ', strange: 1'), code('one', 'const x: number = 1\nreturn x'), code('one', 'return Date.now()'), code('one', 'return 1', ", triggers: [{ cron: 'soon' }]"), code('one', 'return 1', ", triggers: [{ cron: '0 9 * * 1-5', timezone: 'Europe/Kyiv' }], concurrency: 2")].map((script) => tool('workflow.check', { script })),
@@ -68,20 +103,33 @@ export const scenes: Scene[] = [
     post('/start', { directory: '/p/project', name: 'plain', sessionId: S }, { keep: { run: 'runId' } }), wait(1500), detail, post('/{{run}}/rerun', { args: { again: true } }, { keep: { run: 'runId' } }), wait(1500), detail, { path: `${base}?directory=${project}` }, { path: `${base}?directory=${project}&directory=%2Fp%2Fother` }]),
   scene('turned-off', [run(ONE), { method: 'PUT', path: '/api/config/settings', body: { agentWorkflowToolEnabled: false }, aside: true }, run(ONE), act('approve'), saved, listed]),
   scene('without-approval', [run(PLAIN), wait(1500), detail], { settings: { agentWorkflowAutoApprove: true } }),
-  scene('by-the-clock', [saved, allow('tick', true), saved, at('2026-03-02T10:04:50Z'), wait(14_000), saved, { path: `${base}?directory=${project}` }, { restart: 'stop', clock: '2026-03-02T10:09:50Z' }, wait(14_000), { path: `${base}?directory=${project}` }, { restart: 'stop', clock: '2026-03-02T10:31:00Z' }, wait(2500), { path: `${base}?directory=${project}` }, allow('tick', false), at('2026-03-02T10:34:55Z'), wait(8000), saved, { path: `${base}?directory=${project}` }], { files: { [file('tick')]: code('tick', 'return args.trigger', ", triggers: [{ cron: '*/5 * * * *' }]") } }),
-  scene('clock-and-a-changed-file', [allow('tick'), { put: file('tick'), text: code('tick', 'return 5', ", triggers: [{ cron: '*/5 * * * *' }]") }, saved, at('2026-03-02T10:04:55Z'), wait(8000), saved, { path: `${base}?directory=${project}` }, { put: file('tick'), text: null }, saved, allow('tick')], { files: { [file('tick')]: code('tick', 'return 4', ", triggers: [{ cron: '*/5 * * * *' }]") } }),
-  scene('clock-busy', [allow('tick'), at('2026-03-02T10:04:55Z'), sent('/prompt', 20_000), at('2026-03-02T10:09:55Z'), wait(8000), saved, { path: `${base}?directory=${project}` }, end('One.', A1), wait(1500), { path: `${base}?directory=${project}` }], { files: { [file('tick')]: code('tick', "return await agent('Work')", ", triggers: [{ cron: '*/5 * * * *' }]") } }),
-  scene('hook-github', [hooked, allow('hooked'), hooked, hook({ action: 'opened', number: 4 }, github, pushed('d1')), wait(800), hook({ action: 'opened', number: 4 }, github, pushed('d1')), hook({ action: 'closed' }, github, pushed('d2')), hook({ action: 'opened' }, github, pushed('d3', 'issues')), hook({ zen: 'Hi' }, github, pushed('d4', 'ping')), hook({ action: 'opened' }, undefined, pushed('d5')),
+  scene('by-the-clock', [saved, ...allow('tick', true), saved, at('2026-03-02T10:04:50Z'), wait(14_000), saved, { path: `${base}?directory=${project}` }, { restart: 'stop', clock: '2026-03-02T10:09:50Z' }, wait(14_000), { path: `${base}?directory=${project}` }, { restart: 'stop', clock: '2026-03-02T10:31:00Z' }, wait(2500), { path: `${base}?directory=${project}` }, ...allow('tick', false), at('2026-03-02T10:34:55Z'), wait(8000), saved, { path: `${base}?directory=${project}` }], { files: { [file('tick')]: code('tick', 'return args.trigger', ", triggers: [{ cron: '*/5 * * * *' }]") } }),
+  scene('clock-and-a-changed-file', [...allow('tick'), { put: file('tick'), text: code('tick', 'return 5', ", triggers: [{ cron: '*/5 * * * *' }]") }, saved, at('2026-03-02T10:04:55Z'), wait(8000), saved, { path: `${base}?directory=${project}` }, { put: file('tick'), text: null }, saved, ...allow('tick')], { files: { [file('tick')]: code('tick', 'return 4', ", triggers: [{ cron: '*/5 * * * *' }]") } }),
+  scene('clock-busy', [...allow('tick'), at('2026-03-02T10:04:55Z'), sent('/prompt', 20_000), at('2026-03-02T10:09:55Z'), wait(8000), saved, { path: `${base}?directory=${project}` }, end('One.', A1), wait(1500), { path: `${base}?directory=${project}` }], { files: { [file('tick')]: code('tick', "return await agent('Work')", ", triggers: [{ cron: '*/5 * * * *' }]") } }),
+  scene('hook-github', [hooked, post('/saved/triggers', { directory: '/p/project', name: 'hooked', enabled: true }), ...allow('hooked'), hooked, hook({ action: 'opened', number: 4 }, github, pushed('d1')), wait(800), hook({ action: 'opened', number: 4 }, github, pushed('d1')), hook({ action: 'closed' }, github, pushed('d2')), hook({ action: 'opened' }, github, pushed('d3', 'issues')), hook({ zen: 'Hi' }, github, pushed('d4', 'ping')), hook({ action: 'opened' }, undefined, pushed('d5')),
     hook({ action: 'opened' }, () => ({ 'x-hub-signature-256': 'sha256=00' }), pushed('d6')), { ...hook({ action: 'opened', number: 9 }, github, { ...pushed('d7'), authorization: 'Bearer x', 'x-api-key': 'hidden', 'x-plain': 'seen' }) }, wait(800), { method: 'POST', path: '{{hook}}', as: 'none', raw: 'payload=%7B%22action%22%3A%22opened%22%7D', type: 'application/x-www-form-urlencoded', sign: github, headers: pushed('d8') }, { method: 'GET', path: '{{hook}}', as: 'none' }, wait(800), saved, { path: `${base}?directory=${project}` }, { restart: 'kill' }, wait(1500), hook({ action: 'opened', number: 4 }, github, pushed('d1')),
-    post('/saved/webhook/github', { directory: '/p/project', name: 'hooked' }), { method: 'POST', path: `${base}/saved/webhook/rotate`, body: { directory: '/p/project', name: 'hooked' } }, hook({ action: 'opened' }, github, pushed('d9')), hooked, hook({ action: 'opened' }, github, pushed('d9')), allow('hooked', false), hook({ action: 'opened' }, github, pushed('d10')), saved], { files: { [file('hooked')]: onHook('github', ", events: ['pull_request.opened']") } }),
-  scene('hook-and-a-changed-file', [allow('hooked'), hooked, { put: file('hooked'), text: onHook('github', ', readOnly: true') }, hook({ action: 'opened' }, github, pushed('d1')), saved, allow('hooked'), hook({ action: 'opened' }, github, pushed('d2')), wait(800), saved], { files: { [file('hooked')]: onHook('github') } }),
-  scene('hook-busy', [allow('hooked'), hooked, ...['d1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8'].map((id) => hook({ action: id }, github, pushed(id))), saved, { restart: 'kill' }, wait(2000), saved, end('One.', A1), wait(2500), saved, { path: `${base}?directory=${project}` }], { files: { [file('hooked')]: code('hooked', "return await agent('Work')", ", triggers: [{ webhook: 'github' }]") } }),
-  scene('hook-too-large', [allow('hooked'), hooked, { ...hook('x'.repeat(1_100_000), github, pushed('d1')) }, saved], { files: { [file('hooked')]: onHook('github') } }),
-  scene('hook-too-many', [allow('hooked'), hooked, ...Array.from({ length: 64 }, (_, n) => hook({ n }, github, pushed(`d${n}`, 'ping'))), saved], { files: { [file('hooked')]: onHook('github') } }),
+    post('/saved/webhook/github', { directory: '/p/project', name: 'hooked' }), { method: 'POST', path: `${base}/saved/webhook/rotate`, body: { directory: '/p/project', name: 'hooked' } }, hook({ action: 'opened' }, github, pushed('d9')), hooked, hook({ action: 'opened' }, github, pushed('d9')), ...allow('hooked', false), hook({ action: 'opened' }, github, pushed('d10')), saved], { files: { [file('hooked')]: onHook('github', ", events: ['pull_request.opened']") } }),
+  scene('hook-and-a-changed-file', [...allow('hooked'), hooked, { put: file('hooked'), text: onHook('github', ', readOnly: true') }, hook({ action: 'opened' }, github, pushed('d1')), saved, ...allow('hooked'), hook({ action: 'opened' }, github, pushed('d2')), wait(800), saved], { files: { [file('hooked')]: onHook('github') } }),
+  scene('hook-busy', [...allow('hooked'), hooked, ...['d1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8'].map((id) => hook({ action: id }, github, pushed(id))), saved, { restart: 'kill' }, wait(2000), saved, end('One.', A1), wait(2500), saved, { path: `${base}?directory=${project}` }], { files: { [file('hooked')]: code('hooked', "return await agent('Work')", ", triggers: [{ webhook: 'github' }]") } }),
+  scene('hook-too-large', [...allow('hooked'), hooked, { ...hook('x'.repeat(1_100_000), github, pushed('d1')) }, saved], { files: { [file('hooked')]: onHook('github') } }),
+  scene('hook-too-many', [...allow('hooked'), hooked, ...Array.from({ length: 64 }, (_, n) => hook({ n }, github, pushed(`d${n}`, 'ping'))), saved], { files: { [file('hooked')]: onHook('github') } }),
   service('gitlab', '', { object_kind: 'merge_request', object_attributes: { action: 'open' } }, ({ secret }) => ({ 'x-gitlab-token': secret('secret') }), { 'x-gitlab-event-uuid': 'u1' }),
   service('sentry', 'sentry-secret', { action: 'created' }, ({ body, now, hmac }) => ({ 'sentry-hook-signature': hmac('sentry-secret', body), 'sentry-hook-timestamp': seconds(now) }), { 'sentry-hook-resource': 'issue', 'request-id': 'r1' }),
   service('stripe', 'whsec_stripe', { id: 'evt_1', type: 'invoice.paid' }, ({ body, now, hmac }) => ({ 'stripe-signature': `t=${seconds(now)},v1=${hmac('whsec_stripe', `${seconds(now)}.${body}`)}` })),
   service('standard', 'whsec_c3RhbmRhcmQta2V5', { type: 'thing.made' }, ({ body, now, hmac }) => ({ 'webhook-timestamp': seconds(now), 'webhook-signature': `v1,${hmac(Buffer.from('c3RhbmRhcmQta2V5', 'base64'), `m1.${seconds(now)}.${body}`, 'base64')}` }), { 'webhook-id': 'm1' }),
   service('linear', 'linear-secret', { type: 'Issue', action: 'create', webhookTimestamp: 1772445620000 }, ({ body, hmac }) => ({ 'linear-signature': hmac('linear-secret', body) }), { 'linear-delivery': 'l1' }),
   service('generic', '', { any: 'thing' }, () => ({})),
+  // A comment on GitHub starts a run, and the run answers there. Its own comment does not start it again.
+  scene('hook-reply', [...allow('hooked'), hooked, hook(comment('Look at this'), github, pushed('d1', 'issue_comment')), wait(1500), { path: `${base}?directory=${project}` }, hook(comment('Done\n\n<!-- openchamber-workflow-reply -->'), github, pushed('d2', 'issue_comment')), hook({ action: 'opened' }, github, pushed('d3', 'push')), wait(1200), { path: `${base}?directory=${project}` }, saved],
+    { files: { ...hub, [file('hooked')]: code('hooked', "const said = await reply('Seen: ' + args.trigger.body.action)\nreturn said.url", ", triggers: [{ webhook: 'github' }]") }, world: { 'POST https://api.github.com/repos/acme/widget/issues/4/comments': { status: 201, json: { id: 7, html_url: 'https://github.com/acme/widget/issues/4#issuecomment-7' } } } }),
+  scene('hook-reply-refused', [...allow('hooked'), hooked, hook(comment('Look'), github, pushed('d1', 'issue_comment')), wait(1500), { path: `${base}?directory=${project}` }], { files: { ...hub, [file('hooked')]: code('hooked', "try { return await reply('Hi') } catch (error) { return error.message }", ", triggers: [{ webhook: 'github' }]") }, world: { 'POST https://api.github.com/repos/acme/widget/issues/4/comments': { status: 403, json: { message: 'Resource not accessible' } } } }),
+  // What services left on the relay while this computer slept, and the address GitHub gets.
+  scene('hook-relay', [wait(2500), saved, { path: `${base}?directory=${project}` }, registered, saved, registered, { look: 'data/workflow-webhooks.json' }],
+    { files: { ...hub, ...mailbox(), [file('hooked')]: RELAYED }, settings: { privateRelay: { enabled: false, relayUrl: 'wss://relay.example.com/ws' } }, world: {
+      'POST https://relay.example.com/h/sync': { json: { pending: { [HOOK]: 2 }, dropped: { [HOOK]: 1 } } }, 'POST https://relay.example.com/h/collect': { json: { events: letters } }, 'POST https://relay.example.com/h/ack': { json: { ok: true } },
+      'POST https://api.github.com/repos/acme/widget/hooks': { status: 201, json: { id: 55 } }, 'PATCH https://api.github.com/repos/acme/widget/hooks/55': { json: { id: 55 } } } }),
+  scene('hook-relay-without-mailbox', [wait(2000), saved, registered], { files: { ...hub, ...mailbox(), [file('hooked')]: RELAYED }, settings: { privateRelay: { enabled: false, relayUrl: 'wss://relay.example.com/ws' } }, world: { 'POST https://relay.example.com/h/sync': { status: 404, text: 'Not found' } } }),
+  // A pull request that changes starts the workflow.
+  scene('pull-request', [...allow('follows'), wait(2500), saved, { world: pull('FAILURE') }, wait(34_000), { path: `${base}?directory=${project}` }, saved], { files: { ...hub, [file('follows')]: code('follows', 'return args.trigger', ", triggers: [{ event: 'pr', args: { url: 'https://github.com/acme/widget/pull/3' } }]") }, world: pull('PENDING') }),
+  scene('pull-request-signed-out', [...allow('follows'), wait(2500), saved, ...['off', 'on'].map((word) => allow('follows', word === 'on')).flat(), wait(1500), saved], { files: { [file('follows')]: code('follows', 'return args.trigger', ", triggers: [{ event: 'pr', args: { url: 'https://github.com/acme/widget/pull/3' } }]") }, world: {} }),
 ];

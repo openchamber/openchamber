@@ -381,8 +381,8 @@ priv fn runs_take(mut q: QueueOwner, clock: u64) -> RunTurn {
     .Nothing
 }
 
-priv fn runs_work(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, key: str)
-    needs { occapabilities.Idna, ocforge.Host, ocrepo.Native, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn runs_work(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear: str, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, key: str)
+    needs { FetchNative, std.sys.Random, tls.Tls, occapabilities.Idna, ocforge.Host, ocrepo.Native, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let found: Option<RunWork> = queue.with_mutex { mut q =>
         let i = q.flows.at(id) ?? return .None
         if q.flows.open[i].job(key) is .Some(n) { .Some(q.flows.open[i].work[n].clone()) } else { .None }
@@ -392,7 +392,7 @@ priv fn runs_work(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
         .Start => runs_start(config, queue, id, w),
         .Watch => runs_look(config, queue, id, w),
         .Probe => runs_probe(config, queue, id, w),
-        .Reply => runs_answer_hook(config, queue, id, w),
+        .Reply => runs_answer_hook(config, pages, linear, queue, id, w),
     }
     let clock = task_clock()
     queue.with_mutex { mut q =>
@@ -406,11 +406,11 @@ priv fn runs_work(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
 }
 
 // The accounts that reply() posts with.
-priv fn runs_hosted(config: Access, whole: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, key: str)
-    needs { occrypt.Crypto, AutomationVM, PushDisk, FetchNative, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
+priv fn runs_hosted(config: Access, whole: std.sys.EnvMap, linear: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, key: str)
+    needs { tls.Tls, occrypt.Crypto, AutomationVM, PushDisk, FetchNative, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
     let turn = std.sync.Shared.new_mutex(ForgeTurn {})
     defer turn.release_mutex()
-    provide { ForgeHost(config, path_env("HOME") ?? "", pages, turn, whole) } { runs_work(config, queue, id, key) }
+    provide { ForgeHost(config, path_env("HOME") ?? "", pages, turn, whole) } { runs_work(config, pages, linear, queue, id, key) }
 }
 
 /// Answers how long nothing else is due, and wakes the lanes for what is.
@@ -422,8 +422,8 @@ priv fn runs_tick(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     next
 }
 
-priv fn runs_lane(config: Access, whole: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
-    needs { ocorchestrator.Native, std.sys.Net, occrypt.Crypto, FetchNative, PushDisk, std.sys.Env, occapabilities.Idna, AutomationVM, ocrepo.Native, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process } {
+priv fn runs_lane(config: Access, whole: std.sys.EnvMap, linear: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
+    needs { tls.Tls, ocorchestrator.Native, std.sys.Net, occrypt.Crypto, FetchNative, PushDisk, std.sys.Env, occapabilities.Idna, AutomationVM, ocrepo.Native, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process } {
     loop {
         let _ = ready.recv() ?? break
         loop {
@@ -435,7 +435,7 @@ priv fn runs_lane(config: Access, whole: std.sys.EnvMap, pages: std.sync.Shared<
                 .Load => runs_load(config, queue),
                 .Resume(id) => runs_again(config, queue, id),
                 .Advance(id) => runs_advance(config, queue, id),
-                .Work(id, key) => runs_hosted(config, whole, pages, queue, id, key),
+                .Work(id, key) => runs_hosted(config, whole, linear, pages, queue, id, key),
                 .Trigger(turn) => triggers_work(config, queue, turn),
                 .Park(id) => runs_park(config, queue, id, false),
                 .End(id) => runs_over(config, queue, id),
@@ -471,11 +471,11 @@ priv fn runs_shut(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     }
 }
 
-priv fn runs_lanes(config: Access, whole: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
-    needs { ocorchestrator.Native, std.sys.Net, occrypt.Crypto, FetchNative, PushDisk, std.sys.Env, occapabilities.Idna, AutomationVM, ocrepo.Native, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+priv fn runs_lanes(config: Access, whole: std.sys.EnvMap, linear: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
+    needs { tls.Tls, ocorchestrator.Native, std.sys.Net, occrypt.Crypto, FetchNative, PushDisk, std.sys.Env, occapabilities.Idna, AutomationVM, ocrepo.Native, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        for _ in 0..RUNS_LANES { tasks.push_linear(fork { runs_lane(config, whole, pages, queue, ready) }) }
+        for _ in 0..RUNS_LANES { tasks.push_linear(fork { runs_lane(config, whole, linear, pages, queue, ready) }) }
         tasks.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
     }
 }
