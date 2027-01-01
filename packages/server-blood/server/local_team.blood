@@ -55,10 +55,10 @@ priv fn chat_numbers(row: std.json.Value) -> std.json.Value {
 }
 
 // Windows that show this folder hear what a write left in the metadata of a chat.
-priv fn metadata_told(pages: std.sync.Shared<std.sync.Mutex<Pages>>, row: std.json.Value) {
+priv fn metadata_told(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, row: std.json.Value) {
     let props = squad_fields([("sessionID",queue_value(row,"id")),("metadata",queue_value(row,"metadata"))])
     let event = squad_fields([("type",.Str("openchamber:session-metadata")),("properties",props)]).encode()
-    pages.with_mutex { mut p => p.folder_events.push((field_text(queue_value(row,"location"),"directory"),event)) }
+    queue.with_mutex { mut q => q.chat_events.push((field_text(queue_value(row,"location"),"directory"),event)) }
 }
 
 priv fn local_team_roster(config: Access, journal: ocdispatch.Journal) -> Option<std.json.Value>
@@ -331,7 +331,7 @@ priv fn local_team_action(config: Access, call: occaller.Call, pages: std.sync.S
         let result = dispatch_local(config,call,false,.Null,"",lead,.None,running)
         if result.status == 200 { queue.with_mutex { mut q => q.team_due = 0 } }
         if !dispatch_allowed(config) { return denied }
-        if report && result.status == 200 && dispatch_session(config,call.session) is .Some(saved) { metadata_told(pages,saved.row) }
+        if report && result.status == 200 && dispatch_session(config,call.session) is .Some(saved) { metadata_told(queue,saved.row) }
         if !report && result.status == 200 { return local_assignment_reply(config,call,result,sent,wake,after) }
         return dispatch_finish(call,result)
     }
@@ -349,6 +349,9 @@ priv fn local_team_action(config: Access, call: occaller.Call, pages: std.sync.S
         let result = lead_run(scoped,db,"session",call.action,call.input,call.message)
         if call.action == "lead.publish" { queue.with_mutex { mut q => q.team_due = 0 } }
         if !dispatch_allowed(scoped) { return denied }
+        if call.action == "lead.digest" && result.status == 200 && dispatch_session(config,call.session) is .Some(saved) {
+            if queue_value(saved.row,"metadata") != queue_value(session.row,"metadata") { metadata_told(queue,saved.row) }
+        }
         if result.status == 200 { return occaller.finish(call,.Success(result.body.clone())) }
         occaller.finish(call,.Error(occaller.Failure { status:result.status,message:result.body.as_str() ?? "Lead unavailable" }))
     }
@@ -399,12 +402,23 @@ priv fn local_team_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         q.team_due = now + 15000
         true
     }) { return }
+    let done = local_team_pass(config,pages,queue)
+    queue.with_mutex { mut q =>
+        q.team_missed = if done { 0 } else { q.team_missed + 1 }
+        if !done { q.team_due = std.num.min(q.team_due,now + missed_wait(q.team_missed)) }
+    }
+}
+
+// Returns whether the pass got to the end.
+priv fn local_team_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> bool
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, ocsquad.Files, occapabilities.Idna } {
     let checkpoint = "${config.profile.path}/$RESULTS"
     let receipts = "${config.profile.path}/$RECEIPTS"
-    let pending = (std.sys.Fs.exists(checkpoint) ?? return) || (std.sys.Fs.exists(receipts) ?? return)
-    if !pending && !(std.sys.Fs.exists("${config.profile.path}/openchamber.sqlite") ?? return) { return }
+    let pending = (std.sys.Fs.exists(checkpoint) ?? return false) || (std.sys.Fs.exists(receipts) ?? return false)
+    if !pending && !(std.sys.Fs.exists("${config.profile.path}/openchamber.sqlite") ?? return false) { return true }
     provide { TimerGate(config,pages) } {
-        if !dispatch_allowed(config) || duplex_settings(config).is_none() { return }
+        if !dispatch_allowed(config) || duplex_settings(config).is_none() { return false }
         let db = orchestrator(config)
         let timer = std.sync.Mutex.new(WatchTimer {})
         defer {
@@ -436,7 +450,7 @@ priv fn local_team_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         if pending {
             // Workflow and team passes wake on the same tick. A single
             // nonblocking probe can lose every 15 s recovery pass to workflow.
-            let lock = work_owner(config,50000000) ?? return
+            let lock = work_owner(config,50000000) ?? return false
             if !lock.receipts.is_empty() && dispatch_allowed(config) { let _ = save_results(mut lock,config) }
             for entry in lock.file.journal.pending() { let _ = parents.insert(entry.parent.clone()) }
             release_results(move lock)
@@ -450,6 +464,7 @@ priv fn local_team_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         }
         for id in recipients { let _ = parents.insert(id.clone()) }
         local_team_replay(config,pages,move parents,db,timer)
+        true
     }
 }
 
@@ -478,7 +493,11 @@ priv fn local_team_replay(config: Access, pages: std.sync.Shared<std.sync.Mutex<
             if !local_team_current(scoped,parent) { continue }
             scoped.watch_owner = parent.clone()
             scoped.lead_private = true
-            let _ = watch_replay(scoped,pages.with_mutex({ mut p => p.heard.clone() }))
+            let told: Vec<str> = []
+            let _ = watch_replay(scoped,pages.with_mutex({ mut p => p.heard.clone() }),mut told)
+            pages.with_mutex { mut p =>
+                for kind in told { p.routing_events.push("{\"type\":\"$kind\",\"properties\":{\"sessionId\":${std.json.encode(parent)}}}") }
+            }
         }
     }
 }
