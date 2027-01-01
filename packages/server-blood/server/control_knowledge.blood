@@ -43,21 +43,12 @@ priv fn control_knowledge(call:occaller.Call, launch:Access, meta:http.RequestMe
     if project.is_empty() && field_text(call.input,"directory").trim().is_empty() && call.directory.is_empty() {
         return call_error(call,400,"An absolute project or calling-session directory is required")
     }
-    let scope = project_context_scope(config)
-    if scope.is_empty() { return call_error(call,403,"Project storage unavailable") }
-    let input = std.json.encode(ProjectCall { route:182, root:"", rootDev:0, rootInode:0, writable:false,
-        verifiedSession:"", checkout:ocknowledge.checkout_id(config.root), profile:config.profile.path.clone(),
-        dev:config.profile.dev, inode:config.profile.inode, scope:scope.clone(), item:call.action.clone(), body:std.json.encode(call.input) })
-    let size:u64 = 16777216
-    let out = std.bytes.Bytes.zeroed(size)
     if !call_live(pages,meta) { return problem(401,"Unauthorized") }
-    let result = ProjectFiles.apply(input,mut out.slice_mut(0,size))
-    let count = result % 100000000
-    let code = result / 100000000
-    if count == 0 || count > size || code < 200 || code > 599 || !call_live(pages,meta) ||
-        project_context_scope(config) != scope { return call_error(call,503,"Project storage unavailable") }
-    let raw = std.text.from_utf8_slice(out.slice_mut(0,count)) ?? return call_error(call,503,"Invalid response")
-    if code >= 400 { return json(code.to_u16(),move raw) }
+    let answer = project_context(config, ProjectCall { route:182, profile:"", id:id.clone(), session:call.session.clone(),
+        item:call.action.clone(), body:std.json.encode(call.input) })
+    for _ in 0..answer.changed { project_context_told(pages, config.profile.path, id) }
+    let raw = answer.body.clone()
+    if answer.code >= 400 { return json(answer.code,move raw) }
     let response = std.json.Value.parse(raw) ?? return call_error(call,503,"Invalid response")
     let reply = std.json.object()
     reply.push("projectId",.Str(id.clone()))
@@ -74,8 +65,7 @@ priv fn control_knowledge(call:occaller.Call, launch:Access, meta:http.RequestMe
         reply.push("planId",.Str(plan))
         reply.push("shown",.Bool(true))
     } else {
-        if call.action != "knowledge.list" { project_context_changed(pages,config.root,id) }
-        for key in ["notes","todos","plans","note","todo","plan","warning","deleted"] {
+        for key in ["notes","todos","plans","note","todo","plan","warning","deleted","sharedPlansError"] {
             if response.get_view(key) is .Some(value) { reply.push(key,value.to_owned()) }
         }
     }

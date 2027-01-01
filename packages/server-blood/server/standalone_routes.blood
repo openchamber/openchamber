@@ -72,7 +72,9 @@ priv fn standalone_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
     b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/reviewers", 2553, action)?
     b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/issues/assignees", 2554, action)?
     b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/thread/reply", 2555, action)?
-    b.add_with_plan(http.Method.Get, "/api/projects/{project}/identity", 453, read)?
+    b.add(http.Method.Get, "/api/projects/{project}/identity", 453, named_read(read))?
+    b.take_any_tail(453)
+    b.take_any_tail(453)
     b.add_with_plan(http.Method.Get, "/api/source-control/github/issues/list", 500, read)?
     b.add_with_plan(http.Method.Get, "/api/source-control/github/issues/get", 501, read)?
     b.add_with_plan(http.Method.Get, "/api/source-control/github/issues/comments", 502, read)?
