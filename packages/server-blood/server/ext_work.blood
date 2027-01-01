@@ -90,7 +90,7 @@ priv fn ext_generate(req: http.Request, config: Access, guest: std.json.Value, b
 }
 
 priv fn ext_notice_route(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, guest: std.json.Value, body: std.json.Value) -> http.Response
-    needs { ocext.Host, http.SseHub, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, ocext.Host, http.SseHub, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     if guest.is_null() { return problem(404, "not-found") }
     let input = match ocextwork.notify_input(body) { .Ok(value) => value, .Err(why) => return ext_answer(400, ext_wrong("HOST_REJECTED", why)) }
     let done = ext_notify(config, pages, queue, ocext.text(guest, "id"), input, "")
@@ -102,7 +102,7 @@ priv fn ext_notice_route(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
 }
 
 priv fn ext_work_route(req: http.Request, route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, id: str, body: std.json.Value) -> http.Response
-    needs { ocext.Host, http.SseHub, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, ocext.Host, http.SseHub, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     provide { ExtWork(config, pages, env), ExtRuns(config, pages) } {
         if route == 361 || route == 377 {
             let .Some(guests) = ext_list(config, pages) else { return ext_failed(if route == 361 { "Failed to list extension marks" } else { "Failed to search extension mentions" }) }

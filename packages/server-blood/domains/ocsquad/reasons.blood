@@ -1,0 +1,67 @@
+namespace ocsquad
+
+// Why a queued task does not start yet, as the lead reads it.
+
+// Who holds a resource. The last squad in start order names it, and another
+// owner's work stays nameless.
+priv fn occupied_reason(owner: str, pools: Vec<std.json.Value>, name: str) -> std.json.Value {
+    let found = std.json.Value.Null
+    for pool in pools {
+        for t in items(pool,"tasks") {
+            if !has(t,"attempt") || !resources(t).contains(name) { continue }
+            let worker = text(t,"title")
+            let title = text(pool,"title")
+            let known = text(pool,"owner") == owner && worker != "" && title != ""
+            found = obj()
+            put(mut found,"code","lockHeld")
+            put(mut found,"name",if known { "$name · $worker ($title)" } else { name.clone() })
+            put(mut found,"text",if known { "\"$name\" held by \"$worker\" in \"$title\"" } else { "Waiting for \"$name\"" })
+        }
+    }
+    found
+}
+
+priv fn queue_reasons(p: std.json.Value, waiting: Vec<std.json.Value>, pools: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for b in waiting {
+        let held = if text(b,"reason") == "resource" { occupied_reason(text(p,"owner"),pools,text(b,"name")) } else { std.json.Value.Null }
+        out.push(if held.is_null() { queue_reason(p,b) } else { held })
+    }
+    out
+}
+
+priv fn reasons_text(reasons: Vec<std.json.Value>) -> str {
+    let lines: Vec<str> = []
+    for r in reasons { lines.push(text(r,"text")) }
+    if lines.is_empty() { "Ready to start" } else { std.text.join(lines,"; ") }
+}
+
+// A squad as the work board reads it: its record, the live status and the
+// result its tasks add up to.
+pub struct Unit {
+    pub pool: std.json.Value
+    pub status: std.json.Value
+    pub result: std.json.Value
+}
+
+pub fn units_of(db: ocorchestrator.Db, pools: Vec<std.json.Value>, now: u64, usage: std.json.Value) -> Vec<Unit> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let out: Vec<Unit> = []
+    if pools.is_empty() { return out }
+    let live = active(db)?
+    for p in pools {
+        let status = live_status(p,live,now,true,false,usage)
+        out.push(Unit { pool:p.clone(), status:move status, result:unit_result(p) })
+    }
+    out
+}
+
+pub fn board_members(p: std.json.Value) -> Vec<std.json.Value> { member_tasks(p) }
+pub fn is_parked(attempt: std.json.Value) -> bool { parked(attempt) }
+pub fn lead_decides(p: std.json.Value, t: std.json.Value) -> bool { reserved_for_lead(p,t) }
+pub fn unit_why(p: std.json.Value) -> str { text(unit_status(p,obj(),true).body,"why") }
+pub fn board_line(s: str, limit: u64) -> str { team_line(s,limit) }
+// How many parts a squad planned and how many of them ended.
+pub fn unit_pace(p: std.json.Value) -> (u64,u64) {
+    let pace = get(unit_status(p,obj(),true).body,"pace")
+    (num(pace,"planned"),num(pace,"ended"))
+}

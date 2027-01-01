@@ -1,0 +1,32 @@
+namespace ocdispatch
+
+test "results the old server had not delivered yet are taken over" {
+    let rows = std.json.Value.parse(r##"[
+        {"id":"dispatch-1","parentSessionId":"ses_lead","sessionId":"ses_done","dispatchedAt":5,"afterIdleId":"msg_a","follow":true,"awaitingTurn":true,
+         "provider":{"handoff":{"text":"Build it","authority":"You choose"},"attempt":0,"progress":5}},
+        {"id":"dispatch-2","parentSessionId":"ses_lead","sessionId":"ses_sent","dispatchedAt":6,"afterIdleId":"msg_b","follow":true,"messageId":"msg_ABCDEFGH12","targetIdleId":"msg_c",
+         "outgoing":{"text":"Done","description":"Work","metadata":{"source":"openchamber-session","sessionID":"ses_sent","state":"completed"}}},
+        {"id":"dispatch-3","parentSessionId":"ses_lead","sessionId":"ses_timed","dispatchedAt":7},
+        {"id":"dispatch-4","parentSessionId":"ses_x","sessionId":"ses_far","dispatchedAt":8,"afterIdleId":null,"remoteOwner":{"hub":"h1","hubLabel":"Home"}},
+        {"id":"dispatch-5","parentSessionId":"ses_lead","sessionId":"ses_lead","dispatchedAt":9},
+        "broken"]"##)?
+    let journal = Journal.new()
+    journal.import_old(rows)
+    journal.import_old(rows)
+    assert journal.entries.len() == 4
+    assert Journal.decode(journal.encode()).is_some()
+    assert journal.entries[0].cursor == "msg_a" && journal.entries[0].provider is .Some(p) && p.assignment == "Build it"
+    assert journal.entries[1].message == "msg_ABCDEFGH12" && journal.entries[1].idle == "msg_c" && !journal.entries[1].watch_end
+    assert journal.entries[2].cursor == "@lead-by-time:7" && !journal.entries[2].follow
+    assert journal.entries[3].cursor == "" && journal.entries[3].remote is .Some(r) && r.hub == "h1"
+}
+
+test "a full journal gives up the chat that is idle the longest" {
+    let journal = Journal.new()
+    for i in 0..200 { journal.entries.push(Entry { parent:"ses_lead",child:"ses_$i",cursor:"msg_${1000+i}",follow:true,standing:.Some(new_standing()) }) }
+    let running: Set<str> = Set.new()
+    let _ = running.insert("ses_0")
+    journal.make_room(running)
+    assert journal.entries.len() == 199 && !journal.full()
+    assert journal.entries[0].child == "ses_0" && journal.entries[1].child == "ses_2"
+}

@@ -1,6 +1,6 @@
 namespace server
 
-priv fn linear_http(req: http.Request, method: str, path: str, mut state: oclinear.State, send: oclinear.Request -> oclinear.Response) -> Option<http.Response> {
+priv fn linear_http(req: http.Request, method: str, path: str, mut state: oclinear.State, send: oclinear.Request -> oclinear.Response) -> Option<http.Response> needs { occrypt.Crypto } {
     let input = ""
     if method == "GET" {
         let query = std.text.from_utf8_slice(req.query()) ?? return .Some(problem(400,"Invalid query"))

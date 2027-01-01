@@ -1,7 +1,7 @@
 namespace server
 
 test "a supervised workflow restores only its own approved wake provider and loses it on revoke" {
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+    provide { occrypt.Crypto, std.sys.Host, octls.Sys, octls.Live, std.os.Libc, occapabilities.Idna } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let tmp = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("paired-wait")? }

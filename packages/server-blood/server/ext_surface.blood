@@ -465,7 +465,7 @@ priv fn ExtPanel.has(p: ExtPanel, viewer: str) -> bool {
 // ---- The workers
 
 priv fn ext_worker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>, ready: std.sync.Channel<ExtTask>)
-    needs { http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     loop {
         let task = ready.recv() ?? return
         ext_task(config, pages, queue, reports, env, bells, task)
@@ -475,7 +475,7 @@ priv fn ext_worker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 
 // A worker for every request that is under way. A free one is used again.
 priv fn ext_workers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>)
-    needs { std.tasks.Tasks, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, std.tasks.Tasks, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let ready = std.sync.Channel.unbounded<ExtTask>()
     defer ready.release()
     scope {

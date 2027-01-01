@@ -17,7 +17,7 @@ priv fn view_plan(plan: str) -> std.json.Value {
 }
 
 test "a shown plan is readable once, by the hub, session and open stream that saw it" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let streams: Map<u64,ToolStream> = Map.new()
         streams.insert(1,view_stream("hub-a",VIEW_SESSION,"one"))
         streams.insert(2,view_stream("hub-b",VIEW_SESSION,"two"))
@@ -86,7 +86,7 @@ test "a browser request reaches the viewers of its session, and only a capable o
 }
 
 priv layer ViewApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, ProjectFiles, DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, ProjectFiles, DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         owned_routes(mut b)?
         view_routes(mut b)?

@@ -23,7 +23,7 @@ priv fn ext_call_bearer(req: http.Request) -> str {
     if given.starts_with("Bearer ") { given[7..given.len()].trim() } else { "" }
 }
 
-priv layer ExtCallDoor(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange needs { std.sys.Clock } {
+priv layer ExtCallDoor(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange needs { occrypt.Crypto, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Post, "/service/call", EXT_CALL, ext_plan(EXT_CALL_MAX + 65536))?
         b.add(http.Method.Post, "/notifications/outbound", EXT_OUTBOUND, ext_plan(EXT_CALL_MAX + 65536))?
@@ -56,7 +56,7 @@ priv layer ExtCallTicks(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Tic
 }
 
 priv layer ExtCallWork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap): http.WorkerHandler
-    needs { http.Client, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, http.Client, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let raw = req.body_bytes()
         if raw.len() > EXT_CALL_MAX { return .Reply(ext_call_text(413, ext_call_error(413, "BODY_TOO_LARGE", "The request body is too large"), true)) }
@@ -72,7 +72,7 @@ priv layer ExtCallWork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 
 // Runs until the services are closed.
 priv fn ext_calls_serve(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, pool: http.WorkerPool)
-    needs { std.sys.Stdio, http.Client, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.tasks.Tasks, occapabilities.Idna } {
+    needs { occrypt.Crypto, std.sys.Stdio, http.Client, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.tasks.Tasks, occapabilities.Idna } {
     let (listener, handle): (http.BoundServer, http.ServerHandle) = http.BoundServer.bind(http.ServerConfig { addr: http.LOOPBACK, port: 0, drain_ms: 500, tick_ms: .Some(50) }) ?? {
         std.sys.Stdio.eprintln("No listener for extension services")
         return
@@ -312,7 +312,7 @@ priv fn ExtState.notice_wait(mut s: ExtState, own: str, now: u64) -> u64 {
 
 // What now stands in the way of a call that was allowed when it came.
 priv fn ext_accounts_refused(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, bearer: str) -> Option<ExtSaid>
-    needs { ocext.Host, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, ocext.Host, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let now = ext_active(config, pages, id)
     if pages.with_mutex({ mut p => p.extensions.services.by_token(bearer) }) != id { return .Some(ext_call_over()) }
     let .Some(row) = now else { return .Some(ext_call_off()) }
@@ -321,7 +321,7 @@ priv fn ext_accounts_refused(config: Access, pages: std.sync.Shared<std.sync.Mut
 }
 
 priv fn ext_provider_accounts(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value, bearer: str, method: str, input: std.json.Value) -> ExtSaid
-    needs { ocext.Host, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, ocext.Host, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let id = ocext.text(guest, "id")
     let broken = ext_no(502, "PROVIDER_ACCOUNTS_UNAVAILABLE", "OpenChamber could not read or confirm the provider accounts.")
     if method == "providerAccounts.list" {
@@ -391,7 +391,7 @@ priv fn ext_notice_right(guest: Option<std.json.Value>) -> Option<ExtSaid> {
 
 // `bearer` is the service that asks, empty when a page of the extension does.
 priv fn ext_notify(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, input: std.json.Value, bearer: str) -> ExtNotice
-    needs { ocext.Host, http.SseHub, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, ocext.Host, http.SseHub, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let quiet = ext_ok(ocext.assign(ocext.one("delivered", .Bool(false)), "reason", .Str("extension-disabled")))
     let settings: std.json.Value = .Null
     let guest: std.json.Value = .Null
@@ -439,7 +439,7 @@ priv fn ext_active(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 }
 
 priv fn ext_call(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bearer: str, body: std.json.Value) -> ExtSaid
-    needs { http.Client, ocext.Host, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, http.Client, ocext.Host, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let (method, input) = match ocextwork.host_call(body) { .Ok((name, value)) => (name.clone(), value.clone()), .Err(why) => return ext_no(400, "BAD_REQUEST", why) }
     let id = pages.with_mutex { mut p => p.extensions.services.by_token(bearer) }
     if id.is_empty() { return ext_call_over() }

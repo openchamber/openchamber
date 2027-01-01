@@ -1,0 +1,28 @@
+// Outgoing TLS. `Live` is a fork of pkg/tls/awslc from Blood 0.0.30 that also speaks TLS 1.2, as the
+// old server did through Node. Its C half and AWS-LC itself are in occrypt.
+Package {
+    name: "octls"
+    caps: [.Env, .Fs, .Random]
+    deps: [
+        Dep { name: "occrypt", allow_ffi: true }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "octls_conn_add_anchor",
+            "octls_conn_add_kept",
+            "octls_conn_chain_cert",
+            "octls_conn_free",
+            "octls_conn_new",
+            "octls_conn_open_record",
+            "octls_conn_seal_pair",
+            "octls_conn_shutdown",
+            "octls_conn_step",
+            "octls_conn_take_tx",
+            "octls_conn_update_keys",
+            "octls_ctx_free",
+            "octls_ctx_new",
+            "octls_keep_root",
+        ]
+    }
+}

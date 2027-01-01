@@ -66,7 +66,7 @@ priv fn port_number(digits: str) -> u16 {
 
 /// Waits at most `budget` nanoseconds for the child to announce its port. False means not yet, so ask again.
 pub fn Child.listening(mut c: Child, budget: u64) -> bool
-    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Error } {
+    needs { occrypt.Crypto, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Error } {
     if c.bound != 0 { return true }
     if c.process.is_empty() { fail .Exited }
     let started = std.sys.Clock.now()
@@ -101,7 +101,7 @@ pub fn Child.listening(mut c: Child, budget: u64) -> bool
 }
 
 priv fn settle(move child: Child, budget: u64) -> Child
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Error } {
+    needs { occrypt.Crypto, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Error } {
     let c = move child
     errdefer discard(move c)
     if !c.listening(budget)? { fail .Timeout }
@@ -243,14 +243,14 @@ priv fn appimage_strip(mut env: Vec<str>, saved: u64) -> u64 {
 }
 
 pub fn start(binary: str, profile: str, timeout_ms: u64, plugin: RetryPlugin = RetryPlugin {}, config_file: str = "", user: Vec<(str, str)> = [], launch: str = "") -> Child
-    needs { std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } fails { Error } {
+    needs { occrypt.Crypto, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } fails { Error } {
     if timeout_ms == 0 || timeout_ms > std.u64.MAX / 1000000 { fail .Invalid }
     settle(begin(binary, profile, plugin, config_file, user, launch)?, timeout_ms * 1000000)?
 }
 
 /// Run a host-approved, self-contained SDK entry using only the installed runtime.
 pub fn start_service(directory: str, profile: str) -> Child
-    needs { std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } fails { Error } {
+    needs { occrypt.Crypto, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } fails { Error } {
     let exe = std.sys.Fs.resolve("/proc/self/exe") ?? fail .Invalid
     let parent = std.path.parent(exe) ?? fail .Invalid
     let binary = "$parent/bun"

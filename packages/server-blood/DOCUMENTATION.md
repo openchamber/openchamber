@@ -11,7 +11,7 @@ bun run test:blood domains/ocreplay/ring_tests.blood domains/oclivemembers/live_
 bun run verify:blood unread activity quiet admission
 ```
 
-`test:blood` runs Blood 0.0.29 directly. Domain paths use
+`test:blood` runs Blood 0.0.30 directly. Domain paths use
 [their own workspace](domains/workspace.blood) so a broken server edit
 cannot block them. Keep both locks identical when changing dependencies.
 `verify:blood` builds the current server once and runs the named checks
@@ -36,9 +36,9 @@ checkout builds, including on restart.
 
 Use the [Linux toolchain and offline inputs](distribution/DOCUMENTATION.md).
 `BLOOD` selects an absolute compiler path, otherwise `dev.sh` looks in
-`~/.local/opt/blood-0.0.29` and then PATH. Set `OC_BLOOD_KIT` to the kit
+`~/.local/opt/blood-0.0.30` and then PATH. Set `OC_BLOOD_KIT` to the kit
 containing `blood/pkgs` with receipts, `sdk` and `sysroot/usr`. Its default
-is `~/.local/share/openchamber-build/linux-x64-v3`. The paired workflow
+is `~/.local/share/openchamber-build/linux-x64-v4`. The paired workflow
 engine requires Bun 1.4.5 in `~/.local/opt/bun-1.4.5` or PATH and local
 psychoscript 0.20.0 and acorn 8.16.0
 in `node_modules/.bun` or `BUN_INSTALL_CACHE_DIR`. The latter defaults to
@@ -84,11 +84,16 @@ busy. Set it to a name, for example `export OC_BLOOD_SLOT=alice`, and a
 busy slot fails at once. Each slot owns stores and outputs under
 `${XDG_CACHE_HOME:-$HOME/.cache}/openchamber/blood/<checkout-hash>/<slot>`.
 Keep a named slot across edits. Stop its processes before removing that
-slot to reclaim space. A new slot starts as a copy of a slot that passed
-a whole check, also from another checkout of the same user. The donor is
-not in use and stays locked while it is copied. `tests.checked` holds the
-compiler identity. Blood compares content, so a store copied from another
-path is valid. A slot never waits for a package build. Blood's package
+slot to reclaim space. A new slot starts from a slot that passed a whole
+check, also from another checkout of the same user. The donor is not in
+use and stays locked while it is seeded. `dev.sh` copies `libexec` and
+hardlinks the donor's Blood stores (`tests`, `server-store`, `domains`);
+Blood detaches a shared pack before writing it, so the donor stays intact
+and the new slot keeps only its own changes. Set `OC_BLOOD_LINKED_SEED=0`
+to copy `tests` instead and leave `server-store` and `domains` empty as
+before. `tests.checked` holds the compiler identity. Blood compares
+content, so a store copied from another path is valid. A slot never waits
+for a package build. Blood's package
 cache and the Go build cache are shared across slots. With the offline
 kit, `dev.sh` seeds packages and provenance receipts in
 `${XDG_CACHE_HOME:-$HOME/.cache}/openchamber/blood-cache` and points Blood
@@ -124,8 +129,8 @@ Blood never prunes it. A failed trim prints a warning and the command
 still runs. Never run `blood cache prune` against the shared `blood-cache`
 while others build.
 
-`domains/http/` contains the MIT-licensed Blood v0.0.29 HTTP package at
-`e81cbcb1b714fe58b5f7105029795fb684385674` with local router, exchange and
+`domains/http/` contains the MIT-licensed Blood v0.0.30 HTTP package at
+`c28f09053cb2fdabfd3bd6ee6aa8222ad3614309` with local router, exchange and
 connection changes. It is a fork merged three ways with upstream and keeps
 a local `from_fetch_headers`. Both development and release use it directly.
 The trie
@@ -133,6 +138,30 @@ still rejects invalid encoded final parameters before dispatch. Only GET
 skill files opts into the JSON 400. A blank encoded theme ID on DELETE stays
 unmatched, but the authenticated head gate can return the web error without
 invoking deletion.
+
+### TLS and secrets
+
+Blood's own TLS and `std.crypto` are not audited. The server uses AWS-LC
+instead, linked in statically from archives pinned by hash:
+
+- `domains/octls` is the HTTPS client for everything the server asks over the
+  network. It is a fork of Blood's `pkg/tls/awslc` with TLS 1.2 added and the
+  rules of the old server: no RSA key under 2048 bits, no signature with SHA-1,
+  a trusted self-signed certificate is accepted, `NODE_EXTRA_CA_CERTS` adds to
+  the certificates of the system. `main` provides it once for the whole
+  program. A server that speaks TLS 1.2 with DHE key exchange only cannot be
+  reached, because AWS-LC has no DHE.
+- `domains/occrypt` holds the same archives and what guards a secret: comparing
+  tokens, digests of tokens, HMAC and AES-256-GCM.
+
+`std.crypto.sha256` and `sha1` remain for names of files, cache entries and
+revisions. `distribution/sources.sh`, which every release and
+`lab/blood.sh` go through, refuses `tls.Unaudited` and the rest of
+`std.crypto`. OpenSSL stays for passkeys, browser sessions and libgit2. The Go
+parts use the Go library, including every request through a proxy.
+
+`distribution/awslc.sh` puts the archive into the package cache for a build
+without network. Otherwise Blood downloads it.
 
 ## Running the server
 

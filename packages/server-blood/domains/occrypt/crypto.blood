@@ -1,0 +1,43 @@
+namespace occrypt
+
+// What guards a secret goes through AWS-LC: std.crypto is not audited. Digests that only name a
+// file or a cache entry may stay with std.crypto.
+// Only `main` and tests provide it, like every other piece of C here.
+pub shareable extern service Crypto {
+    fn compare(a: [u8], b: [u8]) -> i32 = "occrypt_compare"
+    fn digest(data: [u8], @ptr mut out: [u8]) = "occrypt_sha256"
+    fn mac(key: [u8], data: [u8], @ptr mut out: [u8]) = "occrypt_hmac_sha256"
+    fn seal(key: [u8], nonce: [u8], aad: [u8], data: [u8], mut out: [u8]) -> i32 = "occrypt_aes_seal"
+    fn open(key: [u8], nonce: [u8], aad: [u8], data: [u8], mut out: [u8]) -> i32 = "occrypt_aes_open"
+}
+
+/// Whether two secrets are equal, in a time that depends on their lengths alone.
+pub fn same(a: [u8], b: [u8]) -> bool needs { Crypto } {
+    Crypto.compare(a, b) == 1
+}
+
+pub fn sha256(data: [u8]) -> [u8; 32] needs { Crypto } {
+    let out: [u8; 32] = [0; 32]
+    Crypto.digest(data, mut out)
+    out
+}
+
+pub fn hmac_sha256(key: [u8], data: [u8]) -> [u8; 32] needs { Crypto } {
+    let out: [u8; 32] = [0; 32]
+    Crypto.mac(key, data, mut out)
+    out
+}
+
+/// AES-256-GCM: the sealed text and its tag of 16 bytes. None for a key that is not 32 bytes or a
+/// nonce that is not 12.
+pub fn aes_gcm_seal(key: [u8], nonce: [u8], aad: [u8], data: [u8]) -> Option<Vec<u8>> needs { Crypto } {
+    let out = std.bytes.Bytes.zeroed(data.len() + 16)
+    if Crypto.seal(key, nonce, aad, data, mut out.slice_mut(0, data.len() + 16)) == 1 { .Some(std.bytes.Bytes.into_vec(move out)) } else { .None }
+}
+
+/// What [[aes_gcm_seal]] sealed. None when anything of it was changed.
+pub fn aes_gcm_open(key: [u8], nonce: [u8], aad: [u8], data: [u8]) -> Option<Vec<u8>> needs { Crypto } {
+    if data.len() < 16 { return .None }
+    let out = std.bytes.Bytes.zeroed(data.len() - 16)
+    if Crypto.open(key, nonce, aad, data, mut out.slice_mut(0, data.len() - 16)) == 1 { .Some(std.bytes.Bytes.into_vec(move out)) } else { .None }
+}

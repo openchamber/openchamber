@@ -2,7 +2,7 @@
 
 Use an offline Linux x64 build namespace with no `packages/web`, a private
 HOME, Bash, Bun, Node, Go 1.27 with the modules pinned in `launcher/go.sum`,
-GNU patch, Clang and LLVM 18, MinGW headers and Blood 0.0.29. Use new output
+GNU patch, Clang and LLVM 18, MinGW headers and Blood 0.0.30. Use new output
 paths. Mount the SDK and compiler inputs read-only. `UI` contains `dist` and
 `ui-dist.sha256` from `bun run build:blood:ui`. Mount the Blood package cache
 with its `.git-*`, `.tag-*` and `.ws-*` receipts at `$HOME/.cache/blood/v1/pkgs`.
@@ -112,6 +112,12 @@ SDK archive, whose SHA-256 CI checks **before** extraction:
   shared libraries in `lib/`, Clang 18, `llvm-readobj-18` and `unzip`
   on the build host or in the SDK. Put `bin/` on `PATH` and `lib/` on
   `LD_LIBRARY_PATH` before running the SDK checks.
+
+AWS-LC for `domains/occrypt` is built on the same host by `awslc.sh` from its
+pinned source with a pinned Zig and NASM, because the published x64 archive
+needs the static C runtime of Visual Studio and there is none for arm64. It
+needs the network once, `cmake`, `dpkg-deb` and `xz`, and takes a few minutes.
+`awslc-compat.c` stands in for the few functions that Zig's runtime would add.
 
 Before sealing the archive, run this twice with different empty `WORK`
 directories. Compare `checks.zip` and `link/lib` byte for byte. Pin the

@@ -161,6 +161,24 @@ priv fn unavailable(reason: str) -> std.json.Value {
     info.finish()
 }
 
+/// Sessions that answered, run nothing and owe nothing. The one idle the longest comes first.
+pub fn Journal.make_room(mut journal: Journal, running: Set<str>) {
+    while journal.entries.len() >= 200 {
+        let chosen: Option<u64> = .None
+        for i in 0..journal.entries.len() {
+            let e = journal.entries[i]
+            if !e.follow || e.cursor.is_empty() || running.contains(e.child) || !e.message.is_empty() || !e.idle.is_empty() || !e.outgoing.is_empty() { continue }
+            if e.standing is .Some(s) { if s.waiting.is_some() || s.held.is_some() || s.watching || !s.reminder.is_empty() { continue } }
+            if chosen is .Some(at) { if journal.entries[at].cursor <= e.cursor { continue } }
+            chosen = .Some(i)
+        }
+        let at = chosen ?? return
+        let _ = journal.entries.remove(at) ?? return
+    }
+}
+
+pub fn Journal.full(journal: Journal) -> bool { journal.entries.len() >= 200 }
+
 pub fn Journal.register(mut journal: Journal, plan: Plan, receipt: std.json.Value) -> Reply {
     let .Dispatch { action, target, directory, parent, own, delivery, implicit, wait, .. } = plan else { return error(403, "Invalid dispatch") }
     let child = text(receipt, "sessionId")

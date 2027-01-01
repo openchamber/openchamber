@@ -37,7 +37,7 @@ test "private execute rechecks ownership, cancellation and generation, and consu
         input: std.json.Value.parse(r#"{"action":"models.list"}"#)? }
     let token = "inert-fixture-not-a-production-token"
     let auth = "Bearer $token"
-    provide { Inert(source) } {
+    provide { occrypt.Crypto, Inert(source) } {
         assert(!owner.with({ mut state => attach_source(mut state, child, token) }))
         source.with_mutex { mut s => s.trusted = true }
         assert(execute_private(owner, child, frame, auth) is .Err(.Denied))

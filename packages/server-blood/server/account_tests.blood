@@ -2,7 +2,7 @@ namespace server
 
 // Policy must finish these requests before a login or proxy worker runs.
 priv layer AccountAdmission(config:Access): http.Exchange
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native } {
     fn routes(mut b:http.RouterBuilder) fails { http.RouteConflict } {
         native_account_routes(mut b)?
         image_sync_routes(mut b)?

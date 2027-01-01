@@ -42,7 +42,7 @@ priv fn catalog_open(req: http.Request, config: Access) -> CatalogCall
 }
 
 priv fn catalog_github(config: Access, name: str) -> Option<std.json.Value>
-    needs { FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    needs { FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.os.Libc } {
     let url = "https://api.github.com/repos/$name"
     let headers: Vec<(str, str)> = [("Accept", "application/vnd.github+json"), ("User-Agent", "openchamber-server/dev")]
     match outbound_proxy_target(config, url) {
@@ -55,7 +55,7 @@ priv fn catalog_github(config: Access, name: str) -> Option<std.json.Value>
         .Direct => {
             let req = http.ClientRequest.get(url)
             for (key, value) in headers { req = req.with_header(key, value) ?? return .None }
-            let reply = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+            let reply = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
                 http.Client.execute(req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
                     total_ms: 1500, connect_ms: 1500, headers_ms: 1500, idle_ms: 1500
                 })) ?? return .None
@@ -68,7 +68,7 @@ priv fn catalog_github(config: Access, name: str) -> Option<std.json.Value>
 
 // The stars of every repository. GitHub's answer is kept for three hours and a failure for five minutes.
 priv fn catalog_stars(config: Access, names: Vec<str>) -> str
-    needs { std.tasks.Tasks, FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    needs { std.tasks.Tasks, FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.os.Libc } {
     let file = "skills-github-meta.json"
     let saved = skill_stored(config, file)
     let missing: Vec<str> = []
@@ -101,7 +101,7 @@ priv fn catalog_custom(config: Access, mut reader: ocsettings.Reader) -> Option<
 }
 
 priv fn skill_catalog_request(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
-    needs { std.tasks.Tasks, FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    needs { std.tasks.Tasks, FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.os.Libc } {
     let CatalogCall { config, body, env, .. } = catalog_open(req, config) catch { answer => return answer }
     let route = req.route_id
     if route == 1671 {

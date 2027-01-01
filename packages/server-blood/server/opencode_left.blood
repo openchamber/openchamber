@@ -37,7 +37,7 @@ priv fn opencode_keys(mut config: Access, child: ocprocess.Child) -> bool {
 // The OpenCode of a server that was killed goes on with its answers. Empty when there is none to go on with.
 // An error is a reason not to start at all: somebody uses this history and is not proven to be ours.
 priv fn opencode_recover(mut config: Access, mark: str) -> Result<Vec<ocprocess.Child>, str>
-    needs { ocprocess.Native, DuplexIO, http.Client, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, ocprocess.Native, DuplexIO, http.Client, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.os.Libc } {
     for _ in 0..2 {
         let found: Option<ocprocess.Child> = ocprocess.claim("${config.profile.path}/opencode", config.durable.home.is_empty()) catch {
             ocprocess.Unowned { pid } => return .Err("Process $pid uses the OpenCode data of ${config.profile.path} and is not known to belong to this server. It was left alone. Stop it and start again."),

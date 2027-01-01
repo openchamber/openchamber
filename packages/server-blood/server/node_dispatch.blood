@@ -57,6 +57,8 @@ priv fn node_path_session(path: str) -> str {
 
 priv fn node_aim(req: http.Request, path: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> NodeAim {
     if !std.text.ascii_lower_str(path).starts_with("/api/") { return .Here }
+    // The old server answered about its own plugin bridge before it looked at the folder.
+    if req.route_id == 1723 || req.route_id == 1877 || req.route_id == 1878 { return .Here }
     let folders = node_named_folders(req)
     let id = ""
     let named: u64 = 0
@@ -166,12 +168,15 @@ priv fn node_dispatched(req: http.Request) -> bool {
 // Whoever may use this server may use its machines. Another machine may not
 // come through it to a third one.
 priv fn node_admission(req: http.Request, fields: http.ClientHeaders, config: Access, session: BrowserSession) -> http.ExchangeHeadVerdict
-    needs { std.sys.Clock, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, std.sys.Clock, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc } {
     if authorized(fields,config.token) || browser_authorized(fields,session,false) { return .Proceed }
     if fields.get("cookie").is_some() && browser_authorized(forward_without_authorization(fields),session,false) { return .Proceed }
-    if hub(req,config).is_some() { return if space_route(req.route_id) || relay_route(req.route_id) { .Proceed } else { .Reply(transit()) } }
+    if hub(req,config).is_some() { return if space_route(req.route_id) || relay_route(req.route_id) { .Proceed } else { .Reply(settings_plain(transit(),trust_route(req.route_id))) } }
     .Reply(json(401,r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
 }
+
+// No machine was ever added here.
+priv fn machines_absent(config: Access) -> bool needs { std.sys.Fs } { !(std.sys.Fs.exists("${config.profile.path}/nodes/nodes.json") ?? true) }
 
 priv fn node_enterprise(config: Access) -> (bool,bool) needs { occapabilities.Idna, std.sys.Fs } {
     let env = config.policy ?? return (false,false)
@@ -182,7 +187,7 @@ priv fn node_enterprise(config: Access) -> (bool,bool) needs { occapabilities.Id
 // None when this server answers itself. `wait` lets it look for a machine or a
 // session, which takes time, so the reactor asks without it.
 priv fn node_dispatch(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, asked: std.sync.Channel<u8>) -> Option<http.Outcome>
-    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { occrypt.Crypto, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let path = std.text.from_utf8_slice(req.path()) ?? return .None
     let id = match node_aim(req,path,pages) {
         .Here => return .None,
@@ -212,7 +217,7 @@ priv fn node_dispatch_now(req: http.Request, meta: http.RequestMeta, config: Acc
     }
     if node_dispatch_refusal(req,path,config) is .Some(r) { return .Some(node_denied(r)) }
     let away = node_refused("node_unreachable","The machine cannot be reached right now")
-    let book = machine_book(config) ?? return .Some(node_denied(away))
+    let book = machine_book(config) ?? return .Some(node_denied(if machines_absent(config) { node_refused("node_not_found","There is no such machine.") } else { away }))
     if machine_named(book.rows,id).is_none() { return .Some(node_denied(node_refused("node_not_found","There is no such machine."))) }
     let peer = machine_known(pages,book,id) ?? return .Some(node_denied(away))
     .Some(node_dispatch_send(req,meta,path,id,peer,config,pages))
@@ -229,7 +234,7 @@ priv fn node_dispatch_peer(req: http.Request, path: str, id: str, config: Access
     if node_dispatch_refusal(req,path,config) is .Some(r) { return .Err(r) }
     let method = http.method_name(req.method())
     let away = node_refused("node_unreachable","The machine cannot be reached right now.")
-    let book = machine_book(config) ?? return .Err(away)
+    let book = machine_book(config) ?? return .Err(if machines_absent(config) { node_refused("node_not_found","There is no such machine.") } else { away })
     if machine_named(book.rows,id).is_none() { return .Err(node_refused("node_not_found","There is no such machine.")) }
     let key = machine_binding(book,id) ?? return .Err(away)
     let held: Option<MachineSample> = pages.with_mutex { mut p => p.machine_live.samples.get_cloned(key) }

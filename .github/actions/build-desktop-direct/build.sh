@@ -7,7 +7,7 @@ out=$RUNNER_TEMP/desktop-input
 mkdir "$out"
 export GOENV=off GOWORK=off GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOTELEMETRY=off
 export GOMODCACHE="$kit/gomod" BLOOD_CACHE_DIR="$RUNNER_TEMP/blood-cache"
-[[ $(blood --version) == 'blood 0.0.29 '* && $(go env GOVERSION) == go1.27.0 && $(bun --version) == 1.4.5 ]]
+[[ $(blood --version) == 'blood 0.0.30 '* && $(go env GOVERSION) == go1.27.0 && $(bun --version) == 1.4.5 ]]
 [[ $(tar --version) == 'tar (GNU tar)'* ]]
 git rev-parse HEAD > "$out/source"
 node -p 'require("./package.json").version' > "$out/version"
@@ -42,6 +42,7 @@ else
   test -x "$kit/bin/rust-lld"
   printf '%s\n' "$kit/bin/rust-lld" > "$kit/link/rust-lld.path"
   cp -R "$kit/blood/pkgs" "$BLOOD_CACHE_DIR/v1/"
+  bash packages/server-blood/distribution/awslc.sh "$BLOOD_CACHE_DIR/v1/pkgs" "windows-$arch"
   # The distribution stage accepts only standalone sources in its package tree.
   cp -R packages/server-blood "$work/packages/"
   bash "$win/prepare.sh" "$work/packages/server-blood" "$PWD" "$BLOOD_CACHE_DIR/v1/pkgs" \

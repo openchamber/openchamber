@@ -93,7 +93,7 @@ priv fn broker_request(url: str, path: str, state: str, claim: str) -> Request {
     Request { url: "$url/$path", body: body.encode() }
 }
 
-priv fn start(mut s: State, input: std.json.Value, generic: bool, send: Request -> Response) -> Reply fails { Failure } {
+priv fn start(mut s: State, input: std.json.Value, generic: bool, send: Request -> Response) -> Reply needs { occrypt.Crypto } fails { Failure } {
     prune(mut s)
     // A start does not look at the saved accounts, so it mends nothing in them.
     s.auth_changed = false
@@ -104,7 +104,7 @@ priv fn start(mut s: State, input: std.json.Value, generic: bool, send: Request 
     let bytes = std.mem.take(mut s.entropy)
     if bytes.len() != 96 { fail .Remote("Linear OAuth randomness unavailable") }
     let verifier = std.enc.base64_str(bytes.slice(0,32),.UrlNoPad)
-    let challenge = std.enc.base64_str(std.crypto.sha256(verifier),.UrlNoPad)
+    let challenge = std.enc.base64_str(occrypt.sha256(verifier),.UrlNoPad)
     let state = std.enc.base64_str(bytes.slice(32,64),.UrlNoPad)
     let pending = std.json.object()
     if redirect == "$broker/callback" {

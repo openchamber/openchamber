@@ -13,7 +13,7 @@ priv fn git_net_route_id(id: u32) -> u32 { if id == 2709 { 398 } else { id } }
 // What the app sends from a paired device. Credentials and the older one-step routes stay with the owner.
 priv fn git_net_device(id: u32) -> bool { (id >= 391 && id <= 393) || id == 395 || (id >= 398 && id <= 400) || id == 403 }
 
-priv fn git_net_admit(route: u32, fields: http.ClientHeaders, config: Access, device: bool) -> http.ExchangeHeadVerdict {
+priv fn git_net_admit(route: u32, fields: http.ClientHeaders, config: Access, device: bool) -> http.ExchangeHeadVerdict needs { occrypt.Crypto } {
     let route = git_net_route_id(route)
     if route == 404 { return .Proceed }
     if !authorized(fields, config.token) && !(device && git_net_device(route)) { return .Reply(problem(401, "Authentication required")) }
@@ -340,7 +340,7 @@ priv fn git_net_record_value(config: Access, full: std.json.Value, credential: s
 }
 
 priv fn git_ssh_local(original: Access, body: std.json.Value, mut candidates: Map<str,SbCandidate>) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, http.Client } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, http.Client } {
     let bad = r#"{"code":"INVALID_REQUEST","error":"Invalid managed SSH inventory request"}"#
     if !body.is_object() { return plain_json(400, bad) }
     let operation = field_text(body,"operation")
@@ -657,7 +657,7 @@ priv fn git_net_legacy(req: http.Request, config: Access) -> http.Response
 }
 
 priv fn git_net_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: GitNetOwner) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, FetchNative, ocrepo.Native, http.Client } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, FetchNative, ocrepo.Native, http.Client } {
     let route = git_net_route_id(req.route_id)
     let body = git_net_body(req)
     let id = req.param(0) ?? ""

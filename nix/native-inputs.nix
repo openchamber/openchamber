@@ -38,7 +38,36 @@ let
     url = "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/4d40f91e0ddedf4bc7937aee5a2ca5862785a745/sherpa-onnx/c-api/c-api.h";
     sha256 = "584fab7e0a2e5efc2655fcf181f5949bf2fb506fbec0994c042cdf57b3ed277b";
   };
+  # Blood looks for the archives of domains/occrypt by hash. See distribution/awslc.sh.
+  awslcHash = if mac then "b9ff7f1cbf1bcceb60e4c78c48d214957379593a1989ffe4d21de87d210dc942"
+              else if arm then "8d3902b923943a9a4cf76be7bf098371cb8715a414f749769859d94f01a56699"
+              else "eca8d3abe9fdde789e2a13c6585b7289cbd0a63378c9756216a3efc41cf80597";
+  awslc = fetchurl {
+    url = "https://anoma.ly/release/awslc/files/${awslcHash}/awslc-5.19.0-1-${if mac then "macos" else "linux"}-${arch}.tar.gz";
+    sha256 = awslcHash;
+  };
+  # The compiler verifies the package.lock content hashes and creates the
+  # git, tag and workspace receipts. Only this fixed-output step needs Git.
+  fetched = runCommand "openchamber-blood-packages" {
+    nativeBuildInputs = [ blood git cacert ];
+    outputHashMode = "recursive";
+    outputHash = "sha256-DIH//HjulZSdXo/+3uNuAQN3pturZabbFltSv8+FFl0=";
+  } ''
+    export HOME="$TMPDIR" XDG_CACHE_HOME="$TMPDIR/cache"
+    cd ${src}/packages/server-blood
+    blood pkg fetch
+    cd "$XDG_CACHE_HOME/blood/v1/pkgs"
+    mkdir "$out"
+    cp -R .{git,tag,ws}-* [0-9a-f]* "$out/"
+  '';
 in {
+  packages = runCommand "openchamber-blood-packages-native" {} ''
+    cp -R ${fetched} "$out"
+    chmod u+w "$out"
+    mkdir -p "$out/native/${awslcHash}"
+    tar -xzf ${awslc} --no-same-owner --strip-components=1 -C "$out/native/${awslcHash}"
+    echo ${awslcHash} > "$out/native/${awslcHash}/.archive-sha256"
+  '';
   transcribe = stdenv.mkDerivation {
     pname = "openchamber-transcribe";
     version = "e5570b1e4584eacfb075d245366dc22a940e0f6e";
@@ -52,20 +81,6 @@ in {
       bash ${../packages/server-blood/distribution/prepare-transcribe.sh} "$PWD" "$out"
     '';
   };
-  # The compiler verifies the package.lock content hashes and creates the
-  # git, tag and workspace receipts. Only this fixed-output step needs Git.
-  packages = runCommand "openchamber-blood-packages" {
-    nativeBuildInputs = [ blood git cacert ];
-    outputHashMode = "recursive";
-    outputHash = "sha256-axSZXkGZGUNdbZywVWgdVfO8fSI/AiAzeTaK8wxt4vE=";
-  } ''
-    export HOME="$TMPDIR" XDG_CACHE_HOME="$TMPDIR/cache"
-    cd ${src}/packages/server-blood
-    blood pkg fetch
-    cd "$XDG_CACHE_HOME/blood/v1/pkgs"
-    mkdir "$out"
-    cp -R .{git,tag,ws}-* [0-9a-f]* "$out/"
-  '';
   bun = stdenv.mkDerivation ({
     pname = "bun";
     version = "1.4.5";

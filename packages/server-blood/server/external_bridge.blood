@@ -134,9 +134,11 @@ priv fn tools_entry(config: Access) -> str {
 }
 
 priv fn tools_source(config: Access) -> str {
+    let quoted = std.json.encode(browser_temp(config))
     bridge_source().replace("\"/OPENCHAMBER-BRIDGE-FILE\"", std.json.encode("${config.profile.path}/$TOOLS_FILE"))
         .replace("  if (process.env.OPENCHAMBER_AGENT_TOOL_URL) return { connection: null, reason: null }\n", "")
         .replace("!process.env.OPENCHAMBER_AGENT_TOOL_URL", "true")
+        .replace("for a page in /tmp/opencode.", "for a page in ${quoted[1..quoted.len() - 1]}.")
         .replace("await fetch(endpoint, {", "await (globalThis[Symbol.for('openchamber.managed.send')] ?? fetch)(endpoint, {")
 }
 
@@ -248,14 +250,8 @@ priv fn bridge_write(config: Access, name: str, failover: bool) -> bool needs { 
     occonfig.write_atomic("${config.profile.path}/$name", "${std.json.format_pretty(out.finish().encode()) ?? return false}\n", true)
 }
 
-// Whether this request comes from the plugin: the token is only in a file of this user.
-priv fn bridge_authorized(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
-    let fields = request_headers(req) ?? return false
-    !config.limit_token.is_empty() && pages.with_mutex({ mut p => p.opencode.bridge }) && authorized(fields, config.limit_token)
-}
-
 // web: isBridgePluginLoaded. Only the plugin knows the token, so it proves itself with it.
-priv fn bridge_loaded(config: Access, folder: str) -> std.json.Value needs { http.Client, std.sys.Random, std.sys.Clock } {
+priv fn bridge_loaded(config: Access, folder: str) -> std.json.Value needs { occrypt.Crypto, http.Client, std.sys.Random, std.sys.Clock } {
     let scoped = config.clone()
     scoped.root = folder.clone()
     let until = std.sys.Clock.now() + 5000000000
@@ -267,7 +263,7 @@ priv fn bridge_loaded(config: Access, folder: str) -> std.json.Value needs { htt
         if std.sys.Clock.now() >= until { return .Null }
         std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
     }
-    let nonce = bridge_word(std.bytes.Bytes.from_vec(std.sys.Random.bytes(18) ?? return .Null))
+    let nonce = bridge_word(std.sys.Random.bytes(18) ?? return .Null)
     let ask = "{\"input\":{\"nonce\":${std.json.encode(nonce)}}}"
     let .Some(reply) = execute(scoped, "/api/rpc/openchamber/prove", .Some(ask)) else { return .Null }
     let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
@@ -280,12 +276,11 @@ priv fn bridge_loaded(config: Access, folder: str) -> std.json.Value needs { htt
         for i in 0..rows.len() { if field_text(rows.at(i) ?? .Null, "id") == "openchamber" { return .Null } }
         return .Bool(false)
     }
-    let mac = std.bytes.Bytes.zeroed(32)
-    std.crypto.hmac_sha256_into(std.bytes.of_str(config.limit_token), std.bytes.of_str(nonce), mut mac.slice_mut(0, 32))
-    .Bool(field_text(doc.get("output") ?? .Null, "proof") == bridge_word(mac))
+    let mac = occrypt.hmac_sha256(std.bytes.of_str(config.limit_token), std.bytes.of_str(nonce))
+    .Bool(occrypt.same(field_text(doc.get("output") ?? .Null, "proof"), bridge_word(mac)))
 }
 
-priv fn bridge_word(data: std.bytes.Bytes) -> str { std.enc.base64_str(data.view_of(), .Standard).replace("+", "-").replace("/", "_").replace("=", "") }
+priv fn bridge_word(data: [u8]) -> str { std.enc.base64_str(data, .Standard).replace("+", "-").replace("/", "_").replace("=", "") }
 
 priv struct BridgeList { layers: Vec<occonfig.Layer>, path: str, broken: str, listed: bool }
 
@@ -313,7 +308,7 @@ priv fn bridge_named(config: Access, layer: occonfig.Layer) -> Vec<str> needs { 
 }
 
 priv fn bridge_state(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let delivery = bridge_delivery(config, pages)
     let active = pages.with_mutex { mut p => p.opencode.bridge }
     let (path, listed): (str, bool) = match try bridge_list(config) { .Ok(list) => (list.path, list.listed), .Err(_) => ("", false) }
@@ -361,7 +356,7 @@ priv fn bridge_edit(add: bool, config: Access, pages: std.sync.Shared<std.sync.M
 }
 
 priv fn bridge_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { http.Client, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    needs { occrypt.Crypto, http.Client, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     if req.route_id == 1723 { return bridge_state(req, config, pages) }
     bridge_edit(req.route_id == 1877, config, pages) catch {
         occonfig.Failure { message, .. } => if message.starts_with(BRIDGE_LOCKED) && message.ends_with(" is read-only") {

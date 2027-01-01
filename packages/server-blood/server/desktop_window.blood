@@ -118,11 +118,11 @@ priv fn desktop_refresh(mut config: Access, pages: std.sync.Shared<std.sync.Mute
 }
 
 // Workers retain the launch config, but the window can rotate its token.
-priv fn local_client_token(auth: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
+priv fn local_client_token(auth: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { occrypt.Crypto } {
     if config.desktop_channel {
         return pages.with_mutex { mut p =>
-            !p.desktop_token.is_empty() && std.crypto.ct_eq(auth,"Bearer ${p.desktop_token}")
+            !p.desktop_token.is_empty() && occrypt.same(auth,"Bearer ${p.desktop_token}")
         }
     }
-    !config.token.is_empty() && std.crypto.ct_eq(auth,"Bearer ${config.token}")
+    !config.token.is_empty() && occrypt.same(auth,"Bearer ${config.token}")
 }

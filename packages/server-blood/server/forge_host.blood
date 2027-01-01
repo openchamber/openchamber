@@ -69,7 +69,7 @@ priv fn forge_served(mut m: ForgeMemory, hosts: str, trackers: str) {
 }
 // What an extension that was switched off or removed leaves behind.
 priv fn forge_guests_gone(config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, whole: std.sys.EnvMap)
-    needs { FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
     let (gone, started) = pages.with_mutex { mut p => (std.mem.replace(mut p.forge.gone, []), std.mem.replace(mut p.forge.started, true)) }
     if gone.is_empty() && started { return }
     let turn = std.sync.Shared.new_mutex(ForgeTurn {})
@@ -221,7 +221,7 @@ priv fn forge_git_config(folder: str, args: Vec<str>, quiet: i32) -> Option<str>
 }
 
 priv fn forge_transport(config: Access, folder: str, read: std.json.Value)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client } fails { ocforge.Fail } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client } fails { ocforge.Fail } {
     let grants = (read.get("binding") ?? .Null).get("remotes") ?? .Null
     let (https, ssh) = (false, false)
     for i in 0..grants.len() {
@@ -319,7 +319,7 @@ priv fn forge_contributor(config: Access, directory: str) -> std.json.Value need
     .Null
 }
 priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Shared<std.sync.Mutex<ForgeTurn>>, whole: std.sys.EnvMap): ocforge.Host
-    needs { FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
     fn send(ask: ocforge.Ask) -> ocforge.Heard {
         let out = forge_send(config, [ask.clone()], turn.with_mutex { mut t => t.end })
         out[0].clone()

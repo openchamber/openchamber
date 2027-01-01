@@ -15,7 +15,7 @@ priv const PROVIDER_ENTERPRISE: str = r#"{"error":"Not available in enterprise m
 // The owner, their devices and a paired computer, as on the web server. A
 // paired computer signs in on this machine, never on one behind it.
 priv fn provider_account_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404, "Not found"))
     }
@@ -220,13 +220,13 @@ priv fn renew_shared(config: Access, id: str, renewals: std.sync.Mutex<Renewals>
 
 // OpenCode answers on this machine, the issuer on the internet, so its request gets its own client.
 priv fn renewal_send(ask: http.ClientRequest) -> Option<http.ClientResponse>
-    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
-    provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { .Some(http.Client.execute(ask) ?? return .None) }
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { .Some(http.Client.execute(ask) ?? return .None) }
 }
 
 priv fn provider_account_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, renewals: std.sync.Mutex<Renewals>) -> http.Outcome
-    needs { http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     if !valid_profile(config) { return .Reply(problem(503, "Private profile unavailable")) }
     if config.upstream == 0 { return .Reply(problem(503, "OpenCode unavailable")) }
     if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }

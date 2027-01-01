@@ -219,7 +219,7 @@ test "the person's task name wins and the agent's is saved, cleaned and announce
     }
 }
 
-priv layer InsideApp(config: Access): http.Exchange needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv layer InsideApp(config: Access): http.Exchange needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let sessions: std.sync.Mutex<BrowserSession> = browser_sessions(false)
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Get,"/api/openchamber/space-task-title",SPACE_TITLE)? }
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {

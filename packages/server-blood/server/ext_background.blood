@@ -240,7 +240,7 @@ priv fn ext_duties_calls(p: Pages) -> bool { p.extensions.duties.moved || !p.ext
 // ---- The loop that decides, and the workers that ask the services
 
 priv fn ext_duties(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, zone: str, bells: std.sync.Shared<Bells>)
-    needs { http.Client, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, http.Client, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let events = ocextevents.Events.new()
     let guests: Vec<std.json.Value> = []
     let look: u64 = 0
@@ -341,7 +341,7 @@ priv fn ext_task_scheduled(config: Access, pages: std.sync.Shared<std.sync.Mutex
 }
 
 priv fn ext_task(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>, task: ExtTask)
-    needs { http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     provide { ExtHost(config, pages, env) } {
         match task {
             .Panel(work) => if work.pump { ext_surface_pump(config, pages, env, work) } else { ext_surface_drain(config, pages, env, work) },

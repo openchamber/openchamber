@@ -71,18 +71,17 @@ priv fn squad_result(pool: std.json.Value) -> std.json.Value {
         for i in 0..std.num.min(4,passed.len()) { summaries.push(text(passed[i],"summary")) }
         result = put(put(result,"summary",.Str(std.text.join(summaries,"\n"))),"remaining",.Str(std.text.join(remaining,"\n")))
     }
-    let said = if field(unit,"stalled").len() > 0 { "The model provider stopped responding" } else { text(unit,"why") }
-    put(result,"said",.Str(said))
+    result
 }
 
 priv fn work_fact(w: Work, now: u64, pool: std.json.Value, result: std.json.Value) -> Fact {
     let direction = w.kind == "squad"
     let conclusion = text(result,"conclusion")
     let submitted = w.state == "landed" || w.state == "submitted"
-    let finished = submitted && (direction || !w.unfinished) && (conclusion == "" || conclusion == "met")
+    let finished = submitted && w.owed != "work" && (conclusion == "" || conclusion == "met")
     let (at,active,waits) = progress(if direction && !finished { pool.clone() } else { .Null })
-    let moved = std.num.max(at,std.num.max(w.since,count(result,"at"))) > now - std.num.min(now,1800000)
-    let stuck = w.cause == "silent" || w.cause == "correctionLimit"
+    let moved = std.num.max(at,std.num.max(w.since,w.resultAt)) > now - std.num.min(now,1800000)
+    let stuck = w.stuck
     let status = if stuck { "stuck" } else if text(pool,"state") == "paused" { "paused" }
         else if !active && !waits.is_empty() { "waiting" }
         else if !finished && (submitted || direction && w.state == "working" && !moved) { "unfinished" }
@@ -90,10 +89,10 @@ priv fn work_fact(w: Work, now: u64, pool: std.json.Value, result: std.json.Valu
             "ready" => "ready to start", "working" => "in progress", "submitted" => "finished",
             "needs decision" => "blocked", "landed" => "completed", "dropped" => "discontinued", _ => w.state.clone(),
         } }
-    let reason = if w.cause == "idle" { "No result yet" }
-        else if text(result,"said") != "" { text(result,"said") }
+    let reason = if code(w) == "idle" { "No result yet" }
+        else if w.said != "" { w.said.clone() }
         else if !direction && (stuck || w.state == "needs decision" || w.state == "stopped") { w.why.clone() } else { "" }
-    Fact { title:w.title.clone(),status,reason,resultAt:count(result,"at"),conclusion,direction,finished,moved,waits,
+    Fact { title:w.title.clone(),status,reason,resultAt:w.resultAt,conclusion,direction,finished,moved,waits,
         summary:text(result,"summary"),remaining:text(result,"remaining") }
 }
 

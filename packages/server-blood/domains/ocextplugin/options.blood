@@ -419,7 +419,7 @@ priv fn secret_storage(vault: Vault, versions: Vec<(str, str)>) -> str {
     if !vault.version_prefix.is_empty() { "mounted" } else { "system" }
 }
 
-priv fn project_options(guest: std.json.Value, store: std.json.Value, vault: Vault, include_storage: bool) -> Result<std.json.Value, str> needs { std.sys.Fs, Tool } {
+priv fn project_options(guest: std.json.Value, store: std.json.Value, vault: Vault, include_storage: bool) -> Result<std.json.Value, str> needs { occrypt.Crypto, std.sys.Fs, Tool } {
     let versions = stored_secret_fields(store.clone(), guest.clone())
     let stored_options = if occonfig.has(ocext.section(store.clone(), "guests"), guest_id(guest.clone())) {
         occonfig.field(ocext.section(store.clone(), "guests"), guest_id(guest.clone()))
@@ -451,7 +451,7 @@ priv fn vault_for(file: str, vault: Option<Vault>) -> Vault needs { std.sys.Fs, 
     create_vault(VaultOptions { data_dir: data_dir })
 }
 
-pub fn read_options(guest: std.json.Value, file: str, vault: Option<Vault> = .None, include_storage: bool = false) -> Result<std.json.Value, str> needs { std.sys.Fs, std.sys.Env, Tool } {
+pub fn read_options(guest: std.json.Value, file: str, vault: Option<Vault> = .None, include_storage: bool = false) -> Result<std.json.Value, str> needs { occrypt.Crypto, std.sys.Fs, std.sys.Env, Tool } {
     let actual = vault_for(file.clone(), vault)
     let store = read_store(file)?
     project_options(guest, store, actual, include_storage)
@@ -729,7 +729,7 @@ priv fn try_flush_deletions(file: str, vault: Vault) -> Result<(), str>
 }
 
 pub fn update_options(guest: std.json.Value, update: std.json.Value, file: str, vault: Option<Vault> = .None, include_storage: bool = false, supports_secrets: bool = true) -> Result<UpdateResult, str>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, Tool, ocext.Host } {
+    needs { occrypt.Crypto, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, Tool, ocext.Host } {
     let input = match payload_object(update) {
         .Ok(value) => value,
         .Err(message) => return .Ok(UpdateResult.Failed { error: "invalid-options", message: message }),
@@ -756,7 +756,7 @@ pub fn update_options(guest: std.json.Value, update: std.json.Value, file: str, 
 
 priv fn update_locked(guest: std.json.Value, input: std.json.Value, file: str, vault: Vault, include_storage: bool,
     actions: Vec<SecretAction>, fields: Vec<std.json.Value>, secret_ids: Vec<str>, writes: u64) -> Result<UpdateResult, str>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Tool, ocext.Host } {
+    needs { occrypt.Crypto, std.sys.Fs, std.sys.Clock, std.sys.Random, Tool, ocext.Host } {
     let store = read_store(file.clone())?
     let id = guest_id(guest.clone())
     let guests = ocext.section(store.clone(), "guests")

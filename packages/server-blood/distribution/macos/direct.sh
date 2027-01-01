@@ -44,6 +44,7 @@ mkdir -p "$root"/{bin,libexec,server} "$scratch/cache"
 export BLOOD_CACHE_DIR=$scratch/cache/blood
 mkdir -p "$BLOOD_CACHE_DIR/v1"
 cp -R "$kit/blood/pkgs" "$BLOOD_CACHE_DIR/v1/"
+bash "$server/distribution/awslc.sh" "$BLOOD_CACHE_DIR/v1/pkgs" "macos-$1"
 export OC_MAC_BUN=$kit/bun
 [[ $(sha256sum < "$kit/native.json" | cut -d' ' -f1) == "$3" ]]
 [[ $(sha256sum < "$OC_MAC_BUN" | cut -d' ' -f1) == "$(node -p 'require(process.argv[1]).bun' "$kit/native.json")" ]]

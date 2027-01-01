@@ -123,7 +123,7 @@ priv fn provider_remove_machine(call: ProviderCall, id: str, writes: std.sync.Mu
 }
 
 priv fn provider_edit(call: ProviderCall, body: std.json.Value, connection: bool, pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>)
-    -> http.Response needs { occapabilities.Idna, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    -> http.Response needs { occrypt.Crypto, occapabilities.Idna, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let id = field_text(body, "providerID")
     if connection && ocproviderconfig.machine_endpoint(body) {
         let first = writes.with { mut _guard => pages.with_mutex { mut p => p.provider_moves.insert(id.clone()) } }
@@ -145,7 +145,7 @@ priv fn provider_edit(call: ProviderCall, body: std.json.Value, connection: bool
 }
 
 priv fn provider_version(call: ProviderCall, id: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ocproviderconfig.LabelView>
-    needs { std.sys.Random, std.sys.Fs } fails { FolderWrong } {
+    needs { occrypt.Crypto, std.sys.Random, std.sys.Fs } fails { FolderWrong } {
     let key = provider_label_key(pages)
     ocproviderconfig.labels(call.paths, id, { data => provider_seal(key, data) }) catch { occonfig.Failure { message, .. } => fail FolderWrong { why: message } }
 }
@@ -168,7 +168,7 @@ priv fn provider_known(documents: std.json.Value, path: str, id: str, here: bool
 
 // Gives a provider another address with a new key. Returns the code for the editor.
 priv fn provider_move(call: ProviderCall, body: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>)
-    -> str needs { occapabilities.Idna, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { FolderWrong } {
+    -> str needs { occrypt.Crypto, occapabilities.Idna, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { FolderWrong } {
     let id = field_text(body, "providerID")
     let copy = field_text(body, "copyID")
     let key = field_text(body, "key")
@@ -239,7 +239,7 @@ priv fn provider_move(call: ProviderCall, body: std.json.Value, pages: std.sync.
 }
 
 priv fn provider_revision(call: ProviderCall, id: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str
-    needs { std.sys.Random, std.sys.Fs } fails { FolderWrong } {
+    needs { occrypt.Crypto, std.sys.Random, std.sys.Fs } fails { FolderWrong } {
     if provider_version(call, id, pages)? is .Some(view) { view.version.clone() } else { "" }
 }
 

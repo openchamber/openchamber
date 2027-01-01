@@ -214,7 +214,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
     // A lock may be gone by the time it is read.
     try { files[name] = { mode: mark.split(':')[3] ?? '', content: calm(parse(readFileSync(path.join(data, name), 'utf8')).value, server) }; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   }
-  for (const name of Object.keys(before)) if (!(name in after)) files[name] = 'removed';
+  for (const name of Object.keys(before)) if (!(name in after) && !skip?.test(name)) files[name] = 'removed';
   for (const name of scene.look ?? []) files[name] = existsSync(path.join(server.dir, name)) ? calm(parse(readFileSync(path.join(server.dir, name), 'utf8')).value, server) : 'missing';
   // The session of the browser is a secret of each server. Push registrations go by its hash.
   const token = server.cookie.slice(server.cookie.indexOf('=') + 1).split(';')[0] ?? '';

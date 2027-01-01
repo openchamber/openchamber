@@ -107,18 +107,18 @@ priv fn browser_step_open(mut steps: BrowserSteps, start: BrowserStepStart, secu
     .Some(browser_step_cookie(id, BROWSER_STEP_MS / 1000, secure))
 }
 
-priv fn browser_at(steps: BrowserSteps, id: str) -> Option<u64> {
+priv fn browser_at(steps: BrowserSteps, id: str) -> Option<u64> needs { occrypt.Crypto } {
     if id.is_empty() { return .None }
-    for i in 0..steps.list.len() { if std.crypto.ct_eq(steps.list[i].id, id) { return .Some(i) } }
+    for i in 0..steps.list.len() { if occrypt.same(steps.list[i].id, id) { return .Some(i) } }
     .None
 }
 
-priv fn browser_find(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<BrowserStep> {
+priv fn browser_find(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<BrowserStep> needs { occrypt.Crypto } {
     pages.with_mutex { mut p => p.account_login.steps.list.get_cloned(browser_at(p.account_login.steps, id) ?? return .None) }
 }
 
 // Removal decides who ends a step: Cancel, expiry or the proof that spends it.
-priv fn browser_take(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<BrowserStep> {
+priv fn browser_take(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<BrowserStep> needs { occrypt.Crypto } {
     pages.with_mutex { mut p =>
         let i = browser_at(p.account_login.steps, id) ?? return .None
         let step = p.account_login.steps.list[i].clone()
@@ -139,8 +139,8 @@ priv fn browser_point(text: str) -> Option<Vec<u8>> {
     .Some(move raw)
 }
 
-priv fn browser_key_id(sign: str) -> Option<str> {
-    .Some(std.enc.base64_str(std.crypto.sha256(browser_point(sign)?), .UrlNoPad))
+priv fn browser_key_id(sign: str) -> Option<str> needs { occrypt.Crypto } {
+    .Some(std.enc.base64_str(occrypt.sha256(browser_point(sign)?), .UrlNoPad))
 }
 
 priv fn browser_b64(text: str) -> bool {
@@ -158,7 +158,7 @@ priv fn browser_field(body: std.json.Value, key: str) -> Option<str> {
 }
 
 // account-core connect.ts: two length bytes before each part.
-priv fn browser_login_message(keys: BrowserMembers, step: BrowserStep, challenge: str, at: u64) -> Vec<u8> {
+priv fn browser_login_message(keys: BrowserMembers, step: BrowserStep, challenge: str, at: u64) -> Vec<u8> needs { occrypt.Crypto } {
     let out = std.bytes.Bytes.new()
     let parts: Vec<str> = ["openchamber-account-v1 browser login", keys.keyspace.clone(), keys.incarnation.clone(), step.instance.clone(),
         step.device.clone(), challenge.clone(), "$at"]
@@ -166,7 +166,7 @@ priv fn browser_login_message(keys: BrowserMembers, step: BrowserStep, challenge
         out.push_u16_be(part.len().to_u16())
         out.push_str(part)
     }
-    let hash = std.crypto.sha256(out.view_of())
+    let hash = occrypt.sha256(out.view_of())
     let result: Vec<u8> = []
     for byte in hash { result.push(byte) }
     result
@@ -240,7 +240,7 @@ priv fn browser_withdraw(step: BrowserStep, id: str) needs { BrowserHost } {
     let _ = BrowserHost.call(step, "DELETE", browser_enrol_path(id), "")
 }
 
-priv fn browser_forget_enrolment(pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut step: BrowserStep) {
+priv fn browser_forget_enrolment(pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut step: BrowserStep) needs { occrypt.Crypto } {
     let old = std.mem.replace(mut step.enrolment, "")
     pages.with_mutex { mut p =>
         if browser_at(p.account_login.steps, step.id) is .Some(i) && p.account_login.steps.list[i].enrolment == old { p.account_login.steps.list[i].enrolment = "" }
@@ -248,7 +248,7 @@ priv fn browser_forget_enrolment(pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
 }
 
 // .None: the enrolment no longer answers for the step, so ask the members.
-priv fn browser_progress(pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut step: BrowserStep) -> Option<BrowserReply> needs { BrowserHost } {
+priv fn browser_progress(pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut step: BrowserStep) -> Option<BrowserReply> needs { occrypt.Crypto, BrowserHost } {
     let answer = BrowserHost.call(step, "GET", browser_enrol_path(step.enrolment), "")
     if answer.status == 404 {
         browser_forget_enrolment(pages, mut step)
@@ -287,7 +287,7 @@ priv fn browser_waiting(step: BrowserStep, challenge: str, revealed: bool) -> Br
 }
 
 priv fn browser_evaluate(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step: BrowserStep, secure: bool) -> BrowserReply
-    needs { BrowserHost, std.sys.Random } {
+    needs { occrypt.Crypto, BrowserHost, std.sys.Random } {
     if step.sign.is_empty() || step.key.is_empty() { return browser_state("keys", "", step.account) }
     if !step.enrolment.is_empty() {
         if browser_progress(pages, mut step) is .Some(reply) { return reply }
@@ -317,7 +317,7 @@ priv fn browser_evaluate(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move ste
 }
 
 priv fn browser_keys(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step: BrowserStep, body: std.json.Value, secure: bool) -> BrowserReply
-    needs { BrowserHost, std.sys.Random } {
+    needs { occrypt.Crypto, BrowserHost, std.sys.Random } {
     let enc = browser_field(body, "encPub") ?? return browser_refused("bad_keys")
     let sign = browser_field(body, "signPub") ?? return browser_refused("bad_keys")
     let key = browser_key_id(sign) ?? return browser_refused("bad_keys")
@@ -346,7 +346,7 @@ priv fn browser_keys(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step: B
 }
 
 priv fn browser_enrol(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step: BrowserStep, body: std.json.Value, secure: bool) -> BrowserReply
-    needs { BrowserHost, std.sys.Random } {
+    needs { occrypt.Crypto, BrowserHost, std.sys.Random } {
     let id = browser_field(body, "id") ?? return browser_refused("bad_enrolment")
     let nonce = browser_field(body, "enrolNonce") ?? return browser_refused("bad_enrolment")
     let tag = browser_field(body, "tag") ?? return browser_refused("bad_enrolment")
@@ -377,7 +377,7 @@ priv fn browser_enrol(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step: 
 }
 
 priv fn browser_reveal(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step: BrowserStep, body: std.json.Value, secure: bool) -> BrowserReply
-    needs { BrowserHost, std.sys.Random } {
+    needs { occrypt.Crypto, BrowserHost, std.sys.Random } {
     let secret = browser_field(body, "secret") ?? return browser_refused("bad_reveal")
     if step.enrolment.is_empty() { return browser_refused("bad_reveal") }
     let answer = BrowserHost.call(step, "POST", "${browser_enrol_path(step.enrolment)}/reveal", "{\"secret\":\"$secret\"}")
@@ -391,7 +391,7 @@ priv fn browser_reveal(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step:
 }
 
 priv fn browser_prove(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step: BrowserStep, body: std.json.Value, secure: bool) -> BrowserReply
-    needs { BrowserHost, ocpasskey.Native } {
+    needs { occrypt.Crypto, BrowserHost, ocpasskey.Native } {
     let sig = browser_field(body, "sig") ?? return browser_refused("bad_proof")
     let at = (body.get("at") ?? .Null).as_u64() ?? return browser_refused("bad_proof")
     if at > 9007199254740991 || step.sign.is_empty() || step.key.is_empty() { return browser_refused("bad_proof") }
@@ -430,7 +430,7 @@ priv fn browser_prove(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step: 
 
 // input is Null without a JSON body, which every step but Read and Cancel refuses.
 priv fn browser_step(pages: std.sync.Shared<std.sync.Mutex<Pages>>, op: BrowserOp, cookies: str, input: std.json.Value, secure: bool) -> BrowserReply
-    needs { BrowserHost, std.sys.Random, ocpasskey.Native } {
+    needs { occrypt.Crypto, BrowserHost, std.sys.Random, ocpasskey.Native } {
     let step = browser_find(pages, browser_step_id(cookies))
     let .Some(found) = step else { return BrowserReply { status: 404, body: r#"{"state":"ended","reason":"expired"}"# } }
     if !browser_open(found, BrowserHost.now()) { return BrowserReply { status: 404, body: r#"{"state":"ended","reason":"expired"}"# } }
@@ -454,7 +454,7 @@ priv fn browser_step(pages: std.sync.Shared<std.sync.Mutex<Pages>>, op: BrowserO
 
 
 priv layer KeptBrowser(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): BrowserHost
-    needs { AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     fn now() -> u64 { machine_time() }
     fn current(account: str, epoch: u64) -> bool { account_current(config, account, epoch) }
     fn members(step: BrowserStep, fresh: bool) -> BrowserMembers {
@@ -513,7 +513,7 @@ priv fn browser_step_routes(mut b: http.RouterBuilder) fails { http.RouteConflic
 // account_page_head admits these without a session. The step cookie is the only
 // right they have, and browser_step checks it before anything else.
 priv fn browser_step_page(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { ocpasskey.Native, AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, ocpasskey.Native, AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let visit = account_visit(req, meta, config, pages) ?? return problem(403, "Cross-origin request denied")
     let op = match meta.route_id {
         2631 => BrowserOp.Read,

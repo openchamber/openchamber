@@ -15,7 +15,7 @@ priv fn control_scoped(launch: Access, call: occaller.Call) -> Access needs { st
 priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestMeta, launch: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     reader: std.sync.Mutex<ocsettings.Reader>, writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     metadata: std.sync.Mutex<u64>, session_work: std.sync.Mutex<SessionWorkOwner>, quota: std.sync.Mutex<ocquota.Registry>,
-    home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response needs { SessionTrees, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
+    home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response needs { occrypt.Crypto, SessionTrees, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Process } {
     let asks = call.input.get_view("remoteOwner").is_some() || call.input.get_view("requireSlot").is_some()
     if control_serves(call.action) || asks {
         let hub_id = ""
@@ -26,6 +26,10 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
             label = peer_label(launch, peer.client_id)
         }
         return control_service(call, launch, meta, pages, writes, queue, hub_id, label)
+    }
+    if lead_user_action(call.action) { return lead_user(call, launch, meta, pages, queue) }
+    if call.action == "lead.board" {
+        return call_error(call, 400, "lead.board shows the work of the session that calls it, so it needs a calling session")
     }
     let config = control_scoped(launch, call)
     if meta.route_id == 182 && call.action == "machines.list" && !(call.input.get("target") ?? .Null).is_null() {
@@ -46,23 +50,6 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
     if !anywhere && (!dir.is_empty() && dir != config.root && !(timed && timer_directory(config,dir))) || !anywhere && (!call.directory.is_empty() && call.directory != config.root) ||
         (!local_timer && !(call.input.get("target") ?? .Null).is_null()) { return call_error(call, 403, "Directory not authorized") }
     if !dir.is_empty() && !project.is_empty() { return call_error(call, 400, "Provide only one of projectId or directory") }
-    if call.caller is .Hub(_) && call.action == "lead.board" {
-        return call_error(call, 400, "lead.board shows the work of the session that calls it, so it needs a calling session")
-    }
-    // Control authenticates the owner, but carries no trusted calling session.
-    if meta.route_id == 182 && lead_panel_action(call.action) {
-        if !config.managed || !(call.caller is .Human(_) || call.caller is .Cli(_)) || !project.is_empty() {
-            return call_error(call,403,"Owner access required")
-        }
-        let scoped = config.clone()
-        scoped.watch_owner = field_text(call.input,"sessionId")
-        scoped.lead_private = true
-        provide { AnswerGate(meta,pages) } {
-            let reply = lead_panel_read(scoped,call.action,call.input)
-            if reply.status != 200 { return call_error(call,reply.status,reply.body.as_str() ?? "Lead unavailable") }
-            return call_data(call,reply.body.clone())
-        }
-    }
     if meta.route_id == 182 && call.action.starts_with("workflow.") {
         return call_error(call, 400, "Workflow actions need the calling session")
     }
@@ -171,7 +158,7 @@ priv fn control_request(req: http.Request, meta: http.RequestMeta, config: Acces
     reader: std.sync.Mutex<ocsettings.Reader>, writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     metadata: std.sync.Mutex<u64>, session_work: std.sync.Mutex<SessionWorkOwner>, quota: std.sync.Mutex<ocquota.Registry>,
     home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response
-    needs { SessionTrees, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
+    needs { occrypt.Crypto, SessionTrees, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Process } {
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     let route = match meta.route_id { 182 => occaller.Route.Control, _ => occaller.Route.Node }
     let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid request body")

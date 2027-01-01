@@ -36,7 +36,7 @@ priv fn forget_browser(config: Access, current: BrowserSession, id: u64) -> bool
 
 // Verify before consulting the connection registry, including on a cache hit.
 priv fn restore_browser(fields: http.ClientHeaders, config: Access, mut current: BrowserSession, websocket: bool) -> bool
-    needs { AccountGate, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native } {
+    needs { occrypt.Crypto, AccountGate, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native } {
     current.account_state = 0
     // Relay admits the credentials of a device only.
     if relay_carried(fields) { return true }
@@ -100,7 +100,7 @@ priv fn check_generation(config: Access, mut current: BrowserSession)
 }
 
 priv fn issue_web(req: http.Request, fields: http.ClientHeaders, config: Access, mut current: BrowserSession, expected: str)
-    -> http.Response needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc, ocuisecret.Native } {
+    -> http.Response needs { occrypt.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc, ocuisecret.Native } {
     if !web_available(config) { return problem(503, "Session unavailable") }
     let input = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     let trusted = (input.get("trustDevice") ?? .Null) == .Bool(true)
@@ -143,7 +143,7 @@ priv fn web_locked(fields: http.ClientHeaders, config: Access, session: BrowserS
 }
 
 // The account this request's browser session belongs to.
-priv fn browser_claim(fields: http.ClientHeaders, session: BrowserSession) -> Option<ocuisecret.Claim> needs { std.sys.Clock } {
+priv fn browser_claim(fields: http.ClientHeaders, session: BrowserSession) -> Option<ocuisecret.Claim> needs { occrypt.Crypto, std.sys.Clock } {
     if fields.get("cookie").is_none() { return .None }
     let grant = browser_grant(fields, session, false, std.sys.Clock.now())?
     grant.claim.clone()
