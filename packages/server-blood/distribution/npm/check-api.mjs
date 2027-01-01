@@ -90,8 +90,12 @@ await mkdir(builtInExtensionsDir);
 await writeFile(join(builtInExtensionsDir, 'registry.json'), '{}');
 await assert.rejects(startWebUiServer({ ...args, builtInExtensionsDir }));
 const ordinary = await startWebUiServer(args);
+const ready = async (server) => {
+  for (let i = 0; i < 300 && !server.isReady(); i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+  return server.isReady();
+};
 try {
-  assert(ordinary.isReady());
+  assert(await ready(ordinary));
   const url = `http://127.0.0.1:${ordinary.getPort()}`;
   assert.match((await (await fetch(`${url}/health`)).json()).runtime, /^(desktop|web)$/);
   assert.equal((await fetch(`${url}/api/config/settings`)).status, 401);
@@ -146,8 +150,8 @@ try {
   assert(handle.httpServer instanceof Server);
   assert.equal(handle.httpServer.address().address, '127.0.0.1');
   assert.equal(handle.httpServer.address().port, port);
+  assert(await ready(handle));
   assert(await handle.getManagedOpenCodePreflight());
-  assert(handle.isReady());
   const core = handle.getOpenCodePort();
   assert(core && core !== port);
   await checkRunning(handle);

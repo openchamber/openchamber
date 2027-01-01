@@ -175,7 +175,9 @@ priv fn local_squad_call(config: Access, call: occaller.Call, fence: str, queue:
     if !squad_current(host) { return denied }
     let reply = provide { LocalSquad(host.config,host.lead,queue) } { squad_peer_apply(host,db,scope,call.action,input) }
     if host.lead && !reply.changes.is_empty() { lead_changed(queue,owner) }
-    if !reply.changes.is_empty() { queue.with_mutex { mut q => q.squad_due = 0; q.team_due = 0; q.hurry = true } }
+    // What a finished task opens starts when the turn that reported it ends.
+    let told = call.action == "report.send" && !"needs-decision waiting".split(" ").contains(field_text(call.input,"state"))
+    if !reply.changes.is_empty() && !told { queue.with_mutex { mut q => q.squad_due = 0; q.team_due = 0; q.hurry = true } }
     if reply.status == 200 { return occaller.finish(call,.Success(reply.body.clone())) }
     let message = reply.body.as_str() ?? "Squad unavailable"
     // Agents read a refused plan as the state of the squad, not as a bad call.

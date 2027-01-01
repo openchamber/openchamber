@@ -52,6 +52,8 @@ priv struct Standing {
     question: str = ""
     // Answers of a waiting session nobody was told of yet.
     passed: Vec<str> = []
+    // The answers held now, for a chat that is deleted before they go out.
+    kept: Vec<str> = []
 }
 
 priv fn new_standing() -> Standing {
@@ -60,7 +62,7 @@ priv fn new_standing() -> Standing {
 
 priv fn estimate(value: Option<u64>) -> bool { (value ?? 1) >= 1 && (value ?? 1) <= 1440 }
 
-priv fn Measure.valid(wait: Measure) -> bool {
+fn Measure.valid(wait: Measure) -> bool {
     if !estimate(wait.minutes) || !estimate(wait.first) ||
         wait.since > wait.at || wait.at > 9007199254740991 || wait.reports == 0 ||
         wait.reports > 9007199254740991 || wait.reason.is_empty() { return false }
@@ -154,6 +156,21 @@ priv fn grace_elapsed(mut state: Standing, live: Live) -> bool {
     let since = state.empty_since ?? live.now
     state.empty_since = .Some(since)
     live.now >= since && live.now - since >= 30000
+}
+
+/// True once five minutes passed since the first look at an archived chat whose turn has no end.
+pub fn Journal.gives_up(mut journal: Journal, parent: str, child: str, now: u64) -> bool {
+    for row in mut journal.entries {
+        if row.parent != parent || row.child != child { continue }
+        let state = (row.standing ?? new_standing()).clone()
+        let since = state.empty_since ?? now
+        if state.empty_since.is_none() {
+            state.empty_since = .Some(now)
+            row.standing = .Some(move state)
+        }
+        return now >= since + 300000
+    }
+    true
 }
 
 priv fn nothing_left() -> str {

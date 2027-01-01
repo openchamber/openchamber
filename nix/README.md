@@ -29,7 +29,7 @@ Stop the CLI with `"$profile/bin/openchamber" stop` and quit the desktop before 
 
 `nix run .#blood -- --version` checks the compiler in the development shell. `nix flake check` builds the browser UI, verifies `ui-dist.sha256` and checks the native CLI and session helper. The checks also expose the compiler package cache, Bun 1.4.5, voice inputs and the OpenCode server cache separately.
 
-`nix/native-inputs.nix` pins the eSpeak and Piper sources, Sherpa binaries and headers, and OpenCode's native dependencies. On x86_64 Linux the CLI and desktop also share a CPU decoder built from pinned transcribe.cpp sources with `distribution/prepare-transcribe.sh`. Nix verifies the source archive and records the compiled decoder digest before staging.
+`nix/native-inputs.nix` pins the eSpeak and Piper sources, Sherpa binaries and headers, and OpenCode's native dependencies.
 
 When `packages/server-blood/package.lock` changes, update the package cache hash after checking the compiler's verification output. Git pack files are excluded from that hash. Linux pins the Nix Node executable and checksum tool before staging. Do not run ELF or shebang fixups after the release manifests have been written.
 
