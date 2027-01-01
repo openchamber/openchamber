@@ -142,7 +142,7 @@ test "a damaged row leaves every other device its access" {
     let good = r#"{"id":"a","tokenHash":"ff","clientKind":"mobile"}"#
     provide { Native, std.sys.Host, std.os.Libc } {
         for raw in [r#"{"clients":[null,5,{"id":"broken"},$good]}"#, r#"{"version":7,"clients":[$good,{"id":7,"tokenHash":""}]}"#] {
-            let body = raw.replace("$good", good)
+            let body = raw.replace("$$good", good)
             let rows = readable_rows(std.bytes.of_str(body).view_of(), CLIENTS)
             assert(rows.len() == 1 && text(rows[0], "id") == "a")
         }
