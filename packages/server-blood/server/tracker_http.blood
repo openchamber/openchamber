@@ -7,6 +7,13 @@ priv fn tracker_reads(method: str, path: str) -> bool {
     method == "GET" && ["/issues/list","/issues/get","/issues/states","/items/list","/items/get","/states","/mapping","/preferences"].any({ one => one == path })
 }
 
+// Addresses whose body the old server read, 16 KB of it.
+priv fn tracker_takes(method: str, path: str) -> bool {
+    let rest = if path.starts_with("/api/linear/") { path[11..path.len()].clone() } else if path.starts_with("/api/tracker/") { path[13 + tracker_name(path).len()..path.len()].clone() } else { "" }
+    (method == "POST" && ["/auth/start","/auth/cancel","/auth/token","/auth/activate","/issues/update","/items/update","/comments","/session-status"].any({ one => one == rest })) ||
+        (method == "PUT" && ["/auth/oauth-client","/mapping","/preferences"].any({ one => one == rest }))
+}
+
 priv fn tracker_name(path: str) -> str {
     let parts = path[13..path.len()].clone().split("/")
     parts[0].clone()
@@ -19,6 +26,7 @@ priv fn tracker_entry(req: http.Request, config: Access, home: str, linear_confi
     while low.len() > 1 && low.ends_with("/") { low = low[0..low.len() - 1].clone() }
     let method = http.method_name(req.method())
     if method == "HEAD" { method = "GET" }
+    if req.body_bytes().len > 16384 && tracker_takes(method,low) { return web_error_page(413,"PayloadTooLargeError: request entity too large") }
     let turn = std.sync.Shared.new_mutex(ForgeTurn {})
     defer turn.release_mutex()
     provide { ForgeHost(config, home, pages, turn, whole) } {
@@ -97,6 +105,7 @@ priv fn tracker_answer(req: http.Request, method: str, path: str, config: Access
 
 priv fn tracker_rank(row: std.json.Value) -> u64 {
     let kind = field_text(row,"type")
+    if kind.is_empty() { kind = field_text(row,"category") }
     let ranks: Vec<str> = ["triage","backlog","unstarted","started","completed","canceled"]
     for i in 0..ranks.len() { if ranks[i] == kind { return i } }
     99

@@ -1,0 +1,429 @@
+namespace ocforge
+
+// Tracker accounts, their health and session records, stored as
+// extension-accounts.ts stores them. One file, changed under one lock.
+
+const ETK_ACCOUNTS_FILE: str = "tracker-accounts.json"
+const ETK_SNAPSHOT_FILE: str = "tracker-accounts.json.v1.json"
+const ETK_HEALTH_FILE: str = "tracker-account-health.json"
+const ETK_ACCOUNTS_MAX: u64 = 32
+const ETK_SESSIONS_MAX: u64 = 500
+const ETK_LOCK: str = "tracker-accounts"
+
+
+fn etk_serial_next() -> u64 needs { Host } {
+    let key = "ext-tracker:serial"
+    let current = std.num.parse_u64(Host.recall(key.clone()) ?? "0") ?? 0
+    let next = current + 1
+    Host.keep(key, .Some("$next"))
+    next
+}
+
+// A revision the store can tell apart even when the host's random bytes repeat.
+pub fn etk_uuid() -> str needs { Host } {
+    let raw = Host.random(16)
+    let serial = etk_serial_next()
+    for k in 0..6 { raw[10 + k] = ((serial >> ((5 - k) * 8)) & 255).to_u8() }
+    raw[6] = (raw[6] & 15) | 64
+    raw[8] = (raw[8] & 63) | 128
+    let out = ""
+    for i in 0..16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { out.push("-") }
+        out.push_byte(std.enc.hex_digit_lower((raw[i] >> 4).to_u64()))
+        out.push_byte(std.enc.hex_digit_lower((raw[i] & 15).to_u64()))
+    }
+    out
+}
+
+pub fn etk_random_token() -> str needs { Host } {
+    let raw = Host.random(32)
+    let serial = etk_serial_next()
+    for k in 0..4 { raw[28 + k] = ((serial >> (k * 8)) & 255).to_u8() }
+    std.enc.base64_str(raw, .UrlNoPad)
+}
+
+pub struct EtkStoreRead {
+    pub store: std.json.Value,
+    pub legacy: Option<str>,
+}
+
+pub struct EtkPin {
+    pub instance: str,
+    pub changed: bool,
+}
+
+fn etk_internal(message: str) -> Fail { Fail { message: message.clone(), code: "", status: 0, kind: "internal" } }
+fn etk_route(status: u16, code: str, message: str) -> Fail { Fail { message: message.clone(), code: code.clone(), status, kind: "" } }
+fn etk_corrupt(name: str) -> Fail { etk_internal("Tracker accounts could not be read: $name") }
+
+fn etk_empty_store() -> std.json.Value { obj([("version", n(2)), ("trackers", obj([]))]) }
+pub fn etk_empty_tracker() -> std.json.Value { obj([("accounts", list([])), ("activeAccountId", .Null)]) }
+fn etk_empty_health() -> std.json.Value { obj([("version", n(1)), ("trackers", obj([]))]) }
+
+pub fn etk_save(name: str, text: str) needs { Host } fails { Fail } {
+    Host.save(name, text) catch { Fail { message, .. } => fail etk_internal(message) }
+}
+pub fn etk_load(name: str) -> Option<str> needs { Host } fails { Fail } {
+    match try Host.load(name) {
+        .Ok(value) => value,
+        .Err(why) => fail etk_internal(why.message),
+    }
+}
+
+fn etk_upgraded(legacy: std.json.Value, raw: str) -> Result<EtkStoreRead, Fail> {
+    let trackers_out: Vec<(str, std.json.Value)> = []
+    let old_trackers = g(legacy, "trackers")
+    for provider in names(old_trackers) {
+        let old = g(old_trackers, provider)
+        let instance_value = g(old, "instance")
+        let instance = if is_text(instance_value) { text(instance_value) } else { "" }
+        let rows = arr(g(old, "accounts"))
+        if rows.len() > 0 && instance.is_empty() { return .Err(etk_corrupt(ETK_ACCOUNTS_FILE)) }
+        let accounts: Vec<std.json.Value> = []
+        for account in rows {
+            let id = t(account, "id")
+            let key = "$instance\0$id"
+            let row = obj([("key", s(key.clone())), ("providerId", s(id)), ("login", g(account, "login")), ("instance", s(instance.clone()))])
+            if has(account, "name") && truthy(g(account, "name")) { row = with(row, "name", g(account, "name")) }
+            if has(account, "avatarUrl") && truthy(g(account, "avatarUrl")) { row = with(row, "avatarUrl", g(account, "avatarUrl")) }
+            row = with(row, "revision", g(account, "revision"))
+            row = with(row, "connectedAt", g(account, "connectedAt"))
+            row = with(row, "status", g(account, "status"))
+            row = with(row, "credential", g(account, "credential"))
+            if has(account, "invalidReason") && truthy(g(account, "invalidReason")) { row = with(row, "invalidReason", g(account, "invalidReason")) }
+            accounts.push(row)
+        }
+        let active_raw = g(old, "activeAccountId")
+        let active: std.json.Value = if is_text(active_raw) && !text(active_raw).is_empty() {
+            s("$instance\0${text(active_raw)}")
+        } else { .Null }
+        let next = obj([("accounts", list(accounts.clone())), ("activeAccountId", active)])
+        if accounts.is_empty() && !instance.is_empty() { next = with(next, "pinnedInstance", s(instance.clone())) }
+        let client = g(old, "client")
+        if client.is_object() && !instance.is_empty() { next = with(next, "client", with(client, "instance", s(instance.clone()))) }
+        for field in ["mapping", "preferences", "sessions"] {
+            if has(old, field) && g(old, field).is_object() { next = with(next, field, g(old, field)) }
+        }
+        trackers_out.push((provider.clone(), next))
+    }
+    let store = obj([("version", n(2)), ("trackers", obj(trackers_out))])
+    let normalized = etk_store_v2(store) ?? return .Err(etk_corrupt(ETK_ACCOUNTS_FILE))
+    .Ok(EtkStoreRead { store: normalized, legacy: .Some(raw.clone()) })
+}
+
+pub fn etk_read_store() -> EtkStoreRead needs { Host } fails { Fail } {
+    let raw = etk_load(ETK_ACCOUNTS_FILE)?
+    let text_value = raw ?? return EtkStoreRead { store: etk_empty_store(), legacy: .None }
+    if trim(text_value).is_empty() { return EtkStoreRead { store: etk_empty_store(), legacy: .None } }
+    let value = std.json.Value.parse(text_value) ?? fail etk_corrupt(ETK_ACCOUNTS_FILE)
+    if etk_store_v2(value.clone()) is .Some(store) { return EtkStoreRead { store, legacy: .None } }
+    let legacy = etk_store_v1(value) ?? fail etk_corrupt(ETK_ACCOUNTS_FILE)
+    match etk_upgraded(legacy, text_value) {
+        .Ok(done) => done,
+        .Err(why) => fail why,
+    }
+}
+
+pub fn etk_read_health(strict: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let raw = match try etk_load(ETK_HEALTH_FILE) {
+        .Ok(value) => value,
+        .Err(_) => {
+            if strict { fail etk_corrupt(ETK_HEALTH_FILE) }
+            return etk_empty_health()
+        },
+    }
+    let text_value = raw ?? return etk_empty_health()
+    if trim(text_value).is_empty() { return etk_empty_health() }
+    let value = (try std.json.Value.parse(text_value)).ok() ?? {
+            if strict { fail etk_corrupt(ETK_HEALTH_FILE) }
+            return etk_empty_health()
+    }
+    match etk_health_store(value) {
+        .Some(health) => health,
+        .None => {
+            if strict { fail etk_corrupt(ETK_HEALTH_FILE) }
+            etk_empty_health()
+        },
+    }
+}
+
+pub fn etk_write_store(store: std.json.Value, legacy: Option<str>) needs { Host } fails { Fail } {
+    let normalized = etk_store_v2(store) ?? fail etk_internal("Invalid tracker accounts store")
+    match legacy {
+        .Some(raw) => etk_save(ETK_SNAPSHOT_FILE, raw)?,
+        .None => {},
+    }
+    etk_save(ETK_ACCOUNTS_FILE, "${pretty(normalized)}\n")?
+}
+
+pub fn etk_write_health(health: std.json.Value) needs { Host } fails { Fail } {
+    let normalized = etk_health_store(health) ?? fail etk_internal("Invalid tracker account health store")
+    etk_save(ETK_HEALTH_FILE, "${pretty(normalized)}\n")?
+}
+
+pub fn etk_section(store: std.json.Value, provider_id: str) -> std.json.Value {
+    g(g(store, "trackers"), provider_id)
+}
+
+pub fn etk_with_section(store: std.json.Value, provider_id: str, tracker: std.json.Value) -> std.json.Value {
+    with(store, "trackers", with(g(store, "trackers"), provider_id, tracker))
+}
+
+pub fn etk_with_health(tracker: std.json.Value, health_map: std.json.Value) -> std.json.Value {
+    if !tracker.is_object() { return tracker.clone() }
+    if !health_map.is_object() || names(health_map).len() == 0 { return tracker.clone() }
+    let rows: Vec<std.json.Value> = []
+    for account in arr(g(tracker, "accounts")) {
+        let key = t(account, "key")
+        let warning = g(health_map, key)
+        if !gone(warning) { rows.push(with(account, "health", warning)) } else { rows.push(account.clone()) }
+    }
+    with(tracker, "accounts", list(rows))
+}
+
+fn etk_public_account(account: std.json.Value) -> std.json.Value {
+    let out = obj([
+        ("id", g(account, "key")), ("login", g(account, "login")), ("instance", g(account, "instance")),
+        ("connectedAt", g(account, "connectedAt")), ("status", g(account, "status")), ("method", g(g(account, "credential"), "kind")),
+    ])
+    if truthy(g(account, "name")) { out = with(out, "name", g(account, "name")) }
+    if truthy(g(account, "avatarUrl")) { out = with(out, "avatarUrl", g(account, "avatarUrl")) }
+    if truthy(g(account, "invalidReason")) { out = with(out, "invalidReason", g(account, "invalidReason")) }
+    if truthy(g(account, "health")) { out = with(out, "health", g(account, "health")) }
+    out
+}
+
+fn etk_active_of(tracker: std.json.Value) -> std.json.Value {
+    if !tracker.is_object() { return .Null }
+    let active_id = g(tracker, "activeAccountId")
+    let accounts = arr(g(tracker, "accounts"))
+    if is_text(active_id) {
+        for account in accounts.clone() { if t(account, "key") == text(active_id) { return account.clone() } }
+    }
+    if accounts.len() > 0 { return accounts[0].clone() }
+    .Null
+}
+
+fn etk_instance_of(tracker: std.json.Value) -> std.json.Value {
+    let active = etk_active_of(tracker)
+    if active.is_object() { return g(active, "instance") }
+    if !tracker.is_object() { return .Null }
+    let client = g(tracker, "client")
+    if client.is_object() { return g(client, "instance") }
+    if has(tracker, "pinnedInstance") && !gone(g(tracker, "pinnedInstance")) { return g(tracker, "pinnedInstance") }
+    .Null
+}
+
+pub fn etk_public_view_of(tracker: std.json.Value) -> std.json.Value {
+    let clients: Vec<std.json.Value> = []
+    let client = g(tracker, "client")
+    if tracker.is_object() && client.is_object() { clients.push(g(client, "instance")) }
+    if !tracker.is_object() {
+        return obj([("instance", .Null), ("accounts", list([])), ("activeAccountId", .Null), ("hasClient", b(false)), ("clients", list([]))])
+    }
+    let rows: Vec<std.json.Value> = []
+    for account in arr(g(tracker, "accounts")) { rows.push(etk_public_account(account)) }
+    obj([("instance", etk_instance_of(tracker)), ("accounts", list(rows)), ("activeAccountId", g(tracker, "activeAccountId")),
+        ("hasClient", b(client.is_object())), ("clients", list(clients))])
+}
+
+// The section of the accounts file for one tracker, health merged, or None.
+pub fn ext_tracker_account_stored(provider_id: str) -> Option<std.json.Value> needs { Host } fails { Fail } {
+    Host.enter(ETK_LOCK)
+    defer Host.leave(ETK_LOCK)
+    let read = etk_read_store()?
+    let section = etk_section(read.store, provider_id)
+    if !section.is_object() { return .None }
+    let health = etk_read_health(false)?
+    .Some(etk_with_health(section, g(g(health, "trackers"), provider_id)))
+}
+
+pub fn etk_accounts_public_view(provider_id: str) -> std.json.Value needs { Host } fails { Fail } {
+    Host.enter(ETK_LOCK)
+    defer Host.leave(ETK_LOCK)
+    let read = etk_read_store()?
+    let section = etk_section(read.store, provider_id)
+    let health = etk_read_health(false)?
+    let merged = if section.is_object() { etk_with_health(section, g(g(health, "trackers"), provider_id)) } else { std.json.Value.Null }
+    etk_public_view_of(merged)
+}
+
+// ---- pending connections, in process memory ----
+
+fn etk_conn_key(provider_id: str) -> str { "ext-tracker:conn:$provider_id" }
+
+pub fn etk_connect_begin(provider_id: str) -> str needs { Host } {
+    let connection = "conn_${etk_random_token()}"
+    Host.keep(etk_conn_key(provider_id), .Some(connection.clone()))
+    connection
+}
+
+pub fn etk_connect_cancel(provider_id: str) -> bool needs { Host } {
+    let key = etk_conn_key(provider_id)
+    let had = Host.recall(key).is_some()
+    Host.keep(key, .None)
+    had
+}
+
+pub fn etk_connect_cancel_match(provider_id: str, expected: str) -> bool needs { Host } {
+    let key = etk_conn_key(provider_id)
+    let current = Host.recall(key) ?? return false
+    if current != expected { return false }
+    Host.keep(key, .None)
+    true
+}
+
+// ---- health helpers ----
+
+pub fn etk_health_remove(health: std.json.Value, provider_id: str, account_key: str) -> (std.json.Value, bool) {
+    let trackers = g(health, "trackers")
+    let accounts = g(trackers, provider_id)
+    if !accounts.is_object() || !has(accounts, account_key) { return (health.clone(), false) }
+    let next_accounts = without(accounts, account_key)
+    let next_trackers = if names(next_accounts).is_empty() { without(trackers, provider_id) } else { with(trackers, provider_id, next_accounts) }
+    (with(health, "trackers", next_trackers), true)
+}
+
+pub fn etk_account_at(tracker: std.json.Value, account_id: str, expected: str) -> std.json.Value {
+    if !tracker.is_object() { return .Null }
+    for account in arr(g(tracker, "accounts")) {
+        if t(account, "key") == account_id {
+            if expected.is_empty() || t(account, "revision") == expected { return account.clone() }
+            return .Null
+        }
+    }
+    .Null
+}
+
+pub fn etk_accountless(tracker: std.json.Value) -> std.json.Value {
+    if arr(g(tracker, "accounts")).len() > 0 { return .Null }
+    let pinned = g(tracker, "pinnedInstance")
+    if has(tracker, "pinnedInstance") && !gone(pinned) { return pinned }
+    let client = g(tracker, "client")
+    if client.is_object() { return g(client, "instance") }
+    .Null
+}
+
+pub fn etk_move_accountless(tracker: std.json.Value, site: str) -> std.json.Value {
+    let previous = etk_accountless(tracker)
+    if !gone(previous) && text(previous) != site { return without(tracker, "mapping") }
+    tracker.clone()
+}
+
+// ---- mutations ----
+
+pub fn etk_accounts_connect(provider_id: str, instance: str, account_provider: str, account_login: std.json.Value, account_name: std.json.Value, account_avatar: std.json.Value, credential: std.json.Value, replaces: Option<str>, expected_connection: str) -> Option<std.json.Value> needs { Host } fails { Fail } {
+    Host.enter(ETK_LOCK)
+    defer Host.leave(ETK_LOCK)
+    let read = etk_read_store()?
+    let key = "$instance\0$account_provider"
+    if !expected_connection.is_empty() && Host.recall(etk_conn_key(provider_id)) != .Some(expected_connection.clone()) { return .None }
+    Host.keep(etk_conn_key(provider_id), .None)
+    let existing = etk_section(read.store, provider_id)
+    let tracker = if existing.is_object() { existing } else { etk_empty_tracker() }
+    match replaces {
+        .Some(wanted) => {
+            if key != wanted { fail etk_route(409, "ACCOUNT_MISMATCH", "The sign-in belongs to a different account than the one being reconnected.") }
+            let found = false
+            for row in arr(g(tracker, "accounts")) { if t(row, "key") == wanted { found = true } }
+            if !found { fail etk_route(409, "ACCOUNT_NOT_FOUND", "The account being reconnected is no longer connected.") }
+        },
+        .None => {},
+    }
+    let accounts = arr(g(tracker, "accounts"))
+    let known = false
+    for row in accounts.clone() { if t(row, "key") == key { known = true } }
+    if accounts.len() >= ETK_ACCOUNTS_MAX && !known { fail etk_route(409, "ACCOUNTS_FULL", "At most 32 accounts per tracker.") }
+    let stored = obj([("key", s(key.clone())), ("providerId", s(account_provider)), ("login", account_login.clone()), ("instance", s(instance.clone())),
+        ("revision", s(etk_uuid())), ("connectedAt", n(Host.now())), ("status", s("valid")), ("credential", credential.clone())])
+    if truthy(account_name) { stored = with(stored, "name", account_name) }
+    if truthy(account_avatar) { stored = with(stored, "avatarUrl", account_avatar) }
+    let next = etk_move_accountless(tracker, instance.clone())
+    next = without(next, "pinnedInstance")
+    let filtered: Vec<std.json.Value> = []
+    for row in accounts { if t(row, "key") != key { filtered.push(row.clone()) } }
+    filtered.push(stored)
+    next = with(next, "accounts", list(filtered.clone()))
+    let active = g(next, "activeAccountId")
+    if replaces.is_none() || active.is_null() { next = with(next, "activeAccountId", s(key.clone())) }
+    let health = etk_read_health(true)?
+    let (next_health, changed) = etk_health_remove(health, provider_id, key.clone())
+    let store = etk_with_section(read.store, provider_id, next.clone())
+    etk_write_store(store, read.legacy)?
+    if changed { etk_write_health(next_health.clone())? }
+    let view_tracker = etk_with_health(next, g(g(next_health, "trackers"), provider_id))
+    .Some(etk_public_view_of(view_tracker))
+}
+
+fn etk_same_target(a: std.json.Value, b: std.json.Value) -> bool {
+    if !a.is_object() || !b.is_object() { return false }
+    t(a, "authorizeUrl") == t(b, "authorizeUrl") && t(a, "tokenUrl") == t(b, "tokenUrl")
+}
+
+pub fn etk_accounts_set_client(provider_id: str, instance: str, client_id: str, client_secret: str, target: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    Host.enter(ETK_LOCK)
+    defer Host.leave(ETK_LOCK)
+    let read = etk_read_store()?
+    let existing = etk_section(read.store, provider_id)
+    let tracker = if existing.is_object() { existing } else { etk_empty_tracker() }
+    let previous = g(tracker, "client")
+    let account_sites: Vec<str> = []
+    let has_oauth = false
+    for row in arr(g(tracker, "accounts")) {
+        let site = t(row, "instance")
+        if !account_sites.contains(site) { account_sites.push(site) }
+        if t(g(row, "credential"), "kind") == "oauth" { has_oauth = true }
+    }
+    if previous.is_object() && t(previous, "instance") != instance && has_oauth {
+        fail etk_route(409, "INSTANCE_MISMATCH", "The browser sign-in is set up for ${t(previous, "instance")}; disconnect it before saving a client for $instance.")
+    }
+    if account_sites.len() > 0 && !account_sites.contains(instance) {
+        fail etk_route(409, "INSTANCE_MISMATCH", "The connected accounts live on ${std.text.join(account_sites, " or ")}; save the browser sign-in on one of those servers.")
+    }
+    let next = etk_move_accountless(tracker, instance.clone())
+    if has(next, "pinnedInstance") { next = with(next, "pinnedInstance", s(instance.clone())) }
+    let client = obj([("instance", s(instance.clone())), ("id", s(client_id.clone())), ("target", obj([("authorizeUrl", g(target, "authorizeUrl")), ("tokenUrl", g(target, "tokenUrl"))]))])
+    if !client_secret.is_empty() {
+        client = with(client, "secret", s(client_secret.clone()))
+    } else if previous.is_object() && truthy(g(previous, "secret")) && t(previous, "id") == client_id && t(previous, "instance") == instance && etk_same_target(g(previous, "target"), target) {
+        client = with(client, "secret", g(previous, "secret"))
+    }
+    next = with(next, "client", client)
+    let store = etk_with_section(read.store, provider_id, next.clone())
+    etk_write_store(store, read.legacy)?
+    etk_public_view_of(next)
+}
+
+pub fn etk_accounts_read_client(provider_id: str, target: std.json.Value) -> Option<std.json.Value> needs { Host } fails { Fail } {
+    Host.enter(ETK_LOCK)
+    defer Host.leave(ETK_LOCK)
+    let read = etk_read_store()?
+    let client = g(etk_section(read.store, provider_id), "client")
+    if !client.is_object() || !etk_same_target(g(client, "target"), target) { return .None }
+    let secret = if has(client, "secret") { t(client, "secret") } else { "" }
+    .Some(obj([("id", s(t(client, "id"))), ("secret", s(secret))]))
+}
+
+pub fn etk_accounts_activate(provider_id: str, account_id: str) -> bool needs { Host } fails { Fail } {
+    Host.enter(ETK_LOCK)
+    defer Host.leave(ETK_LOCK)
+    let read = etk_read_store()?
+    let tracker = etk_section(read.store, provider_id)
+    if !tracker.is_object() { return false }
+    let found = false
+    let accounts: Vec<std.json.Value> = []
+    for row in arr(g(tracker, "accounts")) {
+        if t(row, "key") == account_id && t(row, "status") == "valid" {
+            found = true
+            accounts.push(with(row, "revision", s(etk_uuid())))
+        } else { accounts.push(row.clone()) }
+    }
+    if !found { return false }
+    let next = with(with(tracker, "activeAccountId", s(account_id.clone())), "accounts", list(accounts))
+    let health = etk_read_health(true)?
+    let (next_health, changed) = etk_health_remove(health, provider_id, account_id.clone())
+    let store = etk_with_section(read.store, provider_id, next)
+    etk_write_store(store, read.legacy)?
+    if changed { etk_write_health(next_health)? }
+    true
+}

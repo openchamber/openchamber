@@ -5,7 +5,7 @@ priv const DESCRIPTORS: str = r##"{"github":{"id":"github","label":"GitHub","ter
 
 pub const PROVIDERS: [str; 5] = ["github", "gitlab", "gitea", "gerrit", "forgejo"]
 pub fn native(provider: str) -> bool { for id in PROVIDERS { if id == provider { return true } }; false }
-pub fn known(provider: str) -> bool needs { Host } { native(provider) || !describe(provider).is_null() }
+pub fn known(provider: str) -> bool needs { Host } { native(provider) || describe(provider).is_object() }
 pub fn describe(provider: str) -> std.json.Value needs { Host } {
     if provider.starts_with("ext-") { return ext_forge_of(provider) }
     g(std.json.Value.parse(DESCRIPTORS) ?? .Null, provider)

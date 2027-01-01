@@ -30,6 +30,8 @@ export type Scene = { name: string; core?: Core; world?: Record<string, Answer |
   look?: string[];
   // What a neighbour of this group does meanwhile: requests to OpenCode and files by this pattern.
   skip?: string;
+  // The same for the bodies of requests: what the server still does for an earlier scene.
+  hush?: string;
   // Listens to /api/notifications/stream meanwhile.
   listen?: boolean;
   // A read that fails halfway: how many of the requests sent beside the failed one still go out is a race.
@@ -203,6 +205,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const cut = JSON.stringify([scene.world, scene.steps]).includes('"drop":true');
   const core = await (await fetch(server.stub)).json() as { method: string; path: string; body: string }[];
   const skip = scene.skip ? new RegExp(scene.skip) : null;
+  const hush = scene.hush ? new RegExp(scene.hush) : null;
   const ours = (text: string) => !scene.mine || !text.includes('ses_') || text.includes(scene.mine);
   const files: Record<string, Json> = {};
   const after = walk(data);
@@ -220,7 +223,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
     .replace(/\bidentity-\d{13}-[a-z0-9]+/g, 'identity-<id>')
     .replace(/plugin-([0-9a-f]{16})/g, (whole, tag) => (pluginTags.includes(tag as string) ? whole : 'plugin-<random>'));
   const plain = (value: Json) => JSON.parse(hide(JSON.stringify(value)).replaceAll(token, '<session>').replaceAll(key, '<session hash>').replaceAll(uuid, '<uuid>').replace(moment, (text) => (Math.abs(Number(text) - Date.now()) < 300_000 ? '<now>' : text))) as Json;
-  return { answers: plain(answers), asked: plain(asked.filter((item) => ours(item.body) && !skip?.test(`${item.method} ${item.url}`)).map(unseal).map(phones)
+  return { answers: plain(answers), asked: plain(asked.filter((item) => ours(item.body) && !hush?.test(item.body) && !skip?.test(`${item.method} ${item.url}`)).map(unseal).map(phones)
       .filter((item, i, all) => !cut || item.request.startsWith('POST') || all.findIndex((one) => one.request === item.request) === i)
       // Requests that run at once arrive in any order.
       .sort((x, y) => (ordered(x) < ordered(y) ? -1 : 1))),
