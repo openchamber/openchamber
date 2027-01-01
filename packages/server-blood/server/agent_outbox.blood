@@ -106,14 +106,28 @@ priv struct RemoteWatch {
     busy: Set<str> = Set.new(),
 }
 
+priv fn outbox_hubs(config: Access) -> Vec<(str,str)> needs { std.sys.Fs,std.os.Libc } {
+    let out: Vec<(str,str)> = []
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return out
+    defer dir.close_quiet()
+    let rows = queue_value(std.json.Value.parse(result_raw(dir,OUTBOX) ?? "") ?? .Null,"entries")
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        out.push((field_text(row,"id"),field_text(row,"hub")))
+    }
+    out
+}
+
+// Returns the computer of each result written here.
 // Read a child's history when its turn ends. The slow pass recovers an end
 // this server did not see, and finishes the holds that depend on time.
-priv fn remote_pass(config: Access, mut watch: RemoteWatch, ended: Set<str> = Set.new())
+priv fn remote_pass(config: Access, mut watch: RemoteWatch, ended: Set<str> = Set.new()) -> Vec<str>
     needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
     let now = machine_time()
     let slow = now >= watch.due
     if slow { watch.due = now + 15000 }
     let busy: Set<str> = Set.new()
+    let wrote: Vec<str> = []
     for scope in remote_scopes(config) {
         let owner = work_owner(scope,50000000) ?? continue
         let pending = owner.file.journal.pending()
@@ -126,14 +140,18 @@ priv fn remote_pass(config: Access, mut watch: RemoteWatch, ended: Set<str> = Se
             if active.get_view(entry.child).is_some() { let _ = busy.insert(entry.child.clone()) }
             if slow || ended.contains(entry.child) || (watch.busy.contains(entry.child) && !busy.contains(entry.child)) { let _ = keys.insert(entry.parent.clone()) }
         }
+        let before = if keys.is_empty() { [] } else { outbox_hubs(config) }
         for key in keys.items_view() {
             let owned = scope.clone()
             owned.watch_owner = key.clone()
             // The store was busy. Try this child again on the next pass.
             if !dispatch_replay(owned) { watch.due = std.num.min(watch.due,now + 2000) }
         }
+        if keys.is_empty() { continue }
+        for (id,hub) in outbox_hubs(config) { if !before.contains((id.clone(),hub.clone())) { wrote.push(hub.clone()) } }
     }
     watch.busy = move busy
+    wrote
 }
 
 priv fn outbox_hold(config: Access) -> Option<ocdirlock.Held> needs { std.os.Libc,std.sys.Clock } {

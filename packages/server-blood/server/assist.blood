@@ -212,9 +212,13 @@ priv layer AssistGate(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
 priv fn assist_session(config: Access, id: str) -> Option<std.json.Value>
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
     if !context_available(config, id) { return .None }
-    let reply = work_read(config, id)
+    // Every chat gets them except one that works for another chat of this computer.
+    let any = config.clone()
+    any.related_work = true
+    let reply = work_read(any, id)
     if reply.status != 200 { return .None }
     let row = std.json.Value.parse(reply.body) ?? return .None
+    if ocsession.child(row) { return .None }
     if !context_field(context_field(row, "time"), "archived").is_null() ||
         !context_field(context_field(row, "revert"), "messageID").is_null() { return .None }
     .Some(move row)
