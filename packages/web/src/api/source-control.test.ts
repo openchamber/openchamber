@@ -111,6 +111,27 @@ describe('createWebSourceControlAPI', () => {
     runtimeFetchMock.mockResolvedValueOnce(Response.json({ error: 'GitHub rate limited' }, { status: 503 }));
     await expect(api.referencesAcross?.([readContext], { kind: 'issue' })).rejects.toThrow('GitHub rate limited');
   });
+  it('routes a machine project\'s across-search to its machine with a machine directory query', async () => {
+    const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
+    const machineDirectory = '/nodes/a1b2c3d4e5f6/srv/app';
+    const machineContext = { ...readContext, directory: machineDirectory };
+    runtimeFetchMock.mockResolvedValueOnce(Response.json({ items: [], cursor: null, hasMore: false, total: 0, repositories: [] }));
+    await api.referencesAcross?.([machineContext], { kind: 'issue' });
+    const [path, init] = runtimeFetchMock.mock.calls.at(-1) ?? [];
+    expect(path).toBe('/api/source-control/github/references/across');
+    expect(String(init?.query)).toContain(`directory=${encodeURIComponent(machineDirectory)}`);
+  });
+  it('posts a machine project\'s read-cache refresh with the directory query', async () => {
+    const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
+    runtimeFetchMock.mockResolvedValueOnce(Response.json({ ok: true }));
+    await api.refreshProviderReads(readContext, { lists: true, directory: '/nodes/a1b2c3d4e5f6/srv/app' });
+    const [path, init] = runtimeFetchMock.mock.calls.at(-1) ?? [];
+    expect(path).toBe('/api/source-control/github/read-cache/refresh');
+    expect(String(init?.query)).toContain('directory=%2Fnodes%2Fa1b2c3d4e5f6%2Fsrv%2Fapp');
+    runtimeFetchMock.mockResolvedValueOnce(Response.json({ ok: true }));
+    await api.refreshProviderReads(readContext, { item: { owner: 'acme', repo: 'app', number: 7 }, directory: '/nodes/a1b2c3d4e5f6/srv/app' });
+    expect(String(runtimeFetchMock.mock.calls.at(-1)?.[1]?.query)).toContain('scope=item&owner=acme&repo=app&number=7&directory=%2Fnodes%2Fa1b2c3d4e5f6%2Fsrv%2Fapp');
+  });
   it('rejects failed and malformed transport configuration responses without retry or an applied empty binding', async () => {
     const intent = { directory: '/repo', expectedRepositoryId: 'repo_one', expectedRevision: 0,
       expectedConfigRevision: 'config_one', expectedFetchFingerprint: 'fetch', expectedPushFingerprint: 'push',

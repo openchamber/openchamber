@@ -1,9 +1,8 @@
-import { machineCheckoutAt, machineProjectAt } from "@/lib/locations/machineProjectAt"
+import { machineCheckoutAt, machineProjectAt, resolveProjectAt } from "@/lib/locations/machineProjectAt"
 import { isDirectoryOffline } from "@/lib/locations/liveness"
 import { nodeIdOfLocation } from "@/lib/locations/location"
 import { nodeMarkOf, useNodesStore } from "@/lib/locations/nodes-store"
 import { normalizePath } from "@/lib/pathNormalization"
-import { resolveProjectForSessionDirectory } from "@/lib/projectResolution"
 import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore"
 import { isSplitByComputer, useSessionDisplayStore } from "@/stores/useSessionDisplayStore"
 import type { ProjectEntry } from "@/lib/api/types"
@@ -13,7 +12,7 @@ export const resolveDraftProjectForDirectory = (
   projects: ProjectEntry[],
   availableWorktreesByProject: Map<string, WorktreeMetadata[]>,
   directory: string | null,
-) => resolveProjectForSessionDirectory(projects, availableWorktreesByProject, directory) ?? machineProjectAt(directory)
+) => resolveProjectAt(projects, availableWorktreesByProject, directory)
 
 type LastUsedMachineArgs = {
   project: { id: string; path: string } | null

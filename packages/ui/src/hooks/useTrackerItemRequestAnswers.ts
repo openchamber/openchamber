@@ -1,12 +1,12 @@
 import React from 'react';
 
 import { useMobileAppActions } from '@/apps/mobileAppContext';
+import { resolveProjectAt } from '@/lib/locations/machineProjectAt';
 import { trackerTargetOfUrl, useShowTrackerItem } from '@/components/sourceBoard/openTrackerItem';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import type { SourceControlIdentity } from '@/lib/api/types';
 import { isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
 import { isCapacitorApp } from '@/lib/platform';
-import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import { useRepositoryUrlMatcher, type RepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { afterDelay } from '@/lib/timing/afterDelay';
@@ -80,7 +80,7 @@ const opensInPanel = (url: string, directory: string | null, urls: RepositoryUrl
   const target = trackerTargetOfUrl(url, urls, trackerUrls);
   if (!target) return false;
   if (target.source === 'tracker') return isTrackerConnected(useTrackerAuthStore.getState().entries[target.provider]);
-  return resolveProjectForSessionDirectory(useProjectsStore.getState().projects, useSessionUIStore.getState().availableWorktreesByProject, directory) !== null;
+  return resolveProjectAt(useProjectsStore.getState().projects, useSessionUIStore.getState().availableWorktreesByProject, directory) !== null;
 };
 
 export function useTrackerItemRequestAnswers(): void {
