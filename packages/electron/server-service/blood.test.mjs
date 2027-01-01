@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { launchBloodChild } from '../../server-blood/host/controller.mjs';
 import { desktopEnvironment, desktopShellEnvironment } from './blood.mjs';
 
 const launch = (source, platform = 'linux', options = {}) => desktopEnvironment(
@@ -109,4 +113,17 @@ test('the desktop server gets the account service the app was started with', () 
   } finally {
     names.forEach((name, i) => { if (saved[i] === undefined) delete process.env[name]; else process.env[name] = saved[i]; });
   }
+});
+
+test('a server that leaves before it is ready says why, without the key of the window', { skip: process.platform === 'win32' }, async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-start-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const binary = path.join(directory, 'server');
+  fs.writeFileSync(binary, '#!/bin/sh\necho "first" >&2\necho "Profile unavailable: window-key" >&2\nexit 78\n', { mode: 0o755 });
+  const lines = [];
+  await assert.rejects(
+    launchBloodChild({ binary, directory, onLine: (line) => lines.push(line) }, { desktopClientToken: 'window-key' }, () => ({})),
+    { message: 'Blood exited before startup completed (code 78): Profile unavailable: ***' },
+  );
+  assert.deepEqual(lines, ['first', 'Profile unavailable: ***']);
 });
