@@ -214,7 +214,7 @@ priv fn notice_channel(mut reports: Reports, req: http.Request, meta: http.Reque
     let access = ocnotify.Access { profile: config.profile.path.clone(), root: config.root.clone(), owner: true }
     let id = req.param(0) ?? ""
     if meta.route_id == 1764 {
-        let reply = reports.channels.disconnect(access,id)
+        let reply = store_held(config, CHANNELS_TURN, { => reports.channels.disconnect(access,id) })
         return json(reply.status,move reply.body)
     }
     let .Some(body) = notice_body(req) else { return problem(400,"Invalid JSON") }

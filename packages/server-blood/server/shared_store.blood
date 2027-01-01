@@ -36,3 +36,9 @@ priv fn store_wait(profile: str, name: str, wait_ms: u64) -> (i32, bool) needs {
 priv fn store_done(turn: i32) needs { std.os.Libc } {
     if turn >= 0 { ocdirlock.release(std.os.from_raw(turn)) }
 }
+
+priv fn store_held<T>(config: Access, name: str, work: () -> T) -> T needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let turn = store_turn(config.profile.path, name)
+    defer store_done(turn)
+    work()
+}

@@ -253,7 +253,7 @@ priv fn ext_channel_one(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         .Ok(_) => {},
         .Err(.Gone { code, message }) => if code == "NO_SERVICE" || code == "DISABLED" || code == "CANCELLED" { pages.with_mutex { mut p => p.extensions.duties.moved = true } }
             else { ext_channel_warn(pages, provider, "delivery failed (${if code.is_empty() { "error" } else { code.clone() }}): $message") },
-        .Err(.Refused { .. }) => if reports.with_mutex({ mut state => state.channels.refuse(provider, account.revision) }) {
+        .Err(.Refused { .. }) => if store_held(config, CHANNELS_TURN, { => reports.with_mutex({ mut state => state.channels.refuse(provider, account.revision) }) }) {
             ext_channel_warn(pages, provider, "its server refused the account's token; reconnect it in Settings → Integrations")
         },
         .Err(.Malformed { message }) => ext_channel_warn(pages, provider, "delivery failed (MALFORMED_PROVIDER_RESPONSE): $message"),
@@ -296,6 +296,8 @@ priv fn ext_channel_connect(config: Access, pages: std.sync.Shared<std.sync.Mute
     }
     ext_release(pages, "channel:$provider")
     let now = machine_time()
+    let turn = store_turn(config.profile.path, CHANNELS_TURN)
+    defer store_done(turn)
     reports.with_mutex { mut state => state.channels.finish(access, ticket, verified, now) }
 }
 

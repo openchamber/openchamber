@@ -73,7 +73,7 @@ priv fn instructions_linked(folder: str) -> bool needs { std.sys.Process, std.sy
 }
 
 // The saved setup of the project a folder belongs to, as GET /api/projects/{id}/config answers it.
-priv fn project_setup(config: Access, folder: str) -> std.json.Value needs { ProjectFiles, std.sys.Fs, std.os.Libc } {
+priv fn project_setup(config: Access, folder: str) -> std.json.Value needs { std.sys.Clock, ProjectFiles, std.sys.Fs, std.os.Libc } {
     let only = std.json.object()
     only.push("directory", .Str(folder.clone()))
     let place = service_place(config, only.finish()) catch { ServiceStop { .. } => return .Null }
@@ -83,7 +83,7 @@ priv fn project_setup(config: Access, folder: str) -> std.json.Value needs { Pro
     std.json.Value.parse(answer.body) ?? .Null
 }
 
-priv fn instructions_actions(config: Access, folder: str) -> bool needs { ProjectFiles, std.sys.Fs, std.os.Libc } {
+priv fn instructions_actions(config: Access, folder: str) -> bool needs { std.sys.Clock, ProjectFiles, std.sys.Fs, std.os.Libc } {
     let here = match std.os.target() { .Windows => "windows", .MacOs => "macos", _ => "linux" }
     let rows = project_setup(config, folder).get("projectActions") ?? .Null
     for i in 0..rows.len() {

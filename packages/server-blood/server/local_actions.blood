@@ -62,7 +62,7 @@ priv fn action_project(config: Access, folder: str) -> str needs { std.sys.Fs, s
 priv fn action_platform() -> str { match std.os.target() { .Windows => "windows", .MacOs => "macos", _ => "linux" } }
 
 // None when the folder belongs to no project.
-priv fn action_rows(config: Access, folder: str) -> Option<ActionList> needs { ProjectFiles, std.sys.Fs, std.os.Libc } {
+priv fn action_rows(config: Access, folder: str) -> Option<ActionList> needs { std.sys.Clock, ProjectFiles, std.sys.Fs, std.os.Libc } {
     let project = action_project(config, folder)
     if project.is_empty() { return .None }
     let setup = project_setup(config, project)
