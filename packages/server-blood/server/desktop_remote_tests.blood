@@ -48,7 +48,7 @@ test "the desktop window opens a machine it did not start, with that machine's o
         let made = store.create(ocpairing.NewClient { label: "Desktop", method: "password" })?
         let key = made.clientToken.clone()
         let id = (made.client.get("id") ?? .Null).as_str() ?? ""
-        let reg = octerminal.init("")
+        let reg = octerminal.init([])
         defer octerminal.release(move reg)
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()

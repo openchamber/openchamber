@@ -56,11 +56,11 @@ priv fn desktop_chat_routes(mut b: http.RouterBuilder) fails { http.RouteConflic
     b.add(http.Method.Options, "/api/session-knowledge/summary", 2418)?
     b.add(http.Method.Options, "/api/terminal/sessions", 2419)?
     b.add(http.Method.Options, "/api/terminal/shells", 2432)?
-    b.add(http.Method.Options, "/api/terminal/{id}", 2433)?
+    b.add(http.Method.Options, "/api/terminal/{id}", 2433, http.RoutePolicy { encoding: .Encoded })?
     b.add(http.Method.Options, "/api/terminal/create", 2434)?
-    b.add(http.Method.Options, "/api/terminal/{id}/resize", 2435)?
-    b.add(http.Method.Options, "/api/terminal/{id}/restart", 2436)?
-    b.add(http.Method.Options, "/api/terminal/{id}/appearance", 2437)?
+    b.add(http.Method.Options, "/api/terminal/{id}/resize", 2435, http.RoutePolicy { encoding: .Encoded })?
+    b.add(http.Method.Options, "/api/terminal/{id}/restart", 2436, http.RoutePolicy { encoding: .Encoded })?
+    b.add(http.Method.Options, "/api/terminal/{id}/appearance", 2437, http.RoutePolicy { encoding: .Encoded })?
     b.add(http.Method.Options, "/api/terminal/touch", 2438)?
     b.add(http.Method.Options, "/api/terminal/force-kill", 2439)?
     b.add(http.Method.Options, "/api/sessions/{id}/view", 2421)?

@@ -140,3 +140,42 @@ export class Line {
   // `rude` drops the line as a phone does that lost its network.
   close(rude = false) { if (rude) this.socket.destroy(); else { this.send(Buffer.from([3, 232]), 8); setTimeout(() => { this.socket.destroy(); }, 200); } }
 }
+
+// An event stream over HTTP. Its events are the data lines.
+export class Stream {
+  events: string[] = [];
+  status = 0;
+  ended = false;
+  readonly ready: Promise<void>;
+  private rest = '';
+  private socket: net.Socket;
+  constructor(port: number, target: string, headers: Record<string, string>) {
+    this.socket = net.connect(port, '127.0.0.1');
+    this.socket.write(`GET ${target} HTTP/1.1\r\n${Object.entries({ host: `127.0.0.1:${port}`, accept: 'text/event-stream', ...headers }).map(([name, value]) => `${name}: ${value}\r\n`).join('')}\r\n`, 'latin1');
+    this.ready = new Promise((done) => {
+      this.socket.on('data', (piece) => {
+        this.rest += piece.toString();
+        this.status ||= Number(/^HTTP\/1\.1 (\d+)/.exec(this.rest)?.[1] ?? 0);
+        if (this.status) done();
+        for (let end = this.rest.indexOf('\n\n'); end >= 0; end = this.rest.indexOf('\n\n')) {
+          const data = /(?:^|\n)data: (.*)/.exec(this.rest.slice(0, end))?.[1];
+          if (data) this.events.push(data);
+          this.rest = this.rest.slice(end + 2);
+        }
+      });
+      this.socket.on('error', () => { done(); });
+      this.socket.on('close', () => { this.ended = true; done(); });
+      setTimeout(done, 5000);
+    });
+  }
+  async next(type: string | undefined, ms: number): Promise<Record<string, unknown> | undefined> {
+    for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(10)) {
+      while (this.events.length > 0) {
+        const event = JSON.parse(this.events.shift() as string) as Record<string, unknown>;
+        if (event.type !== 'openchamber:heartbeat' && (!type || event.type === type)) return event;
+      }
+    }
+    return undefined;
+  }
+  close() { this.socket.destroy(); }
+}

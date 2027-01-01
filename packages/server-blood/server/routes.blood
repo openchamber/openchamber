@@ -111,11 +111,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Patch, "/api/passkeys/{id}", 207, options)?
         b.add(http.Method.Delete, "/api/passkeys/{id}", 208)?
         b.add_with_plan(http.Method.Get, "/api/git/status", 4, .Worker { max_bytes: .Some(0) })?
-        b.add_with_plan(http.Method.Get, "/api/terminal/sessions", 5, .Worker { max_bytes: .Some(0) })?
-        b.add_with_plan(http.Method.Post, "/api/terminal/create", 6, .Worker { max_bytes: .Some(524288) })?
-        b.add_with_plan(http.Method.Post, "/api/terminal/{id}/resize", 7, .Buffer { max_bytes: .Some(8192) })?
-        b.add(http.Method.Delete, "/api/terminal/{id}", 8)?
-        b.add(http.Method.Get, "/api/terminal/ws", 9)?
+        terminal_routes(mut b)?
         b.add_with_plan(http.Method.Get, "/api/dev-servers", 831, .Worker { max_bytes: .Some(0) })?
         b.add(http.Method.Get, "/api/dev-tunnel", 832)?
         b.add(http.Method.Options, "/api/dev-servers", 833)?
@@ -132,11 +128,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         voice_read_routes(mut b)?
         voice_speech_routes(mut b)?
         b.add_with_plan(http.Method.Post, "/api/dictation/tts/speak", 443, .Worker { max_bytes: .Some(1048576) })?
-        b.add_with_plan(http.Method.Post, "/api/terminal/{id}/restart", 11, .Worker { max_bytes: .Some(8192) })?
-        b.add_with_plan(http.Method.Post, "/api/terminal/{id}/appearance", 12, .Buffer { max_bytes: .Some(8192) })?
-        b.add(http.Method.Get, "/api/terminal/shells", 840)?
-        b.add_with_plan(http.Method.Post, "/api/terminal/touch", 841, .Buffer { max_bytes: .Some(65536) })?
-        b.add_with_plan(http.Method.Post, "/api/terminal/force-kill", 842, .Buffer { max_bytes: .Some(65536) })?
         let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
         b.add_with_plan(http.Method.Get, "/api/diagnostics/local-files", 811, read)?
         b.add_with_plan(http.Method.Get, "/api/diagnostics/opencode-load", 812, read)?
@@ -209,7 +200,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         discovery_routes(mut b)?
         file_open_routes(mut b)?
         b.add_with_plan(http.Method.Get, "/api/fs/directory-stat", 1706, read)?
-        b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/markdown-image-grants", 655, .Worker { max_bytes: .Some(262144) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/markdown-image-grants", 655, .Worker { max_bytes: .Some(2097152) })?
         let change = http.RoutePolicy { max_body: .Some(FILE_BODY), body_plan: .Worker { max_bytes: .Some(FILE_BODY) } }
         b.add(http.Method.Post, "/api/fs/write", 1700, change)?
         b.add(http.Method.Post, "/api/fs/create", 1701, change)?
@@ -295,7 +286,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Post, "/api/tracked-items/interest", 871, .Buffer { max_bytes: .Some(131072) })?
         b.add_with_plan(http.Method.Post, "/api/tracked-items/presence", 872, .Buffer { max_bytes: .Some(131072) })?
         b.add_with_plan(http.Method.Post, "/api/tracked-items/refresh", 873, .Buffer { max_bytes: .Some(131072) })?
-        b.add_with_plan(http.Method.Post, "/api/browser-control/active", 650, .Buffer { max_bytes: .Some(4096) })?
+        b.add_with_plan(http.Method.Post, "/api/browser-control/active", 650, .Buffer { max_bytes: .Some(1048576) })?
         view_routes(mut b)?
         standalone_routes(mut b)?
         b.add_with_plan(http.Method.Post, "/api/openchamber/node/agent-action", 183, write)?
@@ -907,7 +898,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                 let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
                 if local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") &&
                     !restore_browser(if old_signin(req, config) && fields.get("cookie").is_some() { forward_without_authorization(fields) } else { fields.clone() },
-                        config, mut current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832) {
+                        config, mut current, event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832) {
                     return http.ExchangeHeadVerdict.Reply(problem(401, "Authentication required"))
                 }
             }
@@ -931,8 +922,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if !folder_away(request_folder(req)) && !file_here(req, config) && project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
             let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
             let ticket_fields = if cookie_wins { forward_without_authorization(fields) } else { fields.clone() }
-            let grant = session.with { mut current => browser_grant(ticket_fields, current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832, started) }
-            if (space_route(_meta.route_id) || (_meta.route_id >= 441 && _meta.route_id <= 443) || _meta.route_id == 831 || _meta.route_id == 832) && grant.is_none() && key.is_none() && !authorized(fields, scope.token) &&
+            let grant = session.with { mut current => browser_grant(ticket_fields, current, event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832, started) }
+            if (space_route(_meta.route_id) || (_meta.route_id >= 441 && _meta.route_id <= 443) || ((_meta.route_id == 831 || _meta.route_id == 832) && !file_here(req, scope))) && grant.is_none() && key.is_none() && !authorized(fields, scope.token) &&
                 !node_preview_paired(req, scope) {
                 return .Reply(problem(401, "Authentication required"))
             }
@@ -1031,7 +1022,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if (_meta.route_id == 341 || _meta.route_id == 343 || (_meta.route_id == 1783 && (status < 300 || status == 416))) && head.headers.get("content-security-policy").is_some() {
             head.headers.set("access-control-allow-origin", "null") ?? ()
         }
-        if !file_free_route(_meta.route_id) && (machine_action(_meta.route_id) || node_satellite_route(_meta.route_id) || _meta.route_id == 654 || _meta.route_id == 13 || extension_route(_meta.route_id) || git_net_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
+        if !file_free_route(_meta.route_id) && (machine_action(_meta.route_id) || node_satellite_route(_meta.route_id) || _meta.route_id == 13 || extension_route(_meta.route_id) || git_net_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
             _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || repo_route(_meta.route_id) || git_diff_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50) {
             head.headers.set("cache-control", if _meta.route_id == 100 && status == 200 { "no-cache" } else { "no-store" }) ?? ()
         }
@@ -1224,7 +1215,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             return .Reply(problem(503, "Git worker unavailable"))
         }
         if octerminal.owns(path) {
-            return terminal(req, reg, config.root, browser)
+            if meta.route_id == 9 && req.head.is_upgrade() { return upgrade(req, browser + 1) }
+            return proxy(req, config, path)
         }
         if proxy_route(req, path) {
             let outcome = proxy(req, config, path)

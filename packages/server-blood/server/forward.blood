@@ -727,7 +727,7 @@ priv fn forward_enterprise(req: http.Request, config: Access, path: str) -> Opti
     // An address that cannot be read part by part, such as one with dots, is refused as it was sent.
     let sent = std.text.from_utf8_slice(req.path()) ?? ""
     if forward_credential_list(req.method(), path) || forward_route_segments(sent) is .None && forward_credential_list(req.method(), sent) {
-        return .Some(json(403, r#"{"error":"OpenChamber does not hand stored provider keys to clients.","code":"credential_list_refused"}"#))
+        return .Some(file_said(403, r#"{"error":"OpenChamber does not hand stored provider keys to clients.","code":"credential_list_refused"}"#))
     }
     if req.method() != http.Method.Post { return .None }
     let segments = forward_route_segments(path)

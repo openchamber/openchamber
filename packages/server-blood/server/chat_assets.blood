@@ -12,20 +12,24 @@ priv fn chat_get(config: Access, lookup: occhatassets.Lookup) -> occaller.Reply 
 priv fn chat_post(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Response needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-    if refusal(config, config.root, false) is .Some(response) { return response }
+    if folder_fixed(config) && refusal(config, config.root, false) is .Some(response) { return response }
     let session = req.param(0) ?? return problem(400, "Invalid session")
     let body = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid JSON")
     let batch = occhatassets.Grants.new()
     let reply = occhatassets.post(session, body, { directory =>
+        if !folder_fixed(config) {
+            let place = workplace_checked(config, directory)
+            return occhatassets.Directory { path: place.directory.clone(), error: place.error.clone() }
+        }
         if ocdirlock.wire(directory) == config.root { occhatassets.Directory { path: config.root.clone() } }
         else { occhatassets.Directory { error: "Invalid directory" } }
     }, { lookup => chat_get(config, lookup) }, mut batch, machine_time())
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
-    if refusal(config, config.root, false) is .Some(response) { return response }
+    if folder_fixed(config) && refusal(config, config.root, false) is .Some(response) { return response }
     if reply.status == 200 {
         pages.with_mutex { mut p => occhatassets.commit(mut p.chat_grants, batch, machine_time()) }
     }
-    call_reply(move reply)
+    file_said(reply.status, reply.body)
 }
 
 // Queue only on current windows and matching session-scoped tool streams.

@@ -65,7 +65,7 @@ test "a browser request reaches the viewers of its session, and only a capable o
                 view_drivers(p.tool_streams,mut drivers)
                 let mail = std.sync.Shared.new_mutex(Vec.new<(str,str)>())
                 defer mail.release_mutex()
-                provide { BrowserEvents(drivers,mail), BrowserFiles("/p"), BrowserUrl } {
+                provide { BrowserEvents(drivers,mail), BrowserFiles("/p",""), BrowserUrl } {
                     let command = ocbrowser.Command { action: action.clone(), input: std.json.Value.parse(r#"{"url":"http://127.0.0.1:1/"}"#)?, directory: "/p", session: VIEW_SESSION.clone() }
                     let .Ok(ticket) = broker.start(command,0,false) else { assert false; return }
                     let body = "{\"requestId\":\"${ticket.id}\",\"sessionId\":\"ses_second00\",\"action\":\"$action\"}"
@@ -240,7 +240,8 @@ test "only a paired hub redeems a grant on the machine, until its pairing ends" 
             told(app.call(ask.clone()),401,"error")
             told(app.call(view_req(.Post,plan,"",peer)),403,"no grant")
             told(app.call(http.TestReq.post(plan.replace(VIEW_SESSION,"ses_second00")).host("localhost:4321").body_json("{\"grant\":\"$key\"}").bearer(peer)),403,"no grant")
-            told(app.call(view_req(.Post,claim,root,peer)),400,"no_transit")
+            // A window is asked for by its session, so a folder in the query changes nothing.
+            told(app.call(view_req(.Post,claim,root,peer)),299,"here")
             told(app.call(view_req(.Post,claim,"",peer)),299,"here")
             told(app.call(view_req(.Post,claim,"",CREATE_TOKEN)),401,"error")
             // The grant is good: the plan itself no longer exists here.

@@ -162,7 +162,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         let followed = provide { std.sys.Env.Fixed(scm_env.clone()) } { satellite_create(req,meta,config,pages) }
         if move followed is .Some(answer) { return move answer }
         let paired_read = false
-        if node_project_read(req) || node_background(meta.route_id) {
+        if (node_project_read(req) || node_background(meta.route_id)) && !file_here(req, config) {
             let auth = req.header("authorization") ?? ""
             if auth.starts_with("Bearer oc_client_") && !local_client_token(auth,config,pages) &&
                 device_key(auth,config,relayed(req,config)).is_none() {
@@ -219,7 +219,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if meta.route_id == 2213 { return provider_disabled(config) }
         if provider_account_route(meta.route_id) { return provider_account_request(req, meta, config, pages, renewals) }
         // A hub that copies a project names a registered one, which the scope below checks.
-        if file_here(req, config) && !(meta.route_id == 1709 && file_object(req).get_view("projectTransfer").is_some()) {
+        if file_free_route(meta.route_id) && file_here(req, config) && !(meta.route_id == 1709 && file_object(req).get_view("projectTransfer").is_some()) {
             return file_answer(req, meta, config, pages, names, file_owner, opener, scm_env)
         }
         // From here on the folder of the request, which a chat can decide too.

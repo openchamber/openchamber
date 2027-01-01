@@ -119,12 +119,12 @@ priv layer ProjectRequest(config: Access): http.App needs { std.sys.Fs, std.os.L
 priv fn project_requests(config: Access, parent: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.test.Asserts } {
     provide { ProjectRequest(config) } {
         let raw = std.bytes.Bytes.new()
-        raw.push_str("GET /api/fs/read?path=marker HTTP/1.1\r\nHost: localhost\r\nx-opencode-directory: $parent/caf")
+        raw.push_str("GET /api/fs/read?path=$parent/caf%C3%A9%252F/marker HTTP/1.1\r\nHost: localhost\r\nx-opencode-directory: $parent/caf")
         raw.push_byte(233)
         raw.push_str("%2F\r\n\r\n")
         let files = http.call_raw(raw.view_of(), http.Config {})
         assert files.status == 200 && std.text.from_utf8_lossy(files.body) == "second"
-        let first = http.call_req(http.TestReq.get("/api/fs/read?path=marker&directory=${config.root}"))
+        let first = http.call_req(http.TestReq.get("/api/fs/read?path=${config.root}/marker&directory=${config.root}"))
         assert first.status == 200 && std.text.from_utf8_lossy(first.body) == "first"
         let status = http.call_req(http.TestReq.get("/api/git/status?directory=$parent%2Fcaf%C3%A9%252F"))
         assert status.status == 200 && std.text.from_utf8_lossy(status.body) == "$parent/café%2F"
@@ -206,7 +206,7 @@ test "a browser directory and its encoded query choose the same confirmed folder
             assert !std.sys.Fs.exists("$second/session-next")?
             provide { ProjectRequest(config) } {
                 std.sys.write_text("$leaf/marker", "default")?
-                let opened = http.call_req(http.TestReq.get("/api/fs/read?path=marker&directory=$leaf"))
+                let opened = http.call_req(http.TestReq.get("/api/fs/read?path=$leaf/marker&directory=$leaf"))
                 assert opened.status == 200 && std.text.from_utf8_lossy(opened.body) == "default"
                 assert http.call_req(http.TestReq.get("/api/fs/list?directory=${projects.path()}%2Fcaf%C3%A9%252F")).status == 200
                 for route in ["/api/git/status", "/api/config/plugins", "/api/plugin"] {
@@ -238,9 +238,9 @@ test "a browser directory and its encoded query choose the same confirmed folder
             assert knowledge_root(project_for_folder(config, target)) == relocated
             std.sys.write_text("$target/marker", "moved")?
             provide { ProjectRequest(config) } {
-                let opened = http.call_req(http.TestReq.get("/api/fs/read?path=marker&directory=$target"))
+                let opened = http.call_req(http.TestReq.get("/api/fs/read?path=$target/marker&directory=$target"))
                 assert opened.status == 200 && std.text.from_utf8_lossy(opened.body) == "moved"
-                assert http.call_req(http.TestReq.get("/api/fs/read?path=marker&directory=$leaf")).status == 200
+                assert http.call_req(http.TestReq.get("/api/fs/read?path=$leaf/marker&directory=$leaf")).status == 200
             }
             chat_learn(mut places, "ses_moved", target, "")
             assert chat_home(places, config, [root.clone()], "ses_moved", 0) == .In(target.clone())

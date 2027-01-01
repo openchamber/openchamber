@@ -174,15 +174,20 @@ priv fn web_sign_in(rules: WebRules, ask: WebAsk, move res: http.Response) -> ht
     if rules.ended.is_empty() { out } else { out.with_header("X-Oc-Signed-Out", "1") }
 }
 
+priv fn web_tagged(move res: http.Response) -> http.Response {
+    let hash = std.enc.base64_str(std.crypto.sha1(res.body.as_bytes()), .StandardNoPad)
+    let size = res.body.len()
+    res.with_header("ETag", "W/\"${web_hex(size)}-$hash\"")
+}
+
 // Everything that needs the whole body: res.send() of Express, then compression.
 priv fn web_reply(rules: WebRules, ask: WebAsk, move given: http.Response, gzip_cap: u64) -> http.Response {
+    if given.header("x-oc-bare").is_some() { return given }
     let res = web_sign_in(rules, ask, move given)
     if res.body is .SizedEmpty(_) || res.body.is_empty() || res.status < 200 || res.status == 304 { return res }
     if res.header("etag").is_none() && res.header("content-range").is_none() && res.header("content-encoding").is_none() &&
         res.header("x-oc-no-etag").is_none() {
-        let hash = std.enc.base64_str(std.crypto.sha1(res.body.as_bytes()), .StandardNoPad)
-        let size = res.body.len()
-        res = res.with_header("ETag", "W/\"${web_hex(size)}-$hash\"")
+        res = web_tagged(move res)
     }
     // A file the handler streams itself is never asked whether it is still fresh.
     if ask.read && !ask.reload && !ask.known.is_empty() && res.header("x-oc-no-etag").is_none() && res.status < 300 && web_known(ask.known, res.header("etag") ?? "") {
@@ -275,6 +280,11 @@ priv fn web_cors(rules: WebRules, ask: WebAsk, forwarded: bool, mut headers: htt
 }
 
 priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.ResponseHead) {
+    // The refusal of a socket leaves as it is.
+    if head.headers.get("x-oc-bare").is_some() {
+        head.headers.remove("x-oc-bare")
+        return
+    }
     head.headers.set("x-robots-tag", "noindex, nofollow") ?? ()
     if !ask.path.starts_with("/api/preview/proxy/") {
         // A handler that set its own value meant it.
@@ -296,7 +306,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 // Addresses whose handler reads its body the way express.json gave it. A group
 // joins once its handlers were compared: some refuse a body they do not expect.
 priv fn web_json(route: u32) -> bool {
-    (file_free_route(route) && route != 1705) || route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775
+    (file_free_route(route) && route != 1705) || (terminal_route(route) && route != 9) || (page_route(route) && route >= 650 && route <= 655) || route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775
 }
 
 priv fn web_json_typed(kind: str) -> bool { kind.split(";")[0].trim().eq_ignore_ascii_case("application/json") }
@@ -383,11 +393,18 @@ priv fn web_form(text: str) -> str {
     out.finish().encode()
 }
 
+// The limits of express.json. The server itself reads a little further, or it would answer in its own words.
+priv fn web_limit(route: u32) -> u64 {
+    if route == 650 || route == 651 { 4096 } else if route == 655 { 262144 } else if route == 652 { 2097152 }
+    else if terminal_route(route) { 1048576 } else { 18446744073709551615 }
+}
+
 // Gives the handler what express.json would: no byte order mark, every key
 // once. The settings save treats a missing body as {}, the others let their
 // schema refuse it. Broken JSON never reaches a handler.
 priv fn web_body(mut req: http.Request) -> Option<http.Response> {
     if !web_json(req.route_id) { return .None }
+    if req.body_bytes().len > web_limit(req.route_id) { return .Some(web_broken(413)) }
     let kind = req.header("content-type") ?? ""
     if kind.split(";")[0].trim().eq_ignore_ascii_case("application/x-www-form-urlencoded") {
         web_put_body(mut req, web_form(std.text.from_utf8_lossy(req.body_bytes())))

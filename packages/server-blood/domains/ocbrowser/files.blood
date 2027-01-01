@@ -8,6 +8,16 @@ pub service Files {
     fn save(directory: str, machine_root: Option<str>, label: str, base64: str, mime: str) -> Result<str, str>;
 }
 
+// Number() of JavaScript, as far as it names a place in a list: "01", "1.0", "1e0" and even " ".
+priv fn place(given: str) -> Option<u64> {
+    let text = ""
+    std.enc.push_percent_decode(mut text,given) ?? return .None
+    text = text.trim()
+    if text.is_empty() { return .Some(0) }
+    let n = std.num.parse_f64(text) ?? return .None
+    if n >= 0.0 && n <= 1000.0 && n.to_u64().to_f64() == n { .Some(n.to_u64()) } else { .None }
+}
+
 priv struct Upload {
     priv files: Vec<Vec<u8>>
     priv expires: u64
@@ -52,7 +62,7 @@ priv fn upload(mut b: Broker, c: Command, now: u64) -> Result<std.json.Value, Ou
             return .Err(bad("$name is outside this session's folder and $temp; only files there can be uploaded"))
         }
         match Files.read_regular(real,remaining) {
-            .Err(reason) => { return .Err(bad(reason)) },
+            .Err(reason) => { return .Err(bad(if reason.is_empty() { "$name is not a file" } else { reason.clone() })) },
             .Ok(bytes) => {
                 if bytes.len() > remaining { return .Err(bad("The files are larger than an upload may be (25 MB together)")) }
                 remaining -= bytes.len()
@@ -82,9 +92,9 @@ priv fn capture(p: Pending, data: std.json.Value, remote: bool) -> Outcome needs
     if machine && p.directory.is_empty() { return bad("A capture needs the session folder") }
     let root: Option<str> = if machine { .Some(p.directory.clone()) } else { .None }
     let image = raw(data,"base64")
-    if image.is_empty() { return bad("The browser returned no image") }
+    if image.is_empty() { return Outcome { status: 500, error: "The browser returned no image" } }
     match Files.save(directory,root,p.label,image,raw(data,"mime")) {
-        .Err(reason) => bad(reason),
+        .Err(reason) => Outcome { status: 500, error: reason },
         .Ok(path) => {
             let result = std.json.object()
             result.push("hint",.Str("Write ![]($path) in your reply to show this image to the user; it is rendered under your message."))

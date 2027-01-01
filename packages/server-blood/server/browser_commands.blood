@@ -44,13 +44,30 @@ priv layer BrowserEvents(windows: Vec<ocbrowser.Client>, mail: std.sync.Shared<s
     }
 }
 
+// What a browser writes for characters an address cannot hold as they are.
+priv fn browser_spelled(value: str) -> str {
+    let start = value.find("://") ?? return value.clone()
+    let host = start + 3
+    while host < value.len() && value.byte(host) != 47 && value.byte(host) != 63 && value.byte(host) != 35 { host += 1 }
+    let out = value[0..host].clone()
+    let query = false
+    for i in host..value.len() {
+        let c = value.byte(i)
+        if c == 63 || c == 35 { query = true }
+        if c <= 32 || c == 34 || c == 60 || c == 62 || c >= 127 || (!query && (c == 96 || c == 123 || c == 125)) {
+            out.push("%${std.text.ascii_upper_str(std.enc.hex_str([c]))}")
+        } else if c == 92 && !query { out.push("/") } else { out.push(value[i..i + 1]) }
+    }
+    out
+}
+
 priv layer BrowserUrl: ocbrowser.Url {
     fn canonical_http(value: str) -> Result<str,str> {
         let invalid = "url must be an absolute http(s) URL"
         let colon = value.find(":") ?? return .Err(invalid)
         let scheme = std.text.ascii_lower_str(value[0..colon].clone())
         if scheme != "http" && scheme != "https" { return .Err("url must use http or https") }
-        let url = "$scheme${value[colon..value.len()]}"
+        let url = "$scheme${browser_spelled(value[colon..value.len()].clone())}"
         let parts = url.split("#")
         let parsed = http.parse_url(parts[0]) ?? return .Err(invalid)
         let port = if (scheme == "http" && parsed.port == 80) || (scheme == "https" && parsed.port == 443) {
@@ -80,38 +97,60 @@ priv fn browser_slug(label: str) -> str {
     if out.is_empty() { "page" } else { move out }
 }
 
-priv layer BrowserFiles(root: str): ocbrowser.Files needs { std.os.Libc, std.sys.Random, std.sys.Clock } {
-    fn temp_root() -> str { "" }
+// The temp folder of os.tmpdir(), where OpenCode leaves files an agent may upload.
+priv fn browser_temp(config: Access) -> str {
+    if folder_fixed(config) { return "" }
+    for name in ["TMPDIR","TMP","TEMP"] {
+        let dir = occapabilities.found(config.shell_env,name) ?? ""
+        if !dir.is_empty() { return "${if dir.len() > 1 && dir.ends_with("/") { dir[0..dir.len()-1].clone() } else { dir }}/opencode" }
+    }
+    "/tmp/opencode"
+}
+
+priv fn browser_root(config: Access) -> str { if folder_fixed(config) { config.root.clone() } else { "" } }
+
+// `root` is the only folder of a server that serves one, else empty.
+priv layer BrowserFiles(root: str, temp: str): ocbrowser.Files needs { std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } {
+    fn temp_root() -> str { temp.clone() }
     fn realpath(path: str) -> Option<str> {
-        if path == root { return .Some(root.clone()) }
-        let info = ocfiles.stat(root,path) ?? return .None
-        .Some(info.path)
+        let real = node_realpath(path) catch { FileFault { .. } => return .None }
+        if root.is_empty() || path_under(real,root) { .Some(real) } else { .None }
     }
     fn read_regular(real: str, remaining: u64) -> Result<Vec<u8>,str> {
-        let bytes = ocfiles.read(root,real,remaining) catch {
-            e => return .Err(if e == .TooLarge { "The files are larger than an upload may be (25 MB together)" } else { "$real is not a file" }),
+        let bytes = ocfiles.read(ocdirlock.top(real),real,remaining) catch {
+            e => return .Err(if e == .TooLarge { "The files are larger than an upload may be (25 MB together)" } else { "" }),
         }
         .Ok(move bytes)
     }
     fn token() -> str { std.enc.base64_str(std.sys.Random.bytes(24) ?? return "",.UrlNoPad) }
     fn save(directory: str, machine_root: Option<str>, label: str, base64: str, mime: str) -> Result<str,str> {
-        if directory != root || (machine_root ?? root.clone()) != root { return .Err("The capture must stay inside the session folder") }
+        let failure = "Cannot save the screenshot"
+        if !root.is_empty() && directory != root { return .Err("The capture must stay inside the session folder") }
+        if machine_root is .Some(given) {
+            let inner = node_realpath(given) catch { FileFault { .. } => return .Err(failure) }
+            let target = node_realpath(directory) catch { FileFault { .. } => return .Err(failure) }
+            if !path_under(target,inner) { return .Err("The capture must stay inside the session folder") }
+        }
         let bytes = std.enc.base64_decode_vec(base64,.Standard) ?? return .Err("The browser returned no image")
         let ext = if mime == "image/png" { "png" } else if mime == "image/webp" { "webp" } else { "jpg" }
-        let stamp = std.time.format_rfc3339(std.sys.Clock.wall()).replace(":","-").replace(".","-").replace("Z","")
+        let now = std.sys.Clock.wall()
+        let part = "${1000 + now.ns / 1000000 % 1000}"
+        let stamp = "${std.time.format_rfc3339(now)[0..19].clone().replace(":","-")}-${part[1..4]}"
         let name = "${browser_slug(label)}-$stamp.$ext"
-        let failure = "Cannot save the screenshot"
-        let folder = ocdirlock.placed(root,".openchamber/screenshots") ?? return .Err(failure)
-        let dir = agent_dir(folder) ?? return .Err(failure)
+        let folder = ocdirlock.joined(directory,".openchamber/screenshots")
+        folder_made(folder) catch { FileFault { .. } => return .Err(failure) }
+        let real = node_realpath(folder) catch { FileFault { .. } => return .Err(failure) }
+        if machine_root.is_some() && !path_under(real,node_realpath(directory) ?? "") { return .Err("The capture must stay inside the session folder") }
+        let dir = agent_dir(real) ?? return .Err(failure)
         defer dir.close_quiet()
         let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
-        let fd = dir.open_at_bytes(std.bytes.of_str(name),flags,0o600) ?? return .Err(failure)
+        let fd = dir.open_at_bytes(std.bytes.of_str(name),flags,if machine_root.is_some() { 0o600 } else { 0o666 }) ?? return .Err(failure)
         defer std.os.close_quiet(move fd)
         if (try std.os.write_all(fd,bytes)).is_err() {
             dir.unlink_at(name,0) ?? ()
             return .Err(failure)
         }
-        .Ok("${folder[root.len()+1..folder.len()]}/$name")
+        .Ok(".openchamber/screenshots/$name")
     }
 }
 
@@ -247,7 +286,8 @@ priv fn control_tick(mut p: Pages, notices: Vec<str>, scheduled: Vec<ScheduleNot
 
 priv fn browser_stream(meta: http.RequestMeta, req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Outcome needs { http.SseHub, std.sys.Random, std.sys.Clock } {
-    let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Abort)
+    let id = memory_uuid()
+    if id.is_empty() { return .Abort }
     let args = parameters(req) ?? return .Reply(problem(400,"Invalid query"))
     let capable = false
     let fields = request_headers(req) ?? return .Abort
@@ -261,23 +301,18 @@ priv fn browser_stream(meta: http.RequestMeta, req: http.Request, config: Access
         if key == URL_KEY { account_owner = false }
         if key == "heartbeat" { interval = std.num.clamp(std.num.parse_u64(value.trim()) ?? 25000,15000,30000) }
     }
-    // A device sees what a browser sees. It cannot answer the owner's callbacks.
-    let web = pages.with_mutex { mut p => if p.calls.lookup(meta.conn_id.slot) is .Some(ticket) { ticket.browser != 0 } else { true } }
-    if web && capable { return .Reply(problem(401,"Authentication required")) }
     if !http.SseHub.subscribe(meta.conn_id,id) { return .Reply(problem(503,"Too many browser connections")) }
     let opened = std.sys.Clock.now()
-    let ready = "{\"type\":\"openchamber:event-stream-ready\",\"properties\":{\"connectionId\":\"$id\",\"connectedAt\":${machine_time()}}}"
+    let ready = "{\"type\":\"openchamber:event-stream-ready\",\"properties\":{\"connectedAt\":${machine_time()},\"connectionId\":\"$id\"}}"
     if !http.SseHub.push_to(meta.conn_id,http.SseFrame.data(ready)) { return .Abort }
     pages.with_mutex { mut p =>
         let ns = interval * 1000000
         let revision = p.browser_commands.context_revision
         p.browser_commands.beats.insert(meta.request_id, ControlBeat { conn: meta.conn_id, connection_id: id.clone(), interval: ns, account_owner,
             opened, due: opened + ns, context_revision: revision })
-        // Even a display-only broker client receives browser.open and needs bearer-only callbacks.
-        if !web {
-            let _ = browser_drivers(mut p.browser_commands)
-            p.browser_commands.clients.insert(id.clone(),capable)
-        }
+        // One that only shows pages still receives browser.open.
+        let _ = browser_drivers(mut p.browser_commands)
+        p.browser_commands.clients.insert(id.clone(),capable)
     }
     .Sse { head: http.ResponseHead.sse() }
 }
@@ -285,7 +320,7 @@ priv fn browser_stream(meta: http.RequestMeta, req: http.Request, config: Access
 priv fn browser_now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
 
 priv fn browser_callbacks(meta: http.RequestMeta, req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    origin: ocbrowser.Origin = .Local) -> http.Outcome needs { http.SseHub, std.sys.Random, std.sys.Clock, std.os.Libc } {
+    origin: ocbrowser.Origin = .Local) -> http.Outcome needs { http.SseHub, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if meta.route_id == 407 { return browser_stream(meta,req,config,pages) }
     let path = std.text.from_utf8_slice(req.path()) ?? return .Abort
     let body = std.text.from_utf8_slice(req.body_bytes()) ?? return .Reply(problem(400,"A JSON body is required"))
@@ -298,7 +333,7 @@ priv fn browser_callbacks(meta: http.RequestMeta, req: http.Request, config: Acc
         let broker = std.mem.replace(mut p.browser_commands.broker,.None) ?? ocbrowser.Broker.new(epoch)
         let now = browser_now()
         for done in broker.tick(now) { p.browser_commands.replies.insert(done.id.clone(),done.outcome.clone()) }
-        let answer = provide { BrowserEvents(drivers,mail), BrowserFiles(config.root) } {
+        let answer = provide { BrowserEvents(drivers,mail), BrowserFiles(browser_root(config),browser_temp(config)) } {
             if meta.route_id == 654 { broker.get(path,origin,now) }
             else { broker.post(path,body,origin) }
         }
@@ -307,14 +342,14 @@ priv fn browser_callbacks(meta: http.RequestMeta, req: http.Request, config: Acc
         move answer
     }
     if reply.download is .Some(bytes) {
-        return .Reply(http.Response { status: 200, content_type: "application/octet-stream", headers: "", body: .Bytes(move bytes) })
+        return .Reply(http.Response { status: 200, content_type: "application/octet-stream", headers: "Cache-Control: no-store\r\nX-Oc-No-Etag: 1\r\n", body: .Bytes(move bytes) })
     }
-    .Reply(json(reply.status,std.json.encode(reply.json)))
+    .Reply(file_said(reply.status,std.json.encode(reply.json)))
 }
 
 priv fn browser_call(call: occaller.Call, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { http.SseHub, std.sys.Random, std.sys.Clock, std.os.Libc } {
+    needs { http.SseHub, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let epoch = std.enc.hex_str(std.sys.Random.bytes(16) ?? return problem(503,"Browser unavailable"))
     let mail = std.sync.Shared.new_mutex(Vec.new<(str,str)>())
     defer mail.release_mutex()
@@ -325,7 +360,7 @@ priv fn browser_call(call: occaller.Call, meta: http.RequestMeta, config: Access
         let drivers = browser_drivers(mut p.browser_commands)
         view_drivers(p.tool_streams,mut drivers)
         let broker = std.mem.replace(mut p.browser_commands.broker,.None) ?? ocbrowser.Broker.new(epoch)
-        let result = provide { BrowserEvents(drivers,mail), BrowserFiles(config.root), BrowserUrl } {
+        let result = provide { BrowserEvents(drivers,mail), BrowserFiles(browser_root(config),browser_temp(config)), BrowserUrl } {
             broker.control(call,browser_now(),false)
         }
         view_deliver(mut p.tool_streams,mail.with_mutex { mut held => std.mem.take(mut held) })
@@ -387,7 +422,7 @@ priv fn browser_finish(config: Access, item: BrowserReady) -> http.Response need
         if !valid_profile(config) { return problem(503, "Private profile unavailable") }
         if refusal(config, config.root, false) is .Some(answer) { return answer }
     }
-    call_reply(ocbrowser.control_reply(item.waiting.call,item.outcome))
+    web_tagged(call_reply(ocbrowser.control_reply(item.waiting.call,item.outcome)))
 }
 
 priv layer BrowserLane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.WorkerLane

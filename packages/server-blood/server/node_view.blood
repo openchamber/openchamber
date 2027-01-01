@@ -29,9 +29,9 @@ priv fn view_route(id: u32) -> bool {
 priv fn view_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
     // A hub waits for the machine here, so these never run on the reactor.
-    b.add_with_plan(http.Method.Post, "/api/browser-control/claim", 651, .Worker { max_bytes: .Some(4096) })?
-    b.add_with_plan(http.Method.Post, "/api/browser-control/result", 652, .Worker { max_bytes: .Some(2097152) })?
-    b.add_with_plan(http.Method.Post, "/api/browser-control/capture-result", 653, .Worker { max_bytes: .Some(50331648) })?
+    b.add_with_plan(http.Method.Post, "/api/browser-control/claim", 651, .Worker { max_bytes: .Some(1048576) })?
+    b.add(http.Method.Post, "/api/browser-control/result", 652, http.RoutePolicy { max_body: .Some(8388608), body_plan: .Worker { max_bytes: .Some(8388608) } })?
+    b.add(http.Method.Post, "/api/browser-control/capture-result", 653, http.RoutePolicy { max_body: .Some(50331648), body_plan: .Worker { max_bytes: .Some(50331648) } })?
     b.add_with_plan(http.Method.Get, "/api/browser-control/uploads/{token}/{index}", 654, read)?
     b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/tool-plan", 2130, .Worker { max_bytes: .Some(1024) })?
     b.add_with_plan(http.Method.Get, "/api/openchamber/node/version", 2131, read)?
@@ -206,10 +206,13 @@ priv fn view_here(req: http.Request, meta: http.RequestMeta, config: Access, pag
     }
     let config = config.clone()
     desktop_refresh(mut config,pages)
-    if authorized(request_headers(req) ?? return .Reply(problem(400,"Invalid headers")),config.token) { return browser_callbacks(meta,req,config,pages) }
+    let auth = req.header("authorization") ?? ""
+    if tool_hub(auth,config,relayed(req,config)).is_some() { return browser_callbacks(meta,req,config,pages,.Hub(node_save_allowed(config))) }
     // The pairing can end while the answer waits for a worker.
-    if tool_hub(req.header("authorization") ?? "",config,relayed(req,config)).is_none() { return .Reply(problem(401,"Authentication required")) }
-    browser_callbacks(meta,req,config,pages,.Hub(node_save_allowed(config)))
+    if auth.starts_with("Bearer oc_client_") && !local_client_token(auth,config,pages) && device_key(auth,config,relayed(req,config)).is_none() {
+        return .Reply(problem(401,"Authentication required"))
+    }
+    browser_callbacks(meta,req,config,pages)
 }
 
 // The hub side.

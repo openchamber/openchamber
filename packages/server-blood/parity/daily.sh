@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The daily check: recorded requests against the whole Blood server in memory.
-#   daily.sh [--accept] settings
+#   daily.sh [--accept] settings|files
 # --accept writes the differences it found into cases/<group>.accepted.tsv. Read them before you commit.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -9,7 +9,8 @@ if [[ ${1:-} == --accept ]]; then accept=1; shift; fi
 group=${1:-settings}
 [[ -s cases/$group.jsonl ]] || { echo "No recorded requests for $group" >&2; exit 2; }
 log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+own=
+trap 'rm -f "$log"; [[ -z $own ]] || rm -rf "$own"' EXIT
 rc=0
 # The test leaves a copy of its program, and it runs again as long as no source
 # changed. The requests are data and are read each time. Runs on the same code
@@ -17,6 +18,15 @@ rc=0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}
 kept=$cache/openchamber-parity
 mkdir -p "$kept"; chmod 700 "$kept"
+target=server/parity_tests.blood
+run=()
+if [[ $group == files ]]; then
+  # Names, links and modes on disk are compared too, so the server runs where /p is its own folder.
+  target=server/parity_files_tests.blood
+  own=$(mktemp -d "$kept/.files.XXXXXX")
+  run=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib
+    --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp --bind "$HOME" "$HOME" --bind "$own" /p --chdir "$(cd .. && pwd -P)" --setenv PARITY_ROOT /p)
+fi
 source ../nosync.sh
 code() { (cd .. && find server domains integration distribution dev.sh package.lock workspace.blood -type f ! -path '*/.blood/*' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16); }
 # An edit by someone else in the same checkout ends the wait: the build we wait
@@ -29,7 +39,7 @@ while :; do
 done
 if [[ ! -s $program.args ]]; then
   new=$program.$$
-  OC_PARITY_KEEP=$new bash ../dev.sh test --show-output server/parity_tests.blood -k "parity $group" > "$log" 2>&1 9>&- || rc=$?
+  (cd .. && "${run[@]}" env OC_PARITY_KEEP="$new" bash dev.sh test --show-output "$target" -k "parity $group") > "$log" 2>&1 9>&- || rc=$?
   # Someone else may have edited a source meanwhile. Then this program belongs to neither version.
   if [[ -s $new.args && $(code) == "$code" ]]; then mv -f "$new" "$program"; mv -f "$new.args" "$program.args"; fi
   rm -f "$new" "$new.args"
@@ -42,7 +52,7 @@ else
   mapfile -d '' -t args < "$program.args"
   chmod 700 "$program"
   touch "$program.args"
-  (oc_nosync; cd .. && env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$log" 2>&1 || rc=$?
+  (oc_nosync; cd .. && "${run[@]}" env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$log" 2>&1 || rc=$?
 fi
 grep -vE '^ok: |^ *DIFFERENT' "$log" | tail -12 || :
 # One line per difference, the most frequent first.

@@ -14,7 +14,9 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
     let project = field_text(call.input, "projectId").trim()
     let timed = (meta.route_id == 182 || meta.route_id == 183) && (call.action == "schedule.list" || call.action == "schedule.run" || timer_edit(call.action))
     let local_timer = timed && meta.route_id == 182 && field_text(queue_value(call.input,"target"),"kind") == "local"
-    if (!dir.is_empty() && dir != config.root && !(timed && timer_directory(config,dir))) || (!call.directory.is_empty() && call.directory != config.root) ||
+    // A browser works for any folder, and a capture may name where its picture goes.
+    let anywhere = meta.route_id == 182 && call.action.starts_with("browser.") && !folder_fixed(config)
+    if !anywhere && (!dir.is_empty() && dir != config.root && !(timed && timer_directory(config,dir))) || !anywhere && (!call.directory.is_empty() && call.directory != config.root) ||
         (!local_timer && !(call.input.get("target") ?? .Null).is_null()) { return call_error(call, 403, "Directory not authorized") }
     let folder_write = meta.route_id == 182 && (call.action == "folder.create" || call.action == "folder.move")
     if folder_write {
@@ -109,7 +111,7 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
     let reads: Vec<str> = ["projects.list", "models.list", "folder.list", "session.status", "session.list"]
     if meta.route_id == 182 { reads.push("models.search") }
     let usage = meta.route_id == 182 && call.action == "usage.read"
-    let browser = call.action.starts_with("browser.") && call.caller is .Cli(_) && meta.route_id == 182
+    let browser = call.action.starts_with("browser.") && meta.route_id == 182
     let image = call.action == "image.generate" && call.caller is .Cli(_) && meta.route_id == 182
     if meta.route_id == 182 { reads.push("session.messages") }
     let session_meta = meta.route_id == 182 && (call.action == "session.track" || call.action == "session.markDone" ||

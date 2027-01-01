@@ -18,9 +18,12 @@ priv fn file_free_route(id: u32) -> bool {
     file_route(id) || file_change_route(id) || id == 1705 || id == 1782 || id == 1784 || id == 1785 || id == 1960 || id == 1961
 }
 
+// Development servers, the tunnel to them, control of a page and the images of an answer.
+priv fn page_route(id: u32) -> bool { id == 831 || id == 832 || (id >= 650 && id <= 655) }
+
 // A folder of another machine is named in the same field and goes to that machine.
 priv fn file_here(req: http.Request, config: Access) -> bool {
-    file_free_route(req.route_id) && !folder_fixed(config) && !folder_away(request_folder(req))
+    (file_free_route(req.route_id) || terminal_route(req.route_id) || page_route(req.route_id)) && !folder_fixed(config) && !folder_away(request_folder(req))
 }
 
 // The embedding host strips this field on ingress and adds it only after

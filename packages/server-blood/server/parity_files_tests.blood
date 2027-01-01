@@ -1,0 +1,277 @@
+namespace server
+
+// Plays the recorded requests of files, terminal and preview to the whole server in memory,
+// like parity_tests.blood does for settings. Recorded by parity/files/record.ts.
+// Folders, modes and names are real, so it runs where /p is free. parity/daily.sh files gives it one.
+priv struct FilesPlay {
+    cases: Vec<std.json.Value> = []
+    accepted: Map<str, Vec<str>> = Map.new()
+    fixture: str = ""
+    tree: str = ""
+    keys: Map<str, str> = Map.new()
+    vars: Map<str, str> = Map.new()
+    revoked: str = ""
+    entry: u64 = 0
+    at: u64 = 0
+    step: u64 = 0
+    ready: bool = false
+    before: Vec<str> = []
+    asked: u64 = 0
+    same: u64 = 0
+    wrong: Vec<str> = []
+}
+
+priv fn files_sh(script: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.cwd = "/p"
+    cmd.env = .Some(["PATH=/usr/bin:/bin","HOME=/p/tmp","LANG=C.UTF-8","GIT_AUTHOR_NAME=Parity","GIT_AUTHOR_EMAIL=parity@example.invalid","GIT_AUTHOR_DATE=2026-01-02T03:04:05Z",
+        "GIT_COMMITTER_NAME=Parity","GIT_COMMITTER_EMAIL=parity@example.invalid","GIT_COMMITTER_DATE=2026-01-02T03:04:05Z"])
+    cmd.args = ["/p/run.sh"]
+    std.sys.write_text("/p/run.sh",script) ?? return "no script"
+    let output = std.sys.Process.run_status(cmd) ?? return "no shell"
+    output.stdout.clone()
+}
+
+priv fn files_tree(play: FilesPlay) -> Vec<str> needs { std.sys.Process, std.sys.Fs } { files_sh(play.tree).lines() }
+
+priv fn files_step(play: FilesPlay) -> std.json.Value {
+    let .Some(step) = parity_field(play.cases[play.at],"steps").at_view(play.step) else { return .Null }
+    step.to_owned()
+}
+
+priv fn files_begin(mut play: FilesPlay) needs { std.sys.Process, std.sys.Fs } {
+    let _ = files_sh("for part in /p/project /p/out; do mkdir -p $$part; chmod -R u+rwX $$part; find $$part -mindepth 1 -maxdepth 1 -exec rm -rf {} +; done
+rm -rf /p/data/chats /p/data/kept.json /p/home/.cache /p/home/.local /p/home/inside /p/tmp/opencode
+umask 022
+${play.fixture}
+${field_text(play.cases[play.at],"setup")}")
+    play.vars = Map.new()
+    play.vars.insert("own port","4321")
+    play.before = files_tree(play)
+    play.ready = true
+}
+
+priv fn files_fill(play: FilesPlay, text: str) -> str {
+    if !text.contains("{{") { return text.clone() }
+    let out = text.clone()
+    for key in play.vars.keys_view() { out = out.replace("{{$key}}",play.vars.lookup(key) ?? "") }
+    out
+}
+
+priv fn files_request(play: FilesPlay, step: std.json.Value) -> http.TestReq {
+    let target = files_fill(play,field_text(step,"path"))
+    let req = match field_text(step,"method") {
+        "POST" => http.TestReq.post(target), "PUT" => http.TestReq.put(target), "PATCH" => http.TestReq.patch(target),
+        "DELETE" => http.TestReq.delete(target), "HEAD" => http.TestReq.head(target), "OPTIONS" => http.TestReq.options(target), _ => http.TestReq.get(target),
+    }
+    req = req.host("localhost:4321").header("accept-encoding","identity")
+    let who = field_text(step,"as")
+    let fields: Vec<(str,str)> = []
+    if who == "device" || who == "hub" || who == "revoked" { fields.push(("authorization","Bearer ${play.keys.lookup(who) ?? ""}")) }
+    else {
+        if who == "wrong cookie" { fields.push(("cookie","oc_ui_session_4321=wrong")) }
+        else if who != "none" { fields.push(("cookie",play.keys.lookup("cookie") ?? "")) }
+        if who == "foreign origin" { fields.push(("origin","https://elsewhere.invalid")); fields.push(("sec-fetch-site","cross-site")) }
+        else if who != "no origin" { fields.push(("origin","http://localhost:4321")); fields.push(("sec-fetch-site","same-origin")) }
+    }
+    let kind = field_text(step,"type")
+    if !kind.is_empty() { fields.push(("content-type",kind)) }
+    if step.get_view("headers") is .Some(own) {
+        if own.to_owned() is .Object { keys, values } {
+            for i in 0..keys.len() {
+                let name = std.text.ascii_lower_str(keys[i])
+                fields.retain { field => field.0 != name }
+                fields.push((name,files_fill(play,values[i].as_str() ?? "")))
+            }
+        }
+    }
+    for (name,value) in fields { req = req.header(name,value) }
+    if step.get_view("base64") is .Some(data) { return req.body_bytes(std.enc.base64_decode_vec(data.as_str() ?? "",.Standard) ?? []) }
+    if parity_field(step,"body").as_str() is .Some(body) { req = req.body_text(files_fill(play,body)) }
+    req
+}
+
+// Lists in one order, and for answers that name a moment or an id only what kind of value stands where.
+priv fn files_plain(value: std.json.Value, sorted: bool, shape: bool) -> str {
+    match value {
+        .List { items } => {
+            let out: Vec<str> = []
+            for i in 0..items.len() { out.push(files_plain(items[i],sorted,shape)) }
+            if sorted { out.sort() }
+            "[${std.text.join(out,",")}]"
+        }
+        .Object { keys, values } => {
+            let out: Vec<str> = []
+            for i in 0..keys.len() { out.push("${keys[i]}:${files_plain(values[i],sorted,shape)}") }
+            "{${std.text.join(out,",")}}"
+        }
+        .Str { .. } => if shape { "text" } else { value.encode() },
+        .Number { .. } => if shape { "number" } else { value.encode() },
+        _ => value.encode(),
+    }
+}
+
+priv fn files_short(text: str) -> str {
+    let line = text.replace("\t"," ").replace("\n"," ")
+    if line.len() > 160 { "${std.text.from_utf8_lossy(std.bytes.of_str(line)[0..160])}..." } else { line }
+}
+
+priv fn files_judge(mut play: FilesPlay, step: std.json.Value, reply: http.TestRes) -> Vec<str> needs { std.sys.Process, std.sys.Fs } {
+    let text = std.text.from_utf8_slice(reply.body) ?? "not text"
+    let status = parity_field(step,"status").as_u64() ?? 0
+    if reply.status.to_u64() != status { return ["status: $status -> ${reply.status} ${files_short(text)}"] }
+    let out: Vec<str> = []
+    if parity_field(step,"page") == .Bool(true) { if !text.starts_with("<!DOCTYPE html>") { out.push("answer: a page -> ${files_short(text)}") } }
+    else if parity_field(step,"sha").as_str() is .Some(want) { if std.enc.hex_32(std.crypto.sha256(reply.body)) != want { out.push("answer: other bytes, ${reply.body.len()} of them") } }
+    else if parity_field(step,"text").as_str() is .Some(want) {
+        let sorted = parity_field(step,"sorted") == .Bool(true)
+        let shape = parity_field(step,"shape") == .Bool(true)
+        let (left,right) = (want.clone(),text.clone())
+        if sorted || shape {
+            left = if (try std.json.Value.parse(want)) is .Ok(doc) { files_plain(doc,sorted,shape) } else if shape { "words" } else { left }
+            right = if (try std.json.Value.parse(text)) is .Ok(doc) { files_plain(doc,sorted,shape) } else if shape { "words" } else { right }
+        }
+        if left != right { out.push("answer: ${files_short(left)} -> ${files_short(right)}") }
+    }
+    if step.get_view("answered") is .Some(said) {
+        if said.to_owned() is .Object { keys, values } {
+            for i in 0..keys.len() {
+                let now = reply.header(keys[i]) ?? "nothing"
+                let want = values[i].as_str() ?? ""
+                if now != want { out.push("${keys[i]}: $want -> $now") }
+            }
+        }
+    }
+    if step.get_view("made") is .Some(made) {
+        let now = files_tree(play)
+        let (left,right): (Set<str>,Set<str>) = (Set.new(),Set.new())
+        for line in play.before { let _ = left.insert(line.clone()) }
+        for line in now { let _ = right.insert(line.clone()) }
+        let want: Vec<str> = []
+        let got: Vec<str> = []
+        for (name,mark) in [("gone","-"),("made","+")] {
+            if parity_field(step,name) is .List { items } { for i in 0..items.len() { want.push("$mark${items[i].as_str() ?? ""}") } }
+        }
+        for line in play.before { if !right.contains(line) { got.push("-$line") } }
+        for line in now { if !left.contains(line) { got.push("+$line") } }
+        for line in want { if !got.contains(line) { out.push("disk: $line -> nothing") } }
+        for line in got { if !want.contains(line) { out.push("disk: nothing -> $line") } }
+        play.before = move now
+    }
+    out
+}
+
+// Signs in, then pairs a phone, another machine and a phone that is removed again.
+priv fn files_entry(play: FilesPlay) -> http.TestReq {
+    let req = if play.entry == 0 { http.TestReq.post("/auth/session").body_json("{\"password\":\"$PARITY_PASSWORD\"}") }
+        else if play.entry == 4 { http.TestReq.delete("/api/client-auth/clients/${play.revoked}") }
+        else { http.TestReq.post("/api/client-auth/clients").body_json(["",r#"{"label":"parity-device","clientKind":"mobile","dedupeKey":"parity-device"}"#,
+            r#"{"label":"parity-hub","clientKind":"hub","hubServerId":"parity-hub-server-01"}"#,r#"{"label":"parity-revoked","clientKind":"mobile","dedupeKey":"parity-revoked"}"#][play.entry]) }
+    req = req.host("localhost:4321").header("origin","http://localhost:4321").header("sec-fetch-site","same-origin")
+    if play.entry == 0 { req } else { req.header("cookie",play.keys.lookup("cookie") ?? "") }
+}
+
+priv fn files_entered(mut play: FilesPlay, reply: http.TestRes) {
+    let doc = std.json.Value.parse(std.text.from_utf8_slice(reply.body) ?? "") ?? .Null
+    if play.entry == 0 {
+        let parts: Vec<str> = []
+        for value in reply.headers_all("set-cookie") { parts.push(value.split(";")[0].clone()) }
+        play.keys.insert("cookie",std.text.join(parts,"; "))
+    } else if play.entry < 4 {
+        play.keys.insert(["","device","hub","revoked"][play.entry].clone(),field_text(doc,"token"))
+        play.revoked = field_text(parity_field(doc,"client"),"id")
+    }
+    if reply.status >= 400 { play.wrong.push("entry\tstep ${play.entry} answered ${reply.status}"); play.at = play.cases.len() }
+    play.entry += 1
+}
+
+priv layer FilesFront(shared: std.sync.Shared<std.sync.Mutex<FilesPlay>>): Front needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    fn listens() -> bool { false }
+    fn next() -> Option<http.TestReq> {
+        shared.with_mutex { mut play =>
+            if play.entry < 5 { return .Some(files_entry(play)) }
+            while play.at < play.cases.len() {
+                if !play.ready { files_begin(mut play) }
+                let step = files_step(play)
+                if step is .Null { play.at += 1; play.step = 0; play.ready = false; continue }
+                if parity_field(step,"path").as_str() is .Some(_) { return .Some(files_request(play,step)) }
+                if parity_field(step,"sh").as_str() is .Some(script) { let _ = files_sh("cd /p/project\n$script"); play.before = files_tree(play) }
+                else { std.sys.Clock.sleep(std.time.Duration { ns: (parity_field(step,"sleep").as_u64() ?? 0).to_i64() * 1000000 }) }
+                play.step += 1
+            }
+            .None
+        }
+    }
+    fn answered(reply: http.TestRes) {
+        shared.with_mutex { mut play =>
+            if play.entry < 5 { files_entered(mut play,reply); return }
+            let step = files_step(play)
+            play.asked += 1
+            if parity_field(step,"keep") is .Object { keys, values } {
+                let doc = std.json.Value.parse(std.text.from_utf8_slice(reply.body) ?? "") ?? .Null
+                for i in 0..keys.len() {
+                    let found = doc.clone()
+                    for part in (values[i].as_str() ?? "").split(".") {
+                        let place: Option<u64> = try std.num.parse_u64(part)
+                        found = if place is .Some(n) { if found.at_view(n) is .Some(item) { item.to_owned() } else { .Null } } else { parity_field(found,part) }
+                    }
+                    play.vars.insert(keys[i].clone(),found.as_str() ?? found.encode())
+                }
+            }
+            let id = "${field_text(play.cases[play.at],"id")}.${play.step + 1}"
+            let found = files_judge(mut play,step,reply)
+            let mine = play.accepted.get(id) ?? []
+            let fresh = false
+            for line in found {
+                if mine.contains(line) { continue }
+                fresh = true
+                play.wrong.push("$id\t$line\t${field_text(step,"method")} ${field_text(step,"path")} ${files_short(field_text(step,"body"))}")
+            }
+            for line in mine { if !found.contains(line) { fresh = true; play.wrong.push("$id\t$line\tsame again, remove it from the accepted list") } }
+            if !fresh { play.same += 1 }
+            play.step += 1
+        }
+    }
+}
+
+@timeout(ms: 600000)
+test "parity files" {
+    if !(std.os.target() is .Linux) { return }
+    let here = provide { std.sys.Host } { std.sys.Env.var("PARITY_ROOT") is .Some(_) }
+    if !here { std.test.skip("run it with parity/daily.sh files"); return }
+    provide { Heap } { let _ = Heap.fixed() }
+    provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
+        if std.sys.Env.var("OC_PARITY_KEEP") is .Some(keep) {
+            std.sys.Fs.write(keep,std.sys.Fs.read("/proc/self/exe")?)?
+            std.sys.Fs.write("$keep.args",std.sys.Fs.read("/proc/self/cmdline")?)?
+        }
+        let play = FilesPlay {}
+        for line in std.sys.Fs.read_text("parity/cases/files.jsonl")?.lines() {
+            if line.is_empty() { continue }
+            let value = std.json.Value.parse(line)?
+            if value.get_view("fixture").is_some() { play.fixture = field_text(value,"fixture"); play.tree = field_text(value,"tree") } else { play.cases.push(value) }
+        }
+        for line in (std.sys.Fs.read_text("parity/cases/files.accepted.tsv") ?? "").lines() {
+            let parts = line.split("\t")
+            if parts.len() < 2 { continue }
+            let list = play.accepted.get(parts[0]) ?? []
+            list.push(parts[1].clone())
+            play.accepted.insert(parts[0].clone(),move list)
+        }
+        assert !play.cases.is_empty()
+        let _ = files_sh("mkdir -p home data project out dist tmp libexec; chmod 700 home data project dist tmp libexec; echo '<!doctype html><title>parity</title>' > dist/index.html; chmod 600 dist/index.html; echo '{}' > project/opencode.json")
+        let env = std.sys.EnvMap.empty()
+        for (name,value) in [("PATH","/usr/local/bin:/usr/bin:/bin"),("HOME","/p/home"),("TMPDIR","/p/tmp"),("LANG","C.UTF-8"),("SHELL","/bin/sh"),
+            ("OPENCHAMBER_DATA_DIR","/p/data"),("OPENCHAMBER_LOCAL_PERSISTENT","1"),("OPENCHAMBER_LOCAL_CLI_UI","1"),
+            ("OPENCHAMBER_LOCAL_SERVER_ID","parity-server"),("OPENCHAMBER_LOCAL_DIRECTORY","/p/project"),("OPENCHAMBER_LOCAL_UI_PASSWORD",PARITY_PASSWORD),
+            ("OPENCHAMBER_LOCAL_TOKEN",PARITY_TOKEN),("OPENCHAMBER_LOCAL_DIST","/p/dist")] { env = env.set(name,value)? }
+        let shared = std.sync.Shared.new_mutex(move play)
+        defer shared.release_mutex()
+        let code = provide { std.sys.Env.Fixed(move env), InstalledAt("/p/libexec/server"), NoSockets, FilesFront(shared) } { launch() }
+        shared.with_mutex { mut done =>
+            for line in done.wrong { std.sys.Stdio.eprintln("DIFFERENT\t$line") }
+            std.sys.Stdio.eprintln("parity files: ${done.asked} requests, ${done.same} same, ${done.wrong.len()} different, server code $code")
+            assert code == 0 && done.asked > 0 && done.wrong.is_empty()
+        }
+    }
+}

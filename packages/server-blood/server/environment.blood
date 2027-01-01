@@ -349,11 +349,11 @@ priv fn environment_git(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
 }
 
 // A shell must not read another start file because of a project variable.
-priv fn environment_terminal(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Vec<(str, str)>
+priv fn environment_terminal(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: str) -> Vec<(str, str)>
     needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
-    environment_prime(config, pages, config.root)
-    let env = environment_pairs(environment_sealed(occapabilities.overlay(config.shell_env, environment_variables(config, pages, config.root))))
-    let own: Vec<str> = ["TERM", "COLORTERM", "COLORFGBG", "SHELL", "BASH_ENV", "ENV", "BASH_XTRACEFD", "NODE_CHANNEL_FD", "ELECTRON_RUN_AS_NODE"]
+    environment_prime(config, pages, dir)
+    let env = environment_pairs(environment_sealed(occapabilities.overlay(config.shell_env, environment_variables(config, pages, dir))))
+    let own: Vec<str> = ["TERM", "COLORTERM", "COLORFGBG", "ARGV0", "BASH_ENV", "ENV", "BASH_XTRACEFD", "NODE_CHANNEL_FD", "ELECTRON_RUN_AS_NODE"]
     env.retain { pair => !own.contains(pair.0) }
     env
 }
@@ -400,7 +400,7 @@ priv layer EnvironmentWorker(config: Access, pages: std.sync.Shared<std.sync.Mut
         if meta.route_id == 1960 && !file_here(req, config) {
             return http.WorkerHandler.handle(meta, mut req, body)
         }
-        if !environment_slow(meta.route_id) && (meta.route_id != 5 || request_folder(req).starts_with("/nodes/")) {
+        if !environment_slow(meta.route_id) && (!terminal_route(meta.route_id) || request_folder(req).starts_with("/nodes/")) {
             return http.WorkerHandler.handle(meta, mut req, body)
         }
         if meta.cancelled { return .Abort }
@@ -408,7 +408,7 @@ priv layer EnvironmentWorker(config: Access, pages: std.sync.Shared<std.sync.Mut
         defer pages.with_mutex { mut p => host_leave(mut p.admission) }
         if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
         if meta.route_id == 1960 { return .Reply(file_exec(req, config, pages)) }
-        if meta.route_id == 5 {
+        if meta.route_id == 5 && !file_here(req, config) {
             let scoped = project_dispatch(req,config)
             if scoped.refused is .Some(answer) { return .Reply(answer) }
             let auth = req.header("authorization") ?? ""
@@ -425,30 +425,11 @@ priv layer EnvironmentWorker(config: Access, pages: std.sync.Shared<std.sync.Mut
                 let result = octerminal.sessions(reg,root)
                 return .Reply(json(result.status,result.body))
             }
-            return terminal(req,reg,scoped.config.root,0)
+            return .Reply(terminal(req,meta,scoped.config,reg,pages))
         }
         if meta.route_id == 1746 { return .Reply(environment_reload(req, meta, config, pages)) }
         if meta.route_id == 1747 { return .Reply(environment_shell(req, config, pages)) }
-        let id = req.param(0) ?? ""
-        let folder = match octerminal.launch_directory(reg, req.body_bytes(), id) {
-            .Err(reply) => return .Reply(json(reply.status, reply.body)),
-            .Ok(path) => ocdirlock.admitted(path),
-        }
-        let scope = project_for_folder(config, folder)
-        if scope.root != folder || (directory_present(req) && request_folder(req) != folder) {
-            return .Reply(problem(403, "Directory not authorized"))
-        }
-        if directory(folder).is_empty() {
-            if directory_gone(folder) {
-                return .Reply(json(400, r#"{"error":"Invalid working directory","code":"TERMINAL_CWD_MISSING"}"#))
-            }
-            return .Reply(problem(403, "Directory not authorized"))
-        }
-        let env = environment_terminal(scope, pages)
-        if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
-        // A project environment command can outlive a folder grant.
-        if project_for_folder(config, folder).root != folder { return .Reply(problem(403, "Directory not authorized")) }
-        terminal(req, reg, folder, 0, env)
+        .Reply(terminal(req, meta, config, reg, pages))
     }
 }
 

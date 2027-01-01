@@ -1,0 +1,31 @@
+namespace server
+
+test "a preview grant ends after ten idle minutes and the oldest makes room" {
+    let grants: Map<str, FileGrant> = Map.new()
+    assert grant_mint(mut grants, "a", "/a", "/a", 1000) == 601000
+    assert grant_use(mut grants, "a", 600999).is_some()
+    assert grant_use(mut grants, "a", 1200998).is_some()
+    assert grant_use(mut grants, "a", 1800998).is_none()
+    assert grants.len() == 0
+    for i in 0..257 { let _ = grant_mint(mut grants, "g$i", "/a", "/a", 1000) }
+    assert grants.len() == 256 && !grants.contains("g0") && grants.contains("g256")
+    let _ = grant_mint(mut grants, "late", "/a", "/a", 601000)
+    assert grants.len() == 1
+}
+
+test "the bridge is the web server's and goes where the page still renders the same" {
+    assert std.enc.hex_32(std.crypto.sha256(file_preview_bridge())) == "d59369b68404fcd2cf82d96df8341432b75d464a017e4b6e0d77b4692d37852a"
+    let tag = file_preview_bridge()
+    for (page, want) in [("<!DOCTYPE html><HTML lang=a><header><p>", "<!DOCTYPE html><HTML lang=a>|<header><p>"),
+        ("<html><HEAD id=a><p>", "<html><HEAD id=a>|<p>"), ("<!doctype html><p>", "<!doctype html>|<p>"), ("<p>", "|<p>"), ("", "|"), ("<head", "|<head"),
+        ("\u{feff}<p>", "\u{feff}|<p>")] {
+        assert std.text.from_utf8(file_preview_page(std.bytes.of_str(page)))? == want.replace("|", tag)
+    }
+    let wide: Vec<u8> = [255, 254, 60, 0]
+    assert file_preview_page(wide) == wide
+}
+
+test "the PowerShell scripts are the web server's" {
+    assert std.enc.hex_32(std.crypto.sha256(reveal_folder_script())) == "e748b51c462b9ab253867da61eb71af164aeaee561319906e71df22760b9bc1d"
+    assert std.enc.hex_32(std.crypto.sha256(reveal_select_script())) == "ced7708216100055b64c5a55c5d3a59aa8fc36b4ef11a0d66f06f68b616ff8a7"
+}

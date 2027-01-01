@@ -300,6 +300,7 @@ priv fn old_signin(req: http.Request, config: Access) -> bool {
 priv fn admission(req: http.Request, config: Access, session: BrowserSession, owned: bool = false) -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Some(fields) = request_headers(req) else { return .Reply(problem(400, "Invalid headers")) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if (req.route_id == 9 || req.route_id == 832) && req.head.is_upgrade() && file_here(req, config) { return socket_admission(req, fields, config, session) }
     if !local(fields, config, req.route_id, path) {
         if req.route_id == 50 {
             return .Reply(json(403, r#"{"error":"Global sign-out is disabled for tunnel scope","tunnelLocked":true}"#))

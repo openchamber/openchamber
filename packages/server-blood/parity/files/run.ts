@@ -1,5 +1,5 @@
 // Plays the scenes of files, terminal and preview on two servers of one stand and compares every step.
-//   bun files/run.ts <state.json> <old,new> <result.json> [--only <regexp>] [--show]
+//   bun files/run.ts <state.json> <old,new> <result.json> [--only <regexp>] [--show] [--record <cases.jsonl>]
 // Answers, files on disk with their modes, frames of sockets and events are compared.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -9,11 +9,14 @@ import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { Server } from '../stand.ts';
 import { fixture, scenes as all, type Ask, type Role, type Scene } from './scenes.ts';
-import { ask, Line, type Reply } from './wire.ts';
+import { ask, Line, Stream, type Reply } from './wire.ts';
+import { pagePorts, startPages } from './pages.ts';
+import { Recorder } from './record.ts';
 
 const args = process.argv.slice(2);
 const flag = (name: string) => { const at = args.indexOf(name); return at < 0 ? undefined : args.splice(at, 2)[1]; };
 const only = flag('--only');
+const recordTo = flag('--record');
 const showAt = args.indexOf('--show');
 if (showAt >= 0) args.splice(showAt, 1);
 const [statePath, pair, outPath] = args;
@@ -35,15 +38,18 @@ class Side {
   kept = new Map<string, string>();
   lines = new Map<string, Line>();
   read = new Map<string, number>();
+  streams = new Map<string, Stream>();
   waiting = new Map<string, Promise<Said>>();
   names = new Map<string, string>();
   events: Line | undefined;
+  last: Reply | undefined;
   constructor(readonly server: Server, readonly echo: number) { this.url = server.url; this.port = Number(new URL(server.url).port); }
   at(name: string) { return path.join(this.server.dir, name.replace(/^\/p\//, '')); }
-  fill(text: string) { return text.replace(/\{\{([\w ]+)\}\}/g, (_all, name: string) => this.kept.get(name) ?? (name === 'echo' ? String(this.echo) : name === 'closed port' ? '9' : `missing-${name}`)); }
+  fill(text: string) { return text.replace(/\{\{([\w ]+)\}\}/g, (_all, name: string) => this.kept.get(name) ?? (name === 'echo' ? String(this.echo) : name === 'own port' ? String(this.port) : name === 'closed port' ? '9' : `missing-${name}`)); }
   calm(text: string): string {
     return text.replaceAll(this.url, '<server>').replaceAll(`127.0.0.1:${this.port}`, '<host>').replaceAll(new RegExp(`(?<!\\d)${this.port}(?!\\d)`, 'g'), '<port>').replaceAll(new RegExp(`(?<!\\d)${this.echo}(?!\\d)`, 'g'), '<echo>')
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (id) => { if (!this.names.has(id)) this.names.set(id, `<id ${this.names.size + 1}>`); return this.names.get(id) as string; })
+      .replace(/20\d\d-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z?/g, '<stamp>')
       .replace(/(?<![\d.])1[789]\d{11}(\.\d+)?(?!\d)/g, (value) => (near(Number(value)) ? '<now>' : value));
   }
   head(role: Role = 'owner'): Record<string, string> {
@@ -67,8 +73,9 @@ class Side {
   sh(script: string) {
     const ran = spawnSync('bwrap', ['--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
       '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--bind', this.server.dir, '/p', '--chdir', '/p/project', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'HOME', '/p/tmp', '--setenv', 'LANG', 'C.UTF-8',
-      ...['AUTHOR', 'COMMITTER'].flatMap((who) => ['--setenv', `GIT_${who}_NAME`, 'Parity', '--setenv', `GIT_${who}_EMAIL`, 'parity@example.invalid', '--setenv', `GIT_${who}_DATE`, '2026-01-02T03:04:05Z']), '/bin/sh', '-euc', script], { encoding: 'utf8' });
+      ...['AUTHOR', 'COMMITTER'].flatMap((who) => ['--setenv', `GIT_${who}_NAME`, 'Parity', '--setenv', `GIT_${who}_EMAIL`, 'parity@example.invalid', '--setenv', `GIT_${who}_DATE`, '2026-01-02T03:04:05Z']), '/bin/sh', '-euc', script], { encoding: 'utf8', maxBuffer: 1 << 28 });
     if (ran.status !== 0) throw new Error(`The script of a scene failed: ${ran.stderr}`);
+    return ran.stdout;
   }
   reset(scene: Scene) {
     for (const part of ['project', 'out']) {
@@ -125,6 +132,8 @@ class Side {
       try { value = field.split('.').reduce<unknown>((now, key) => (now as Record<string, unknown> | undefined)?.[key], JSON.parse(text)); } catch { value = undefined; }
       if (value !== undefined) this.kept.set(name, String(value));
     }
+    // Everything that listens is on the list, the two servers and their neighbours too.
+    if (step.path.startsWith('/api/dev-servers') && reply.status === 200 && text) body = { servers: (JSON.parse(text) as { servers: { port: number }[] }).servers.filter((item) => item.port === this.port || item.port === this.echo || pagePorts.includes(item.port)).map((item) => JSON.parse(JSON.stringify(item).replace(`"port":${this.echo}`, '"port":"<echo>"').replaceAll(String(this.echo), '<echo>')) as unknown) };
     for (const field of step.loose ?? []) body = JSON.parse(JSON.stringify(body, (key, value: unknown) => (key === field && value !== undefined ? `<${typeof value}>` : value))) as unknown;
     if (step.sorted && body && typeof body === 'object') body = JSON.parse(JSON.stringify(body, (_key, value: unknown) => (Array.isArray(value) ? [...value].sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)) : value))) as unknown;
     return { status: reply.status, headers: Object.fromEntries(Object.entries(headers).sort(([a], [b]) => (a < b ? -1 : 1))), body, ...(reply.cut ? { cut: true } : {}) };
@@ -135,6 +144,7 @@ class Side {
     if (step.type === '') delete headers['content-type'];
     const pieces = step.pieces && body ? Array.from({ length: Math.ceil(body.length / step.pieces) }, (_item, i) => body.subarray(i * (step.pieces as number), (i + 1) * (step.pieces as number))) : undefined;
     const reply = await ask(this.port, step.method ?? (body ? 'POST' : 'GET'), this.fill(step.path), headers, pieces ? undefined : body, { ...(pieces ? { pieces } : {}), ...(step.leave ? { leave: true } : {}), ...(step.stopAfter ? { stopAfter: step.stopAfter } : {}) });
+    this.last = reply;
     if (step.leave || step.stopAfter) return { status: step.leave ? 'left' : reply.status };
     return this.told(reply, step);
   }
@@ -191,6 +201,7 @@ class Side {
 const echo = net.createServer((socket) => { socket.on('data', (data) => { if (data.toString() === 'bye') { socket.end('farewell'); return; } if (data.toString() === 'lots') { socket.write(Buffer.alloc(3_000_000, 'x')); return; } socket.write(data.toString('latin1').startsWith('GET ') ? 'HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: 46\r\nconnection: close\r\n\r\n<!doctype html><title>Echo page</title><p>here' : Buffer.concat([Buffer.from('echo:'), data])); }); socket.on('error', () => {}); });
 await new Promise<void>((done) => { echo.listen(0, '127.0.0.1', done); });
 const echoPort = (echo.address() as net.AddressInfo).port;
+const stopPages = await startPages();
 const sides = servers.map((server) => new Side(server, echoPort)) as [Side, Side];
 await Promise.all(sides.map(async (side) => {
   await side.mint();
@@ -214,13 +225,22 @@ const differ = (where: string, a: unknown, b: unknown, out: { where: string; old
     out.push({ where: `${where} order`, old: brief(a), now: brief(b) });
     return;
   }
+  if (typeof a === 'string' && typeof b === 'string' && a.length + b.length > 600) {
+    let at = 0;
+    while (a[at] === b[at]) at += 1;
+    const part = (text: string) => `${text.length} characters, from ${at}: ${JSON.stringify(text.slice(Math.max(0, at - 40), at + 200))}`;
+    out.push({ where, old: part(a), now: part(b) });
+    return;
+  }
   out.push({ where, old: brief(a), now: brief(b) });
 };
 
 let steps = 0;
+const recorder = recordTo ? new Recorder(sides[0]) : undefined;
 const began = performance.now();
 for (const scene of scenes) {
   for (const side of sides) { side.kept.clear(); side.names.clear(); side.reset(scene); side.eventsSince(); }
+  recorder?.begin(scene);
   let number = 0;
   for (const step of scene.steps) {
     number += 1; steps += 1;
@@ -233,11 +253,22 @@ for (const scene of scenes) {
       if ('together' in step) return { answers: await Promise.all(step.together.map((item) => side.asked(item))) };
       if ('sh' in step) { side.sh(step.sh); return {}; }
       if ('sleep' in step) { await Bun.sleep(step.sleep); return {}; }
+      if ('stream' in step) {
+        const stream = new Stream(side.port, step.to, side.head(step.as));
+        side.streams.set(step.stream, stream);
+        await stream.ready;
+        return { status: stream.status };
+      }
+      if ('take' in step) {
+        const event = await side.streams.get(step.take)?.next(step.type, step.type || step.keep ? 3000 : 300);
+        for (const [name, field] of Object.entries(step.keep ?? {})) side.kept.set(name, String(field.split('.').reduce<unknown>((now, key) => (now as Record<string, unknown> | undefined)?.[key], event)));
+        return { event: event && JSON.parse(side.calm(JSON.stringify(event, (key, value: unknown) => (['requestId', 'token', 'connectionId', 'preferredConnectionId'].includes(key) && typeof value === 'string' ? [...side.kept].find(([, kept]) => kept === value)?.[0] ?? '<unknown>' : value))).replaceAll(':<now>', ':"<now>"')) as unknown };
+      }
       if ('open' in step) {
         const line = new Line(side.port, side.fill(step.to), { ...side.head(step.as), ...step.headers });
         side.lines.set(step.open, line); side.read.set(step.open, 0);
         await line.ready;
-        return { opened: line.opened, ...(line.refused ? { refused: { status: line.refused.status, body: side.calm(line.refused.body.toString()), headers: Object.fromEntries(Object.entries(line.refused.headers).filter(([name]) => name !== 'date')) } } : {}) };
+        return { opened: line.opened, ...(line.refused ? { refused: { status: line.refused.status, body: side.calm(line.refused.body.toString()), headers: Object.fromEntries(Object.entries(line.refused.headers).filter(([name]) => name !== 'date' && name !== 'connection')) } } : {}) };
       }
       if ('say' in step) {
         const line = side.lines.get(step.say);
@@ -253,14 +284,17 @@ for (const scene of scenes) {
         return { frames: step.only ? frames.filter((item) => step.only?.includes(String(item.t))) : frames, ...(missed ? { missed } : {}) };
       }
       side.lines.get(step.shut)?.close(step.rude);
+      side.streams.get(step.shut)?.close();
       await Bun.sleep(80);
       return {};
     })) as [Said, Said];
+    recorder?.step(step, sides[0].last);
     if ('sh' in step || 'path' in step || 'together' in step || 'answer' in step) {
       const changing = !('path' in step) || !step.leave && (step.method ?? (step.body || step.raw !== undefined || step.bytes ? 'POST' : 'GET')) !== 'GET';
       if (changing) for (const [i, side] of sides.entries()) (took[i] as Said).files = side.tree();
     }
-    await Bun.sleep(5);
+    // The two servers announce a changed terminal list at their own pace.
+    await Bun.sleep(scene.id.startsWith('term-') ? 'say' in step ? 200 : 70 : 5);
     for (const [i, side] of sides.entries()) (took[i] as Said).events = side.eventsSince();
     const out: { where: string; old: string; now: string }[] = [];
     differ('', took[0], took[1], out);
@@ -274,12 +308,23 @@ for (const scene of scenes) {
       if (status < 400) entry.answered += 1;
       seen.set(key, entry);
     }
+    if ('open' in step) {
+      const key = `WS ${step.to.split('?')[0]}`;
+      const entry = seen.get(key) ?? { requests: 0, answered: 0, statuses: new Set<number>() };
+      entry.requests += 1;
+      if (took[0].opened) entry.answered += 1;
+      entry.statuses.add(took[0].opened ? 101 : Number((took[0].refused as Said | undefined)?.status ?? 0));
+      seen.set(key, entry);
+    }
     if (showAt >= 0) console.log(`${scene.id} ${number} ${what}\n   ${brief(took[0])}`);
     for (const item of out) found.push({ scene: scene.id, step: number, what, where: item.where.replace(/^\./, ''), old: item.old, now: item.now });
   }
+  recorder?.end(scene);
   for (const side of sides) {
     for (const line of side.lines.values()) line.close();
     side.lines.clear();
+    for (const stream of side.streams.values()) stream.close();
+    side.streams.clear();
     await Promise.allSettled(side.waiting.values()); side.waiting.clear();
     if (scene.steps.some((step) => 'path' in step && step.path.startsWith('/api/terminal'))) await ask(side.port, 'POST', '/api/terminal/force-kill', { ...side.head(), 'content-type': 'application/json' }, Buffer.from('{}'));
   }
@@ -287,7 +332,9 @@ for (const scene of scenes) {
 }
 for (const side of sides) side.events?.close();
 echo.close();
+stopPages();
 mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
+if (recordTo) recorder?.save(recordTo);
 writeFileSync(outPath, JSON.stringify({ pair, scenes: scenes.length, steps, found, seen: [...seen].map(([at, item]) => ({ at, requests: item.requests, answered: item.answered, statuses: [...item.statuses] })) }, null, 1));
 for (const item of found) console.log(`${item.scene} ${item.step} ${item.what}\n   ${item.where}\n   old ${item.old}\n   new ${item.now}`);
 console.log(`${scenes.length} scenes, ${steps} steps, ${found.length} differences in ${new Set(found.map((item) => item.scene)).size} scenes, ${((performance.now() - began) / 1000).toFixed(1)} s`);

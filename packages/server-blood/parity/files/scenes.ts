@@ -21,7 +21,9 @@ export type Step = Ask | { answer: string } | { together: Ask[] } | { sh: string
   | { say: string; frames?: unknown[]; text?: string; bytes?: string }
   // Waits until the text of the frames matches, then compares everything since the last look.
   | { hear: string; until?: string; ms?: number; more?: number; only?: string[] }
-  | { shut: string; rude?: boolean };
+  | { shut: string; rude?: boolean }
+  // An event stream over HTTP, and its next event of this type. Without a type the next one is taken.
+  | { stream: string; to: string; as?: Role } | { take: string; type?: string; keep?: Record<string, string> };
 export type Content = string | null | { link: string } | { base64: string } | { make: () => Buffer };
 export type Scene = { id: string; steps: Step[]; files?: Record<string, Content>; modes?: Record<string, number>; git?: boolean; sh?: string };
 
