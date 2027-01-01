@@ -287,8 +287,8 @@ priv fn control_tick(mut p: Pages, notices: Vec<str>, scheduled: Vec<ScheduleNot
 }
 
 priv fn browser_stream(meta: http.RequestMeta, req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Outcome needs { http.SseHub, std.sys.Random, std.sys.Clock } {
-    let id = memory_uuid()
+    -> http.Outcome needs { occrypt.Crypto, http.SseHub, std.sys.Random, std.sys.Clock } {
+    let id = (std.Uuid.v4() ?? return .Abort).text()
     let args = parameters(req) ?? return .Reply(problem(400,"Invalid query"))
     let capable = false
     let fields = request_headers(req) ?? return .Abort
@@ -321,7 +321,7 @@ priv fn browser_stream(meta: http.RequestMeta, req: http.Request, config: Access
 priv fn browser_now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
 
 priv fn browser_callbacks(meta: http.RequestMeta, req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    origin: ocbrowser.Origin = .Local) -> http.Outcome needs { http.SseHub, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    origin: ocbrowser.Origin = .Local) -> http.Outcome needs { occrypt.Crypto, http.SseHub, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if meta.route_id == 407 { return browser_stream(meta,req,config,pages) }
     let path = std.text.from_utf8_slice(req.path()) ?? return .Abort
     let body = std.text.from_utf8_slice(req.body_bytes()) ?? return .Reply(problem(400,"A JSON body is required"))

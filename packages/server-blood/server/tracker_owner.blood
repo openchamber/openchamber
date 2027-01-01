@@ -33,7 +33,7 @@ priv fn linear_tunnel(p: Pages) -> Option<oclinear.Tunnel> {
 }
 
 // Linear hears the same request the other services do. Status 0: it did not answer.
-priv fn linear_send(config: Access, request: oclinear.Request) -> oclinear.Response needs { FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+priv fn linear_send(config: Access, request: oclinear.Request) -> oclinear.Response needs { tls.Tls, FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
     let headers: Vec<(str, str)> = [("content-type",request.content_type.clone())]
     // Revoking is the one request without `accept`.
     if !request.url.ends_with("/oauth/revoke") { headers.push(("accept","application/json")) }
@@ -121,7 +121,7 @@ priv fn linear_admitted(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         if config.managed {
             if !(chat_home(p.places,config,p.places.roots,id,now) is .In(_)) { return }
             let .Some(place) = p.places.known.get_view(id) else { return }
-            if place.gone || ((config.local_spaces || config.place_enabled) && place.directory.starts_with("/spaces/")) { return }
+            if place.gone || place.directory.starts_with("/spaces/") { return }
         }
         linear_enqueue(mut p,inputs)
     }
@@ -156,7 +156,7 @@ priv fn linear_linked(config: Access, input: str) -> bool needs { std.sys.Fs, st
 // An acknowledged post with an unsaved receipt must finish checkpointing
 // before any subsequent event reads the profile or contacts Linear.
 priv fn linear_deliver(mut owner: TrackerOwner, config: Access, linear_config: str, input: str,
-    send: oclinear.Request -> oclinear.Response) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    send: oclinear.Request -> oclinear.Response) -> bool needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) { return true }
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
     defer dir.close_quiet()
@@ -208,7 +208,7 @@ priv fn linear_take(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<Tra
 // Runs one action on the saved Linear state and saves what it changed. Reads with a good token run beside each other.
 priv fn linear_session(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, linear_config: str, reads: bool,
     act: (mut oclinear.State) -> http.Response) -> http.Response
-    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { tls.Tls, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let tunnel = pages.with_mutex { mut p => linear_tunnel(p) }
     if reads {
         let held = linear_state(config,linear_config,tunnel)

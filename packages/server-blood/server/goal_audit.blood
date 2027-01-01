@@ -81,7 +81,7 @@ priv fn goal_verdict(raw: str) -> ocgoals.Audit {
 }
 
 priv fn goal_ask(config: Access, settings: GoalSettings, objective: str, answer: GoalLine) -> GoalCheck
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     let until = std.sys.Clock.now() / 1000000 + settings.audit_ms
     if settings.classifier && assist_source(config) is .Some(target) {
         let question = goal_check_question(objective,answer.text)
@@ -114,7 +114,7 @@ priv fn goal_ask(config: Access, settings: GoalSettings, objective: str, answer:
 // Ends the request as soon as the goal is stopped, so nobody pays for an
 // answer that will be thrown away.
 priv fn goal_audit(config: Access, settings: GoalSettings, objective: str, answer: GoalLine, wanted: () -> bool) -> GoalCheck
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     let answers = std.sync.Channel.new<GoalCheck>(1)
     defer answers.release()
     let result = GoalCheck {}

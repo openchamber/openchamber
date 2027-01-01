@@ -219,7 +219,7 @@ priv fn action_start(config: Access, entry: ActionRow, session: str, pages: std.
 
 // None when the call ended first. The run goes on.
 priv fn action_wait(reg: octerminal.Registry, wait: u64, id: str, named: str, until_exit: bool, paths: Vec<str>) -> Option<ActionState>
-    needs { std.sys.Process, DispatchGate, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots } {
+    needs { std.sys.Process, DispatchGate, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let until = std.sys.Clock.now() + READY_LIMIT_NS
     let configured = ready_configured(named)
     let url = configured.clone()
@@ -278,7 +278,7 @@ priv fn action_outcome(reg: octerminal.Registry, id: str, state: ActionState) ->
 }
 
 priv fn action_run(config: Access, entry: ActionRow, session: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry) -> ocdispatch.Reply
-    needs { DispatchGate, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { DispatchGate, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let id = field_text(entry.row, "id")
     let name = field_text(entry.row, "name")
     if entry.untrusted { return dispatch_failure(403, ACTION_UNTRUSTED) }
@@ -326,12 +326,12 @@ priv fn action_run(config: Access, entry: ActionRow, session: str, pages: std.sy
 }
 
 priv fn local_actions(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry) -> occaller.Reply
-    needs { ProjectFiles, DispatchGate, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { ProjectFiles, DispatchGate, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     dispatch_finish(call, action_reply(config, call, pages, reg))
 }
 
 priv fn action_reply(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry) -> ocdispatch.Reply
-    needs { ProjectFiles, DispatchGate, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { ProjectFiles, DispatchGate, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     if !local_actions_enabled(config) { return dispatch_failure(403, "The project actions tool is turned off in OpenChamber settings") }
     let folder = call.directory.clone()
     if folder.is_empty() { return dispatch_failure(400, "This call carries no session folder, so it has no project's actions") }
@@ -397,7 +397,7 @@ priv fn action_waits(req: http.Request) -> bool {
 }
 
 priv fn action_called(req: http.Request, meta: http.RequestMeta, given: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry) -> http.Response
-    needs { ProjectFiles, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { occrypt.Crypto, ProjectFiles, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     if !agent_signed(req, meta, given, pages) { return json(401, r#"{"error":"Unauthorized"}"#) }
     let config = given.clone()
     if config.managed {

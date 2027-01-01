@@ -262,7 +262,7 @@ priv fn arguments(given: std.json.Value, action: str, tool: str, report: bool, c
     .Ok(out.finish())
 }
 
-priv fn plugin(inv: Invocation, body: std.json.Value, input: std.json.Value) -> Result<Call, Reply> {
+priv fn plugin(inv: Invocation, body: std.json.Value, input: std.json.Value) -> Result<Call, Reply> needs { occrypt.Crypto } {
     if inv.session.is_empty() || inv.message.is_empty() || inv.call_id.is_empty() || inv.tool.is_empty()
         || text(body, "sessionID") != inv.session || text(body, "messageID") != inv.message
         || text(body, "callID") != inv.call_id || text(body, "tool") != inv.tool {
@@ -273,7 +273,7 @@ priv fn plugin(inv: Invocation, body: std.json.Value, input: std.json.Value) -> 
 
 /// A call over HTTP. The agent token already proved who sends it, so the body
 /// itself names the session, and a call without one is still a call.
-pub fn callback(body: std.json.Value) -> Result<Call, Reply> {
+pub fn callback(body: std.json.Value) -> Result<Call, Reply> needs { occrypt.Crypto } {
     let input = body.get("input") ?? .Null
     if !input.is_object() { input = std.json.object().finish() }
     let inv = Invocation { session: trim(text(body, "sessionID")), message: trim(text(body, "messageID")),
@@ -288,7 +288,7 @@ pub fn callback(body: std.json.Value) -> Result<Call, Reply> {
 // The list that answers a call naming no known tool.
 priv fn tool_key(tool: str) -> str { if actions(tool).is_empty() || tool.starts_with("@") { "@control" } else { tool.clone() } }
 
-priv fn accept(inv: Invocation, body: std.json.Value, input: std.json.Value) -> Result<Call, Reply> {
+priv fn accept(inv: Invocation, body: std.json.Value, input: std.json.Value) -> Result<Call, Reply> needs { occrypt.Crypto } {
     let requested = trim(text(input, "action"))
     if requested.starts_with("pool.") { requested = "squad.${requested[5..requested.len()]}" }
     let action = resolve(tool_key(inv.tool), requested)
@@ -301,7 +301,7 @@ priv fn accept(inv: Invocation, body: std.json.Value, input: std.json.Value) -> 
     let claim = report || action.starts_with("squad.")
     let fence = text(body, "poolFence")
     if claim && (inv.worker || !fence.is_empty()) {
-        if !inv.worker || inv.subagent || inv.squad.is_empty() || fence.is_empty() || !std.crypto.ct_eq(fence, inv.fence) {
+        if !inv.worker || inv.subagent || inv.squad.is_empty() || fence.is_empty() || !occrypt.same(fence, inv.fence) {
             return usage(action, "This squad claim is no longer current")
         }
     }

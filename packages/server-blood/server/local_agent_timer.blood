@@ -20,8 +20,7 @@ priv fn local_agent_watch(config:Access,call:occaller.Call,db:std.sync.Mutex<Vec
 
 priv fn local_agent_timer(config:Access,call:occaller.Call,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,usage:std.json.Value) -> ocdispatch.Reply
-    needs { std.sys.Stdio, ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, std.sys.Env, ModelCollation,GuestWait,IndexProcess,std.sys.Process,ocrepo.Native,FetchNative,DispatchGate,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,ocorchestrator.Native,
-        DesktopChannel,PushDisk,ocsatellite.Native,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots } {
+    needs { occrypt.Crypto, std.sys.Env, ModelCollation, GuestWait, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, DispatchGate, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, DesktopChannel, PushDisk, ocsatellite.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Stdio, ocgitrefs.Locks, occlassify.Resolver, ProjectFiles } {
     let denied = dispatch_failure(403,"Local project access required")
     if config.writer_pin.path != "schedule.lock" || !dispatch_allowed(config) { return denied }
     if call.action.starts_with("schedule.") { return agent_schedule(config, call, pages, queue) }
@@ -44,7 +43,7 @@ priv fn local_agent_timer(config:Access,call:occaller.Call,pages:std.sync.Shared
 }
 
 priv fn agent_schedule(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> ocdispatch.Reply
-    needs { ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, std.sys.Env, ModelCollation, ocorchestrator.Native, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna,
+    needs { occrypt.Crypto, tls.Tls, ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, std.sys.Env, ModelCollation, ocorchestrator.Native, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna,
         DesktopChannel, PushDisk, ocsatellite.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     match occaller.target(call.input) {
         .Err(reason) => return dispatch_failure(400, reason.clone()),

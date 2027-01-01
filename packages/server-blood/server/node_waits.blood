@@ -13,7 +13,7 @@ priv fn node_wait(req: http.Request) -> bool {
 // The worker runs after admission. Check a machine's token again before it
 // reads or stops anything.
 priv fn paired_wait_ended(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let auth = req.header("authorization") ?? return false
     auth.starts_with("Bearer oc_client_") && !local_client_token(auth,config,pages) &&
         device_key(auth,config,relayed(req,config)).is_none() && hub(req,config).is_none()
@@ -96,36 +96,6 @@ priv fn node_wait_sessions(doc: std.json.Value) -> Vec<str> {
     let rows = doc.get("waits") ?? .Null
     if rows.is_array() { for i in 0..rows.len() { ids.push(field_text(rows.at_view(i) ?? continue,"sessionID")) } }
     ids
-}
-
-// A stop leaves no other trace for windows and paired machines. The list
-// and its revision match the snapshot, waits of extensions included.
-priv fn local_wait_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { GuestWait, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client } {
-    let answer = local_wait_http(req,meta,config,pages)
-    if meta.route_id == 311 && answer.status == 200 {
-        if wait_stopped(config,req.param(0) ?? "") is .Some(event) { pages.with_mutex { mut p => p.routing_events.push(event) } }
-    }
-    answer
-}
-
-priv fn wait_stopped(config: Access, session: str) -> Option<str>
-    needs { GuestWait, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
-    let project = timer_project(config)?
-    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
-    defer dir.close_quiet()
-    let journal = local_wait_journal(dir,project)?
-    let event = journal.event(ocdispatch.Scope { caller:.Human,allowed:true,owner:config.profile.path.clone(),
-        project,session:session.clone(),directory:config.root.clone(),now:machine_time() },false)?
-    let data = (std.json.Value.parse(event) ?? return .None).get("properties") ?? return .None
-    let .List(rows) = data.get("waits") ?? .Null else { return .None }
-    let revision = (data.get("revision") ?? .Null).as_u64()?
-    if GuestWait.read() is .Some(view) {
-        for row in view.rows { if row.session == session { rows.push(guest_wait_public(row,config.root)) } }
-        revision += view.receiver.sequence()
-    }
-    let out = squad_fields([("revision",std.json.Value.from_u64(revision)),("sessionID",.Str(session.clone())),("waits",.List(move rows))])
-    .Some("{\"type\":\"$WAITS_UPDATED\",\"properties\":${out.encode()}}")
 }
 
 priv fn node_session_foreign(p: Pages, node: str, session: str, here: Set<str>) -> bool {

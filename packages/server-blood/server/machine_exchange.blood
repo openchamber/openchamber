@@ -1,10 +1,10 @@
 namespace server
 
 priv fn machine_exchange(req: http.Request, config: Access, mut ended: Vec<str>) -> http.Response
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let store = device_store(config) ?? return policy_refusal()
     let auth = req.header("authorization") ?? ""
-    let window = desktop_window(config) && std.crypto.ct_eq(auth, "Bearer ${config.token}")
+    let window = desktop_window(config) && occrypt.same(auth, "Bearer ${config.token}")
     if !window && !device_request(req, config) { return problem(401, "A paired device token is required") }
     let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     if store.refuses("hub") || !store.hubs_allowed { return policy_refusal() }

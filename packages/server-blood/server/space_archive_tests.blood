@@ -1,0 +1,82 @@
+namespace server
+
+priv const SPACE_TEST_ARC_SPACE: str = "a1b2c3d4e5f6"
+priv const SPACE_TEST_ARC_PARENT: str = "ses_parent1"
+priv const SPACE_TEST_ARC_CHILD: str = "ses_child1"
+priv const SPACE_TEST_ARC_OTHER: str = "ses_other1"
+priv const SPACE_TEST_ARC_HOST: str = "ses_host1"
+
+priv fn space_test_arc_json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+priv fn space_test_arc_info(id: str, parent: str, title: str) -> std.json.Value {
+    let shown = if title.is_empty() { "chat $id" } else { title.clone() }
+    let parent_part = if parent.is_empty() { "".clone() } else { ",\"parentID\":${std.json.encode(parent)}" }
+    space_test_arc_json("{\"id\":${std.json.encode(id)},\"projectID\":\"p1\",\"cost\":0,\"tokens\":{\"input\":0,\"output\":0,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}},\"time\":{\"created\":1,\"updated\":2},\"title\":${std.json.encode(shown)}$parent_part}")
+}
+
+priv fn space_test_arc_export(info: std.json.Value) -> std.json.Value {
+    let id = field_text(info, "id")
+    space_test_arc_json("{\"info\":${info.encode()},\"messages\":[{\"id\":\"msg_$id\",\"type\":\"user\",\"text\":\"hi\"}]}")
+}
+
+priv fn space_test_arc_listed(infos: Vec<std.json.Value>) -> std.json.Value {
+    let rows: Vec<str> = []
+    for info in infos {
+        let id = field_text(info, "id")
+        let title = (info.get("title") ?? .Null).as_str() ?? ""
+        rows.push("{\"id\":${std.json.encode(id)},\"title\":${std.json.encode(title)}}")
+    }
+    space_test_arc_json("{\"chats\":[${std.text.join(rows, ",")}],\"complete\":true}")
+}
+
+test "archived chat value builds the import at the archive directory" {
+    let exported = space_test_arc_json("{\"info\":{\"id\":\"ses_chat1\",\"parentID\":\"ses_parent1\",\"projectID\":\"p1\",\"cost\":0.5,\"tokens\":{\"input\":1,\"output\":2,\"reasoning\":3,\"cache\":{\"read\":4,\"write\":5}},\"outcome\":\"failed\",\"time\":{\"created\":10,\"updated\":20,\"idle\":15},\"title\":\"Fix the greeting\"},\"messages\":[{\"id\":\"msg_1\",\"type\":\"user\",\"text\":\"hi\"}]}")
+    let directory = "/data/spaces/archive/a1b2c3d4e5f6"
+    let kept = space_archived_chat_of(exported.clone(), directory, 99, true)?
+    let info = kept.get("info") ?? .Null
+    assert field_text(info, "id") == "ses_chat1"
+    assert field_text(info, "parentID") == "ses_parent1"
+    assert field_text(info, "projectID") == "p1"
+    assert (info.get("cost") ?? .Null).as_f64() == .Some(0.5)
+    assert (info.get("tokens") ?? .Null) == ((exported.get("info") ?? .Null).get("tokens") ?? .Null)
+    assert field_text(info, "outcome") == "failed"
+    let time = info.get("time") ?? .Null
+    assert (time.get("created") ?? .Null).as_i64() == .Some(10)
+    assert (time.get("updated") ?? .Null).as_i64() == .Some(20)
+    assert (time.get("idle") ?? .Null).as_i64() == .Some(15)
+    assert (time.get("archived") ?? .Null).as_i64() == .Some(99)
+    assert field_text(info, "title") == "Fix the greeting"
+    assert field_text(info.get("location") ?? .Null, "directory") == directory
+    assert (info.get("permissions") ?? .Null) == space_test_arc_json("[{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"}]")
+    assert (kept.get("messages") ?? .Null) == (exported.get("messages") ?? .Null)
+    assert field_text(kept.get("location") ?? .Null, "directory") == directory
+
+    let without_parent = space_archived_chat_of(exported, "/d", 99, false)?
+    assert (without_parent.get("info") ?? .Null).get_view("parentID").is_none()
+
+    let unchecked = space_test_arc_json("{\"info\":{\"id\":42,\"projectID\":null,\"cost\":\"cost\",\"tokens\":[],\"parentID\":7,\"outcome\":\"other\",\"title\":0,\"time\":{\"created\":\"then\",\"updated\":null,\"idle\":false}},\"messages\":{\"unchecked\":true}}")
+    let raw = space_archived_chat_of(unchecked, "/d", 99, true)?
+    let raw_info = raw.get("info") ?? .Null
+    assert (raw_info.get("id") ?? .Null).as_i64() == .Some(42)
+    assert (raw_info.get("projectID") ?? .Null).is_null()
+    assert (raw_info.get("cost") ?? .Null).as_str() == .Some("cost")
+    assert (raw_info.get("tokens") ?? .Null) == space_test_arc_json("[]")
+    assert (raw_info.get("parentID") ?? .Null).as_i64() == .Some(7)
+    assert field_text(raw_info, "outcome") == "other"
+    assert (raw_info.get("title") ?? .Null).as_i64() == .Some(0)
+    let raw_time = raw_info.get("time") ?? .Null
+    assert (raw_time.get("created") ?? .Null).as_str() == .Some("then")
+    assert (raw_time.get("updated") ?? .Null).is_null()
+    assert (raw_time.get("idle") ?? .Null) == .Bool { value: false }
+    assert (raw_time.get("archived") ?? .Null).as_i64() == .Some(99)
+    assert (raw.get("messages") ?? .Null) == space_test_arc_json("{\"unchecked\":true}")
+
+    let malformed: Vec<std.json.Value> = [
+        std.json.Value.Null,
+        space_test_arc_json("{\"info\":null}"),
+        space_test_arc_json("{\"info\":{\"time\":null}}"),
+    ]
+    for bad in malformed {
+        assert (try space_archived_chat_of(bad, "/d", 99, false)).is_err()
+    }
+}

@@ -159,7 +159,7 @@ if [[ -d $XDG_CACHE_HOME/openchamber/bun ]]; then
   export BUN_INSTALL_CACHE_DIR=${BUN_INSTALL_CACHE_DIR:-$XDG_CACHE_HOME/openchamber/bun}
 fi
 {
-  go_key=$(sha256sum distribution/go.sh server/*.go integration/{git-live-sdk,place-transfer,transport/plat,native-account-pages,native-account-sync,native-login,account-activation}/*.go \
+  go_key=$(sha256sum distribution/go.sh server/*.go integration/{git-live-sdk,transport/plat,native-account-pages,native-account-sync,native-login,account-activation}/*.go \
     integration/{native-account-runtime/account_lease.go,native-client-registry/registry.go,git-live-sdk/server-signals.h} "$(command -v go)")
   if [[ ! -f $work/go.key || $(<"$work/go.key") != "$go_key" || ! -s $work/lib/libocgittransport.a || ! -s $work/include/libocgittransport.h ]]; then
     echo 'Building Go transport'

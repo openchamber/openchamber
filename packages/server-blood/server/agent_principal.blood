@@ -80,11 +80,11 @@ priv struct AgentProof {
     settings:str,
 }
 
-priv fn agent_digest(value:str) -> str {
-    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(value)))
+priv fn agent_digest(value:str) -> str needs { occrypt.Crypto } {
+    std.enc.hex_32(occrypt.sha256(std.bytes.of_str(value)))
 }
 
-priv fn agent_stamp(call:CoreCall, child_generation:u64, sample:AgentSample) -> Option<AgentProof> {
+priv fn agent_stamp(call:CoreCall, child_generation:u64, sample:AgentSample) -> Option<AgentProof> needs { occrypt.Crypto } {
     let m = sample.managed
     let w = sample.membership
     let target = w.target
@@ -109,7 +109,7 @@ priv fn agent_stamp(call:CoreCall, child_generation:u64, sample:AgentSample) -> 
         settings:agent_digest(sample.settings.encode()) })
 }
 
-priv fn agent_begin(call:CoreCall, frame:std.json.Value, child:ocinvocation.Child) -> Option<AgentProof> needs { AgentEvidence } {
+priv fn agent_begin(call:CoreCall, frame:std.json.Value, child:ocinvocation.Child) -> Option<AgentProof> needs { occrypt.Crypto, AgentEvidence } {
     if child.pid.to_u64() != call.pid || !answer_unique(frame) { return .None }
     let message = field_text(frame,"messageID")
     let sample = AgentEvidence.observe(call,message)?
@@ -123,13 +123,13 @@ priv fn agent_end(move proof:AgentProof) needs { AgentOrigin } {
     AgentOrigin.finish(binding.instance,binding.generation,proof.membership.target.session,proof.message,proof.execution)
 }
 
-priv fn agent_sample(call:CoreCall, proof:AgentProof) -> Option<AgentSample> needs { AgentEvidence } {
+priv fn agent_sample(call:CoreCall, proof:AgentProof) -> Option<AgentSample> needs { occrypt.Crypto, AgentEvidence } {
     let sample = AgentEvidence.observe(call,proof.message)?
     if agent_stamp(call,proof.child_generation,sample)? != proof { return .None }
     .Some(move sample)
 }
 
-priv layer AgentPrincipal(call:CoreCall, proof:AgentProof): AgentInitiator, ExecuteSource needs { AgentEvidence } {
+priv layer AgentPrincipal(call:CoreCall, proof:AgentProof): AgentInitiator, ExecuteSource needs { occrypt.Crypto, AgentEvidence } {
     fn current(instance:str, generation:str, session:str, message:str, execution:str) -> Option<AgentIdentity> {
         if instance != proof.membership.binding.instance || generation != call.generation || session != call.session ||
             message != proof.message || execution != proof.execution { return .None }

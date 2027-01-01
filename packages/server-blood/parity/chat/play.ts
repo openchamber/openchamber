@@ -108,7 +108,7 @@ const quietFiles = [/\.sqlite(-shm|-wal)?$/, /^logs\//, /^run\//, /^bin\//, /^pl
   /^projects\//, /^message-queue\.blood/, /^control-uncertain\.json$/, /^pinned-context-v1\.json$/, /^dispatch-results\./, /^hub-folders\.blood\.json$/, /^openchamber-(agent-shell|limit)-port\.json$/, /^apns-tokens\.json$/, /^project-identities\.json$/, /^git-credential/, /^git-network-operations\.json$/, /^source-control-audit\.json$/, /^git-worktree-bootstrap\.json$/, /^repository-identities\//, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
 
 // Who of several at once got which ID is chance.
-const unnamed = <T>(value: T): T => JSON.parse(JSON.stringify(value).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '<some uuid>')) as T;
+const unnamed = <T>(value: T): T => JSON.parse(JSON.stringify(value).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|<uuid \d+>/g, '<some uuid>')) as T;
 
 export class Names {
   constructor(private timeline?: Timeline, private chosen: ReadonlyMap<string, string> = new Map()) {}

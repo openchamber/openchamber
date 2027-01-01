@@ -46,14 +46,13 @@ priv fn duplex_resume(home: str, pid: u64) -> bool needs { DuplexIO, std.sys.Fs,
 }
 
 // Only a server that can read the private profile knows the key. Empty for any other frame.
-priv fn duplex_hello(home: str, pid: u64, text: str) -> str needs { std.sys.Fs, std.os.Libc } {
+priv fn duplex_hello(home: str, pid: u64, text: str) -> str needs { occrypt.Crypto, std.sys.Fs, std.os.Libc } {
     let doc = std.json.Value.parse(text) ?? return ""
     let hello = field_text(doc, "hello")
     if doc.len() != 1 || !opencode_key(hello, 64) { return "" }
     let .Some(saved) = tool_channel(home, pid) else { return "" }
-    let mac = std.bytes.Bytes.zeroed(32)
-    std.crypto.hmac_sha256_into(std.bytes.of_str(saved.key), std.bytes.of_str(hello), mut mac.slice_mut(0, 32))
-    "{\"hello\":\"${std.enc.hex_str(mac.view_of())}\"}"
+    let mac = occrypt.hmac_sha256(std.bytes.of_str(saved.key), std.bytes.of_str(hello))
+    "{\"hello\":\"${std.enc.hex_32(mac)}\"}"
 }
 
 priv fn duplex_settings(config:Access, render:bool = false, workflow:bool = false, panel:bool = false, secret:bool = false) -> Option<std.json.Value> needs { std.os.Libc,std.sys.Fs } {
@@ -175,8 +174,7 @@ priv fn duplex_dispatch(config:Access, child:ocinvocation.Child, frame:ocinvocat
     registry:std.sync.Shared<std.sync.Mutex<Executions>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,quota:std.sync.Mutex<ocquota.Registry>,answers:std.sync.Mutex<AnswerOwner>,
     transfer:std.sync.Mutex<Option<AgentTransfer>>,children:std.sync.Mutex<Vec<ocprocess.Child>>,reg:octerminal.Registry) -> str
-    needs { std.sys.Stdio, ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, std.sys.Env, LaunchImage, GuestWait, ocpairing.Native, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, DuplexIO, AutomationVM, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna,
-        DesktopChannel, PushDisk, ocsatellite.Native, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { occrypt.Crypto, std.sys.Env, LaunchImage, GuestWait, ocpairing.Native, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, DuplexIO, AutomationVM, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, DesktopChannel, PushDisk, ocsatellite.Native, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Stdio, ocgitrefs.Locks, occlassify.Resolver, ProjectFiles } {
     let scoped = config.clone()
     let workflow = frame.tool == "openchamber_workflow" && field_text(frame.input,"action") == "workflow.run"
     if frame.pool_fence.is_empty() && (workflow || local_pull_start(frame.tool,frame.input)) && lead_id(frame.session) {
@@ -214,8 +212,7 @@ priv fn duplex_invoke(config:Access, child:ocinvocation.Child, frame:ocinvocatio
     registry:std.sync.Shared<std.sync.Mutex<Executions>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,quota:std.sync.Mutex<ocquota.Registry>,answers:std.sync.Mutex<AnswerOwner>,
     transfer:std.sync.Mutex<Option<AgentTransfer>>,reg:octerminal.Registry) -> str
-    needs { std.sys.Stdio, ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, std.sys.Env, LaunchImage, GuestWait, ocpairing.Native, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, ExecuteSource, AutomationVM, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna,
-        DesktopChannel, PushDisk, ocsatellite.Native, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { occrypt.Crypto, std.sys.Env, LaunchImage, GuestWait, ocpairing.Native, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, ExecuteSource, AutomationVM, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, DesktopChannel, PushDisk, ocsatellite.Native, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Stdio, ocgitrefs.Locks, occlassify.Resolver, ProjectFiles } {
     let denied = r#"{"schemaVersion":1,"ok":false,"error":{"message":"This session cannot perform this action."}}"#
     let token = duplex_token(registry,child)
     if token.is_empty() { return denied }
@@ -270,8 +267,7 @@ priv fn duplex_reply(epoch:u64,reply:str) -> bool needs { DuplexIO,std.sys.Clock
 priv fn duplex_serve(config:Access,children:std.sync.Mutex<Vec<ocprocess.Child>>,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,quota:std.sync.Mutex<ocquota.Registry>,answers:std.sync.Mutex<AnswerOwner>,reg:octerminal.Registry,
     jobs:std.sync.Channel<SecretJob>,runs:std.sync.Mutex<SecretRuns>)
-    needs { std.sys.Stdio, ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, std.sys.Env, LaunchImage,GuestWait,ocpairing.Native,IndexProcess,std.sys.Process,ocrepo.Native,FetchNative,DuplexIO,AutomationVM,ModelCollation,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,
-        DesktopChannel,PushDisk,ocsatellite.Native,ocorchestrator.Native,ocsquad.Files,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots } {
+    needs { occrypt.Crypto, std.sys.Env, LaunchImage, GuestWait, ocpairing.Native, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, DuplexIO, AutomationVM, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, DesktopChannel, PushDisk, ocsatellite.Native, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Stdio, ocgitrefs.Locks, occlassify.Resolver, ProjectFiles } {
     if !config.managed || !managed_tool_host(config) { return }
     defer pages.with_mutex { mut p => p.pull_channel = PullChannel {} }
     let registry = std.sync.Shared.new_mutex(executions_new())

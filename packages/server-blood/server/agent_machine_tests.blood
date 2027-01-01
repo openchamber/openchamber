@@ -63,7 +63,7 @@ test "one saved approval fills a new squad and two different sets do not" {
 // answers on its own port, and OpenCode answers for this computer.
 test "a session tool call runs here or on the named machine and reports where" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, ocsatellite.Native, NoGuestWait, ocpairing.Native, IndexProcess, ocrepo.Native, FetchNative,
+    provide { occrypt.Crypto, std.sys.Host, octls.Sys, octls.Live, std.os.Libc, DesktopChannel, PushDisk, ocsatellite.Native, NoGuestWait, ocpairing.Native, IndexProcess, ocrepo.Native, FetchNative,
         ModelCollation, MoveWriters, ProjectFiles, occapabilities.Idna, occlassify.Resolver, ocgitrefs.Locks, ocorchestrator.Native, ocsquad.Files, HandlerTicket, http.Client.Stub(http.ClientStubConfig.empty()) } { {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
@@ -138,7 +138,7 @@ test "a session tool call runs here or on the named machine and reports where" {
 // Runs the plugin source Core loads. A schema that dropped target, or a frame
 // that lost it, would run the work here while the agent named a machine.
 test "the plugin's own session tool offers target and carries it through admission" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let home = std.r#test.TempDir.with_prefix("oc-target-plugin")?
         defer home.close_quiet()
         let setup = r###"

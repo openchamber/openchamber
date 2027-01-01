@@ -49,6 +49,7 @@ priv struct NodePage {
     records: Vec<Vec<std.json.Value>>,
     limit: u64,
     machine: bool,
+    spaces: Vec<SpacePage> = [],
 }
 
 priv fn node_index_forget(mut p: Pages, known: Set<str>) needs { std.sys.Clock } {
@@ -361,7 +362,7 @@ priv fn node_session_find(config: Access, pages: std.sync.Shared<std.sync.Mutex<
 priv struct NodeListPlan { limit: u64, here: u64, machine: str }
 
 priv fn node_list_plan(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<NodeListPlan>
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if req.route_id != 19 { return .None }
     let limit: u64 = 100
     let sized = false

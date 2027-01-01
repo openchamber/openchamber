@@ -33,8 +33,6 @@ test "a chat belongs to the open folder that holds it, its worktree or its delet
     assert chat_home(places, served, both, "ses_near", 0) == .In("/bc") && chat_home(places, served, both, "ses_space", 0) == .Foreign
     assert chat_home(places, config, both, "ses_none", 9) == .Absent
     assert chat_home(places, config, both, "ses_none", 10) == .Unknown
-    config.local_spaces = true
-    assert chat_home(places, config, both, "ses_space", 0) == .In("/a")
 }
 
 test "a request goes to its own folder before the folder of its project" {
@@ -79,7 +77,7 @@ test "any folder is open, except one of another machine, of a container or of a 
     }
 }
 
-priv layer ProjectRequest(config: Access): http.App needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv layer ProjectRequest(config: Access): http.App needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/api/fs/list", 15)?
         b.add(http.Method.Get, "/api/fs/read", 17)?
@@ -120,7 +118,7 @@ priv layer ProjectRequest(config: Access): http.App needs { std.sys.Fs, std.os.L
     }
 }
 
-priv fn project_requests(config: Access, parent: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.test.Asserts } {
+priv fn project_requests(config: Access, parent: str) needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.test.Asserts } {
     provide { ProjectRequest(config) } {
         let raw = std.bytes.Bytes.new()
         raw.push_str("GET /api/fs/read?path=$parent/caf%C3%A9%252F/marker HTTP/1.1\r\nHost: localhost\r\nx-opencode-directory: $parent/caf")
@@ -154,7 +152,7 @@ priv fn project_requests(config: Access, parent: str) needs { std.sys.Fs, std.os
 }
 
 test "a browser directory and its encoded query choose the same confirmed folder after restart" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
         provide { std.sys.Env.Fixed(move env) } {

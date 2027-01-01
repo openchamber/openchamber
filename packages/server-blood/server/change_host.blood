@@ -146,7 +146,7 @@ priv fn change_execute(req: http.Request, dir: std.os.DirFd, pin: Profile, confi
 priv fn change_http(req: http.Request, meta: http.RequestMeta, original: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process,
-        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     let config = so_scope(original)
     if !repo_live(config,meta,pages) || !request_header(req,config) { return problem(403,"Repository access denied") }
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return problem(503,"Profile unavailable")
@@ -163,7 +163,7 @@ priv fn change_http(req: http.Request, meta: http.RequestMeta, original: Access,
         return problem(503,"Profile unavailable")
     }
     let local = so_local(req,config) || config.scm_fixture
-    let result = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
+    let result = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
         change_execute(req,dir,pin,config,meta,pages)
     }
     json(result.status.to_u16(),move result.json)

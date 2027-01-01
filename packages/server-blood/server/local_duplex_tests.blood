@@ -16,7 +16,7 @@ test "duplex admits the registered control actions but refuses mismatched tools 
 }
 
 test "managed tool listener retires after refusal, Core exit and replacement" {
-    provide { std.sys.Host, std.os.Libc, DuplexIO } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, DuplexIO } {
         let windows = std.os.target() is .Windows
         let address = std.bytes.Bytes.zeroed(104)
         let name = std.enc.hex_str(std.sys.Random.bytes(32)?)
@@ -63,7 +63,7 @@ test "managed tool listener retires after refusal, Core exit and replacement" {
 }
 
 test "tools of a running Core work again after its server is killed, and no action runs twice" {
-    provide { std.sys.Host, std.os.Libc, DuplexIO } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, DuplexIO } {
         if !(std.os.target() is .Linux) { return }
         let tmp = std.r#test.TempDir.with_prefix("tool-crash")?
         defer tmp.close_quiet()
@@ -202,7 +202,7 @@ priv fn tool_test_line(epoch:u64) -> str needs { DuplexIO } {
 }
 
 priv fn tool_test_serve(home:str,pid:u64,epoch:u64,last:str,mut seen:Vec<str>) -> bool
-    needs { DuplexIO, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, DuplexIO, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     loop {
         let text = tool_test_line(epoch).trim()
         if text.is_empty() { return false }

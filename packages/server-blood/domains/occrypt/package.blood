@@ -1,0 +1,47 @@
+// AWS-LC: digests and comparison of secrets, and the C half of octls. It needs no capability, so any
+// domain can depend on it. The archives are the ones of Blood's pkg/tls/awslc, pinned by hash.
+Package {
+    name: "occrypt"
+    ffi: Ffi {
+        symbols: ["occrypt_compare", "occrypt_sha256", "occrypt_hmac_sha256", "occrypt_aes_seal", "occrypt_aes_open"]
+        archives: [
+            Archive {
+                target: "linux-x64"
+                url: "https://anoma.ly/release/awslc/files/eca8d3abe9fdde789e2a13c6585b7289cbd0a63378c9756216a3efc41cf80597/awslc-5.19.0-1-linux-x64.tar.gz"
+                sha256: "eca8d3abe9fdde789e2a13c6585b7289cbd0a63378c9756216a3efc41cf80597"
+            },
+            Archive {
+                target: "linux-arm64"
+                url: "https://anoma.ly/release/awslc/files/8d3902b923943a9a4cf76be7bf098371cb8715a414f749769859d94f01a56699/awslc-5.19.0-1-linux-arm64.tar.gz"
+                sha256: "8d3902b923943a9a4cf76be7bf098371cb8715a414f749769859d94f01a56699"
+            },
+            Archive {
+                target: "macos-arm64"
+                url: "https://anoma.ly/release/awslc/files/b9ff7f1cbf1bcceb60e4c78c48d214957379593a1989ffe4d21de87d210dc942/awslc-5.19.0-1-macos-arm64.tar.gz"
+                sha256: "b9ff7f1cbf1bcceb60e4c78c48d214957379593a1989ffe4d21de87d210dc942"
+            },
+            Archive {
+                target: "macos-x64"
+                url: "https://anoma.ly/release/awslc/files/0b509892ec98da081c8aec08920946c6ee58481eacd02bcea743ccd49e6dc981/awslc-5.19.0-1-macos-x64.tar.gz"
+                sha256: "0b509892ec98da081c8aec08920946c6ee58481eacd02bcea743ccd49e6dc981"
+            },
+            // Source. distribution/windows/awslc.sh builds it and puts the result in its place.
+            Archive {
+                target: "windows-x64"
+                url: "https://github.com/aws/aws-lc/archive/99ba05918ab9a80159d7404f8aefc2c21fb668ed.tar.gz"
+                sha256: "7580d3eae309b7215d3b73ac91f305c18bb87d82d854ed5b0846ad8e757b3e6e"
+            },
+            Archive {
+                target: "windows-arm64"
+                url: "https://github.com/aws/aws-lc/archive/99ba05918ab9a80159d7404f8aefc2c21fb668ed.tar.gz"
+                sha256: "7580d3eae309b7215d3b73ac91f305c18bb87d82d854ed5b0846ad8e757b3e6e"
+            },
+        ]
+        common: Link {
+            c_sources: ["tls.c", "crypto.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+            libs: ["anomaly_awslc_ssl", "anomaly_awslc_crypto"]
+        }
+        windows: Link { libs: ["ws2_32", "advapi32", "bcrypt", "user32"] }
+    }
+}

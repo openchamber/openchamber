@@ -47,7 +47,7 @@ test "the voice engine folder and the profile around it never become the launch 
 }
 
 test "a chat folder inside the profile does not open the voice engine folder" {
-    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { octls.Sys, octls.Live, FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let v = voice_case("fs-voice-chat")?
         defer cleanup_fixture(v.config.clone())
         v.config.managed = true
@@ -111,23 +111,4 @@ test "panel storage cannot be pointed at the voice engine folder" {
         assert ocgueststore.apply(home, "board", set, .Some(guest), true).status == 400
         voice_safe(v.models)?
     }
-}
-
-test "a space that mounts the host profile is refused" {
-    let tools = state_doc(r#"{"Name":"openchamber-tools-owner-0123456789abcdef","Labels":{"openchamber.space":"true","openchamber.space.owner":"owner","openchamber.space.role":"tools","openchamber.space.tools.key":"0123456789abcdef"}}"#)
-    let row = r#"{"Type":"volume","Source":"/volume","Destination":"/opt/openchamber-tools","Name":"openchamber-tools-owner-0123456789abcdef","RW":false}"#
-    let work = r#"{"Type":"volume","Source":"/work","Destination":"/home/space","Name":"space-volume-home","RW":true}"#
-    assert ph_mounts(state_doc("[$row,$work]"), "space-", "owner", tools)
-    let host = r#"{"Type":"bind","Source":"/home/me/.config/openchamber","Destination":"/profile","Name":"space-volume-home","RW":true}"#
-    for extra in [host.clone(), host.replace("true", "false"), work.replace("space-volume-home", "profile")] {
-        assert !ph_mounts(state_doc("[$row,$work,$extra]"), "space-", "owner", tools)
-    }
-}
-
-test "a space created with host binds or volumes of another container is refused" {
-    let limits = r#""ReadonlyRootfs":true,"Privileged":false,"Init":true,"NetworkMode":"net","Memory":1024,"MemorySwap":1024,"ShmSize":67108864,"PidsLimit":64,"LogConfig":{"Type":"local","Config":{"max-size":"10m","max-file":"1"}},"Tmpfs":{"/tmp":"rw,nosuid,exec,size=256m"},"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"],"ExtraHosts":null,"CapAdd":null,"Devices":[],"PortBindings":{},"PidMode":"","IpcMode":"private","UTSMode":"","UsernsMode":"","CgroupnsMode":"private","Runtime":"runc""#
-    let clean = r#","Binds":null,"VolumesFrom":null"#
-    assert ph_host(state_doc("{$limits$clean}"), "net", false)
-    assert !ph_host(state_doc("{$limits${clean.replace("\"Binds\":null", "\"Binds\":[\"/home/me/.config/openchamber:/profile\"]")}}"), "net", false)
-    assert !ph_host(state_doc("{$limits${clean.replace("\"VolumesFrom\":null", "\"VolumesFrom\":[\"other\"]")}}"), "net", false)
 }

@@ -327,7 +327,7 @@ priv fn task_hub_may(config: Access, project: str, id: str, caller: TaskCaller) 
 /// The answer of a run, or the refusal with what the app shows about it.
 priv fn task_start_now(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     given: str, asked: str, restore: bool, caller: TaskCaller) -> (std.json.Value, Option<(ServiceStop, std.json.Value)>)
-    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { tls.Tls, DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let (project, _) = task_project(config, given)?
     let id = octasks.trim(asked)
@@ -376,7 +376,7 @@ priv fn task_param(req: http.Request, at: u64) -> Option<str> {
 }
 
 priv fn task_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
+    needs { tls.Tls, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
     let route = req.route_id
     if route == 408 { return task_answer(200, octasks.fields([("counts", task_counts(config))])) }
     if route == 409 { return task_answer(200, queue.with_mutex { mut q => q.tasks.status() }) }
@@ -433,7 +433,7 @@ priv fn task_request(req: http.Request, meta: http.RequestMeta, config: Access, 
 
 priv fn task_action(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     action: str, input: std.json.Value, context: str, hub: bool) -> std.json.Value
-    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { tls.Tls, DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     if action == "schedule.status" { return queue.with_mutex { mut q => q.tasks.status() } }
     let id = octasks.text(input, "taskId")
@@ -481,7 +481,7 @@ priv fn task_action(config: Access, meta: http.RequestMeta, pages: std.sync.Shar
 /// An action the way the channels of agents and hubs answer it.
 priv fn task_act(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     action: str, input: std.json.Value, context: str, hub: bool) -> ocdispatch.Reply
-    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
+    needs { tls.Tls, DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
     match try task_action(config, meta, pages, queue, action, input, context, hub) {
         .Ok(data) => ocdispatch.Reply { status: 200, json: data.encode() },
         .Err(stop) => timer_failure(occaller.Failure { status: if stop.status == 0 { 500 } else { stop.status }, message: task_message(stop), code: stop.code.clone() }),
@@ -491,13 +491,13 @@ priv fn task_act(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<
 // The call of a paired computer stays good while its connection and grant do.
 priv layer TaskPeerGate(config: Access, req: http.Request, call: occaller.Call, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, reader: std.sync.Mutex<ocsettings.Reader>): DispatchGate
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn current() -> bool { call_live(pages, meta) && peer_gate(req, call, config, reader).is_none() }
 }
 
 priv fn task_control(req: http.Request, call: occaller.Call, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     reader: std.sync.Mutex<ocsettings.Reader>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
-    needs { ocpairing.Native, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
+    needs { occrypt.Crypto, tls.Tls, ocpairing.Native, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
     let hub = call.caller is .Hub(_)
     provide { TaskPeerGate(config, req, call, meta, pages, reader) } {
         call_reply(dispatch_finish(call, task_act(config, meta, pages, queue, call.action, call.input, call.directory, hub)))
@@ -508,7 +508,7 @@ priv fn task_meta() -> http.RequestMeta { http.RequestMeta { request_id: OWN_WOR
 
 priv fn task_agent_turn(config: Access, call: occaller.Call, env: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, repo: std.sync.Mutex<RepoOwner>, context: str) -> ocdispatch.Reply
-    needs { DispatchGate, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random,
+    needs { occrypt.Crypto, tls.Tls, DispatchGate, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random,
         http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna } {
     provide { LiveTrees(config, config.options.home, env.clone(), task_meta(), pages, repo) } {
         task_act(config, task_meta(), pages, queue, call.action, call.input, context, false)
@@ -517,7 +517,7 @@ priv fn task_agent_turn(config: Access, call: occaller.Call, env: std.sys.EnvMap
 
 priv fn task_lane_turn(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, repo: std.sync.Mutex<RepoOwner>, clean: bool)
-    needs { std.sys.Stdio, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random,
+    needs { occrypt.Crypto, tls.Tls, std.sys.Stdio, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random,
         http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna } {
     provide { MarksGate(), LiveTrees(config, config.options.home, env.clone(), task_meta(), pages, repo) } {
         if clean { task_clean(config, queue) } else { task_work(config, task_meta(), pages, queue) }
@@ -526,7 +526,7 @@ priv fn task_lane_turn(config: Access, env: std.sys.EnvMap, pages: std.sync.Shar
 
 // An agent of this machine asks through the private channel of OpenCode.
 priv fn task_agent(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> ocdispatch.Reply
-    needs { ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, std.sys.Env, DispatchGate, FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+    needs { occrypt.Crypto, tls.Tls, ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, std.sys.Env, DispatchGate, FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna } {
     let repo: std.sync.Mutex<RepoOwner> = std.sync.Mutex.new(RepoOwner {})
     defer { let _ = std.sync.Mutex.into_inner(move repo) }
@@ -544,7 +544,7 @@ priv fn task_runs_here(config: Access) -> bool {
 /// One of the workers that run due tasks. `clean` removes worktrees instead.
 priv fn task_lane(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     ready: std.sync.Channel<u8>, clean: bool)
-    needs { std.sys.Stdio, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+    needs { occrypt.Crypto, tls.Tls, std.sys.Stdio, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna } {
     let repo: std.sync.Mutex<RepoOwner> = std.sync.Mutex.new(RepoOwner {})
     defer { let _ = std.sync.Mutex.into_inner(move repo) }
@@ -571,7 +571,7 @@ priv const TASK_SWEEPS: u64 = 3
 
 priv fn task_lanes(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     ready: std.sync.Channel<u8>, sweep: std.sync.Channel<u8>)
-    needs { std.sys.Stdio, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+    needs { occrypt.Crypto, tls.Tls, std.sys.Stdio, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna, std.tasks.Tasks } {
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()

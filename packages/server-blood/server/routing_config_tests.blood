@@ -3,8 +3,8 @@ namespace server
 // The routing and classifier routes with the real admission, handlers and file
 // writes. Other routes and their native libraries stay out of this check.
 priv layer RoutingOnly(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock,
-        std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { occrypt.Crypto, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock,
+        std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     let writes: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/api/routing", 1600)?
@@ -32,7 +32,7 @@ priv fn routing_set(path: str, body: str) -> http.TestReq {
 }
 
 test "routing settings save, reload and refuse strangers" {
-    provide { tls.Unaudited, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, occlassify.Resolver } {
+    provide { octls.Sys, octls.Live, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, occlassify.Resolver } {
         let root = run_path("oc-project-routing")?
         let dir = run_path("oc-profile-routing")?
         defer { cleanup_path(root.clone()); cleanup_path(dir.clone()) }

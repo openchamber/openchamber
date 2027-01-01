@@ -2,7 +2,7 @@ namespace server
 
 priv fn managed_account_request(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, mut req: http.Request) -> http.Response
-    needs { PushDisk, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, PushDisk, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     writer.with_mutex { mut _host =>
         if !owned_live(gate) || LaunchImage.check(0) != 1 { return problem(503,"Server stopping") }
         let event = ""
@@ -39,7 +39,7 @@ priv fn managed_account_request(config: Access, gate: std.sync.Shared<std.sync.M
 priv fn image_local_request(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, changed: std.sync.Shared<std.sync.Mutex<bool>>,
     gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>,
     meta: http.RequestMeta, req: http.Request) -> http.Outcome
-    needs { FetchNative, ocpairing.Native, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names,
+    needs { occrypt.Crypto, FetchNative, ocpairing.Native, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names,
         LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel,
         ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     .Reply(writer.with_mutex { mut host =>
@@ -86,10 +86,7 @@ priv fn account_worker_route(id: u32) -> bool needs { ochandoff.Channel } {
 priv fn image_bound_request(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, book: std.sync.Shared<std.sync.Mutex<PromptBook>>,
     meta: http.RequestMeta, mut req: http.Request) -> http.Outcome
-    needs { FetchNative, PushDisk, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel,
-        AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna,
-        ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire,
-        std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, FetchNative, PushDisk, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     if (req.route_id >= 461 && req.route_id <= 464) || (req.route_id >= 471 && req.route_id <= 477) {
         if req.route_id <= 464 && LaunchImage.check(0) == 1 { login_prepare_request(req,config) }
         let reply = managed_account_request(config,gate,writer,mut req)
@@ -134,7 +131,7 @@ priv fn image_bound_request(config: Access, gate: std.sync.Shared<std.sync.Mutex
 
 priv fn image_login_tick(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, mut login_next: u64)
-    needs { LoginIO, PushDisk, LaunchImage, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
+    needs { occrypt.Crypto, LoginIO, PushDisk, LaunchImage, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
         ocruntimebinding.Wire, ocunlockedsource.Wire, ochandoff.Channel, ocsessionmembership.Wire } {
     if owned_live(gate) && ochandoff.has_managed_host() && machine_time() >= login_next {
         login_next = machine_time() + 1000
@@ -164,7 +161,7 @@ priv fn configure_owned_access(mut config: Access, pins: SupervisedPaths)
 priv fn image_serve(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, pool: http.WorkerPool, move listener: http.BoundServer,
     handle: http.ServerHandle, signals: std.sys.SignalWatcher)
-    needs { ModelFiles, Transcribe, AsrCancellation, Sherpa, SherpaCancellation, KokoroPcm, VoiceProcs, GuestFiles, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+    needs { occrypt.Crypto, ModelFiles, Transcribe, AsrCancellation, Sherpa, SherpaCancellation, KokoroPcm, VoiceProcs, GuestFiles, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, tls.Tls, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
         PushDisk, PushWire, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks, std.sys.Env } fails { std.sys.IoError, http.RouteConflict } {
     // Never start a second owner if the guest registry already has a writer.
     let active = ochandoff.has_managed_host() && ochandoff.has_binding() && owned_live(gate)
@@ -209,7 +206,7 @@ priv fn image_serve(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdm
 priv layer PairedEventWait(local: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mutex<LocalCatalog>,
     db: std.sync.Mutex<Vec<ocservicehost.Host>>): GuestWait
-    needs { ServiceHost, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random,
+    needs { occrypt.Crypto, ServiceHost, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random,
         std.sys.Fs, std.os.Libc, occapabilities.Idna, ochandoff.Channel, LaunchImage, ocruntimebinding.Wire, tls.Tls, ocrepo.Native } {
     fn read() -> Option<GuestWaitView> {
         guests.with { mut _g => state.with { mut c =>
@@ -239,7 +236,7 @@ priv fn paired_wait_current(local: Access, gate: std.sync.Shared<std.sync.Mutex<
 priv layer ManagedZipOwner(access: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mutex<LocalCatalog>,
     db: std.sync.Mutex<Vec<ocservicehost.Host>>, portable: bool): ManagedZip
-    needs { http.Client, GuestFiles, FetchNative, std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Clock,
+    needs { occrypt.Crypto, http.Client, GuestFiles, FetchNative, std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Clock,
         occapabilities.Idna, ochandoff.Channel, LaunchImage, ocruntimebinding.Wire } {
     fn catalog() -> bool {
         access.image.guests.is_empty() && managed_clock_config(access).is_some()
@@ -306,11 +303,11 @@ priv fn paired_run(access: Access, guests: std.sync.Mutex<GuestOwner>,
     config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, pool: http.WorkerPool, move listener: http.BoundServer,
     server: http.ServerHandle, signals: std.sys.SignalWatcher, portable: bool)
-    needs { ModelFiles, Transcribe, AsrCancellation, Sherpa, SherpaCancellation, KokoroPcm, VoiceProcs, GuestFiles, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+    needs { occrypt.Crypto, ModelFiles, Transcribe, AsrCancellation, Sherpa, SherpaCancellation, KokoroPcm, VoiceProcs, GuestFiles, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, tls.Tls, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
         PushDisk, PushWire, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
     provide { ManagedZipOwner(access,gate,guests,state,db,portable) } {
         if managed_clock_config(config) is .Some(local) {
-            provide { tls.Unaudited, NativeServiceHost(guests,db,state) } {
+            provide { NativeServiceHost(guests,db,state) } {
                 provide { PairedEventWait(local,gate,guests,state,db) } {
                     owned_run(config,gate,writer,pool,move listener,server,signals)?
                 }
@@ -329,7 +326,7 @@ priv fn image_owned_routes(config: Access, mut b: http.RouterBuilder) fails { ht
     b.add_with_plan(http.Method.Put, path, 464, .Worker { max_bytes: .Some(1048576) })?
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
     let write = http.BodyPlan.Worker { max_bytes: .Some(32768) }
-    local_page_routes(mut b, 471)?
+    paired_page_routes(mut b)?
     if !config.image.api.is_empty() {
         b.add_with_plan(http.Method.Post, "/api/session/{id}/prompt", 28, write)?
         b.add_with_plan(http.Method.Post, "/api/session/{id}/interrupt", 647, .Worker { max_bytes: .Some(64) })?

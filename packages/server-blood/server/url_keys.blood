@@ -18,7 +18,7 @@ priv struct UrlPass {
     until: u64 = 0,
 }
 
-priv fn url_print(key: str) -> str { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(key).view_of())) }
+priv fn url_print(key: str) -> str needs { occrypt.Crypto } { std.enc.hex_32(occrypt.sha256(std.bytes.of_str(key).view_of())) }
 
 priv fn url_member(browser: u64) -> ocaccess.Account {
     ocaccess.Account { id: "ui", epoch: 0, browser: "$browser" }
@@ -49,7 +49,7 @@ priv fn url_strip(mut req: http.Request) {
 }
 
 priv fn url_issue(req: http.Request, config: Access, mut current: BrowserSession) -> http.Response
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let fields = request_headers(req) ?? return problem(400, "Invalid headers")
     let unknown = problem(400, "Unknown URL token scope")
     let wanted = (std.json.Value.parse_bytes(req.body_bytes()) ?? .Null).get("scope") ?? .Null
@@ -98,7 +98,7 @@ priv fn url_issue(req: http.Request, config: Access, mut current: BrowserSession
 
 // A key opens what the session behind it may open now, on the listed paths.
 priv fn url_pass(req: http.Request, config: Access, mut current: BrowserSession) -> Option<UrlPass>
-    needs { AccountGate, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native } {
+    needs { occrypt.Crypto, AccountGate, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native } {
     if req.query().len == 0 || current.url_keys.len() == 0 { return .None }
     let raw = std.text.from_utf8_slice(req.query()) ?? return .None
     let secret = ""

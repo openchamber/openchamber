@@ -51,7 +51,7 @@ priv fn relay_fields(key: str, relay: bool) -> http.ClientHeaders {
 }
 
 // Stands in for the reactor's handlers: says what a handler can see.
-priv layer SeenApp(config: Access): http.Exchange {
+priv layer SeenApp(config: Access): http.Exchange needs { occrypt.Crypto } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Post,"/seen/{id}",7)? }
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         relay_strip(mut req,config)
@@ -131,7 +131,7 @@ priv fn relay_steady(text: str) -> str {
 
 // An eighth of the routes, so that one test stays within its time.
 priv fn relay_parity(part: u32)
-    needs { tls.Tls, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.test.Asserts }
+    needs { occrypt.Crypto, tls.Tls, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.test.Asserts }
     fails { std.sys.IoError, std.os.Errno, std.Malformed, std.NotFound, http.RouteConflict, ocpairing.Error } {
     std.sys.Fs.make_dir_all(temporary_prefix())?
     let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
@@ -170,7 +170,7 @@ priv fn relay_parity(part: u32)
     defer bells_release(move bells)
     let skills = std.sync.Shared.new_mutex(new_skills())
     defer skills.release_mutex()
-    provide { http.SseHub.None, Routes("1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
+    provide { http.SseHub.None, Routes(web_rules(config), "1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
         let compiled = http.compile_exchange()?
         let app = http.TestServer.new()?
         let differs: Vec<str> = []
@@ -255,47 +255,47 @@ priv fn relay_parity(part: u32)
 
 test "every route answers a device through Relay as it answers the same key directly, part 1" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(0)? }
+    provide { occrypt.Crypto, octls.Sys, octls.Live, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(0)? }
 }
 
 test "every route answers a device through Relay as it answers the same key directly, part 2" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(1)? }
+    provide { occrypt.Crypto, octls.Sys, octls.Live, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(1)? }
 }
 
 test "every route answers a device through Relay as it answers the same key directly, part 3" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(2)? }
+    provide { occrypt.Crypto, octls.Sys, octls.Live, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(2)? }
 }
 
 test "every route answers a device through Relay as it answers the same key directly, part 4" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(3)? }
+    provide { occrypt.Crypto, octls.Sys, octls.Live, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(3)? }
 }
 
 test "every route answers a device through Relay as it answers the same key directly, part 5" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(4)? }
+    provide { occrypt.Crypto, octls.Sys, octls.Live, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(4)? }
 }
 
 test "every route answers a device through Relay as it answers the same key directly, part 6" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(5)? }
+    provide { occrypt.Crypto, octls.Sys, octls.Live, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(5)? }
 }
 
 test "every route answers a device through Relay as it answers the same key directly, part 7" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(6)? }
+    provide { occrypt.Crypto, octls.Sys, octls.Live, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(6)? }
 }
 
 test "every route answers a device through Relay as it answers the same key directly, part 8" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(7)? }
+    provide { occrypt.Crypto, octls.Sys, octls.Live, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, DesktopChannel, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(7)? }
 }
 
 test "a device has one session however it is connected, and revoking it ends that session" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-relay-session")? }

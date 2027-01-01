@@ -280,7 +280,7 @@ priv fn task_branch(task: std.json.Value, at: TaskAttempt) -> std.json.Value {
 
 priv fn task_fresh(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     project: str, task: std.json.Value, started: u64, mut at: TaskAttempt, may: TaskLeave)
-    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { tls.Tls, DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let refused = task_fault("This run was refused before it started")
     let folder = task_folder(config, queue, project)
@@ -362,7 +362,7 @@ priv fn task_fresh(config: Access, meta: http.RequestMeta, pages: std.sync.Share
 // The chat exists. Everything up to its first prompt.
 priv fn task_send(config: Access, scope: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     task: std.json.Value, given: ServiceChoice, at: TaskAttempt, may: TaskLeave)
-    needs { DispatchGate, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { tls.Tls, DispatchGate, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let refused = task_fault("This run was refused before it started")
     let choice = given.clone()
@@ -478,7 +478,7 @@ priv fn task_claim_manual(config: Access, queue: std.sync.Shared<std.sync.Mutex<
 
 priv fn task_dispatch_fresh(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     project: str, task: std.json.Value, manual: bool, due: Option<u64>, may: TaskLeave) -> TaskRun
-    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { tls.Tls, DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let id = octasks.text(task, "id")
     let started = machine_time()
@@ -556,7 +556,7 @@ priv fn task_dispatch_fresh(config: Access, meta: http.RequestMeta, pages: std.s
 /// One run of a task, from its schedule or asked for by hand.
 priv fn task_dispatch(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     project: str, id: str, manual: bool, due: Option<u64>, restore: bool, slot: bool, may: TaskLeave) -> TaskRun
-    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { tls.Tls, DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let task = queue.with_mutex { mut q => q.tasks.task(project, id) }
     if task.is_null() || !manual && !octasks.yes(task, "enabled") { return TaskRun { skipped: true } }
@@ -578,7 +578,7 @@ priv fn task_dispatch(config: Access, meta: http.RequestMeta, pages: std.sync.Sh
 
 priv fn task_run(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     project: str, id: str, manual: bool, due: Option<u64>, armed: std.json.Value, restore: bool, slot: bool, may: TaskLeave) -> TaskRun
-    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { tls.Tls, DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let key = task_key(project, id)
     let (task, running, timed) = queue.with_mutex { mut q => (q.tasks.task(project, id), q.tasks.running.contains(key), q.tasks.timers.contains(key)) }
@@ -603,7 +603,7 @@ priv fn task_run(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<
 /// A run asked for by a person or an agent.
 priv fn task_run_now(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     project: str, id: str, restore: bool, may: TaskLeave) -> TaskRun
-    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { tls.Tls, DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let key = task_key(project, id)
     let (running, queued) = queue.with_mutex { mut q => (q.tasks.running.contains(key), q.tasks.queued.contains(key)) }
@@ -614,7 +614,7 @@ priv fn task_run_now(config: Access, meta: http.RequestMeta, pages: std.sync.Sha
 
 /// Everything the board has for a worker right now.
 priv fn task_work(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
+    needs { tls.Tls, DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
     while !queue.with_mutex({ mut q => q.stopped }) {
         task_start(config, queue)
         task_settle_results(config, queue)

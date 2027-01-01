@@ -47,7 +47,7 @@ priv fn window_retire(mut host:OwnedHost, target:ocauthority.Scope) -> bool need
 }
 
 priv fn window_begin(config:Access, mut host:OwnedHost, meta:http.RequestMeta, req:http.Request) -> Option<WindowRead>
-    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
+    needs { occrypt.Crypto, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
         ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     if req.route_id != 310 && req.route_id != 182 { return .None }
     if !host.active_window.is_empty() || host.policy_cursor.retired { return .None }
@@ -175,7 +175,7 @@ priv fn window_render(read:WindowRead) -> Option<http.Response> needs { std.sys.
 }
 
 priv fn window_waits(config:Access, writer:std.sync.Shared<std.sync.Mutex<OwnedHost>>, meta:http.RequestMeta, req:http.Request)
-    -> Option<http.Response> needs { ocorchestrator.Native, ocsquad.Files, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+    -> Option<http.Response> needs { occrypt.Crypto, ocorchestrator.Native, ocsquad.Files, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
         ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let prepared = writer.with_mutex { mut host =>
         let candidate = window_begin(config,mut host,meta,req)

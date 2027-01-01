@@ -412,7 +412,7 @@ priv fn local_pull_due(pending:Vec<ocwait.Pending>,root:str,mut retry:Map<str,u6
 priv fn local_pull_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,mut retry:Map<str,u64>,resumed:u64)
     needs { std.sys.Env,std.sys.Process,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,
-        ocrepo.Native,FetchNative,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots } {
+        ocrepo.Native,FetchNative,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots, tls.Tls } {
     provide { LivePullForge } { local_pull_poll(config,pages,queue,mut retry,resumed) }
 }
 

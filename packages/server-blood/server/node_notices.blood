@@ -86,7 +86,7 @@ priv fn node_guest_checked(mut rate: NodeGuestRate, node: str, payload: std.json
 }
 
 // Sees paired machines, by the same rule as the global OpenCode stream.
-priv fn node_viewer(req: http.Request, config: Access, browser: bool) -> bool needs { std.sys.Fs, std.sys.Clock, occapabilities.Idna, std.os.Libc, ocpairing.Native } {
+priv fn node_viewer(req: http.Request, config: Access, browser: bool) -> bool needs { occrypt.Crypto, std.sys.Fs, std.sys.Clock, occapabilities.Idna, std.os.Libc, ocpairing.Native } {
     node_event_host(config) && (owner_request(req,config) || (browser && hub(req,config).is_none()))
 }
 
@@ -97,7 +97,7 @@ priv fn node_status_own(req: http.Request) -> bool {
 // Admission let this token in, so what is neither the owner's nor a device's
 // belongs to a paired machine.
 priv fn node_status_paired(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let auth = req.header("authorization") ?? return false
     auth.starts_with("Bearer oc_client_") && !local_client_token(auth,config,pages) && device_key(auth,config,false).is_none()
 }
@@ -125,6 +125,8 @@ priv fn node_remote_event(mut p: Pages, id: str, binding: str, keyed: std.json.V
 priv fn node_remotes_keep(mut p: Pages, kept: Set<str>, linked: Vec<str>) {
     let gone: Vec<str> = []
     for id in p.node_events.remotes.keys_view() { if !kept.contains(id) { gone.push(id.clone()) } }
+    // Isolated spaces are followed beside the machines.
+    gone.retain { id => p.node_events.remotes.get_view(id) is .Some(held) && held.binding != "space" }
     for id in gone { let _ = p.node_events.remotes.remove(id) }
     let silent: Vec<str> = []
     for id in p.node_events.guest_rates.keys_view() { if !linked.contains(id) { silent.push(id.clone()) } }

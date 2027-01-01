@@ -18,7 +18,7 @@ priv layer SharedStateWorker(config: Access, pages: std.sync.Shared<std.sync.Mut
 }
 
 priv layer SharedStateApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { MoveWriters, ocrepo.Native, http.Client, ImageData, TunnelIO, occapabilities.Idna, ocpairing.Native,
+    needs { occrypt.Crypto, MoveWriters, ocrepo.Native, http.Client, ImageData, TunnelIO, occapabilities.Idna, ocpairing.Native,
         std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
@@ -225,7 +225,7 @@ test "windows read the statuses again once the server has them after a reconnect
 
 test "every window hears a retry and its end" {
     if !(std.os.target() is .Linux) { return }
-    provide { ocrepo.Native, tls.Unaudited, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc } {
+    provide { ocrepo.Native, octls.Sys, octls.Live, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc } {
         move_bench() { bench =>
             let config = bench.config.clone()
             let core = http.ClientReactorCore.open(http.ClientReactorConfig.default())?

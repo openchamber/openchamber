@@ -2557,7 +2557,8 @@ priv fn recv_transport_once(
             match flow {
                 tls.io.Flow.Moved { n } => (LiveTransport.Tls { stream: next_s }, RecvStep.Got { n }),
                 tls.io.Flow.Blocked => (LiveTransport.Tls { stream: next_s }, RecvStep.Blocked),
-                tls.io.Flow.Ended => (LiveTransport.Tls { stream: next_s }, RecvStep.Eof),
+                // Node ends a body of unknown length here too. A body with a length still reports the cut.
+                tls.io.Flow.Ended | tls.io.Flow.Failed { error: tls.Error.Truncated { .. } } => (LiveTransport.Tls { stream: next_s }, RecvStep.Eof),
                 tls.io.Flow.Failed { error } => (LiveTransport.Tls { stream: next_s }, RecvStep.Fault { err: fetch_fault(tls_socket_fault(move error)) }),
             }
         },

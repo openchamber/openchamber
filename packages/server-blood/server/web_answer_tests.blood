@@ -45,7 +45,7 @@ priv layer AnswerBase: http.Exchange {
 }
 
 priv layer OriginBase(config: Access): http.Exchange
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/health", 1)?
         b.add(http.Method.Put, "/api/config/settings", 851)?
