@@ -104,9 +104,13 @@ pub fn network_server(path: str) -> str {
     if text.len() < 5 || !text.starts_with("//") || text.byte(2) == '/' { return "" }
     let rest = text[2..text.len()].clone()
     let at = rest.find("/") ?? return ""
-    if at + 1 >= rest.len() || rest.byte(at + 1) == '/' { return "" }
+    // Windows takes several slashes between the server and the share for one.
+    let share = at
+    while share < rest.len() && rest.byte(share) == '/' { share += 1 }
+    if share == rest.len() { return "" }
     let name = std.text.lower(rest[0..at])
-    if name == "wsl$$" || name == "wsl.localhost" { "" } else { name }
+    // wsl$/../server is not the Linux subsystem.
+    if (name == "wsl$$" || name == "wsl.localhost") && rest.byte(share) != '.' { "" } else { name }
 }
 
 // Normalized text of one path. Windows gives "" for anything but a drive or share

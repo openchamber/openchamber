@@ -237,19 +237,11 @@ priv fn tree_record_hydration(common: str, config: Access, parts: Vec<ocgitnet.H
 
 priv struct TreeShell { code: i32, out: str, err: str }
 
-priv fn tree_shell(root: str, command: str, extra: Vec<str>) -> TreeShell needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+priv fn tree_shell(root: str, command: str, env: Vec<str>) -> TreeShell needs { std.sys.Process } {
     let cmd = std.sys.command(if std.os.target() is .Windows { "cmd.exe" } else { "/bin/bash" })
     cmd.cwd = root.clone()
     if std.os.target() is .Windows { cmd.args = ["/c", command.clone()] } else { cmd.args = ["-lc", command.clone()] }
-    let temp = if std.os.target() is .Windows { ext_windows_temp() } else { std.sys.Env.var("TMPDIR") ?? "/tmp" }
-    let env: Vec<str> = [
-        "PATH=/usr/local/bin:/usr/bin:/bin",
-        "HOME=${git_home()}",
-        "TMPDIR=$temp",
-        "LANG=C.UTF-8", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0",
-    ]
-    for item in extra { env.push(item.clone()) }
-    cmd.env = .Some(env)
+    cmd.env = .Some(env.clone())
     cmd.timeout_ns = 300000000000
     let output = std.sys.Process.run_status(host_ready(cmd)) ?? return TreeShell { code: -1, out: "", err: "" }
     let code: i32 = 1
@@ -336,7 +328,10 @@ priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.R
         if cmd.args.len() != 3 || co.root != scope.query.root || !refs_peer(config, co) {
             return .Some(octree.Output { code: 401, out: "" })
         }
-        let shell = tree_shell(co.root, cmd.args[2], ["WORKTREE_PATH=${cmd.args[0]}", "WORKTREE_BRANCH=${cmd.args[1]}"])
+        let env = tree_environment(config, pages, co.root)
+        env.push("WORKTREE_PATH=${cmd.args[0]}")
+        env.push("WORKTREE_BRANCH=${cmd.args[1]}")
+        let shell = tree_shell(co.root, cmd.args[2], env)
         if shell.code == 0 { return .Some(octree.Output { code: 0, out: "" }) }
         let detail = tree_shell_detail(shell, cmd.args[2])
         return .Some(octree.Output { code: 1, out: detail })
@@ -396,14 +391,15 @@ priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.R
             tree_owned(scope,co.root) != .Some(co.clone()) || !tree_pinned(scope,config,co) || !refs_peer(config,co) { return .None }
         let _ = tree_carry(run, co, config, meta, pages)
         let first = tree_project_start(config, run.scope.query.root)
-        if !first.is_empty() && tree_shell(co.root, first, []).code != 0 { return .Some(result) }
-        if !cmd.args[1].trim().is_empty() { let _ = tree_shell(co.root, cmd.args[1], []) }
+        let env = tree_environment(config, pages, co.root)
+        if !first.is_empty() && tree_shell(co.root, first, env).code != 0 { return .Some(result) }
+        if !cmd.args[1].trim().is_empty() { let _ = tree_shell(co.root, cmd.args[1], env) }
         return .Some(result)
     }
     if cmd.kind == "teardown" {
         if scope.target != .Some(co.clone()) || scope.target_pin.revision != 0 ||
             co == scope.origin || cmd.args.len() != 1 || !refs_peer(config,co) { return .None }
-        let shell = tree_shell(co.root, cmd.args[0], [])
+        let shell = tree_shell(co.root, cmd.args[0], tree_environment(config, pages, co.root))
         return .Some(octree.Output { code: shell.code, out: tree_shell_detail(shell, cmd.args[0]) })
     }
     if cmd.kind != "git" { return .Some(octree.Output { code: 501, out: "" }) }
