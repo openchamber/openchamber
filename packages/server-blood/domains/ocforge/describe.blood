@@ -57,8 +57,22 @@ priv fn host_instance(value: str) -> str fails { Fail } {
     if out.ends_with(".") { out = out[0..out.len() - 1].clone() }
     out
 }
+// An extension says which addresses its service takes.
+priv fn ext_instance(provider: str, value: str) -> str needs { Host } fails { Fail } {
+    let row = describe(provider)
+    let title = t(row, "label")
+    let rule = gg(row, "guest.sourceControl.instances")
+    let origin = origin_instance(value, title, false)?
+    let u = parse_url(origin) ?? fail plain_error("Invalid $title instance URL")
+    if u.protocol == "http:" && !truthy(g(rule, "allowLoopbackHttp")) { fail plain_error("$title instances must use HTTPS") }
+    if !u.port.is_empty() && !truthy(g(rule, "allowPort")) { fail plain_error("$title instance must not name a port") }
+    if !truthy(g(rule, "custom")) && !defaults_of(provider).contains(origin) { fail plain_error("$title does not serve the instance $origin") }
+    origin
+}
+pub fn defaults_of(provider: str) -> Vec<str> needs { Host } { [text(x) for x in arr(g(describe(provider), "defaultInstances"))] }
 // descriptor.instance.normalize.
 pub fn normalize(provider: str, value: str) -> str needs { Host } fails { Fail } {
+    if provider.starts_with("ext-") { return ext_instance(provider, value)? }
     if provider == "github" { host_instance(value)? } else { origin_instance(value, label(provider), true)? }
 }
 // normalizeSourceControlProviderInstance.
@@ -75,7 +89,7 @@ pub fn same_instance(provider: str, a: str, other: str) -> bool needs { Host } {
 }
 // descriptor.instance.origin.
 pub fn instance_origin(provider: str, instance: str) -> str { if provider == "github" { "https://$instance" } else { instance.clone() } }
-pub fn default_instance(provider: str) -> str { match provider { "github" => "github.com", "gitlab" => "https://gitlab.com", "forgejo" => "https://codeberg.org", _ => "" } }
+pub fn default_instance(provider: str) -> str needs { Host } { if provider.starts_with("ext-") { return defaults_of(provider).get_cloned(0) ?? "" }; match provider { "github" => "github.com", "gitlab" => "https://gitlab.com", "forgejo" => "https://codeberg.org", _ => "" } }
 
 // ssh-url.ts
 pub fn ssh_address(value: str) -> Option<(str, u64)> {

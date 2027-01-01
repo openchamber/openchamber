@@ -1,0 +1,279 @@
+namespace ocforge
+
+// Calling an extension's source-control service, and what its answers mean.
+
+priv struct xf_Answer {
+    pub data: std.json.Value
+    pub outbound: Vec<(str, u16)>
+}
+priv struct xf_Envelope {
+    ok: bool
+    data: std.json.Value = .Null
+    message: str = ""
+    status: u16 = 0
+    code: str = ""
+}
+
+priv fn xf_outbound_json(outbound: Vec<(str, u16)>) -> std.json.Value {
+    let rows: Vec<std.json.Value> = []
+    for (method, status) in outbound { rows.push(obj([("method", s(method)), ("status", n(status.to_u64()))])) }
+    list(rows)
+}
+priv fn xf_extra(outbound: Vec<(str, u16)>, not_reached: bool) -> std.json.Value {
+    obj([("outbound", xf_outbound_json(outbound)), ("notReached", b(not_reached))])
+}
+priv fn xf_call_error(message: str, status: u16, code: str, kind: str, outbound: Vec<(str, u16)>, not_reached: bool) -> Fail {
+    Fail { message: message.clone(), code: code.clone(), status, kind: kind.clone(), extra: xf_extra(outbound, not_reached) }
+}
+priv fn xf_service_failure(label: str, code: str, message: str, outbound: Vec<(str, u16)>) -> Fail {
+    let kind = if one_of(code, ["SERVICE_FAILED", "NO_SERVICE", "DISABLED"]) { "temporarily-unavailable" }
+        else if code == "REQUEST_FAILED" { "unreachable" } else { "provider-error" }
+    let not_reached = one_of(code, ["SERVICE_FAILED", "NO_SERVICE", "DISABLED"])
+    xf_call_error("$label could not answer ($code): $message", 0, "", kind.clone(), outbound.clone(), not_reached)
+}
+priv fn xf_malformed(label: str, detail: str, outbound: Vec<(str, u16)>) -> Fail {
+    xf_call_error("$label answered something OpenChamber cannot use: $detail", 502, "MALFORMED_PROVIDER_RESPONSE", "provider-error", outbound.clone(), false)
+}
+priv fn xf_refused_input(code: str, message: str) -> Fail {
+    Fail { message: message.clone(), code: code.clone(), status: 400, extra: obj([("notReached", b(true))]) }
+}
+priv fn xf_login_marked(why: Fail, tokenless: bool) -> Fail {
+    if !tokenless { return why.clone() }
+    let base = if why.extra.is_object() { why.extra.clone() } else { obj([]) }
+    let extra = with(base, "serviceLogin", b(true))
+    Fail { message: why.message.clone(), code: why.code.clone(), status: why.status, upstream: why.upstream, kind: why.kind.clone(), extra, body: why.body.clone(), unapplied: why.unapplied }
+}
+priv fn xf_username_ok(x: str) -> bool {
+    if x.is_empty() || units(x) > 256 || trim(x) != x { return false }
+    for i in 0..x.len() {
+        let c = x.byte(i)
+        if !((c >= 32 && c <= 0x39) || (c >= 0x3b && c <= 0x7e)) { return false }
+    }
+    true
+}
+priv fn xf_timeout(method: str) -> u64 {
+    if method == "changeRequestStatus" { return 12000 }
+    if one_of(method, ["auth.verify", "auth.probe", "auth.status"]) { return 15000 }
+    if method.starts_with("mutation.") { return 30000 }
+    20000
+}
+
+priv fn xf_guest(provider: str) -> std.json.Value needs { Host } fails { Fail } {
+    let rows = Host.guests() catch { Fail { message, .. } => fail xf_service_failure(provider.clone(), "NO_SERVICE", "the extension catalog could not be read: $message", []) }
+    let found: std.json.Value = undef()
+    for row in rows {
+        if xf_guest_provider_id(row) == provider { found = row.clone() }
+    }
+    if is_undef(found) { fail xf_service_failure(provider.clone(), "NO_SERVICE", "the extension may no longer serve this Git host", []) }
+    let fallback = xf_guest_label(found.clone(), provider.clone())
+    if !xf_eligible(found.clone()) { fail xf_service_failure(fallback, "NO_SERVICE", "the extension may no longer serve this Git host", []) }
+    let desc = ext_forge_descriptor(found) ?? fail xf_service_failure(fallback, "NO_SERVICE", "the extension may no longer serve this Git host", [])
+    desc
+}
+
+priv fn xf_error_code_ok(x: str) -> bool {
+    if x.len() < 1 || x.len() > 64 { return false }
+    for i in 0..x.len() {
+        let c = x.byte(i)
+        if !((c >= 'A' && c <= 'Z') || c == '_') { return false }
+    }
+    true
+}
+priv fn xf_parse_envelope(v: std.json.Value) -> Option<xf_Envelope> {
+    if !v.is_object() { return .None }
+    let keys = names(v)
+    let ok = g(v, "ok")
+    if ok.as_bool() is .Some(true) {
+        if keys.len() != 2 || !has(v, "ok") || !has(v, "data") { return .None }
+        return .Some(xf_Envelope { ok: true, data: g(v, "data") })
+    }
+    if ok.as_bool() is .Some(false) {
+        if keys.len() != 2 || !has(v, "ok") || !has(v, "error") { return .None }
+        let err = g(v, "error")
+        if !err.is_object() { return .None }
+        for key in names(err) { if !one_of(key, ["message", "status", "code"]) { return .None } }
+        if !has(err, "message") || !xf_text_units(g(err, "message"), 1, 2000) { return .None }
+        let status: u16 = 0
+        if has(err, "status") {
+            if !xf_status_code(g(err, "status")) { return .None }
+            status = (int(g(err, "status")) ?? 0).to_u16()
+        }
+        let code = ""
+        if has(err, "code") {
+            if !is_text(g(err, "code")) || !xf_error_code_ok(text(g(err, "code"))) { return .None }
+            code = text(g(err, "code"))
+        }
+        return .Some(xf_Envelope { ok: false, message: text(g(err, "message")), status, code })
+    }
+    .None
+}
+priv fn xf_saw_status(outbound: Vec<(str, u16)>, wanted: u16) -> bool {
+    for (method, status) in outbound { let _ = method; if status == wanted { return true } }
+    false
+}
+
+priv fn xf_reply(desc: std.json.Value, label: str, method: str, heard: GuestHeard, outbound: Vec<(str, u16)>, user: std.json.Value, tokenless: bool) -> std.json.Value fails { Fail } {
+    if !heard.why.is_empty() {
+        fail xf_service_failure(label.clone(), heard.why.clone(), heard.message.clone(), outbound)
+    }
+    if heard.status != 200 {
+        fail xf_malformed(label.clone(), "HTTP ${heard.status}", outbound)
+    }
+    let parsed = std.json.Value.parse(heard.body) ?? fail xf_malformed(label.clone(), "not JSON", outbound)
+    let env = xf_parse_envelope(parsed) ?? fail xf_malformed(label.clone(), "not a source-control answer", outbound)
+    if !env.ok {
+        if tokenless && truthy(user) && env.code == "ACCOUNT_CHANGED" {
+            fail xf_call_error(env.message.clone(), 401, env.code.clone(), "invalid-token", outbound, false)
+        }
+        if env.status == 401 {
+            if !xf_saw_status(outbound.clone(), 401) {
+                fail xf_malformed(label.clone(), "a 401 the forge did not give", outbound)
+            }
+            fail xf_call_error(env.message.clone(), 401, env.code.clone(), "invalid-token", outbound, false)
+        }
+        fail xf_call_error(env.message.clone(), env.status, env.code.clone(), "provider-error", outbound, false)
+    }
+    let data = xf_schema_of(method, env.data) ?? fail xf_malformed(label.clone(), "$method does not match its schema", outbound)
+    data
+}
+
+priv fn xf_forward_with(desc: std.json.Value, method: str, instance: str, token: str, user: std.json.Value, login: str, input: std.json.Value, tokenless: bool) -> xf_Answer needs { Host } fails { Fail } {
+    let label = t(desc, "label")
+    let token_format = g(g(desc, "extension"), "token")
+    let has_format = token_format.is_object()
+    let scheme = t(token_format, "scheme")
+    let basic = scheme == "basic"
+    if !token.is_empty() && basic && !xf_username_ok(login) {
+        fail xf_refused_input("SOURCE_CONTROL_USERNAME_REQUIRED", "$label signs in with a username, and this account has none it can send")
+    }
+    if !token.is_empty() && !has_format {
+        fail err("Cannot read properties of undefined (reading 'header')")
+    }
+    let timeout = xf_timeout(method)
+    let header = ""
+    let value = ""
+    if !token.is_empty() && has_format {
+        header = t(token_format, "header")
+        value = match scheme {
+            "bearer" => "Bearer $token",
+            "token" => "token $token",
+            "basic" => "Basic ${std.enc.base64_str(std.bytes.of_str("$login:$token"), .Standard)}",
+            _ => token.clone(),
+        }
+    }
+    let methods: Vec<str> = []
+    if !tokenless {
+        if method == "mutation.perform" { methods = ["GET", "POST", "PUT", "PATCH", "DELETE"] } else { methods = ["GET"] }
+    }
+    let base = parse_url(instance.clone()) ?? fail err("Invalid URL")
+    let guest = g(desc, "guest")
+    let guest_id = t(guest, "id")
+    let handle = Host.grant(guest_id, base.origin(), header, value, methods, Host.now() + timeout)
+    let body = obj([
+        ("v", n(1)), ("requestId", s(uuid())), ("method", s(method)), ("provider", s(t(desc, "id"))),
+        ("session", obj([("instance", s(instance.clone())), ("handle", s(handle.clone())), ("user", user.clone())])),
+        ("input", input.clone()),
+    ])
+    let call = GuestCall { path: "/source-control", body: dump(body), ms: timeout, max: 8000000, idle_ms: 600000 }
+    let heard = Host.guest_call(guest, call)
+    let outbound = Host.ungrant(handle)
+    let answer = xf_reply(desc.clone(), label.clone(), method.clone(), heard, outbound.clone(), user.clone(), tokenless) catch {
+        Fail { message, code, status, upstream, kind, extra, body, unapplied } => {
+            fail xf_login_marked(Fail { message, code, status, upstream, kind, extra, body, unapplied }, tokenless)
+        },
+    }
+    xf_Answer { data: answer, outbound }
+}
+
+priv fn xf_forward(provider: str, method: str, instance: str, token: str, user: std.json.Value, login: str, input: std.json.Value, tokenless: bool) -> xf_Answer needs { Host } fails { Fail } {
+    let desc = xf_guest(provider)?
+    xf_forward_with(desc, method, instance, token, user, login, input, tokenless)?
+}
+
+priv fn xf_login_of(session: Session) -> str {
+    if !session.login.is_empty() { return session.login.clone() }
+    let user = session.user.clone()
+    if user.is_object() {
+        let login = g(user, "login")
+        if is_text(login) { return text(login) }
+        let username = g(user, "username")
+        if is_text(username) { return text(username) }
+    }
+    ""
+}
+priv fn xf_user_of(session: Session) -> std.json.Value {
+    let user = session.user.clone()
+    if !user.is_object() { return .Null }
+    let id = g(user, "id")
+    let valid_id = (safe_int(id, 1)) || (is_text(id) && !text(id).is_empty() && units(text(id)) <= 256)
+    let login = if has(user, "login") && is_text(g(user, "login")) { text(g(user, "login")) } else { text(g(user, "username")) }
+    if valid_id && !login.is_empty() { obj([("id", id), ("login", s(login))]) } else { .Null }
+}
+
+priv fn xf_forward_as_desc(desc: std.json.Value, provider: str, session: Session, method: str, input: std.json.Value) -> xf_Answer needs { Host } fails { Fail } {
+    let cli = gg(desc, "authMethods.cli")
+    let service_login = t(cli, "kind") == "service"
+    let tokenless = service_login && session.kind == "cli"
+    let token = if tokenless { "" } else { session.token.clone() }
+    let user = xf_user_of(session.clone())
+    let login = xf_login_of(session.clone())
+    let sent = xf_forward_with(desc, method, session.instance.clone(), token, user, login, input, tokenless) catch {
+        Fail { message, code, status, upstream, kind, extra, body, unapplied } => {
+            let next_extra = extra.clone()
+            if status == 401 {
+                let base = if next_extra.is_object() { next_extra.clone() } else { obj([]) }
+                let identity = obj([("provider", s(provider.clone())), ("instance", s(session.instance.clone())), ("accountId", s(session.account.clone()))])
+                next_extra = with(with(base, "identity", identity), "persistedAccount", b(session.persisted))
+            }
+            fail Fail { message, code, status, upstream, kind, extra: next_extra, body, unapplied }
+        },
+    }
+    sent
+}
+priv fn xf_forward_as(provider: str, session: Session, method: str, input: std.json.Value) -> xf_Answer needs { Host } fails { Fail } {
+    let desc = xf_guest(provider)?
+    xf_forward_as_desc(desc, provider, session, method, input)?
+}
+
+// The user a token belongs to, the host's probe, and a service-kept sign-in.
+pub fn ext_forge_verify(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } {
+    let answer = xf_forward(provider, "auth.verify", instance, token, .Null, username, obj([]), false)?
+    g(answer.data, "user")
+}
+pub fn ext_forge_probe(provider: str, origin: str, token: str, username: str) -> Probe needs { Host } fails { Fail } {
+    let _ = token
+    let _ = username
+    let answer = xf_forward(provider, "auth.probe", origin, "", .Null, "", obj([]), false)?
+    let data = answer.data
+    Probe { version: t(data, "version"), supported: g(data, "supported").as_bool() == .Some(true), message: t(data, "message"), edition: "" }
+}
+pub fn ext_forge_service_user(provider: str, instance: str) -> std.json.Value needs { Host } fails { Fail } {
+    let answer = xf_forward(provider, "auth.status", instance, "", .Null, "", obj([]), true)?
+    g(answer.data, "user")
+}
+
+// classifyError of extension-provider.ts.
+pub fn ext_forge_error(why: Fail) -> str {
+    let extra = why.extra.clone()
+    if !extra.is_object() { return "outcome-unknown" }
+    if flag(extra, "notReached") { return "failed" }
+    if flag(extra, "serviceLogin") { return "outcome-unknown" }
+    let outbound = g(extra, "outbound")
+    if !outbound.is_array() { return "outcome-unknown" }
+    for request in arr(outbound) {
+        let method = ""
+        let status: Option<i64> = .None
+        if request.is_array() {
+            if request.len() < 2 { return "outcome-unknown" }
+            method = text(at(request, 0))
+            status = int(at(request, 1))
+        } else if request.is_object() {
+            method = t(request, "method")
+            status = int(g(request, "status"))
+        } else { return "outcome-unknown" }
+        if method == "GET" { continue }
+        let at_least = status ?? return "outcome-unknown"
+        if at_least < 400 || at_least >= 500 { return "outcome-unknown" }
+    }
+    "failed"
+}

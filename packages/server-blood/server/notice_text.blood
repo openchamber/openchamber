@@ -141,6 +141,8 @@ priv struct NoticeAway {
     priv reply: str,
     priv project: str = "",
     priv machine: str = "",
+    priv worktree: str = "",
+    priv branch: str = "",
 }
 
 priv fn notice_reply_of(page: std.json.Value, message: str) -> str {
@@ -220,6 +222,8 @@ priv fn notice_compose(config: Access, event: NoticeEvent, session: std.json.Val
     if away is .Some(far) {
         values.insert("project_name",far.project.clone())
         values.insert("machine_name",far.machine.clone())
+        values.insert("worktree",far.worktree.clone())
+        values.insert("branch",far.branch.clone())
     } else { values.insert("worktree",config.root.clone()) }
     if away.is_none() && "$head$text".contains("{project_name}") { values.insert("project_name",notice_project(config,settings)) }
     if away.is_none() && "$head$text".contains("{branch}") { values.insert("branch",notice_branch(config)) }
