@@ -184,17 +184,20 @@ priv fn runs_gone(mut q: QueueOwner, id: str, parent: str) {
 // Tells soon about small changes, and about several of them once.
 priv fn runs_soon(mut live: LiveRun, clock: u64) { if live.tell == 0 { live.tell = clock + RUNS_QUIET } }
 
-priv fn runs_page(mut q: QueueOwner, run: ocrun.Run, question: ocrun.Question, waiting: bool) {
+// A question of a run without a chat tells its person and no window. One that was asked before only shows again.
+priv fn runs_page(mut q: QueueOwner, run: ocrun.Run, question: ocrun.Question, waiting: bool, restored: bool = false) {
     let session = if run.parent.is_empty() { "workflow-run:${run.id}" } else { run.parent.clone() }
     let page = ocrun.page_id(run, question.key)
-    q.events.push(if waiting {
+    let event = if waiting {
         "{\"type\":\"openchamber:page-waiting\",\"properties\":${octasks.fields([("sessionID", .Str(session)), ("directory", .Str(run.directory.clone())), ("page", octasks.fields([("id", .Str(page)), ("title", .Str(question.question.clone()))]))]).encode()}}"
     } else {
         "{\"type\":\"openchamber:page-settled\",\"properties\":${octasks.fields([("sessionID", .Str(session)), ("pageID", .Str(page))]).encode()}}"
-    })
+    }
+    if !restored { notice_page(mut q, event, question.asked) }
+    if !run.parent.is_empty() { q.events.push(event) }
 }
 
-priv fn runs_pages(mut q: QueueOwner, run: ocrun.Run, waiting: bool) { for question in run.questions { if question.answer.is_none() { runs_page(mut q, run, question, waiting) } } }
+priv fn runs_pages(mut q: QueueOwner, run: ocrun.Run, waiting: bool) { for question in run.questions { if question.answer.is_none() { runs_page(mut q, run, question, waiting, waiting) } } }
 
 // Files.
 

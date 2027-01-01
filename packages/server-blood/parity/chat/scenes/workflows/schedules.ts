@@ -20,7 +20,8 @@ const soon = at('2026-03-02T10:14:50Z');
 const fires = sent('POST /api/session/[^/]+/prompt', 25_000);
 const loop = (more = '', words = 'Check the dependencies', enabled = false) => `---\nname: Dependencies\nschedule: "15 10 * * *"\nmodel: stub/alpha\ntimezone: UTC\nenabled: ${enabled}\n${more}---\n\n${words}\n`;
 const LOOP = 'project/.agents/loops/deps.md';
-const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `schedule-${id}`, clock: CLOCK, chats: [chat()], steps, ...more });
+// Activity of a folder belongs to the group of Git.
+const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `schedule-${id}`, clock: CLOCK, chats: [chat()], steps, ...more, quiet: ['source-control\\.activity', ...(more.quiet ?? [])] });
 
 export const scenes: Scene[] = [
   scene('save-and-remove', [all, counts, status, save('Daily', daily()), save('Weekly', { kind: 'weekly', weekdays: [1, 3], times: ['09:00', '18:30'], timezone: 'Europe/Kyiv' }), save('Once', once()), save('Cron', cron('*/20 * * * *')),

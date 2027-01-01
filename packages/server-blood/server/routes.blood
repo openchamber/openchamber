@@ -750,6 +750,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         let watched = pages.with_mutex { mut p => p.desktop_notices.enabled || !p.browser_commands.beats.is_empty() || !p.notice_streams.is_empty() }
         let (queued,scheduled,agent,visible) = queue.with_mutex { mut owner =>
             let focused = !merges.is_empty() && notice_visible(owner,machine_time())
+            for notice in notices { if notice.contains("\"openchamber:page-") { notice_page(mut owner,notice,machine_time()) } }
             (queue_drain(mut owner, config),std.mem.take(mut owner.schedule_notices),std.mem.take(mut owner.agent.frames),focused)
         }
         // The socket frames also carry what plugins and the agent's tool sent.

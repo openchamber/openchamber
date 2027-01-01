@@ -65,7 +65,7 @@ priv fn runs_call(mut q: QueueOwner, i: u64, call: RunCall, now: u64, clock: u64
             q.flows.open[i].calls.push(c.clone())
             if q.flows.open[i].run.question(c.key) is .Some(known) {
                 if known.answer is .Some(answer) { q.flows.open[i].reply(c.key, answer.clone(), now); return false }
-                runs_page(mut q, q.flows.open[i].run.clone(), known, true)
+                runs_page(mut q, q.flows.open[i].run.clone(), known, true, true)
                 return false
             }
             if q.flows.open[i].run.reuse_question(c.key, phase) is .Some(old) {

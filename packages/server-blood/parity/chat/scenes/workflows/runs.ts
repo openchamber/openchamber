@@ -16,7 +16,8 @@ const ONE = code('one', "return await agent('Say one', { label: 'First' })");
 const TWO = code('two', "const a = await agent('Say one', { id: 'a' })\nconst b = await agent('Say two after ' + a, { id: 'b' })\nreturn { a, b }");
 const BOTH = code('both', "return await parallel([() => agent('Left'), () => agent('Right')])");
 const PLAIN = code('plain', "log('Started')\nphase('Work')\nconst n = step('add', () => 1 + 1)\nreturn { n, args }");
-const ASKS = code('asks', "const answer = await ask('Which way?', { choices: ['Left', 'Right'] })\nreturn answer");
+const ASK_ONE = "const answer = await ask('Which way?', { choices: ['Left', 'Right'] })\nreturn answer";
+const ASKS = code('asks', ASK_ONE);
 const SHAPE = code('shape', "return await agent('Count', { schema: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'] } })");
 const THROWS = code('throws', "log('Before')\nthrow new Error('No luck')");
 const A1 = 'ses_stub00000001';
@@ -99,6 +100,9 @@ export const scenes: Scene[] = [
   scene('stopped-and-resumed', [...go(TWO), sent('/prompt'), end('One.', A1), { until: { sent: '/prompt', times: 2 } }, act('stop'), quiet, detail, act('stop'), act('resume'), quiet, detail, act('resume'), end('Two.', 'ses_stub00000003'), quiet, detail, result]),
   scene('stopped-by-the-agent', [run(ONE), tool('workflow.stop', { runId: '{{run}}' }), run(ONE), act('approve'), sent('/prompt'), tool('workflow.stop', { runId: '{{run}}' }), quiet, detail, tool('workflow.resume', { runId: '{{run}}' }), quiet, detail]),
   scene('asks', [...go(ASKS), quiet, wait(1500), detail, listed, post('/{{run}}/answer', { key: 'nope', choice: 'Left' }), post('/{{run}}/answer', { key: 'ask-1', choice: 'Up' }), { ...detail, keep: { key: 'questions.0.key' } }, post('/{{run}}/answer', { key: '{{key}}', choice: 'Up' }), post('/{{run}}/answer', { key: '{{key}}', choice: 'Left', note: 'Go' }), sent(`${S}/prompt`), quiet, detail, post('/{{run}}/answer', { key: '{{key}}', choice: 'Right' }), result]),
+  // No chat hears this run, so its question goes to the person as a notification.
+  scene('asks-without-a-chat', [...allow('hooked'), hooked, hook({ n: 1 }, undefined, {}), quiet, wait(6500), { path: `${base}?directory=${project}`, keep: { run: 'runs.0.id', key: 'runs.0.questions.0.key' } }, { restart: 'stop' }, quiet, wait(6500), post('/{{run}}/answer', { key: '{{key}}', choice: 'Left' }), quiet, wait(700), detail],
+    { files: { [file('hooked')]: code('hooked', ASK_ONE, ", triggers: [{ webhook: 'generic' }]") }, settings: { nativeNotificationsEnabled: true, notificationMode: 'always' } }),
   scene('asks-across-a-restart', [...go(ASKS), quiet, { restart: 'kill' }, quiet, { ...detail, keep: { key: 'questions.0.key' } }, post('/{{run}}/answer', { key: '{{key}}', note: 'Neither' }), sent(`${S}/prompt`), quiet, detail, result], { quiet: ['page-waiting'] }),
   scene('awaits-across-a-restart', [run(ONE), { restart: 'stop' }, listed, detail, act('approve'), sent('/prompt'), end('One.', A1), sent(`${S}/prompt`), quiet, detail]),
   scene('killed-in-the-middle', [...go(TWO), sent('/prompt'), end('One.', A1), { until: { sent: '/prompt', times: 2 } }, { restart: 'kill' }, quiet, detail, end('Two.', A2), sent(`${S}/prompt`), quiet, detail, result], { unturned: true }),
