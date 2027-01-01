@@ -98,7 +98,8 @@ priv fn node_session_ended(req: http.Request, config: Access, pages: std.sync.Sh
     let auth = req.header("authorization") ?? return false
     if !auth.starts_with("Bearer oc_client_") || local_client_token(auth, config, pages) ||
         device_key(auth, config, relayed(req,config)).is_some() { return false }
-    !paired_session(req, project_access(req, config))
+    // Admission looked at the folder. Only the key may have ended since.
+    hub(req, config).is_none()
 }
 
 priv fn node_session_lost() -> http.Response {
