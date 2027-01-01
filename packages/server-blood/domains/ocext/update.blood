@@ -80,8 +80,8 @@ priv fn remote_read(scratch: str, origin: std.json.Value) -> Result<str, str> ne
 pub fn check_update(place: Place, guest: std.json.Value) -> Checked needs { std.sys.Fs, std.sys.Random, Host } {
     if text(guest, "version").is_empty() { return Checked { error: "invalid-manifest" } }
     let raw = match remote_manifest(place, field(guest, "gitOrigin")) { .Ok(raw) => raw, .Err(error) => return Checked { error } }
-    let .Ok { parsed } = ocmanifest.parse(raw, .None) else { return Checked { error: "invalid-manifest" } }
-    let next = text(parsed, "version")
+    let .Ok { parsed } = ocmanifest.parse(raw, "") else { return Checked { error: "invalid-manifest" } }
+    let next = parsed.version.clone()
     if next.is_empty() { return Checked { error: "invalid-manifest" } }
     let .Some(order) = compare_versions(text(guest, "version"), next) else { return Checked { error: "invalid-manifest" } }
     Checked { version: next, available: order < 0 }
@@ -96,8 +96,8 @@ pub fn checkout_unchanged(place: Place, guest: std.json.Value) -> bool needs { s
     if !strings(field(store, "paths")).contains(root) || text(section(store, "sources"), root) != "git" { return false }
     for key in ["url", "ref", "gitIdentityId"] { if text(saved, key) != text(origin, key) { return false } }
     let .Some(raw) = read_text("$root/package.json") else { return false }
-    let .Ok { parsed } = ocmanifest.parse(raw, .None) else { return false }
-    text(field(field(field(parsed, "manifest"), "contributes"), "panel"), "id") == text(guest, "id") && text(parsed, "version") == text(guest, "version")
+    let .Ok { parsed } = ocmanifest.parse(raw, "") else { return false }
+    text(field(field(parsed.manifest, "contributes"), "panel"), "id") == text(guest, "id") && parsed.version == text(guest, "version")
 }
 
 // Replaces the checkout by what was cloned into `staging`. Empty when done, else the code and the version needed.

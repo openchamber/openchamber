@@ -79,7 +79,7 @@ priv fn png_fine(root: str, path: str) -> bool needs { std.sys.Fs } {
 priv fn icon_packs(root: str, paths: Vec<str>) -> Result<std.json.Value, str> needs { std.sys.Fs } {
     let rows: Vec<std.json.Value> = []
     for path in paths { rows.push(read_icon_pack(root, path) ?? .Null) }
-    let .Some(packs) = ocmanifest.icon_packs(list(rows)) else { return .Err("Invalid or duplicate icon pack manifest.") }
+    let .Some(packs) = ocmanifest.icon_packs(rows) else { return .Err("Invalid or duplicate icon pack manifest.") }
     for pack in items(packs) {
         for key in ["icons", "details"] {
             for name in names(section(pack, key)) {
@@ -141,14 +141,14 @@ pub fn plugin_entry(contribution: std.json.Value) -> str {
 // that is installed already: then an extension made for a newer one still loads.
 pub fn inspect(root: str, version: str = "", installing: bool = false) -> Inspected needs { std.sys.Fs } {
     let .Some(raw) = read_text("$root/package.json") else { return refused("invalid-manifest") }
-    let parsed = match ocmanifest.parse(raw, if installing { .Some(version.clone()) } else { .None }) {
-        .Ok { parsed } => parsed,
+    let parsed = match ocmanifest.parse(raw, if installing { version } else { "" }) {
+        .Ok { parsed } => parsed.clone(),
         .Failed { message, .. } => return refused("invalid-manifest", message),
         .TooOld { required } => return .Refused { code: "host-too-old", reason: "", required },
     }
-    let at = text(parsed, "version")
+    let at = parsed.version.clone()
     if installing && at.is_empty() { return refused("invalid-manifest") }
-    let manifest = field(parsed, "manifest")
+    let manifest = parsed.manifest.clone()
     let c = field(manifest, "contributes")
     let panel = field(c, "panel")
     let entry = text(panel, "entry")

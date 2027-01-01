@@ -45,6 +45,8 @@ pub struct Memory {
     priv turn: u64 = 0
 }
 
+pub fn Memory.new() -> Memory { Memory {} }
+
 pub fn Memory.forget(mut m: Memory) {
     m.guests = .None
     m.turn += 1
@@ -318,8 +320,8 @@ pub fn pin_legacy(path: str) -> bool needs { std.sys.Fs, std.sys.Random, Host } 
             continue
         }
         let .Some(raw) = read_text("$root/package.json") else { continue }
-        if ocmanifest.parse(raw, .None) is .Ok { parsed } {
-            claims.push((text(field(field(field(parsed, "manifest"), "contributes"), "panel"), "id"), root.clone()))
+        if ocmanifest.parse(raw, "") is .Ok { parsed } {
+            claims.push((text(field(field(parsed.manifest, "contributes"), "panel"), "id"), root.clone()))
         }
     }
     let taken: Vec<str> = []

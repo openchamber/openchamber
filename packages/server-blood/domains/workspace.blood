@@ -10,7 +10,7 @@ Workspace {
         "ocgitlog", "ocgitnet", "ocgitrange", "ocgitrefs", "ocgoals", "ocguest",
         "ocext", "ocguestservice", "ocgueststore", "ochook", "ocinvocation", "ocissuer",
         "ocissuer/ocwindowissuer", "ocknowledge", "oclead", "oclimit", "oclivemembers",
-        "ocmagic", "ocnodes", "ocnotify", "ocoauth", "ocorchestrator", "ocpairing",
+        "ocmagic", "ocmanifest", "ocnodes", "ocnotify", "ocoauth", "ocorchestrator", "ocpairing",
         "ocpasskey", "ocpermissions", "ocplacement", "ocplugins", "ocpolicy",
         "ocprincipal", "ocprocess", "ocprojects", "ocproviderconfig", "ocproxy",
         "ocqueue", "ocquota", "ocreplay", "ocrepo", "ocrouting", "ocruntimebinding",
