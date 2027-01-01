@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import net from 'node:net';
 import path from 'node:path';
 import { seeds, type Files } from './fixtures.ts';
+import { transferFrame } from './scenes.ts';
 import type { Server } from '../stand.ts';
 
 const [state, seconds = '20'] = process.argv.slice(2);
@@ -41,7 +42,17 @@ for (const server of servers) {
     writeFileSync(full, typeof value === 'string' ? value : value.text, { mode: 0o600 });
   }
   await ask(server, 'GET', '/api/guests');
+  for (const id of ['one', 'two', 'three']) await ask(server, 'PUT', `/api/guests/${id}/capabilities`, { granted: ['service'] });
   for (const id of ['one', 'two', 'three']) { const answer = await ask(server, 'POST', `/api/guests/${id}/service/request`, { method: 'GET', path: '/state' }); if (!answer.ok) throw new Error(`${server.name} ${id} ${answer.status} ${await answer.text()}`); }
+}
+// Big compressed answers of one extension, and how long the others wait meanwhile.
+for (const server of servers) {
+  const big = () => fetch(`${server.url}/api/guests/one/service/transfer`, { method: 'POST', headers: { cookie: server.cookie, 'content-type': 'application/octet-stream', origin: server.url, 'sec-fetch-site': 'same-origin', 'accept-encoding': 'gzip' }, body: Buffer.from(transferFrame({ method: 'GET', path: '/make', query: { size: '60000000' }, responseType: 'bytes' }), 'base64') }).then((answer) => answer.arrayBuffer());
+  let under = true;
+  const bigs = Promise.all([big(), big(), big(), big()]).then((rows) => { under = false; return rows.map((row) => row.byteLength); });
+  const waits: number[] = [];
+  while (under) { const from = performance.now(); await (await ask(server, 'POST', '/api/guests/two/service/request', { method: 'GET', path: '/state' })).text(); waits.push(performance.now() - from); await Bun.sleep(5); }
+  console.log(`${server.name}: beside four answers of ${(await bigs)[0]} bytes another extension answered ${waits.length} times, at worst after ${Math.max(...waits).toFixed(0)} ms`);
 }
 await measure('three extensions from folders, services running');
 for (const server of servers) writeFileSync(path.join(server.dir, 'tmp/still'), 'yes');

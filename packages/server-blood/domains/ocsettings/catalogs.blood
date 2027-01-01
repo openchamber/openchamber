@@ -125,8 +125,7 @@ priv fn store_instance_edit(path: str, dev: u64, inode: u64, edit: str -> Option
         if !ocdirlock.same(old.st, latest.st) || latest.data != data { fail Refused {} }
         ocdirlock.rename_at(dir, temp, dir, SETTINGS)?
     } else {
-        dir.link_at_bytes(std.bytes.of_str(temp), dir, std.bytes.of_str(SETTINGS), 0)?
-        dir.unlink_at(temp, 0)?
+        ocdirlock.rename_new_at(dir, temp, dir, SETTINGS)?
     }
     dir.sync()?
 }

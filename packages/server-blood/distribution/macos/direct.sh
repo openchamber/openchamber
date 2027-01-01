@@ -68,6 +68,7 @@ build() {
   (cd "$1" && BLOOD_DB="$scratch/$2-store" "${BLOOD:-blood}" build "$2.main" --target "$triple" --release -o "$3")
 }
 build owner npmowner "$root/libexec/npm-owner"
+build commands occli "$root/libexec/oc-cli-commands"
 build workflow wfhost "$root/libexec/oc-workflow-vm"
 mkdir -p engine/node_modules
 for spec in psychoscript@0.20.0 acorn@8.16.0; do
@@ -131,11 +132,9 @@ if [[ ${OC_MAC_DRY_RUN:-0} == 1 ]]; then cli_mode=-DOC_MAC_ADHOC_CLI=1; fi
 clang -arch "$arch" -O2 -Wall -Wextra -Werror "$cli_mode" "-DOC_VERSION=\"$version\"" "$cli/cli.c" \
   "-DOC_SERVER_HASH=\"$server_hash\"" "-DOC_OWNER_HASH=\"$owner_hash\"" -I"$platform/../server" \
   -L"$work/lib" -lsodium '-Wl,-rpath,@executable_path/../lib' -o "$root/bin/openchamber"
-GOARCH=$goarch CGO_ENABLED=0 GO111MODULE=off go -C "$cli/../cli-native-session" build \
-  -p 1 -buildvcs=false -trimpath -o "$root/libexec/oc-session-cli" .
 sign "$root/bin/openchamber"
 cp "$root/bin/openchamber" "$root/bin/openchamber-native"
-sign "$root/libexec/oc-session-cli"
+sign "$root/libexec/oc-cli-commands"
 mkdir "$root/lib"
 for lib in lib/*.dylib; do
   install -m 755 "$lib" "$root/$lib"

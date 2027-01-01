@@ -1,0 +1,42 @@
+namespace occli
+
+test "update version comparison and target normalization" {
+    assert compare_versions("1.0.0", "1.0.0") == 0
+    assert compare_versions("2.0.0", "1.9.9") > 0
+    assert compare_versions("1.9.9", "2.0.0") < 0
+    assert compare_versions("1.0.0.1", "1.0.0") > 0
+    assert compare_versions("1.0.0-canary.1", "1.0.0") < 0
+    assert compare_versions("1.0.0-canary.2", "1.0.0-canary.1") > 0
+    assert compare_versions("1.0.0-canary.10", "1.0.0-canary.2") > 0
+    assert compare_versions("1.0.0-alpha", "1.0.0-beta") < 0
+    assert compare_versions("1.0.0-1", "1.0.0-alpha") < 0
+    assert compare_versions("1.0.0+build.5", "1.0.0") == 0
+    assert compare_versions("v1.2.3", "1.2.3") == 0
+    assert normalize_target_version(" v1.2.3 ") == .Some("1.2.3")
+    assert normalize_target_version("1.2.3-canary.1") == .Some("1.2.3-canary.1")
+    assert normalize_target_version("1.2.3+build.5") == .Some("1.2.3+build.5")
+    assert normalize_target_version("1.2.3--x") == .Some("1.2.3--x")
+    assert normalize_target_version("1.2").is_none()
+    assert normalize_target_version("1.2.3.4").is_none()
+    assert normalize_target_version("1.2.3+foo+bar").is_none()
+    assert normalize_target_version("1.2.x").is_none()
+    assert normalize_target_version("").is_none()
+    assert normalize_target_version("latest").is_none()
+}
+
+test "update shell quoting and truthy values" {
+    assert quote_posix_shell_arg("") == "''"
+    assert quote_posix_shell_arg("plain/path:@-._1") == "plain/path:@-._1"
+    assert quote_posix_shell_arg("a b") == "'a b'"
+    assert quote_posix_shell_arg("it's") == "'it'\\''s'"
+    assert quote_command("npm") == "npm"
+    assert quote_command("/opt/my tools/npm") == "'/opt/my tools/npm'"
+    assert quote_command("a'b c") == "'a'\\''b c'"
+    assert is_package_manager_name("npm") && is_package_manager_name("pnpm") && is_package_manager_name("yarn") && is_package_manager_name("bun")
+    assert !is_package_manager_name("electron")
+    assert update_truthy(.Bool { value: true })
+    assert !update_truthy(.Bool { value: false })
+    assert !update_truthy(.Null)
+    assert update_truthy(.Str("yes"))
+    assert !update_truthy(.Str(""))
+}

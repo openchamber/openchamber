@@ -314,16 +314,22 @@ priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     let watch = ReturnWatch {}
     let remote = RemoteWatch {}
     let team = TeamWatch {}
+    let full: u64 = 0
     loop {
-        match move stop.recv_timeout(1000000000) {
+        // The pause after a turn counts from its end, so a chat another computer waits for is not left to the next second.
+        match move stop.recv_timeout(if remote.pending { 100000000 } else { 1000000000 }) {
             .Err(.Timeout) => (),
             _ => return,
         }
+        let now = machine_time()
+        let (ended,fresh) = pages.with_mutex { mut p => chats_settled(mut p.remote_ended,now) }
+        if now < full && ended.is_empty() { continue }
+        full = now + 1000
         provide { TimerGate(config,pages) } {
             if !dispatch_allowed(config) { continue }
             team_pass(config,mut team)
             if config.server_id.is_empty() { continue }
-            let wrote = remote_pass(config,mut remote,pages.with_mutex({ mut p => std.mem.take(mut p.remote_ended) }))
+            let wrote = remote_pass(config,mut remote,ended,fresh)
             if !wrote.is_empty() {
                 pages.with_mutex { mut p =>
                     for hub in wrote { p.socket_events.push("{\"type\":\"openchamber:dispatch.outbox\",\"properties\":{\"hub\":${std.json.encode(hub)}}}") }

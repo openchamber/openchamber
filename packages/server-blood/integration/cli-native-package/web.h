@@ -112,7 +112,7 @@ static int web_lookup(int port, Running *out) {
     char name[64], text[host_bytes];
     snprintf(name, sizeof name, "openchamber-%d.pid", port);
     int pid = web_read(name, text, sizeof text) ? atoi(text) : 0;
-    bool first = pid > 1 && web_older(start_ticks(pid), name);
+    bool first = pid > 0 && web_older(start_ticks(pid), name);
     snprintf(name, sizeof name, "openchamber-%d.json", port);
     web_read(name, json, sizeof json);
     char address[host_bytes];
@@ -121,12 +121,13 @@ static int web_lookup(int port, Running *out) {
     // The number can belong to another program by now. An installation folder need not
     // be named after the app, so the server itself may answer for it, as it did for web.
     Occupant who;
-    bool named = first && web_command(pid), confirmed = pid > 1 && !kill(pid, 0) && probe(port, address, &who);
+    bool named = first && web_command(pid), confirmed = pid > 0 && !kill(pid, 0) && probe(port, address, &who);
     if (confirmed && !strcmp(who.runtime, "desktop")) named = confirmed = false;
-    if (confirmed && who.pid > 1) pid = who.pid;
-    *out = (Running){.web = true, .fd = pid > 1 ? oc_exit_watch(pid) : -1};
+    // 1 is the server itself in a container without an init.
+    if (confirmed && who.pid > 0 && (who.pid > 1 || web_command(1))) pid = who.pid;
+    *out = (Running){.web = true, .fd = pid > 0 ? oc_exit_watch(pid) : -1};
     Record *rec = &out->record;
-    *rec = (Record){.version = 2, .port = port, .pid = pid, .ticks = pid > 1 ? start_ticks(pid) : 0};
+    *rec = (Record){.version = 2, .port = port, .pid = pid, .ticks = pid > 0 ? start_ticks(pid) : 0};
     strcpy(rec->host, address);
     out->foreground = web_text(json, "launchMode", text, sizeof text) && !strcmp(text, "foreground");
     bool ours = out->fd >= 0 && !exited(out->fd, 0) && rec->ticks && (named || confirmed);
@@ -179,4 +180,38 @@ static bool web_stop(Running *item) {
         return true;
     }
     return false;
+}
+
+// A variable from the environment a process of this user was started with, or NULL.
+static char *process_env(int pid, const char *name) {
+    size_t used = 0, room = 4194304, n = strlen(name);
+    char *all = malloc(room + 1), *at, *found = NULL;
+    if (!all) fail("Out of memory");
+#ifdef __APPLE__
+    int query[] = {CTL_KERN, KERN_PROCARGS2, pid}, count;
+    used = room;
+    if (sysctl(query, 3, all, &used, NULL, 0) || used < sizeof count) used = 0;
+    // The number of arguments, the program, padding, the arguments, then the environment.
+    at = all + sizeof count;
+    if (used) {
+        memcpy(&count, all, sizeof count);
+        all[used] = 0;
+        at += strlen(at);
+        while (at < all + used && !*at) ++at;
+        while (count-- > 0 && at < all + used) at += strlen(at) + 1;
+    }
+#else
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%d/environ", pid);
+    int fd = open(path, O_RDONLY|O_CLOEXEC);
+    ssize_t got;
+    while (fd >= 0 && used < room && (got = read(fd, all + used, room - used)) > 0) used += (size_t)got;
+    if (fd >= 0) close(fd);
+    all[used] = 0;
+    at = all;
+#endif
+    for (; !found && at < all + used; at += strlen(at) + 1)
+        if (!strncmp(at, name, n) && at[n] == '=' && !(found = strdup(at + n + 1))) fail("Out of memory");
+    free(all);
+    return found;
 }

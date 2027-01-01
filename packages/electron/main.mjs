@@ -41,7 +41,7 @@ import { createQuitRisk } from './quit-risk.mjs';
 import { createUnsavedPageGuard } from './unsaved-page-guard.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serverServiceSwitch, serviceAnswers, resolveServiceEntry, serviceBuildId, stopRunningService } from './server-service/desktop.mjs';
 import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
-import { checkBloodConfig, desktopBloodRoot, startDesktopBlood } from './server-service/blood.mjs';
+import { checkBloodConfig, desktopBloodRoot, profileTaken, startDesktopBlood } from './server-service/blood.mjs';
 import { createMacLoginAgent, reconcileMacLoginItems } from './server-service/login-agent.mjs';
 import { createPermissionRequest, requestPermissionWhilePresent } from './server-service/notifier.mjs';
 import { createHelperNotifications } from './helper-notifications.mjs';
@@ -1356,7 +1356,9 @@ const spawnLocalServer = async () => {
   const serverStartedAt = performance.now();
   recordElectronStartupPerformance('electron.server.start');
   await inheritUserShellEnv();
-  if (!(await state.warmServiceProbe)) await localPreflight.afterStartupContent(state.earlyNavigation?.loaded, { afterLoadMs: 400, capMs: 1500 });
+  // The pause kept the heavy Node server away from the page that is loading. The Blood server starts on its own.
+  const light = Boolean(localServerPaths().bloodRoot);
+  if (!light && !(await state.warmServiceProbe)) await localPreflight.afterStartupContent(state.earlyNavigation?.loaded, { afterLoadMs: 400, capMs: 1500 });
   if (state.quitInProgress) throw new Error('quit before the local server started');
   const settings = readSettingsRoot();
   const config = resolveLocalServerConfig(settings, { isNetworkAccessBlocked });
@@ -5154,5 +5156,10 @@ app.whenReady().then(async () => {
 }).catch((error) => {
   if (state.quitInProgress || state.updateInstallPending || state.installingUpdate) return;
   log.error('[electron] startup failed:', error);
+  const taken = profileTaken(error);
+  if (taken) {
+    const locale = normalizeMenuLocale(readPreferredLocale());
+    dialog.showErrorBox(serverServiceLabel(locale, 'olderServerTitle'), `${serverServiceLabel(locale, 'olderServerBody')}\n\n${taken}`);
+  }
   app.exit(1);
 });

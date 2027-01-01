@@ -81,7 +81,7 @@ priv fn projects(data: Map<str, std.json.Value>, mut out: Map<str, std.json.Valu
         let path = path_of(text(entry, "path"), options)
         if old.is_empty() || path.is_empty() { continue }
         if !ocdirlock.rooted(path) && !options.cwd.is_empty() { path = std.path.join(options.cwd, path) }
-        path = std.path.normalize(path)
+        path = ocdirlock.clean(path)
         if ids.contains(old) || paths.contains(path) { continue }
         let _ = ids.insert(old.clone())
         let _ = paths.insert(path.clone())

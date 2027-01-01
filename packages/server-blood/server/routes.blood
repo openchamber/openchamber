@@ -70,6 +70,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
     let events: std.sync.Mutex<Vec<Events>> = std.sync.Mutex.new(Vec.new_linear<Events>())
     let session: std.sync.Mutex<BrowserSession> = server_sessions(blocked, config)
     let window: std.sync.Mutex<WindowFrame> = std.sync.Mutex.new(WindowFrame {})
+    let watch: std.sync.Mutex<LoopWatch> = std.sync.Mutex.new(LoopWatch {})
     let captures: std.sync.Mutex<Map<u32,SpaceHead>> = std.sync.Mutex.new(Map.new())
     let upload_heads: std.sync.Mutex<Map<u32, UploadHead>> = std.sync.Mutex.new(Map.new())
     let cards: std.sync.Mutex<Cards> = std.sync.Mutex.new(Cards {})
@@ -660,6 +661,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
     }
 
     fn on_tick(_now: u64) -> http.TickAction {
+        let parts: Vec<u64> = [std.sys.Clock.now()]
         let rotation = if config.desktop_channel {
             window.with { mut frame => pages.with_mutex { mut p => desktop_rotate(mut frame,mut p,config.desktop_notify) } }
         } else { 0 }
@@ -680,6 +682,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
                 bells_ring(bells, .Opencode)
             }
         }
+        parts.push(std.sys.Clock.now())
         cards.with { mut c => cards_tick(mut c,config,pages,machine_time()) }
         let ended = pages.with_mutex { mut p => std.mem.replace(mut p.ended_clients, []) }
         let visits: Vec<str> = []
@@ -714,11 +717,13 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         }
         for id in expired { reset_streams(id, peers, events, reg, pages) }
         for id in expired { voice_revoke(voice, voice_sockets, id) }
+        parts.push(std.sys.Clock.now())
         preview_tick(previews,expired,true,config)
         ext_sockets_tick(panels, pages, bells)
         if rotation > 0 {
             let ack = window.with { mut frame => desktop_ack(mut frame) }
             if !ack { return .Stop }
+            watch.with { mut w => if !w.answered { w.answered = true; start_mark(config, "the window is connected") } }
         }
         if config.native_voice { voice_tick(voice, voice_sockets, std.sys.Clock.now(), config, pages) }
         tick(reg, peers)
@@ -727,6 +732,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             at = _now + 1000
             true
         }
+        parts.push(std.sys.Clock.now())
         let _ = todos_tick(config, todos)
         // The Tasks panel subscribes to control SSE. Notices also reach
         // the global replay stream through changes below.
@@ -741,7 +747,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             if std.mem.replace(mut p.guests_changed, false) {
                 notices.push(r#"{"type":"openchamber:guests-changed","properties":{}}"#)
             }
-            forge_activity(mut p.forge, machine_time(), mut notices)
+            forge_activity(mut p.forge, mut notices)
             (p.browser_commands.context_pending,std.mem.take(mut p.merge_notices))
         }
         if theme_change.with_mutex({ mut pending => std.mem.replace(mut pending, false) }) {
@@ -785,6 +791,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         if flush || context_pending || !notices.is_empty() || !scheduled.is_empty() {
             pages.with_mutex { mut p => control_tick(mut p, notices, scheduled, config.root) }
         }
+        parts.push(std.sys.Clock.now())
         // A restored queue needs the same live evidence even before a browser connects.
         let wanted = links.with_mutex { mut owner => children_needed(owner) }
         let indexing = pages.with_mutex { mut p => p.indexing.generation != 0 && !p.connected }
@@ -840,6 +847,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             p.socket = socket
             if lively { p.until = _now + PACE_HOT_MS }
         }
+        watch.with { mut w => loop_watch(config, mut w, parts) }
         .Continue
     }
 
@@ -995,6 +1003,12 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         if verdict is .Proceed {
             if _meta.route_id == 350 && ext_upload_refused(req, config) { return .Reply(problem(413, "too-large")) }
             if place_archive_guard(req,config) is .Some(refusal) { return .Reply(refusal) }
+            if std.os.target() is .Windows {
+                let file = file_query(req, "path")
+                let token = file_query(req, "outsideFileGrant")
+                let granted = !token.is_empty() && pages.with_mutex { mut p => occhatassets.allows(p.chat_grants, token, file, machine_time()) }
+                if foreign_refusal(req, config, if granted { .Some(file) } else { .None }) is .Some(refusal) { return .Reply(refusal) }
+            }
             if settings_machine(req,config) is .Some(refusal) { return .Reply(refusal) }
             if !folder_away(request_folder(req)) && !file_here(req, config) && project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
             let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
