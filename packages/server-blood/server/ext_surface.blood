@@ -53,7 +53,7 @@ priv struct ExtPanels {
     seq: u64 = 0
     panels: Map<str, ExtPanel> = Map.new()
     work: Vec<ExtPanelWork> = []
-
+    running: u64 = 0
 }
 
 // Viewers whose panel ended, until their socket has said so.
