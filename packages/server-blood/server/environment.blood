@@ -188,8 +188,14 @@ priv fn environment_failed(reason: str, now: u64, code: str = "") -> str {
 // Nothing of the output is logged or returned to a client, only the outcome.
 priv fn environment_spawn(root: str, command: str, base: Vec<occapabilities.Variable>, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> (str, Vec<occapabilities.Variable>) needs { std.sys.Process, std.sys.Clock } {
-    let cmd = std.sys.command("/bin/sh")
-    cmd.args = ["-c", command.clone()]
+    let cmd = if std.os.target() is .Windows {
+        let comspec = host_variable(ocdirlock.windows_variables(), "ComSpec")
+        std.sys.Command.win_shell(if comspec.is_empty() { "cmd.exe" } else { comspec }, command.clone())
+    } else {
+        let cmd = std.sys.command("/bin/sh")
+        cmd.args = ["-c", command.clone()]
+        cmd
+    }
     let env: Vec<str> = []
     for (name, value) in environment_pairs(base) { env.push("$name=$value") }
     cmd.env = .Some(env)
@@ -198,7 +204,7 @@ priv fn environment_spawn(root: str, command: str, base: Vec<occapabilities.Vari
     options.stdin = .Null
     options.stderr = .Null
     let started = std.sys.Clock.now()
-    let child = std.sys.spawn_io(cmd, options) ?? return (environment_failed("spawn", environment_now()), [])
+    let child = std.sys.spawn_io(host_ready(cmd), options) ?? return (environment_failed("spawn", environment_now()), [])
     defer std.sys.IoChild.abort(move child)
     let data = std.bytes.Bytes.new()
     loop {
