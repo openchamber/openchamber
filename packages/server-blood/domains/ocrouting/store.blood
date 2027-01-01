@@ -115,6 +115,11 @@ priv fn number(value: f64) -> std.json.Value {
 /// missing file. `InvalidConfig` leaves the file for the user to repair.
 pub fn settings(stored: str) -> str fails { Error } { std.json.encode(resolved(stored)?) }
 
+/// Whether the safety net was on when Auto was still one switch. A file nobody can read says no.
+pub fn guarded(stored: str) -> bool {
+    field(field(resolved(stored) ?? return false, "safetyNet"), "enabled") == .Bool(true)
+}
+
 /// Auto can be offered once a classifier is usable as well.
 pub fn ready(stored: str) -> bool fails { Error } {
     let doc = resolved(stored)?

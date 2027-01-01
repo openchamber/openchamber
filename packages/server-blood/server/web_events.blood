@@ -252,6 +252,8 @@ priv struct SettingsWatch {
     preferences: Map<str, str> = Map.new(),
     changed_settings: Vec<str> = [],
     changed_preferences: Vec<str> = [],
+    // Folders of this computer's projects at the last change of their list.
+    projects: str = "",
     told: u64 = 0,
 }
 
@@ -286,7 +288,7 @@ priv fn settings_diff(before: Map<str, str>, after: Map<str, str>, mut keys: Vec
 // A request names its keys just after its files change. Wait for one more look
 // before announcing, so the window that saved does not hear its own change.
 priv fn settings_look(mut watch: SettingsWatch, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     if !valid_profile(config) { return }
     let folder = config.profile.path
     let told = pages.with_mutex { mut p => p.shared_events.settings_told }
@@ -297,6 +299,7 @@ priv fn settings_look(mut watch: SettingsWatch, config: Access, pages: std.sync.
         if !watch.stamp.is_empty() {
             settings_diff(watch.settings,settings,mut watch.changed_settings)
             settings_diff(watch.preferences,preferences,mut watch.changed_preferences)
+            if settings.lookup("projects") != watch.settings.lookup("projects") { node_hub_moved(mut watch.projects,config,pages) }
         }
         watch.stamp = stamp
         watch.settings = settings

@@ -43,8 +43,7 @@ priv fn move_owner_step(dir: i32, input: std.json.Value, size: u64 = 262144) -> 
 }
 
 priv fn move_owner_exchange(dir: i32, peer: MachinePeer, config: Access, wire: str) -> str
-    needs { PushDisk, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc } {
-    if peer.port == 0 { return "" }
+    needs { std.sys.Clock, PushDisk, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc } {
     if wire.is_empty() {
         let proof = machine_json(peer, "/api/openchamber/node/projects/files/key", .None) ?? return ""
         let fields = std.json.object()
@@ -53,7 +52,6 @@ priv fn move_owner_exchange(dir: i32, peer: MachinePeer, config: Access, wire: s
         if relay_call(dir, "project-verify", fields.finish()).is_null() || !project_pin_key(config, peer, proof) { return "" }
         return proof.encode()
     }
-    if !machine_answers(peer.port,peer.server_id) { return "" }
     let request = http.ClientRequest.post("http://127.0.0.1:${peer.port}/api/openchamber/node/session-move/v3").with_json_body(wire)
     request = request.with_header("Authorization", "Bearer ${peer.token}") ?? return ""
     let reply = http.Client.execute(request.with_max_response_bytes(MOVE_WIRE_BYTES).with_timeout(http.ClientTimeout { total_ms: 60000 })) ?? return ""
@@ -68,7 +66,7 @@ priv fn node_session_move(req: http.Request, meta: http.RequestMeta, config: Acc
     needs { DesktopChannel, MoveWriters, PushDisk, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let access = call_access(req, config)
     if access.authority is .Denied || !call_live(pages, meta) { return problem(401, "Unauthorized") }
-    if access.authority is .Hub(_) {
+    if access.authority is .Hub(_) && meta.route_id != 1943 {
         return json(403, r#"{"code":"no_transit","error":"Start a move from the window that sees both computers"}"#)
     }
     let .Some(store) = node_store(config) else { return problem(503, "Machine configuration unavailable") }
@@ -157,7 +155,7 @@ priv fn node_session_move(req: http.Request, meta: http.RequestMeta, config: Acc
     for id in [from.clone(), target.clone()] {
         let server = config.server_id.clone()
         if id != "local" {
-            let peer = verified_machine(config, id) ?? return insecure
+            let peer = verified_machine(config,pages,id) ?? return insecure
             server = peer.server_id.clone()
         }
         servers.insert(id.clone(), server.clone())
@@ -217,7 +215,7 @@ priv fn node_session_move(req: http.Request, meta: http.RequestMeta, config: Acc
         }
         let id = field_text(step, "peer")
         let expected = servers.get(id) ?? return insecure
-        let peer = verified_machine(config, id) ?? return insecure
+        let peer = verified_machine(config,pages,id) ?? return insecure
         if peer.server_id != expected || !call_live(pages, meta) { return insecure }
         if machine_action_guard(req, config) is .Some(answer) { return answer }
         let reply = move_owner_exchange(dir, peer, config, field_text(step, "wire"))

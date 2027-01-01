@@ -165,25 +165,6 @@ priv fn account_grant_error(status: str) -> str {
     "The account refused a connection (${if status.is_empty() { "unavailable" } else { status }})"
 }
 
-// The first signed address that answers as this machine. LAN before Relay.
-priv fn account_route(config: Access, server: str, name: str, routes: std.json.Value) -> Option<MachineInvite>
-    needs { PushDisk, occapabilities.Idna, std.sys.Fs, http.Client } {
-    for i in 0..routes.len() {
-        let route = routes.at(i) ?? continue
-        let relay = field_text(route,"kind") == "relay"
-        if relay && field_text(route,"serverId") != server { continue }
-        let port: u16 = if relay { 0 } else { machine_port(field_text(route,"url"),config) ?? continue }
-        let invite = MachineInvite { server: server.clone(), port, relay: if relay { route.clone() } else { .Null }, label: name.clone() }
-        if !machine_expected(config,invite) { continue }
-        for n in 0..routes.len() {
-            let other = routes.at(n) ?? continue
-            if n != i { invite.others.push(other) }
-        }
-        return .Some(move invite)
-    }
-    .None
-}
-
 // Connects one machine. `renew` names the row whose refused access is renewed.
 // "" when it is connected now, or somebody else added it meanwhile.
 priv fn account_connect(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: Option<http.RequestMeta>,
@@ -208,21 +189,30 @@ priv fn account_connect(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     if account_nodes(book).lookup(server) is .Some(node) {
         if !account_refused(pages,book,node) || (!renew.is_empty() && field_text(node,"id") != renew) { return "" }
     } else if !renew.is_empty() { return "" }
-    let routes = queue_value(row,"routes")
-    let invite = account_route(config,server,field_text(row,"name"),routes) ?? return "No route to this machine answered"
+    let routes: Vec<std.json.Value> = []
+    let saved = queue_value(row,"routes")
+    for i in 0..saved.len() {
+        let route = saved.at(i) ?? continue
+        if field_text(route,"kind") != "relay" || (field_text(route,"serverId") == server && machine_relay_allowed(config,field_text(route,"relayUrl"))) { routes.push(route) }
+    }
+    let way = machine_choose(config,routes,[server.clone()],"",true,true).way ?? return ENROLL_UNREACHED
     let issued = account_service(config,"connect",[("account",.Str(account.clone())),("instance",.Str(instance)),("device",.Str(field_text(row,"id")))])
     let status = field_text(issued,"status")
     if status != "ok" { return account_grant_error(status) }
-    invite.grant = move issued
-    let end = EnrollEnd {}
-    if machine_enroll(config,meta,pages,invite,mut book,mut end) is .Some(_) { return "" }
-    // A person may have added it by hand between the check and the grant.
-    if account_book(config) is .Some(now) {
-        if account_nodes(now).lookup(server) is .Some(node) { if field_text(node,"source") != "account" { return "" } }
+    let fault = match enroll_over(config,routes[way.index],way,.Grant(issued),"account",field_text(row,"name")) {
+        .Ok(found) => {
+            let made = found.clone()
+            for i in 0..routes.len() { if i != way.index { made.routes.push(routes[i].clone()) } }
+            // A person may have added it by hand between the check and the grant.
+            let now = account_book(config) ?? return unsaved
+            if account_nodes(now).lookup(server) is .Some(node) { if field_text(node,"source") != "account" { return "" } }
+            if !enroll_live(pages,meta) { return unsaved }
+            match machine_keep(config,pages,made,"") { .Ok(_) => return "", .Err(reason) => reason }
+        }
+        .Err(reason) => reason,
     }
-    if end.code == "machine_access_off" { return "This machine does not let your other machines use it. Turn it on there in Settings › Machines." }
-    if end.left { return "The machine did not confirm the connection, and its access could not be withdrawn" }
-    if end.status != 0 && end.status != 200 { return "The machine refused the account connection (${end.status})" }
+    if fault.code == "machine_access_off" { return "This machine does not let your other machines use it. Turn it on there in Settings › Machines." }
+    if fault.status != 0 && fault.status != 200 { return "The machine refused the account connection (${fault.status})" }
     "The machine did not confirm the connection"
 }
 

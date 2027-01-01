@@ -61,7 +61,7 @@ priv fn exercise_callers(profile: str) needs { std.sys.Clock, std.os.Libc, ocpai
     assert(result.satellite.len() == 1 && result.satellite[0].identity == "repo")
     assert(result.agentsOff == ["remote-server-id"])
     let live = Live { now_ms: 1 }
-    assert(list(request, live).status == 403)
+    assert(list(request, live).status == 200)
     for path in ["/nodes/abc", "\\spaces\\foreign"] {
         request.directories = ["/local", path.clone()]
         assert(status(request, local).status == 400 && list(request, live).status == 400)

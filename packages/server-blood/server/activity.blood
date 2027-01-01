@@ -57,7 +57,6 @@ priv fn status_snapshot(mut p: Pages, req: http.Request, config: Access, nodes: 
     }
     if paired {
         query.own = true
-        if !node_status_scope(mut p, config.root, mut query.hidden) { query.connected = false }
     }
     let result = ocsync.Snapshot.new(now, query)
     // An own session comes last and wins over a machine's with the same ID.

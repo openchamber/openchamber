@@ -1,0 +1,375 @@
+namespace server
+
+// What a window may ask of another machine through this server. The rules are
+// the hub's own: the machine checks the key again and answers for itself.
+
+priv struct NodeRefusal { status: u16, code: str, message: str }
+
+priv fn node_refusal(status: u16, code: str, message: str) -> Option<NodeRefusal> {
+    .Some(NodeRefusal { status, code: code.clone(), message: message.clone() })
+}
+
+priv const NODE_ENTERPRISE: str = "Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode."
+priv const NODE_MACHINES_BLOCKED: str = "The administrator turned off other machines for this computer: it does not connect to other OpenChamber servers and they do not connect to it as a hub."
+priv const NODE_FILES_BLOCKED: str = "The administrator turned off sending project files to other machines: files that git ignores stay on the computer they are on."
+
+priv fn node_under(path: str, roots: Vec<str>) -> bool {
+    for root in roots { if path == root || path.starts_with("$root/") { return true } }
+    false
+}
+
+// Letters, digits, `_` and `-`, and dots where a name may have them.
+priv fn node_word(text: str, dots: bool = false) -> bool {
+    if text.is_empty() { return false }
+    for c in text.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || dots && c == '.') { return false }
+    }
+    true
+}
+
+priv fn node_provider_name(text: str) -> bool {
+    text.len() <= 64 && node_word(text,true) && !text.contains("_") && !text.starts_with(".") && !text.starts_with("-")
+}
+
+// Entering, renewing and choosing accounts of a machine's providers.
+priv fn node_signin_path(method: str, path: str) -> bool {
+    if !path.starts_with("/api/") { return false }
+    let rest = path[5..path.len()].clone()
+    let p = rest.split("/")
+    if p.len() == 4 && p[0] == "provider" && p[1] == "accounts" && p[3] == "renew" { return method == "POST" && node_word(p[2]) }
+    if p[0] == "credential" {
+        if p.len() == 2 { return (method == "PATCH" || method == "DELETE") && node_word(p[1]) }
+        return p.len() == 3 && method == "POST" && node_word(p[1]) && p[2] == "activate"
+    }
+    if p[0] != "integration" { return false }
+    if p.len() == 1 { return method == "GET" }
+    if !node_word(p[1],true) { return false }
+    if p.len() == 2 { return method == "GET" }
+    if p[2] != "connect" || p.len() == 3 { return false }
+    if p.len() == 4 { return method == "POST" && (p[3] == "key" || p[3] == "external" || p[3] == "oauth") }
+    if p[3] != "oauth" || !node_word(p[4]) { return false }
+    if p.len() == 5 { return method == "GET" || method == "DELETE" }
+    p.len() == 6 && method == "POST" && (p[5] == "complete" || p[5] == "callback")
+}
+
+priv fn node_lower_segments(path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in forward_route_segments(path) ?? [] { out.push(std.text.ascii_lower_str(part)) }
+    out
+}
+
+priv fn node_provider_action(path: str, action: str) -> bool {
+    let p = node_lower_segments(path)
+    p.len() == 4 && p[0] == "api" && p[1] == "provider" && p[3] == action
+}
+
+priv fn node_classifier_write(method: str, path: str) -> bool {
+    if method == "GET" || method == "HEAD" { return false }
+    let p = node_lower_segments(path)
+    let at: u64 = if p.len() >= 4 && p[0] == "api" && p[1] == "config" && p[2] == "machine-classification" { 3 }
+        else if p.len() >= 3 && p[0] == "api" && p[1] == "routing" { 2 } else { return false }
+    p[at] == "token" || p[at] == "classifier"
+}
+
+priv fn node_provider_setup(method: str, path: str) -> bool {
+    method == "POST" && (path == "/api/provider/discover-models/machine" || path == "/api/provider/create/machine" || path == "/api/provider/edit-connection/machine")
+}
+
+priv fn node_quota_path(path: str) -> bool {
+    let p = node_lower_segments(path)
+    p.len() >= 2 && p[0] == "api" && p[1] == "quota" || std.text.ascii_lower_str(path).starts_with("/api/quota")
+}
+
+// 1 reads the usage of one provider, 2 spends a gift, 3 reads or spends a limit reset.
+priv fn node_quota_kind(method: str, path: str) -> u64 {
+    let lower = std.text.ascii_lower_str(path)
+    if !lower.starts_with("/api/quota/") { return 0 }
+    let rest = lower[11..lower.len()].clone()
+    let p = rest.split("/")
+    if p[0] == "credentials" || !node_provider_name(p[0]) { return 0 }
+    if p.len() == 1 { return if method == "GET" { 1 } else { 0 } }
+    if p.len() == 2 { return if method == "GET" && p[1] == "limit-resets" { 3 } else { 0 } }
+    if p.len() != 3 || p[2] != "use" || method != "POST" { return 0 }
+    if p[1] == "gift-reset" { 2 } else if p[1] == "limit-reset" { 3 } else { 0 }
+}
+
+// A secret in one of these goes only over a connection nobody can read on the way.
+priv fn node_secret_write(method: str, path: str) -> bool {
+    let write = method == "POST" || method == "PATCH" || method == "PUT"
+    let lower = std.text.ascii_lower_str(path)
+    if write && node_under(lower,["/api/config/mcp"]) { return true }
+    if write && node_under(lower,["/api/config/plugins/file","/api/config/plugins/entry"]) {
+        let bare = if lower.ends_with("/") { lower[0..lower.len() - 1].clone() } else { lower.clone() }
+        return !(method == "PUT" && bare.ends_with("/enabled") && bare.split("/").len() == 7)
+    }
+    node_signin_path(method,path) || node_classifier_write(method,path) || node_provider_setup(method,path)
+}
+
+priv fn node_update_path(method: str, path: str) -> Option<str> {
+    if method == "GET" && path == "/api/openchamber/node/update-check" { return .Some("/api/openchamber/update-check") }
+    if method == "POST" && path == "/api/openchamber/node/update-install" { return .Some("/api/openchamber/update-install") }
+    .None
+}
+
+priv fn node_connect_request(method: str, path: str) -> bool {
+    if method != "POST" { return false }
+    let raw = forward_route_segments(path) ?? return true
+    let p = node_lower_segments(path)
+    if p.len() < 2 || p[0] != "api" { return false }
+    if p[1] == "credential" { return p.len() == 2 }
+    if p[1] == "experimental" { return p.len() > 3 && p[2] == "integration" && p[3] == "wellknown" }
+    if p[1] != "integration" || p.len() < 4 || p[3] != "connect" { return false }
+    !forward_mcp_signin(raw[2],raw.view_of()[4..raw.len()])
+}
+
+priv fn node_route_refusal(method: str, path: str, enterprise: bool, files: bool) -> Option<NodeRefusal> {
+    let shut = node_refusal(403,"enterprise_mode",NODE_ENTERPRISE)
+    let p = node_lower_segments(path)
+    if !files && p.len() >= 3 && p[0] == "api" && p[1] == "browser-control" && (p[2] == "uploads" && p.len() > 3 || p[2] == "capture-result" && p.len() == 3) {
+        return node_refusal(403,"enterprise_mode",NODE_FILES_BLOCKED)
+    }
+    if p.len() >= 2 && p[0] == "api" && p[1] == "routing" {
+        return node_refusal(403,"host_only_route","Use machine classification settings for a paired machine.")
+    }
+    if node_update_path(method,path).is_some() { return if enterprise { shut } else { .None } }
+    let lower = std.text.ascii_lower_str(path)
+    if node_under(lower,["/api/openchamber/update-check","/api/openchamber/update-install","/api/openchamber/node/update-check","/api/openchamber/node/update-install"]) {
+        return node_refusal(403,"host_only_route","Check for and start a machine's update with GET node/update-check and POST node/update-install.")
+    }
+    if node_quota_path(path) {
+        let kind = node_quota_kind(method,path)
+        if kind >= 2 { return if enterprise { shut } else { .None } }
+        if kind == 1 { return .None }
+        return node_refusal(403,"host_only_route","Set up usage credentials in OpenChamber on that machine itself.")
+    }
+    if (method == "PUT" || method == "DELETE") && node_provider_action(path,"logo") { return .None }
+    if method == "PUT" && node_provider_action(path,"disabled") || node_classifier_write(method,path) || node_provider_setup(method,path) ||
+        method == "POST" && path == "/api/provider/edit/machine" || method == "DELETE" && node_provider_action(path,"auth") ||
+        method == "GET" && node_provider_action(path,"removal-check") { return if enterprise { shut } else { .None } }
+    if node_signin_path(method,path) {
+        return if enterprise && (node_connect_request(method,path) || path.ends_with("/renew")) { shut } else { .None }
+    }
+    if node_under(lower,["/api/openchamber/node/agent-action","/api/openchamber/node/workflow-agent","/api/openchamber/node/outbox","/api/openchamber/node/slots",
+        "/api/openchamber/node/icon","/api/openchamber/node/satellite","/api/openchamber/node/projects/files","/api/openchamber/node/session-move","/api/openchamber/node/secret"]) {
+        return node_internal()
+    }
+    if node_under(lower,["/api/auth","/api/client-auth","/api/config/settings","/api/environment","/api/config/themes","/api/themes","/api/push",
+        "/api/notifications","/api/guests","/api/system","/api/voice","/api/tts","/api/dictation","/api/credential","/api/integration",
+        "/api/openchamber/tunnel","/api/openchamber/secret","/api/openchamber/nodes","/api/openchamber/spaces"]) {
+        return node_refusal(403,"host_only_route","This route exists on the hub only and is not forwarded to a machine.")
+    }
+    if node_under(lower,["/api/fs/reveal"]) {
+        return node_refusal(403,"refused_across_boundary","This opens a window on the computer the server runs on, so it is not sent to another machine.")
+    }
+    if node_under(lower,["/api/fs/preview","/api/fs/serve","/api/preview/proxy"]) {
+        return node_refusal(403,"refused_across_boundary","A file of another machine is not served as a page here; open it in that machine's own window.")
+    }
+    if method != "GET" && method != "HEAD" && node_under(lower,["/api/provider","/api/providers","/api/projects"]) {
+        return node_refusal(403,"node_read_only_route","Change this on the machine itself, in its own window.")
+    }
+    .None
+}
+
+priv fn node_internal() -> Option<NodeRefusal> {
+    node_refusal(403,"hub_internal_only","Only the hub itself can send this request to a machine.")
+}
+
+// Another machine shows a hub its configuration without the secrets in it.
+priv fn node_read_path(method: str, path: str) -> Option<str> {
+    if method != "GET" && method != "HEAD" { return .Some(path.clone()) }
+    let raw = forward_route_segments(path)?
+    let p = node_lower_segments(path)
+    if p.len() < 2 || p[0] != "api" { return .Some(path.clone()) }
+    let words: Vec<str> = []
+    for part in raw { let out = ""; std.enc.push_percent(mut out,part,.Component); words.push(out) }
+    if p[1] == "model" && (p.len() == 2 || p.len() == 3 && p[2] == "default") || p[1] == "provider" && (p.len() == 2 || p.len() == 3 && p[2] != "disabled") {
+        let tail = words[1].clone()
+        if raw.len() == 3 { tail = "$tail/${words[2]}" }
+        return .Some("/api/openchamber/settings/catalog/$tail")
+    }
+    if p[1] == "provider" && p.len() == 4 && p[3] == "source" { return .Some("/api/provider/${words[2]}/source/machine") }
+    if p[1] != "config" { return .Some(path.clone()) }
+    if p.len() == 2 { return .Some("/api/openchamber/settings/config-view") }
+    if p[2] == "plugins" {
+        if p.len() == 3 { return .Some("/api/config/machine-plugins") }
+        if p.len() == 5 && (p[3] == "entry" || p[3] == "file") { return .Some("/api/config/machine-plugins/${p[3]}/${words[4]}") }
+    }
+    if p[2] == "mcp" {
+        if p.len() == 3 { return .Some("/api/config/machine-mcp") }
+        if p.len() == 4 { return .Some("/api/config/machine-mcp/${words[3]}") }
+    }
+    .Some(path.clone())
+}
+
+// The machine and the path in a `/nodes/<id>/...` folder.
+priv fn node_folder_parts(raw: str) -> Option<(str,str)> {
+    let value = raw.replace("\\","/")
+    if !value.starts_with("/nodes/") || value.len() < 19 { return .None }
+    let id = value[7..19].clone()
+    for c in id.chars() { if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return .None } }
+    let rest = value[19..value.len()].clone()
+    if rest.is_empty() || rest == "/" || rest == "@settings" { return .Some((id,"/")) }
+    if !rest.starts_with("/") { return .None }
+    if node_drive(rest[1..rest.len()].clone()) { return .Some((id,rest[1..rest.len()].clone())) }
+    .Some((id,rest))
+}
+
+priv fn node_drive(path: str) -> bool {
+    if path.len() < 2 || path.byte(1) != ':' || path.len() > 2 && path.byte(2) != '/' { return false }
+    let c = path.byte(0)
+    c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+priv fn node_rooted(raw: str) -> bool {
+    let value = raw.replace("\\","/")
+    value == "/nodes" || value.starts_with("/nodes/")
+}
+
+// The path on the machine itself. None when it names another one.
+priv fn node_own_path(id: str, value: str) -> Option<str> {
+    if node_folder_parts(value) is .Some((other,path)) { return if other == id { .Some(path) } else { .None } }
+    let plain = value.replace("\\","/")
+    if node_rooted(value) || plain == "/spaces" || plain.starts_with("/spaces/") { return .None }
+    .Some(value.clone())
+}
+
+// A path of the machine as a folder of this server's windows.
+priv fn node_shown_path(id: str, value: str) -> str {
+    let path = value.replace("\\","/")
+    if path.is_empty() { return value.clone() }
+    if node_drive(path) { return "/nodes/$id/$path" }
+    if !path.starts_with("/") { return value.clone() }
+    if path == "/" { "/nodes/$id" } else { "/nodes/$id$path" }
+}
+
+// The fields of a request body that name folders, by route.
+priv fn node_body_fields(method: str, path: str) -> Option<Vec<str>> {
+    if !path.starts_with("/api/") { return .None }
+    let rest = path[5..path.len()].clone()
+    let p = rest.split("/")
+    if method == "DELETE" {
+        return if path == "/api/git/worktrees" || path == "/api/git/worktrees/checked" { .Some(["directory","path"]) } else { .None }
+    }
+    if method != "POST" { return .None }
+    let place: Vec<str> = ["location.directory","directory"]
+    let directory: Vec<str> = ["directory"]
+    let none: Vec<str> = []
+    if p[0] == "session" {
+        if p.len() == 1 { return .Some(place) }
+        if p.len() != 3 || p[1].is_empty() { return .None }
+        return match p[2] { "fork" => .Some(place), "move" => .Some(directory), "prompt" | "command" => .Some(none), _ => .None }
+    }
+    if p[0] == "openchamber" {
+        if p.len() != 4 || p[1] != "sessions" || p[2].is_empty() { return .None }
+        return if p[3] == "send" || p[3] == "fork" || p[3] == "markdown-image-grants" { .Some(directory) } else { .None }
+    }
+    if p[0] == "session-knowledge" { return if p.len() == 2 && (p[1] == "pin" || p[1] == "sync") { .Some(directory) } else { .None } }
+    if p[0] == "terminal" {
+        return if p.len() == 2 && (p[1] == "create" || p[1] == "force-kill") || p.len() == 3 && !p[1].is_empty() && p[2] == "restart" { .Some(["cwd"]) } else { .None }
+    }
+    if p[0] == "message-queue" { return if p.len() == 4 && p[1] == "sessions" && !p[2].is_empty() && p[3] == "items" { .Some(directory) } else { .None } }
+    if p[0] == "walkthrough" { return if p.len() == 2 && (p[1] == "generate" || p[1] == "cancel") { .Some(directory) } else { .None } }
+    if p[0] == "fs" && p.len() == 2 {
+        return match p[1] {
+            "write" | "create" | "mkdir" | "delete" => .Some(["path"]),
+            "rename" => .Some(["oldPath","newPath"]),
+            "clone" => .Some(["destinationPath"]),
+            "directory-stats" => .Some(["paths"]),
+            "exec" => .Some(["cwd"]),
+            _ => .None,
+        }
+    }
+    if p[0] != "git" { return .None }
+    if p.len() == 2 {
+        return match p[1] {
+            "revert" | "apply-hunk" => .Some(["path"]),
+            "stage" | "unstage" | "diffs" => .Some(["path","paths"]),
+            "commit" => .Some(["files","stageFiles"]),
+            "worktrees" => .Some(["directory","path"]),
+            "validate-directory" => .Some(["directory","worktreeRoot"]),
+            "canonicalize-worktree-state" => .Some(directory),
+            "projects" | "project-worktrees" => .Some(["directories"]),
+            _ => .None,
+        }
+    }
+    if p.len() != 3 { return .None }
+    if p[1] == "status" && p[2] == "batch" { return .Some(["directories"]) }
+    if p[1] == "worktrees" {
+        return match p[2] { "validate" | "preview" => .Some(["directory","path"]), "teardown" | "archives" => .Some(directory), _ => .None }
+    }
+    if p[1] == "integrate" && !p[2].is_empty() {
+        for c in p[2].chars() { if !(c >= 'a' && c <= 'z' || c == '-') { return .None } }
+        return .Some(["directory","repoRoot","tempWorktreePath","plan.repoRoot","state.repoRoot","state.tempWorktreePath"])
+    }
+    .None
+}
+
+// None when a field names another machine.
+priv fn node_body_own(id: str, body: std.json.Value, fields: Vec<str>) -> Option<std.json.Value> {
+    let out = body.clone()
+    if !body.is_object() { return .Some(out) }
+    for field in fields {
+        let parts = field.split(".")
+        if parts.len() == 1 { out = node_field_own(id,out,field)?; continue }
+        let inner = out.get(parts[0]) ?? continue
+        if inner.is_object() { out = fork_replace(out,parts[0],node_field_own(id,inner,parts[1])?) }
+    }
+    .Some(out)
+}
+
+priv fn node_field_own(id: str, row: std.json.Value, name: str) -> Option<std.json.Value> {
+    let .Some(value) = row.get_view(name) else { return .Some(row.clone()) }
+    if value.as_str() is .Some(text) { return .Some(fork_replace(row,name,.Str(node_own_path(id,text)?))) }
+    if !value.is_array() { return .Some(row.clone()) }
+    let items: Vec<std.json.Value> = []
+    for i in 0..value.len() {
+        let item = value.at(i) ?? .Null
+        items.push(if item.as_str() is .Some(text) { .Str(node_own_path(id,text)?) } else { item })
+    }
+    .Some(fork_replace(row,name,.List { items: items.items }))
+}
+
+// The places in an answer that name folders. `*` stands for every element.
+priv fn node_answer_paths(path: str) -> Vec<str> {
+    if node_under(path,["/api/message-queue"]) { return ["session.directory","sessions.*.directory"] }
+    if path == "/api/fs/git-dirs" { return ["path","repositories.*.path"] }
+    if path == "/api/git/projects" || path == "/api/git/project-worktrees" {
+        return ["projects.*.directory","projects.*.root","projects.*.worktrees.*.path"]
+    }
+    if path == "/api/git/worktrees/archives" { return ["path","archives.*.path"] }
+    if path == "/api/dev-servers" { return ["servers.*.directory"] }
+    if path.starts_with("/api/git/integrate/") {
+        return ["repoRoot","state.repoRoot","state.tempWorktreePath","sessionsDirectory","*.state.repoRoot","*.state.tempWorktreePath"]
+    }
+    []
+}
+
+priv fn node_show_at(id: str, value: std.json.Value, parts: Vec<str>, at: u64) -> std.json.Value {
+    if at == parts.len() {
+        return if value.as_str() is .Some(text) { .Str(node_shown_path(id,text)) } else { value.clone() }
+    }
+    if parts[at] == "*" {
+        if !value.is_array() { return value.clone() }
+        let items: Vec<std.json.Value> = []
+        for i in 0..value.len() { items.push(node_show_at(id,value.at(i) ?? .Null,parts,at + 1)) }
+        return .List { items: items.items }
+    }
+    let .Some(inner) = value.get_view(parts[at]) else { return value.clone() }
+    fork_replace(value,parts[at],node_show_at(id,inner,parts,at + 1))
+}
+
+priv fn node_show(id: str, doc: std.json.Value, paths: Vec<str>) -> std.json.Value {
+    let out = doc.clone()
+    for path in paths { out = node_show_at(id,out,path.split("."),0) }
+    out
+}
+
+// Session records, whose folder gets the machine's key.
+priv fn node_session_answer(method: str, path: str) -> bool {
+    if !path.starts_with("/api/session") { return false }
+    if path == "/api/session" { return method == "GET" || method == "POST" }
+    let p = path.split("/")
+    if p[2] != "session" || p[3].is_empty() { return false }
+    if p.len() == 4 { return method == "GET" || method == "PATCH" }
+    p.len() == 5 && (method == "POST" && p[4] == "fork" || method == "GET" && p[4] == "children")
+}

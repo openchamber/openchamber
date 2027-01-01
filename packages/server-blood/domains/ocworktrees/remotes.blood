@@ -204,6 +204,8 @@ pub fn remote_url(root: str, name: str) -> Address needs { std.sys.Fs, std.sys.E
 pub struct NodeRemote {
     pub unread: bool = true,
     pub url: str = "",
+    // To clone with: only http addresses lose their user.
+    pub source: str = "",
 }
 
 pub fn node_remote(root: str) -> NodeRemote needs { std.sys.Fs, std.sys.Env } {
@@ -242,5 +244,8 @@ pub fn node_remote(root: str) -> NodeRemote needs { std.sys.Fs, std.sys.Env } {
     if source.is_empty() { return NodeRemote { unread: false, url: "" } }
     let resolved = rewrite(config, source.clone(), "insteadof") ?? source.clone()
     if disk_path(resolved) { return NodeRemote { unread: false, url: "" } }
-    NodeRemote { unread: false, url: redact(resolved) }
+    let url = redact(resolved)
+    let lower = std.text.ascii_lower_str(resolved)
+    let source = if url.is_empty() || lower.starts_with("http://") || lower.starts_with("https://") { url.clone() } else { resolved.trim() }
+    NodeRemote { unread: false, url, source }
 }

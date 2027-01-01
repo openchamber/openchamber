@@ -51,6 +51,16 @@ export const scenes: Scene[] = [
   ...[S, T].map((id) => scene(`turn-stopped-${id === S ? 'own' : 'other'}`, [act('wait', 'sleep 8; echo done')], [
     { opencode: { do: 'start', id } }, { ...run('wait'), later: 'run' }, { sleep: 1500 }, { opencode: { do: 'end', id, outcome: 'interrupted', reason: 'user' } }, { answer: 'run' }, list(),
   ])),
+  // The turn stops while the project's own environment command still runs, before there is anything to wait for.
+  scene('turn-stopped-early', [act('wait', 'sleep 12; echo done')], [
+    { opencode: { do: 'start', id: S } }, { ...run('wait'), later: 'run', patience: 9000 }, { sleep: 1000 }, { opencode: { do: 'end', id: S, outcome: 'interrupted', reason: 'user' } }, { answer: 'run' }, list(),
+  ], { files: { ...saved([act('wait', 'sleep 12; echo done')]), 'data/environment.json': { version: 1, projects: { [`path_${Buffer.from('/p/project').toString('base64url')}`]: { command: 'sleep 4; export FROM=env' } } } } }),
+  // Many agents wait at once. Terminals still open, and a run can still be stopped.
+  scene('crowd', Array.from({ length: 18 }, (_all, at) => act(`w${at}`, 'sleep 9')), [
+    ...Array.from({ length: 18 }, (_all, at): Ask => ({ ...run(`w${at}`), later: `w${at}` })), { sleep: 2500 },
+    { method: 'POST', path: '/api/terminal/create', body: { sessionId: 'mine', cwd: '/p/project', mode: 'command', command: 'sleep 60' }, patience: 3000 }, { ...call('actions.stop', { name: 'w3' }), patience: 3000 }, { ...call('actions.logs', { name: 'w4' }), patience: 3000 },
+    ...Array.from({ length: 18 }, (_all, at): Step => ({ answer: `w${at}` })),
+  ]),
   // The user's own run stays theirs.
   scene('of-the-user', [act('wait', 'sleep 60')], [
     { method: 'POST', path: '/api/terminal/create', body: { sessionId: 'mine', cwd: '/p/project', mode: 'command', command: 'sleep 60', purpose: { type: 'project-action', actionId: 'wait', executionId: 'mine' } } },

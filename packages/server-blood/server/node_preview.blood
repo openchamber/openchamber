@@ -203,16 +203,16 @@ priv fn node_preview_request(req: http.Request, meta: http.RequestMeta, config: 
 }
 
 // The machine's own list, with its folders under the machine's key.
-priv fn node_preview_servers(req: http.Request, config: Access) -> http.Response
+priv fn node_preview_servers(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     if machine_action_guard(req,config) is .Some(answer) { return answer }
     let id = node_preview_id(request_folder(req)) ?? return transit()
     let away = node_failure(503,"node_unreachable","The machine cannot be reached right now")
     let book = machine_book(config) ?? return node_failure(404,"node_not_found","There is no such machine")
     if machine_binding(book,id).is_none() { return node_failure(404,"node_not_found","There is no such machine") }
-    let peer = verified_machine(config,id) ?? return away
-    if !machine_current(config,book) || (peer.port != 0 && !machine_answers(peer.port,peer.server_id)) { return away }
-    let reply = machine_deliver(config,peer.port,peer.relay,peer.server_id,peer.token,"/api/dev-servers",.None,false,false,"",15000) ?? return away
+    let peer = verified_machine(config,pages,id) ?? return away
+    if !machine_current(config,book) { return away }
+    let reply = machine_request(peer,"/api/dev-servers",.None,false,false,"",15000) ?? return away
     if !machine_current(config,book) { return away }
     if reply.status < 200 || (reply.status >= 300 && reply.status < 400) || reply.status > 599 {
         return node_failure(502,"node_redirected","The machine sent an unusable answer.")
@@ -553,33 +553,24 @@ priv struct NodeRoutes {
     until: u64,
 }
 
-priv fn node_preview_routes(config: Access, row: std.json.Value) -> NodeRoutes needs { DesktopChannel, std.sys.Clock } {
+priv fn node_preview_routes(config: Access, row: std.json.Value, token: str) -> NodeRoutes
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let found = NodeRoutes { ports:[],relay:false,until:0 }
-    let routes = row.get("routes") ?? .Null
-    for i in 0..routes.len() {
-        let route = routes.at_view(i) ?? continue
-        if (route.get("headers") ?? .Null).len() != 0 { continue }
-        let kind = field_text(route,"kind")
-        if kind == "relay" { found.relay = true; continue }
-        let url = if kind == "direct" { field_text(route,"url") } else if kind == "forward" && config.embedded_forward {
-            let host = field_text(route,"hostId")
-            if host.trim().is_empty() || host.len() > 200 { continue }
-            let port = (embedded_call("forward",host) ?? continue).as_u64() ?? continue
-            "http://127.0.0.1:$port"
-        } else { continue }
-        found.ports.push(machine_port(url,config) ?? continue)
-    }
+    let routes: Vec<std.json.Value> = []
+    let saved = queue_value(row,"routes")
+    for i in 0..saved.len() { routes.push(saved.at(i) ?? continue) }
+    if machine_choose(config,routes,[field_text(row,"serverId")],token).way is .Some(way) { found.ports.push(way.port) }
     // A forward of the desktop can move. Its port is checked by name anyway.
     found.until = std.sys.Clock.now() + 5000000000
     found
 }
 
 priv fn node_preview_link(call: NodePreviewCall, config: Access, book: MachineBook, mut known: Map<str,NodeRoutes>, now: u64) -> Option<NodeLink>
-    needs { DesktopChannel, PreviewIO, std.sys.Clock } {
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, PreviewIO, std.sys.Clock } {
     if machine_binding(book,call.id) != .Some(call.binding.clone()) { return .None }
     let row = machine_named(book.rows,call.id)?
     if known.get_view(call.binding) is .None || (known.get_view(call.binding)?.until <= now) {
-        known.insert(call.binding.clone(),node_preview_routes(config,row))
+        known.insert(call.binding.clone(),node_preview_routes(config,row,field_text(queue_value(book.credentials,call.id),"token")))
     }
     let routes = known.get_view(call.binding)?
     let stage = if routes.ports.is_empty() && routes.relay { NodeStage.Refuse } else { NodeStage.Name }
@@ -625,7 +616,7 @@ priv fn node_preview_sweep(mut p: NodePreviews, live: Set<str>) needs { PreviewI
 }
 
 priv fn node_preview_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { DesktopChannel, PreviewIO, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { DesktopChannel, PushDisk, PreviewIO, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let ends = PreviewIO.pair()
     if ends < 0 { return }
     let bell = (ends >> 32).to_i32()

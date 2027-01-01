@@ -41,5 +41,5 @@ priv fn opened_work(work: std.json.Value) -> bool {
 // the person, at the browser or on a paired device, and to a paired computer.
 priv fn metadata_person(req: http.Request, config: Access) -> bool
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    browser_work(config) && !unread_patch(req) && (req.header("cookie").is_some() || device_request(req, config) || paired_session(req, config))
+    browser_work(config) && !unread_patch(req) && (req.header("cookie").is_some() || device_request(req, config) || hub(req, config).is_some())
 }
