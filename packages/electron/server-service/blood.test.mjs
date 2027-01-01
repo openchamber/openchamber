@@ -2,38 +2,91 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { desktopEnvironment, desktopShellEnvironment } from './blood.mjs';
 
-test('AppImage terminals use the login path without the mount or relative search paths', () => {
+const launch = (source, platform = 'linux', options = {}) => desktopEnvironment(
+  { directory: '/work', root: '/app', profile: '/profile', version: '1.0.0', windowChannel: () => {} },
+  { uiPassword: 'from-settings', ...options }, source, platform);
+
+test('AppImage programs use the login path without the mount or relative search paths', () => {
   const env = desktopShellEnvironment({
     APPDIR: '/tmp/.mount_Open',
+    ARGV0: 'OpenChamber.AppImage',
     PATH: '/tmp/.mount_Open/:/usr/local/bin::./tools:/tmp/.mount_Open/usr/sbin:/usr/bin',
+    LD_LIBRARY_PATH: '/tmp/.mount_Open/usr/lib:/opt/cuda/lib',
     SHELL: '/bin/zsh',
     ELECTRON_RUN_AS_NODE: '1',
   }, 'linux');
-  assert.deepEqual(env, { OPENCHAMBER_TERMINAL_PATH: '/usr/local/bin:/usr/bin', SHELL: '/bin/zsh' });
+  assert.deepEqual(env, {
+    APPDIR: '/tmp/.mount_Open',
+    PATH: '/usr/local/bin:/usr/bin', OPENCHAMBER_TERMINAL_PATH: '/usr/local/bin:/usr/bin',
+    LD_LIBRARY_PATH: '/opt/cuda/lib',
+    SHELL: '/bin/zsh',
+  });
 });
 
-test('Windows terminals keep drive paths and executable extensions for command lookup', () => {
-  const env = desktopShellEnvironment({
-    PATH: 'C:\\Program Files\\Git\\bin;tools;D:\\bin',
-    PATHEXT: '.EXE;.CMD',
-  }, 'win32');
-  assert.deepEqual(env, {
-    OPENCHAMBER_TERMINAL_PATH: 'C:\\Program Files\\Git\\bin;D:\\bin',
-    PATHEXT: '.EXE;.CMD',
+test('the server gets every variable of the person, with the path and keys of the login shell', () => {
+  const person = {
+    PATH: '/opt/homebrew/bin:/usr/bin', ANTHROPIC_API_KEY: 'sk-invented', HTTPS_PROXY: 'http://127.0.0.1:9',
+    SSH_AUTH_SOCK: '/tmp/agent.sock', GH_TOKEN: 'invented', NODE_OPTIONS: '--max-old-space-size=4096', JAVA_HOME: '/java',
+    OPENCHAMBER_CHATS_DIR: '/chats', OPENCHAMBER_UI_SESSION_TTL_HOURS: '2',
+  };
+  const env = launch(person);
+  for (const [name, value] of Object.entries(person)) assert.equal(env[name], value, name);
+  assert.equal(launch({}).PATH, '/usr/bin:/bin');
+});
+
+test('the login shell adds what the app lacks and its folders come first', () => {
+  const env = desktopEnvironment({
+    directory: '/work', root: '/app', profile: '/profile', version: '1.0.0',
+    loginShellEnv: { PATH: '/nvm/bin:/usr/bin', OPENAI_API_KEY: 'shell', EDITOR: 'vim', PWD: '/elsewhere', OPENCHAMBER_LOCAL_TOKEN: 'inherited' },
+  }, {}, { PATH: '/home/me/.local/bin:/usr/bin', EDITOR: 'nano', OPENAI_API_KEY: '' }, 'linux');
+  assert.equal(env.PATH, '/nvm/bin:/usr/bin:/home/me/.local/bin');
+  assert.equal(env.OPENAI_API_KEY, 'shell');
+  assert.equal(env.EDITOR, 'nano');
+  assert.equal('PWD' in env, false);
+  assert.notEqual(env.OPENCHAMBER_LOCAL_TOKEN, 'inherited');
+  assert.equal(env.no_proxy, 'localhost,127.0.0.1');
+});
+
+test('inherited launch settings, passwords and channels never reach the server', () => {
+  const env = launch({
+    OPENCHAMBER_LOCAL_TOKEN: 'inherited', OPENCHAMBER_LOCAL_UI_PASSWORD: 'inherited', OPENCHAMBER_LOCAL_ANYTHING_NEW: 'inherited',
+    OPENCHAMBER_UI_PASSWORD: 'inherited', OPENCHAMBER_UI_PASSWORD_FILE: 'inherited', OPENCHAMBER_HANDOFF: 'inherited',
+    OPENCHAMBER_UPDATE_OWNER: 'inherited', OPENCHAMBER_EMBEDDED_UPDATES: 'inherited', OPENCHAMBER_SERVICE_TOKEN: 'inherited',
+    OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE: 'inherited', OPENCHAMBER_DATA_DIR: 'inherited', OPENCHAMBER_RUNTIME: 'inherited',
+    OPENCHAMBER_VERSION: 'inherited', ELECTRON_RUN_AS_NODE: 'inherited', NODE_CHANNEL_FD: 'inherited',
   });
+  assert.deepEqual(Object.entries(env).filter(([, value]) => value === 'inherited'), []);
+  assert.equal(env.OPENCHAMBER_LOCAL_UI_PASSWORD, 'from-settings');
+  assert.equal(env.OPENCHAMBER_RUNTIME, 'desktop');
+  assert.equal('OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE' in env, false);
+});
+
+test('Windows names keep one spelling and the person keeps their path', () => {
+  const env = launch({
+    Path: 'C:\\Program Files\\Git\\bin;tools;D:\\bin', PATHEXT: '.EXE;.CMD', SYSTEMROOT: 'C:\\Windows', COMSPEC: 'D:\\other.exe',
+    OpenAI_Api_Key: 'sk-invented', openchamber_local_token: 'inherited', UserProfile: 'D:\\me',
+  }, 'win32');
+  const names = Object.keys(env).map((name) => name.toUpperCase());
+  assert.equal(new Set(names).size, names.length);
+  assert.equal(env.PATH, 'C:\\Program Files\\Git\\bin;D:\\bin');
+  assert.equal(env.PATHEXT, '.EXE;.CMD');
+  assert.equal(env.SystemRoot, 'C:\\Windows');
+  assert.equal(env.ComSpec, 'C:\\Windows\\System32\\cmd.exe');
+  assert.equal(env.OpenAI_Api_Key, 'sk-invented');
+  assert.notEqual(env.OPENCHAMBER_LOCAL_TOKEN, 'inherited');
+  assert.equal(launch({ SystemRoot: 'C:\\Windows' }, 'win32').PATH, 'C:\\Windows\\System32;C:\\Windows');
 });
 
 test('the desktop server gets the account service the app was started with', () => {
   const names = ['OPENCHAMBER_ACCOUNT_API_URL', 'OPENCHAMBER_ACCOUNT_RELAY_URL'];
   const saved = names.map(name => process.env[name]);
-  const launch = () => desktopEnvironment({ directory: '/work', root: '/app', profile: '/profile', version: '1.0.0' }, {});
   try {
     for (const name of names) delete process.env[name];
-    for (const name of names) assert.equal(name in launch(), false);
+    for (const name of names) assert.equal(name in launch(process.env), false);
     process.env.OPENCHAMBER_ACCOUNT_API_URL = 'http://127.0.0.1:9';
     process.env.OPENCHAMBER_ACCOUNT_RELAY_URL = 'https://relay.test';
-    assert.equal(launch().OPENCHAMBER_ACCOUNT_API_URL, 'http://127.0.0.1:9');
-    assert.equal(launch().OPENCHAMBER_ACCOUNT_RELAY_URL, 'https://relay.test');
+    assert.equal(launch(process.env).OPENCHAMBER_ACCOUNT_API_URL, 'http://127.0.0.1:9');
+    assert.equal(launch(process.env).OPENCHAMBER_ACCOUNT_RELAY_URL, 'https://relay.test');
   } finally {
     names.forEach((name, i) => { if (saved[i] === undefined) delete process.env[name]; else process.env[name] = saved[i]; });
   }
