@@ -13,7 +13,7 @@ if [[ $group == quota ]]; then
   # stand-in for OpenCode and one for the providers. PARITY_SERVER names a built server.
   #   PARITY_RECORD=<old checkout> daily.sh quota   writes the answers of the old server again
   export RUN=daily PARITY_VERSION=2.12.1
-  scenes=roles,usage,logins,resets,saved,providers,notices
+  scenes=notices,roles,usage,logins,resets,saved,providers
   out=$(mktemp -d); stand=
   trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
   mode=replay; place=$(cd ../../.. && pwd -P); servers=(--alone)
