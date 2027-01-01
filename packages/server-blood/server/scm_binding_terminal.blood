@@ -1,7 +1,9 @@
 namespace server
 
-priv fn sb_shell_path(path: str) -> Option<str> {
-    if !path.starts_with("/") || path.contains("'") || path.contains("\"") || path.contains("\\") ||
+// Git runs these through sh on every system, so a Windows path keeps "/".
+priv fn sb_shell_path(raw: str) -> Option<str> {
+    let path = ocdirlock.wire(raw)
+    if !ocdirlock.rooted(path) || path.contains("'") || path.contains("\"") || path.contains("\\") ||
         path.contains("\n") || path.contains("\r") || path.contains("\0") { return .None }
     .Some("'$path'")
 }
@@ -61,7 +63,7 @@ priv fn sb_sync(config: Access, binding: std.json.Value, valid: () -> bool)
     // A key path in core.sshCommand would survive an external set-url.
     let command = ""
     if https || ssh {
-        let exe = sb_shell_path(std.sys.Fs.resolve("/proc/self/exe") ?? return .None)?
+        let exe = sb_shell_path(ocdirlock.program())?
         let profile = sb_shell_path(config.profile.path)?
         command = "$exe git-credential-openchamber $profile"
     }
@@ -181,9 +183,10 @@ priv fn sb_helper(args: Vec<str>) -> u8
         return if GitSsh.terminal(std.bytes.of_str(std.json.encode(args))) == 0 { 0 } else { 1 }
     }
     if args.len() != 3 || (args[2] != "get" && args[2] != "ssh-resolve") { return 0 }
-    let root = std.sys.Fs.resolve(".") ?? return 1
+    let root = ocdirlock.working()
+    if root.is_empty() { return 1 }
     let config = Access { root: root.clone(), port: 0, token: "", upstream: 0, profile: profile(args[1],root),
-        options: octrust.Options { home: std.sys.Env.var("HOME") ?? "", global_dirs: [] } }
+        options: octrust.Options { home: host_home(), global_dirs: [] } }
     if config.profile.path.is_empty() {
         let path = args[1]
         if !durable_plain(path) || durable_walk(path,false).is_some() || !standalone_profile(path) ||

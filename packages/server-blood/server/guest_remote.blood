@@ -22,7 +22,7 @@ priv fn remote_zip(config: Access, url: str) -> Option<PackageBytes>
 // profile with the user's default key.
 priv fn guest_ssh_command(config: Access, identity: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
     let home = gh_home(config)
-    let cmd = "/usr/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+    let cmd = "${host_ssh()} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
     let key = ""
     if !identity.is_empty() && identity != "global" {
         let raw = agent_file("${config.profile.path}/git-identities.json")?.raw?

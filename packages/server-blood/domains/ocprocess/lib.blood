@@ -253,7 +253,7 @@ pub fn start(binary: str, profile: str, timeout_ms: u64, plugin: RetryPlugin = R
 /// Run a host-approved, self-contained SDK entry using only the installed runtime.
 pub fn start_service(directory: str, profile: str) -> Child
     needs { occrypt.Crypto, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } fails { Error } {
-    let exe = std.sys.Fs.resolve("/proc/self/exe") ?? fail .Invalid
+    let exe = ocdirlock.program()
     let parent = std.path.parent(exe) ?? fail .Invalid
     let binary = "$parent/bun"
     if !profile.starts_with("/") || !directory.starts_with("/") ||

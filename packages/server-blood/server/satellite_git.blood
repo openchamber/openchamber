@@ -101,7 +101,7 @@ priv fn satellite_git(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     ran
 }
 
-priv fn satellite_sign(auth: CloneCredentials, url: str, mut env: Map<str, str>, mut args: Vec<str>) needs { std.sys.Fs } {
+priv fn satellite_sign(auth: CloneCredentials, url: str, mut env: Map<str, str>, mut args: Vec<str>) needs { std.sys.Fs, std.os.Libc } {
     if auth.mode == "https" {
         for arg in ["-c", "credential.helper=", "-c", "credential.useHttpPath=true", "-c", "http.followRedirects=false", "-c", lfs_helper()] { args.push(arg.clone()) }
         env.insert("GIT_ALLOW_PROTOCOL", "https")
@@ -114,7 +114,7 @@ priv fn satellite_sign(auth: CloneCredentials, url: str, mut env: Map<str, str>,
         let batch = if auth.secret.is_empty() { " -oBatchMode=yes" } else { "" }
         env.insert("GIT_SSH_COMMAND", "ssh -i $key -oIdentitiesOnly=yes -oIdentityAgent=none -oNumberOfPasswordPrompts=1 -oConnectTimeout=15$batch")
         if !auth.secret.is_empty() {
-            let exe = std.sys.Fs.resolve("/proc/self/exe") ?? return
+            let exe = builtin_exe() ?? return
             env.insert("SSH_ASKPASS", exe)
             env.insert("SSH_ASKPASS_REQUIRE", "force")
             env.insert("DISPLAY", ":0")

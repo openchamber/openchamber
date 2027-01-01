@@ -27,6 +27,7 @@ priv fn host_path(path: str, vars: Vec<(str, str)>) -> str {
         let root = host_variable(vars, name).trim()
         for rest in ["Git/cmd", "Git/bin", "Git/mingw64/bin", "Programs/Git/cmd", "Programs/Git/bin"] { out.push("$root/$rest") }
     }
+    for item in [("SystemRoot", "System32/OpenSSH"), ("ProgramFiles", "Git/usr/bin")] { out.push("${host_variable(vars, item.0).trim()}/${item.1}") }
     out.retain { folder => ocdirlock.drive(folder) || folder.starts_with("\\\\") }
     std.text.join(out, ";")
 }
@@ -75,4 +76,25 @@ priv fn host_env(list: Vec<str>, vars: Vec<(str, str)>) -> Vec<str> {
         out.push(if upper == "PATH" { "PATH=${host_path(value, vars)}" } else { "$name=$value" })
     }
     out
+}
+
+// The ssh that Git's shell starts. Git for Windows brings its own.
+priv fn host_ssh() -> str { if std.os.target() is .Windows { "ssh" } else { "/usr/bin/ssh" } }
+
+priv fn host_has(name: str) -> bool needs { std.os.Libc } {
+    if !(std.os.target() is .Windows) { return !repo_missing("/usr/bin/$name") }
+    let vars = ocdirlock.windows_variables()
+    for folder in host_path(host_variable(vars, "PATH"), vars).split(";") {
+        if !repo_missing("$folder/$name.exe") { return true }
+    }
+    false
+}
+
+// A new folder inside the profile that only its owner can open.
+priv fn private_stage(profile: str, prefix: str) -> Option<str> needs { std.os.Libc, std.sys.Random } {
+    let name = "$prefix${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}"
+    let dir = std.os.DirFd.open_dir_nofollow(profile) ?? return .None
+    defer dir.close_quiet()
+    dir.mkdir_at_bytes(std.bytes.of_str(name),0o700) ?? return .None
+    .Some("$profile/$name")
 }
