@@ -107,8 +107,8 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     // The next scene starts without what this one could not finish.
     docker.down.all = false;
     for (let left = 40; left > 0; left -= 1) {
-      const rows = (await play.send(play.hub, 'GET', SPACES)).body?.spaces ?? [];
-      if (rows.length === 0) break;
+      const { spaces: rows = [], unknown } = (await play.send(play.hub, 'GET', SPACES)).body ?? {};
+      if (rows.length === 0 && !unknown) break;
       for (const row of rows) await play.send(play.hub, 'DELETE', `${SPACES}/${row.id}?unsavedChats=delete`);
       await Bun.sleep(500);
     }
@@ -136,7 +136,7 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     // The answer already names the command that runs, and that is a matter of time.
     const again = await play.send(play.hub, 'POST', `${at}/setup`, { body: { commands: ['sleep 1; echo again', 'exit 3'] } });
     play.note('setup', { status: again.status, state: again.body?.setup?.state ?? null, count: again.body?.setup?.count ?? null });
-    await play.until('setup: after', play.hub, SPACES, settled(id), 30);
+    await play.until('setup: after', play.hub, SPACES, (body) => settled(id)(body) && body.spaces.find((one: any) => one.id === id).setup?.state !== 'running', 30);
     told(play, docker, 'setup');
     await play.until('setup result', play.hub, `${at}/setup`, (body) => body?.setup?.state === 'failed');
     await change('idle', 'PUT', `${SPACES}/idle-stop`, { enabled: true, hours: 9 });
@@ -211,7 +211,9 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     docker.say(id, '/api/event', { id: 'e9', type: 'session.execution.failed', data: { ...chat, error: { message: 'It broke' } }, location: { directory: folder } });
     await Bun.sleep(3000);
     const mine = (list: Json[]) => list.filter((item) => /inside|foreign|space|invented/.test(JSON.stringify(item))) as Json;
-    play.note('window events', mine(windows.events));
+    // A finished chat and a question are told on their own, so either may come first.
+    const order = (item: any) => `${item.type} ${item.properties?.tag ?? ''}`;
+    play.note('window events', (mine(windows.events) as Json[]).sort((one, two) => order(one).localeCompare(order(two))));
     play.note('chat events', mine(events.events));
     for (const [name, target, more] of [['terminal', `/api/terminal/ws?directory=${encodeURIComponent(folder)}`, {}], ['signed out', `/api/terminal/ws?directory=${encodeURIComponent(folder)}`, { cookie: '' }], ['unknown', `/api/echo/socket?directory=${encodeURIComponent(folder)}`, {}],
       ['other page', `/api/terminal/ws?directory=${encodeURIComponent(folder)}`, { origin: 'https://example.com' }], ['no such space', '/api/terminal/ws?directory=%2Fspaces%2Fbbbbbbbbbbbb%2Fapp', {}], ['by path', `/api/spaces/${id}/terminal/ws`, {}]] as const) play.note(`socket ${name}`, await socket(play, target, more));
