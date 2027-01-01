@@ -43,7 +43,7 @@ priv fn lfs_clean_ready(directory: str, head: str) -> Option<bool>
 }
 
 priv fn checkout_lfs(config: Access, root: str, path: str, remote: str, url: str, head: str, lease: str = "", operation: str = "") -> str
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative } {
+    needs { std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative } {
     let directory = if path == "." { root.clone() } else { "$root/$path" }
     if checkout_head(directory) != .Some(head.clone()) { return "INVALID_REQUEST" }
     let found = lfs_destination_checked(directory,head,remote,url,false) ?? return "INVALID_REQUEST"
@@ -123,17 +123,17 @@ priv fn lfs_process(stage: str, common: str, transfer: LfsTransfer, args: Vec<st
 }
 
 priv fn lfs_transfer(config: Access, transfer: LfsTransfer, lease: str = "", operation: str = "") -> str
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative } {
+    needs { std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative } {
     let auth = lfs_auth(config,transfer) ?? return "AUTHENTICATION_REQUIRED"
     let profile = config.profile.path
     let root = std.os.DirFd.open_dir(profile) ?? return "TRANSPORT_FAILED"
     defer root.close_quiet()
-    let stage = (sb_command(profile,"/usr/bin/mktemp",["-d","$profile/lfs-XXXXXXXXXX"]) ?? return "TRANSPORT_FAILED").trim()
+    let stage = private_stage(profile,"lfs-") ?? return "TRANSPORT_FAILED"
     let name = stage.split("/")
     defer { root.remove_tree_at_bytes(std.bytes.of_str(name[name.len()-1])) ?? () }
     let common = (sb_command(transfer.directory,"/usr/bin/git",["rev-parse","--path-format=absolute","--git-common-dir"]) ?? return "INVALID_REQUEST").trim()
-    if !common.starts_with("/") || common.contains(":") || (std.sys.Fs.resolve(common) ?? "") != common ||
-        (!repo_missing("$common/lfs") && (std.sys.Fs.resolve("$common/lfs") ?? "") != "$common/lfs") { return "INVALID_REQUEST" }
+    if !ocdirlock.rooted(common) || (common.contains(":") && !(std.os.target() is .Windows)) || resolved_path(common) != common ||
+        (!repo_missing("$common/lfs") && resolved_path("$common/lfs") != "$common/lfs") { return "INVALID_REQUEST" }
     let failed = "TRANSPORT_FAILED"
     // The transfer process only sees a fresh config and a single pinned ref.
     // Never run a checkout's hooks, credential helpers or custom LFS agents.

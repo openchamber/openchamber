@@ -2,6 +2,7 @@
 // It runs in a network of its own, because the address of the service is fixed.
 //   unshare -rn sh -c 'ip link set lo up; bun account/play.ts <chain> <kind-kind> <old checkout> <blood binary> <out.json>'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { hubIdentity, peerIdentity, startServer, stopAll, type Server } from '../machines/world.ts';
@@ -12,7 +13,8 @@ import { openCore, type Core } from './core.ts';
 import { startOutside, type Outside } from './outside.ts';
 import { chains } from './scenes.ts';
 
-export type Record = { step: string; value: Json };
+export type Asked = { method: string; target: string; who: string; status: number };
+export type Record = { step: string; value: Json; asked?: Asked };
 type Ask = { body?: Json; raw?: string; who?: 'owner' | 'none' | string; headers?: { [key: string]: string }; timeout?: number };
 export type Answer = { status: number; headers: { [key: string]: string }; body: any; text: string };
 export type Kind = 'old' | 'blood';
@@ -72,6 +74,7 @@ export class Play {
     if (typeof value === 'number') return Math.abs(value - Date.now()) < 8 * 86_400_000 || Math.abs(value * 1000 - Date.now()) < 8 * 86_400_000 ? '<now>' : value;
     if (typeof value === 'string') {
       if (['signature', 'sig', 'tag', 'enrolNonce', 'wrap', 'recoveryWrap', 'recoveryBox', 'keyring', 'selfWrap', 'hashKey', 'lanSig', 'nonce', 'secret', 'codeKey', 'commitId', 'bytes', 'admission', 'recoveryAdmissionHash', 'commit', 'digest', 'd'].includes(key) && /^[\w-]{8,}$/.test(value)) return `<${key} ${value.length > 1000 ? 'long' : value.length}>`;
+      if (key === 'token' && /^[\w-]{43}$/.test(value)) return '<token>';
       if ((key === 'x' || key === 'y') && value.length === 43) return `<${key}>`;
       if (['match', 'check', 'choices'].includes(key) && /^\d{6}$/.test(value)) return '<six digits>';
       let text = value;
@@ -123,6 +126,8 @@ export class Play {
   async ask(step: string, at: Machine, method: string, target: string, options: Ask = {}): Promise<Answer> {
     const reply = await this.send(at, method, target, options).catch((error): Answer => ({ status: 0, headers: {}, body: String(error), text: '' }));
     this.note(step, { status: reply.status, headers: reply.headers, body: reply.body });
+    const last = this.records.at(-1) as Record;
+    last.asked = { method, target: (target.startsWith('/api') ? target : BASE + target).split('?')[0] as string, who: options.who === undefined || options.who === 'owner' ? 'owner' : options.who === 'none' ? 'none' : 'device', status: reply.status };
     return reply;
   }
   async until(step: string, at: Machine, target: string, fits: (body: any, reply: Answer) => boolean, seconds = 30): Promise<Answer> {
@@ -159,7 +164,7 @@ export class Play {
   // Events of a server since the last look, each different one once.
   // Forgets what was told so far: how much of it came before this moment is chance.
   async drained(at: Machine) { await this.told('', at); this.records.pop(); this.lastTold.delete(at); }
-  async told(step: string, at: Machine, type = /^openchamber:account/) {
+  async told(step: string, at: Machine, type = /^openchamber:account/, brief = false) {
     await Bun.sleep(300);
     const list = at.events.slice(at.from).filter((event: any) => type.test(event?.type ?? event?.payload?.type ?? ''));
     at.from = at.events.length;
@@ -173,12 +178,16 @@ export class Play {
     const last = this.lastTold.get(at);
     for (const event of named) { const text = JSON.stringify(this.calm(event)); if ((shown.at(-1) ?? last) !== text) shown.push(text); }
     if (shown.length) this.lastTold.set(at, shown.at(-1) as string);
+    // How many looks at the way to a new state were told is a matter of speed.
+    if (brief) shown.splice(0, shown.length, ...shown.filter((text, i) => !(shown.slice(i + 1).some((later) => later.includes('"openchamber:account.changed"')) && text.includes('"openchamber:account.changed"') && text.includes('"signedOutRemotely":[]'))));
+    // The state of sync leaves at most once a second, so which steps on the way it shows is chance. The last one counts.
+    if (String(type).includes('sync-changed')) shown.splice(0, shown.length - 1);
     this.note(`${step}: events`, [...new Set(shown)].sort().map((text) => JSON.parse(text) as Json));
   }
   async signIn(at: Machine, account = 'acc_first', note = false) {
     const started = await this.send(at, 'POST', '/sign-in', { body: {} });
     this.service.answer(started.body.userCode, account);
-    const reply = await this.until('', at, '/status', (body) => body.signIn === null && body.accounts?.some((item: any) => item.id === account) && (!note || body.machine?.instanceId), 20);
+    const reply = await this.until('', at, '/status', (body) => body.signIn === null && body.accounts?.some((item: any) => item.id === account) && (!note || body.machine?.instanceId && body.machine.relay !== 'none'), 20);
     if (note) this.note('signed in', { status: reply.status, body: reply.body });
     return (this.read(at, 'openchamber-account.json')?.accounts ?? []).find((item: any) => item.accountId === account)?.deviceId as string;
   }
@@ -192,6 +201,14 @@ export class Play {
     return kit;
   }
   // The machine `at` joins through a code typed on `by`.
+  session(at: Machine, claims: { [name: string]: unknown }): string {
+    const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const at0 = Math.floor(Date.now() / 1000);
+    const text = `${part({ alg: 'HS256' })}.${part({ type: 'ui-session', ...claims, iat: at0, exp: at0 + 3600 })}`;
+    const key = readFileSync(path.join(at.server.dir, 'data/jwt-secret'), 'utf8').trim();
+    const name = /oc_ui_session\w*/.exec(at.server.cookie)?.[0] ?? 'oc_ui_session';
+    return `${name}=${text}.${createHmac('sha256', key).update(text).digest('base64url')}`;
+  }
   async join(at: Machine, by: Machine, account = 'acc_first') {
     await this.keysAre(at, 'needs-enrolment', account);
     const started = (await this.send(at, 'POST', `/accounts/${account}/keys/enrol`, { body: {} })).body;
@@ -232,6 +249,7 @@ async function open(at: Machine, kind: Kind, { old, blood, binds }: Options, nam
         }
       }
     } catch { /* closed */ }
+    if (!listening.signal.aborted) console.error(`the events of ${at.server.name} ended by themselves`);
   })();
 }
 

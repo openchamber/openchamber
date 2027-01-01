@@ -87,6 +87,57 @@ pub fn Live.fold(mut live: Live, records: std.json.Value, through: str) {
     live.bind(turns)
 }
 
+/// Reads on from the first unread turn to the newest one. Earlier answers go out with it.
+pub fn Live.read_all(mut live: Live, rows: std.json.Value) {
+    let cursor = live.previous.clone()
+    let prior = ""
+    for _ in 0..rows.len() {
+        let turn = live.turn.clone()
+        let told = answer(live,ended_as(live.outcome))
+        let (outcome,body,failure) = (live.outcome.clone(),live.answer.clone(),live.failure.clone())
+        live.previous = turn.clone()
+        if !live.read(rows,true) {
+            live.turn = turn
+            live.outcome = outcome
+            live.answer = body
+            live.failure = failure
+            break
+        }
+        live.before.push(told)
+        prior = turn
+        // Only a report of the newest turn is a status.
+        if (live.report.get("afterIdleId") ?? .Null).as_str() == .Some(cursor.clone()) { live.report = .Null }
+    }
+    let turns: Set<str> = Set.new()
+    if prior != "" { let _ = turns.insert(prior) }
+    live.previous = cursor
+    live.bind(turns)
+}
+
+priv fn ended_as(outcome: str) -> str { match outcome { "failed" => "error", "interrupted" => "cancelled", _ => "completed" } }
+
+/// What the turn that has no recorded end said so far, after the turns read before it.
+pub fn Live.cut_off(mut live: Live, rows: std.json.Value, found: bool) {
+    let list: Vec<std.json.Value> = [std.json.Value.parse(r#"{"type":"idle","id":"@cut-off","outcome":"interrupted"}"#) ?? .Null]
+    for i in 0..rows.len() { list.push(rows.at(i) ?? .Null) }
+    let all = std.json.Value.parse(std.json.encode(list)) ?? return
+    let cursor = live.previous.clone()
+    let told = answer(live,ended_as(live.outcome))
+    if found { live.previous = live.turn.clone() }
+    if live.read(all,true) && found { live.before.push(told) }
+    live.previous = cursor
+}
+
+/// Whether the newest turn has no recorded end.
+pub fn unended(rows: std.json.Value) -> bool {
+    for i in 0..rows.len() {
+        let kind = text(rows.at(i) ?? .Null,"type")
+        if kind == "idle" { return false }
+        if kind == "user" || kind == "assistant" { return true }
+    }
+    false
+}
+
 /// A turn that ended before the next message was taken up gets no message of its own when the
 /// turn after it brought a report: the answer is the one of the turn that made the report.
 pub fn Live.late_report(mut live: Live, rows: std.json.Value) {

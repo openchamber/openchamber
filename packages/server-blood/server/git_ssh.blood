@@ -34,7 +34,7 @@ priv fn sb_credential_publish(config: Access) needs { std.sys.Fs, std.os.Libc, s
 
 priv fn sb_ssh_start(config: Access) needs { std.sys.Fs, std.os.Libc, std.sys.Random, GitSsh } {
     sb_credential_publish(config)
-    if !(std.os.target() is .Linux) || !config.git_store || config.supervised.is_some() || !valid_profile(config) { return }
+    if !config.git_store || config.supervised.is_some() || !valid_profile(config) { return }
     let settings = std.json.object()
     settings.push("root",.Str(config.root.clone()))
     settings.push("profile",.Str(config.profile.path.clone()))

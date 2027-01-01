@@ -99,10 +99,13 @@ priv fn local_team_roster(config: Access, journal: ocdispatch.Journal) -> Option
         worker.push("cost",queue_value(row,"cost"))
         worker.push("tokens",team_tokens(queue_value(row,"tokens")))
         worker.push("idle",queue_value(time,"idle"))
-        if config.lead_jobs.lookup(id) is .Some(since) { worker.push("job",std.json.Value.from_u64(since)) }
+        if config.lead_jobs.lookup("job:$id") is .Some(since) { worker.push("job",std.json.Value.from_u64(since)) }
         worker.push("known",.Bool(true))
         worker.push("held",.Bool(held.get_view(id).is_some()))
-        if !archived && active.get_view(id).is_some() { worker.push("live",queue_value(time,"busy")) }
+        if !archived && active.get_view(id).is_some() {
+            // A chat taken over while it works counts from then.
+            worker.push("live",if config.lead_jobs.lookup(id) is .Some(since) { std.json.Value.from_u64(since) } else { queue_value(time,"busy") })
+        }
         workers.push(worker.finish())
     }?
     if !ids.contains(owner) || dispatch_active(config)? != active { return .None }
@@ -486,6 +489,16 @@ priv fn local_team_current(config:Access, owner:str) -> bool
         queue_value(squad_link(session.row),"movedTo").is_null() && timer_permitted(config,session.row)
 }
 
+// A result for an archived chat that leads nobody goes into it and wakes nothing.
+priv fn archived_replay(config: Access, parent: str)
+    needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let session = dispatch_session(config,parent,DISPATCH_OWNER) ?? return
+    if !session.archived || !queue_value(squad_link(session.row),"lead").is_null() { return }
+    let scoped = config.clone()
+    scoped.watch_owner = parent.clone()
+    let _ = replay_results(scoped,Map.new(),{ _, _, _ => false }) { _, _ => .Some(false) }
+}
+
 priv fn local_team_replay(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, move parents: Set<str>, db: std.sync.Mutex<Vec<ocorchestrator.Host>>,
     timer: std.sync.Mutex<WatchTimer>)
     needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, occapabilities.Idna } {
@@ -495,9 +508,22 @@ priv fn local_team_replay(config: Access, pages: std.sync.Shared<std.sync.Mutex<
         }
         for parent in parents.items_view() {
             let scoped = lead_place(config,parent)
-            if !local_team_current(scoped,parent) { continue }
+            if !local_team_current(scoped,parent) {
+                archived_replay(scoped,parent)
+                continue
+            }
             scoped.watch_owner = parent.clone()
             scoped.lead_private = true
+            if lead_clock_kept(config) {
+                let (known,work) = pages.with_mutex { mut p => (p.lead_time.ready && p.lead_time.jobs_known,p.lead_time.at_work(parent)) }
+                scoped.lead_unknown = !known
+                scoped.lead_work = work
+                let runs = ocflow.board_runs(scoped.profile.path,scoped.root,parent,"") ?? .Null
+                for i in 0..runs.len() {
+                    let state = field_text(runs.at(i) ?? .Null,"state")
+                    if state == "running" || state == "waiting" { scoped.lead_work = .Independent }
+                }
+            }
             let told: Vec<str> = []
             let _ = watch_replay(scoped,pages.with_mutex({ mut p => p.heard.clone() }),mut told)
             pages.with_mutex { mut p =>

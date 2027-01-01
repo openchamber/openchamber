@@ -55,10 +55,10 @@ pub fn lead_note(db: ocorchestrator.Db, owner: str, pool: str, id: str, now: u64
     db.transaction { tx => try collect_note(tx,owner,pool,id,now) }?
 }
 
-priv fn reconcile_wakes(db: ocorchestrator.Db, ctx: ocwatch.Context) -> bool
+priv fn reconcile_wakes(db: ocorchestrator.Db, ctx: ocwatch.Context, work: ocwatch.WorkState) -> bool
     needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
-    let busy = false
-    let independent = false
+    let busy = work is .Busy
+    let independent = work is .Independent
     let wanted = ocwatch.enabled_wakes(db,ctx.owner)?
     for row in db.all("SELECT id,body,active FROM pools WHERE owner=?",[.Text(ctx.owner.clone())])? {
         let .Text(id) = row[0] else { fail .Invalid }
@@ -82,7 +82,8 @@ priv fn reconcile_wakes(db: ocorchestrator.Db, ctx: ocwatch.Context) -> bool
     ocwatch.last_stop(db,ctx,if independent { .Independent } else if busy { .Busy } else { .Idle })?
 }
 
-pub fn settle_wakes(db: ocorchestrator.Db, ctx: ocwatch.Context)
+/// `work` is what runs for the lead besides its squads.
+pub fn settle_wakes(db: ocorchestrator.Db, ctx: ocwatch.Context, work: ocwatch.WorkState = .Idle)
     needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
-    let _ = db.transaction { tx => try reconcile_wakes(tx,ctx) }?
+    let _ = db.transaction { tx => try reconcile_wakes(tx,ctx,work) }?
 }

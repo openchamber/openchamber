@@ -53,8 +53,8 @@ func checkRuntime(root string) error {
 	if err := cmd.Run(); err != nil {
 		return err
 	}
-	for _, binary := range []string{"bin/openchamber", "libexec/server", "libexec/npm-owner", "libexec/oc-workflow-vm", "lib/liboc_asr.so"} {
-		if binary == "libexec/oc-workflow-vm" || binary == "lib/liboc_asr.so" {
+	for _, binary := range []string{"bin/openchamber", "libexec/server", "libexec/npm-owner", "libexec/oc-workflow-vm"} {
+		if binary == "libexec/oc-workflow-vm" {
 			if _, err := os.Stat(root + "/" + binary); os.IsNotExist(err) {
 				continue
 			}

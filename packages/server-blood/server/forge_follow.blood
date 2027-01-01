@@ -10,10 +10,10 @@ priv fn follow_turn(pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.s
 }
 priv fn follow_release(pages: std.sync.Shared<std.sync.Mutex<Pages>>) { pages.with_mutex { mut p => let _ = p.forge.busy.remove(FOLLOW_FILE) } }
 
-priv fn follow_read(config: Access) -> Vec<std.json.Value> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn follow_read(config: Access) -> Vec<std.json.Value> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ocforge.Fail } {
     let path = "${config.profile.path}/$FOLLOW_FILE"
     if repo_missing(path) { return [] }
-    let raw = std.sys.Fs.read_text(path) ?? return []
+    let raw = std.sys.Fs.read_text(path) catch { _ => fail ocforge.err("EACCES: permission denied, open '$path'", "EACCES") }
     ocforge.follow_list(raw) ?? {
         let aside = "$path.corrupt-${machine_time()}"
         let _ = try std.sys.Fs.rename(path, aside)
@@ -44,7 +44,7 @@ priv fn follow_written(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
     defer follow_release(pages)
     let turn = store_turn(config.profile.path, "github-merge-follow")
     defer store_done(turn)
-    let step = ocforge.follow_after(follow_read(config), notice, item, home, machine_time())?
+    let step = ocforge.follow_after(follow_read(config)?, notice, item, home, machine_time())?
     if !step.changed { return }
     if !forge_save(config, FOLLOW_FILE, ocforge.follow_text(step.entries)) { fail ocforge.err("The followed pull requests were not saved") }
     let items = follow_items(step.entries)
@@ -53,12 +53,12 @@ priv fn follow_written(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 
 // Fresh states of followed pull requests.
 priv fn follow_heard(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, heard: Vec<octracked.Heard>)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     follow_turn(pages)
     defer follow_release(pages)
     let turn = store_turn(config.profile.path, "github-merge-follow")
     defer store_done(turn)
-    let entries = follow_read(config)
+    let entries = follow_read(config) catch { ocforge.Fail { message, .. } => { std.sys.Stdio.eprintln("[merge-follow] load failed: $message"); return } }
     let changed = false
     let news: Vec<ocforge.FollowNews> = []
     for one in heard {

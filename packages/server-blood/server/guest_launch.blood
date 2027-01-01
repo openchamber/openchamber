@@ -23,9 +23,9 @@ priv fn guest_folder(a: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
 
 // The release process pins a relocatable catalogue, not profile contents.
 // The package installer writes only paths relative to the image's sibling.
-priv fn guest_packages(config: Access) -> Option<Vec<LocalPin>> needs { std.sys.Fs } {
+priv fn guest_packages(config: Access) -> Option<Vec<LocalPin>> needs { std.sys.Fs, std.os.Libc } {
     if config.image.guests.is_empty() { return .Some([]) }
-    let exe = std.sys.Fs.resolve("/proc/self/exe") ?? return .None
+    let exe = builtin_exe()?
     let parent = std.path.parent(exe) ?? return .None
     let base = "$parent/guest-packages"
     if base == config.root || base.starts_with("${config.root}/") || base.starts_with("${config.profile.path}/") ||

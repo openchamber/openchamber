@@ -68,19 +68,6 @@ in {
     tar -xzf ${awslc} --no-same-owner --strip-components=1 -C "$out/native/${awslcHash}"
     echo ${awslcHash} > "$out/native/${awslcHash}/.archive-sha256"
   '';
-  transcribe = stdenv.mkDerivation {
-    pname = "openchamber-transcribe";
-    version = "e5570b1e4584eacfb075d245366dc22a940e0f6e";
-    src = fetchurl {
-      url = "https://codeload.github.com/anomalyco/transcribe.cpp/tar.gz/e5570b1e4584eacfb075d245366dc22a940e0f6e";
-      sha256 = "bf3057dfcc8f30fb6a65037429923876ac93822a171c4ad92f56b2a7b1fd0b96";
-    };
-    phases = [ "buildPhase" "fixupPhase" ];
-    buildPhase = ''
-      tar -xzf "$src" --strip-components=1
-      bash ${../packages/server-blood/distribution/prepare-transcribe.sh} "$PWD" "$out"
-    '';
-  };
   bun = stdenv.mkDerivation ({
     pname = "bun";
     version = "1.4.5";

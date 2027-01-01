@@ -137,7 +137,9 @@ func ocfetch_ssh_terminal(input *C.char, n C.uint64_t) C.int32_t {
 		return 1
 	}
 	dir, err := os.Lstat(argv[1])
-	if err != nil || !dir.IsDir() || dir.Mode().Perm() != 0700 {
+	// Windows keeps the profile private by its access list, not by a mode.
+	posix := runtime.GOOS != "windows"
+	if err != nil || !dir.IsDir() || posix && dir.Mode().Perm() != 0700 {
 		return 1
 	}
 	// Each server of the profile listens under its own name. Any of them can answer.
@@ -145,7 +147,7 @@ func ocfetch_ssh_terminal(input *C.char, n C.uint64_t) C.int32_t {
 	var conn net.Conn
 	for _, name := range append([]string{argv[1] + "/git-ssh.sock"}, names...) {
 		socket, err := os.Lstat(name)
-		if err != nil || socket.Mode()&os.ModeSocket == 0 || socket.Mode().Perm() != 0600 {
+		if err != nil || socket.Mode()&os.ModeSocket == 0 || posix && socket.Mode().Perm() != 0600 {
 			continue
 		}
 		if conn, err = net.DialTimeout("unix", name, 2*time.Second); err == nil {
@@ -186,7 +188,7 @@ func ocfetch_ssh_start(input *C.char, n C.uint64_t) {
 		if c, err := net.DialTimeout("unix", name, time.Second); err == nil {
 			c.Close()
 			return
-		} else if !errors.Is(err, syscall.ECONNREFUSED) {
+		} else if !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, syscall.Errno(10061)) { // WSAECONNREFUSED
 			return
 		}
 		now, err := os.Lstat(name)
@@ -242,8 +244,13 @@ func (owner *sshOwner) serve(lifetime context.Context, conn net.Conn) {
 		return
 	}
 	defer dir.Close()
-	pinned := "/proc/self/fd/" + strconv.FormatUint(uint64(dir.Fd()), 10)
-	canonical, err := os.Readlink(pinned)
+	pinned, canonical := input[0], ""
+	if runtime.GOOS == "linux" {
+		pinned = "/proc/self/fd/" + strconv.FormatUint(uint64(dir.Fd()), 10)
+		canonical, err = os.Readlink(pinned)
+	} else {
+		canonical, err = filepath.EvalSymlinks(input[0])
+	}
 	if err != nil || canonical != input[0] {
 		return
 	}

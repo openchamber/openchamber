@@ -163,9 +163,9 @@ type transportTools struct {
 	git, ssh, dir, path, askpass string
 }
 
-// Only the Windows DLL supplies the machine installation roots. Fail closed
-// if a build omits its adapter, never search the checkout or the user's PATH.
-var windowsTransportRoots func(needGit bool) (system, install string)
+// Only the Windows DLL supplies the system folder and the person's Git. Fail
+// closed if a build omits its adapter, never search the checkout.
+var windowsTransportRoots func(needGit bool) (system, git string)
 
 func transportPrograms(needGit bool) (transportTools, bool) {
 	if runtime.GOOS != "windows" {
@@ -174,19 +174,18 @@ func transportPrograms(needGit bool) (transportTools, bool) {
 	if windowsTransportRoots == nil {
 		return transportTools{}, false
 	}
-	system, install := windowsTransportRoots(needGit)
-	return windowsPrograms(system, install, needGit)
+	system, git := windowsTransportRoots(needGit)
+	return windowsPrograms(system, git, needGit)
 }
 
-func windowsPrograms(system, install string, needGit bool) (transportTools, bool) {
+func windowsPrograms(system, git string, needGit bool) (transportTools, bool) {
 	valid := func(root string) bool {
 		return len(root) > 3 && root[1:3] == `:\` &&
 			((root[0] >= 'A' && root[0] <= 'Z') || (root[0] >= 'a' && root[0] <= 'z')) &&
 			!strings.ContainsAny(root[3:], ";\x00:")
 	}
 	system = strings.TrimRight(system, `\`)
-	install = strings.TrimRight(install, `\`)
-	if !valid(system) || (needGit && !valid(install)) {
+	if !valid(system) || (needGit && git == "") {
 		return transportTools{}, false
 	}
 	tools := transportTools{
@@ -194,7 +193,9 @@ func windowsPrograms(system, install string, needGit bool) (transportTools, bool
 		path: `PATH=` + system + `\System32;` + system,
 	}
 	if needGit {
-		tools.git = install + `\cmd\git.exe`
+		// A helper such as "!gh auth git-credential" lives in the person's PATH.
+		tools.git = git
+		tools.path = "PATH=" + os.Getenv("PATH")
 	}
 	return tools, true
 }
@@ -1557,7 +1558,12 @@ func forgeFetch(q forgeRequest) forgeReply {
 		if q.Redirect == "error" || len(seen) > 20 {
 			return errForgeRedirect
 		}
-		if !sameOrigin(next.URL, seen[len(seen)-1].URL) {
+		// Go copies the first headers again on every hop, so one foreign hop is enough.
+		foreign := !sameOrigin(next.URL, seen[len(seen)-1].URL)
+		for i := 1; i < len(seen); i++ {
+			foreign = foreign || !sameOrigin(seen[i].URL, seen[i-1].URL)
+		}
+		if foreign {
 			for _, name := range []string{"Authorization", "Proxy-Authorization", "Cookie"} {
 				next.Header.Del(name)
 			}

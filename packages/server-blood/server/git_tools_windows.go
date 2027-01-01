@@ -3,20 +3,17 @@ package main
 /*
 #include <windows.h>
 
-// Match index_process.c: only the machine installation's launcher sets up
-// Git for Windows' helper paths. SSH needs no Git installation.
-static int transport_roots(WCHAR *system, WCHAR *install, int need_git) {
+static int transport_system(WCHAR *system) {
     UINT n = GetSystemWindowsDirectoryW(system, MAX_PATH);
-    if (!n || n >= MAX_PATH) return 0;
-    if (!need_git) return 1;
-    DWORD size = MAX_PATH * sizeof(WCHAR);
-    return RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\GitForWindows", L"InstallPath",
-        RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, install, &size) == ERROR_SUCCESS;
+    return n && n < MAX_PATH;
 }
 */
 import "C"
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -25,14 +22,36 @@ func init() {
 	windowsTransportRoots = machineRoots
 }
 
+// The system folder, and Git in the folders host_programs.blood looks in.
 func machineRoots(needGit bool) (string, string) {
-	var system, install [C.MAX_PATH]uint16
-	var git C.int
-	if needGit {
-		git = 1
-	}
-	if C.transport_roots((*C.WCHAR)(unsafe.Pointer(&system[0])), (*C.WCHAR)(unsafe.Pointer(&install[0])), git) == 0 {
+	var system [C.MAX_PATH]uint16
+	if C.transport_system((*C.WCHAR)(unsafe.Pointer(&system[0]))) == 0 {
 		return "", ""
 	}
-	return syscall.UTF16ToString(system[:]), syscall.UTF16ToString(install[:])
+	git := ""
+	if needGit {
+		git = installedGit()
+	}
+	return syscall.UTF16ToString(system[:]), git
+}
+
+func installedGit() string {
+	var files []string
+	for _, name := range []string{"GIT_BINARY", "OPENCHAMBER_GIT_BINARY"} {
+		files = append(files, strings.TrimSpace(os.Getenv(name)))
+	}
+	for _, folder := range filepath.SplitList(os.Getenv("PATH")) {
+		files = append(files, filepath.Join(strings.TrimSpace(folder), "git.exe"))
+	}
+	for _, name := range []string{"ProgramFiles", "ProgramFiles(x86)", "LocalAppData"} {
+		for _, rest := range []string{`Git\cmd`, `Git\bin`, `Git\mingw64\bin`, `Programs\Git\cmd`, `Programs\Git\bin`} {
+			files = append(files, filepath.Join(os.Getenv(name), rest, "git.exe"))
+		}
+	}
+	for _, file := range files {
+		if info, err := os.Stat(file); filepath.IsAbs(file) && err == nil && !info.IsDir() {
+			return file
+		}
+	}
+	return ""
 }

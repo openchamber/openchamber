@@ -264,5 +264,5 @@ workflow executable must retain its exact bytes after the server link.
 The server uses the transport DLL for session move locks, skill repository
 downloads and remote model metadata. Verify all three in the linked server.
 Windows still excludes the supervised Account owner, project grants and
-Docker transport. Local clone, the guest release mirror and the
-optional GGUF speech adapter still need Windows implementations.
+Docker transport. Local clone and the guest release mirror still need
+Windows implementations.

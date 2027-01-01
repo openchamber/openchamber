@@ -8,6 +8,7 @@ priv const HOLOS: str = "holos-uk-v1"
 // engine with the digest built into the server. A project file, a PATH lookup
 // or an interpreter selected by the request never runs.
 priv fn holos_bundle(config: Access) -> str needs { std.sys.Fs } {
+    if !(std.os.target() is .Linux) { return "" }
     let exe = std.sys.Fs.resolve("/proc/self/exe") ?? return ""
     let parent = std.path.parent(exe) ?? return ""
     let base = "$parent/holos-uk-v1-linux-x64-onnx"

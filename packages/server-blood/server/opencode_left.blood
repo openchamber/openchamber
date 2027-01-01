@@ -41,7 +41,7 @@ priv fn opencode_recover(mut config: Access, mark: str) -> Result<Vec<ocprocess.
     for _ in 0..2 {
         let found: Option<ocprocess.Child> = ocprocess.claim(own_path(config,"opencode"), config.durable.home.is_empty()) catch {
             ocprocess.Unowned { pid } => return .Err("Process $pid uses the OpenCode data of ${config.profile.path} and is not known to belong to this server. It was left alone. Stop it and start again."),
-            _ => return .Err("OpenCode launch failed"),
+            e => return .Err(opencode_unstarted(config.opencode_binary, e)),
         }
         let .Some(child) = move found else { return .Ok(Vec.new_linear<ocprocess.Child>()) }
         let probe = config.clone()

@@ -94,7 +94,9 @@ priv fn inputs(dir: std.os.DirFd, config: Access) -> Option<str> needs { std.os.
         // The ordinary host never imports built-in preferences as grants.
         // Their independent writes must not invalidate an installed package.
         let raw = if name == "extensions.json" && config.image.guests.is_empty() { "" }
-            else if name == "extension-waits.json" { guest_web_waits(dir,config)? } else { result_raw(dir,name)? }
+            else if name == "extension-waits.json" { guest_web_waits(dir,config)? }
+            // The server writes its own watches there.
+            else if name == "pr-watch.json" && schedule_host(config) { "" } else { result_raw(dir,name)? }
         pins.push(local_hash(raw))
     }
     .Some(local_hash(std.json.encode(pins)))

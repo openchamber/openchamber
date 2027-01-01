@@ -80,8 +80,7 @@ priv fn place_adopt(config: Access, there: Access)
     if !adopt_queue(config, there) { kept.push("message-queue") }
     if !adopt_waits(config, there) { kept.push(WAITS_FILE.clone()) }
     if !adopt_results(config, there) { kept.push("dispatch-re") }
-    if !adopt_pulls(config, there) { kept.push(LOCAL_WAIT_JOURNAL.clone()) }
-    if !adopt_scripts(config, there) { kept.push(SCRIPT_RECEIPTS.clone()) }
+    if !adopt_pulls(config, there) { kept.push(PULLS_FILE.clone()) }
     let root = own_root(there)
     let stores = [("render-later-pages.json", adopt_pages(config, there)), (REVIEWS, adopt_reviews(config, there))]
     for (name, done) in stores {
@@ -183,7 +182,7 @@ priv fn adopt_text(path: str) -> Option<str> needs { std.sys.Fs } {
 priv fn adopt_results(config: Access, there: Access) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !(std.sys.Fs.exists(own_path(there, RESULTS)) ?? return false) && !(std.sys.Fs.exists(own_path(there, RECEIPTS)) ?? return false) { return true }
     // Results from before this file existed come first, see dispatch_import.
-    dispatch_import(config)
+    let _ = dispatch_import(config)
     for _ in 0..20 {
         let locked: Option<ResultOwner> = try read_result_owner(config)
         let .Some(owner) = move locked else { std.sys.Clock.sleep(std.time.Duration { ns: 50000000 }); continue }
@@ -197,26 +196,14 @@ priv fn adopt_results(config: Access, there: Access) -> bool needs { std.sys.Fs,
 }
 
 priv fn adopt_pulls(config: Access, there: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
-    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
-    defer dir.close_quiet()
-    let raw = result_raw(dir, own_name(there, LOCAL_WAIT_JOURNAL)) ?? return false
+    let raw = adopt_text(own_path(there, PULLS_FILE)) ?? return false
     if raw.is_empty() { return true }
-    let project = ocknowledge.project_id(config.root)
-    let theirs = ocwait.Journal.decode(project, raw) ?? return false
-    let old = result_raw(dir, own_name(config, LOCAL_WAIT_JOURNAL)) ?? return false
-    let mine = local_wait_journal(config, dir, project) ?? return false
-    !mine.adopt(theirs) || checkpoint(dir, config, own_name(config, LOCAL_WAIT_JOURNAL), old, mine.encode())
-}
-
-priv fn adopt_scripts(config: Access, there: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
-    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
-    defer dir.close_quiet()
-    let theirs = script_receipts(result_raw(dir, own_name(there, SCRIPT_RECEIPTS)) ?? return false) ?? return false
-    if theirs.is_empty() { return true }
-    let old = result_raw(dir, own_name(config, SCRIPT_RECEIPTS)) ?? return false
-    let rows = script_receipts(old) ?? return false
-    for row in theirs { if !rows.any({ one => one.id == row.id || one.token == row.token }) { rows.push(row.clone()) } }
-    checkpoint(dir, config, own_name(config, SCRIPT_RECEIPTS), old, std.json.encode(rows))
+    let (theirs, high) = ocwait.watched_read(raw) ?? return false
+    let old = adopt_text(own_path(config, PULLS_FILE)) ?? return false
+    let (rows, revision) = if old.is_empty() { (Vec.new<ocwait.Watched>(), 0u64) } else { ocwait.watched_read(old) ?? return false }
+    let before = rows.len()
+    for row in theirs { if !rows.any({ one => one.session == row.session && one.url == row.url }) { rows.push(row.clone()) } }
+    rows.len() == before || occonfig.write_atomic(own_path(config, PULLS_FILE), ocwait.watched_text(rows, std.num.max(revision, high) + 1), true)
 }
 
 priv fn adopt_pages(config: Access, there: Access) -> bool needs { std.sys.Fs, std.sys.Clock } {
