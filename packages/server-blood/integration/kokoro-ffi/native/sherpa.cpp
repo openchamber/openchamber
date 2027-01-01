@@ -1,6 +1,5 @@
 #include "sherpa-onnx/c-api/c-api.h"
 #include "frontend.hpp"
-#include <atomic>
 #include <dlfcn.h>
 #include <cstring>
 #include <filesystem>
@@ -9,21 +8,20 @@
 namespace {
 using Engine = std::unique_ptr<const SherpaOnnxOfflineTts, decltype(&SherpaOnnxDestroyOfflineTts)>;
 using Audio = std::unique_ptr<const SherpaOnnxGeneratedAudio, decltype(&SherpaOnnxDestroyOfflineTtsGeneratedAudio)>;
-struct Job {
-    uint64_t id;
-    std::string dir;
+
+// A loaded voice. The speech worker keeps it until the process ends.
+struct Voice {
     Engine engine{nullptr, SherpaOnnxDestroyOfflineTts};
     Audio audio{nullptr, SherpaOnnxDestroyOfflineTtsGeneratedAudio};
-    uint64_t count = 0;
-    int rate = 0;
+    std::string lang;
+    bool kokoro = false;
+    bool lexicon = false;
+    std::unique_ptr<kokoro::Frontend> frontend;
 };
 
-// One serial synthesis worker per process. Only cancellation crosses threads.
-std::unique_ptr<Job> job;
-std::atomic<uint64_t> current{0};
 std::once_flag init;
 bool initialized = false;
-// espeak-ng keeps global state. A Holos word may arrive while Kokoro speaks.
+// espeak-ng keeps global state, and words for Holos come from several threads.
 std::mutex speaking;
 
 bool phonemizer() {
@@ -37,71 +35,52 @@ bool phonemizer() {
     return initialized;
 }
 
-int32_t progress(const float *, int32_t, float, void *arg) {
-    auto id = static_cast<Job *>(arg)->id;
-    return current.load() == id;
-}
 }
 
-extern "C" uint64_t oc_kokoro_current(uint64_t id) {
-    return id && current.load() == id;
-}
-
-extern "C" void oc_kokoro_cancel(uint64_t id) {
-    current.compare_exchange_strong(id, 0);
-}
-
-extern "C" uint64_t oc_kokoro_begin(uint64_t id) {
-    uint64_t idle = 0;
-    return id && !job && current.compare_exchange_strong(idle, id);
-}
-
-extern "C" void oc_kokoro_release(uint64_t id) {
-    if (job && job->id == id) job.reset();
-    oc_kokoro_cancel(id);
-}
-
-extern "C" uint64_t oc_kokoro_open(uint64_t id, const char *root, uint64_t size) try {
-    if (job || !oc_kokoro_current(id) || !size || size > 200 || std::memchr(root, 0, size)) return 0;
-    std::string base(root, size);
-    auto next = std::make_unique<Job>();
-    next->id = id;
-    next->dir = base + "/kokoro-v1_0";
-    for (auto file : {"model.onnx", "tokens.txt", "voices.bin", "lexicon-zh.txt"}) {
-        if (!std::filesystem::is_regular_file(next->dir + "/" + file)) return 1;
-    }
-    if (!phonemizer() || std::strcmp(SherpaOnnxGetVersionStr(), "2.0.4") != 0) return 0;
-    std::string model = next->dir + "/model.onnx", tokens = next->dir + "/tokens.txt";
-    std::string voices = next->dir + "/voices.bin";
+// The files and the order of work are those of sherpa-tts.ts. An exception
+// ends the worker with its reason on stderr, which is what the server reports.
+extern "C" uint64_t oc_kokoro_open(const char *kind, const char *dir, const char *file, int32_t threads) noexcept {
+    const std::string base(dir), model = base + "/" + file, tokens = base + "/tokens.txt", voices = base + "/voices.bin";
+    auto voice = std::make_unique<Voice>();
+    voice->kokoro = std::strcmp(kind, "kokoro") == 0;
+    if (!phonemizer()) return 0;
     SherpaOnnxOfflineTtsConfig cfg{};
-    cfg.model.kokoro.model = model.c_str();
-    cfg.model.kokoro.tokens = tokens.c_str();
-    cfg.model.kokoro.voices = voices.c_str();
-    cfg.model.kokoro.length_scale = 1;
+    if (voice->kokoro) {
+        cfg.model.kokoro.model = model.c_str();
+        cfg.model.kokoro.tokens = tokens.c_str();
+        cfg.model.kokoro.voices = voices.c_str();
+        cfg.model.kokoro.length_scale = 1;
+    } else {
+        cfg.model.vits.model = model.c_str();
+        cfg.model.vits.tokens = tokens.c_str();
+        cfg.model.vits.length_scale = 1;
+    }
     cfg.model.provider = "cpu";
-    cfg.model.num_threads = 2;
+    cfg.model.num_threads = threads;
     cfg.max_num_sentences = 1;
-    next->engine.reset(SherpaOnnxCreateOfflineTts(&cfg));
-    if (!next->engine) return 0;
+    voice->engine.reset(SherpaOnnxCreateOfflineTts(&cfg));
+    if (!voice->engine) return 0;
     std::unique_ptr<const char, decltype(&SherpaOnnxDestroyOfflineTtsLang)> lang(
-        SherpaOnnxOfflineTtsLang(next->engine.get()), SherpaOnnxDestroyOfflineTtsLang);
-    if (!lang || !*lang || SherpaOnnxOfflineTtsNumSpeakers(next->engine.get()) != 54) return 0;
-    next->rate = SherpaOnnxOfflineTtsSampleRate(next->engine.get());
-    job = std::move(next);
-    return 2;
-} catch (...) { return 0; }
+        SherpaOnnxOfflineTtsLang(voice->engine.get()), SherpaOnnxDestroyOfflineTtsLang);
+    if (!lang || !*lang) return 1;
+    voice->lang = lang.get();
+    voice->lexicon = std::filesystem::is_regular_file(base + "/lexicon-zh.txt");
+    if (voice->kokoro) voice->frontend = std::make_unique<kokoro::Frontend>(base);
+    return reinterpret_cast<uintptr_t>(voice.release());
+}
 
-extern "C" uint64_t oc_kokoro_generate(uint64_t id, const char *text, uint64_t bytes,
-                                        uint64_t sid, const char *voice, uint64_t length) try {
-    if (!job || job->id != id || !oc_kokoro_current(id) || sid >= 54 || !bytes ||
-        bytes > 65536 || !length || length > 8 || job->audio) return 0;
-    kokoro::Frontend frontend(job->dir);
+// `language` names the script rules of a Kokoro speaker, or is empty for a
+// voice that has only its own. Returns the number of samples plus one.
+extern "C" uint64_t oc_kokoro_generate(uint64_t handle, const char *text, int32_t speaker, const char *language) noexcept {
+    auto voice = reinterpret_cast<Voice *>(static_cast<uintptr_t>(handle));
     kokoro::Sentences sentences;
     {
         std::lock_guard lock(speaking);
-        sentences = frontend.run(job->dir, std::string(text, bytes), std::string(voice, length));
+        if (!voice->kokoro) sentences = kokoro::espeak(text, voice->lang.c_str());
+        else if (*language) sentences = voice->frontend->run(text, language, "en-us", std::strcmp(language, "zh") == 0);
+        else sentences = voice->frontend->run(text, voice->lang, voice->lang, voice->lexicon);
     }
-    if (!oc_kokoro_current(id)) return 0;
+    voice->audio.reset();
     if (sentences.empty()) return 1;
     std::vector<int32_t> phones, lengths;
     for (const auto &line : sentences) {
@@ -110,25 +89,25 @@ extern "C" uint64_t oc_kokoro_generate(uint64_t id, const char *text, uint64_t b
     }
     SherpaOnnxGenerationConfig cfg{};
     cfg.speed = 1;
-    cfg.sid = sid;
+    cfg.sid = speaker;
     cfg.phoneme_codepoints = phones.data();
     cfg.phoneme_codepoints_lens = lengths.data();
     cfg.phoneme_codepoints_num_sentences = lengths.size();
-    job->audio.reset(SherpaOnnxOfflineTtsGenerateWithConfig(job->engine.get(), "", &cfg, progress, job.get()));
-    auto audio = job->audio.get();
-    if (!oc_kokoro_current(id) || !audio || audio->n < 0 || audio->n > 14400000 ||
-        (audio->n && !audio->samples)) return 0;
-    if (audio->sample_rate > 0) job->rate = audio->sample_rate;
-    job->count = audio->n;
-    return job->count + 1;
-} catch (...) { return 0; }
+    voice->audio.reset(SherpaOnnxOfflineTtsGenerateWithConfig(voice->engine.get(), "", &cfg, nullptr, nullptr));
+    if (!voice->audio || voice->audio->n < 0 || (voice->audio->n && !voice->audio->samples)) return 0;
+    return static_cast<uint64_t>(voice->audio->n) + 1;
+}
 
-extern "C" uint64_t oc_kokoro_copy(uint64_t id, float *out, uint64_t n) {
-    if (!job || job->id != id || job->count != n || !oc_kokoro_current(id)) return 0;
-    if (n && !job->audio) return 0;
-    if (n) std::memcpy(out, job->audio->samples, n * sizeof(float));
-    job->audio.reset();
-    return job->rate > 0 ? job->rate : 24000;
+// Hands over the samples and returns their rate.
+extern "C" uint64_t oc_kokoro_copy(uint64_t handle, float *out, uint64_t n) noexcept {
+    auto voice = reinterpret_cast<Voice *>(static_cast<uintptr_t>(handle));
+    int rate = SherpaOnnxOfflineTtsSampleRate(voice->engine.get());
+    if (voice->audio) {
+        if (voice->audio->sample_rate > 0) rate = voice->audio->sample_rate;
+        if (n && n == static_cast<uint64_t>(voice->audio->n)) std::memcpy(out, voice->audio->samples, n * sizeof(float));
+        voice->audio.reset();
+    }
+    return rate > 0 ? rate : 24000;
 }
 
 // American English phonemes of one word as code points. Zero is a failure.

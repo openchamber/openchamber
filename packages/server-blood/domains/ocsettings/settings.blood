@@ -17,6 +17,7 @@ pub struct Options {
     pub local_workflow: bool = false
     pub home: str = ""
     pub cwd: str = ""
+    pub chats_root: str = ""
 }
 
 pub struct Snapshot {
@@ -29,6 +30,7 @@ pub struct Reader {
     directory: str
     instance: std.json.Value = .Null
     profile: std.json.Value = .Null
+    orphan_done: bool = false
 }
 
 pub fn Reader.new(data_dir: str) -> Reader {

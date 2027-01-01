@@ -1,0 +1,1445 @@
+namespace ocsettings
+
+// Saved settings of older servers: the same migrations as
+// packages/web/server/lib/settings/settings-runtime.ts, written back once.
+
+priv enum JsonFile { Missing, Bad, Ok(std.json.Value) }
+
+priv fn field_text(doc: std.json.Value, key: str) -> str { text(doc, key) }
+
+priv fn migrate_plain_key(key: str, registered: str -> bool) -> bool {
+    key != "savePastedImagesAsFiles" && key != "saveAllAttachmentsAsFiles" && registered(key)
+}
+
+priv fn migrate_value_map(value: std.json.Value) -> Map<str, std.json.Value> {
+    let out = Map.new<str, std.json.Value>()
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() { out.insert(keys.get(i).clone(), values.get(i).clone()) }
+    }
+    out
+}
+
+priv fn migrate_list(move values: Vec<std.json.Value>) -> std.json.Value {
+    .List { items: values.items }
+}
+
+priv fn migrate_string_list(values: Vec<str>) -> std.json.Value {
+    let items = Vec.new<std.json.Value>()
+    for v in values { items.push(.Str(v.clone())) }
+    migrate_list(move items)
+}
+
+priv fn migrate_parent(path: str) -> str {
+    let at = path.rfind("/") ?? 0
+    if at == 0 { "/" } else { path[0..at].clone() }
+}
+
+priv fn migrate_read_json(path: str) -> JsonFile needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 16777216) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound || kind is .NotDir { return .Missing }
+            return .Bad
+        },
+    }
+    let text = raw.to_str() ?? return .Bad
+    let parsed = std.json.Value.parse(text) ?? return JsonFile.Bad
+    .Ok(parsed)
+}
+
+priv fn migrate_write_json(path: str, value: std.json.Value) -> bool needs { std.sys.Fs } {
+    let folder = migrate_parent(path)
+    if folder != "/" && !folder.is_empty() {
+        std.sys.Fs.make_dir_all(folder) catch { _ => return false }
+    }
+    let text = std.json.format_pretty(value.encode()) ?? return false
+    std.sys.Fs.write_atomic(path, text) catch { _ => return false }
+    true
+}
+
+priv fn migrate_present(path: str) -> bool needs { std.sys.Fs } {
+    let _ = std.sys.Fs.lstat(path) catch { _ => return false }
+    true
+}
+
+priv fn migrate_is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) catch { _ => return false }
+    st.kind is .Dir
+}
+
+priv fn migrate_rooted(path: str) -> bool {
+    if std.os.target() is .Windows { return ocdirlock.rooted(path) }
+    path.starts_with("/")
+}
+
+priv fn migrate_path_resolve(value: str, cwd: str) -> str {
+    if migrate_rooted(value) { return std.path.normalize(value) }
+    if cwd.is_empty() { return std.path.normalize("/$value") }
+    std.path.normalize(std.path.join(cwd, value))
+}
+
+priv fn migrate_normalize_dir(raw: str, home: str) -> str {
+    let value = trim(raw)
+    if value.len() >= 2 && ((value.starts_with("\"") && value.ends_with("\"")) || (value.starts_with("'") && value.ends_with("'"))) {
+        value = trim(value[1..value.len() - 1])
+    }
+    if value.is_empty() { return "" }
+    if value == "~" { return home.clone() }
+    if value.starts_with("~/") || value.starts_with("~\\") {
+        let rest = value[2..value.len()].clone()
+        let joined = std.path.normalize(std.path.join(home, rest.clone()))
+        if !rest.is_empty() && (rest.ends_with("/") || rest.ends_with("\\")) && joined != "/" && !joined.ends_with("/") {
+            return "$joined/"
+        }
+        return joined
+    }
+    value
+}
+
+priv fn migrate_upper_drive(value: str) -> str {
+    if !(std.os.target() is .Windows) { return value.clone() }
+    if value.len() >= 2 && value.byte(1) == ':' && value.byte(0) >= 'a' && value.byte(0) <= 'z' {
+        let bytes = std.bytes.of_str(value)
+        let next = std.bytes.Bytes.with_capacity(bytes.len() + 1)
+        next.push_byte(bytes[0] - 32)
+        next.push_bytes(bytes[1..bytes.len()])
+        return next.to_str() ?? value.clone()
+    }
+    value.clone()
+}
+
+priv fn migrate_canonical(value: str) -> str needs { std.sys.Fs } {
+    if value.is_empty() { return "" }
+    let _ = std.sys.Fs.lstat(value) catch { _ => return value.clone() }
+    let found = std.sys.Fs.resolve(value) catch { _ => return value.clone() }
+    if found.is_empty() { value.clone() } else { found }
+}
+
+priv fn migrate_persisted_path(raw: str, home: str, real: bool) -> str needs { std.sys.Fs } {
+    let normalized = migrate_normalize_dir(raw, home)
+    let trimmed = trim(normalized)
+    if trimmed.is_empty() { return "" }
+    let cased = migrate_upper_drive(trimmed)
+    let resolved = if real { migrate_canonical(cased) } else { cased.clone() }
+    let result = migrate_upper_drive(resolved)
+    if std.os.target() is .Windows { result.replace("/", "\\") } else { result }
+}
+
+priv fn migrate_unique_strings(list: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if list.is_array() {
+        for i in 0..list.len() {
+            let .Some(item) = list.at_view(i) else { continue }
+            let .Some(s) = item.as_str() else { continue }
+            if !trim(s).is_empty() { out.push(s.clone()) }
+        }
+    }
+    out
+}
+
+priv fn migrate_remap_plans(entries: std.json.Value, from_dir: str, to_dir: str) -> std.json.Value {
+    if !entries.is_array() || from_dir.is_empty() || to_dir.is_empty() || from_dir == to_dir {
+        return if entries.is_array() { entries.clone() } else { migrate_list([]) }
+    }
+    let out = Vec.new<std.json.Value>()
+    for i in 0..entries.len() {
+        let .Some(entry) = entries.at_view(i) else { continue }
+        if !entry.is_object() { out.push(entry.to_owned()); continue }
+        let path = field_text(entry, "path").trim()
+        if path.is_empty() { out.push(entry.to_owned()); continue }
+        let rel = std.path.relative(from_dir, path)
+        if !rel.is_empty() && (rel == ".." || rel.starts_with("../") || migrate_rooted(rel)) {
+            out.push(entry.to_owned())
+            continue
+        }
+        let next_path = if rel.is_empty() { to_dir.clone() } else { std.path.join(to_dir, rel.clone()) }
+        let row = migrate_value_map(entry)
+        row.insert("path", .Str(next_path))
+        out.push(object(row))
+    }
+    migrate_list(move out)
+}
+
+priv fn migrate_key_of(item: std.json.Value, kind: str) -> str {
+    if !item.is_object() { return "" }
+    if kind == "plan" {
+        let id = field_text(item, "id")
+        if !id.is_empty() { return id.clone() }
+        return field_text(item, "path")
+    }
+    field_text(item, "id")
+}
+
+priv fn migrate_merge_by_key(old_items: std.json.Value, new_items: std.json.Value, kind: str) -> Vec<std.json.Value> {
+    let result = Vec.new<std.json.Value>()
+    let seen = Set.new<str>()
+    for source in 0..2 {
+        let items = if source == 0 { new_items.clone() } else { old_items.clone() }
+        if !items.is_array() { continue }
+        for i in 0..items.len() {
+            let .Some(item) = items.at_view(i) else { continue }
+            if !item.is_object() { continue }
+            let key = migrate_key_of(item.clone(), kind)
+            if key.is_empty() || seen.contains(key) { continue }
+            let _ = seen.insert(key)
+            result.push(item.to_owned())
+        }
+    }
+    result
+}
+
+priv fn migrate_merge_project_config(old_config: std.json.Value, new_config: std.json.Value, old_dir: str, new_dir: str, project_path: str) -> std.json.Value {
+    let old_value = if old_config.is_object() { migrate_value_map(old_config.clone()) } else { Map.new<str, std.json.Value>() }
+    let new_value = if new_config.is_object() { migrate_value_map(new_config.clone()) } else { Map.new<str, std.json.Value>() }
+    let old_plans = migrate_remap_plans(old_value.lookup("projectPlanFiles") ?? .Null, old_dir, new_dir)
+    let new_plans = migrate_remap_plans(new_value.lookup("projectPlanFiles") ?? .Null, old_dir, new_dir)
+    let old_notes = field_text(old_config, "projectNotes")
+    let new_notes = field_text(new_config, "projectNotes")
+    let merged = Map.new<str, std.json.Value>()
+    for key in old_value.keys_view() { merged.insert(key.clone(), old_value.lookup(key) ?? .Null) }
+    for key in new_value.keys_view() { merged.insert(key.clone(), new_value.lookup(key) ?? .Null) }
+    if !trim(project_path).is_empty() { merged.insert("projectPath", .Str(project_path.clone())) }
+
+    let setup: Vec<str> = []
+    if old_config.is_object() && field(old_config, "setup-worktree").is_array() {
+        for item in migrate_unique_strings(field(old_config, "setup-worktree")) { setup.push(item.clone()) }
+    }
+    if new_config.is_object() && field(new_config, "setup-worktree").is_array() {
+        for item in migrate_unique_strings(field(new_config, "setup-worktree")) { setup.push(item.clone()) }
+    }
+    let unique_setup: Vec<str> = []
+    let setup_seen = Set.new<str>()
+    for item in setup { if setup_seen.insert(item.clone()) { unique_setup.push(item.clone()) } }
+    if !unique_setup.is_empty() { merged.insert("setup-worktree", migrate_string_list(unique_setup)) }
+    if !old_notes.is_empty() || !new_notes.is_empty() {
+        merged.insert("projectNotes", .Str(if !new_notes.is_empty() { new_notes.clone() } else { old_notes.clone() }))
+    }
+    for (key, kind) in [("projectTodos", "todo"), ("projectActions", "action"), ("scheduledTasks", "task")] {
+        let rows = migrate_merge_by_key(old_value.lookup(key) ?? .Null, new_value.lookup(key) ?? .Null, kind)
+        if !rows.is_empty() { merged.insert(key.clone(), migrate_list(rows)) }
+    }
+    let plans = migrate_merge_by_key(old_plans, new_plans, "plan")
+    if !plans.is_empty() { merged.insert("projectPlanFiles", migrate_list(plans)) }
+    let new_primary = field_text(new_config, "projectActionsPrimaryId")
+    let old_primary = field_text(old_config, "projectActionsPrimaryId")
+    if !trim(new_primary).is_empty() {
+        merged.insert("projectActionsPrimaryId", .Str(new_primary))
+    } else if !trim(old_primary).is_empty() {
+        merged.insert("projectActionsPrimaryId", .Str(old_primary))
+    }
+    object(merged)
+}
+
+priv fn migrate_merge_context(old_dir: str, new_dir: str) -> bool needs { std.sys.Fs } {
+    let old_path = "$old_dir/context.json"
+    let new_path = "$new_dir/context.json"
+    let old_file = migrate_read_json(old_path)
+    let new_file = migrate_read_json(new_path)
+    if old_file is .Bad || new_file is .Bad { return false }
+    let old_ctx: std.json.Value = .Null
+    let new_ctx: std.json.Value = .Null
+    if old_file is .Ok(v) { old_ctx = v.clone() }
+    if new_file is .Ok(v) { new_ctx = v.clone() }
+    if !old_ctx.is_object() || !new_ctx.is_object() { return true }
+    let notes: std.json.Value = .Null
+    if field(old_ctx, "notes").is_array() && field(new_ctx, "notes").is_array() {
+        notes = migrate_list(migrate_merge_by_key(field(old_ctx, "notes"), field(new_ctx, "notes"), "note"))
+    } else if field(new_ctx, "notes").is_array() {
+        notes = field(new_ctx, "notes").clone()
+    } else if field(old_ctx, "notes").is_array() {
+        notes = field(old_ctx, "notes").clone()
+    } else {
+        let new_n = field_text(new_ctx, "notes")
+        let old_n = field_text(old_ctx, "notes")
+        notes = .Str(if !new_n.is_empty() { new_n } else { old_n })
+    }
+    let merged = Map.new<str, std.json.Value>()
+    for key in keys_of(old_ctx) { merged.insert(key.clone(), field(old_ctx, key)) }
+    for key in keys_of(new_ctx) { merged.insert(key.clone(), field(new_ctx, key)) }
+    merged.insert("notes", notes)
+    merged.insert("todos", migrate_list(migrate_merge_by_key(field(old_ctx, "todos"), field(new_ctx, "todos"), "todo")))
+    merged.insert("plans", migrate_list(migrate_merge_by_key(field(old_ctx, "plans"), field(new_ctx, "plans"), "plan")))
+    if !migrate_write_json(new_path, object(merged)) { return false }
+    std.sys.Fs.remove(old_path) catch {
+        std.sys.IoError { kind, .. } => if !(kind is .NotFound) { return false },
+    }
+    true
+}
+
+priv fn migrate_move_contents(from_dir: str, to_dir: str) -> bool needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(from_dir) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound || kind is .NotDir { return true }
+            return false
+        },
+    }
+    std.sys.Fs.make_dir_all(to_dir) catch { _ => return false }
+    for entry in entries {
+        let from_path = "$from_dir/${entry.name}"
+        let to_path = "$to_dir/${entry.name}"
+        if entry.kind is .Dir {
+            if !migrate_move_contents(from_path, to_path) { return false }
+            continue
+        }
+        if migrate_present(to_path) { continue }
+        std.sys.Fs.rename(from_path, to_path) catch { _ => return false }
+    }
+    std.sys.Fs.remove_tree(from_dir) catch {
+        std.sys.IoError { kind, .. } => if !(kind is .NotFound) { return false },
+    }
+    true
+}
+
+priv fn migrate_remove_file(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.remove(path) catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { return true } else { return false },
+    }
+    true
+}
+
+pub fn project_id_from_path(path: str) -> str {
+    let normalized = path.replace("\\", "/")
+    let end = normalized.len()
+    while end > 0 && normalized.byte(end - 1) == '/' { end -= 1 }
+    let slash = if end == 0 { normalized.clone() } else { normalized[0..end].clone() }
+    let cleaned = trim(slash)
+    if cleaned.is_empty() { return "" }
+    "path_${std.enc.base64_str(std.bytes.of_str(cleaned), .UrlNoPad)}"
+}
+
+priv fn project_stem(id: str) -> str {
+    if id.len() <= 200 { return id.clone() }
+    "path_sha256_${std.enc.hex_32(std.crypto.sha256(id))}"
+}
+
+priv fn migrate_project_icons(profile: str, old_id: str, new_id: str) -> bool needs { std.sys.Fs } {
+    if old_id.is_empty() || new_id.is_empty() || old_id == new_id { return true }
+    let folder = "$profile/project-icons"
+    std.sys.Fs.make_dir_all(folder) catch { _ => return false }
+    let old_hash = std.enc.hex_str(std.crypto.sha1(old_id))
+    let new_hash = std.enc.hex_str(std.crypto.sha1(new_id))
+    for ext in ["png", "jpg", "svg", "webp", "ico"] {
+        let old_path = "$folder/project-$old_hash.$ext"
+        let new_path = "$folder/project-$new_hash.$ext"
+        let old_st = std.sys.Fs.lstat(old_path) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .NotFound { continue }
+                return false
+            },
+        }
+        if old_st.kind is .Dir { continue }
+        if migrate_present(new_path) {
+            if !migrate_remove_file(old_path) { return false }
+            continue
+        }
+        std.sys.Fs.rename(old_path, new_path) catch { _ => return false }
+    }
+    true
+}
+
+priv fn migrate_project_scoped(profile: str, old_id: str, new_id: str, project_path: str) -> bool needs { std.sys.Fs } {
+    if old_id.is_empty() || new_id.is_empty() || old_id == new_id { return true }
+    let root = "$profile/projects"
+    let old_stem = project_stem(old_id)
+    let new_stem = project_stem(new_id)
+    let old_config_path = "$root/$old_stem.json"
+    let new_config_path = "$root/$new_stem.json"
+    let old_storage = "$root/$old_stem"
+    let new_storage = "$root/$new_stem"
+    let old_file = migrate_read_json(old_config_path)
+    let new_file = migrate_read_json(new_config_path)
+    if old_file is .Bad || new_file is .Bad { return false }
+    let old_config: std.json.Value = .Null
+    let new_config: std.json.Value = .Null
+    if old_file is .Ok(v) { old_config = v.clone() }
+    if new_file is .Ok(v) { new_config = v.clone() }
+    if old_config.is_object() || new_config.is_object() {
+        let merged = migrate_merge_project_config(old_config, new_config, old_storage, new_storage, project_path)
+        if !migrate_write_json(new_config_path, merged) { return false }
+    }
+    if !migrate_merge_context(old_storage, new_storage) { return false }
+    if !migrate_move_contents(old_storage, new_storage) { return false }
+    if !migrate_remove_file(old_config_path) { return false }
+    true
+}
+
+priv fn migrate_raw_id_folder(profile: str, project_id: str) -> bool needs { std.sys.Fs } {
+    let stem = project_stem(project_id)
+    if stem == project_id { return true }
+    let root = "$profile/projects"
+    let raw = "$root/$project_id"
+    std.sys.Fs.stat(raw) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound || kind is .NotDir { return true }
+            if kind is .Other { code } && code == std.os.ENAMETOOLONG { return true }
+            return false
+        },
+    }
+    let bounded = "$root/$stem"
+    if !migrate_merge_context(raw, bounded) { return false }
+    migrate_move_contents(raw, bounded)
+}
+
+priv fn migrate_orphan_has_content(content: std.json.Value) -> bool {
+    !trim(field_text(content, "projectNotes")).is_empty() ||
+        (field(content, "projectTodos").is_array() && field(content, "projectTodos").len() > 0) ||
+        (field(content, "projectActions").is_array() && field(content, "projectActions").len() > 0) ||
+        (field(content, "setup-worktree").is_array() && field(content, "setup-worktree").len() > 0) ||
+        (field(content, "projectPlanFiles").is_array() && field(content, "projectPlanFiles").len() > 0)
+}
+
+priv fn migrate_root_rels(orphan: std.json.Value) -> Vec<str> {
+    let commands: Vec<str> = []
+    let setup = field(orphan, "setup-worktree")
+    if setup.is_array() {
+        for i in 0..setup.len() {
+            let .Some(v) = setup.at_view(i) else { continue }
+            if v.is_str() { commands.push(v.as_str() ?? "") }
+        }
+    }
+    let actions = field(orphan, "projectActions")
+    if actions.is_array() {
+        for i in 0..actions.len() {
+            let .Some(row) = actions.at_view(i) else { continue }
+            if row.is_object() {
+                let cmd = field_text(row, "command")
+                if !cmd.is_empty() { commands.push(cmd) }
+            }
+        }
+    }
+    let seen = Set.new<str>()
+    let out: Vec<str> = []
+    for command in commands {
+        let len = command.len()
+        let pos: u64 = 0
+        while pos < len {
+            if command.byte(pos) != '$' { pos += 1; continue }
+            let start = pos
+            let cur = pos + 1
+            let cur2 = if cur < len && command.byte(cur) == '{' { cur + 1 } else { cur }
+            let label = ""
+            if cur2 + 17 <= len && command[cur2..cur2 + 17] == "ROOT_PROJECT_PATH" {
+                label = "ROOT_PROJECT_PATH"
+            } else if cur2 + 18 <= len && command[cur2..cur2 + 18] == "ROOT_WORKTREE_PATH" {
+                label = "ROOT_WORKTREE_PATH"
+            }
+            if label.is_empty() { pos += 1; continue }
+            let after = cur2 + label.len()
+            let slash = if after < len && command.byte(after) == '}' { after + 1 } else { after }
+            if slash >= len || command.byte(slash) != '/' { pos = start + 1; continue }
+            let from = slash + 1
+            let end = from
+            while end < len {
+                let b = command.byte(end)
+                let ok = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') ||
+                    b == '.' || b == '_' || b == '/' || b == '-'
+                if !ok { break }
+                end += 1
+            }
+            if end > from {
+                let rel = command[from..end].clone()
+                if seen.insert(rel.clone()) { out.push(rel) }
+                pos = end
+            } else { pos = start + 1 }
+        }
+    }
+    out
+}
+
+priv fn migrate_basename(path: str) -> str {
+    let normalized = path.replace("\\", "/")
+    let end = normalized.len()
+    while end > 0 && normalized.byte(end - 1) == '/' { end -= 1 }
+    let trimmed = if end == 0 { normalized.clone() } else { normalized[0..end].clone() }
+    let idx = trimmed.rfind("/") ?? trimmed.len()
+    let name = if idx >= trimmed.len() { trimmed.clone() } else { trimmed[idx + 1..trimmed.len()].clone() }
+    std.text.ascii_lower_str(name)
+}
+
+priv fn migrate_orphan_matches(orphan: std.json.Value, project: std.json.Value) -> bool needs { std.sys.Fs } {
+    let project_path = field_text(project, "path")
+    if trim(project_path).is_empty() { return false }
+    for rel in migrate_root_rels(orphan) {
+        if std.sys.Fs.exists("$project_path/$rel") catch { _ => false } { return true }
+    }
+    let name = migrate_basename(project_path)
+    if name.is_empty() { return false }
+    let pieces: Vec<str> = []
+    let setup = field(orphan, "setup-worktree")
+    if setup.is_array() {
+        for i in 0..setup.len() {
+            let .Some(v) = setup.at_view(i) else { continue }
+            if v.is_str() {
+                pieces.push(v.as_str() ?? "")
+            } else if !v.is_null() {
+                pieces.push(std.json.encode(v))
+            }
+        }
+    }
+    let actions = field(orphan, "projectActions")
+    if actions.is_array() {
+        for i in 0..actions.len() {
+            let .Some(row) = actions.at_view(i) else { continue }
+            if !row.is_object() { continue }
+            let action_name = field_text(row, "name")
+            let command = field_text(row, "command")
+            pieces.push("$action_name $command")
+        }
+    }
+    let haystack = std.text.ascii_lower_str(std.text.join(pieces, " "))
+    haystack.contains(name)
+}
+
+priv fn migrate_recover_orphans(profile: str, projects: Vec<std.json.Value>) -> bool needs { std.sys.Fs } {
+    let root = "$profile/projects"
+    let entries = std.sys.Fs.list(root) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound || kind is .NotDir { return true }
+            return false
+        },
+    }
+    let canonical = Set.new<str>()
+    for project in projects { let _ = canonical.insert(field_text(project, "id")) }
+    let orphans: Vec<(str, std.json.Value, str)> = []
+    for entry in entries {
+        if !(entry.kind is .File) || !entry.name.ends_with(".json") { continue }
+        let id = entry.name[0..entry.name.len() - 5].clone()
+        if id.is_empty() || id.starts_with("path_") || canonical.contains(id.clone()) { continue }
+        let path = "$root/${entry.name}"
+        let file = migrate_read_json(path)
+        if file is .Bad { return false }
+        if file is .Ok(content) {
+            if !content.is_object() { continue }
+            if !migrate_orphan_has_content(content.clone()) { continue }
+            orphans.push((id, content.clone(), path))
+        }
+    }
+    if orphans.is_empty() { return true }
+    let matched_ids: Vec<str> = []
+    let matched_lists: Vec<Vec<u64>> = []
+    for i in 0..orphans.len() {
+        let (_, content, _) = orphans[i]
+        let hits: Vec<u64> = []
+        for j in 0..projects.len() {
+            if migrate_orphan_matches(content.clone(), projects[j].clone()) { hits.push(j) }
+        }
+        if hits.len() == 1 {
+            let pid = field_text(projects[hits[0]], "id")
+            let idx: Option<u64> = .None
+            for k in 0..matched_ids.len() { if matched_ids[k] == pid { idx = .Some(k) } }
+            if idx is .Some(k) {
+                matched_lists[k].push(i)
+            } else {
+                matched_ids.push(pid)
+                matched_lists.push([i])
+            }
+        }
+    }
+    for k in 0..matched_ids.len() {
+        let pid = matched_ids[k].clone()
+        let project: std.json.Value = .Null
+        for row in projects { if field_text(row, "id") == pid { project = row.clone() } }
+        if !project.is_object() { continue }
+        let stem = project_stem(pid)
+        let target_path = "$root/$stem.json"
+        let target_storage = "$root/$stem"
+        for i in 0..matched_lists[k].len() {
+            let idx = matched_lists[k][i]
+            let (orphan_id, _, orphan_path) = orphans[idx]
+            let existing = migrate_read_json(target_path)
+            if existing is .Bad { return false }
+            let target_existing: std.json.Value = .Null
+            if existing is .Ok(v) { target_existing = v.clone() }
+            let orphan_storage = "$root/$orphan_id"
+            let merged = migrate_merge_project_config(orphans[idx].1.clone(), target_existing, orphan_storage, target_storage, field_text(project, "path"))
+            if !migrate_write_json(target_path, merged) { return false }
+            if !migrate_move_contents(orphan_storage, target_storage) { return false }
+            if !migrate_remove_file(orphan_path) { return false }
+        }
+    }
+    true
+}
+
+priv fn migrate_hex_color(value: std.json.Value) -> Option<str> {
+    let .Some(s) = value.as_str() else { return .None }
+    let t = std.text.ascii_lower_str(trim(s))
+    if (t.len() != 4 && t.len() != 7) || !t.starts_with("#") { return .None }
+    for i in 1..t.len() {
+        let b = t.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return .None }
+    }
+    .Some(t)
+}
+
+priv fn migrate_sanitize_projects(input: std.json.Value, options: Options) -> Option<Vec<std.json.Value>> needs { std.sys.Fs } {
+    if !input.is_array() { return .None }
+    let home = options.home
+    let result: Vec<std.json.Value> = []
+    let seen_ids = Set.new<str>()
+    let seen_paths = Set.new<str>()
+    for i in 0..input.len() {
+        let .Some(entry) = input.at_view(i) else { continue }
+        if !entry.is_object() { continue }
+        let id = trim(field_text(entry, "id"))
+        let raw = trim(field_text(entry, "path"))
+        let normalized_path = ""
+        if !raw.is_empty() {
+            let expanded = migrate_normalize_dir(raw, home)
+            let abs = if migrate_rooted(expanded) { std.path.normalize(expanded) } else { migrate_path_resolve(expanded, options.cwd) }
+            let real = migrate_canonical(abs)
+            normalized_path = migrate_persisted_path(real, home, false)
+        }
+        if id.is_empty() || normalized_path.is_empty() { continue }
+        if seen_ids.contains(id.clone()) || seen_paths.contains(normalized_path.clone()) { continue }
+        let _ = seen_ids.insert(id.clone())
+        let _ = seen_paths.insert(normalized_path.clone())
+        let project = std.json.object()
+        project.push("id", .Str(id))
+        project.push("path", .Str(normalized_path))
+        let label = trim(field_text(entry, "label"))
+        if !label.is_empty() { project.push("label", .Str(label.clone())) }
+        let icon = trim(field_text(entry, "icon"))
+        if !icon.is_empty() { project.push("icon", .Str(icon)) }
+        let entry_bg = entry.get_view("iconBackground")
+        if entry_bg is .Some(bg) && !bg.is_null() {
+            if migrate_hex_color(bg.clone()) is .Some(hex) { project.push("iconBackground", .Str(hex)) }
+        }
+        let color = trim(field_text(entry, "color"))
+        if !color.is_empty() { project.push("color", .Str(color)) }
+        let agent = trim(field_text(entry, "defaultAgent"))
+        if !agent.is_empty() { project.push("defaultAgent", .Str(agent)) }
+        let model = trim(field_text(entry, "defaultModel"))
+        if !model.is_empty() && model.contains("/") { project.push("defaultModel", .Str(model.clone())) }
+        let variant = trim(field_text(entry, "defaultVariant"))
+        if !model.is_empty() && model.contains("/") && !variant.is_empty() { project.push("defaultVariant", .Str(variant)) }
+        if entry.get_view("addedAt") is .Some(v) {
+            if v.as_f64() is .Some(n) {
+                if n >= 0.0 && n.is_finite() { project.push("addedAt", v.clone()) }
+            }
+        }
+        if entry.get_view("lastOpenedAt") is .Some(v) {
+            if v.as_f64() is .Some(n) {
+                if n >= 0.0 && n.is_finite() { project.push("lastOpenedAt", v.clone()) }
+            }
+        }
+        let label_source = field_text(entry, "labelSource")
+        if !label.is_empty() && (label_source == "manual" || label_source == "auto") {
+            project.push("labelSource", .Str(label_source))
+        }
+        if entry.get_view("iconImage") is .Some(icon_img) {
+            if icon_img.is_null() {
+                project.push("iconImage", .Null)
+            } else if icon_img.is_object() {
+                let mime = trim(field_text(icon_img, "mime"))
+                let source = field_text(icon_img, "source")
+                if !mime.is_empty() && (source == "custom" || source == "auto") {
+                    if field(icon_img, "updatedAt").as_f64() is .Some(num) {
+                        if num.is_finite() && num > 0.0 {
+                            let rounded = std.f64.round(num)
+                            if rounded > 0.0 && rounded < 9007199254740991.0 {
+                                let image = std.json.object()
+                                image.push("mime", .Str(mime))
+                                image.push("source", .Str(source))
+                                image.push("updatedAt", std.json.Value.from_u64(rounded.to_u64()))
+                                project.push("iconImage", image.finish())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if entry_bg is .Some(bg) && bg.is_null() { project.push("iconBackground", .Null) }
+        if entry.get_view("sidebarCollapsed") is .Some(v) {
+            if v.as_bool() is .Some(flag) { project.push("sidebarCollapsed", .Bool(flag)) }
+        }
+        result.push(project.finish())
+    }
+    .Some(result)
+}
+
+priv fn migrate_merge_hook(mut doc: Map<str, std.json.Value>) {
+    let list: Vec<std.json.Value> = []
+    let found = doc.get_view("securityScopedBookmarks")
+    if found is .Some(v) && v.is_array() {
+        for i in 0..v.len() {
+            let .Some(item) = v.at_view(i) else { continue }
+            if item.as_str() is .Some(s) {
+                let owned = item.to_owned()
+                if !s.is_empty() && !list.contains(owned.clone()) { list.push(owned) }
+            }
+        }
+    }
+    doc.insert("securityScopedBookmarks", migrate_list(list))
+    if doc.contains("attachmentSaveMode") {
+        let _ = doc.remove("savePastedImagesAsFiles")
+        let _ = doc.remove("saveAllAttachmentsAsFiles")
+    }
+}
+
+priv fn migrate_is_chat_directory(profile: str, home: str, cwd: str, configured: str, candidate: str) -> bool needs { std.sys.Fs } {
+    let roots: Vec<str> = ["$profile/chats"]
+    if !home.is_empty() { roots.push("$home/.config/openchamber/chats") }
+    let env_chats = trim(configured)
+    if !env_chats.is_empty() {
+        let resolved = if migrate_rooted(env_chats) { env_chats } else {
+            if cwd.is_empty() { "/$env_chats" } else { std.path.join(cwd, env_chats) }
+        }
+        roots.push(std.path.normalize(resolved))
+    }
+    let real_candidate = migrate_canonical(candidate)
+    for root in roots {
+        if root.is_empty() { continue }
+        let resolved = std.path.normalize(root)
+        for base in [resolved.clone(), migrate_canonical(resolved)] {
+            if base.is_empty() { continue }
+            if migrate_inside(base, candidate) || migrate_inside(base, real_candidate) { return true }
+        }
+    }
+    false
+}
+
+priv fn migrate_inside(root: str, candidate: str) -> bool {
+    let rel = std.path.relative(root, candidate)
+    rel.is_empty() || (rel != ".." && !rel.starts_with("../") && !migrate_rooted(rel))
+}
+
+priv fn migrate_last_directory(mut doc: Map<str, std.json.Value>, options: Options, profile: str, home: str, now: u64) -> bool needs { std.sys.Fs } {
+    let process_value = object(doc)
+    let projects: Vec<std.json.Value> = []
+    if doc.lookup("projects") is .Some(v) && v.is_array() {
+        if migrate_sanitize_projects(v.clone(), options) is .Some(clean) { projects = clean }
+    }
+    let active = ""
+    if doc.lookup("activeProjectId") is .Some(v) {
+        if v.as_str() is .Some(s) { active = s.clone() }
+    }
+    let changed = false
+    if projects.is_empty() {
+        let legacy = trim(field_text(process_value, "lastDirectory"))
+        if !legacy.is_empty() {
+            let candidate = migrate_path_resolve(migrate_normalize_dir(legacy, home), options.cwd)
+            let is_dir = migrate_is_dir(candidate)
+            if is_dir && !migrate_is_chat_directory(profile, home, options.cwd, options.chats_root.clone(), candidate) {
+                let id = project_id_from_path(candidate)
+                let item = std.json.object()
+                item.push("id", .Str(id.clone()))
+                item.push("path", .Str(candidate))
+                item.push("addedAt", std.json.Value.from_u64(now))
+                item.push("lastOpenedAt", std.json.Value.from_u64(now))
+                projects.push(item.finish())
+                active = id
+                changed = true
+            }
+        }
+    }
+    if !projects.is_empty() {
+        let found = false
+        for p in projects { if field_text(p, "id") == active { found = true } }
+        if !found {
+            active = field_text(projects[0], "id")
+            changed = true
+        }
+    } else if !active.is_empty() {
+        active = ""
+        changed = true
+    }
+    if !changed { return false }
+    let vals = Vec.new<std.json.Value>()
+    for p in projects { vals.push(p.clone()) }
+    doc.insert("projects", migrate_list(move vals))
+    if active.is_empty() { let _ = doc.remove("activeProjectId") } else { doc.insert("activeProjectId", .Str(active)) }
+    migrate_merge_hook(mut doc)
+    true
+}
+
+priv fn migrate_theme_preferences(mut doc: Map<str, std.json.Value>) -> bool {
+    let theme_id = ""
+    if doc.lookup("themeId") is .Some(v) {
+        if v.as_str() is .Some(s) { theme_id = trim(s) }
+    }
+    let variant = ""
+    if doc.lookup("themeVariant") is .Some(v) {
+        if v.as_str() is .Some(s) { variant = trim(s) }
+    }
+    let has_light = false
+    if doc.lookup("lightThemeId") is .Some(v) {
+        if v.as_str() is .Some(s) { has_light = !trim(s).is_empty() }
+    }
+    let has_dark = false
+    if doc.lookup("darkThemeId") is .Some(v) {
+        if v.as_str() is .Some(s) { has_dark = !trim(s).is_empty() }
+    }
+    if has_light && has_dark { return false }
+    if !has_light {
+        let next = if !theme_id.is_empty() && variant == "light" { theme_id.clone() } else { "openchamber-light" }
+        doc.insert("lightThemeId", .Str(next))
+    }
+    if !has_dark {
+        let next = if !theme_id.is_empty() && variant == "dark" { theme_id.clone() } else { "openchamber-dark" }
+        doc.insert("darkThemeId", .Str(next))
+    }
+    migrate_merge_hook(mut doc)
+    true
+}
+
+priv fn migrate_collapsed(mut doc: Map<str, std.json.Value>) -> bool {
+    let collapsed: Vec<str> = []
+    if doc.lookup("collapsedProjects") is .Some(v) {
+        if v.is_array() {
+            for i in 0..v.len() {
+                let .Some(item) = v.at_view(i) else { continue }
+                if item.is_str() {
+                    let s = item.as_str() ?? ""
+                    if !s.is_empty() && !collapsed.contains(s.clone()) { collapsed.push(s.clone()) }
+                }
+            }
+        }
+    }
+    let has_projects = doc.lookup("projects") is .Some(v) && v.is_array()
+    if collapsed.is_empty() || !has_projects {
+        if collapsed.is_empty() {
+            if doc.contains("collapsedProjects") {
+                let _ = doc.remove("collapsedProjects")
+                return true
+            }
+            return false
+        }
+        let _ = doc.remove("collapsedProjects")
+        return true
+    }
+    let set = Set.new<str>()
+    for s in collapsed { let _ = set.insert(s.clone()) }
+    let projects = doc.lookup("projects") ?? .Null
+    let out = Vec.new<std.json.Value>()
+    let changed = false
+    for i in 0..projects.len() {
+        let .Some(project) = projects.at_view(i) else { continue }
+        if !project.is_object() { out.push(project.to_owned()); continue }
+        let id = trim(field_text(project, "id"))
+        let should = set.contains(id)
+        let prior = field(project, "sidebarCollapsed").as_bool()
+        if prior != .Some(should) { changed = true }
+        let row = migrate_value_map(project.clone())
+        row.insert("sidebarCollapsed", .Bool(should))
+        out.push(object(row))
+    }
+    let had = doc.contains("collapsedProjects")
+    let _ = doc.remove("collapsedProjects")
+    if changed {
+        doc.insert("projects", migrate_list(move out))
+        true
+    } else { had }
+}
+
+priv fn migrate_notification_templates(input: std.json.Value) -> (std.json.Value, bool) {
+    let base: Vec<(str, str, str)> = [("completion", "", ""), ("error", "", ""), ("question", "", ""), ("subtask", "", ""), ("workDone", "", ""), ("waitingOnYou", "", "")]
+    let next = Map.new<str, std.json.Value>()
+    let changed = false
+    for (event, bt, bm) in base {
+        let entry = field(input, event)
+        let title = if entry.is_object() && field(entry, "title").is_str() { field(entry, "title").as_str() ?? bt } else { bt }
+        let message = if entry.is_object() && field(entry, "message").is_str() { field(entry, "message").as_str() ?? bm } else { bm }
+        if !entry.is_object() || !field(entry, "title").is_str() || !field(entry, "message").is_str() { changed = true }
+        let item = std.json.object()
+        item.push("title", .Str(title.clone()))
+        item.push("message", .Str(message.clone()))
+        next.insert(event.clone(), item.finish())
+    }
+    let normalize_only = object(next)
+
+    let completion = field(normalize_only, "completion")
+    let subtask = field(normalize_only, "subtask")
+    let error = field(normalize_only, "error")
+    let question = field(normalize_only, "question")
+    let seeded = field_text(completion, "title") == "{agent_name} is ready" && field_text(completion, "message") == "{model_name} completed the task" &&
+        field_text(subtask, "title") == "{agent_name} is ready" && field_text(subtask, "message") == "{model_name} completed the task" &&
+        field_text(error, "title") == "Tool error" && field_text(error, "message") == "{last_message}" &&
+        field_text(question, "title") == "Input needed" && field_text(question, "message") == "{last_message}"
+    if seeded {
+        for event in ["completion", "error", "question", "subtask"] {
+            let item = std.json.object()
+            item.push("title", .Str(""))
+            item.push("message", .Str(""))
+            next.insert(event.clone(), item.finish())
+        }
+    }
+    (object(next), changed || seeded)
+}
+
+priv fn migrate_notifications(mut doc: Map<str, std.json.Value>) -> bool {
+    let changed = false
+    for (key, enabled) in NOTIFY_DEFAULTS {
+        let valid = doc.contains(key.clone()) && (doc.lookup(key.clone()) ?? .Null).is_bool()
+        if !valid {
+            doc.insert(key.clone(), .Bool(enabled))
+            changed = true
+        }
+    }
+    let templates_value = doc.lookup("notificationTemplates") ?? .Null
+    let (next_templates, template_changed) = migrate_notification_templates(templates_value)
+    if template_changed || !doc.contains("notificationTemplates") || !templates_value.is_object() {
+        doc.insert("notificationTemplates", next_templates)
+        changed = true
+    }
+    changed
+}
+
+priv fn migrate_tunnels(mut doc: Map<str, std.json.Value>) -> bool {
+    let changed = false
+    if !doc.contains("managedRemoteTunnelHostname") && doc.contains("namedTunnelHostname") {
+        let value = doc.lookup("namedTunnelHostname") ?? .Null
+        if value.is_str() {
+            let host = hostname(value.as_str() ?? "")
+            if !host.is_empty() { doc.insert("managedRemoteTunnelHostname", .Str(host)) }
+        }
+        changed = true
+    }
+    if !doc.contains("managedRemoteTunnelToken") && doc.contains("namedTunnelToken") {
+        let value = doc.lookup("namedTunnelToken") ?? .Null
+        if value.is_null() {
+            doc.insert("managedRemoteTunnelToken", .Null)
+        } else if value.is_str() {
+            doc.insert("managedRemoteTunnelToken", .Str(trim(value.as_str() ?? "")))
+        }
+        changed = true
+    }
+    if !doc.contains("managedRemoteTunnelPresets") && doc.contains("namedTunnelPresets") {
+        let value = doc.lookup("namedTunnelPresets") ?? .Null
+        if value.is_array() { doc.insert("managedRemoteTunnelPresets", remote_presets(value)) }
+        changed = true
+    }
+    if !doc.contains("managedRemoteTunnelPresetTokens") && doc.contains("namedTunnelPresetTokens") {
+        let value = doc.lookup("namedTunnelPresetTokens") ?? .Null
+        if value.is_object() {
+            let tokens = remote_tokens(value)
+            if tokens.len() > 0 { doc.insert("managedRemoteTunnelPresetTokens", tokens) }
+        }
+        changed = true
+    }
+    if !doc.contains("managedRemoteTunnelSelectedPresetId") && doc.contains("namedTunnelSelectedPresetId") {
+        let value = doc.lookup("namedTunnelSelectedPresetId") ?? .Null
+        if value.is_str() {
+            let id = trim(value.as_str() ?? "")
+            if !id.is_empty() { doc.insert("managedRemoteTunnelSelectedPresetId", .Str(id)) }
+        }
+        changed = true
+    }
+    for key in ["namedTunnelHostname", "namedTunnelToken", "namedTunnelPresets", "namedTunnelPresetTokens", "namedTunnelSelectedPresetId"] {
+        if doc.contains(key) {
+            let _ = doc.remove(key)
+            changed = true
+        }
+    }
+    changed
+}
+
+priv fn migrate_normalize_paths(mut doc: Map<str, std.json.Value>, options: Options, profile: str, home: str) -> bool needs { std.sys.Fs } {
+    let changed = false
+    for key in ["lastDirectory", "homeDirectory"] {
+        let found = doc.lookup(key)
+        if found is .Some(v) && v.is_str() {
+            let raw = v.as_str() ?? ""
+            if raw.len() > 0 {
+                let next = migrate_persisted_path(raw, home, true)
+                if next != raw {
+                    doc.insert(key.clone(), .Str(next))
+                    changed = true
+                }
+            }
+        }
+    }
+    if doc.lookup("pinnedDirectories") is .Some(v) && v.is_array() {
+        let next: Vec<str> = []
+        for i in 0..v.len() {
+            let .Some(item) = v.at_view(i) else { continue }
+            let .Some(s) = item.as_str() else { continue }
+            let n = migrate_persisted_path(s, home, true)
+            if !n.is_empty() && !next.contains(n) { next.push(n) }
+        }
+        let next_value = migrate_string_list(next)
+        if next_value.encode() != v.encode() {
+            doc.insert("pinnedDirectories", next_value)
+            changed = true
+        }
+    }
+    if doc.lookup("projects") is .Some(v) && v.is_array() {
+        let clean: Vec<std.json.Value> = []
+        let clean_home = options.clone()
+        clean_home.home = home.clone()
+        if migrate_sanitize_projects(v.clone(), clean_home) is .Some(rows) { clean = rows }
+        let next_value = migrate_list(clean)
+        if next_value.encode() != v.encode() {
+            doc.insert("projects", next_value)
+            changed = true
+        }
+    }
+    let _ = profile
+    changed
+}
+
+priv fn migrate_deterministic_projects(mut doc: Map<str, std.json.Value>, options: Options, profile: str, orphan_done: bool) -> (bool, bool) needs { std.sys.Fs } {
+    let projects: Vec<std.json.Value> = []
+    if doc.lookup("projects") is .Some(v) && v.is_array() {
+        if migrate_sanitize_projects(v.clone(), options) is .Some(rows) { projects = rows }
+    }
+    if projects.is_empty() { return (false, orphan_done) }
+    let changed = false
+    let id_map = Map.new<str, str>()
+    let next_projects: Vec<std.json.Value> = []
+    for project in projects {
+        let old_id = field_text(project, "id")
+        let path = field_text(project, "path")
+        let canonical = project_id_from_path(path)
+        let next_id = if canonical.is_empty() { old_id.clone() } else { canonical }
+        id_map.insert(old_id.clone(), next_id.clone())
+        if next_id != old_id {
+            changed = true
+            if !migrate_project_scoped(profile, old_id.clone(), next_id.clone(), path) { return (false, orphan_done) }
+            if !migrate_project_icons(profile, old_id.clone(), next_id.clone()) { return (false, orphan_done) }
+        }
+        if !migrate_raw_id_folder(profile, next_id.clone()) { return (false, orphan_done) }
+        let row = migrate_value_map(project)
+        row.insert("id", .Str(next_id))
+        next_projects.push(object(row))
+    }
+    let done = orphan_done
+    if !done {
+        done = true
+        let _ = migrate_recover_orphans(profile, next_projects.clone())
+    }
+    if !changed { return (false, done) }
+    let current_active = if doc.lookup("activeProjectId") is .Some(v) { v.as_str() ?? "" } else { "" }
+    let next_active = current_active.clone()
+    if id_map.lookup(current_active.clone()) is .Some(mapped) { next_active = mapped }
+    if next_active.is_empty() && next_projects.len() > 0 { next_active = field_text(next_projects[0], "id") }
+    doc.insert("projects", migrate_list(next_projects))
+    if !next_active.is_empty() { doc.insert("activeProjectId", .Str(next_active)) }
+    (true, done)
+}
+
+priv fn migrate_document(mut doc: Map<str, std.json.Value>) -> bool {
+    let changed = false
+    if doc.contains("approvedDirectories") {
+        let _ = doc.remove("approvedDirectories")
+        changed = true
+    }
+    let schedule_chosen = match doc.lookup("agentScheduleToolEnabled") { .Some(.Bool(_)) => true, _ => false }
+    let control_bool = match doc.lookup("agentControlToolEnabled") { .Some(.Bool(on)) => on.clone(), _ => false }
+    let control_is_false = match doc.lookup("agentControlToolEnabled") { .Some(.Bool(on)) => !on.clone(), _ => false }
+    if control_is_false && !schedule_chosen {
+        doc.insert("agentScheduleToolEnabled", .Bool(false))
+        changed = true
+    }
+    let _ = control_bool
+    let mode = ""
+    let has_mode = doc.lookup("gitChangesViewMode") is .Some(v) && v.is_str()
+    if has_mode { mode = trim((doc.lookup("gitChangesViewMode") ?? .Null).as_str() ?? "") }
+    let explicit_present = doc.lookup("gitChangesViewModeExplicit") is .Some(v) && v.is_bool()
+    if has_mode && (mode == "flat" || mode == "tree") && !explicit_present {
+        doc.insert("gitChangesViewMode", .Str("tree"))
+        doc.insert("gitChangesViewModeExplicit", .Bool(mode == "tree"))
+        changed = true
+    }
+    changed
+}
+
+// ---------- file replacements and preference documents ----------
+
+priv fn migrate_copy_of(value: std.json.Value) -> std.json.Value { value.clone() }
+
+priv fn migrate_has_value(entry: std.json.Value) -> bool {
+    entry.is_object() && entry.get_view("value").is_some()
+}
+
+priv fn migrate_same(a: std.json.Value, b: std.json.Value) -> bool { a.encode() == b.encode() }
+
+priv fn migrate_build_prefs(previous: Map<str, std.json.Value>, document: Map<str, std.json.Value>, now: u64, registered: str -> bool) -> Map<str, std.json.Value> {
+    let fields = Map.new<str, std.json.Value>()
+    for key in document.keys_view() {
+        if !migrate_plain_key(key, registered) { continue }
+        let value = document.lookup(key) ?? .Null
+        let prior = previous.lookup(key) ?? .Null
+        let prior_entry = previous.get_view(key)
+        if key == "attachmentSaveMode" && prior_entry.is_none() {
+            let legacy = previous.lookup("savePastedImagesAsFiles") ?? .Null
+            if legacy.is_object() {
+                let legacy_value = field(legacy, "value")
+                if legacy_value.is_bool() {
+                    let mode = if legacy_value.as_bool() ?? false { "pasted-images" } else { "none" }
+                    if value.as_str() == .Some(mode) {
+                        let item = std.json.object()
+                        item.push("value", value.clone())
+                        item.push("updatedAt", field(legacy, "updatedAt").clone())
+                        fields.insert(key.clone(), item.finish())
+                        continue
+                    }
+                }
+            }
+        }
+        if prior_entry.is_some() && migrate_has_value(prior.clone()) && migrate_same(field(prior, "value"), value) {
+            fields.insert(key.clone(), prior.clone())
+        } else {
+            let item = if prior.is_object() { std.json.object() } else { std.json.object() }
+            if prior.is_object() {
+                for pk in keys_of(prior) {
+                    if pk != "value" && pk != "updatedAt" { item.push(pk.clone(), field(prior, pk)) }
+                }
+                let updated = if field(prior, "updatedAt").is_number() { field(prior, "updatedAt") } else { std.json.Value.from_u64(0) }
+                item.push("value", value.clone())
+                item.push("updatedAt", std.json.Value.from_u64(now))
+                let _ = updated
+            } else {
+                item.push("value", value.clone())
+                item.push("updatedAt", std.json.Value.from_u64(now))
+            }
+            fields.insert(key.clone(), item.finish())
+        }
+    }
+    for key in previous.keys_view() {
+        if fields.contains(key.clone()) || !per_surface(key) { continue }
+        let prior = previous.lookup(key) ?? .Null
+        let visible = migrate_has_value(prior.clone())
+        if !visible { fields.insert(key.clone(), prior.clone()) }
+    }
+    let mode_entry = fields.get_view("attachmentSaveMode")
+    if mode_entry is .Some(entry) {
+        let val = field(entry, "value")
+        if val.as_str() is .Some(mode) && (mode == "none" || mode == "pasted-images" || mode == "all") {
+            let item = std.json.object()
+            item.push("value", .Bool(mode != "none"))
+            item.push("updatedAt", field(entry, "updatedAt").clone())
+            fields.insert("savePastedImagesAsFiles", item.finish())
+        }
+    }
+    fields
+}
+
+priv fn migrate_flatten_prefs(fields: Map<str, std.json.Value>, registered: str -> bool) -> Map<str, std.json.Value> {
+    let values = Map.new<str, std.json.Value>()
+    if !fields.contains("attachmentSaveMode") {
+        let legacy = fields.lookup("savePastedImagesAsFiles") ?? .Null
+        let v = field(legacy, "value")
+        if v.is_bool() {
+            values.insert("attachmentSaveMode", .Str(if v.as_bool() ?? false { "pasted-images" } else { "none" }))
+        }
+    }
+    for key in fields.keys_view() {
+        if !migrate_plain_key(key, registered) { continue }
+        let entry = fields.lookup(key) ?? .Null
+        if entry.get_view("value") is .Some(v) { values.insert(key.clone(), v.to_owned()) }
+    }
+    values
+}
+
+priv fn migrate_legacy_settings(document: Map<str, std.json.Value>, fields: Map<str, std.json.Value>, registered: str -> bool) -> std.json.Value {
+    let out = Map.new<str, std.json.Value>()
+    for key in document.keys_view() {
+        if migrate_plain_key(key, registered) || key == "savePastedImagesAsFiles" { continue }
+        out.insert(key.clone(), document.lookup(key) ?? .Null)
+    }
+    let flat = migrate_flatten_prefs(fields, registered)
+    for key in flat.keys_view() {
+        if key == "attachmentSaveMode" {
+            let mode_value = flat.lookup(key.clone()) ?? .Null
+            let mode = mode_value.as_str() ?? ""
+            if mode == "none" || mode == "pasted-images" || mode == "all" {
+                out.insert("savePastedImagesAsFiles", .Bool(mode != "none"))
+            }
+            continue
+        }
+        out.insert(key.clone(), flat.lookup(key) ?? .Null)
+    }
+    object(out)
+}
+
+priv fn migrate_field_from_prefs(fields: Map<str, std.json.Value>, key: str) -> Option<std.json.Value> {
+    let entry = fields.lookup(key) ?? return .None
+    if !entry.is_object() { return .None }
+    .Some(field(entry, "value"))
+}
+
+priv fn migrate_parse_prefs(raw: str) -> Option<Map<str, std.json.Value>> {
+    if raw.is_empty() { return .None }
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !doc.is_object() { return .None }
+    if field(doc, "version").as_f64() != .Some(1.0) { return .None }
+    let fields = field(doc, "fields")
+    if !fields.is_object() { return .None }
+    .Some(migrate_value_map(fields))
+}
+
+priv fn migrate_read_doc(path: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let file = migrate_read_json(path)
+    if file is .Ok(v) { return .Some(v.clone()) }
+    if file is .Missing { return .Some(std.json.object().finish()) }
+    .None
+}
+
+priv fn migrate_dead_pid(pid: u64) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if pid == 0 || pid > 2147483647 { return true }
+    if std.os.target() is .Linux {
+        let raw = std.sys.Fs.read_text("/proc/$pid/stat") catch { _ => return true }
+        let parts = raw.split(")")
+        let tail = parts[parts.len() - 1].trim()
+        if tail.starts_with("Z") || tail.starts_with("X") { return true }
+        return false
+    }
+    std.sys.Process.kill(pid, 0) catch { _ => return true }
+    false
+}
+
+priv fn migrate_decimal(text: str) -> bool {
+    if text.is_empty() { return false }
+    for c in text.chars() { if c < '0' || c > '9' { return false } }
+    true
+}
+
+priv fn migrate_uuid(text: str) -> bool {
+    if text.len() != 36 { return false }
+    for i in 0..36 {
+        let b = text.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != '-' { return false }
+        } else {
+            let hex = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')
+            if !hex { return false }
+        }
+    }
+    let version = text.byte(14)
+    if version != '4' { return false }
+    let variant = text.byte(19)
+    variant == '8' || variant == '9' || variant == 'a' || variant == 'b'
+}
+
+priv fn migrate_temp_abandoned(name: str, now: u64) -> bool needs { std.sys.Fs, std.sys.Process } {
+    for base in ["settings.json", "preferences.json"] {
+        let prefix = "$base.tmp-"
+        if !name.starts_with(prefix) { continue }
+        let rest = name[prefix.len()..name.len()].clone()
+        let first = rest.find("-") ?? return false
+        let pid_text = rest[0..first].clone()
+        if pid_text.is_empty() || pid_text.byte(0) == '0' || !migrate_decimal(pid_text) { return false }
+        let after = rest[first + 1..rest.len()].clone()
+        let second = after.find("-") ?? return false
+        let created_text = after[0..second].clone()
+        if !migrate_decimal(created_text) { return false }
+        let uuid = after[second + 1..after.len()].clone()
+        if !migrate_uuid(uuid) { return false }
+        let pid = std.num.parse_u64(pid_text) ?? return false
+        let created = std.num.parse_u64(created_text) ?? return false
+        if pid == 0 || pid > 9007199254740991 || created > 9007199254740991 { return false }
+        if now > created && now - created > 60000 && migrate_dead_pid(pid) { return true }
+        return false
+    }
+    false
+}
+
+pub fn cleanup_migrated_temps(profile: str, now: u64) needs { std.sys.Fs, std.sys.Process } {
+    let entries = std.sys.Fs.list(profile) catch { _ => return }
+    for entry in entries {
+        if !(entry.kind is .File) { continue }
+        let path = "$profile/${entry.name}"
+        let st = std.sys.Fs.lstat(path.clone()) catch { _ => continue }
+        if !(st.kind is .File) { continue }
+        if !migrate_temp_abandoned(entry.name.clone(), now) { continue }
+        if now.to_f64() - (st.modified.ns / 1000000).to_f64() <= 60000.0 { continue }
+        std.sys.Fs.remove(path) catch { _ => () }
+    }
+}
+
+priv fn migrate_hidden_profile(instance: std.json.Value, original_prefs: Map<str, std.json.Value>,
+    next_settings: std.json.Value, registered: str -> bool) -> Map<str, std.json.Value> {
+    let hidden = Map.new<str, std.json.Value>()
+    for key in keys_of(instance) {
+        if !registered(key) { continue }
+        let has_value = false
+        if original_prefs.lookup(key) is .Some(entry) {
+            if entry.is_object() && entry.get_view("value").is_some() { has_value = true }
+        }
+        if has_value { continue }
+        let current = field(instance, key)
+        let absent = next_settings.get_view(key).is_none()
+        if absent || current.encode() != (next_settings.get(key) ?? .Null).encode() {
+            hidden.insert(key.clone(), current.clone())
+        }
+    }
+    hidden
+}
+
+priv fn migrate_backup_hidden(profile: str, dir: std.os.DirFd, hidden: Map<str, std.json.Value>) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if hidden.len() == 0 { return true }
+    let name = "settings.legacy-profile.json"
+    let path = "$profile/$name"
+    let parsed = match (try std.sys.Fs.read_regular_bounded_nofollow(path, SETTINGS_LIMIT)) {
+        .Ok(raw) => std.json.Value.parse(raw.to_str() ?? "") ?? std.json.Value.Null,
+        .Err(std.sys.IoError { kind, .. }) => {
+            if kind is .NotFound || kind is .NotDir { std.json.Value.Null } else { return false }
+        },
+    }
+    let kept = migrate_value_map(parsed)
+    let changed = false
+    for key in hidden.keys_view() {
+        if kept.contains(key.clone()) { continue }
+        kept.insert(key.clone(), hidden.lookup(key) ?? .Null)
+        changed = true
+    }
+    if !changed { return true }
+    let next = object(kept)
+    let text = std.json.format_pretty(next.encode()) ?? return false
+    let (pid, nonce) = std.sys.Fs.temp_seed(name)
+    let tmp = ".$name.$pid.$nonce.tmp"
+    let staged = exclusive(dir, tmp) catch { _ => return false }
+    defer std.os.close_quiet(move staged)
+    defer unlink_owned(dir, tmp, staged)
+    std.os.write_all(staged, text) catch { _ => return false }
+    std.os.sync(staged) catch { _ => return false }
+    ocdirlock.rename_at(dir, tmp, dir, name) catch { _ => return false }
+    true
+}
+
+priv fn migrate_publish(reader: Reader, dev: u64, inode: u64, old: str, prefs_old: str,
+    next: str, payload: str, write_settings: bool, hidden: Map<str, std.json.Value>) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let dir = profile_dir(reader.directory, dev, inode) catch { _ => return false }
+    defer dir.close_quiet()
+    let guard = ocdirlock.lock_target(dir) catch { _ => return false }
+    defer ocdirlock.release(move guard)
+    let until = std.sys.Clock.now() + 2000000000
+    loop {
+        std.os.flock(guard, .ExclusiveNonBlocking) catch {
+            std.os.Errno { code } => {
+                if code != std.os.EAGAIN || std.sys.Clock.now() >= until { return false }
+                std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+                continue
+            },
+        }
+        break
+    }
+    let lock = exclusive(dir, SETTINGS_LOCK) catch { _ => return false }
+    defer std.os.close_quiet(move lock)
+    defer unlink_owned(dir, SETTINGS_LOCK, lock)
+    let current_old = current_data(dir, SETTINGS) catch { _ => return false }
+    let current_prefs = current_data(dir, PREFS) catch { _ => return false }
+    if current_old != old || current_prefs != prefs_old { return false }
+    if next.len() > SETTINGS_LIMIT || payload.len() > SETTINGS_LIMIT { return false }
+    if write_settings && !migrate_backup_hidden(reader.directory, dir, hidden) { return false }
+    let (pid, nonce) = std.sys.Fs.temp_seed(SETTINGS)
+    let a = ".settings.$pid.$nonce.new"
+    let b = ".preferences.$pid.$nonce.new"
+    let backup = ".settings.$pid.$nonce.old"
+    let settings = prepare_file(dir, a, next) catch { _ => return false }
+    defer std.os.close_quiet(move settings)
+    defer unlink_owned(dir, a, settings)
+    let profile = prepare_file(dir, b, payload) catch { _ => return false }
+    defer std.os.close_quiet(move profile)
+    defer unlink_owned(dir, b, profile)
+    let undo = prepare_file(dir, backup, old) catch { _ => return false }
+    defer std.os.close_quiet(move undo)
+    defer unlink_owned(dir, backup, undo)
+    let check = profile_dir(reader.directory, dev, inode) catch { _ => return false }
+    defer check.close_quiet()
+    let latest_old = current_data(dir, SETTINGS) catch { _ => return false }
+    let latest_prefs = current_data(dir, PREFS) catch { _ => return false }
+    if !owned(dir, SETTINGS_LOCK, lock) || !owned(dir, a, settings) || !owned(dir, b, profile) ||
+        !owned(dir, backup, undo) || latest_old != old || latest_prefs != prefs_old { return false }
+    let published = false
+    defer {
+        if !published && owned(dir, SETTINGS, settings) && owned(dir, backup, undo) {
+            if old.is_empty() {
+                unlink_owned(dir, SETTINGS, settings)
+            } else {
+                ocdirlock.rename_at(dir, backup, dir, SETTINGS) ?? ()
+            }
+            dir.sync() ?? ()
+        }
+    }
+    if write_settings {
+        ocdirlock.rename_at(dir, a, dir, SETTINGS) catch { _ => return false }
+    } else {
+        // Drop the unused settings stage before publishing preferences only.
+        unlink_owned(dir, a, settings)
+    }
+    let check_prefs = current_data(dir, PREFS) catch { _ => return false }
+    if !owned(dir, SETTINGS_LOCK, lock) || !owned(dir, b, profile) || check_prefs != prefs_old { return false }
+    ocdirlock.rename_at(dir, b, dir, PREFS) catch { _ => return false }
+    published = true
+    dir.sync() catch { _ => return false }
+    if write_settings && !owned(dir, SETTINGS, settings) { return false }
+    if !owned(dir, PREFS, profile) { return false }
+    true
+}
+
+priv fn migrate_seed_fields(instance: std.json.Value, now: u64, registered: str -> bool) -> Map<str, std.json.Value> {
+    let fields = Map.new<str, std.json.Value>()
+    if instance.is_object() {
+        for key in keys_of(instance) {
+            if !migrate_plain_key(key, registered) { continue }
+            let value = field(instance, key)
+            let item = std.json.object()
+            item.push("value", value)
+            item.push("updatedAt", std.json.Value.from_u64(now))
+            fields.insert(key.clone(), item.finish())
+        }
+    }
+    if instance.is_object() && instance.get_view("attachmentSaveMode").is_none() &&
+        instance.get_view("savePastedImagesAsFiles") is .Some(legacy) && legacy.as_bool() is .Some(on) {
+        let item = std.json.object()
+        item.push("value", .Str(if on { "pasted-images" } else { "none" }))
+        item.push("updatedAt", std.json.Value.from_u64(now))
+        fields.insert("attachmentSaveMode", item.finish())
+    }
+    fields
+}
+
+pub fn Reader.migrate_old_values(mut reader: Reader, dev: u64, inode: u64, options: Options, now: u64,
+    registered: str -> bool) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !ocdirlock.rooted(reader.directory) || reader.directory.contains("\u{0}") { return false }
+    let profile = reader.directory
+    let home = options.home.clone()
+    let opts = options.clone()
+    let dir = profile_dir(profile, dev, inode) catch { _ => return false }
+    defer dir.close_quiet()
+    let old_raw = current_data(dir, SETTINGS) catch { _ => return false }
+    let old_prefs_raw = current_data(dir, PREFS) catch { _ => return false }
+    let instance = migrate_read_doc("$profile/settings.json") ?? return false
+    if !instance.is_object() { return false }
+    let prefs_fields = Map.new<str, std.json.Value>()
+    let prefs_missing = old_prefs_raw.is_empty()
+    let parsed = migrate_parse_prefs(old_prefs_raw.clone())
+    if parsed is .None && !old_prefs_raw.is_empty() { return false }
+    if parsed is .Some(fields) { prefs_fields = fields.clone(); prefs_missing = false }
+    if prefs_missing { prefs_fields = migrate_seed_fields(instance, now, registered) }
+
+    let merged = Map.new<str, std.json.Value>()
+    if instance.is_object() {
+        for key in keys_of(instance) {
+            if migrate_plain_key(key, registered) || key == "savePastedImagesAsFiles" || key == "saveAllAttachmentsAsFiles" { continue }
+            merged.insert(key.clone(), field(instance, key))
+        }
+    }
+    let flat = migrate_flatten_prefs(prefs_fields, registered)
+    for key in flat.keys_view() { merged.insert(key.clone(), flat.lookup(key) ?? .Null) }
+
+    let changed = false
+    if migrate_last_directory(mut merged, opts.clone(), profile, home.clone(), now) { changed = true }
+    if migrate_theme_preferences(mut merged) { changed = true }
+    if migrate_collapsed(mut merged) { changed = true }
+    if migrate_notifications(mut merged) { changed = true }
+    if migrate_tunnels(mut merged) { changed = true }
+    if migrate_normalize_paths(mut merged, opts.clone(), profile, home.clone()) { changed = true }
+    let (project_changed, orphan_done) = migrate_deterministic_projects(mut merged, opts.clone(), profile, reader.orphan_done)
+    reader.orphan_done = orphan_done
+    if project_changed { changed = true }
+    if migrate_document(mut merged) { changed = true }
+
+    let next_fields = migrate_build_prefs(prefs_fields, merged, now, registered)
+    let next_settings_value = migrate_legacy_settings(merged, next_fields, registered)
+    let next_settings = std.json.format_pretty(next_settings_value.encode()) ?? return false
+    let prefs_doc = std.json.object()
+    prefs_doc.push("version", std.json.Value.from_u64(1))
+    prefs_doc.push("fields", object(next_fields))
+    let next_prefs = std.json.format_pretty(prefs_doc.finish().encode()) ?? return false
+    let write_settings = changed
+    if !write_settings && !prefs_missing { return true }
+    let hidden = migrate_hidden_profile(instance, prefs_fields, next_settings_value, registered)
+    migrate_publish(reader, dev, inode, old_raw, old_prefs_raw, next_settings, next_prefs, write_settings, hidden)
+}

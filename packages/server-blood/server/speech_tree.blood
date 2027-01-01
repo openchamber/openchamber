@@ -50,24 +50,28 @@ priv fn speech_tree_message(error: SpeechTreeError) -> str {
 
 /// The downloads each engine needs, chosen as the Node server chose them.
 priv fn speech_tree_assets(model: str, platform: str, backend: str) -> Vec<SpeechAsset> {
-    let groups: Vec<str> = [platform.clone(), "$platform-$backend"]
-    if model == "holos-uk-v1" { groups.push("ipa"); groups.push("holos-$backend") }
-    else if model == "qwen3-tts-0.6b" { groups.push("qwen-$backend") }
+    let groups: Vec<str> = []
+    if model == "qwen3-tts-0.6b" { groups.push("qwen-$backend") }
     else if model == "supertonic-3" && backend == "onnx" { groups.push("supertonic") }
-    else { return [] }
+    else if model != "holos-uk-v1" { return [] }
+    groups.push(platform.clone())
+    groups.push("$platform-$backend")
     let holos = model == "holos-uk-v1"
-    if !holos && backend == "onnx" { groups.push("holos-onnx") }
+    if holos { groups.push("ipa"); groups.push("holos-$backend") } else if backend == "onnx" { groups.push("holos-onnx") }
     if model == "qwen3-tts-0.6b" && backend == "onnx" { groups.push("tokenizer-$platform") }
     let out: Vec<SpeechAsset> = []
-    for line in SPEECH_TREE_ASSETS.lines() {
-        let part = line.split(" ")
-        if part.len() != 5 || !groups.contains(part[0]) { continue }
-        if !holos {
-            if part[1] == "marisa-trie.whl" { continue }
-            // Holos lists the packages ONNX Runtime itself depends on.
-            if part[0] == "holos-onnx" && !part[1].starts_with("dep") { continue }
+    for group in groups {
+        for line in SPEECH_TREE_ASSETS.lines() {
+            if !line.starts_with(group) { continue }
+            let part = line.split(" ")
+            if part.len() != 5 || part[0] != group { continue }
+            if !holos {
+                if part[1] == "marisa-trie.whl" { continue }
+                // Holos lists the packages ONNX Runtime itself depends on.
+                if part[0] == "holos-onnx" && !part[1].starts_with("dep") { continue }
+            }
+            out.push(SpeechAsset { name: part[1].clone(), bytes: std.num.parse_u64(part[2]) ?? 0, sha256: part[3].clone(), url: part[4].clone() })
         }
-        out.push(SpeechAsset { name: part[1].clone(), bytes: std.num.parse_u64(part[2]) ?? 0, sha256: part[3].clone(), url: part[4].clone() })
     }
     out
 }

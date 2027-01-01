@@ -28,6 +28,8 @@ priv layer ExtCallDoor(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exch
         b.add(http.Method.Post, "/service/call", 1, ext_plan(EXT_CALL_MAX + 65536))?
         b.add(http.Method.Post, "/notifications/outbound", 2, ext_plan(EXT_CALL_MAX + 65536))?
         b.add(http.Method.Get, "/api/*path", 3, ext_plan(0))?
+        b.add(http.Method.Post, "/source-control/outbound", 5, ext_plan(EXT_CALL_MAX + 65536))?
+        b.add(http.Method.Post, "/tracker/outbound", 6, ext_plan(EXT_CALL_MAX + 65536))?
     }
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         if (std.text.from_utf8_slice(req.path()) ?? "").starts_with("/api/") { return if ext_read_refusal(pages, req) is .Some(reply) { .Reply(reply) } else { .Proceed } }
@@ -35,6 +37,7 @@ priv layer ExtCallDoor(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exch
         let bearer = ext_call_bearer(req)
         if bearer.is_empty() { return .Reply(ext_call_text(401, ext_call_error(401, "HANDLE_UNKNOWN", "A bearer is required"))) }
         if req.route_id == EXT_OUTBOUND { if ext_outbound_refusal(pages, bearer) is .Some(reply) { return .Reply(reply) } }
+        else if forge_outbound_route(req.route_id) { if forge_outbound_refusal(pages, bearer, req.route_id == TRACKER_OUTBOUND) is .Some(reply) { return .Reply(reply) } }
         else if pages.with_mutex({ mut p => p.extensions.services.by_token(bearer).is_empty() }) {
             return .Reply(ext_call_text(401, ext_call_error(401, "HANDLE_UNKNOWN", "This service is no longer running."), true))
         }
@@ -45,7 +48,7 @@ priv layer ExtCallDoor(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exch
     }
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let path = std.text.from_utf8_slice(req.path()) ?? ""
-        if path == "/service/call" || path == "/notifications/outbound" { return .Reply(ext_call_text(405, ext_call_error(405, "BAD_METHOD", "Callback routes take POST"))) }
+        if path == "/service/call" || path.ends_with("/outbound") && (path == "/notifications/outbound" || path == "/source-control/outbound" || path == "/tracker/outbound") { return .Reply(ext_call_text(405, ext_call_error(405, "BAD_METHOD", "Callback routes take POST"))) }
         if path.starts_with("/api/") { return .Reply(ext_read_refused(403, "NOT_A_LISTED_READ", "OpenCode access covers the listed reads only.")) }
         .Reply(ext_call_text(404, ext_call_error(404, "NOT_FOUND", "Unknown callback route")))
     }
@@ -68,6 +71,7 @@ priv layer ExtCallWork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
         if raw.len() > EXT_CALL_MAX { return .Reply(ext_call_text(413, ext_call_error(413, "BODY_TOO_LARGE", "The request body is too large"), true)) }
         let .Some(body) = ext_json(raw.to_vec()) else { return .Reply(ext_call_text(400, ext_call_error(400, "BAD_REQUEST", "The request body is not JSON"))) }
         if req.route_id == EXT_OUTBOUND { return .Reply(ext_outbound(pages, ext_call_bearer(req), body)) }
+        if forge_outbound_route(req.route_id) { return .Reply(forge_outbound(pages, ext_call_bearer(req), req.route_id == TRACKER_OUTBOUND, body)) }
         provide { std.sys.Env.Fixed(env.clone()), ExtHost(config, pages, env) } {
             let done = ext_call(config, pages, queue, ext_call_bearer(req), body)
             .Reply(ext_call_text(done.status, done.body))

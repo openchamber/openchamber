@@ -229,17 +229,21 @@ priv fn run_owner(work: Work) -> Done needs { Host } fails { Fail } {
         fail unknown_err()
     }
     audit_start(key)?
-    if work.replay { fail_write(record, conflict_err())? }
+    if work.replay { fail_write(record, false, false, conflict_err())? }
     let result = perform(work) catch { Fail { message, code, status, upstream, kind, extra, body, unapplied } => {
-        fail_write(record, Fail { message, code, status, upstream, kind, extra, body, unapplied })?
+        // An extension tells by its requests whether anything was written.
+        let theirs = work.session.provider.starts_with("ext-")
+        let why = Fail { message, code, status, upstream, kind, extra, body, unapplied }
+        let held = theirs && ext_forge_error(why) != "failed"
+        fail_write(record, theirs, held, why)?
         fail unknown_err()
     } }
     Done { record: complete(record, "succeeded", result, "provider-request")?, replayed: false }
 }
 // Records a refused write and raises what refused it.
-priv fn fail_write(record: std.json.Value, why: Fail) needs { Host } fails { Fail } {
+priv fn fail_write(record: std.json.Value, theirs: bool, unknown: bool, why: Fail) needs { Host } fails { Fail } {
     let status = why.answered()
-    let refused = why.unapplied || !why.local() && status >= 400 && status < 500
+    let refused = if theirs { !unknown } else { why.unapplied || !why.local() && status >= 400 && status < 500 }
     if !refused { complete(record, "outcome-unknown", undef(), "provider-request")?; fail unknown_err() }
     let seen = if why.status >= 400 { why.status } else if why.unapplied { 0 } else { status }
     let result = obj([("failureStatus", if seen >= 400 && seen < 600 { n(seen.to_u64()) } else { undef() }), ("failureCode", text_or_undef(why.code))])

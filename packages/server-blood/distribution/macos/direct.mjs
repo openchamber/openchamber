@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readMachOArchitecture } from '../../../electron/scripts/binary-architecture.mjs';
+import { readBinaryArchitecture } from '../../../electron/scripts/binary-architecture.mjs';
 import { readPinnedOpenCodeServerVersion, verifyOpenCodeServer } from '../../../electron/scripts/opencode-server-staging.mjs';
 import { checkBloodReleasePair } from '../../../../scripts/blood-release-pair.mjs';
 import { checkCli } from '../check-cli.mjs';
@@ -44,7 +44,7 @@ if (action === 'inputs') {
 verify('data');
 accessSync('data/espeak-ng-data/phontab');
 accessSync(`${core}/node`, constants.X_OK);
-assert.equal(readMachOArchitecture(`${core}/node`), arch);
+assert.equal(readBinaryArchitecture(`${core}/node`, 'darwin'), arch);
 const options = { platform: 'darwin', arch, version: readPinnedOpenCodeServerVersion() };
 if (action !== 'inputs') {
   const team = process.env.OC_MAC_TEAM_ID;
@@ -57,7 +57,7 @@ if (action !== 'inputs') {
   assert.equal(hash(cli[0]), hash(cli[1]));
   for (const file of [...cli, 'libexec/server', 'libexec/npm-owner', 'libexec/oc-workflow-vm', 'libexec/oc-workflow-engine',
     ...files('lib'), ...files(core).filter(name => execFileSync('/usr/bin/file', ['-b', name], { encoding: 'utf8' }).startsWith('Mach-O'))]) {
-    assert.equal(readMachOArchitecture(file), arch, file);
+    assert.equal(readBinaryArchitecture(file, 'darwin'), arch, file);
     execFileSync('/usr/bin/codesign', ['--verify', '--strict', ...dryRun ? [] : ['-R', requirement], file]);
     const deps = execFileSync('/usr/bin/otool', ['-L', file], { encoding: 'utf8' }).trimEnd().split('\n').slice(1);
     for (const dep of deps) {

@@ -1,0 +1,335 @@
+namespace ocforge
+
+// Tracker reads, writes, project mapping, preferences, session comments and
+// live summaries, as extension-tracker.ts implements them.
+
+fn etk_identifier_of(ctx: EtkContext, value: str) -> bool {
+    etk_identifier_ok(t(ctx.contribution, "identifier"), value)
+}
+
+fn etk_with_provider(provider: str, item: std.json.Value, instance: str) -> std.json.Value {
+    if !item.is_object() { return item.clone() }
+    let out = with(item.clone(), "provider", s(provider.clone()))
+    if !instance.is_empty() { out = with(out, "instance", s(instance.clone())) }
+    if has(item, "parent") {
+        out = with(out, "parent", etk_with_provider(provider.clone(), g(item, "parent"), instance.clone()))
+    }
+    if has(item, "children") && g(item, "children").is_array() {
+        let rows: Vec<std.json.Value> = []
+        for child in arr(g(item, "children")) { rows.push(etk_with_provider(provider.clone(), child, instance.clone())) }
+        out = with(out, "children", list(rows))
+    }
+    out
+}
+
+fn etk_summary_of(provider: str, item: std.json.Value, instance: str) -> std.json.Value {
+    let summary = item.clone()
+    for field in ["description", "comments", "children", "childrenMore"] { summary = without(summary, field) }
+    etk_with_provider(provider, summary, instance)
+}
+
+fn etk_key_site(key: str) -> str {
+    match (try key.find("\0")).ok() {
+        .Some(i) => cut(key, 0, i),
+        .None => "",
+    }
+}
+
+fn etk_list_none() -> std.json.Value {
+    obj([("items", list([])), ("cursor", .Null), ("hasMore", b(false))])
+}
+
+fn etk_connected_none() -> std.json.Value { obj([("connected", b(true)), ("items", list([])), ("cursor", .Null), ("hasMore", b(false))]) }
+
+fn etk_connected_data(data: std.json.Value) -> std.json.Value {
+    if !data.is_object() { return obj([("connected", b(false))]) }
+    let out = obj([("connected", b(true))])
+    for key in names(data) { out = with(out, key, g(data, key)) }
+    out
+}
+
+fn etk_javascript_string(v: std.json.Value) -> str {
+    if gone(v) { return "" }
+    if is_text(v) { return text(v) }
+    if v.as_bool() is .Some(x) { return if x { "true" } else { "false" } }
+    show(v)
+}
+
+fn etk_loose_trim(v: std.json.Value) -> str { trim(etk_javascript_string(v)) }
+
+fn etk_list_input_field(input: std.json.Value, key: str) -> std.json.Value {
+    if has(input, key) { g(input, key) } else { undef() }
+}
+
+fn etk_list_item(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let query_raw = etk_list_input_field(input, "query")
+    let cursor_raw = etk_list_input_field(input, "cursor")
+    let state_raw = g(input, "state")
+    let state = if gone(state_raw) { "open".clone() } else { etk_javascript_string(state_raw) }
+    let people_raw = g(input, "people")
+    let people = if gone(people_raw) { "any".clone() } else { etk_javascript_string(people_raw) }
+    let priority_raw = g(input, "priority")
+    let priority = if gone(priority_raw) { "all".clone() } else { etk_javascript_string(priority_raw) }
+    let container_raw = g(input, "containerId")
+    let container: std.json.Value = if gone(container_raw) { .Null } else { container_raw.clone() }
+    let saved_filter = g(input, "savedFilter")
+    let expected_account: std.json.Value = if is_text(g(input, "account")) { g(input, "account") } else { .Null }
+    let instance = g(input, "instance")
+    let site = etk_site_arg(ctx.clone(), instance)?
+    let direct = etk_direct_identifier(ctx.clone(), query_raw.clone(), site.clone())
+    if direct is .Some(direct_value) && direct_value.linked {
+        let same_site = !expected_account.is_null() && {
+            let site_of_key = etk_key_site(text(expected_account))
+            let effective = if site_of_key.is_empty() { direct_value.instance.clone() } else { s(site_of_key) }
+            same_text(effective, direct_value.instance)
+        }
+        let chosen: std.json.Value = if same_site { expected_account.clone() } else { std.json.Value.Null }
+        let sender = etk_resolve_sender(ctx.clone(), direct_value.instance.clone(), chosen, false)?
+        let Some(one) = sender else { return obj([("connected", b(false))]) }
+        if one.instance != text(direct_value.instance) { return etk_connected_none() }
+        let data = etk_sender_send(ctx.clone(), one.clone(), "items.get", obj([("id", s(direct_value.identifier.clone()))]))?
+        let item = g(data, "item")
+        if item.is_object() {
+            let summary = etk_summary_of(ctx.id, item.clone(), one.instance.clone())
+            return obj([("connected", b(true)), ("items", list([summary])), ("cursor", .Null), ("hasMore", b(false))])
+        }
+        return etk_connected_none()
+    }
+    let sender = etk_sender_on(ctx.clone(), site.clone(), expected_account.clone(), false)?
+    let Some(one) = sender else { return obj([("connected", b(false))]) }
+    if direct is .Some(direct_value) {
+        let data = etk_sender_send(ctx.clone(), one.clone(), "items.get", obj([("id", s(direct_value.identifier.clone()))]))?
+        let item = g(data, "item")
+        if item.is_object() {
+            let summary = etk_summary_of(ctx.id, item.clone(), one.instance.clone())
+            return obj([("connected", b(true)), ("items", list([summary])), ("cursor", .Null), ("hasMore", b(false))])
+        }
+        if is_text(site) && !text(site).is_empty() { return etk_connected_none() }
+    }
+    let request = obj([])
+    if !is_undef(query_raw) { request = with(request, "query", query_raw.clone()) }
+    if !is_undef(cursor_raw) { request = with(request, "cursor", cursor_raw.clone()) }
+    request = with(request, "state", s(state))
+    request = with(request, "people", s(people))
+    request = with(request, "priority", s(priority))
+    request = with(request, "containerId", container)
+    if truthy(saved_filter) { request = with(request, "savedFilter", saved_filter) }
+    let data = etk_sender_send(ctx.clone(), one.clone(), "items.list", request)?
+    let items: Vec<std.json.Value> = []
+    for row in arr(g(data, "items")) { items.push(etk_with_provider(ctx.id.clone(), row, one.instance.clone())) }
+    obj([("connected", b(true)), ("items", list(items)), ("cursor", g(data, "cursor")), ("hasMore", g(data, "hasMore"))])
+}
+
+pub fn etk_list(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    etk_list_item(ctx, input)?
+}
+
+pub fn etk_get(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let instance = g(input, "instance")
+    let site = etk_site_arg(ctx.clone(), instance)?
+    let query = g(input, "id")
+    let direct = etk_direct_identifier(ctx.clone(), query.clone(), site.clone())
+    let routed: Option<EtkDirect> = if direct is .Some(direct_value) && direct_value.linked { .Some(direct_value) } else { .None }
+    let id_value = s(text(query))
+    let target_site = site
+    if routed is .Some(route) {
+        id_value = s(route.identifier.clone())
+        target_site = route.instance
+    }
+    let served = etk_forward_on(ctx.clone(), "items.get", obj([("id", id_value)]), target_site, .Null)?
+    let Some(one) = served else { return obj([("connected", b(false))]) }
+    let item = g(one.data, "item")
+    obj([("connected", b(true)), ("item", etk_with_provider(ctx.id, item, one.site))])
+}
+
+pub fn etk_update_state(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let site = etk_site_arg(ctx.clone(), g(input, "instance"))?
+    let request = obj([("id", g(input, "id")), ("stateId", g(input, "stateId"))])
+    let served = etk_forward_on(ctx.clone(), "items.updateState", request, site, .Null)?
+    let Some(one) = served else { return obj([("connected", b(false))]) }
+    let item = g(one.data, "item")
+    obj([("connected", b(true)), ("item", etk_with_provider(ctx.id, item, one.site))])
+}
+
+pub fn etk_comments_create(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let raw_identifier = g(input, "identifier")
+    let trimmed_identifier = if is_text(raw_identifier) { trim(text(raw_identifier)).upper() } else { "" }
+    let comment_body = if is_text(g(input, "body")) { text(g(input, "body")) } else { "" }
+    if trimmed_identifier.is_empty() || trim(comment_body).is_empty() {
+        fail err("identifier and body are required", "INVALID", 400)
+    }
+    if !etk_identifier_of(ctx.clone(), trimmed_identifier.clone()) {
+        fail err("identifier is not a ${ctx.label} identifier", "INVALID", 400)
+    }
+    let expected_account: std.json.Value = if is_text(g(input, "account")) { g(input, "account") } else { .Null }
+    let site = etk_site_arg(ctx.clone(), g(input, "instance"))?
+    let data = etk_forward_as(ctx.clone(), "comments.create", obj([("identifier", s(trimmed_identifier)), ("body", s(comment_body))]), site, expected_account)?
+    if !data.is_object() { return obj([("connected", b(false))]) }
+    obj([("connected", b(true)), ("comment", g(data, "comment"))])
+}
+
+pub fn etk_states(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let site = etk_site_arg(ctx.clone(), g(input, "instance"))?
+    let data = etk_forward_as(ctx, "states.list", obj([("containerId", g(input, "containerId"))]), site, .Null)?
+    etk_connected_data(data)
+}
+
+pub fn etk_filters(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let expected: std.json.Value = if is_text(g(input, "account")) { g(input, "account") } else { .Null }
+    let data = etk_forward_as(ctx, "filters.list", obj([]), .Null, expected)?
+    etk_connected_data(data)
+}
+
+fn etk_mapping_view(ctx: EtkContext, data: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let mapping = etk_accounts_mapping(ctx.id.clone())?
+    let paths = g(mapping, "containerProjectPaths")
+    let rows: Vec<std.json.Value> = []
+    for container in arr(g(data, "containers")) {
+        let id = t(container, "id")
+        let path_value: std.json.Value = if paths.is_object() && has(paths, id) && !gone(g(paths, id)) { g(paths, id) } else { .Null }
+        rows.push(with(container.clone(), "projectPath", path_value))
+    }
+    obj([("connected", b(true)), ("defaultProjectPath", g(mapping, "defaultProjectPath")), ("containers", list(rows))])
+}
+
+pub fn etk_mapping_get(ctx: EtkContext) -> std.json.Value needs { Host } fails { Fail } {
+    let data = etk_forward_as(ctx.clone(), "containers.list", obj([]), .Null, .Null)?
+    if !data.is_object() { return obj([("connected", b(false))]) }
+    etk_mapping_view(ctx, data)?
+}
+
+fn etk_mapping_paths(input: std.json.Value) -> std.json.Value {
+    let rows: Vec<(str, std.json.Value)> = []
+    let raw = g(input, "containerProjectPaths")
+    if raw.is_object() {
+        for key in names(raw) {
+            let value = g(raw, key)
+            if is_text(value) && !trim(text(value)).is_empty() { rows.push((key.clone(), value.clone())) }
+        }
+    }
+    obj(rows)
+}
+
+fn etk_mapping_default(input: std.json.Value) -> std.json.Value {
+    let value = g(input, "defaultProjectPath")
+    if is_text(value) && !trim(text(value)).is_empty() { return value }
+    .Null
+}
+
+pub fn etk_mapping_set(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    etk_require_live(ctx.clone())?
+    let paths = etk_mapping_paths(input.clone())
+    if !etk_connected_now(ctx.clone())? { return obj([("connected", b(false))]) }
+    let default_path = etk_mapping_default(input)
+    let _ = etk_accounts_set_mapping(ctx.id.clone(), default_path, paths)?
+    let data = etk_forward_as(ctx.clone(), "containers.list", obj([]), .Null, .Null)?
+    if !data.is_object() { return obj([("connected", b(false))]) }
+    etk_mapping_view(ctx, data)?
+}
+
+pub fn etk_preferences_get(ctx: EtkContext) -> std.json.Value needs { Host } fails { Fail } {
+    etk_accounts_preferences(ctx.id.clone())?
+}
+
+pub fn etk_preferences_set(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    etk_require_live(ctx.clone())?
+    let enabled = g(input, "sessionComments").as_bool() == .Some(true)
+    etk_accounts_set_preferences(ctx.id.clone(), enabled)?
+}
+
+fn etk_skip(reason: str) -> std.json.Value {
+    obj([("connected", b(true)), ("posted", b(false)), ("skipped", s(reason))])
+}
+
+pub fn etk_post_once(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let kind = etk_loose_trim(g(input, "kind"))
+    let session_id = etk_loose_trim(g(input, "sessionId"))
+    let known = kind == "started" || kind == "completed" || kind == "failure"
+    if !known || session_id.is_empty() { fail err("kind and sessionId are required", "INVALID", 400) }
+    let stored = etk_accounts_read(ctx.clone())?
+    if !ctx.service_login.is_object() && !etk_current_account(stored.clone()).is_object() {
+        return obj([("connected", b(false))])
+    }
+    let preferences = etk_accounts_preferences(ctx.id.clone())?
+    if !flag(preferences, "sessionComments") { return etk_skip("disabled".clone()) }
+    let existing = etk_accounts_session_record(ctx.id.clone(), session_id.clone())?
+    if existing.is_object() && g(existing, kind.clone()).as_bool() == .Some(true) { return etk_skip("already-posted".clone()) }
+    if kind != "started" && !(existing.is_object() && g(existing, "started").as_bool() == .Some(true)) { return etk_skip("not-started".clone()) }
+    let explicit_site = etk_site_arg(ctx.clone(), g(input, "instance"))?
+    if kind != "started" && !(existing.is_object() && truthy(g(existing, "instance"))) { return etk_skip("instance-unknown".clone()) }
+    let destination: std.json.Value = .Null
+    if existing.is_object() && has(existing, "instance") && !gone(g(existing, "instance")) {
+        destination = g(existing, "instance")
+    } else if !gone(explicit_site) {
+        destination = explicit_site
+    } else {
+        let current = etk_current_account(stored.clone())
+        if current.is_object() { destination = g(current, "instance") }
+    }
+    let identifier = etk_loose_trim(g(input, "identifier")).upper()
+    if identifier.is_empty() && existing.is_object() && truthy(g(existing, "identifier")) { identifier = t(existing, "identifier") }
+    if identifier.is_empty() { fail err("identifier is required", "INVALID", 400) }
+    if !etk_identifier_of(ctx.clone(), identifier.clone()) { fail err("identifier is not a ${ctx.label} identifier", "INVALID", 400) }
+    let session_origin = etk_read_session_origin(g(input, "sessionOrigin"))
+    if session_origin.is_empty() && existing.is_object() && truthy(g(existing, "sessionOrigin")) { session_origin = t(existing, "sessionOrigin") }
+    if !etk_is_public_session_origin(s(session_origin.clone())) { return etk_skip("origin-not-public".clone()) }
+    let sender_option = match try etk_resolve_sender(ctx.clone(), destination.clone(), .Null, true) {
+        .Ok(value) => value,
+        .Err(why) => {
+            if why.status == 409 && why.code == "INSTANCE_NOT_CONNECTED" { return etk_skip("account-not-connected".clone()) }
+            fail why
+        },
+    }
+    let Some(sender) = sender_option else { return obj([("connected", b(false))]) }
+    let sender_site = sender.instance.clone()
+    if !destination.is_null() && sender_site != text(destination) { return etk_skip("other-server".clone()) }
+    let session_url = etk_session_open_url(s(session_id.clone()), s(session_origin.clone()))
+    let body = etk_status_comment(kind.clone(), session_url)
+    let answer = etk_sender_send(ctx.clone(), sender, "comments.create", obj([("identifier", s(identifier.clone())), ("body", s(body))]))?
+    let comment = g(answer, "comment")
+    if !comment.is_object() { return etk_skip("issue-not-found".clone()) }
+    let started = (existing.is_object() && g(existing, "started").as_bool() == .Some(true)) || kind == "started"
+    let completed = (existing.is_object() && g(existing, "completed").as_bool() == .Some(true)) || kind == "completed"
+    let failure = (existing.is_object() && g(existing, "failure").as_bool() == .Some(true)) || kind == "failure"
+    let record = obj([("instance", s(sender_site.clone())), ("identifier", s(identifier.clone())), ("sessionOrigin", s(session_origin.clone())),
+        ("started", b(started)), ("completed", b(completed)), ("failure", b(failure))])
+    if Host.recall(etk_gone_key(ctx.guest_id.clone())).is_none() {
+        let _ = etk_accounts_write_session_record(ctx.id.clone(), session_id, record)?
+    }
+    obj([("connected", b(true)), ("posted", b(true)), ("commentId", g(comment, "id"))])
+}
+
+pub fn etk_session_status_post(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let key = "${etk_javascript_string(g(input, "sessionId"))}:${etk_javascript_string(g(input, "kind"))}"
+    let lock = "ext-tracker:session:${ctx.id}:$key"
+    Host.enter(lock.clone())
+    defer Host.leave(lock)
+    etk_post_once(ctx, input)?
+}
+
+pub fn etk_live_summaries(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let site = etk_site_arg(ctx.clone(), g(input, "instance"))?
+    let raw_identifiers = g(input, "identifiers")
+    if !raw_identifiers.is_array() {
+        let what = if raw_identifiers.is_null() { "null" } else { "undefined" }
+        fail Fail { message: "Cannot read properties of $what (reading 'length')", code: "", status: 0, kind: "internal" }
+    }
+    let identifiers: Vec<std.json.Value> = arr(raw_identifiers)
+    let items: Vec<std.json.Value> = []
+    let index: u64 = 0
+    while index < identifiers.len() {
+        let end = std.num.min(index + 50, identifiers.len())
+        let chunk: Vec<std.json.Value> = []
+        for i in index..end { chunk.push(identifiers[i].clone()) }
+        let served = etk_forward_on(ctx.clone(), "items.liveSummaries", obj([("identifiers", list(chunk))]), site.clone(), .Null)?
+        let Some(one) = served else { return obj([("connected", b(false))]) }
+        site = s(one.site.clone())
+        for row in arr(g(one.data, "items")) { items.push(row.clone()) }
+        index = end
+    }
+    obj([("connected", b(true)), ("items", list(items))])
+}
+
+fn same_text(a: std.json.Value, b: std.json.Value) -> bool {
+    is_text(a) && is_text(b) && text(a) == text(b)
+}
