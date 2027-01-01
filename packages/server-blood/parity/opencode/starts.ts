@@ -9,7 +9,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { PASSWORD, SERVER_ID } from '../fixtures.ts';
+import { PASSWORD } from '../fixtures.ts';
 
 const args = process.argv.slice(2);
 const at = args.indexOf('--runs');
@@ -66,7 +66,7 @@ async function start(name: string, dir: string): Promise<Times> {
     const launcher = path.join(place, 'bin/openchamber-server');
     command = [existsSync(launcher) ? launcher : path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, { OPENCHAMBER_VERSION: '2.12.1', LD_LIBRARY_PATH: `${place}/libexec/lib:${place}/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1',
-      OPENCHAMBER_LOCAL_OPENCODE_DISCOVER: '1', OPENCHAMBER_LOCAL_SERVER_ID: SERVER_ID, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: PASSWORD,
+      OPENCHAMBER_LOCAL_OPENCODE_DISCOVER: '1', OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: PASSWORD,
       OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist` });
   } else {
     command = ['/usr/bin/node', path.join(old, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];

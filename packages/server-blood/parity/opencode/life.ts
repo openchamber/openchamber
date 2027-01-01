@@ -8,7 +8,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { PASSWORD, seedFiles, SERVER_ID } from '../fixtures.ts';
+import { PASSWORD, seedFiles } from '../fixtures.ts';
 import { pluginKeyFile, seedFiles as extensionFiles, withFiles } from '../extensions/fixtures.ts';
 
 const [checkout = '', binary = '', out = '', ...rest] = process.argv.slice(2);
@@ -503,7 +503,7 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
     }
     command = [path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, { OPENCHAMBER_VERSION: version, LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_OPENCODE_DISCOVER: '1',
-      OPENCHAMBER_LOCAL_SERVER_ID: SERVER_ID, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: PASSWORD, OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist` });
+      OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: PASSWORD, OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist` });
   } else {
     // The command line refuses to start without a program, the server itself does not.
     command = ['/usr/bin/node', ...(life.absent ? [path.join(old, 'packages/web/build/server/index.js')] : [path.join(old, 'packages/web/build/bin/cli.js'), 'serve', '--foreground']), '--host', '127.0.0.1', '--port', String(port)];
