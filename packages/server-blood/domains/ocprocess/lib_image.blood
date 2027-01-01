@@ -159,7 +159,7 @@ priv fn spawn(cmd: std.sys.Command, secret: str, move lock: Option<ocdirlock.Hel
         for arg in cmd.args { prepared.args.push(arg.clone()) }
         prepared.program = "/bin/sh"
     }
-    let process = std.sys.spawn_io(prepared, options) ?? fail .Spawn
+    let process = std.sys.spawn_io(prepared, options) catch { std.sys.IoError { kind, .. } => { fail .Refused { kind } } }
     errdefer std.sys.IoChild.abort(move process)
     if !launch.is_empty() { owner_save(lock, cmd.cwd, secret, launch, 0, process.pid().to_u64())? }
     let group = Vec.new_linear<std.sys.IoChild>()
@@ -270,6 +270,41 @@ pub fn electron_launch(binary: str) -> bool {
     (std.os.target() is .Linux) && binary.ends_with("/resources/opencode-server/launch")
 }
 
+// Windows limits a whole command line to 32767 UTF-16 units and one variable to as many. Linux takes 128 KB in one
+// argument or variable. Neither limits all variables together this low. The plugin sources have outgrown one of
+// either, so they come in parts, and the loader removes the parts before OpenCode runs and starts children of its own.
+priv const PRELOAD_PART: u64 = 30000
+priv const PRELOAD_LOADER: str = "import {gunzipSync} from 'node:zlib';let all='';for(let i=0;;i++){const name='OPENCHAMBER_PRELOAD_'+i,part=process.env[name];if(part===undefined)break;delete process.env[name];all+=part}await import('data:text/javascript;base64,'+gunzipSync(Buffer.from(all,'base64')).toString('base64'))"
+
+priv fn preload_args() -> Vec<str> {
+    ["--import", "data:text/javascript;base64,${std.enc.base64_str(std.bytes.of_str(PRELOAD_LOADER), .Standard)}"]
+}
+
+/// The variables that carry `preload`.
+pub fn preload_lines(preload: str) -> Vec<str> {
+    if preload.is_empty() { return [] }
+    let compressed: Vec<u8> = []
+    let _ = std.compress.gzip.compress_into(preload, mut compressed)
+    let data = std.enc.base64_str(compressed, .Standard)
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < data.len() {
+        let end = std.num.min(at + PRELOAD_PART, data.len())
+        out.push("OPENCHAMBER_PRELOAD_${out.len()}=${data[at..end]}")
+        at = end
+    }
+    out
+}
+
+/// The command line Windows gets for the OpenCode in `folder`. The server tests it with every plugin of ours.
+pub fn windows_line(folder: str, plugin: RetryPlugin) -> str {
+    let cmd = std.sys.command("$folder/node.exe")
+    if !plugin.preload.is_empty() { cmd.args = preload_args() }
+    cmd.args.push("$folder/serve.mjs")
+    for arg in serve_args(true, plugin.hostname, "${plugin.port}") { cmd.args.push(arg.clone()) }
+    std.sys.win_command_line_for(cmd)
+}
+
 /// Starts the child without waiting for its port, so the caller can give up between two calls of `listening`.
 /// `port` is 0 until `listening` returned true.
 /// `user` is the environment of an OpenCode that works in the user's own home. Without it the child gets
@@ -296,18 +331,8 @@ pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, co
         "$dir/node"
     } else if node { "/usr/bin/node" } else { binary.clone() })
     if node && !direct { for arg in plugin.node_args { cmd.args.push(arg.clone()) } }
-    if node && !plugin.preload.is_empty() {
-        cmd.args.push("--import")
-        let source = if direct {
-            // CreateProcess limits the entire command line to 32767 UTF-16
-            // units. The pinned plugin sources together can exceed that.
-            let compressed:Vec<u8> = []
-            let _ = std.compress.gzip.compress_into(plugin.preload,mut compressed)
-            let data = std.enc.base64_str(compressed,.Standard)
-            "import {gunzipSync} from 'node:zlib';await import('data:text/javascript;base64,'+gunzipSync(Buffer.from('$data','base64')).toString('base64'))"
-        } else { plugin.preload.clone() }
-        cmd.args.push("data:text/javascript;base64,${std.enc.base64_str(std.bytes.of_str(source),.Standard)}")
-    }
+    if node && !plugin.preload.is_empty() { for arg in preload_args() { cmd.args.push(arg.clone()) } }
+    // The preload has no part in the length of this line, see `windows_line`.
     if node { cmd.args.push(if direct { "$folder/serve.mjs" } else { binary.clone() }) }
     if windows && plugin.hostname != "127.0.0.1" { fail .Invalid }
     for arg in serve_args(windows, plugin.hostname, "${plugin.port}") { cmd.args.push(arg.clone()) }
@@ -318,15 +343,18 @@ pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, co
         if electron_launch(binary) && !plugin.preload.is_empty() {
             // The Desktop launcher places all arguments after serve.mjs. Import
             // before Core, then remove the option before Core starts children.
-            preload_option(mut env, plugin.preload)
+            preload_option(mut env, PRELOAD_LOADER)
         }
+        if node || electron_launch(binary) { for line in preload_lines(plugin.preload) { env.push(line.clone()) } }
         cmd.env = .Some(move env)
         let child = spawn(cmd, secret, .Some(move held), launch, plugin.folder)?
         child.hostname = plugin.hostname.clone()
         return move child
     }
     if !user.is_empty() {
-        cmd.env = .Some(windows_managed(windows_directory()?, user, plugin, config_file.replace("/", "\\"), secret))
+        let env = windows_managed(windows_directory()?, user, plugin, config_file.replace("/", "\\"), secret)
+        if direct { for line in preload_lines(plugin.preload) { env.push(line.clone()) } }
+        cmd.env = .Some(move env)
         return spawn(cmd, secret, .Some(open_profile(profile)?), launch)?
     }
     if !plugin.variables.is_empty() { fail .Invalid }
@@ -335,6 +363,7 @@ pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, co
     for line in own {
         if line.starts_with("OPENCODE_") || line.starts_with("OPENCHAMBER_") { env.push(line.clone()) }
     }
+    if direct { for line in preload_lines(plugin.preload) { env.push(line.clone()) } }
     cmd.env = .Some(move env)
     spawn(cmd, secret, .Some(open_profile(profile)?), launch)?
 }
