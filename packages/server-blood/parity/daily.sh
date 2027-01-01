@@ -9,7 +9,7 @@ accept=
 if [[ ${1:-} == --accept ]]; then accept=1; shift; fi
 group=${1:-settings}
 # This group keeps connections and time of its own, so it runs the built server.
-if [[ $group == sessions || $group == knowledge ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
+if [[ $group == sessions || $group == knowledge || $group == leads ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
 [[ -s cases/$group.jsonl || -n ${PARITY_RECORD:-} ]] || { echo "No recorded requests for $group" >&2; exit 2; }
 if [[ $group == quota ]]; then
   # This group is about what the server asks others, so it needs real connections: one Blood server, a

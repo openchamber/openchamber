@@ -17,6 +17,8 @@ export type Control =
   // The next `times` requests that match answer this. `hang` keeps them waiting instead.
   | { do: 'answer'; match: string; status?: number; body?: Json; times?: number; hang?: boolean; delay?: number }
   | { do: 'set'; path: string; body: Json }
+  // Background work OpenCode lists. A shell nobody lists is gone.
+  | { do: 'jobs'; jobs: { id: string; kind: string; sessionID: string; status?: string; command?: string; title?: string; childSessionID?: string }[] }
   | { do: 'stream'; open: boolean };
 
 const model = (id: string, name: string, more: Doc = {}) => ({ id, modelID: id, providerID: 'stub', name, enabled: true, status: 'active', package: '@ai-sdk/openai-compatible',
@@ -28,6 +30,9 @@ const agents = [{ id: 'build', name: 'build', mode: 'primary', hidden: false, pe
 const answer = (status: number, body?: unknown) => (body === undefined ? new Response(null, { status }) : Response.json(body, { status }));
 
 export function startOpenCode(known: string[] = ['/p/project']) {
+  let ahead = 0;
+  const clock = () => Date.now() + ahead;
+  let jobs: Doc[] = [];
   const log: Sent[] = [];
   const chats = new Map<string, Chat>();
   const messages = new Map<string, Message[]>();
@@ -50,7 +55,7 @@ export function startOpenCode(known: string[] = ['/p/project']) {
   const counts = new Map<string, number>();
   const next = (prefix: string) => { const count = (counts.get(prefix) ?? 0) + 1; counts.set(prefix, count); return `${prefix}_stub${String(count).padStart(8, '0')}`; };
   const where = (directory: string) => ({ directory, project: { id: `project-${directory.split('/').at(-1)}`, directory } });
-  const emit = (type: string, data: Json, directory?: string, created = Date.now()) => {
+  const emit = (type: string, data: Json, directory?: string, created = clock()) => {
     const event = { id: next('evt'), created, type, ...(directory ? { location: { directory } } : {}), data };
     for (const reader of readers) try { reader.enqueue(text.encode(`data: ${JSON.stringify(event)}\n\n`)); } catch { readers.delete(reader); }
   };
@@ -58,7 +63,7 @@ export function startOpenCode(known: string[] = ['/p/project']) {
   const listOf = (id: string) => { const list = messages.get(id) ?? []; messages.set(id, list); return list; };
   const begin = (id: string) => {
     if (active.has(id)) return;
-    const at = Date.now();
+    const at = clock();
     active.set(id, at);
     const chat = chats.get(id);
     if (chat) chat.time.busy = at;
@@ -70,14 +75,14 @@ export function startOpenCode(known: string[] = ['/p/project']) {
     const tokens = { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } };
     const used = (chat?.model ?? { providerID: 'stub', id: 'alpha' }) as Json;
     emit('session.step.started', { sessionID: id, assistantMessageID: messageID, agent: chat?.agent ?? 'build', model: used }, directoryOf(id));
-    const at = Date.now();
+    const at = clock();
     listOf(id).push({ id: messageID, type: 'assistant', agent: chat?.agent ?? 'build', model: used, content: [{ type: 'text', id: next('txt'), text: words }], finish: 'stop', cost: 0.5, tokens, time: { created: at, completed: at } });
     emit('session.text.ended', { sessionID: id, assistantMessageID: messageID, ordinal: 0, text: words }, directoryOf(id));
     emit('session.step.ended', { sessionID: id, assistantMessageID: messageID, finish: 'stop', cost: 0.5, tokens }, directoryOf(id));
   };
   const end = (id: string, outcome: string, reason = 'user') => {
     if (!active.delete(id)) return;
-    const at = Date.now();
+    const at = clock();
     const chat = chats.get(id);
     if (chat) { chat.time.idle = at; chat.time.updated = at; chat.outcome = outcome; }
     listOf(id).push({ id: next('idl'), type: 'idle', outcome, time: { created: at } });
@@ -97,7 +102,7 @@ export function startOpenCode(known: string[] = ['/p/project']) {
     deliver(id, item);
   };
   const make = (input: Doc): Chat => {
-    const at = Date.now();
+    const at = clock();
     const id = typeof input.id === 'string' ? input.id : next('ses');
     const place = (input.location as { directory?: string } | undefined)?.directory ?? (typeof input.directory === 'string' ? input.directory : known[0] ?? '/p/project');
     const { directory: _d, time, ...rest } = input;
@@ -129,7 +134,7 @@ export function startOpenCode(known: string[] = ['/p/project']) {
         if (body.metadata !== undefined) { chat.metadata = body.metadata; emit('session.metadata.updated', { sessionID: id, metadata: body.metadata }, directory); }
         if (body.permissions !== undefined) chat.permissions = body.permissions;
         if (typeof body.archived === 'boolean') {
-          if (body.archived) chat.time.archived = Date.now(); else delete chat.time.archived;
+          if (body.archived) chat.time.archived = clock(); else delete chat.time.archived;
           emit(body.archived ? 'session.archived' : 'session.unarchived', { sessionID: id }, directory);
         }
         return answer(204);
@@ -151,26 +156,26 @@ export function startOpenCode(known: string[] = ['/p/project']) {
         const messageID = naming(body.id);
         const told = typeof body.id === 'string' ? body.id : messageID;
         const { id: _id, delivery: _way, resume: _resume, ...payload } = body;
-        const message: Message = { id: messageID, type: 'user', text: '', ...payload, time: { created: Date.now() } } as Message;
+        const message: Message = { id: messageID, type: 'user', text: '', ...payload, time: { created: clock() } } as Message;
         if ([...listOf(id), ...inbox.get(id) ?? []].some((entry) => entry.id === messageID)) return answer(200, { data: { id: told, sessionID: id } });
         admit(id, message, payload);
-        return answer(200, { data: { id: told, sessionID: id, type: 'user', data: payload, delivery: body.delivery ?? 'steer', timeCreated: Date.now() } });
+        return answer(200, { data: { id: told, sessionID: id, type: 'user', data: payload, delivery: body.delivery ?? 'steer', timeCreated: clock() } });
       }
       case 'synthetic': {
         const messageID = naming(body.id);
-        const message = { ...body, id: messageID, type: 'synthetic', time: { created: Date.now() } } as Message;
+        const message = { ...body, id: messageID, type: 'synthetic', time: { created: clock() } } as Message;
         if (body.resume === false && !active.has(id)) listOf(id).push(message); else admit(id, message, body);
         return answer(200, { data: { id: messageID } });
       }
       case 'compact': {
         const messageID = typeof body.id === 'string' ? body.id : next('msg');
-        admit(id, { id: messageID, type: 'compaction', time: { created: Date.now() } }, {});
+        admit(id, { id: messageID, type: 'compaction', time: { created: clock() } }, {});
         return answer(200, { data: { id: messageID, sessionID: id, type: 'compaction' } });
       }
       case 'interrupt': { const runs = active.has(id); if (runs) end(id, 'interrupted'); return answer(200, { interrupted: runs }); }
       case 'model': chat.model = body.model; emit('session.model.switched', { sessionID: id, model: body.model as Json }, directory); return answer(204);
       case 'agent': chat.agent = body.agent; emit('session.agent.switched', { sessionID: id, agent: body.agent as Json }, directory); return answer(204);
-      case 'view': chat.time.viewed = typeof body.idle === 'number' ? body.idle : Date.now(); emit('session.viewed', { sessionID: id, idle: chat.time.viewed }, directory); return answer(204);
+      case 'view': chat.time.viewed = typeof body.idle === 'number' ? body.idle : clock(); emit('session.viewed', { sessionID: id, idle: chat.time.viewed }, directory); return answer(204);
       case 'move': chat.location = { directory: String((body.location as Doc | undefined)?.directory ?? body.directory ?? directory) }; emit('session.moved', { sessionID: id, location: chat.location, projectID: chat.projectID as string }, directory); return answer(204);
       case 'fork': {
         const copy = make({ title: chat.title, location: chat.location, agent: chat.agent, model: chat.model, metadata: chat.metadata, permissions: chat.permissions, fork: { sessionID: id, boundary: (body.boundary ?? { type: 'end' }) as Json } });
@@ -200,6 +205,16 @@ export function startOpenCode(known: string[] = ['/p/project']) {
     const wrapped = (data: unknown) => answer(200, { location, data });
     if (path === '/api/info' || path === '/api/health') return answer(200, { healthy: true, version: '2.7.0', pid: 1 });
     if (path === '/api/location') return answer(200, location);
+    if (path === '/api/experimental/job') {
+      const of = url.searchParams.get('sessionID');
+      const state = url.searchParams.get('status');
+      const under = (id: string): boolean => id === of || Boolean(chats.get(id)?.parentID && under(chats.get(id)?.parentID as string));
+      return wrapped(jobs.filter((job) => (!of || under(job.sessionID as string)) && (!state || job.status === state)));
+    }
+    if (method === 'GET' && path.startsWith('/api/shell/')) {
+      const job = jobs.find((item) => item.kind === 'shell' && item.id === decodeURIComponent(path.slice(11)));
+      return job ? wrapped({ id: job.id, status: job.status, file: `/p/tmp/${job.id}.out`, command: job.command }) : answer(404, { _tag: 'ShellNotFoundError', message: 'Shell not found' });
+    }
     if (path === '/api/session/active') return answer(200, { data: Object.fromEntries([...active.keys()].map((id) => [id, { type: 'running' }])) });
     if (path === '/api/session') {
       if (method === 'POST') { const chat = make(body); created(chat); return answer(200, { data: chat }); }
@@ -263,7 +278,7 @@ export function startOpenCode(known: string[] = ['/p/project']) {
       case 'compact': {
         emit('session.compaction.started', { sessionID: act.id, reason: 'manual' }, directoryOf(act.id));
         const outcome = act.outcome ?? 'succeeded';
-        if (outcome === 'succeeded') listOf(act.id).push({ id: next('msg'), type: 'compaction', status: 'completed', reason: 'manual', summary: 'Summary', time: { created: Date.now() } });
+        if (outcome === 'succeeded') listOf(act.id).push({ id: next('msg'), type: 'compaction', status: 'completed', reason: 'manual', summary: 'Summary', time: { created: clock() } });
         emit(outcome === 'succeeded' ? 'session.compaction.ended' : 'session.compaction.failed', { sessionID: act.id, reason: 'manual', text: 'Summary' }, directoryOf(act.id));
         end(act.id, outcome);
         return;
@@ -271,8 +286,9 @@ export function startOpenCode(known: string[] = ['/p/project']) {
       case 'emit': emit(act.type, act.data, act.directory, act.created); return;
       case 'answer': rules.push({ ...act, left: act.times ?? 1 }); return;
       case 'set': fixed.set(act.path, act.body); return;
+      case 'jobs': jobs = act.jobs.map((job) => ({ status: 'running', time: { started: clock() }, ...job })); emit('experimental.job.updated', {}); return;
       case 'stream': streaming = act.open; if (!act.open) for (const reader of readers) { readers.delete(reader); try { reader.close(); } catch { /* gone */ } } return;
     }
   };
-  return { port: server.port as number, log, control, chats, messages, connected: () => readers.size > 0, stop: () => server.stop(true) };
+  return { port: server.port as number, log, control, chats, messages, connected: () => readers.size > 0, ahead: (ms: number) => { ahead = ms; }, stop: () => server.stop(true) };
 }

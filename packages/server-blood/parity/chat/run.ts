@@ -15,7 +15,7 @@ const args = process.argv.slice(2);
 const option = (name: string) => { const at = args.indexOf(`--${name}`); return at < 0 ? undefined : args.splice(at, 2)[1]; };
 const only = new RegExp(option('only') ?? '');
 const group = option('group') ?? 'sessions';
-const [folder, number] = ({ sessions: ['scenes', '06 '], knowledge: ['knowledge', '07 '] } as Record<string, [string, string]>)[group] ?? [];
+const [folder, number] = ({ sessions: ['scenes', '06 '], knowledge: ['knowledge', '07 '], leads: ['leads', '06 '] } as Record<string, [string, string]>)[group] ?? [];
 if (!folder || !number) throw new Error(`No scenes for ${group}`);
 const jobs = Number(option('jobs') ?? 6);
 const out = option('out');
