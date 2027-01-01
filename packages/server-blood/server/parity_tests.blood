@@ -72,6 +72,7 @@ priv fn parity_mark(want: str, got: std.json.Value) -> bool needs { std.sys.Cloc
     let .Some(text) = got.as_str() else { return false }
     if want == "<now iso>" { return text.len() > 19 && text.byte(4) == '-' && text.ends_with("Z") }
     if want == "<secret>" { return text.len() >= 32 }
+    if want == "<host>" { return text == ((provide { std.sys.Host } { std.sys.Env.hostname() }) ?? "") }
     if want == "<server>" { return text.starts_with("http://") || text.starts_with("https://") }
     if want == "<challenge>" || want == "<signature>" || want == "<passkey user>" { return text.len() >= 16 }
     if want == "<requestId>" || want == "<id>" { return text.len() >= 8 }
@@ -315,8 +316,6 @@ priv layer InstalledAt(program: str): std.sys.Fs needs { std.sys.Fs } {
 
 test "parity settings" {
     if !(std.os.target() is .Linux) { return }
-    let apart = provide { std.sys.Host } { std.sys.Env.var("OC_TEST_OWN_TMP") is .Some(_) }
-    if apart { std.test.skip("run it with parity/daily.sh settings"); return }
     provide { Heap } { let _ = Heap.fixed() }
     provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
         // daily.sh keeps this program and runs it again while the code is the same.
@@ -386,8 +385,6 @@ test "parity settings" {
 
 test "parity signin" {
     if !(std.os.target() is .Linux) { return }
-    let apart = provide { std.sys.Host } { std.sys.Env.var("OC_TEST_OWN_TMP") is .Some(_) }
-    if apart { std.test.skip("run it with parity/daily.sh signin"); return }
     provide { Heap } { let _ = Heap.fixed() }
     provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
         // daily.sh keeps this program and runs it again while the code is the same.

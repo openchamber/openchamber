@@ -957,7 +957,9 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             if !surplus.is_empty() { let _ = fields.remove(surplus) }
             let grant = session.with { mut current => browser_grant(fields, current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832, started) }
             if grant.is_none() && key.is_none() {
-                if hub(req, scope) is .Some(peer) {
+                // Asking about a key counts as its use, and the old server never looked at one while signing in.
+                let path = std.text.from_utf8_slice(req.path()) ?? ""
+                if (key_read(_meta.route_id, path) || _meta.route_id == 9 || _meta.route_id == 442 || event_socket(_meta.route_id)) && hub(req, scope) is .Some(peer) {
                     grant = session.with { mut current => .Some(remember_machine(peer.client_id.clone(), mut current)) }
                 } else if scope_state.tunnel_session && (_meta.route_id == 9 || _meta.route_id == 442 || event_socket(_meta.route_id)) {
                     grant = session.with { mut current => .Some(remember_visit(scope_state.tunnel_digest.clone(), scope_state.tunnel_until, mut current)) }
