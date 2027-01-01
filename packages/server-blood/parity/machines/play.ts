@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { PASSWORD } from '../fixtures.ts';
 import type { Json } from '../model.ts';
-import { callsOf, type Door, type Passed, type Relay, type Server } from './world.ts';
+import { callsOf, startGit, type Door, type Passed, type Relay, type Server } from './world.ts';
 
 export type Record = { step: string; value: Json };
 type Ask = { body?: Json; raw?: string; who?: 'owner' | 'none' | string; headers?: { [key: string]: string }; timeout?: number };
@@ -35,12 +35,13 @@ export class Play {
       if (key === 'state' && value === 'connecting') return 'connected';
       let text = value;
       for (const [own, name] of [[this.door.url, '<machine>'], [this.hub.url, '<hub>'], [this.peer.url, '<peer>'], [this.relay.url, '<relay>'], [`127.0.0.1:${this.door.port}`, '<machine host>'],
-        [`127.0.0.1:${this.relay.port}`, '<relay host>'], [this.hub.serverId, '<hub id>'], [this.peer.serverId, '<machine id>'], [PASSWORD, '<password>']] as const) text = text.replaceAll(own, name);
+        [`127.0.0.1:${this.relay.port}`, '<relay host>'], [this.hub.serverId, '<hub id>'], [this.peer.serverId, '<machine id>'], [PASSWORD, '<password>'], [startGit(), '<git>'], [startGit().slice(7), '<git host>']] as const) text = text.replaceAll(own, name);
       text = text.replace(/\bpath_([A-Za-z0-9_-]{20,})/g, (_, code) => `path_(${Buffer.from(code, 'base64url')})`);
       return text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (date) => Math.abs(Date.parse(date) - Date.now()) < 7 * 86_400_000 ? '<now>' : date)
         .replace(/oc_(client|url)_[\w-]{20,}/g, (found) => this.name('token', found))
         .replace(/pair_[0-9a-f]{24}/g, (found) => this.name('pairing', found))
         .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, (found) => this.name('uuid', found))
+        .replace(/git_network_[\w-]+|git_[0-9a-f-]{20,}/g, (found) => this.name('operation', found))
         .replace(/\b[0-9a-f]{24}\b/g, (found) => this.name('client', found))
         .replace(/\b[0-9a-f]{12}\b/g, (found) => this.name('node', found))
         .replace(/\b[0-9A-F]{4}-[0-9A-F]{4}\b/g, '<fingerprint>')
@@ -50,7 +51,7 @@ export class Play {
     }
     if (Array.isArray(value)) return value.map((item) => this.calm(item, key));
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, item]) => [this.calm(name) as string,
-      ['secret', 'signature', 'sig', 'nonce', 'challenge'].includes(name) && typeof item === 'string' ? `<${name}>` : this.calm(item, name)]));
+      ['secret', 'signature', 'sig', 'nonce', 'challenge', 'sealed'].includes(name) && typeof item === 'string' ? `<${name}>` : this.calm(item, name)]));
     return value;
   }
   note(step: string, value: Json) {

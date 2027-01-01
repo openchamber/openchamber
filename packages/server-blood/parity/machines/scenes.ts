@@ -1,6 +1,10 @@
 // What people do with another computer. Every scene leaves the hub without machines.
 import type { Play } from './play.ts';
 import { password } from './play.ts';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { startGit, type Server } from './world.ts';
 
 const NODES = '/api/openchamber/nodes';
 export type Scene = (play: Play) => Promise<void>;
@@ -16,6 +20,25 @@ const invite = async (play: Play, { direct = true, relay = false }) => {
   const payload = { v: 2, serverId: body.server?.serverId, pairingId: body.pairing?.id, secret: body.pairing?.secret, label: 'Invented machine', expiresAt: body.pairing?.expiresAt, candidates };
   return { made: body, payload, link: `openchamber://connect?v=2&p=${Buffer.from(JSON.stringify(payload)).toString('base64url')}` };
 };
+
+// A repository on both computers. Its origin is a file server of this stand.
+const git = (server: Server, folder: string, ...args: string[]) => execFileSync('git', ['-C', path.join(server.dir, folder), ...args], { env: { PATH: '/usr/bin:/bin', HOME: path.join(server.dir, 'home'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b',
+  GIT_AUTHOR_DATE: '2024-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2024-01-01T00:00:00Z' }, encoding: 'utf8' });
+const repository = (server: Server, folder: string, files: { [name: string]: string } = {}) => {
+  rmSync(path.join(server.dir, folder), { recursive: true, force: true });
+  mkdirSync(path.join(server.dir, folder, 'src'), { recursive: true });
+  for (const [name, text] of Object.entries({ '.gitignore': '.env\n*.local\n', 'src/a.txt': 'one\n' })) writeFileSync(path.join(server.dir, folder, name), text);
+  git(server, folder, 'init', '-q', '-b', 'main');
+  git(server, folder, 'add', '.');
+  git(server, folder, 'commit', '-qm', 'one');
+  git(server, folder, 'remote', 'add', 'origin', `${startGit()}/Acme/App.git`);
+  for (const [name, text] of Object.entries(files)) writeFileSync(path.join(server.dir, folder, name), text);
+};
+const open = (play: Play, server: Server, folder: string) => {
+  const id = `path_${Buffer.from(`/p/${folder}`).toString('base64url')}`;
+  return play.send(server, 'PUT', '/api/config/settings', { body: { projects: [{ id: 'path_L3AvcHJvamVjdA', path: '/p/project', label: 'Lab' }, { id, path: `/p/${folder}` }], projectAdditions: { [id]: 0 } } });
+};
+const onDisk = (server: Server, name: string) => { const file = path.join(server.dir, name); return existsSync(file) ? readFileSync(file, 'utf8') : '<missing>'; };
 
 export const scenes: { [name: string]: Scene } = {
   'status of this computer': async (play) => {
@@ -272,5 +295,38 @@ export const scenes: { [name: string]: Scene } = {
     await play.ask('through this computer', play.hub, 'GET', `/api/fs/list?directory=${q(at)}`, { who: made.body.token });
     play.passed('work', (item) => !item.path.includes('/event') && !item.path.includes('/node/status') && !item.path.includes('/node/projects') && !item.path.includes('/node/outbox'));
     await remove(play, id);
+  },
+  'a project for another computer': async (play) => {
+    repository(play.hub, 'app', { '.env': 'KEY=hub\n', 'config.local': 'x\n' });
+    repository(play.peer, 'there', { '.env': 'KEY=there\n' });
+    play.note('hub project', (await open(play, play.hub, 'app')).body?.projects ?? null);
+    play.note('machine project', (await open(play, play.peer, 'there')).body?.projects ?? null);
+    const id = nodeOf(await play.send(play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } }));
+    await play.until('online', play.hub, NODES, online(id));
+    const q = encodeURIComponent('/p/app');
+    await play.until('match', play.hub, `${NODES}/${id}/projects/match?directory=${q}`, (body) => body?.checkouts?.length === 1);
+    await play.ask('match without a repository', play.hub, 'GET', `${NODES}/${id}/projects/match?directory=${encodeURIComponent('/p/project')}`);
+    await play.ask('match without a folder', play.hub, 'GET', `${NODES}/${id}/projects/match`);
+    await play.ask('candidates', play.hub, 'GET', `${NODES}/carry-candidates?directory=${q}`);
+    await play.ask('candidates elsewhere', play.hub, 'GET', `${NODES}/carry-candidates?directory=${encodeURIComponent('/p/project')}`);
+    await settle();
+    play.passed('before');
+    const send = (step: string, body: any) => play.ask(step, play.hub, 'POST', `${NODES}/${id}/projects/send`, { body });
+    const there = { kind: 'existing', directory: '/p/there' };
+    await send('send a file', { directory: '/p/app', files: ['config.local', '.env'], target: there });
+    play.note('files there', [onDisk(play.peer, 'there/config.local'), onDisk(play.peer, 'there/.env')]);
+    await send('send no file', { directory: '/p/app', files: [], target: there });
+    await send('send a tracked file', { directory: '/p/app', files: ['src/a.txt'], target: there });
+    await send('send outside', { directory: '/p/app', files: ['../x'], target: there });
+    await send('send to another folder', { directory: '/p/app', files: [], target: { kind: 'existing', directory: '/p/project' } });
+    await send('send nothing', {});
+    await send('send a clone', { directory: '/p/app', files: ['config.local'], target: { kind: 'clone' } });
+    play.note('clone there', [onDisk(play.peer, 'home/projects/App/src/a.txt'), onDisk(play.peer, 'home/projects/App/config.local')]);
+    play.file('clone', play.peer, 'settings.json', 'projects');
+    await send('send a second clone', { directory: '/p/app', files: [], target: { kind: 'clone' } });
+    play.passed('sent', (item) => !/event|status|node\/projects$/.test(item.path));
+    await play.until('match after', play.hub, `${NODES}/${id}/projects/match?directory=${q}`, (body) => body?.checkouts?.length === 3);
+    await remove(play, id);
+    for (const server of [play.hub, play.peer]) await play.send(server, 'PUT', '/api/config/settings', { body: { projects: [{ id: 'path_L3AvcHJvamVjdA', path: '/p/project', label: 'Lab' }] } });
   },
 };

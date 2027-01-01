@@ -1,6 +1,7 @@
 // Two computers, the relay between them and the programs a server calls, all on this machine.
 // A hub asks another computer. Everything it sends passes a door that writes it down and can break.
 import { spawn, type Subprocess } from 'bun';
+import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -161,6 +162,29 @@ export async function startRelay() {
   };
 }
 export type Relay = Awaited<ReturnType<typeof startRelay>>;
+
+// One repository over HTTP, for clones. Plain files are enough for Git.
+let gitUrl = '';
+export function startGit() {
+  if (gitUrl) return gitUrl;
+  const at = path.join(root, 'git');
+  const env = { PATH: '/usr/bin:/bin', HOME: at, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b', GIT_AUTHOR_DATE: '2024-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2024-01-01T00:00:00Z' };
+  const git = (...args: string[]) => execFileSync('git', args, { env, cwd: at });
+  mkdirSync(path.join(at, 'work/src'), { recursive: true });
+  for (const [name, text] of Object.entries({ '.gitignore': '.env\n*.local\n', 'src/a.txt': 'one\n' })) writeFileSync(path.join(at, 'work', name), text);
+  git('-C', 'work', 'init', '-q', '-b', 'main');
+  git('-C', 'work', 'add', '.');
+  git('-C', 'work', 'commit', '-qm', 'one');
+  git('clone', '-q', '--bare', 'work', 'files/Acme/App.git');
+  git('-C', 'files/Acme/App.git', 'update-server-info');
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+    const file = Bun.file(path.join(at, 'files', new URL(request.url).pathname));
+    return await file.exists() ? new Response(file) : new Response('Not found', { status: 404 });
+  } });
+  stops.push(() => void server.stop(true));
+  gitUrl = `http://127.0.0.1:${server.port}`;
+  return gitUrl;
+}
 
 export type Server = { name: string; kind: string; url: string; port: number; cookie: string; serverId: string; dir: string; stub: ReturnType<typeof startStub>; child: Subprocess; env: Record<string, string> };
 const children: Subprocess[] = [];
