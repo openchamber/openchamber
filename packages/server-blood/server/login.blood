@@ -119,8 +119,9 @@ priv fn losing_credential(fields: http.ClientHeaders, config: Access, session: B
     needs { std.sys.Clock } {
     if fields.get("cookie").is_none() || fields.get("authorization").is_none() { return "" }
     if tunnel { return "authorization" }
-    // The session status answers for the key, and without a password only keys are checked.
-    if route == 3 || config.ui_password.is_empty() { return "cookie" }
+    // The session status answers for the key, only keys are checked without a password,
+    // and some work is for another machine alone.
+    if route == 3 || hub_only_route(route) || config.ui_password.is_empty() { return "cookie" }
     if cookie_authorized(fields, session, std.sys.Clock.now()) { "authorization" } else { "cookie" }
 }
 

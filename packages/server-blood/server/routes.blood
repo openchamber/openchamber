@@ -550,7 +550,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             b.add_with_plan(http.Method.Post, "/api/openchamber/tunnel/doctor", 1344, write)?
             b.add_with_plan(http.Method.Put, "/api/openchamber/tunnel/managed-remote-token", 1345, write)?
             b.add_with_plan(http.Method.Post, "/api/openchamber/tunnel/start", 1346, write)?
-            b.add_with_plan(http.Method.Post, "/api/openchamber/tunnel/stop", 1347, .Buffer { max_bytes: .Some(1048576) })?
+            b.add_with_plan(http.Method.Post, "/api/openchamber/tunnel/stop", 1347, write)?
         }
         b.add_with_plan(http.Method.Get, "/api/git/worktrees", 143, read)?
         b.add_with_plan(http.Method.Post, "/api/git/worktrees/validate", 270, write)?
@@ -919,7 +919,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             let first = admission(req, scope, current, false, scope_state)
             // The old server had one gate for every client key. The rules above name what only
             // another machine may ask; the rest is open to it as to a paired device.
-            if machine_refused(first) && !machine_transit(req) && hub(req, scope).is_some() {
+            if machine_refused(first) && key_read(req.route_id, std.text.from_utf8_slice(req.path()) ?? "") && !machine_transit(req) && hub(req, scope).is_some() {
                 current.machine = true
                 first = admission(req, scope, current, false, scope_state)
                 current.machine = false
@@ -1051,7 +1051,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         if machine_action(_meta.route_id) {
             // A refusal before the hub helper keeps its plain response.
-            if status != 401 { head.headers.set("cache-control", "no-store") ?? () }
+            if status != 401 && head.headers.get("x-oc-frame").is_none() { head.headers.set("cache-control", "no-store") ?? () }
         }
         if node_satellite_route(_meta.route_id) || _meta.route_id == 654 || _meta.route_id == 13 || extension_route(_meta.route_id) || git_net_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
             _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || repo_route(_meta.route_id) || git_diff_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50 {

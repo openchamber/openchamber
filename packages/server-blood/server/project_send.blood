@@ -396,6 +396,8 @@ priv fn node_projects_local(config: Access, reader: std.sync.Mutex<ocsettings.Re
     json(200, out.finish().encode())
 }
 
+priv fn sealed_unreadable() -> http.Response { json(400, r#"{"error":"The sealed files could not be read","code":"invalid_sealed_files"}"#) }
+
 priv fn project_send(req: http.Request, meta: http.RequestMeta, access: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<FileWrites>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
     needs { DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
@@ -448,8 +450,8 @@ priv fn project_send(req: http.Request, meta: http.RequestMeta, access: Access,
         return json(200, move proof)
     }
     if req.route_id == 1922 {
-        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid envelope")
-        if !body.is_object() || body.len() != 1 || field_text(body, "sealed").is_empty() { return problem(400, "Invalid envelope") }
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return sealed_unreadable()
+        if !body.is_object() || body.len() != 1 || field_text(body, "sealed").is_empty() { return sealed_unreadable() }
         if satellite_receive(access, pages, field_text(body, "sealed")) is .Some(receipt) { return json(200, move receipt) }
         let raw = project_native(config, root, "project-origin", "", empty) ?? return problem(409, "Project origin unavailable")
         let url = field_text(std.json.Value.parse(raw) ?? .Null, "url")

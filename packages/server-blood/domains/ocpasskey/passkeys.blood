@@ -148,15 +148,10 @@ priv fn Runtime.begin(mut r: Runtime, store: Store, ctx: Context, rp: str, regis
     let descriptors: Vec<str> = []
     for k in store.passkeys {
         if k.rpID == rp {
-            if !register {
-                let xy: Option<Vec<u8>> = try { point(bytes(k.publicKey)?)? }
-                if xy.is_none() { continue }
-            }
             descriptors.push("{\"type\":\"public-key\",\"id\":${std.json.encode(k.id)},\"transports\":${std.json.encode(k.transports)}}")
         }
     }
     if !register && descriptors.is_empty() {
-        if count(store, rp) > 0 { return error(422, "No supported passkeys are registered for this host") }
         return error(404, "No passkeys are registered for this host yet")
     }
     if r.pending.len() >= 1024 { return error(429, "Too many pending passkey requests") }

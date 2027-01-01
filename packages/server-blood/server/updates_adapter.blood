@@ -8,7 +8,7 @@ priv fn update_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
         return .Reply(problem(400,"Ambiguous credentials"))
     }
     if valid { return .Proceed }
-    if req.route_id == 801 || req.route_id == 803 {
+    if req.route_id == 801 || req.route_id == 802 || req.route_id == 803 {
         if hub(req,config) is .Some(peer) {
             let path = std.text.from_utf8_slice(req.path()) ?? return .Reply(transit())
             peer.guard(path,[config.root.clone()]) ?? return .Reply(transit())
@@ -414,7 +414,7 @@ priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared
     // A paired device reads versions like a signed-in browser. Installing stays with the owner.
     let reading = route == 801 || route == 802 || route == 804 || route == 807
     let remote = req.header("authorization").is_some() && !owner_request(req,config) && !(reading && device_request(req,config))
-    if remote && ((route != 801 && route != 803) || hub(req,config).is_none()) { return problem(401,"Authentication required") }
+    if remote && ((route != 801 && route != 802 && route != 803) || hub(req,config).is_none()) { return problem(401,"Authentication required") }
     let host = UpdateRuntime {
         version: config.version.clone(), enterprise_hub: remote && policy.enterpriseMode,
         installation: if config.managed { "managed" } else { "external" },

@@ -198,7 +198,7 @@ export function frameOf(name: Frame, serverUrl: string): { host?: string; header
     case 'host [::1]:port': return { host: `[::1]:${port}`, headers: {} };
     case 'host 192.0.2.7:port': return { host: `192.0.2.7:${port}`, headers: {} };
     case 'host empty': return { host: '', headers: {} };
-    case 'host malformed': return { host: 'bad host:abc', headers: {} };
+    case 'host malformed': return { host: 'odd_host..example:81', headers: {} };
     case 'xfh https matching origin':
       return { host: ownHost, headers: { 'x-forwarded-host': 'chamber.example.test', 'x-forwarded-proto': 'https', origin: 'https://chamber.example.test', 'sec-fetch-site': 'same-origin' }, originSet: true };
     case 'xfh https other origin':

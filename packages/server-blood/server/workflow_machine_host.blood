@@ -25,7 +25,7 @@ priv fn machine_turn_key(owner:str,request:str) -> str {
 }
 
 priv fn machine_turn_error(status:u16,code:str,message:str) -> http.Response {
-    json(status,squad_fields([("code",.Str(code.clone())),("error",.Str(message.clone()))]).encode())
+    json(status,squad_fields([("error",.Str(message.clone())),("code",.Str(code.clone()))]).encode())
 }
 
 priv fn machine_turn_id(input:std.json.Value,key:str) -> bool {

@@ -298,6 +298,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
         head.headers.remove("x-oc-signed-out")
         head.headers.remove("x-oc-account-removed")
         head.headers.remove("x-oc-no-etag")
+    head.headers.remove("x-oc-frame")
         return
     }
     head.headers.set("x-robots-tag", "noindex, nofollow") ?? ()
@@ -325,10 +326,11 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
     head.headers.remove("x-oc-signed-out")
     head.headers.remove("x-oc-account-removed")
     head.headers.remove("x-oc-no-etag")
-    if web_uncached(ask.route) && head.status >= (if ask.route == 167 { 400 } else { 200 }) && head.status != 201 { head.headers.remove("cache-control") }
+    head.headers.remove("x-oc-frame")
+    if web_uncached(ask.route) && head.status >= (if ask.route == 167 || ask.route == 47 || ask.route == 205 { 400 } else { 200 }) && head.status != 201 { head.headers.remove("cache-control") }
     if head.headers.get("cache-control") == .Some("no-store") && !web_private(ask.path) { head.headers.remove("cache-control") }
     if web_squeezes(rules, ask, head.headers.get("content-type") ?? "", head.headers.get("cache-control") ?? "",
-        head.headers.get("content-range").is_some()) && ask.path != "/robots.txt" { web_vary(mut head.headers, "Accept-Encoding") }
+        head.headers.get("content-range").is_some()) && (ask.path != "/robots.txt" || !ask.read) && ask.path != "/api/openchamber/realtime-proxy/sse" { web_vary(mut head.headers, "Accept-Encoding") }
 }
 
 // Addresses whose handler reads its body the way express.json gave it. A group

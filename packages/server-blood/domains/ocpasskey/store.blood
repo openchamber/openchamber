@@ -70,7 +70,8 @@ priv fn locked(profile: str) -> Held needs { std.os.Libc, ocuisecret.Native } fa
 }
 
 priv fn save(dir: std.os.DirFd, store: Store) needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
-    let raw = std.json.encode(store)
+    // A passkey nobody renamed has no such field, as the old server saves it.
+    let raw = std.json.encode(store).replace("\"customLabel\":null,", "")
     if raw.len() > LIMIT { fail .Storage }
     let tmp = ".passkeys-${token(16)?}"
     let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC

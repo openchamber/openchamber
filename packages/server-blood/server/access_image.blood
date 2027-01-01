@@ -316,19 +316,21 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             return .Reply(http.Response { status: 403, content_type: "text/plain; charset=utf-8",
                 headers: "X-Content-Type-Options: nosniff\r\nConnection: close\r\nX-Oc-Raw-Error: 1\r\n", body: .Text(refusal) })
         }
-        return .Reply(problem(403, "Cross-origin request denied"))
+        return .Reply(problem(403, "Cross-origin request denied").with_header("X-Oc-Frame", "1"))
     }
+    // Creating a session asks for the key itself, so it counts as used beside a cookie.
+    if req.method() == .Post && path == "/api/session" && fields.get("cookie").is_some() && fields.get("authorization").is_some() { let _ = device_request(req, config) }
     settle_credentials(mut fields, config, session, req.route_id, scope_state.tunnel_session)
     let writing = req.method() != http.Method.Get && req.method() != http.Method.Head && req.method() != http.Method.Options
     let method_name = http.method_name(req.method())
     if writing && !sc_inbound_webhook(method_name.clone(), path.clone()) && !web_write_origin(fields, config.allow_dev_origins) &&
         !authorized(fields, config.token) &&
         !device_request(req, config) && hub(req, config).is_none() {
-        return .Reply(problem(403, "Cross-origin request denied"))
+        return .Reply(problem(403, "Cross-origin request denied").with_header("X-Oc-Frame", "1"))
     }
     if relay_refused(req,fields,config,session.keyed.is_some()) is .Some(answer) { return .Reply(answer) }
     let in_tunnel = scope_state.scope is .Tunnel || scope_state.scope is .UnknownPublic
-    let hub_present = (key_read(req.route_id, path) || relayed(req, config)) && carried_hub(req, fields, config).is_some()
+    let hub_present = req.method() != .Options && (key_read(req.route_id, path) || relayed(req, config)) && carried_hub(req, fields, config).is_some()
     let peer_loopback = scope_state.peer is .Some(raw) && (raw >> 24) == 127
     let websocket = upgrade
     let ws_allowed = false

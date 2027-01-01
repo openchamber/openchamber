@@ -62,6 +62,9 @@ async function start(name: string, binary: string): Promise<Server> {
     cpSync(libexec, path.join(place, 'libexec'), { recursive: true });
     cpSync(realpathSync(binary), path.join(place, 'libexec/server'));
     mkdirSync(path.join(place, 'dist'));
+    // The command line starts the server's log before the server itself, and the old stand runs through it.
+    mkdirSync(path.join(dir, 'data/logs'), { recursive: true });
+    writeFileSync(path.join(dir, 'data/logs', `openchamber-${port}.log`), '');
     writeFileSync(path.join(place, 'dist/index.html'), '<!doctype html><title>parity</title>');
     command = [path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, {
