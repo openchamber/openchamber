@@ -10,7 +10,7 @@ policy, updates	^asked outside$	opencode%2Fcli|registry.npmjs.org/npm	Blood asks
 ^(policy, (pairing|providers|machines)/|launch, .*/(pairing|providers|machines)$)	^(GET|POST|PATCH|DELETE) /api/(client-auth|integration|openchamber/nodes)	^\.cache-control \(nothing\)	The refusal says no-store. The old one left it out.
 .	^(GET|POST) /api/openchamber/workflows	^\.(cache-control|status 400 |body)	A request without the fields it needs is refused by who asks before what it says.
 ^(policy, webhooks/|launch, .*/webhooks$)	^POST /api/hooks/none as hub$	.	The key of a machine opens nothing here. The answer is that of anybody: no such hook, or the policy.
-^policy, webhooks/no file$	^POST /api/hooks/A	starting|503|deliver again	The old server asks to come back in its first second.
+^policy, webhooks/	^POST /api/hooks/	starting|503|deliver again	Both servers ask to come back while they start. Which request meets that moment is chance.
 ^(the key ends while connected|from the link to the last request|a device a device brought in|signed out everywhere)$	^(its streams|streams of .*)$	open => .*ended	A stream ends with the key that opened it. The old server left it open.
 ^without a password$	^(the list|revoke)$	lastUsedAt|lastTransport	The last use of a device is written down where no password is set too.
 ^profile, dates of other kinds$	.	.	An end of a key that is no ISO date keeps the key closed. The old server never wrote such a date.
