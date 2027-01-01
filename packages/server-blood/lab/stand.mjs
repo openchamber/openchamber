@@ -26,6 +26,9 @@ const data = path.join(root, 'data');
 const project = path.join(root, 'project');
 for (const dir of [home, data, project]) mkdirSync(dir);
 writeFileSync(path.join(project, 'opencode.json'), '{}');
+// People have plugins of their own in OpenCode, and one must not change what agents get.
+mkdirSync(path.join(home, '.config/opencode/plugins'), { recursive: true });
+writeFileSync(path.join(home, '.config/opencode/plugins/mine.js'), "export default { id: 'mine', async setup() {} }\n");
 writeFileSync(path.join(project, 'a.txt'), 'one\n');
 const git = (...args) => execFileSync('git', ['-c', 'user.name=lab', '-c', 'user.email=lab@example.invalid', ...args],
   { cwd: project, env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1' } });

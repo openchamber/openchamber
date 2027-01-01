@@ -142,6 +142,47 @@ priv fn located(s: str, at: u64, message: str) -> Failure {
     .Reject("$message (line $line, column ${col+1})$suffix")
 }
 
+// The message of a script that threw, with the place in the submitted text
+// that its own stack names first. The program puts the body on its second line.
+priv fn thrown_at(script: str, body: u64, message: str) -> str {
+    let end = message.len()
+    for i in 0..message.len() {
+        if message.byte(i) != 10 { continue }
+        let j = i+1
+        while j < message.len() && message.byte(j) == 32 { j += 1 }
+        if j > i+1 && message[j..message.len()].starts_with("at ") { end = i; break }
+    }
+    let reason = message[0..end].clone()
+    for name in ["SyntaxError: ","Error: "] { if reason.starts_with(name) { reason = reason[name.len()..reason.len()].clone(); break } }
+    let parts = message.split("<program>:")
+    for n in 1..parts.len() {
+        let numbers = parts[n].split(":")
+        if numbers.len() < 2 { continue }
+        let line = std.num.parse_u64(numbers[0]) ?? continue
+        let size: u64 = 0
+        while size < numbers[1].len() && numbers[1].byte(size) >= 48 && numbers[1].byte(size) <= 57 { size += 1 }
+        let col = std.num.parse_u64(numbers[1][0..size]) ?? continue
+        if line < 2 || col < 1 { continue }
+        let at = body
+        let left = line-2
+        while left > 0 && at < script.len() {
+            let n = width(script.byte(at))
+            let broke = false
+            for c in script[at..at+n].chars() { broke = line_break(c) }
+            if broke {
+                if script.byte(at) == 13 && at+1 < script.len() && script.byte(at+1) == 10 { at += 1 }
+                left -= 1
+            }
+            at += n
+        }
+        if left > 0 { continue }
+        at += byte_offset(script[at..script.len()],col-1) ?? continue
+        if located(script,at,reason) is .Reject(full) { return full.clone() }
+        break
+    }
+    reason
+}
+
 priv fn invalid_literal() -> Failure { .Reject(INVALID_META) }
 
 // Empty encoding denotes JS undefined, distinct from an explicit null.
@@ -233,5 +274,5 @@ priv fn prepare(script: str, mut buffer: std.bytes.Bytes) -> std.json.Value need
     let body = script[first..script.len()].clone()
     let phases = std.json.encode(discover(body))
     let source = "$prefix$body$suffix"
-    std.json.Value.parse("{\"meta\":$meta,\"phases\":$phases,\"source\":${q(source)}}") ?? fail invalid_literal()
+    std.json.Value.parse("{\"meta\":$meta,\"phases\":$phases,\"source\":${q(source)},\"at\":$first}") ?? fail invalid_literal()
 }

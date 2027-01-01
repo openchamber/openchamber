@@ -81,3 +81,6 @@ done:
     if (folder[0]) unlinkat(AT_FDCWD, folder, AT_REMOVEDIR);
     return size;
 }
+
+// Nothing is kept between steps here.
+void ocautomation_rest(void) {}

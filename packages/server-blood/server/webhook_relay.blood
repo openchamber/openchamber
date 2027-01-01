@@ -1,0 +1,280 @@
+namespace server
+
+// The mailbox of the relay: services that cannot reach this computer leave
+// their events there, sealed for its key. Then GitHub, which takes the address
+// by itself, and the comments that reply() posts.
+
+priv struct HookRelay { base: str, id: str }
+
+priv fn hook_relay(config: Access) -> Option<HookRelay> needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if hooks_blocked(config) { return .None }
+    let place = relay_place(config, mut ocsettings.Reader.new(config.profile.path))?
+    let base = if place.url.starts_with("ws://") { "http://${place.url[5..]}" } else if place.url.starts_with("wss://") { "https://${place.url[6..]}" } else { place.url.clone() }
+    while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
+    if base.ends_with("/ws") { base = base[0..base.len() - 3].clone() }
+    while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
+    .Some(HookRelay { base, id: relay_prepare(config, place)? })
+}
+
+priv fn hook_relay_call(config: Access, at: HookRelay, path: str, body: std.json.Value) -> std.json.Value
+    needs { occrypt.Crypto, FetchNative, PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } fails { ServiceStop } {
+    let text = body.encode()
+    let now = machine_time()
+    let after = at.base.replace("https://", "").replace("http://", "")
+    let folder = if (try after.find("/")) is .Ok(i) { after[i..].clone() } else { "" }
+    let message = "$now.hook.${at.id}.POST.$folder$path.${std.enc.base64_str(occrypt.sha256(text), .UrlNoPad)}"
+    let dir = push_profile_lock(config)
+    if dir < 0 { fail run_fault(500, "The relay key is not available") }
+    let proof = relay_call(dir, "sign", octasks.fields([("serverId", .Str(at.id.clone())), ("message", .Str(message))]))
+    PushDisk.unlock(dir)
+    if proof.is_null() { fail run_fault(500, "The relay key is not available") }
+    let pk = std.enc.base64_str("{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"${octasks.text(proof, "x")}\",\"y\":\"${octasks.text(proof, "y")}\"}", .UrlNoPad)
+    let heard = forge_send(config, [ocforge.Ask { url: "${at.base}$path", method: "POST", body: .Some(std.bytes.of_str(text)), ms: 30000, redirect: "error",
+        headers: [("content-type", "application/json"), ("x-openchamber-ts", "$now"), ("x-openchamber-sig", octasks.text(proof, "sig")), ("x-openchamber-pk", pk)] }], 0)[0]
+    if !heard.error.is_empty() { fail run_fault(0, if heard.error == "timeout" { "The operation was aborted due to timeout" } else { "fetch failed" }) }
+    let said = std.text.from_utf8_lossy(heard.body)
+    if heard.status < 200 || heard.status >= 300 { fail run_fault(heard.status, "The relay answered ${heard.status}${if said.is_empty() { "" } else { ": ${octasks.clip(said, 200)}" }}") }
+    std.json.Value.parse(said) ?? fail run_fault(0, "The relay did not answer with JSON")
+}
+
+// The event as the service sent it to the relay.
+priv fn hook_unseal(config: Access, at: HookRelay, hook: str, id: str, blob: str) -> HookMail needs { occrypt.Crypto, std.sys.Fs } fails { ServiceStop } {
+    let sealed = std.enc.base64_decode_vec(blob, .UrlNoPad) ?? []
+    if sealed.len() < 94 || sealed[0] != 1 { fail run_fault(0, "Invalid sealed envelope") }
+    let broken = run_fault(0, "The operation failed for an operation-specific reason")
+    let doc = std.json.Value.parse(std.sys.Fs.read_text("${config.profile.path}/relay-identity.json") ?? "") ?? .Null
+    let pair = octasks.get(doc, "encryptionKey")
+    let secret = octasks.get(octasks.get(pair, "privateJwk"), "d").as_str() ?? (octasks.get(pair, "d").as_str() ?? "")
+    let key = std.enc.base64_decode_vec(secret, .UrlNoPad) ?? []
+    let point = sealed[1..66]
+    let shared = occrypt.p256_shared(key, point) ?? fail broken
+    let plain = occrypt.aes_gcm_open(occrypt.hkdf_sha256(shared, point, "openchamber-hook-v1"), sealed[66..78], "${at.id}.$hook.$id", sealed[78..]) ?? fail broken
+    if plain.len() < 4 { fail broken }
+    let size = (plain[0].to_u64() << 24) | (plain[1].to_u64() << 16) | (plain[2].to_u64() << 8) | plain[3].to_u64()
+    if size + 4 > plain.len() { fail broken }
+    let head = std.json.Value.parse_bytes(plain[4..4 + size]) ?? fail broken
+    if octasks.get(head, "v").as_u64() != .Some(1) || !octasks.get(head, "headers").is_object() { fail broken }
+    let headers = http.ClientHeaders.new()
+    if octasks.get(head, "headers") is .Object { keys, values } { for i in 0..keys.len() { headers.append(keys[i], values[i].as_str() ?? "") ?? () } }
+    HookMail { headers, body: plain[4 + size..].to_vec(), at: octasks.get(head, "receivedAt").as_u64() ?? 0, via: "relay", relay: id.clone() }
+}
+
+priv fn hooks_poll(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { occrypt.Crypto, AutomationVM, FetchNative, PushDisk, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } {
+    if !queue.with_mutex({ mut q => q.triggers.open }) { return }
+    trigger_hold(queue, "hooks:relay")
+    defer { trigger_let(queue, "hooks:relay") }
+    let any = try { hooks_poll_now(config, queue)? }
+    let why = if any is .Err(stop) { stop.message.clone() } else { "" }
+    if !why.is_empty() { std.sys.Stdio.eprintln("[workflow-webhooks] could not collect from the relay: $why") }
+    let clock = task_clock()
+    queue.with_mutex { mut q =>
+        q.triggers.relay_error = why.clone()
+        if q.triggers.poll == 0 && !(any is .Ok(false)) { q.triggers.poll = clock + TRIGGERS_CHECK }
+        q.flows.rang = true
+    }
+}
+
+// False when this computer has no address to ask about.
+priv fn hooks_poll_now(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> bool
+    needs { occrypt.Crypto, AutomationVM, FetchNative, PushDisk, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } fails { ServiceStop } {
+    let hooks = hooks_list(config)?
+    if hooks.is_empty() { return false }
+    let at = hook_relay(config) ?? return true
+    let key = relay_encryption(config) ?? return true
+    let rows: Vec<std.json.Value> = []
+    let ids: Set<str> = Set.new()
+    for hook in hooks {
+        let ready = runs_enabled(config) && hook_approved(config, hook)? is .Open(_, _, _)
+        rows.push(octasks.fields([("id", octasks.get(hook, "id")), ("accepting", .Bool(ready))]))
+        let _ = ids.insert(octasks.text(hook, "id"))
+    }
+    let body = octasks.fields([("encKey", octasks.fields([("kty", octasks.get(key, "kty")), ("crv", octasks.get(key, "crv")), ("x", octasks.get(key, "x")), ("y", octasks.get(key, "y"))])), ("hooks", octasks.list(rows))])
+    let synced = hook_relay_call(config, at, "/h/sync", body) catch {
+        ServiceStop { status: 404, .. } => {
+            queue.with_mutex { mut q => q.triggers.relay = ""; q.triggers.known = Set.new() }
+            fail run_fault(0, "This relay has no webhook mailbox, so events can only come straight to this server")
+        },
+        stop => fail stop,
+    }
+    queue.with_mutex { mut q => q.triggers.relay = "${at.base}/h/${at.id}"; q.triggers.known = ids.clone() }
+    let want: Vec<(str, std.json.Value)> = []
+    for hook in hooks {
+        let id = octasks.text(hook, "id")
+        let n = octasks.get(octasks.get(synced, "dropped"), id).as_u64() ?? 0
+        if n > 0 { hook_log(config, queue, octasks.text(hook, "key"), HookNote { outcome: "expired", via: "relay", reason: "$n event${if n == 1 { "" } else { "s" }} waited on the relay longer than 48 hours and ${if n == 1 { "was" } else { "were" }} dropped" }) }
+        if (octasks.get(octasks.get(synced, "pending"), id).as_u64() ?? 0) == 0 { continue }
+        let waiting: u64 = 0
+        for item in octasks.rows(octasks.get(trigger_get(config, octasks.text(hook, "key"))? ?? .Null, "queue")) { if trigger_hooked(item) { waiting += 1 } }
+        if waiting < HOOKS_QUEUED { want.push((id, .from_u64(HOOKS_QUEUED - waiting))) }
+    }
+    if want.is_empty() { return true }
+    let events = octasks.rows(octasks.get(hook_relay_call(config, at, "/h/collect", octasks.fields([("want", octasks.fields(want))]))?, "events"))
+    let settled: Vec<std.json.Value> = []
+    for event in events {
+        let hook = octasks.text(event, "hookId")
+        let id = octasks.text(event, "id")
+        match try hook_unseal(config, at, hook, id, octasks.text(event, "blob")) {
+            .Ok(mail) => if hook_accept(config, queue, hook, mail).settled { settled.push(.Str(id.clone())) },
+            .Err(stop) => {
+                for row in hooks { if octasks.text(row, "id") == hook { hook_log(config, queue, octasks.text(row, "key"), HookNote { outcome: "failed", via: "relay", reason: "The event could not be opened: ${stop.message}" }) } }
+                settled.push(.Str(id.clone()))
+            },
+        }
+    }
+    if !settled.is_empty() { let _ = hook_relay_call(config, at, "/h/ack", octasks.fields([("ids", octasks.list(settled))]))? }
+    true
+}
+
+/// The public address of one webhook, empty while the relay does not know it.
+priv fn hook_url(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str) -> str needs { std.sys.Fs, occapabilities.Idna } {
+    if hooks_blocked(config) { return "" }
+    queue.with_mutex { mut q => if q.triggers.known.contains(id) && !q.triggers.relay.is_empty() { "${q.triggers.relay}/$id" } else { "" } }
+}
+
+// After the address changed: the relay and GitHub learn the new one.
+priv fn hook_moved(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, folder: str, name: str, id: str, provider: str) -> std.json.Value
+    needs { occrypt.Crypto, AutomationVM, FetchNative, PushDisk, ocforge.Host, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } {
+    hooks_poll(config, queue)
+    if hook_url(config, queue, id).is_empty() && hook_relay(config).is_some() {
+        let why = queue.with_mutex { mut q => q.triggers.relay_error.clone() }
+        return .Str("The relay has not taken the new address yet${if why.is_empty() { "" } else { ": $why" }}")
+    }
+    let hook = (hook_get(config, trigger_key(folder, name)) catch { ServiceStop { .. } => .None }) ?? .Null
+    if !octasks.get(hook, "github").is_object() || provider != "github" { return .Null }
+    match try hook_register(config, queue, folder, name) { .Ok(_) => .Null, .Err(stop) => .Str(stop.message.clone()) }
+}
+
+// What GitHub answered is the answer of the route too.
+priv fn hub_status(why: ocforge.Fail) -> u16 { if why.upstream >= 400 { why.upstream } else if why.status >= 400 { why.status } else { 500 } }
+
+/// Puts the address into the webhooks of the repository on GitHub.
+priv fn hook_register(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, folder: str, name: str) -> std.json.Value
+    needs { AutomationVM, ocforge.Host, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } fails { ServiceStop } {
+    if hooks_blocked(config) { fail run_fault(403, "Enterprise mode does not allow webhooks on this machine") }
+    let hook = hook_of(config, folder, name)?
+    let parsed = runs_parse(runs_saved_read(folder, name)?)?
+    let rule = if hook_trigger(parsed) is .Some((_, found)) { found.clone() } else { std.json.Value.Null }
+    if octasks.text(rule, "webhook") != "github" { fail run_fault(400, "$name has no github webhook trigger") }
+    let repo = ocforge.hub_remote(folder, "origin")
+    let owner = octasks.text(repo, "owner")
+    let title = octasks.text(repo, "repo")
+    if owner.is_empty() || title.is_empty() { fail run_fault(500, "This folder has no GitHub remote named origin") }
+    let host = if octasks.text(repo, "host").is_empty() { "github.com" } else { octasks.text(repo, "host") }
+    let hub = (ocforge.hub_plain(host) catch { ocforge.Fail { message, .. } => fail run_fault(500, message) }) ?? fail run_fault(500, "Connect a GitHub account for $host in Settings first")
+    let url = hook_url(config, queue, octasks.text(hook, "id"))
+    if url.is_empty() { fail run_fault(409, "The relay is not available on this machine, so GitHub has no address to send to") }
+    let secret = octasks.get(hook, "secret").as_str() ?? ""
+    if secret.is_empty() { fail run_fault(409, "This webhook has no secret yet") }
+    let events: Vec<str> = []
+    for event in octasks.rows(octasks.get(rule, "events")) { let word = (event.as_str() ?? "").split(".")[0].clone(); if !events.contains(word) { events.push(word) } }
+    if events.is_empty() { events.push("*") }
+    let listed: Vec<std.json.Value> = []
+    for event in events { listed.push(.Str(event.clone())) }
+    let body: Vec<(str, std.json.Value)> = [("active", .Bool(true)), ("events", octasks.list(listed)), ("config", octasks.fields([("url", .Str(url)), ("content_type", .Str("json")), ("secret", .Str(secret)), ("insecure_ssl", .Str("0"))]))]
+    let place = "/repos/${ocforge.seg(owner)}/${ocforge.seg(title)}/hooks"
+    let old = octasks.get(hook, "github")
+    let number: std.json.Value = if octasks.text(old, "owner") == owner && octasks.text(old, "repo") == title && octasks.text(old, "host") == host { octasks.get(old, "hookId") } else { .Null }
+    if number.as_u64() is .Some(known) {
+        match try ocforge.hub_post(hub, "PATCH", "$place/$known", octasks.fields(body)) {
+            .Ok(_) => {},
+            .Err(why) => if why.status == 404 || why.upstream == 404 { number = .Null } else { fail run_fault(hub_status(why), why.message) },
+        }
+    }
+    if number.is_null() {
+        body.push(("name", .Str("web")))
+        let made = ocforge.hub_post(hub, "POST", place, octasks.fields(body)) catch { why => fail run_fault(hub_status(why), why.message) }
+        number = octasks.get(made, "id")
+        if number.as_u64().is_none() { fail run_fault(502, "GitHub did not answer with a webhook id") }
+    }
+    let link = octasks.fields([("owner", .Str(owner.clone())), ("repo", .Str(title.clone())), ("host", .Str(host)), ("hookId", number)])
+    let _ = hook_update(config, queue, octasks.text(hook, "key"), { row => if row.is_null() { return .Null }; let next = row.clone(); octasks.set(mut next, "github", link.clone()); next })?
+    octasks.fields([("repository", .Str("$owner/$title")), ("events", octasks.list(listed))])
+}
+
+// reply().
+
+priv enum HookTarget { Refused(str), GitHub(str, str, str, u64), Linear(str, str) }
+
+priv fn hook_target(run: ocrun.Run) -> HookTarget {
+    let event = octasks.get(run.args ?? .Null, "trigger")
+    let provider = octasks.text(event, "provider")
+    if !run.triggered || octasks.text(event, "kind") != "webhook" || provider != "github" && provider != "linear" { return .Refused("reply() works only in a run started by a GitHub or Linear webhook") }
+    let body = octasks.get(event, "body")
+    if provider == "linear" {
+        let data = octasks.get(body, "data")
+        let issue = match octasks.text(body, "type") { "Comment" => octasks.text(data, "issueId"), "Issue" => octasks.text(data, "id"), _ => "" }
+        let space = octasks.text(body, "organizationId")
+        return if issue.is_empty() || space.is_empty() { .Refused("This event is not about a Linear issue") } else { .Linear(space, issue) }
+    }
+    let repo = octasks.get(body, "repository")
+    let number = octasks.get(octasks.get(body, "issue"), "number").as_u64() ?? (octasks.get(octasks.get(body, "pull_request"), "number").as_u64() ?? 0)
+    if number == 0 || !octasks.get(repo, "full_name").is_str() || !octasks.get(repo, "html_url").is_str() { return .Refused("This event is not about an issue or pull request") }
+    let parts = octasks.text(repo, "full_name").split("/")
+    let link = octasks.text(repo, "html_url")
+    let after = if (try link.find("://")) is .Ok(i) { link[i + 3..].clone() } else { "" }
+    let host = std.text.ascii_lower_str(after.split("/")[0].split(":")[0])
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() || host.is_empty() { return .Refused("The event does not name its repository") }
+    .GitHub(host, parts[0].clone(), parts[1].clone(), number)
+}
+
+priv fn hook_post(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear: str, target: HookTarget, text: str) -> str needs { ocforge.Host, tls.Tls, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } fails { ServiceStop } {
+    match target {
+        .Refused(why) => fail run_fault(400, why),
+        .GitHub(host, owner, repo, number) => {
+            let hub = (ocforge.hub_plain(host) catch { ocforge.Fail { message, .. } => fail run_fault(500, message) }) ?? fail run_fault(500, "Connect a GitHub account for $host in Settings first")
+            let made = ocforge.hub_post(hub, "POST", "/repos/${ocforge.seg(owner)}/${ocforge.seg(repo)}/issues/$number/comments", octasks.fields([("body", .Str("$text\n\n$HOOK_MARKER"))])) catch { ocforge.Fail { message, .. } => fail run_fault(500, message) }
+            let url = octasks.text(made, "html_url")
+            if url.is_empty() { fail run_fault(500, "GitHub did not answer with the address of the comment") }
+            url
+        },
+        .Linear(space, issue) => {
+            let said: Result<str, str> = .Err("Connect the Linear workspace of this event in Settings first")
+            let _ = linear_session(pages, config, linear, true) { mut state =>
+                said = oclinear.comment(mut state, space, issue, text, { request => linear_send(config, request) })
+                json(200, "{}")
+            }
+            match said { .Ok(url) => url.clone(), .Err(why) => fail run_fault(500, why) }
+        },
+    }
+}
+
+/// Posts what reply() says, once, whatever a restart does.
+priv fn runs_answer_hook(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear: str, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, w: RunWork) needs { FetchNative, std.sys.Random, tls.Tls, ocforge.Host, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    let key = "reply-${ocrun.content_hash(octasks.list([.Str(w.prompt.clone())]))}-${w.attempt}"
+    let (run, known): (Option<ocrun.Run>, str) = queue.with_mutex { mut q =>
+        let i = q.flows.at(id) ?? return (.None, "")
+        let _ = q.flows.open[i].run.reuse_step(key)
+        for s in q.flows.open[i].run.steps { if s.key == key { if s.result is .Some(v) { return (.Some(q.flows.open[i].run.clone()), octasks.text(v, "url")) } } }
+        (.Some(q.flows.open[i].run.clone()), "")
+    }
+    let .Some(r) = run else { return }
+    let began = machine_time()
+    let url = known.clone()
+    let why = ""
+    let quiet = true
+    if url.is_empty() {
+        if runs_hooks_readonly(config) { why = "reply() is off: the enterprise policy makes webhook runs read-only" } else {
+            let target = hook_target(r)
+            quiet = target is .Refused(_)
+            match try hook_post(config, pages, linear, target, w.prompt) { .Ok(link) => url = link.clone(), .Err(stop) => why = stop.message.clone() }
+        }
+    }
+    let now = machine_time()
+    let clock = task_clock()
+    if known.is_empty() && why.is_empty() {
+        queue.with_mutex { mut q =>
+            q.triggers.replies.insert(url.clone(), now)
+            let i = q.flows.at(id) ?? return
+            q.flows.open[i].run.keep_step(ocrun.StepDone { key, name: "reply", phase: w.phase.clone(), started: began, ended: now, result: .Some(octasks.fields([("url", .Str(url.clone()))])) })
+            q.flows.open[i].run.log(now, "Replied at $url")
+        }
+        if (try runs_save(config, queue, id)) is .Err(stop) { std.sys.Stdio.eprintln("[workflows] a reply of $id was posted but not saved: ${stop.message}") }
+    }
+    queue.with_mutex { mut q =>
+        let i = q.flows.at(id) ?? return
+        if !quiet && !why.is_empty() { q.flows.open[i].run.log(now, "A reply failed: $why"); runs_soon(mut q.flows.open[i], clock) }
+        q.flows.open[i].leave(w.key)
+        q.flows.open[i].reply(w.key, octasks.fields([if why.is_empty() { ("url", .Str(url.clone())) } else { ("error", .Str(why.clone())) }]), now)
+    }
+}

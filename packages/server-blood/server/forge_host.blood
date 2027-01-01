@@ -146,14 +146,31 @@ priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64) -> Vec<ocfo
     if out.len() == asks.len() { out } else { failed }
 }
 
+// The first program of this name on a PATH. Windows starts only .exe and .com without a shell.
+priv fn path_program(path: str, name: str) -> str needs { std.sys.Fs } {
+    let windows = std.os.target() is .Windows
+    let names: Vec<str> = if windows { ["$name.com", "$name.exe"] } else { [name.clone()] }
+    for entry in path.split(if windows { ";" } else { ":" }) {
+        let folder = if windows { entry.replace("\"", "") } else { entry.clone() }
+        if !full_path(folder) { continue }
+        for file in names { if std.sys.Fs.exists("$folder/$file") ?? false { return "$folder/$file" } }
+    }
+    ""
+}
+
+// Without these a Windows program reaches neither the network nor its own settings.
+priv fn windows_env(mut env: Vec<str>) needs { std.sys.Env } {
+    if !(std.os.target() is .Windows) { return }
+    for key in ["SystemRoot","USERPROFILE","APPDATA","LOCALAPPDATA","PROGRAMDATA","TEMP","TMP"] {
+        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+}
+
 // Runs a program of this machine without a shell. The code is -1 when it did not end by itself.
 priv fn forge_run(name: str, args: Vec<str>, extra: Vec<(str, str)>, ms: u64) -> ocforge.Ran
     needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let missing = ocforge.Ran { code: -1, err: "spawn $name ENOENT" }
-    let program = ""
-    for folder in (std.sys.Env.var("PATH") ?? "/usr/local/bin:/usr/bin:/bin").split(":") {
-        if folder.starts_with("/") && (std.sys.Fs.exists("$folder/$name") ?? false) { program = "$folder/$name"; break }
-    }
+    let program = path_program(std.sys.Env.var("PATH") ?? "/usr/local/bin:/usr/bin:/bin", name)
     if program.is_empty() { return missing }
     let cmd = std.sys.command(program)
     let env: Vec<str> = []

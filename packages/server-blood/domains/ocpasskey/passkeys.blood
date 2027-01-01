@@ -254,7 +254,8 @@ priv fn read_count(profile: str, password: str, rp: str) -> u64 needs { std.os.L
         std.os.Errno { .. } => fail .Storage,
     }
     let .Some(store) = read_store(dir)? else { return 0 }
-    if store.passwordBinding != binding { fail .Storage }
+    // Keys of another password or session secret count as none, as in the old server.
+    if store.passwordBinding != binding { return 0 }
     count(store, rp)
 }
 
@@ -354,8 +355,8 @@ priv fn Runtime.reset(mut r: Runtime, dir: std.os.DirFd, password: str) -> Reply
     }
     let n: u64 = 0
     if !expected.is_empty() && read_store(dir)? is .Some(store) {
-        if store.passwordBinding != expected { fail .Storage }
-        n = store.passkeys.len()
+        // Keys of another password are already gone.
+        if store.passwordBinding == expected { n = store.passkeys.len() }
     }
     let user = token(32)?
     let binding = ocuisecret.rotateLocked(dir, password, expected) { next =>
@@ -404,7 +405,12 @@ priv fn Runtime.checked(mut r: Runtime, ctx: Context, op: Operation, password: s
         }
         return r.execute(dir, mut empty, rp, ctx, op)?
     }
-    if store.passwordBinding != binding { fail .Storage }
+    // Another password or session secret starts a new list, as in the old server.
+    if store.passwordBinding != binding {
+        r.pending = []
+        store = Store { version: 1, userID: store.userID.clone(), passwordBinding: binding.clone(), passkeys: [] }
+        if !(ctx.scope == .Locked) { save(dir, store)? }
+    }
     r.execute(dir, mut store, rp, ctx, op)?
 }
 

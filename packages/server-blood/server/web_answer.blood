@@ -131,7 +131,7 @@ priv fn web_unnamed(host: str, forwarded: str, cookie: str) -> bool {
 // Without a password the old server still gave its visitors a name wherever it
 // asked who they are. Nothing is opened by it.
 priv fn web_visitor(rules: WebRules, ask: WebAsk) -> str needs { std.sys.Random, std.sys.Clock } {
-    if !rules.open || !ask.unnamed || !(device_route(ask.route) || ask.route == 1800 || ask.route == 1901 || ask.route == SYSTEM_INFO) { return "" }
+    if !rules.open || !ask.unnamed || !(device_route(ask.route) || (push_route(ask.route) && ask.route != 1540) || ask.route == 1800 || ask.route == 1901 || ask.route == SYSTEM_INFO) { return "" }
     let raw = std.sys.Random.bytes(32) ?? return ""
     let secure = std.text.ascii_lower_str(ask.forwarded_proto.split(",")[0].trim()) == "https"
     sc_cookie(sc_cookie_name_for(ask.host, ask.forwarded_host, "oc_ui_session"), std.enc.base64_str(raw, .UrlNoPad), rules.session_ms / 1000, secure, "Strict", 0, machine_time() / 1000)
@@ -300,7 +300,7 @@ priv fn web_private(path: str) -> bool {
         "/api/secrets"] {
         if path.starts_with(prefix) { return path != "/api/openchamber/node/agent-action" }
     }
-    path == "/api/push/delivery" || path == "/api/openchamber/update-shells" || path == "/api/opencode/trust" || path == "/api/permission-auto-accept" || !path.starts_with("/api/")
+    path.starts_with("/api/openchamber/sessions/") && path.ends_with("/watch") || path == "/api/push/delivery" || path == "/api/openchamber/update-shells" || path == "/api/opencode/trust" || path == "/api/permission-auto-accept" || !path.starts_with("/api/")
 }
 
 priv fn web_vary(mut headers: http.ClientHeaders, name: str) {

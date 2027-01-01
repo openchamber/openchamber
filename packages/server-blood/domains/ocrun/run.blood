@@ -1,0 +1,336 @@
+namespace ocrun
+
+// One run of a workflow as `workflow-runs/<id>.json` keeps it. The file is the
+// one of workflows/store.ts, version 2, so either server reads the other's.
+
+pub struct Agent {
+    pub key: str
+    pub label: str
+    pub phase: std.json.Value = .Null
+    pub prompt: str
+    pub agent: str = ""
+    pub model: str = ""
+    pub schema: Option<std.json.Value> = .None
+    pub name: str = ""
+    pub session: str = ""
+    // Where its last prompt began. None: no prompt went out yet.
+    pub after: Option<std.json.Value> = .None
+    pub turn: Option<u64> = .None
+    pub submitted: Option<std.json.Value> = .None
+    pub node: Option<std.json.Value> = .None
+    pub auto: bool = false
+    pub delivered: Option<std.json.Value> = .None
+    pub used: str = ""
+    pub usage: Option<std.json.Value> = .None
+    pub state: str
+    pub replayed: bool = false
+    pub started: Option<u64> = .None
+    pub ended: Option<u64> = .None
+    pub result: Option<std.json.Value> = .None
+    pub error: str = ""
+}
+
+pub struct StepDone {
+    pub key: str
+    pub name: str
+    pub phase: std.json.Value = .Null
+    pub failed: bool = false
+    pub replayed: bool = false
+    pub started: u64
+    pub ended: u64
+    pub result: Option<std.json.Value> = .None
+    pub error: Option<str> = .None
+}
+
+pub struct Question {
+    pub key: str
+    pub question: str
+    // A list of texts, or null for an answer in free words.
+    pub choices: std.json.Value = .Null
+    pub phase: std.json.Value = .Null
+    pub replayed: bool = false
+    pub asked: u64
+    pub answered: Option<u64> = .None
+    pub answer: Option<std.json.Value> = .None
+}
+
+pub struct Report {
+    pub message: str
+    pub delivered: bool = false
+    pub resume: bool = false
+}
+
+// What earlier attempts finished and this one has not asked for yet.
+pub struct Carried {
+    pub agents: Vec<Agent> = []
+    pub steps: Vec<StepDone> = []
+    pub questions: Vec<Question> = []
+}
+
+pub struct Run {
+    pub version: u64 = 2
+    pub id: str
+    pub parent: str = ""
+    pub directory: str
+    pub name: str
+    pub description: str
+    pub phases: Vec<str> = []
+    pub script: str
+    pub args: Option<std.json.Value> = .None
+    pub attempt: u64 = 0
+    pub counted: Option<u64> = .Some(0)
+    pub created: u64
+    pub started: Option<u64> = .None
+    pub ended: Option<u64> = .None
+    pub owner: Option<u64> = .None
+    pub owner_since: str = ""
+    pub phase: std.json.Value = .Null
+    pub agents: Vec<Agent> = []
+    pub steps: Vec<StepDone> = []
+    pub questions: Vec<Question> = []
+    pub logs: Vec<(u64, str)> = []
+    pub result: Option<std.json.Value> = .None
+    pub error: str = ""
+    pub report: Option<Report> = .None
+    pub state: str = "awaiting-approval"
+    pub round: Option<std.json.Value> = .None
+    pub carried: Option<Carried> = .None
+    pub waking: bool = false
+    pub panel: bool = false
+    pub trigger: Option<std.json.Value> = .None
+    pub readonly: bool = false
+    pub saved: str = ""
+    pub inline: bool = false
+    pub triggered: bool = false
+}
+
+pub const MAX_LOGS: u64 = 200
+pub const MAX_ARGS: u64 = 50000
+
+
+priv fn put(mut rows: Vec<(str, std.json.Value)>, key: str, value: Option<std.json.Value>) { if value is .Some(v) { rows.push((key.clone(), v.clone())) } }
+priv fn put_text(mut rows: Vec<(str, std.json.Value)>, key: str, value: str) { if !value.is_empty() { rows.push((key.clone(), .Str(value.clone()))) } }
+priv fn put_time(mut rows: Vec<(str, std.json.Value)>, key: str, value: Option<u64>) { if value is .Some(n) { rows.push((key.clone(), .from_u64(n))) } }
+priv fn put_yes(mut rows: Vec<(str, std.json.Value)>, key: str, value: bool) { if value { rows.push((key.clone(), .Bool(true))) } }
+
+/// The ID a run may have in the path of its file.
+pub fn valid_run(id: str) -> bool {
+    if !id.starts_with("wf_") || id.len() < 11 || id.len() > 43 { return false }
+    for c in id[3..id.len()].chars() { if !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) { return false } }
+    true
+}
+
+pub fn Run.finished(r: Run) -> bool { r.state != "running" && r.state != "awaiting-approval" && r.state != "waiting" }
+
+/// Finished, and the chat knows it.
+pub fn Run.settled(r: Run) -> bool { r.finished() && if r.report is .Some(report) { report.delivered } else { true } }
+
+pub fn Run.family(r: Run) -> str { if r.saved.is_empty() { r.name.clone() } else { r.saved.clone() } }
+
+pub fn Run.log(mut r: Run, now: u64, message: str) {
+    r.logs.push((now, cut(message, 2000)))
+    if r.logs.len() > MAX_LOGS {
+        let from = r.logs.len() - MAX_LOGS
+        let kept: Vec<(u64, str)> = []
+        for i in from..r.logs.len() { let (at, line) = r.logs[i]; kept.push((at, line.clone())) }
+        r.logs = move kept
+    }
+}
+
+pub fn Run.find(r: Run, key: str) -> Option<Agent> {
+    for a in r.agents { if a.key == key { return .Some(a.clone()) } }
+    .None
+}
+
+// Puts the agent back under its key, or adds it.
+pub fn Run.keep(mut r: Run, agent: Agent) {
+    let out: Vec<Agent> = []
+    let found = false
+    for a in r.agents { if a.key == agent.key { out.push(agent.clone()); found = true } else { out.push(a.clone()) } }
+    if !found { out.push(agent.clone()) }
+    r.agents = move out
+}
+
+pub fn Run.enter_phase(mut r: Run, title: str) {
+    r.phase = .Str(title.clone())
+    if !r.phases.contains(title) { r.phases.push(title.clone()) }
+}
+
+/// Cuts like the old server, with a mark that something is missing.
+pub fn cut(text: str, limit: u64) -> str {
+    if octasks.units(text) <= limit { return text.clone() }
+    "${octasks.clip(text, limit)}…"
+}
+
+priv fn agent_json(a: Agent) -> std.json.Value {
+    let rows: Vec<(str, std.json.Value)> = [("key", .Str(a.key.clone())), ("label", .Str(a.label.clone())), ("phase", a.phase.clone()), ("prompt", .Str(a.prompt.clone()))]
+    put_text(mut rows, "agent", a.agent)
+    put_text(mut rows, "model", a.model)
+    put(mut rows, "schema", a.schema)
+    put_text(mut rows, "callName", a.name)
+    put_text(mut rows, "sessionId", a.session)
+    put(mut rows, "afterIdleId", a.after)
+    put_time(mut rows, "turnAttempt", a.turn)
+    if a.submitted is .Some(value) { rows.push(("submitted", octasks.fields([("value", value.clone())]))) }
+    put(mut rows, "node", a.node)
+    put_yes(mut rows, "chosenByAuto", a.auto)
+    put(mut rows, "delivered", a.delivered)
+    put_text(mut rows, "modelUsed", a.used)
+    put(mut rows, "usage", a.usage)
+    rows.push(("state", .Str(a.state.clone())))
+    put_yes(mut rows, "replayed", a.replayed)
+    put_time(mut rows, "startedAt", a.started)
+    put_time(mut rows, "endedAt", a.ended)
+    put(mut rows, "result", a.result)
+    put_text(mut rows, "error", a.error)
+    octasks.fields(rows)
+}
+
+priv fn step_json(s: StepDone) -> std.json.Value {
+    let rows: Vec<(str, std.json.Value)> = [("key", .Str(s.key.clone())), ("name", .Str(s.name.clone())), ("phase", s.phase.clone()), ("state", .Str(if s.failed { "failed" } else { "completed" }))]
+    put_yes(mut rows, "replayed", s.replayed)
+    rows.push(("startedAt", .from_u64(s.started)))
+    rows.push(("endedAt", .from_u64(s.ended)))
+    put(mut rows, "result", s.result)
+    if s.error is .Some(text) { rows.push(("error", .Str(text.clone()))) }
+    octasks.fields(rows)
+}
+
+priv fn question_json(q: Question) -> std.json.Value {
+    let rows: Vec<(str, std.json.Value)> = [("key", .Str(q.key.clone())), ("question", .Str(q.question.clone())), ("choices", q.choices.clone()), ("phase", q.phase.clone())]
+    put_yes(mut rows, "replayed", q.replayed)
+    rows.push(("askedAt", .from_u64(q.asked)))
+    put_time(mut rows, "answeredAt", q.answered)
+    put(mut rows, "answer", q.answer)
+    octasks.fields(rows)
+}
+
+priv fn agents_json(items: Vec<Agent>) -> std.json.Value { let out: Vec<std.json.Value> = []; for a in items { out.push(agent_json(a)) }; octasks.list(out) }
+priv fn steps_json(items: Vec<StepDone>) -> std.json.Value { let out: Vec<std.json.Value> = []; for s in items { out.push(step_json(s)) }; octasks.list(out) }
+priv fn questions_json(items: Vec<Question>) -> std.json.Value { let out: Vec<std.json.Value> = []; for q in items { out.push(question_json(q)) }; octasks.list(out) }
+priv fn texts(items: Vec<str>) -> std.json.Value { let out: Vec<std.json.Value> = []; for t in items { out.push(.Str(t.clone())) }; octasks.list(out) }
+pub fn logs_json(items: Vec<(u64, str)>, last: u64 = 200) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    let from = if items.len() > last { items.len() - last } else { 0 }
+    for i in from..items.len() { let (at, line) = items[i]; out.push(octasks.fields([("at", .from_u64(at)), ("message", .Str(line.clone()))])) }
+    octasks.list(out)
+}
+
+pub fn Run.encode(r: Run) -> str {
+    let rows: Vec<(str, std.json.Value)> = [("version", .from_u64(r.version)), ("id", .Str(r.id.clone())), ("parentSessionId", if r.parent.is_empty() { .Null } else { .Str(r.parent.clone()) }),
+        ("directory", .Str(r.directory.clone())), ("name", .Str(r.name.clone())), ("description", .Str(r.description.clone())), ("phases", texts(r.phases)),
+        ("script", .Str(r.script.clone()))]
+    put(mut rows, "round", r.round)
+    put(mut rows, "args", r.args)
+    rows.push(("state", .Str(r.state.clone())))
+    rows.push(("attempt", .from_u64(r.attempt)))
+    put_time(mut rows, "agentsStarted", r.counted)
+    rows.push(("createdAt", .from_u64(r.created)))
+    put_time(mut rows, "startedAt", r.started)
+    put_time(mut rows, "endedAt", r.ended)
+    put_time(mut rows, "ownerPid", r.owner)
+    put_text(mut rows, "ownerStartedAt", r.owner_since)
+    rows.push(("currentPhase", r.phase.clone()))
+    rows.push(("agents", agents_json(r.agents)))
+    rows.push(("steps", steps_json(r.steps)))
+    rows.push(("questions", questions_json(r.questions)))
+    rows.push(("logs", logs_json(r.logs)))
+    put(mut rows, "result", r.result)
+    put_text(mut rows, "error", r.error)
+    if r.report is .Some(report) {
+        rows.push(("report", octasks.fields([("messageId", .Str(report.message.clone())), ("delivered", .Bool(report.delivered)), ("resume", .Bool(report.resume))])))
+    }
+    if r.carried is .Some(c) { rows.push(("carried", octasks.fields([("agents", agents_json(c.agents)), ("steps", steps_json(c.steps)), ("questions", questions_json(c.questions))]))) }
+    put_yes(mut rows, "wakePending", r.waking)
+    if r.panel { rows.push(("origin", .Str("panel"))) }
+    put(mut rows, "trigger", r.trigger)
+    put_yes(mut rows, "readOnly", r.readonly)
+    put_text(mut rows, "savedName", r.saved)
+    put_yes(mut rows, "inline", r.inline)
+    put_yes(mut rows, "fromTrigger", r.triggered)
+    octasks.fields(rows).encode()
+}
+
+// Reading a file. A field that does not fit makes the whole file unreadable.
+
+priv fn must(v: std.json.Value, key: str) -> Option<str> { if octasks.get(v, key).as_str() is .Some(text) { .Some(text.clone()) } else { .None } }
+priv fn may(v: std.json.Value, key: str) -> Option<str> { if v.get_view(key).is_none() { return .Some("") }; must(v, key) }
+priv fn flag(v: std.json.Value, key: str) -> Option<bool> { if v.get_view(key).is_none() { return .Some(false) }; octasks.get(v, key).as_bool() }
+priv fn at(v: std.json.Value, key: str) -> Option<u64> { let n = octasks.get(v, key).as_f64()?; if n < 0.0 { .Some(0) } else { .Some(n.to_u64()) } }
+priv fn at_maybe(v: std.json.Value, key: str) -> Option<Option<u64>> { if v.get_view(key).is_none() { return .Some(.None) }; .Some(.Some(at(v, key)?)) }
+priv fn title(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    let found = field_of(v, key)?
+    if found.is_null() || found.as_str().is_some() { .Some(found.clone()) } else { .None }
+}
+
+priv fn agent_read(v: std.json.Value) -> Option<Agent> {
+    let a = Agent { key: must(v, "key")?, label: must(v, "label")?, phase: title(v, "phase")?, prompt: must(v, "prompt")?, state: must(v, "state")?,
+        agent: may(v, "agent")?, model: may(v, "model")?, schema: field_of(v, "schema"), name: may(v, "callName")?, session: may(v, "sessionId")?,
+        auto: flag(v, "chosenByAuto")?, used: may(v, "modelUsed")?, usage: field_of(v, "usage"), node: field_of(v, "node"), delivered: field_of(v, "delivered"),
+        replayed: flag(v, "replayed")?, started: at_maybe(v, "startedAt")?, ended: at_maybe(v, "endedAt")?, result: field_of(v, "result"), error: may(v, "error")?,
+        turn: at_maybe(v, "turnAttempt")? }
+    if a.key.is_empty() || !one_of(["queued", "running", "completed", "failed", "stopped"], a.state) { return .None }
+    if v.get_view("afterIdleId").is_some() { a.after = .Some(title(v, "afterIdleId")?) }
+    if field_of(v, "submitted") is .Some(sent) { if !sent.is_object() { return .None }; a.submitted = .Some(octasks.get(sent, "value")) }
+    if a.node is .Some(node) { if (must(node, "nodeId") ?? "").is_empty() || (must(node, "directory") ?? "").is_empty() || must(node, "name").is_none() { return .None } }
+    .Some(move a)
+}
+
+priv fn step_read(v: std.json.Value) -> Option<StepDone> {
+    let state = must(v, "state")?
+    let key = must(v, "key")?
+    if key.is_empty() || state != "completed" && state != "failed" { return .None }
+    .Some(StepDone { key, name: must(v, "name")?, phase: title(v, "phase")?, failed: state == "failed", replayed: flag(v, "replayed")?,
+        started: at(v, "startedAt")?, ended: at(v, "endedAt")?, result: field_of(v, "result"), error: if v.get_view("error").is_some() { .Some(must(v, "error")?) } else { .None } })
+}
+
+priv fn question_read(v: std.json.Value) -> Option<Question> {
+    let key = must(v, "key")?
+    let choices = field_of(v, "choices")?
+    if key.is_empty() || !choices.is_null() && !choices.is_array() { return .None }
+    for c in octasks.rows(choices) { if c.as_str().is_none() { return .None } }
+    let answer = field_of(v, "answer")
+    if answer is .Some(given) { if title(given, "choice").is_none() || must(given, "note").is_none() { return .None } }
+    .Some(Question { key, question: must(v, "question")?, choices: choices.clone(), phase: title(v, "phase")?, replayed: flag(v, "replayed")?,
+        asked: at(v, "askedAt")?, answered: at_maybe(v, "answeredAt")?, answer })
+}
+
+priv fn parts_read(v: std.json.Value) -> Option<Carried> {
+    let out = Carried {}
+    for key in ["agents", "steps", "questions"] { if !octasks.get(v, key).is_array() { return .None } }
+    for row in octasks.rows(octasks.get(v, "agents")) { out.agents.push(agent_read(row)?) }
+    for row in octasks.rows(octasks.get(v, "steps")) { out.steps.push(step_read(row)?) }
+    for row in octasks.rows(octasks.get(v, "questions")) { out.questions.push(question_read(row)?) }
+    .Some(move out)
+}
+
+pub fn read(raw: str) -> Option<Run> {
+    let v = std.json.Value.parse(raw) ?? return .None
+    let version = at(v, "version")?
+    if version != 1 && version != 2 { return .None }
+    let state = must(v, "state")?
+    if !one_of(["awaiting-approval", "running", "completed", "failed", "stopped", "declined", "waiting"], state) { return .None }
+    let first = version == 1 && v.get_view("steps").is_none()
+    if first { octasks.set(mut v, "steps", octasks.list([])); octasks.set(mut v, "questions", octasks.list([])) }
+    let parts = parts_read(v)?
+    let phases: Vec<str> = []
+    if !octasks.get(v, "phases").is_array() || !octasks.get(v, "logs").is_array() { return .None }
+    for p in octasks.rows(octasks.get(v, "phases")) { phases.push((p.as_str()?).clone()) }
+    let logs: Vec<(u64, str)> = []
+    for l in octasks.rows(octasks.get(v, "logs")) { logs.push((at(l, "at")?, must(l, "message")?)) }
+    let parent = title(v, "parentSessionId")?
+    let r = Run { version, id: must(v, "id")?, parent: parent.as_str() ?? "", directory: must(v, "directory")?, name: must(v, "name")?, description: must(v, "description")?,
+        phases, script: must(v, "script")?, args: field_of(v, "args"), attempt: at(v, "attempt")?, counted: at_maybe(v, "agentsStarted")?, created: at(v, "createdAt")?,
+        started: at_maybe(v, "startedAt")?, ended: at_maybe(v, "endedAt")?, owner: at_maybe(v, "ownerPid")?, owner_since: may(v, "ownerStartedAt")?,
+        phase: title(v, "currentPhase")?, agents: parts.agents.clone(), steps: parts.steps.clone(), questions: parts.questions.clone(), logs,
+        result: field_of(v, "result"), error: may(v, "error")?, state, round: field_of(v, "round"), waking: flag(v, "wakePending")?, panel: may(v, "origin")? == "panel",
+        trigger: field_of(v, "trigger"), readonly: flag(v, "readOnly")?, saved: may(v, "savedName")?, inline: flag(v, "inline")?, triggered: flag(v, "fromTrigger")? }
+    if !valid_run(r.id) || r.directory.is_empty() || r.name.is_empty() { return .None }
+    if field_of(v, "carried") is .Some(c) { r.carried = .Some(parts_read(c)?) }
+    if field_of(v, "report") is .Some(t) { r.report = .Some(Report { message: must(t, "messageId")?, delivered: octasks.get(t, "delivered").as_bool()?, resume: octasks.get(t, "resume").as_bool()? }) }
+    .Some(move r)
+}
+
+/// A field that may be missing, unlike one that is null.
+pub fn field_of(v: std.json.Value, key: str) -> Option<std.json.Value> { if v.get_view(key).is_none() { .None } else { .Some(octasks.get(v, key)) } }
+priv fn one_of(names: Vec<str>, name: str) -> bool { names.contains(name) }
