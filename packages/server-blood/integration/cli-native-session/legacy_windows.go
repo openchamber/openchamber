@@ -185,7 +185,11 @@ func stopLegacy(rec legacyRecord) error {
 			}
 		}
 		if processAlive(rec.PID) {
-			taskkill := exec.Command("taskkill.exe", "/pid", strconv.Itoa(rec.PID), "/t", "/f")
+			name := "taskkill.exe"
+			if root := os.Getenv("SystemRoot"); root != "" {
+				name = filepath.Join(root, "System32", "taskkill.exe")
+			}
+			taskkill := exec.Command(name, "/pid", strconv.Itoa(rec.PID), "/t", "/f")
 			taskkill.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW, HideWindow: true}
 			taskkill.Run()
 		}
