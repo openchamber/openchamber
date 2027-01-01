@@ -119,8 +119,8 @@ const held = async (title: string, path: string, headers: (server: Server, at: 0
   if (seen[0] !== seen[1]) wrong += 1;
 };
 
-// A stand without a password opens no tunnel. Its sockets and the public address are all there is to see.
-if ((await ask(pair[0], { path: '/auth/session' })).body.includes('"disabled":true')) {
+// A stand without a password shows its sockets and the public address. PARITY_TUNNEL=1 goes on to a tunnel there too.
+if (!process.env.PARITY_TUNNEL && (await ask(pair[0], { path: '/auth/session' })).body.includes('"disabled":true')) {
   for (const path of ['/api/event/ws', '/api/global/event/ws', '/api/terminal/ws', '/api/dictation/ws']) await held(`without a password ${path}`, path, own);
   const named = (server: Server) => ({ ...away, host: new URL(server.url).host });
   const faked = { 'sec-websocket-key': 'aW52ZW50ZWQta2V5LTAxMg==' };

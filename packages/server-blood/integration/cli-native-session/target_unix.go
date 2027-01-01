@@ -162,3 +162,5 @@ func (o owner) npmServerHolds(socket string) bool {
 	}
 	return false
 }
+
+func discoveredPassword(int) (string, bool, bool) { return "", false, false }

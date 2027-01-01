@@ -1558,6 +1558,20 @@ func forgeFetch(q forgeRequest) forgeReply {
 		if q.Redirect == "error" || len(seen) > 20 {
 			return errForgeRedirect
 		}
+		// fetch sends a PUT, PATCH or DELETE again after 301 and 302. Go would ask with GET.
+		last := seen[len(seen)-1].Method
+		if code := next.Response.StatusCode; (code == 301 || code == 302) && last != "GET" && last != "HEAD" && last != "POST" {
+			next.Method = last
+			if q.Body != nil {
+				sent := *q.Body
+				next.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(sent)), nil }
+				next.Body, _ = next.GetBody()
+				next.ContentLength = int64(len(sent))
+				if kind := seen[0].Header.Get("Content-Type"); kind != "" {
+					next.Header.Set("Content-Type", kind)
+				}
+			}
+		}
 		// Go copies the first headers again on every hop, so one foreign hop is enough.
 		foreign := !sameOrigin(next.URL, seen[len(seen)-1].URL)
 		for i := 1; i < len(seen); i++ {
