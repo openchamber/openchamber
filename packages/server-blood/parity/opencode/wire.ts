@@ -42,7 +42,8 @@ const redirect = 'https://chat.example/api/mcp/oauth/docs/callback';
 const remote = { type: 'remote', url: 'https://mcp.invalid' };
 const own = { ...remote, oauth: { client_id: 'c', redirect_uri: redirect, callback_port: OUTSIDE } };
 const store = json({ assignments: { [String(OUTSIDE)]: { name: 'docs', redirectUri: redirect } } });
-const from = { headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'chat.example', origin: 'https://chat.example' } };
+// The cookie has another name at another address, a device needs none.
+const from = { who: 'device' as const, headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'chat.example', origin: 'https://chat.example' } };
 const mcp = '/api/integration/mcp_docs/connect/oauth';
 const integration = { 'GET /api/integration/mcp_docs': { body: { data: { id: 'mcp_docs', name: 'docs', metadata: { source: 'mcp' } } } } };
 const mcpStart = (uri: string, more: Record<string, Json> = {}) => ({ [`POST ${mcp}`]: signIn({ url: `https://login.invalid/a?state=s1&redirect_uri=${encodeURIComponent(uri)}`, attemptID: 'try1', time: { expires: far }, ...more }) });
@@ -61,6 +62,9 @@ const mcps: Scene[] = [
   mcpScene('nothing set', remote, mcpStart(redirect), [post(mcp, { a: 1 })]),
   mcpScene('prepares an address', remote, mcpStart(redirect), [post(mcp, {}, from), get('/api/config/mcp/docs'), callback('state=s1&code=c')]),
   mcpScene('keeps other addresses', { ...own, url: 'https://second.invalid' }, mcpStart('https://new.example/api/mcp/oauth/docs/callback'), [post(mcp, {}, { headers: { ...from.headers, 'x-forwarded-host': 'new.example', origin: 'https://new.example' } })], owned),
+  mcpScene('keeps addresses in order', remote, mcpStart(redirect), [post(mcp, {}, from), post(mcp, {}, from), callback('state=s1&code=c')], { 'data/mcp-oauth-assignments.json': json({ assignments: { '60001': { name: 'late', redirectUri: 'https://chat.example/api/mcp/oauth/late/callback' }, '1455': { name: 'early', redirectUri: 'https://chat.example/api/mcp/oauth/early/callback' } } }) }),
+  ...([[{ 'x-forwarded-host': 'chat.example' }], [{ 'x-forwarded-proto': 'http', 'x-forwarded-host': 'chat.example:8080' }], [{ 'x-forwarded-proto': 'https, http', 'x-forwarded-host': 'Chat.Example:443, inner' }], [{ 'x-forwarded-proto': 'ftp', 'x-forwarded-host': 'chat.example' }], [{ 'x-forwarded-proto': 'https', 'x-forwarded-host': '127.0.0.2:5' }], [{ 'x-forwarded-proto': 'https', 'x-forwarded-host': 'bad host' }], [{ 'x-forwarded-proto': 'https', 'x-forwarded-host': '[::2]:7' }]] as const).map(([headers], i) =>
+    mcpScene(`seen at address ${i}`, remote, mcpStart(redirect), [post(mcp, {}, { who: 'device', headers }), get('/api/config/mcp/docs')])),
   mcpScene('sign-in switched off', { ...remote, oauth: false }, mcpStart(redirect), [post(mcp, {}, from)]),
   mcpScene('local server', { type: 'local', command: ['true'] }, mcpStart(redirect), [post(mcp, {}, from)]),
   mcpScene('unknown server', undefined, mcpStart(redirect), [post(mcp, {}, from)]),
@@ -117,5 +121,9 @@ const callers: Scene[] = (['owner', 'device', 'hub', 'none'] as const).map((who)
 const named: Scene[] = ['team%2Fsome', 'team/some', 'two%20words', 'a%252Fb', '%2e%2e', '%D1%84', 'x'.repeat(300)].map((name) => ({ id: `every address with the name ${name.slice(0, 20)}`, files: { [`${home}/agents/team/some.md`]: '---\ndescription: One\n---\nText', [`${home}/commands/team/some.md`]: 'Text', [`${home}/commands/two words.md`]: 'Text' }, steps: rows
   .filter(([, method, target = '']) => method !== 'ALL' && target.includes('{}') && !/event$/.test(target) && !(name === 'team/some' && target.startsWith('/api/session/'))).map(([, method = '', target = '']): Step => ({ method, target: target.replace('{}', name).replaceAll('{}', 'some'), ...(method === 'GET' ? {} : { body: {} }) })) }));
 
-return [...machine, ...mcps, ...providers, ...reads, ...callers, ...named, { id: 'settings saved by callers', steps: [get('/api/config/settings'), ...(['owner', 'device', 'hub', 'none'] as const).map((who) => put('/api/config/settings', { responseStyleEnabled: true }, { who }))] }];
+// The same addresses for a folder nobody trusted yet: the old server also stopped its own questions to OpenCode.
+const untrusted: Scene[] = (['owner', 'hub'] as const).flatMap((who) => ['query', 'header', 'location'].map((way): Scene => ({ id: `every address for an untrusted folder by ${way} as ${who}`, files: { 'fresh/opencode.json': '{"plugin":["a"],"model":"a/b"}', 'fresh/.opencode/skills/one/SKILL.md': '---\nname: one\ndescription: One\n---\nText' }, opencode: { ...integration, ...mcpStart(redirect) }, steps: [...rows
+  .filter(([, method, target = '']) => method !== 'ALL' && !/event$|opencode\/(upgrade|install-v2)/.test(target)).map(([, method = '', target = '']) => [method, target.replaceAll('{}', 'some')] as const), ['POST', mcp] as const].map(([method, target]): Step => ({ who, method, target: way === 'header' ? target : `${target}?${way === 'query' ? 'directory' : 'location%5Bdirectory%5D'}=%2Fp%2Ffresh`, ...(way === 'header' ? { headers: { 'x-opencode-directory': '/p/fresh' } } : {}), ...(method === 'GET' ? {} : { body: {} }) })) })));
+
+return [...machine, ...mcps, ...providers, ...reads, ...callers, ...named, ...untrusted, { id: 'settings saved by callers', steps: [get('/api/config/settings'), ...(['owner', 'device', 'hub', 'none'] as const).map((who) => put('/api/config/settings', { responseStyleEnabled: true }, { who }))] }];
 };

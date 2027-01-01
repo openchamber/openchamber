@@ -45,7 +45,7 @@ type Run = {
   put: (at: string, body: unknown) => Promise<[number, unknown]>; plan: (plan: Plan) => void; started: () => Row[]; until: (done: () => Promise<boolean> | boolean, seconds?: number) => Promise<boolean>;
   file: (name: string, text: string, mode?: number) => void; kill: () => void; health: () => Promise<unknown>; seen: (name: string) => string; managed: () => unknown; bridge: () => unknown; remove: (at: string) => Promise<[number, unknown]>; up: () => Promise<boolean>;
 };
-const brief = (rows: Row[]) => rows.map(({ name, args, env, secret, path: search }) => ({ name, args, env, secret: secret && args[0] !== 'upgrade', tools: search.split(':').includes('/p/tools') }));
+const brief = (rows: Row[]) => rows.map(({ name, args, env, secret, path: search }) => ({ name, args, env, secret: secret && args[0] !== 'upgrade', tools: search.split(':').filter((at) => at.startsWith('/p/')) }));
 const resolution = async (run: Run) => { const [status, body] = await run.get('/api/config/opencode-resolution'); return [status, body]; };
 const first = async (run: Run) => {
   run.note('running', await run.until(run.up));
@@ -221,7 +221,8 @@ const lives: Life[] = [
   { name: 'exits at once and recovers', plan: { exit: 4 }, steps: async (run) => {
     await failed(run);
     run.plan({});
-    run.note('recovered', await run.until(run.up, 40));
+    // The first pause is 5 seconds, the next 15.
+    run.note('recovered soon', await run.until(run.up, 12));
     run.note('last', await run.health());
   } },
   { name: 'no program', absent: true, steps: async (run) => {

@@ -832,7 +832,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                         automation_clock_restore(config,pages,children,report_zone(reports))
                     }
                 }
-                provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages), MoveClient(config) } {
+                provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages, http.next_client_issuer()), MoveClient(config) } {
                     let walks = walk_owner(config)
                     defer { let _ = walks.into_inner() }
                     let pending = std.sync.Channel.new<u64>(2)

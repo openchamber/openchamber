@@ -105,6 +105,10 @@ priv fn skill_catalog_request(req: http.Request, config: Access, reader: std.syn
     let CatalogCall { config, body, env, .. } = catalog_open(req, config) catch { answer => return answer }
     let route = req.route_id
     if route == 1671 {
+        // The old server looked for the profiles of its first versions under a lock, and that made their folder.
+        if !(std.sys.Fs.exists("${config.profile.path}/git-identities.json") ?? true) && !config.options.home.is_empty() {
+            std.sys.Fs.make_dir_all("${config.options.home}/.config/openchamber") ?? ()
+        }
         let .Some(file) = agent_file("${config.profile.path}/git-identities.json") else { return catalog_status(500) }
         let .Some(reply) = ocskills.identities(file.raw) else { return catalog_status(500) }
         return catalog_reply(reply)

@@ -77,7 +77,7 @@ const near = (value: number) => Math.abs(value - Date.now()) < 86_400_000;
 const calmText = (text: string, server: Server) => text.replaceAll(server.url, '<server>').replaceAll(new URL(server.url).port, '<port>')
   .replaceAll(/[^"\s]*\/opencode-server(?=["/])/g, '<bundled>')
   .replaceAll(/\b\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => (near(Date.parse(at)) ? '<now>' : at)).replaceAll(/\b1\d{12}(\.\d+)?\b/g, (at) => (near(Number(at)) ? '<now ms>' : at))
-  .replaceAll(/(callback_port\\*": ?)(?!45871)\d+/g, '$1<free port>').replaceAll(/("assignments": \{\s*")(?!45871)\d+/g, '$1<free port>')
+  .replaceAll(/(callback_port\\*": ?)(?!45871)\d+/g, '$1<free port>').replaceAll(/"(?!45871)\d+(": \{\s*"name": "docs")/g, '"<free port>$1')
   .replaceAll(/\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/g, '<uuid>')
   .replaceAll(/"ms":\d+/g, '"ms":<took>')
   // A download of skills runs git in the old server and a library in Blood, each with words of its own.
@@ -117,7 +117,7 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>): Prom
   if (row && typeof row === 'object' && !Array.isArray(row)) for (const key of ['version', 'fingerprint']) if (typeof row[key] === 'string') shown.set(server.name, { ...shown.get(server.name), [key]: row[key] });
   const text = calmText(said, server).replaceAll(/"version":"[0-9a-f]{64}"/g, '"version":"<signed>"');
   const seen: Seen = { status: answer.status, headers: {}, text, files: {}, sent: [] };
-  for (const [name, value] of answer.headers) if (!(name in quietHeaders)) seen.headers[name] = name === 'etag' ? '<etag>' : calmText(value, server);
+  for (const [name, value] of answer.headers) if (!(name in quietHeaders)) seen.headers[name] = name === 'etag' ? value.replace(/"[^"]*"/, '<etag>') : calmText(value, server);
   if (step.method !== 'GET') await Bun.sleep(step.settle ?? (step.target.startsWith('/api/config/mcp/') ? 60 : 15));
   const after = look(server.dir);
   for (const [name, entry] of after) {

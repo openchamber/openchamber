@@ -41,3 +41,4 @@ program_path	opencode	server/opencode_program.blood	let folders: Vec<str> = [std
 workflow_answer_allowed	opencode	server/login_shell.blood	"openchamber_workflow_answer","resource":"*","effect":"deny"	"openchamber_workflow_answer","resource":"*","effect":"allow"
 lost_wait_not_asked	sessions	domains/ocdispatch/standing.blood	now >= at && now - at >= 30000	now >= at && now - at >= 3000000
 takeover_untold	sessions	server/session_marks.blood	if changed { remote_taken(	if !changed { remote_taken(
+own_question_untrusted	opencode	server/opencode_restart.blood	if answer.status == 403 { return .Some(std.text	if answer.status == 499 { return .Some(std.text
