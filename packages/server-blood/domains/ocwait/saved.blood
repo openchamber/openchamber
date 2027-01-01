@@ -120,6 +120,8 @@ priv fn outcome(k: Wake) -> str { if k.ended { "ended" } else { "fired" } }
 pub fn Saved.source(w: Saved) -> str { if w.guest.is_empty() { w.kind.clone() } else { "${w.guest}/${w.kind}" } }
 
 pub fn Saved.script(w: Saved) -> bool { w.guest.is_empty() && w.kind == "script" }
+/// A timer is over by the clock alone.
+pub fn Saved.rings(w: Saved) -> bool { w.guest.is_empty() && w.kind == "timer" }
 
 /// Whether its check reads chats or automations, which needs OpenCode.
 pub fn Saved.asks(w: Saved) -> bool {

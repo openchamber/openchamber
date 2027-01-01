@@ -32,10 +32,8 @@ priv fn waits_request(req: http.Request, config: Access, queue: std.sync.Shared<
 priv fn waits_answer(req: http.Request, config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
     needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { ServiceStop } {
     if req.route_id == 311 {
-        let id = ""
-        let times: u64 = 0
-        for (name, value) in parameters(req) ?? [] { if name == "waitId" { id = value.clone(); times += 1 } }
-        let (waiting, stopped) = waits_stop(config, queue, task_param(req, 0) ?? "", if times == 1 { id } else { "" })?
+        let ids = query_values(req, "waitId")
+        let (waiting, stopped) = waits_stop(config, queue, task_param(req, 0) ?? "", if ids.len() == 1 { ids[0].clone() } else { "" })?
         return octasks.fields([("waiting", octasks.list(waiting)), ("stopped", .from_u64(stopped))])
     }
     waits_load(config, queue)?
@@ -133,16 +131,17 @@ priv fn waits_plan(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 priv fn waits_source(row: std.json.Value) -> str { field_text(row, "source") }
 
 // Waits on pull requests, which their own watcher keeps.
-priv fn waits_pulls(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str)
+priv fn waits_pulls(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, strict: bool = false)
     -> Vec<std.json.Value>
-    needs { PullForge, GuestWait, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, ocrepo.Native, FetchNative } {
+    needs { PullForge, GuestWait, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, ocrepo.Native, FetchNative } fails { ServiceStop } {
     if project.is_empty() { return [] }
     let list = call.clone()
     list.action = "wait.list"
     list.input = octasks.fields([])
     let reply = local_agent_wait(config, project, list, pages, queue)
-    if reply.status != 200 { return [] }
     let doc = std.json.Value.parse(reply.json) ?? .Null
+    // Nobody is told that everything stopped while waits nobody could read go on.
+    if reply.status != 200 { if strict { fail waits_refused(reply.status, field_text(doc, "error")) }; return [] }
     let waiting: Vec<std.json.Value> = []
     for row in octasks.rows(queue_value(doc, "waiting")) { if waits_source(row) == "pr" { waiting.push(row.clone()) } }
     waiting
@@ -168,7 +167,7 @@ priv fn waits_end(config: Access, call: occaller.Call, pages: std.sync.Shared<st
     if id.is_empty() { id = octasks.text(input, "url") }
     waits_need(call.session, "wait.stop")?
     waits_load(config, queue)?
-    let pulls = waits_pulls(config, call, pages, queue, project)
+    let pulls = waits_pulls(config, call, pages, queue, project, id.is_empty())?
     if id.is_empty() && !octasks.yes(input, "all") {
         let ids = waits_ids(waits_of(queue, call.session))
         for other in waits_ids(pulls) { ids.push(other.clone()) }
@@ -202,7 +201,7 @@ priv fn waits_act(config: Access, call: occaller.Call, pages: std.sync.Shared<st
     if call.action == "wait.list" {
         waits_need(call.session, "wait.list")?
         waits_load(config, queue)?
-        let waiting = waits_pulls(config, call, pages, queue, project)
+        let waiting = waits_pulls(config, call, pages, queue, project)?
         let sources: Vec<std.json.Value> = []
         if !space_here(config) { sources = ocwait.own_sources(waits_version(config, queue)) }
         for row in waits_of(queue, call.session) { waiting.push(row.clone()) }
