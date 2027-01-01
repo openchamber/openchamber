@@ -26,18 +26,16 @@ priv fn satellite_create(req: http.Request, meta: http.RequestMeta, config: Acce
     needs { occapabilities.Idna, ocpairing.Native, IndexProcess, FetchNative, ocrepo.Native, std.sys.Env, std.sys.Process, std.sys.Random,
         std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     if !node_create(req) || !satellite_on(config) || config.upstream == 0 { return .None }
-    let foreign = satellite_admits(req, config) && !paired_here(req, project_access(req, config))
-    let refused: Option<http.Outcome> = if foreign { .Some(.Reply(problem(403, "Directory not authorized"))) } else { .None }
-    let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return refused
-    let body = if raw.trim().is_empty() { std.json.object().finish() } else { std.json.Value.parse(raw) ?? return refused }
+    let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return .None
+    let body = if raw.trim().is_empty() { std.json.object().finish() } else { std.json.Value.parse(raw) ?? return .None }
     // OpenCode makes a child beside its parent, whatever folder is named.
-    if !body.is_object() || !answer_unique(body) || !(body.get("parentID") ?? .Null).is_null() { return refused }
+    if !body.is_object() || !answer_unique(body) || !(body.get("parentID") ?? .Null).is_null() { return .None }
     let named = ocdirlock.wire(field_text(body.get("location") ?? .Null, "directory"))
     if named.is_empty() { named = request_folder(req) }
-    if named.is_empty() || directory(named).is_empty() || satellite_blocked(config) { return refused }
-    let .Some(entry) = pages.with_mutex({ mut p => p.satellites.holding(named) }) else { return refused }
+    if named.is_empty() || directory(named).is_empty() || satellite_blocked(config) { return .None }
+    let .Some(entry) = pages.with_mutex({ mut p => p.satellites.holding(named) }) else { return .None }
     let top = satellite_top(named)
-    if top.is_empty() || top != satellite_top(entry.directory) || !satellite_paths_hold(config, top) { return refused }
+    if top.is_empty() || top != satellite_top(entry.directory) || !satellite_paths_hold(config, top) { return .None }
     if hub(req, config) is .Some(peer) {
         peer.guard("/api/session", [named.clone()]) ?? return .Some(.Reply(transit()))
     }

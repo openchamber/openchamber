@@ -264,10 +264,6 @@ pub fn Store.redeem(store: Store, input: Redemption, relay: bool = false) -> Gra
             !matches(text(session, "secretHash"), digest(secret)?) { fail .Invalid }
         let state = admit(clients, key, hub, at)?
         let client = client_for(session, input, state.existing, state.off, at)
-        // A phone invitation permits desktop sign-in too, but never hub access.
-        if kind == "desktop" && kinds.contains("hub") && flag(session, "localOnly") && !flag(session, "usesRelay") {
-            client.insert("hubExchangeUntil", .Str(text(session, "expiresAt")))
-        }
         sessions[i].insert("usedAt", .Str(iso(at)))
         sessions[i].insert("clientId", .Str(text(client, "id")))
         // Consume before publishing a credential. A crash can cost one invite,

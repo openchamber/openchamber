@@ -63,7 +63,7 @@ if [[ -z $ready ]]; then
 fi
 if [[ $group == files ]]; then
   # It was only built so far: a relative path of a request starts in the folder the server was started in.
-  # New names get the modes of a server started with the mask of the recording.
+  # New names get the modes of a server started with the usual mask.
   umask 022
   mkdir -p "$own/project"
   run+=(--chdir /p/project --setenv PARITY_CASES "$PWD/cases")

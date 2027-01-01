@@ -159,13 +159,15 @@ priv fn upload_intercept(meta: http.RequestMeta, req: http.Request, config: Acce
     }) { return .Reply(problem(503, "Server stopping")) }
     let started = std.sys.Clock.now()
     let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
+    let state = scope_state(pages, fields.clone(), meta.conn_id)
     let (verdict, grant): (http.ExchangeHeadVerdict, Option<BrowserGrant>) = session.with { mut current =>
-        if config.web_session && fields.get("cookie").is_some() && local(fields, config, req.route_id, path) &&
-            !restore_browser(forward_without_authorization(fields), config, mut current, false) {
+        if config.web_session && fields.get("cookie").is_some() && state.scope is .Local && local(fields, config, req.route_id, path) &&
+            !restore_browser(fields, config, mut current, false) {
             return (http.ExchangeHeadVerdict.Reply(problem(401, "Authentication required")), Option<BrowserGrant>.None)
         }
-        if local(fields, config, req.route_id, path) { restore_device(fields, config, mut current) }
-        (admission(req, config, current), browser_grant(forward_without_authorization(fields), current, false, started))
+        if state.scope is .Local && local(fields, config, req.route_id, path) { restore_device(fields, config, mut current) }
+        settle_credentials(mut fields, config, current, req.route_id, state.tunnel_session)
+        (admission(req, config, current, false, state), browser_grant(fields, current, false, started))
     }
     match move verdict {
         .Proceed => (),
@@ -173,7 +175,7 @@ priv fn upload_intercept(meta: http.RequestMeta, req: http.Request, config: Acce
         _ => return .Reply(problem(500, "Unexpected verdict")),
     }
     if place_archive_guard(req, config) is .Some(refusal) { return .Reply(refusal) }
-    if fields.get("cookie").is_some() && grant.is_none() && fields.get("authorization").is_none() { return .Reply(problem(401, "Authentication required")) }
+    if fields.get("cookie").is_some() && grant.is_none() && !state.tunnel_session { return .Reply(problem(401, "Authentication required")) }
     let browser = if grant is .Some(g) { g.id } else { 0 }
     let until = if grant is .Some(g) { g.until } else { 0 }
     let refusal: u16 = pages.with_mutex { mut p =>

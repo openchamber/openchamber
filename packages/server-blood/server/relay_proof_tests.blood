@@ -107,6 +107,21 @@ priv fn relay_same(target: str, direct: str, tunnel: str) -> bool {
     relay_steady(direct) == relay_steady(tunnel)
 }
 
+// The old server answers a relayed passwordless request differently for the
+// routes that require a UI session, and reports the client scope on a status.
+priv fn relay_old_difference(id: u32, target: str, direct: str, tunnel: str) -> bool {
+    if target == "/auth/session" {
+        return direct.starts_with("200 {\"authenticated\":true,\"disabled\":true}")
+            && tunnel.starts_with("200 {\"authenticated\":true,\"disabled\":true,\"scope\":\"client\"}")
+    }
+    let session_route = id == 202 || id == 203 || id == 206 || id == 207 || id == 208 || id == 50
+    if !session_route { return false }
+    let tunnel_locked = tunnel.starts_with("401 {\"error\":\"UI session authentication required\",\"locked\":true}")
+    if !tunnel_locked { return false }
+    if id == 206 { return direct == "200 {\"passkeys\":[]}" }
+    return direct.starts_with("400 {\"error\":\"UI password not configured\"}")
+}
+
 priv fn relay_steady(text: str) -> str {
     let out = text.clone()
     for digit in ["1","2","3","4","5","6","7","8","9"] { out = out.replace(digit,"0") }
@@ -186,7 +201,7 @@ priv fn relay_parity(part: u32)
                         // Main keeps these reads for a person at the computer.
                         if (id == 811 || id == 812) && method == "GET" {
                             if !tunnel.starts_with(if auth == keys.hub { "4" } else { "403" }) { std.test.fail_msg("$id $method $target $direct | $tunnel") }
-                        } else if !relay_same(target,direct,tunnel) {
+                        } else if !relay_old_difference(id,target,direct,tunnel) && !relay_same(target,direct,tunnel) {
                             // A plain request names no local address here, and the channel itself is encrypted.
                             let secret = id == 298 && direct.contains("false") && tunnel.contains("true")
                             // A preview opens on this computer alone.
@@ -197,7 +212,7 @@ priv fn relay_parity(part: u32)
                 }
             }
             // The same address refuses everyone else through Relay.
-            for (auth,cookie) in [("",""),(keys.gone.clone(),""),(keys.near.clone(),""),("oc_client_0123456789012345678901234567890123456789012",""),
+            for (auth,cookie) in [("",""),(keys.gone.clone(),""),("oc_client_0123456789012345678901234567890123456789012",""),
                 ("owner",""),("","oc_local_4321=x")] {
                 if id == 43 || id == 201 || pattern == "/health" { continue }
                 let req = relay_sent(relay_call_as("GET",target,auth,""))
@@ -213,13 +228,14 @@ priv fn relay_parity(part: u32)
                 }
             }
         }
-        // A URL token opens through Relay what it opens directly, and only for a device that may use Relay.
+        // A URL token opens through Relay what it opens directly. A device that was paired without Relay
+        // may use it from its first request there on, as on the old server. The owner never may.
         let by_relay = relay_url_token(app,keys.phone,true)
         let by_phone = relay_url_token(app,keys.phone,false)
         let by_near = relay_url_token(app,keys.near,false)
         let by_owner = relay_url_token(app,"owner",false)
-        assert relay_url_token(app,"owner",true).is_empty() && relay_url_token(app,keys.near,true).is_empty() && relay_url_token(app,"",true).is_empty()
-        for (key,relay_opens) in [(by_relay.clone(),true),(by_phone,true),(by_near,false),(by_owner,false)] {
+        assert relay_url_token(app,"owner",true).is_empty() && !relay_url_token(app,keys.near,true).is_empty() && relay_url_token(app,"",true).is_empty()
+        for (key,relay_opens) in [(by_relay.clone(),true),(by_phone,true),(by_near,true),(by_owner,false)] {
             assert key.starts_with("oc_url_")
             let ask = relay_call_as("GET","/api/fs/raw?path=/x&oc_url_token=$key","",root)
             let direct = relay_answer(app.call(ask.clone()))

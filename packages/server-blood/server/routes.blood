@@ -1,7 +1,12 @@
 namespace server
 
-@derive(Copy, std.Json)
-priv struct Compatibility {}
+@derive(std.Json)
+priv struct Compatibility {
+    apiVersion: u64 = 1,
+    minClientApiVersion: u64 = 1,
+    capabilities: Vec<str> = [],
+    pendingCapabilities: Vec<str> = [],
+}
 
 @derive(std.Json)
 priv struct Health {
@@ -9,18 +14,35 @@ priv struct Health {
     pub status: str = "ok",
     pub timestamp: str,
     pub openchamberVersion: str,
-    pub runtime: str = "blood",
+    pub runtime: str = "web",
     pub compatibility: Compatibility = Compatibility {},
     pub openCodePort: Option<u16> = .None,
     pub openCodeRunning: bool = false,
-    pub isOpenCodeReady: bool = false,
     pub openCodeSecureConnection: bool = false,
     pub openCodeAuthSource: Option<str> = .None,
+    pub openCodeApiPrefix: str = "",
+    pub openCodeApiPrefixDetected: bool = true,
+    pub isOpenCodeReady: bool = false,
+    pub lastOpenCodeError: Option<str> = .None,
+    pub lastOpenCodeLaunchDiagnostics: Option<str> = .None,
     pub openCodeProxy: Option<str> = .None,
     pub openCodeWatchShortage: std.json.Value = .Null,
-    pub lastOpenCodeError: Option<str> = .None,
     pub lastOpenCodeHealthFailure: Option<str> = .None,
+    pub lastManagedOpenCodeProcess: std.json.Value = .Null,
     pub lastOpenCodeRestartDiagnostics: Option<str> = .None,
+    pub opencodeBinaryResolved: Option<str> = .None,
+    pub opencodeBinarySource: Option<str> = .None,
+    pub opencodeLaunchBinary: Option<str> = .None,
+    pub opencodeLaunchArgs: Vec<str> = [],
+    pub opencodeLaunchWrapperType: Option<str> = .None,
+    pub opencodeViaWsl: bool = false,
+    pub opencodeWslBinary: Option<str> = .None,
+    pub opencodeWslPath: Option<str> = .None,
+    pub opencodeWslDistro: Option<str> = .None,
+    pub nodeBinaryResolved: Option<str> = .None,
+    pub bunBinaryResolved: Option<str> = .None,
+    pub desktopNotifyEnabled: bool = false,
+    pub apiOnly: bool = false,
 }
 
 @derive(std.Json)
@@ -33,14 +55,14 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
     theme_change: std.sync.Shared<std.sync.Mutex<bool>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
     output: std.sync.Shared<std.sync.Mutex<GitOutput>>, voice: std.sync.Shared<std.sync.Mutex<VoiceHost>>,
     uploads: std.sync.Channel<UploadJob>, bells: std.sync.Shared<Bells>, skills: std.sync.Shared<std.sync.Mutex<Skills>>): http.Exchange, http.Ticker
-    needs { AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, ModelFiles, AsrCancellation, SherpaCancellation, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, pty.PtySys, octerminal.ProcessTable, tls.Tls } {
+    needs { AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, ModelFiles, AsrCancellation, SherpaCancellation, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, pty.PtySys, octerminal.ProcessTable, tls.Tls } {
     let peers: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new(Vec.new_linear<Peer>())
     let previews: std.sync.Mutex<PreviewTunnels> = std.sync.Mutex.new(PreviewTunnels { live: Vec.new_linear<PreviewBridge>() })
     defer preview_shutdown(move previews)
     let voice_sockets: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new(Vec.new_linear<Peer>())
     defer voice_close(move voice_sockets)
     let events: std.sync.Mutex<Vec<Events>> = std.sync.Mutex.new(Vec.new_linear<Events>())
-    let session: std.sync.Mutex<BrowserSession> = browser_sessions(blocked)
+    let session: std.sync.Mutex<BrowserSession> = server_sessions(blocked, config)
     let window: std.sync.Mutex<WindowFrame> = std.sync.Mutex.new(WindowFrame {})
     let captures: std.sync.Mutex<Map<u32,SpaceHead>> = std.sync.Mutex.new(Map.new())
     let upload_heads: std.sync.Mutex<Map<u32, UploadHead>> = std.sync.Mutex.new(Map.new())
@@ -51,8 +73,11 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
     defer close_feeds(move events)
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/health", 1)?
-        b.add(http.Method.Get, "/api/desktop/work", 1597)?
-        b.add_with_plan(http.Method.Get, "/api/desktop/idle", 1598, http.BodyPlan.Worker { max_bytes: .Some(0) })?
+        // Only the desktop app has them. Elsewhere OpenCode answers, as for any other address.
+        if config.desktop_embedded || config.desktop_dev {
+            b.add(http.Method.Get, "/api/desktop/work", 1597)?
+            b.add_with_plan(http.Method.Get, "/api/desktop/idle", 1598, http.BodyPlan.Worker { max_bytes: .Some(0) })?
+        }
         let walk_get = http.BodyPlan.Worker { max_bytes: .Some(0) }
         let walk_post = http.BodyPlan.Worker { max_bytes: .Some(65536) }
         b.add_with_plan(http.Method.Get, "/api/walkthrough", 610, walk_get)?
@@ -61,17 +86,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/walkthrough/pr-file", 613, walk_get)?
         b.add_with_plan(http.Method.Post, "/api/walkthrough/generate", 614, walk_post)?
         b.add_with_plan(http.Method.Post, "/api/walkthrough/cancel", 615, walk_post)?
-        desktop_chat_routes(mut b)?
-        b.add(http.Method.Options, "/api/config/settings", 901)?
-        b.add(http.Method.Options, "/api/opencode/health", 902)?
-        b.add(http.Method.Options, "/api/opencode/version", 903)?
-        b.add(http.Method.Options, "/auth/session", 904)?
-        b.add(http.Method.Options, "/health", 905)?
-        b.add(http.Method.Options, "/api/extension-waits", 906)?
-        b.add(http.Method.Options, "/api/projects/{project}/scheduled-tasks", 907)?
-        b.add(http.Method.Options, "/api/projects/{project}/scheduled-tasks/{task}/run", 908)?
-        b.add(http.Method.Options, "/api/dictation/status", 909)?
-        b.add(http.Method.Options, "/api/dictation/tts/speak", 910)?
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover", 826, .Worker { max_bytes: .Some(262144) })?
         b.add(http.Method.Post, "/api/credential/{id}/activate", 828, http.RoutePolicy { max_body: .Some(536870912), body_plan: forward_copy_plan(), encoding: .Encoded })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover/settle", 827, .Buffer { max_bytes: .Some(16384) })?
@@ -114,15 +128,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         terminal_routes(mut b)?
         b.add_with_plan(http.Method.Get, "/api/dev-servers", 831, .Worker { max_bytes: .Some(0) })?
         b.add(http.Method.Get, "/api/dev-tunnel", 832)?
-        b.add(http.Method.Options, "/api/dev-servers", 833)?
         b.add(http.Method.Post, "/api/dictation/models/parakeet-uk-v3-int8/download", 444)?
-        b.add(http.Method.Options, "/api/dictation/models/parakeet-uk-v3-int8/download", 911)?
         b.add(http.Method.Delete, "/api/dictation/models/parakeet-uk-v3-int8", 446)?
-        b.add(http.Method.Options, "/api/dictation/models/parakeet-uk-v3-int8", 913)?
         b.add_with_plan(http.Method.Post, "/api/dictation/models/{id}/download", 2600, .Worker { max_bytes: .Some(1024) })?
-        b.add(http.Method.Options, "/api/dictation/models/{id}/download", 2602)?
         b.add_with_plan(http.Method.Delete, "/api/dictation/models/{id}", 2601, .Worker { max_bytes: .Some(0) })?
-        b.add(http.Method.Options, "/api/dictation/models/{id}", 2603)?
         b.add(http.Method.Get, "/api/dictation/status", 441)?
         b.add(http.Method.Get, "/api/dictation/ws", 442)?
         voice_read_routes(mut b)?
@@ -327,8 +336,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Put, "/api/openchamber/node/slots", 1910, .Worker { max_bytes: .Some(4096) })?
         b.add_with_plan(http.Method.Put, MACHINE_ICON, 1908, .Worker { max_bytes: .Some(4096) })?
         b.add_with_plan(http.Method.Get, "/api/openchamber/relay/status", 1740, read)?
-        b.add(http.Method.Options, "/api/openchamber/relay/status", 1994)?
-        b.add(http.Method.Options, "/api/openchamber/relay/reset-identity", 1995)?
         b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/link", 1900, .Worker { max_bytes: .Some(8192) })?
         b.add_with_plan(http.Method.Post, "/api/client-auth/clients/hub-exchange", 1901, .Worker { max_bytes: .Some(8192) })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/nodes", 1902, .Worker { max_bytes: .Some(65536) })?
@@ -350,6 +357,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add(http.Method.Post, "/api/openchamber/node/projects/files/sealed-copy", 1922,
             http.RoutePolicy { max_body: .Some(16777216), body_plan: .Worker { max_bytes: .Some(16777216) } })?
         b.add_with_plan(http.Method.Get, "/api/openchamber/node/projects", 1923, read)?
+        b.add(http.Method.Post, "/api/openchamber/node/projects/files", 2671,
+            http.RoutePolicy { max_body: .Some(12582912), body_plan: .Worker { max_bytes: .Some(12582912) } })?
+        b.add(http.Method.Post, "/api/openchamber/node/projects/files/copy", 2672,
+            http.RoutePolicy { max_body: .Some(12582912), body_plan: .Worker { max_bytes: .Some(12582912) } })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/node/projects/register", 1926, .Worker { max_bytes: .Some(4096) })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/node/projects/clone", 1927, .Worker { max_bytes: .Some(12288) })?
         b.add_with_plan(http.Method.Get, "/api/openchamber/nodes/{id}/sessions/{sessionId}/move", 1940, read)?
@@ -435,6 +446,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add(http.Method.Get, "/api/mcp/oauth/{name}/callback", 2210, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
         b.add_with_plan(http.Method.Get, "/", 36, read)?
         b.add_with_plan(http.Method.Get, "/*path", 37, read)?
+        b.take_the_rest(37)
         b.add_with_plan(http.Method.Get, "/api/opencode/trust", 38, read)?
         b.add_with_plan(http.Method.Post, "/api/opencode/trust", 39, write)?
         b.add_with_plan(http.Method.Delete, "/api/opencode/trust", 40, read)?
@@ -528,7 +540,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             b.add_with_plan(http.Method.Post, "/api/openchamber/tunnel/doctor", 1344, write)?
             b.add_with_plan(http.Method.Put, "/api/openchamber/tunnel/managed-remote-token", 1345, write)?
             b.add_with_plan(http.Method.Post, "/api/openchamber/tunnel/start", 1346, write)?
-            b.add_with_plan(http.Method.Post, "/api/openchamber/tunnel/stop", 1347, read)?
+            b.add_with_plan(http.Method.Post, "/api/openchamber/tunnel/stop", 1347, write)?
         }
         b.add_with_plan(http.Method.Get, "/api/git/worktrees", 143, read)?
         b.add_with_plan(http.Method.Post, "/api/git/worktrees/validate", 270, write)?
@@ -561,6 +573,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         provider_account_routes(mut b)?
         b.add_with_plan(http.Method.Get, "/api/opencode/version", 149, read)?
         b.add_with_plan(http.Method.Get, "/api/openchamber/update-check", 801, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/update-shells", 808, read)?
+        b.add_with_plan(http.Method.Get, "/api/zen/models", 809, read)?
         b.add_with_plan(http.Method.Get, "/api/openchamber/release-notes", 802, read)?
         b.add_with_plan(http.Method.Post, "/api/openchamber/update-install", 803, warm)?
         b.add_with_plan(http.Method.Get, "/api/opencode/compatibility", 804, read)?
@@ -653,7 +667,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         cards.with { mut c => cards_tick(mut c,config,pages,machine_time()) }
         let ended = pages.with_mutex { mut p => std.mem.replace(mut p.ended_clients, []) }
+        let visits: Vec<str> = []
+        pages.with_mutex { mut p => if p.tunnel is .Some(owner) { for visit in owner.links.visits { visits.push(visit.digest.clone()) } } }
         let expired = session.with { mut current =>
+            expire_visits(mut current, visits, std.sys.Clock.now())
             if rotation == 2 {
                 let stale: Vec<str> = []
                 current.url_keys.for_each { key, grant => if grant.browser == 0 { stale.push(key.clone()) } }
@@ -824,12 +841,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             let pending = captures.with { mut m => m.remove(_meta.conn_id.slot) }
             let .Some(head) = pending else { return .Some(move detached) }
             if head.serial != _meta.request_id { return .Some(move detached) }
-            if head.browser != 0 && !session.with({ mut current =>
-                for grant in current.active {
-                    if grant.id == head.browser && grant.until > std.sys.Clock.now() { return true }
-                }
-                false
-            }) { return .Some(move detached) }
+            if head.browser != 0 && !session.with({ mut current => grant_live(current, head.browser, std.sys.Clock.now()) }) { return .Some(move detached) }
             space_take(head, move detached, pages)
             return .None
         }
@@ -841,10 +853,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             attach_events(events, _flight.raw(), move detached)
         } else {
             let browser = _flight.raw() - 1
-            let live = session.with { mut current =>
-                for grant in current.active { if grant.id == browser && grant.until > std.sys.Clock.now() { return true } }
-                browser == 0
-            }
+            let live = browser == 0 || session.with { mut current => grant_live(current, browser, std.sys.Clock.now()) }
             if !live { return .Some(move detached) }
             if _meta.route_id == 442 {
                 voice_attach(voice, voice_sockets, move detached, browser)
@@ -866,52 +875,60 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         let key: Option<UrlPass> = .None
         let scope = project_access(req, config)
         desktop_refresh(mut scope,pages)
-        if _meta.route_id == 1348 || _meta.route_id == 3 || static_route(_meta.route_id) {
-            let fields = request_headers(req) ?? return .Reply(problem(400,"Invalid headers"))
-            let host = fields.get("host") ?? ""
-            if _meta.route_id == 1348 || (!direct_host(host, config) && !relay_proved(fields,config)) {
-                if blocked { return .Reply(problem(503,"Authentication unavailable")) }
-                let checked = remote_head(req,fields,config,pages)
-                if !static_route(_meta.route_id) || checked.status != 200 { return .Reply(move checked) }
-                if fields.get("upgrade").is_some() || fields.get("sec-websocket-key").is_some() ||
-                    config.dist.is_empty() || (fields.get("accept") ?? "").contains("text/event-stream") {
-                    return .Reply(problem(403,"Static files only"))
-                }
-                let accepted = pages.with_mutex { mut p =>
-                    !p.admission.closed && p.shell_requests.insert(_meta.request_id)
-                }
-                if !accepted { return .Reply(problem(503,"Server stopping")) }
-                return .Proceed
-            }
+        let scope_state = if request_headers(req) is .Some(header_set) {
+            scope_state(pages, header_set, _meta.conn_id)
+        } else {
+            ScopeState { peer: pages.with_mutex { mut p => peer_of(p.peers, _meta.conn_id) } }
         }
         let started = std.sys.Clock.now()
+        let stale = key_stale(req, config)
         let verdict = session.with { mut current =>
-            if req.header("authorization") is .Some(auth) && auth.starts_with("Bearer oc_client_") {
+            current.stale = stale
+            defer current.stale = false
+            if _meta.route_id != 2210 && _meta.route_id != 404 && _meta.route_id != SYSTEM_INFO && _meta.route_id != 1783 && config.web_session && req.header("cookie").is_some() {
                 let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
-                if local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") {
+                if scope_state.scope is .Local && local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") &&
+                    !restore_browser(fields, config, mut current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832) {
+                    return http.ExchangeHeadVerdict.Reply(problem(401, "Authentication required"))
+                }
+            }
+            if req.method() != .Options && req.header("authorization") is .Some(auth) && auth.starts_with("Bearer oc_client_") &&
+                (key_read(_meta.route_id, std.text.from_utf8_slice(req.path()) ?? "") || relayed(req, config)) {
+                let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
+                // A live cookie wins, and then nobody looked at the key.
+                if losing_credential(fields, scope, current, _meta.route_id, false) != "authorization" && local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") {
+                    settle_credentials(mut fields, scope, current, _meta.route_id, scope_state.tunnel_session)
                     if config.desktop_channel { restore_device(fields, scope, mut current) }
                     else { restore_device(fields, config, mut current) }
                 }
             }
-            if _meta.route_id != 2210 && _meta.route_id != 404 && _meta.route_id != SYSTEM_INFO && _meta.route_id != 1783 && config.web_session && req.header("cookie").is_some() {
-                let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
-                if local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") &&
-                    !restore_browser(if old_signin(req, config) && fields.get("cookie").is_some() { forward_without_authorization(fields) } else { fields.clone() },
-                        config, mut current, event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832) {
-                    return http.ExchangeHeadVerdict.Reply(problem(401, "Authentication required"))
-                }
-            }
-            key = url_pass(req, config, mut current)
+            key = if scope_state.scope is .Local { url_pass(req, config, mut current) } else { .None }
             current.keyed = key
-            let answer = account_settling(req, scope, admission(req, scope, current))
+            current.tunnel = scope_state.tunnel_session
+            let first = admission(req, scope, current, false, scope_state)
+            // The old server had one gate for every client key. The rules above name what only
+            // another machine may ask; the rest is open to it as to a paired device.
+            if machine_refused(first) && key_read(req.route_id, std.text.from_utf8_slice(req.path()) ?? "") && !machine_transit(req) && hub(req, scope).is_some() {
+                current.machine = true
+                first = admission(req, scope, current, false, scope_state)
+                current.machine = false
+            }
+            // Whatever rule turned it away, the old server named the real reason.
+            if first is .Reply(answer) && (answer.status == 401 || answer.status == 403) && answer.header("x-oc-frame").is_none() && req.method() != .Options &&
+                key_read(req.route_id, std.text.from_utf8_slice(req.path()) ?? "") && machine_transit(req) && hub(req, scope).is_some() { first = .Reply(transit()) }
+            let settled = account_settling(req, scope, move first)
+            let answer = match move settled {
+                http.ExchangeHeadVerdict.Reply(response) => {
+                    if current.account_state == 3 && response.status == 401 {
+                        http.ExchangeHeadVerdict.Reply(response.with_header("X-Oc-Account-Removed", "1"))
+                    } else { http.ExchangeHeadVerdict.Reply(move response) }
+                },
+                http.ExchangeHeadVerdict.Proceed => http.ExchangeHeadVerdict.Proceed,
+                http.ExchangeHeadVerdict.ProceedNoContinue => http.ExchangeHeadVerdict.ProceedNoContinue,
+            }
             current.keyed = .None
+            current.tunnel = false
             move answer
-        }
-        let cookie_wins = false
-        if old_signin(req, config) && request_headers(req) is .Some(sent) &&
-            sent.get("cookie").is_some() && sent.get("authorization").is_some() {
-            let without = forward_without_authorization(sent)
-            cookie_wins = session.with { mut current => browser_authorized(without, current, false) }
         }
         let secret = (_meta.route_id == 293 || _meta.route_id == 298 || _meta.route_id == 2111) && verdict is .Proceed &&
             request_headers(req) is .Some(sent) && secret_channel(sent, config, pages.with_mutex { mut p => peer_of(p.peers, _meta.conn_id) })
@@ -920,16 +937,29 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if place_archive_guard(req,config) is .Some(refusal) { return .Reply(refusal) }
             if !folder_away(request_folder(req)) && !file_here(req, config) && project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
             let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
-            let ticket_fields = if cookie_wins { forward_without_authorization(fields) } else { fields.clone() }
-            let grant = session.with { mut current => browser_grant(ticket_fields, current, event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832, started) }
-            if (space_route(_meta.route_id) || (_meta.route_id >= 441 && _meta.route_id <= 443) || ((_meta.route_id == 831 || _meta.route_id == 832) && !file_here(req, scope))) && grant.is_none() && key.is_none() && !authorized(fields, scope.token) &&
-                !node_preview_paired(req, scope) {
+            let surplus = session.with { mut current =>
+                current.stale = stale
+                let name = losing_credential(fields, scope, current, _meta.route_id, scope_state.tunnel_session)
+                current.stale = false
+                name
+            }
+            if !surplus.is_empty() { let _ = fields.remove(surplus) }
+            let grant = session.with { mut current => browser_grant(fields, current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832, started) }
+            if grant.is_none() && key.is_none() && (_meta.route_id == 9 || _meta.route_id == 442 || event_socket(_meta.route_id)) {
+                if hub(req, scope) is .Some(peer) {
+                    grant = session.with { mut current => .Some(remember_machine(peer.client_id.clone(), mut current)) }
+                } else if scope_state.tunnel_session {
+                    grant = session.with { mut current => .Some(remember_visit(scope_state.tunnel_digest.clone(), scope_state.tunnel_until, mut current)) }
+                }
+            }
+            if (space_route(_meta.route_id) || (_meta.route_id >= 441 && _meta.route_id <= 443) || ((_meta.route_id == 831 || _meta.route_id == 832) && !file_here(req, scope))) && grant.is_none() && key.is_none() && !scope_state.tunnel_session && !authorized(fields, scope.token) &&
+                hub(req, scope).is_none() && !node_preview_paired(req, scope) {
                 return .Reply(problem(401, "Authentication required"))
             }
             let owner = key ?? UrlPass {}
-            let until = if grant is .Some(g) { g.until } else { owner.until }
+            let until = if grant is .Some(g) { g.until } else if scope_state.tunnel_session { scope_state.tunnel_until } else { owner.until }
             let browser = if grant is .Some(g) { g.id } else { owner.browser }
-            if (_meta.route_id == 407 || _meta.route_id == 871 || _meta.route_id == 1597 || _meta.route_id == 1760) && fields.get("cookie").is_some() && grant.is_none() && key.is_none() {
+            if (_meta.route_id == 407 || _meta.route_id == 871 || _meta.route_id == 1597 || _meta.route_id == 1760) && fields.get("cookie").is_some() && grant.is_none() && key.is_none() && !scope_state.tunnel_session {
                 return .Reply(problem(401, "Authentication required"))
             }
             let writing = req.method() != http.Method.Get
@@ -941,7 +971,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                 let streaming = _meta.route_id == 9 || _meta.route_id == 410 || _meta.route_id == 442 || _meta.route_id == 832
                 let chat = fields.get("origin") == .Some("openchamber-ui://app") && desktop_chat(_meta.route_id, std.text.from_utf8_slice(req.path()) ?? "")
                 p.calls.insert(_meta.conn_id.slot, CallTicket { id: _meta.request_id, browser, until, terminal_busy, desktop_chat: chat, writing: writing || streaming, endless: endless_route(_meta.route_id), secret,
-                    gzip: web_takes_gzip(req.header("accept-encoding") ?? "") && !(req.header("accept") ?? "").contains("text/event-stream") })
+                    gzip: web_takes_gzip(req.header("accept-encoding") ?? "") && !(req.header("accept") ?? "").contains("text/event-stream"),
+                    tunnel: scope_state.tunnel_digest.clone(), surplus: surplus.clone() })
                 0
             }
             if refusal == 503 { return .Reply(problem(503, "Server stopping")) }
@@ -997,6 +1028,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
     }
 
     fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {
+        if config.open_ui && pages.with_mutex({ mut p =>
+            p.calls.lookup(_meta.conn_id.slot) is .Some(ticket) && ticket.id == _meta.request_id && ticket.surplus == "authorization" }) {
+            head.headers.set("x-oc-visitor", "1") ?? ()
+        }
         pages.with_mutex { mut p => view_head(mut p,_meta,mut head) }
         let status = head.status.to_u64()
         if status >= 400 && status < 600 {
@@ -1007,21 +1042,26 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         if _meta.route_id == 1348 {
             head.headers.set("cache-control","no-store") ?? ()
-            head.headers.set("referrer-policy","no-referrer") ?? ()
         }
         head.headers.remove("x-oc-browser-probe")
         for name in ["set-cookie", "www-authenticate", "clear-site-data", "location", "access-control-allow-origin", "access-control-allow-credentials"] {
             if _meta.route_id == 1348 && status == 302 && (name == "location" || name == "set-cookie") { continue }
             if _meta.route_id == 3 && status == 401 && name == "set-cookie" &&
                 head.headers.get(name) == .Some(remote_cookie("",0)) { continue }
-            if name == "set-cookie" && ((config.web_session && _meta.route_id == 3) || _meta.route_id == 47 || _meta.route_id == 50 || _meta.route_id == 205 || _meta.route_id == 209) { continue }
+            if name == "set-cookie" && ((head.headers.get(name) ?? "").starts_with("oc_tunnel_session=") ||
+                (config.web_session && _meta.route_id == 3) || _meta.route_id == 47 || _meta.route_id == 50 || _meta.route_id == 1800 ||
+                (_meta.route_id >= 202 && _meta.route_id <= 209)) { continue }
             if forward_proxy(_meta.route_id) && (name == "location" || name.starts_with("access-control-")) { continue }
             if name != "location" || !static_route(_meta.route_id) { head.headers.remove(name) }
         }
-        if (_meta.route_id == 341 || _meta.route_id == 343 || (_meta.route_id == 1783 && (status < 300 || status == 416))) && head.headers.get("content-security-policy").is_some() {
+        if (_meta.route_id == 341 || _meta.route_id == 343 || (_meta.route_id == 1783 && (status < 300 || status == 416 || (head.headers.get("content-security-policy") ?? "").contains("sandbox")))) && head.headers.get("content-security-policy").is_some() {
             head.headers.set("access-control-allow-origin", "null") ?? ()
         }
-        if !file_free_route(_meta.route_id) && (machine_action(_meta.route_id) || node_satellite_route(_meta.route_id) || _meta.route_id == 13 || extension_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
+        if machine_action(_meta.route_id) {
+            // A refusal before the hub helper keeps its plain response.
+            if status != 401 { head.headers.set("cache-control", "no-store") ?? () }
+        }
+        if !file_free_route(_meta.route_id) && (node_satellite_route(_meta.route_id) || _meta.route_id == 13 || extension_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
             _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50) {
             head.headers.set("cache-control", if _meta.route_id == 100 && status == 200 { "no-cache" } else { "no-store" }) ?? ()
         }
@@ -1038,6 +1078,12 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
         relay_strip(mut req,config)
         url_strip(mut req)
+        credential_strip(mut req, meta, pages)
+        visitor_cookie(mut req, config)
+        if meta.route_id == 1348 {
+            let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
+            return .Reply(remote_connect(req, meta, fields, config, pages))
+        }
         if node_event_request(req) {
             if request_folder(req).starts_with("/nodes/") { return node_event_subscribe(req,meta,config,pages) }
             if node_event_own(req) && req.header("authorization") is .Some(auth) &&
@@ -1100,18 +1146,16 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         let browser = pages.with_mutex { mut p =>
             if p.calls.lookup(meta.conn_id.slot) is .Some(ticket) { ticket.browser } else { 0 }
         }
-        if meta.route_id == 3 && config.open_ui {
-            return session.with { mut current => http.Outcome.Reply(issue_session(req, config, mut current)) }
-        }
         if meta.route_id == 1760 { return notice_open(meta,pages) }
         if meta.route_id == 407 || meta.route_id == 650 {
             return browser_callbacks(meta,req,config,pages)
         }
         if passkey_route(meta.route_id) || meta.route_id == 47 || meta.route_id == 50 || meta.route_id == 209 {
+            let peer_text = route_peer(pages, meta.conn_id)
             let response = session.with { mut current =>
-                if meta.route_id == 47 { return login(req, config, mut current) }
+                let fields = request_headers(req) ?? return problem(400, "Invalid headers")
+                if meta.route_id == 47 { return login(req, config, mut current, peer_text.clone()) }
                 if config.web_session && browser != 0 {
-                    let fields = request_headers(req) ?? return problem(400, "Invalid headers")
                     if !restore_browser(fields, config, mut current, false) { return problem(401, "Authentication required") }
                     let .Some(grant) = browser_grant(fields, current, false, std.sys.Clock.now()) else {
                         return problem(401, "Authentication required")
@@ -1124,10 +1168,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                         return problem(503, "Sign-out unavailable")
                     }
                     expire_browsers(mut current, std.sys.Clock.now(), browser)
-                    return clear_cookie(config, json(200, r#"{"cleared":true}"#))
+                    return clear_cookie(config, fields, json(200, r#"{"cleared":true}"#))
                 }
                 pages.with_mutex { mut p =>
-                    let result = passkey_request(req, config, mut current)
+                    let result = passkey_request(req, config, mut current, peer_text.clone())
                     for id in current.revoked { revoke_pages(mut p, id) }
                     move result
                 }
@@ -1149,10 +1193,14 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             return .Reply(move reply)
         }
         if meta.route_id == SYSTEM_INFO {
-            return session.with { mut current => http.Outcome.Reply(system_info(req, config, pages, mut current)) }
+            return session.with { mut current => http.Outcome.Reply(system_info(req, meta, config, pages, mut current)) }
         }
         if meta.route_id == 2621 { return .Reply(system_free_port()) }
         if meta.route_id == 2623 { return heap_dump(req, config) }
+        if meta.route_id == 2690 {
+            bells_shutdown(bells)
+            return .Reply(json_plain(200, r#"{"ok":true}"#))
+        }
         if meta.route_id == SPACE_TITLE { return .Reply(space_title_reply(config)) }
         if meta.route_id == 441 { return .Reply(dictation_status(req, config, pages)) }
         if meta.route_id == 832 { return preview_upgrade(req,meta.request_id,browser,pages,config,previews) }
@@ -1178,22 +1226,9 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             return pages.with_mutex { mut p => http.Outcome.Reply(status_snapshot(mut p, req, config, nodes, paired)) }
         }
         if meta.route_id == 1 {
-            let embedded = !config.embedded_dir.is_empty() && authorized(request_headers(req) ?? http.ClientHeaders.new(),config.token)
-            let (up, fault, shortage) = pages.with_mutex { mut p =>
-                ((config.managed && p.opencode.port != 0) || p.opencode.external_ready, p.opencode.error.clone(), p.opencode.shortage.clone())
-            }
-            return .Reply(http.Response.json(200, Health {
-                serverId: config.server_id.clone(),
-                timestamp: std.time.format_rfc3339(std.sys.Clock.wall()),
-                openchamberVersion: version.clone(),
-                openCodeRunning: up,
-                openCodePort: if embedded && up { .Some(pages.with_mutex { mut p => p.opencode.port }) } else { .None },
-                isOpenCodeReady: up,
-                openCodeSecureConnection: config.external_password,
-                openCodeAuthSource: if config.external_password { .Some("user-env") } else { .None },
-                openCodeWatchShortage: if config.managed { move shortage } else { .Null },
-                lastOpenCodeError: if fault.is_empty() { .None } else { .Some(fault) },
-            }))
+            let full = health_response(version.clone(), config, pages)
+            if health_local_peer(req, config, pages, meta) { return .Reply(full) }
+            return .Reply(health_public_response(move full))
         }
         let path = std.text.from_utf8_slice(req.path()) ?? ""
         if event_socket(meta.route_id) {
@@ -1225,6 +1260,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if event_stream && outcome is .Pipe { .. } { chat_watch(req, meta, path, config, pages, waiting) }
             return move outcome
         }
+        if !path.starts_with("/api/") { return .Reply(express_missing(http.method_name(req.method()), path)) }
         .Reply(http.Response.json(404, Failure { error: "Not found" }))
     }
 }

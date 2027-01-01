@@ -9,7 +9,12 @@ write_escapes_folder	files	server/file_answers.blood	let target = contained_writ
 rename_overwrites	files	server/file_answers.blood	if !ocdirlock.same(taken, info) || std.text.lower(source) != std.text.lower(target) {	if false && !ocdirlock.same(taken, info) {
 list_forgets_links	files	server/file_answers.blood	isSymbolicLink: link }	isSymbolicLink: false }
 stats_lose_reason	files	server/file_answers.blood	else if code == std.os.EACCES || code == std.os.EPERM { "denied" } else { "unknown" }	else { "unknown" }
-download_shown_inline	files	server/file_answers.blood	file_query(req, "download") == "true")}", size	false)}", size
+download_shown_inline	files	server/file_answers.blood	let headers = raw_headers(real, file_query(req, "download") == "true")	let headers = raw_headers(real, false)
 terminal_missing_folder	files	server/terminal.blood	wrong.code = "TERMINAL_CWD_MISSING"	wrong.code = ""
 preview_leaves_folder	files	server/file_preview.blood	if !path_under(real, grant.read_root) { return .Reply(outside) }	if real.is_empty() { return .Reply(outside) }
-image_outside_unmarked	files	domains/occhatassets/media.blood	out.push("outsideFileGrant", .Str(token.clone()))	out.push("outsideFileGrant", .Null)
+revoked_key_taken	signin	domains/ocpairing/devices.blood	!issuer_valid(store, rows, row, at) || !absent(row, "revokedAt") ||	!issuer_valid(store, rows, row, at) ||
+expired_key_taken	signin	domains/ocpairing/devices.blood	(!absent(row, "expiresAt") && timestamp(trim(text(row, "expiresAt"))) <= at) { return false }	false { return false }
+forged_session_taken	signin	domains/ocuisecret/session.blood	    if !std.crypto.ct_eq(parts[2], signature(key, "${parts[0]}.${parts[1]}")?) { fail .Invalid }	    let _ = signature(key, "${parts[0]}.${parts[1]}")?
+machine_work_for_device	signin	server/machine_actions.blood	        if valid || restricted { return .Reply(json(403,r#"{"error":"Only another OpenChamber that added this one as a machine may do this","code":"hub_only"}"#)) }	        if valid { return .Proceed }
+foreign_write_taken	signin	server/access_image.blood	    if writing && !sc_inbound_webhook(	    if writing && config.ui_password.is_empty() && !sc_inbound_webhook(
+key_beats_session	signin	server/login.blood	{ "authorization" } else { "cookie" }	{ "cookie" } else { "authorization" }

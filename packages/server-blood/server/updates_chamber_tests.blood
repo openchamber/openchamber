@@ -50,3 +50,193 @@ test "channel order and OpenCode release floors" {
     assert(update_target("1.2.3;exit").is_empty())
     assert(!update_canary("1.2.3-canary.4."))
 }
+
+
+test "a failed npm lookup keeps the old error words and install stays unavailable" {
+    let feed = std.json.Value.parse(r#"{"npmError":"Unable to read the latest version from the npm registry (EAI_AGAIN)"}"#) ?? .Null
+    let host = UpdateRuntime { version:"1.0.0", manager:"manual" }
+    let query = std.json.Value.parse(r#"{"currentVersion":"1.0.0"}"#) ?? .Null
+    provide { NativePin } {
+        let reply = update_dispatch(host,feed,801,query)
+    assert reply.status == 200
+        assert reply.body == r#"{"available":false,"currentVersion":"1.0.0","error":"Unable to read the latest version from the npm registry (EAI_AGAIN)"}"#
+        assert update_dispatch(host,feed,803,query).status == 400
+    }
+}
+
+test "a local update stub and npm registry feed the update check" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let folder = std.r#test.TempDir.with_prefix("update-home")?
+        defer folder.close_quiet()
+        let env = std.sys.EnvMap.empty().set("HOME", folder.path())?.set("DO_NOT_TRACK", "0")?
+        provide { std.sys.Env.Fixed(move env), http.Client.Stub(http.ClientStubConfig.empty()) } {
+            http.ClientStubCtrl.on_post("/api/update", 200, r#"{"latestVersion":"2.0.0","updateAvailable":true,"releaseNotes":"new","nextSuggestedCheckInSec":60}"#)
+            http.ClientStubCtrl.on_get("/@openchamber%2Fweb", 200, r#"{"dist-tags":{"latest":"2.0.0","canary":"2.1.0-canary.1.1"}}"#)
+            let config = Access { root:"/", port:1, token:"owner", upstream:0, update_api_url:"http://127.0.0.1:9/api/update", npm_registry:"http://127.0.0.1:9" }
+            let host = UpdateRuntime { version:"1.0.0", manager:"manual" }
+            let query = std.json.Value.parse(r#"{"currentVersion":"1.0.0"}"#) ?? .Null
+            let feed = update_network_feed("",config,host,801,query,true)
+            assert update_text(update_field(feed,"tags"),"latest") == "2.0.0"
+            assert update_text(update_field(feed,"remote"),"latestVersion") == "2.0.0"
+            assert update_text(update_field(feed,"remote"),"releaseNotes") == "new"
+            assert update_field(feed,"remote").get_view("nextSuggestedCheckInSec").is_some()
+            let sent = http.ClientStubCtrl.requests()
+            assert sent.len() == 2
+            let .Json { data } = sent[0].body else { assert false; return }
+            let posted = std.json.Value.parse(data) ?? .Null
+            let id = field_text(posted, "installId")
+            assert id.len() == 36
+            assert field_text(posted, "appType") == "web" && field_text(posted, "platform") == "linux" &&
+                field_text(posted, "arch") == update_host_arch() && field_text(posted, "currentVersion") == "1.0.0" &&
+                field_text(posted, "channel") == "stable" && field_text(posted, "instanceMode") == "unknown" &&
+                (posted.get("reportUsage") ?? .Null) == .Bool(true)
+            let file = "${folder.path()}/.config/openchamber/install-id-web"
+            assert (std.sys.Fs.read_text(file) ?? "") == "$id\n"
+            let mode = std.sys.stat_mode(std.os.lstat(file)?) & 0o777
+            assert mode == 0o600
+            assert update_install_id("web") == .Some(id.clone())
+            assert update_install_id("other") == .Some(id.clone())
+        }
+    }
+}
+
+test "the update payload trusts a client app type and its platform, arch and install id" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let folder = std.r#test.TempDir.with_prefix("update-client")?
+        defer folder.close_quiet()
+        let env = std.sys.EnvMap.empty().set("HOME", folder.path())?.set("DO_NOT_TRACK", "0")?
+        provide { std.sys.Env.Fixed(move env), http.Client.Stub(http.ClientStubConfig.empty()) } {
+            http.ClientStubCtrl.on_post("/api/update", 500, "{}")
+            http.ClientStubCtrl.on_get("/@openchamber%2Fweb", 200, r#"{"dist-tags":{"latest":"2.0.0","canary":"2.0.0-canary.1.1"}}"#)
+            let config = Access { root:"/", port:1, token:"owner", upstream:0, update_api_url:"http://127.0.0.1:9/api/update", npm_registry:"http://127.0.0.1:9" }
+            let host = UpdateRuntime { version:"1.0.0", manager:"manual" }
+            let query = std.json.Value.parse(r#"{"currentVersion":"1.0.0","appType":"vscode","platform":"windows","arch":"arm64","installId":"11111111-2222-4333-8444-555555555555","instanceMode":"remote"}"#) ?? .Null
+            let _ = update_network_feed("Mozilla/5.0 (iPhone)", config, host, 801, query, false)
+            let sent = http.ClientStubCtrl.requests()
+            assert sent.len() == 2
+            let .Json { data } = sent[0].body else { assert false; return }
+            let posted = std.json.Value.parse(data) ?? .Null
+            assert field_text(posted, "appType") == "vscode" && field_text(posted, "deviceClass") == "mobile" &&
+                field_text(posted, "platform") == "windows" && field_text(posted, "arch") == "arm64" &&
+                field_text(posted, "installId") == "11111111-2222-4333-8444-555555555555" &&
+                field_text(posted, "instanceMode") == "remote"
+        }
+        let folder2 = std.r#test.TempDir.with_prefix("update-notrack")?
+        defer folder2.close_quiet()
+        let env2 = std.sys.EnvMap.empty().set("HOME", folder2.path())?.set("DO_NOT_TRACK", "1")?
+        provide { std.sys.Env.Fixed(move env2), http.Client.Stub(http.ClientStubConfig.empty()) } {
+            http.ClientStubCtrl.on_post("/api/update", 200, "{}")
+            http.ClientStubCtrl.on_get("/@openchamber%2Fweb", 200, r#"{"dist-tags":{"latest":"2.0.0","canary":"2.0.0-canary.1.1"}}"#)
+            let config = Access { root:"/", port:1, token:"owner", upstream:0, update_api_url:"http://127.0.0.1:9/api/update", npm_registry:"http://127.0.0.1:9" }
+            let host = UpdateRuntime { version:"1.0.0", manager:"manual" }
+            let query = std.json.Value.parse(r#"{"currentVersion":"1.0.0","appType":"web","arch":"arm64","platform":"macos"}"#) ?? .Null
+            let _ = update_network_feed("", config, host, 801, query, true, false)
+            let sent = http.ClientStubCtrl.requests()
+            assert sent.len() == 2
+            let .Json { data } = sent[0].body else { assert false; return }
+            let posted = std.json.Value.parse(data) ?? .Null
+            assert posted.get_view("installId").is_none() && (posted.get("reportUsage") ?? .Null) == .Bool(false)
+            assert field_text(posted, "arch") == update_host_arch() && field_text(posted, "platform") == "linux"
+            assert !(std.sys.Fs.exists("${folder2.path()}/.config/openchamber/install-id-web") ?? true)
+        }
+    }
+}
+
+priv fn update_shells_stub(locations: str, shells: str, info: str) -> http.ClientStubConfig {
+    let stub = http.ClientStubConfig.empty()
+    stub.routes.push(http.StubRoute.text(.Get, .Exact { path:"/api/debug/location" }, 200, locations))
+    stub.routes.push(http.StubRoute.text(.Get, .Target { target:"/api/shell?location%5Bdirectory%5D=%2Fwork" }, 200, shells))
+    stub.routes.push(http.StubRoute.text(.Get, .Exact { path:"/api/info" }, 200, info))
+    stub
+}
+
+test "update-shells reports busy, idle and unknown from the managed OpenCode" {
+    if !(std.os.target() is .Linux) { return }
+    let pid = std.os.current_pid().to_u64()
+    let config = Access { root:"/work", port:4321, token:"owner", upstream:4097, upstream_auth:"Basic x", managed:true }
+    let pages = std.sync.Shared.new_mutex(pages_new())
+    defer pages.release_mutex()
+    pages.with_mutex { mut p => p.opencode = OpencodeLink { port:4097, auth:"Basic x", pid: pid.to_u32() } }
+    provide { std.sys.Host, std.os.Libc, LaunchImage } {
+        provide { http.Client.Stub(update_shells_stub(r#"[{"directory":"/work"}]"#, r#"{"data":[{"status":"running"}]}"#, "{}")) } {
+            let reply = update_shells_response(config.clone(), pages)
+            assert reply.status == 200 && reply.header("cache-control") == .Some("no-store")
+            assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "busy"
+        }
+        provide { http.Client.Stub(update_shells_stub(r#"[{"directory":"/work"}]"#, r#"{"data":[{"status":"exited"}]}"#, "{}")) } {
+            let reply = update_shells_response(config.clone(), pages)
+            assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "unknown"
+        }
+        provide { http.Client.Stub(update_shells_stub(r#"[{"directory":"/work"}]"#, r#"{"data":[]}"#, "{\"pid\":$pid}")) } {
+            let reply = update_shells_response(config.clone(), pages)
+            assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "idle"
+        }
+        provide { http.Client.Stub(update_shells_stub(r#"[{"directory":"/work"}]"#, r#"{"data":[]}"#, "{\"pid\":${pid+1}}")) } {
+            let reply = update_shells_response(config.clone(), pages)
+            assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "unknown"
+        }
+        provide { http.Client.Stub(update_shells_stub("{}", "{}", "{}")) } {
+            let reply = update_shells_response(config.clone(), pages)
+            assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "unknown"
+        }
+        let stopped = http.ClientStubConfig.empty()
+        stopped.routes.push(http.StubRoute.err(.Get, .Exact { path:"/api/debug/location" }, .Connect { detail: "down" }))
+        provide { http.Client.Stub(move stopped) } {
+            let reply = update_shells_response(config.clone(), pages)
+            assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "unknown"
+        }
+    }
+    pages.with_mutex { mut p => p.opencode = OpencodeLink { port:0, pid:0 } }
+    provide { std.sys.Host, std.os.Libc, LaunchImage, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let reply = update_shells_response(config.clone(), pages)
+        assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "unknown"
+    }
+    let external = config.clone()
+    external.external_core = true
+    provide { std.sys.Host, std.os.Libc, LaunchImage, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let reply = update_shells_response(external, pages)
+        assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "idle"
+    }
+}
+
+priv fn external_diagnostic_actions(pages: std.sync.Shared<std.sync.Mutex<Pages>>, folder: str) -> Vec<str>
+    needs { std.sys.Clock, ocdiagnostics.Native, std.os.Libc } {
+    let json = pages.with_mutex { mut p =>
+        let snap = p.diagnostics.snapshot((std.sys.Clock.wall().ns/1000000).to_u64())
+        snap.files(folder, 0, "")
+    }
+    let doc = std.json.Value.parse(json) ?? .Null
+    let out: Vec<str> = []
+    let events = doc.get("events") ?? .Null
+    for i in 0..events.len() { out.push(field_text(events.at(i) ?? .Null, "action")) }
+    out
+}
+
+test "external diagnostics are recorded when the Core answers, not at startup" {
+    provide { std.sys.Host, std.os.Libc, ocdiagnostics.Native } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let folder = std.r#test.TempDir.with_prefix("diagnostics-external")?
+        defer folder.close_quiet()
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        assert external_diagnostic_actions(pages, folder.path()).is_empty()
+        opencode_external_tick(pages, false)
+        assert external_diagnostic_actions(pages, folder.path()).is_empty()
+        opencode_external_tick(pages, true)
+        assert external_diagnostic_actions(pages, folder.path()) == ["external connected", "bootstrap ready"]
+        opencode_external_tick(pages, true)
+        assert external_diagnostic_actions(pages, folder.path()) == ["external connected", "bootstrap ready"]
+        opencode_external_tick(pages, false)
+        opencode_external_tick(pages, true)
+        assert external_diagnostic_actions(pages, folder.path()) == ["external connected", "bootstrap ready", "external unavailable", "external connected"]
+    }
+}
+
+test "zen models keeps the old server's compatibility empty list" {
+    let reply = zen_models_response()
+    assert reply.status == 200
+    assert (std.text.from_utf8_slice(reply.body.as_bytes()) ?? "") == "{\"models\":[]}"
+    assert reply.headers.contains("Cache-Control: public, max-age=300")
+}

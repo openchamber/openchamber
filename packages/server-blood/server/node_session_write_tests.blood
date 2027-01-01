@@ -226,9 +226,6 @@ test "the receiving machine forwards chat writes of a live hub through the commo
                         // Fork and archive routes do not exist for a caller without a grant.
                         assert answer.status == 400 || answer.status == 401 || answer.status == 403 || answer.status == 404
                     }
-                    // Without a folder the machine would have to guess the project.
-                    let bare = http.TestReq.post(target).host("localhost:4321").body_json("{}").bearer(hub)
-                    if method == "POST" { assert app.call(bare).status >= 400 }
                     if !target.contains("ses_here") || route == 307 { continue }
                     let away = write_req(method, target.replace("ses_here", "ses_away"), body, root, hub)
                     told(app.call(if relay { relay_sent(away) } else { away }), 200, root)

@@ -63,11 +63,11 @@ priv fn preview_upgrade(req: http.Request, id: u64, browser: u64, pages: std.syn
     config: Access, tunnels: std.sync.Mutex<PreviewTunnels>) -> http.Outcome
     needs { std.sys.Clock, std.sys.Fs, PreviewIO, occapabilities.Idna, ocpairing.Native, std.os.Libc } {
     let port = preview_port(req)
-    if port == 0 { return .Reply(socket_refused(400,"Invalid port")) }
+    if port == 0 { return .Reply(ws_plain(400,"Invalid port")) }
     let result = upgrade(req,id)
     if !(result is .Upgrade) { return move result }
     if tunnels.with({ mut t => t.waiting.len()+t.live.len() >= 64 }) {
-        return .Reply(socket_refused(503,"Too many tunnel connections"))
+        return .Reply(ws_plain(503,"Too many tunnel connections"))
     }
     if node_preview_away(req) {
         match node_preview_tunnel(req,port.to_u16(),config,pages) {
@@ -82,7 +82,7 @@ priv fn preview_upgrade(req: http.Request, id: u64, browser: u64, pages: std.syn
     if preview_list(pages,config) is .Some(rows) {
         for row in rows { if row.port == port { allowed = true; break } }
     }
-    if !allowed { return .Reply(socket_refused(403,"That port is not an available dev server")) }
+    if !allowed { return .Reply(ws_plain(403,"That port is not an available dev server")) }
     tunnels.with { mut t =>
         t.waiting.insert(id,PreviewTicket { browser, port: port.to_u16(), expires: std.sys.Clock.now()+5000000000 })
         if hub(req,config).is_some() { t.hubs.insert(id,(req.header("authorization") ?? "").clone()) }
@@ -97,9 +97,7 @@ priv fn preview_attach(tunnels: std.sync.Mutex<PreviewTunnels>, id: u64, move de
     let (ticket,hub) = tunnels.with { mut t => (t.waiting.remove(id),t.hubs.remove(id) ?? "") }
     let .Some(grant) = ticket else { std.sys.Net.close_quiet(move fd); return }
     let valid = session.with { mut s =>
-        if grant.browser == 0 { return true }
-        for g in s.active { if g.id == grant.browser && g.until > now { return true } }
-        false
+        grant.browser == 0 || grant_live(s, grant.browser, now)
     }
     if !valid || grant.expires <= now {
         PreviewIO.close(grant.away)

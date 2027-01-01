@@ -109,7 +109,11 @@ priv fn accounts(profile: str) needs { std.os.Libc, Native, std.sys.Clock } fail
     let raw = "[{\"id\":\"w1\",\"clientKind\":\"mobile\",$window},{\"id\":\"w2\",\"clientKind\":\"browser\",$window},{\"id\":\"h1\",\"clientKind\":\"hub\",\"dedupeKey\":\"hub:remote-server-id\",\"tokenHash\":\"$hash\",\"authMethod\":\"account-grant\",\"issuedBy\":\"w1\"},{\"id\":\"other\",\"clientKind\":\"mobile\",\"tokenHash\":\"$hash\",\"authMethod\":\"account-grant\",\"accountId\":\"acc\",\"proofDeviceId\":\"dev2\"}]"
     let rows: Vec<Map<str, std.json.Value>> = std.json.decode(raw) catch { std.json.Bad { .. } => fail .Corrupt }
     store_rows(profile, rows)?
-    for row in store.clients()? { assert(!flag(row, "usable")) }
+    for row in store.clients()? {
+        // The hub carries no account of its own and inherits its issuer's, so only it is usable.
+        let id = text(row, "id")
+        assert(flag(row, "usable") == (id == "h1"))
+    }
     let ended = (store.remove("w1", true)? ?? fail .Invalid).ended
     assert(ended.len() == 3 && ended.contains("w2") && ended.contains("h1") && !ended.contains("other"))
     // w1 keeps the refusal, w2 and h1 only end.

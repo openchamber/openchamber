@@ -37,6 +37,11 @@ priv fn remote_summary(owner: TunnelOwner) -> str {
     "[${std.text.join(rows,",")}]"
 }
 
+priv fn remote_open(links: RemoteLinks, digest: str) -> bool {
+    for visit in links.visits { if visit.digest == digest { return true } }
+    false
+}
+
 priv fn remote_match(mut links: RemoteLinks, value: str, now: u64) -> bool {
     if value.len() != 43 { return false }
     let digest = remote_digest(value)
@@ -84,6 +89,118 @@ priv fn remote_probe(mut owner: TunnelOwner, cookie: str, now: u64, ready: bool 
         return json(200,r#"{"authenticated":true,"scope":"tunnel"}"#)
     }
     json(401,"{\"authenticated\":false,\"locked\":true,\"tunnelLocked\":true,\"accountLogin\":{\"available\":$ready}}").with_header("Set-Cookie",remote_cookie("",0))
+}
+
+
+priv fn tunnel_host_from_url(url: str) -> str {
+    let parsed = sc_url_origin(url) ?? return ""
+    sc_normalize_tunnel_host(parsed.host.clone())
+}
+
+priv fn route_peer(pages: std.sync.Shared<std.sync.Mutex<Pages>>, conn: http.ConnId) -> str {
+    let peer = pages.with_mutex { mut p => peer_of(p.peers, conn) }
+    sc_peer_text(peer)
+}
+
+priv fn scope_state(pages: std.sync.Shared<std.sync.Mutex<Pages>>, fields: http.ClientHeaders, conn: http.ConnId) -> ScopeState needs { std.sys.Clock } {
+    // Visits keep wall time in milliseconds, as remote_connect writes them.
+    let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    let digest = ""
+    let left: u64 = 0
+    let (url, host, session, ready, peer) = pages.with_mutex { mut p =>
+        let peer = peer_of(p.peers, conn)
+        let ready = p.account_ready
+        let url = ""
+        let host = ""
+        let session = false
+        if p.tunnel is .Some(owner) {
+            url = owner.url.clone()
+            host = tunnel_host_from_url(url.clone())
+        }
+        if !host.is_empty() {
+            if sc_cookie_value(fields, "oc_tunnel_session") is .Some(token) {
+                if p.tunnel is .Some(owner) {
+                    let .Some(live) = std.mem.take(mut p.tunnel) else { return (url, host, session, ready, peer) }
+                    session = remote_match(mut live.links, token, now)
+                    if session {
+                        digest = remote_digest(token)
+                        for visit in live.links.visits { if visit.digest == digest { left = visit.expires - now } }
+                    }
+                    p.tunnel = .Some(move live)
+                }
+            }
+        }
+        (url, host, session, ready, peer)
+    }
+    let peer_text = sc_peer_text(peer)
+    let scope = sc_scope(fields, peer_text, host.clone())
+    let live_session = session && (scope is .Tunnel || scope is .UnknownPublic)
+    ScopeState { scope, tunnel_host: host, tunnel_origin: if sc_url_origin(url) is .Some(parsed) { parsed.origin.clone() } else { "" }, tunnel_session: live_session, tunnel_digest: if live_session { digest } else { "" },
+        tunnel_until: std.sys.Clock.now() + left * 1000000, peer, account_ready: ready }
+}
+
+priv fn connect_token(req: http.Request) -> str {
+    let raw = std.text.from_utf8_slice(req.query()) ?? ""
+    let pairs = http.parse_query_pairs(raw) ?? return ""
+    let found = false
+    let value = ""
+    for (name, item) in pairs {
+        if name != "t" { continue }
+        if found { return "" }
+        found = true
+        value = item.clone()
+    }
+    if !found { return "" }
+    value.clone()
+}
+
+// GET /connect: exchange a single-use bootstrap token for a tunnel session.
+priv fn remote_connect(req: http.Request, meta: http.RequestMeta, fields: http.ClientHeaders, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    let peer = route_peer(pages, meta.conn_id)
+    let key = sc_rate_limit_key(fields, peer, relayed(req, config), config.trusted_proxies, "connect-rate-limit:no-ip")
+    let decision = pages.with_mutex { mut p => sc_connect_check(mut p.connect_rates, key.clone(), now) }
+    if !decision.allowed {
+        let retry = if decision.retry == 0 { 60 } else { decision.retry }
+        return http.Response.text(429, "Too many attempts. Please try again later.").with_header("Retry-After", "$retry")
+    }
+    let token = connect_token(req)
+    let failure = http.Response.text(401, "Connection link is invalid or expired.")
+    let settings = agent_file("${config.profile.path}/settings.json") ?? return failure
+    let doc = std.json.Value.parse_bytes(settings.raw ?? "{}") ?? return failure
+    let ttl = tunnel_ttl(doc.clone(), .Null).sessionTtlMs
+    let outcome = pages.with_mutex { mut p =>
+        let .Some(owner) = std.mem.take(mut p.tunnel) else { return (false, http.Response.text(401, "Connection link is invalid or expired.")) }
+        let result = if owner.url.is_empty() || owner.bootstrap.is_empty() || token.is_empty() ||
+            (owner.deadline is .Some(limit) && now >= limit) ||
+            !std.crypto.ct_eq(remote_digest(token), owner.bootstrap) {
+            sc_connect_failed(mut p.connect_rates, key.clone(), now)
+            (false, http.Response.text(401, "Connection link is invalid or expired."))
+        } else {
+            let random = std.sys.Random.bytes(32) ?? []
+            if owner.links.visits.len() >= 128 || random.len() != 32 {
+                p.tunnel = .Some(move owner)
+                return (false, problem(503, "Session unavailable"))
+            }
+            remote_prune(mut owner.links, now)
+            let value = std.enc.base64_str(random, .UrlNoPad)
+            let claim = owner.claim.clone()
+            owner.links.visits.push(RemoteVisit { digest: remote_digest(value), created: now, seen: now, expires: now + ttl, claim })
+            owner.claim = .None
+            owner.bootstrap = ""
+            owner.deadline = .None
+            sc_connect_clear(mut p.connect_rates, key.clone())
+            let cookie = sc_tunnel_cookie(fields, value, ttl / 1000, now / 1000)
+            (true, http.Response.text(302, "Found. Redirecting to /").with_header("Location", "/").with_header("Vary", "Accept").with_header("Set-Cookie", cookie))
+        }
+        p.tunnel = .Some(move owner)
+        move result
+    }
+    let (ok, answer) = outcome
+    let _ = ok
+    move answer
 }
 
 // A successful static probe allows only the separate shell worker.
@@ -146,3 +263,4 @@ priv fn remote_head(req: http.Request, fields: http.ClientHeaders, config: Acces
         move answer
     }
 }
+

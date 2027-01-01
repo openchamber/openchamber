@@ -127,12 +127,12 @@ priv fn sa_execute(req: http.Request, meta: http.RequestMeta, config: Access,
 }
 
 // Admission validates the cookie. Only the matching signed-in browser call
-// may read public SCM metadata; open UI and device credentials do not qualify.
+// may read public SCM metadata.
 priv fn scm_browser_reader(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
     // Only a paired device's key gives a bearer request a ticket with a browser number.
     (req.header("authorization").is_some() ||
-        (config.web_session && !config.open_ui && req.header("cookie").is_some())) && pages.with_mutex { mut p =>
+        (config.web_session && (config.open_ui || req.header("cookie").is_some()))) && pages.with_mutex { mut p =>
             let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
             ticket.id == meta.request_id && ticket.browser != 0
         }

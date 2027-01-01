@@ -24,9 +24,9 @@ priv fn satellite_admit(req: http.Request, fields: http.ClientHeaders, config: A
     if valid {
         return .Reply(json(403, r#"{"error":"Only another OpenChamber that added this one as a machine may do this","code":"hub_only"}"#))
     }
-    if fields.get("authorization").is_none() || fields.get("cookie").is_some() { return .Reply(problem(401, "Client authentication required")) }
+    if fields.get("authorization").is_none() || fields.get("cookie").is_some() { return .Reply(problem(401, "Authentication required")) }
     if satellite_blocked(config) { return .Reply(policy_refusal()) }
-    let peer = hub(req, config) ?? return .Reply(problem(401, "Client authentication required"))
+    let peer = hub(req, config) ?? return .Reply(problem(401, "Authentication required"))
     if req.query().len != 0 || directory_present(req) { return .Reply(transit()) }
     peer.guard("/api/openchamber/node/satellite/projects", [config.root.clone()]) ?? return .Reply(transit())
     .Proceed
