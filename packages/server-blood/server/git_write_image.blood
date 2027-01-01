@@ -377,7 +377,16 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
             return problem(403, "Move not authorized")
         }
         tree = tree_scope(config, bound, selected, data, meta.route_id)
-        if tree.is_none() { return problem(403, "Worktree not authorized") }
+        if tree.is_none() {
+            // A repository without commits has no identity yet.
+            if lifecycle && ocrepo.project_id(bound).is_none() {
+                let unnamed = "Failed to derive OpenCode project ID"
+                if meta.route_id == 270 { return json(200, "{\"ok\":false,\"errors\":[{\"code\":\"validation_failed\",\"message\":\"$unnamed\"}]}") }
+                if meta.route_id == 272 { let _ = contributor_repository(bound.common_dir, config.profile.path) }
+                return problem(500, unnamed)
+            }
+            return problem(403, "Worktree not authorized")
+        }
         if control_move.is_some() && tree is .Some(scope) && scope.source_pin.revision > 0 {
             return problem(403, "Move not authorized")
         }
@@ -391,7 +400,10 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         if state.checkout != .Some(bound.clone()) { return problem(409, "Checkout changed") }
         let .Some(queue) = state.queue else { return problem(409, "Checkout unavailable") }
         let q = queue.clone()
+        let marked = meta.route_id == 274 || meta.route_id == 275
+        let before = if marked { std.sys.Fs.read_text("${bound.common_dir}/config") ?? "" } else { "" }
         let result = git_apply(mut q, bound, op, data, tree, config, home, meta, pages, mut pin, !name_root.is_empty(), creating)
+        if marked && (std.sys.Fs.read_text("${bound.common_dir}/config") ?? "") != before { tree_push(config, pages, config.root, 1) }
         state.queue = .Some(move q)
         move result
     }

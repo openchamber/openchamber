@@ -13,6 +13,8 @@ priv struct TreeJob {
     command: str = ""
     track_remote: str = ""
     track_branch: str = ""
+    // The create command of the person wrote the files.
+    filled: bool = false
 }
 
 priv const TREE_LANES: u64 = 4
@@ -142,9 +144,9 @@ priv fn tree_setup_run(job: TreeJob, halted: () -> bool)
     needs { FetchNative, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, ocrepo.Native } {
     let fault = ""
     // The request that made the checkout still writes its branch settings.
-    let filled = tree_locked(job.config, job.scope) { true }
-    if filled { fault = tree_populate(job.path) }
-    if !filled || !fault.is_empty() {
+    let free = tree_locked(job.config, job.scope) { true }
+    if free && !job.filled { fault = tree_populate(job.path) }
+    if !free || !fault.is_empty() {
         let long = std.text.ascii_lower_str(fault).replace("file name", "filename").contains("filename too long")
         let _ = tree_mark(job, "failed", "directory-created", if long { "PATH_LENGTH_LIMIT" } else { "UNKNOWN" })
         return

@@ -218,7 +218,7 @@ test "ordinary repository HTTP binding starts empty, persists without a fixture 
                     assert text.contains(id) && text.contains("\"revision\":8") && !text.contains("oc-test-token") && !text.contains(path)
                     sent(http.TestReq.get(query).header("cookie","session=test").header("x-opencode-directory","/another"),403,"")
                     sent(http.TestReq.get("$query&directory=$root").header("cookie","session=test"),400,"INVALID_SOURCE_CONTROL_BINDING")
-                    sent(http.TestReq.get("$api/repository-context?directory=$root").header("cookie","session=test"),403,"")
+                    sent(http.TestReq.get("$api/repository-context?directory=$root").header("cookie","session=test"),200,"\"repositoryId\"")
                     for op in ["provider","reset","transport","transport/remove","auxiliary"] {
                         sent(http.TestReq.post("$api/binding/$op").header("cookie","session=test").body_json(body),403,"")
                     }

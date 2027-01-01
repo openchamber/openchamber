@@ -502,15 +502,16 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
         let joined = std.text.join(errors,",")
         return ok("{\"ok\":${errors.is_empty()},\"errors\":[$joined],\"resolved\":{\"mode\":\"$mode\",\"localBranch\":$local}}")
     }
-    if !errors.is_empty() {
-        let messages: Vec<str> = []
-        for error in errors {
-            let issue_data = std.json.Value.parse(error) ?? fail problem("Worktree validation failed")
-            messages.push(value(issue_data,"message"))
-            if !yes(b,"returnAfterDirectoryCreated") { break }
-        }
-        fail problem(std.text.join(messages,"\n"))
+    // Only a request that wants its folder at once is checked as a whole
+    // beforehand. Any other one fails where Git does, with Git's words.
+    let checked = yes(b,"returnAfterDirectoryCreated")
+    let messages: Vec<str> = []
+    for error in errors {
+        let issue_data = std.json.Value.parse(error) ?? fail problem("Worktree validation failed")
+        let code = value(issue_data,"code")
+        if checked || code == "branch_exists" || code == "branch_in_use" || code == "branch_not_found" { messages.push(value(issue_data,"message")) }
     }
+    if checked && !messages.is_empty() { fail problem(std.text.join(messages,"\n")) }
     let create_command = value(b,"createCommand").trim()
     let ensure_name = value(b,"ensureRemoteName").trim()
     let ensure_url = value(b,"ensureRemoteUrl").trim()
@@ -521,21 +522,25 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
         start = source.start.clone()
         lost = source.lost.clone()
     }
+    if !messages.is_empty() { fail problem(messages[0]) }
     let branch = if existing { choice.branch.clone() } else { preferred.clone() }
     let explicit_branch = if existing || branch.is_empty() { "" } else { branch.clone() }
     let dest = candidate(ctx,b,explicit_branch.clone(),run)?
     if !existing && branch.is_empty() { branch = dest.branch.clone() }
     if existing && !choice.create_local && !branch.is_empty() { branch = choice.branch.clone() }
     let local_branch = if existing { choice.branch.clone() } else { dest.branch.clone() }
-    if local_branch.starts_with("-") || local_branch == "HEAD" || local_branch.contains("\0") { fail bad("Invalid branch name") }
-    let _ = git(ctx.directory,["check-ref-format","refs/heads/${local_branch}"],run)?
+    if local_branch.contains("\0") { fail bad("Invalid branch name") }
+    if !ctx.later {
+        if local_branch.starts_with("-") || local_branch == "HEAD" { fail bad("Invalid branch name") }
+        let _ = git(ctx.directory,["check-ref-format","refs/heads/${local_branch}"],run)?
+    }
     let checkout_start = if existing { choice.checkout.clone() } else { start.clone() }
     let head = if existing && !choice.create_local {
         verify(ctx.directory,"refs/heads/$local_branch^{commit}",run)?
     } else {
         verify(ctx.directory,"$checkout_start^{commit}",run)?
     }
-    if head.is_empty() { fail problem("Worktree has no HEAD commit") }
+    if head.is_empty() && (!ctx.later || !create_command.is_empty()) { fail problem("Worktree has no HEAD commit") }
     let state = Setup { path: dest.path.clone(), head: head.clone(), admin: "", status: "pending", phase: "directory-created", updated: ctx.now_ms }
     if find_setup(book,dest.path).is_some() { fail changed() }
     let reserved = checkpoint(ctx,book,dest.path,.Some(state.clone()))?
@@ -568,7 +573,15 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
         }
     } else {
         let args: Vec<str> = ["worktree","add",if ctx.later { "--no-checkout" } else { "--quiet" }]
-        if existing {
+        if ctx.later {
+            if !existing && remote_start is .Some(_) { args.push("--no-track") }
+            if create_local {
+                args.push("-b")
+                args.push(local_branch.clone())
+            }
+            args.push(dest.path.clone())
+            if existing || start != "HEAD" { args.push(if existing { choice.checkout.clone() } else { start.clone() }) }
+        } else if existing {
             if choice.create_local {
                 args.push("--no-track")
                 args.push("-b")
@@ -597,6 +610,9 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
             }
             if !(std.sys.Fs.exists(dest.path) ?? true) { save(ctx,reserved,dest.path,.None)? }
             if added.code == 409 { fail changed() }
+            if ctx.later {
+                fail Failure { message: added.out.clone(), code: if create_local && name_clashes(ctx.directory,local_branch,run)? { "BRANCH_NAME_CONFLICT" } else { "" } }
+            }
             fail problem("Failed to create worktree")
         }
     }
@@ -676,7 +692,7 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
     }
     if ctx.later {
         let _ = send(Command { root: dest.path.clone(), kind: "setup-later", args: [head.clone(),value(b,"startCommand"),
-            checkout_start.clone(),upstream_remote.clone(),upstream_branch.clone(),local_branch.clone()] },run)?
+            checkout_start.clone(),upstream_remote.clone(),upstream_branch.clone(),local_branch.clone(),if create_command.is_empty() { "" } else { "filled" }] },run)?
     }
     let fast = yes(b,"returnAfterDirectoryCreated")
     let shown = if fast { "" } else { head.clone() }
@@ -690,6 +706,23 @@ priv fn create(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: 
         }
     }
     ok("{\"head\":${q(shown)},\"name\":${q(dest.name)},\"branch\":${q(local_branch)},\"path\":${q(dest.path)},\"directoryCreated\":true,\"bootstrapStatus\":$pending$extra}")
+}
+
+// Whether a branch of this name would be a folder of another one, or inside it.
+priv fn name_clashes(root: str, branch: str, run: (Command) -> Option<Output>) -> bool needs { std.sys.Fs } fails { Failure } {
+    let names: Vec<str> = []
+    let path = "refs/heads"
+    for part in branch.split("/") {
+        if part.is_empty() { continue }
+        path = "$path/$part"
+        names.push(path.clone())
+    }
+    let args: Vec<str> = ["for-each-ref","--format=%(refname)"]
+    for name in names { args.push(name.clone()) }
+    let found = send(Command { root: root.clone(), args },run)?
+    if found.code != 0 { return false }
+    for line in found.out.lines() { if names.contains(line.trim()) || line.trim().starts_with("$path/") { return true } }
+    false
 }
 
 priv fn unsupported() -> Failure {

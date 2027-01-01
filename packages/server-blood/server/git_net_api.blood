@@ -921,6 +921,262 @@ priv fn git_net_directory_trim(req: http.Request) -> Option<str> {
     if !seen || value.is_empty() { .None } else { .Some(value) }
 }
 
+priv struct GnRemote {
+    name: str
+    display: str
+    fingerprint: str
+}
+
+priv struct GnContributor {
+    revision: u64
+    worktree: str
+}
+
+priv fn gn_error_text(status: u16, message: str, code: str) -> http.Response {
+    plain_json(status, "{\"error\":${std.json.encode(message)},\"code\":${std.json.encode(code)}}")
+}
+
+priv fn gn_invalid(message: str) -> http.Response {
+    gn_error_text(400, message, "INVALID_REQUEST")
+}
+
+priv fn gn_selection_required() -> http.Response {
+    gn_error_text(409, "Contributor push destination selection is required", "DESTINATION_SELECTION_REQUIRED")
+}
+
+priv fn gn_managed_required() -> http.Response {
+    gn_error_text(409, "Contributor transfers require managed credentials", "CONTRIBUTOR_MANAGED_TRANSPORT_REQUIRED")
+}
+
+priv fn gn_stale_binding() -> http.Response {
+    gn_error_text(409, "Source control binding changed", "STALE_BINDING")
+}
+
+priv fn gn_remote_changed() -> http.Response {
+    gn_error_text(409, "Git remote or transport binding changed", "REMOTE_CHANGED")
+}
+
+priv fn gn_exact(value: std.json.Value, required: Vec<str>) -> bool {
+    let .Object { keys, .. } = value else { return false }
+    if keys.len() != required.len() { return false }
+    for i in 0..keys.len() {
+        if !required.contains(keys.get(i)) { return false }
+    }
+    true
+}
+
+priv fn gn_string_field(body: std.json.Value, key: str) -> Option<str> {
+    if (body.get(key) ?? .Null).as_str() is .Some(value) { return .Some(value.clone()) }
+    .None
+}
+
+priv fn gn_required(raw: Option<str>, name: str) -> Result<str,http.Response> {
+    let .Some(value) = raw else { return .Err(gn_invalid("$name is required")) }
+    let text = value.trim()
+    if text.is_empty() { return .Err(gn_invalid("$name is required")) }
+    if text.starts_with("-") || text.contains("\0") || text.contains("\r") || text.contains("\n") {
+        return .Err(gn_invalid("$name is invalid"))
+    }
+    .Ok(text)
+}
+
+priv fn gn_digest(raw: Option<str>, name: str) -> Result<str,http.Response> {
+    let .Some(value) = raw else { return .Err(gn_invalid("$name is required")) }
+    let text = value.trim()
+    if text.is_empty() { return .Err(gn_invalid("$name is required")) }
+    if text.contains("\0") || text.contains("\r") || text.contains("\n") {
+        return .Err(gn_invalid("$name is invalid"))
+    }
+    .Ok(text)
+}
+
+priv fn gn_ref_valid(value: str, tags: bool) -> bool {
+    if value.is_empty() || value == "@" || value.starts_with("+") || value.contains(":") ||
+        value.ends_with(".") || value.ends_with("/") || value.contains("@{") || value.contains("..") ||
+        value.contains("//") || value.starts_with(".") || value.contains("/.") ||
+        value.contains(".lock/") || value.ends_with(".lock") { return false }
+    for c in value.chars() {
+        if c <= 32 || c == 127 || c == '~' || c == '^' || c == ':' || c == '?' || c == '*' || c == '[' || c == '\\' {
+            return false
+        }
+    }
+    value.starts_with("refs/heads/") && value.len() > 11 ||
+        tags && value.starts_with("refs/tags/") && value.len() > 10
+}
+
+priv fn gn_exact_ref(raw: Option<str>, name: str, tags: bool) -> Result<str,http.Response> {
+    let value = match gn_required(raw, name) {
+        .Ok(text) => text,
+        .Err(error) => return .Err(error),
+    }
+    if !gn_ref_valid(value, tags) { return .Err(gn_invalid("$name is invalid")) }
+    .Ok(value)
+}
+
+priv fn gn_remote(body: std.json.Value) -> Result<GnRemote,http.Response> {
+    let value = body.get("remote") ?? .Null
+    let remote_keys: Vec<str> = ["name", "endpoint"]
+    if !gn_exact(value, remote_keys) { return .Err(gn_invalid("remote is invalid")) }
+    let endpoint = value.get("endpoint") ?? .Null
+    let endpoint_keys: Vec<str> = ["displayUrl", "fingerprint"]
+    if !gn_exact(endpoint, endpoint_keys) { return .Err(gn_invalid("remote is invalid")) }
+    let name = match gn_required(gn_string_field(value,"name"), "remote name") {
+        .Ok(text) => text,
+        .Err(error) => return .Err(error),
+    }
+    let display = match gn_required(gn_string_field(endpoint,"displayUrl"), "remote displayUrl") {
+        .Ok(text) => text,
+        .Err(error) => return .Err(error),
+    }
+    let fingerprint = match gn_digest(gn_string_field(endpoint,"fingerprint"), "remote fingerprint") {
+        .Ok(text) => text,
+        .Err(error) => return .Err(error),
+    }
+    .Ok(GnRemote { name, display, fingerprint })
+}
+
+priv fn git_net_contributor_for(directory: str, config: Access)
+    -> Result<Option<GnContributor>,http.Response>
+    needs { std.sys.Fs, std.os.Libc, FetchNative, ocrepo.Native } {
+    let invalid = gn_invalid("Contributor provenance store is invalid")
+    let .Some(checkout) = repo_bind(directory) else { return .Err(invalid) }
+    let .Some(index) = contributor_read(config) else { return .Err(invalid) }
+    let .Some(repository) = contributor_repository(checkout.common_dir,config.profile.path,false) else { return .Err(invalid) }
+    let info = std.os.lstat(checkout.git_dir) ?? return .Err(invalid)
+    let key = "worktree_${fetch_digest("$repository\0${checkout.git_dir}\0${std.sys.stat_dev(info)}\0${std.sys.stat_ino(info)}")}"
+    let .Some(row) = index.records.get_view(key) else { return .Ok(.None) }
+    let dir = field_text(row,"gitDirectory")
+    if field_text(row,"repositoryId") != repository || (!dir.is_empty() && dir != checkout.git_dir) {
+        return .Err(invalid)
+    }
+    let fork = row.get("provenance") ?? .Null
+    if fork.is_null() || field_text(fork,"kind") != "contributor-fork" { return .Ok(.None) }
+    let .Some(revision) = fetch_revision(row) else { return .Err(invalid) }
+    .Ok(.Some(GnContributor { revision, worktree: key }))
+}
+
+priv fn git_net_sha_valid(value: str) -> bool {
+    if value.len() != 40 && value.len() != 64 { return false }
+    for c in value.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') { return false }
+    }
+    true
+}
+
+priv fn git_net_source_sha(root: str, ref: str) -> Option<str> needs { FetchNative } {
+    provide { std.mem.Arena } {
+        let root_c = std.ffi.CStr.from_str(root) ?? return .None
+        let ref_c = std.ffi.CStr.from_str(ref) ?? return .None
+        let data = std.bytes.Bytes.zeroed(40)
+        if FetchNative.tip(root_c,ref_c,mut data.slice_mut(0,40)) != 1 { return .None }
+        .Some(data.to_str() ?? return .None)
+    }
+}
+
+priv fn git_net_issue_destination(mut owner: GitNetOwner, body: std.json.Value, config: Access) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, FetchNative, ocrepo.Native } {
+    let required: Vec<str> = ["directory","repositoryId","bindingRevision","configRevision","provenanceRevision",
+        "remote","sourceRef","destinationRef","transportMode"]
+    if !gn_exact(body, required) { return gn_invalid("Contributor destination selection input is invalid") }
+    let directory = match gn_required(gn_string_field(body,"directory"), "directory") {
+        .Ok(value) => value,
+        .Err(error) => return error,
+    }
+    let chosen = match git_net_contributor_for(directory, config) {
+        .Ok(value) => value,
+        .Err(error) => return error,
+    }
+    let .Some(contributor) = chosen else { return gn_selection_required() }
+    let input_revision = (body.get("provenanceRevision") ?? .Null).as_u64()
+    if input_revision != .Some(contributor.revision) { return gn_selection_required() }
+    let managed = if gn_string_field(body,"transportMode") is .Some(value) { value == "managed" } else { false }
+    if !managed { return gn_managed_required() }
+    let remote = match gn_remote(body) {
+        .Ok(value) => value,
+        .Err(error) => return error,
+    }
+    let .Some(binding_rev) = (body.get("bindingRevision") ?? .Null).as_u64() else {
+        return gn_invalid("Contributor destination selection revisions are invalid")
+    }
+    let .Some(prov_rev) = (body.get("provenanceRevision") ?? .Null).as_u64() else {
+        return gn_invalid("Contributor destination selection revisions are invalid")
+    }
+    if binding_rev > 9007199254740991 || prov_rev < 1 {
+        return gn_invalid("Contributor destination selection revisions are invalid")
+    }
+    let source_ref = match gn_exact_ref(gn_string_field(body,"sourceRef"), "sourceRef", false) {
+        .Ok(value) => value,
+        .Err(error) => return error,
+    }
+    let destination_ref = match gn_exact_ref(gn_string_field(body,"destinationRef"), "destinationRef", true) {
+        .Ok(value) => value,
+        .Err(error) => return error,
+    }
+    let repository_id = match gn_required(gn_string_field(body,"repositoryId"), "repositoryId") {
+        .Ok(value) => value,
+        .Err(error) => return error,
+    }
+    let config_revision = match gn_digest(gn_string_field(body,"configRevision"), "configRevision") {
+        .Ok(value) => value,
+        .Err(error) => return error,
+    }
+    let .Some(checkout) = repo_bind(directory) else { return gn_invalid("Contributor provenance store is invalid") }
+    let scope = net_bound_config(config, directory)
+    let .Some(policy) = fetch_policy(scope, checkout, config.profile.path, remote.name.clone()) else {
+        return gn_stale_binding()
+    }
+    if policy.target.repository != repository_id || policy.target.binding != binding_rev ||
+        policy.target.config != config_revision { return gn_stale_binding() }
+    if policy.metadata_only {
+        return gn_error_text(409, "Git authentication is required", "AUTHENTICATION_REQUIRED")
+    }
+    if policy.target.mode == "anonymous" { return gn_invalid("Anonymous Git transport is read-only") }
+    if policy.target.mode == "managed" && policy.credential_id.is_empty() { return gn_stale_binding() }
+    if policy.target.fingerprint != remote.fingerprint || policy.target.display != remote.display {
+        return gn_remote_changed()
+    }
+    if policy.target.mode != "managed" || policy.credential_id.is_empty() { return gn_remote_changed() }
+    let .Some(sha) = git_net_source_sha(checkout.root, source_ref.clone()) else {
+        return gn_error_text(409, "Git repository configuration changed", "STALE_CONFIG")
+    }
+    if !git_net_sha_valid(sha) { return gn_invalid("resolved source ref is invalid") }
+    let target = ocgitnet.Target {
+        operation: "push",
+        repository: repository_id,
+        binding: binding_rev,
+        config: config_revision,
+        remote: remote.name,
+        display: policy.target.display.clone(),
+        fingerprint: policy.target.fingerprint.clone(),
+        source: source_ref,
+        destination: destination_ref,
+        runtime: tree_runtime_id(scope),
+        platform: "web",
+        mode: "managed",
+    }
+    let authority = ocgitnet.Authority {
+        checkout: checkout.clone(),
+        target,
+        endpoint: policy.endpoint.clone(),
+        transport_revision: policy.pin.clone(),
+        credential_id: policy.credential_id.clone(),
+        source_oid: std.text.ascii_lower_str(sha),
+        expected_oid: "",
+        provenance: contributor.revision,
+        worktree: contributor.worktree,
+        review_remote: policy.review_remote,
+    }
+    let stamp = std.Uuid.v4() ?? return gn_error_text(500, "Git network operation request failed", "UNKNOWN")
+    match ocgitnet.issue("git_destination_${stamp.text()}", authority, body, machine_time()) {
+        .Err(err) => net_reply(err),
+        .Ok(selection) => {
+            let reply = selection.snapshot()
+            owner.selection = .Some(move selection)
+            net_reply(reply)
+        }
+    }
+}
+
 priv fn git_net_legacy(req: http.Request, config: Access) -> http.Response
     needs { std.sys.Fs, std.os.Libc, FetchNative, ocrepo.Native } {
     let directory = git_net_directory_required(req)
@@ -1088,7 +1344,7 @@ priv fn git_net_request(req: http.Request, meta: http.RequestMeta, config: Acces
         return git_net_dispatch(mut owner, checkout, id, body, false, scope, meta, pages)
     }
     if route == 395 {
-        return git_net_dispatch(mut owner, repo_bind(config.root) ?? return problem(409, "Checkout unavailable"), id, body, false, config, meta, pages)
+        return git_net_issue_destination(mut owner, body, config)
     }
     if route == 397 { return git_ssh_local(config,body,mut owner.candidates) }
     if route == 403 {

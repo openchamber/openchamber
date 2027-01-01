@@ -84,10 +84,10 @@ priv fn record(repo: git.Repo, ix: git.index.Index, entry: git.status.Entry, old
     let abs = std.path.join(repo.root, path)
     if entry.worktree is .Untracked {
         if stats.estimated >= 200 { return }
-        let st = std.sys.Fs.stat(abs) catch { std.sys.IoError { .. } => return }
-        if !(st.kind is .File) { return }
         // A new link counts the lines of the file it points to.
         let target = std.sys.Fs.resolve(abs) catch { _ => return }
+        let st = std.sys.Fs.stat(target) catch { std.sys.IoError { .. } => return }
+        if !(st.kind is .File) { return }
         let data = std.sys.Fs.read_regular_bounded(target, 1048576) catch { std.sys.IoError { .. } => return }
         stats.working.insert(path, Counts { insertions: new_lines(data.view_of()) })
         stats.estimated += 1
@@ -103,7 +103,15 @@ priv fn record(repo: git.Repo, ix: git.index.Index, entry: git.status.Entry, old
             stats.staged.insert(path.clone(), Counts { insertions: 1, deletions: 1 })
         }
         if !(entry.worktree is .Unchanged) {
-            stats.working.insert(path, Counts {})
+            // Another commit is a changed line, changed files inside are not.
+            let sub: Option<git.Repo> = try git.discover(abs)
+            let at: Option<git.Oid> = .None
+            if sub is .Some(found) {
+                let head: Option<Option<git.Oid>> = try git.refs.resolve_head(found)
+                at = head ?? .None
+            }
+            let moved = at.is_some() && at != indexed(ix, path, 0)
+            stats.working.insert(path, if moved { Counts { insertions: 1, deletions: 1 } } else { Counts {} })
         }
         return
     }

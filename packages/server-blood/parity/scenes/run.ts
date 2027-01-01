@@ -632,7 +632,10 @@ const normalizeJsonExtra = (value: Json, ids?: SceneIds, field?: string): Json =
   if (Array.isArray(value)) return value.map((item) => normalizeJsonExtra(item, ids, field));
   if (value && typeof value === 'object') {
     const out: Record<string, Json> = {};
+    // The hash of an archive commit covers the time in its message. The snapshot compares the commit itself.
+    const archive = typeof value.ref === 'string' && value.ref.startsWith('refs/openchamber/archive/');
     for (const [key, item] of Object.entries(value)) {
+      if (archive && key === 'commit') { out[key] = '<archive commit>'; continue; }
       const normalizedKey = normalizeStringExtra(key, ids);
       out[normalizedKey] = normalizeJsonExtra(item, ids, key);
     }
@@ -843,7 +846,8 @@ const readDataFile = (server: Server, name: string, ids?: SceneIds): Json | unde
 };
 const changedData = (server: Server, before: Map<string, string>, after: Map<string, string>, ids?: SceneIds): Record<string, Json> => {
   const changed: Record<string, Json> = {};
-  for (const [name, mark] of after) {
+  // In name order, so that both servers number their ids alike.
+  for (const [name, mark] of [...after].sort(([a], [b]) => (a < b ? -1 : 1))) {
     if (before.get(name) === mark || extraQuietData.has(name)) continue;
     const value = readDataFile(server, name, ids);
     changed[normalizeStringExtra(name, ids)] = value === undefined ? '<removed>' : value;
@@ -1180,6 +1184,7 @@ async function runScene(stand: Stand, scene: Scene, overrideSteps?: Step[], test
       const request = collected.builtOld.description;
       const address = collected.builtOld.method === 'SH' ? 'sh' : addressFor(collected.builtOld);
       if (process.env.PARITY_STATUS) console.error(`${scene.id}#${idx + 1} ${address} old=${collected.oldReply.status} now=${collected.nowReply.status} ${request.slice(0, 180)}`);
+      if (process.env.PARITY_STATUS && collected.nowReply.status >= 400) console.error(`   now ${JSON.stringify(collected.nowReply.body)?.slice(0, 300)}`);
       let raws: RawDiff[] = [];
       if (collected.oldReply.status !== collected.nowReply.status) {
         raws = [diffStatus(collected.oldReply.status, collected.nowReply.status)];

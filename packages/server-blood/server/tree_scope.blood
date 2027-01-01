@@ -126,7 +126,9 @@ priv fn tree_worktree_root(config: Access, origin: ocrepo.Checkout) -> Option<st
 
 priv fn tree_identity(config: Access, origin: ocrepo.Checkout) -> Option<TreeScope>
     needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
-    let stamp = refs_stamp(origin)
+    // Every checkout of a repository shares one journal, so its owner is the main one.
+    let main = if origin.git_dir == origin.common_dir { origin.clone() } else { repo_bind(std.path.parent(origin.common_dir) ?? "") ?? origin.clone() }
+    let stamp = refs_stamp(main)
     if stamp.is_empty() || !valid_profile(config) { return .None }
     let key = std.enc.hex_32(std.crypto.sha256(origin.common_dir))
     let profile = config.profile

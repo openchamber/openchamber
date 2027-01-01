@@ -83,8 +83,8 @@ priv fn request_notices(req: http.Request, config: Access, pages: std.sync.Share
             let common = tree_common(place) ?? return
             tree_push(config,pages,if common.ends_with("/.git") { common[0..common.len() - 5].clone() } else { place },1)
         },
-        // Title, pin and move. Archive, restore and removal tell it themselves, see worktree_git.blood.
-        274 | 275 | 288 => tree_notice(config,pages,request_folder(req),true),
+        // Move. Title, pin, archive, restore and removal tell it themselves, and only when they changed something.
+        288 => tree_notice(config,pages,request_folder(req),true),
         _ => {},
     }
 }

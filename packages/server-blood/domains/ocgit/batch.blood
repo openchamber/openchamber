@@ -51,9 +51,9 @@ pub fn parse_batch(body: str) -> Option<Batch> {
 }
 
 /// The request key is echoed only. Only the server's authorized root reaches the filesystem.
-pub fn batch_entry(directory: str, access: Access, light: bool) -> str needs { std.sys.Fs, std.sys.Env } {
+pub fn batch_entry(directory: str, access: Access, light: bool, admin: str = "") -> str needs { std.sys.Fs, std.sys.Env } {
     let body = match access {
-        .Root(root) => read_root(root, .Batch(light)).body,
+        .Root(root) => read_root(root, .Batch(light), admin).body,
         .Denied { error, code } => "{\"error\":${std.json.encode(error)},\"code\":${std.json.encode(code)}}",
     }
     "{\"directory\":${std.json.encode(directory)},${body[1..body.len()]}\n"

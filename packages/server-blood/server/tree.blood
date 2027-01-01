@@ -319,7 +319,8 @@ priv fn tree_carry_file(from: str, to: str, name: str) -> bool needs { std.sys.F
     let bytes = std.sys.Fs.read_regular_bounded_fd(file, 1048576) ?? return false
     let mode: u32 = (std.sys.stat_mode(st) & 0o777).to_u32()
     let made = target.open_at_bytes(leaf, std.os.O_CLOEXEC | std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.o_nofollow(), mode) ?? return false
-    let wrote = (try std.os.write_all(made, bytes.view_of())).is_ok()
+    // The copy keeps the permissions of the original, whatever the server's own default is.
+    let wrote = (try std.os.fchmod(std.os.Fd.borrow(made).raw_fd(), mode)).is_ok() && (try std.os.write_all(made, bytes.view_of())).is_ok()
     std.os.close_quiet(move made)
     if !wrote { let _ = try target.unlink_at_bytes(leaf, 0) }
     wrote
@@ -373,12 +374,12 @@ priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.R
         return .Some(octree.Output { code: 0, out: std.json.encode(reply) })
     }
     if cmd.kind == "setup-later" {
-        if cmd.args.len() != 6 { return .None }
+        if cmd.args.len() != 7 { return .None }
         let (remote,url) = checkout_source(scope.query.root,cmd.args[0..3].to_vec())
         pages.with_mutex { mut p =>
             p.tree_busy.push(co.root.clone())
             p.tree_jobs.push(TreeJob { config: config.clone(), scope: scope.clone(), path: co.root.clone(), branch: cmd.args[5].clone(),
-                remote, url, command: cmd.args[1].clone(), track_remote: cmd.args[3].clone(), track_branch: cmd.args[4].clone() })
+                remote, url, command: cmd.args[1].clone(), track_remote: cmd.args[3].clone(), track_branch: cmd.args[4].clone(), filled: !cmd.args[6].is_empty() })
         }
         return .Some(octree.Output { code: 202, out: "" })
     }
@@ -432,22 +433,28 @@ priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.R
     if worktree && cmd.args.get_cloned(1) == .Some("remove") { return tree_remove(run, cmd, config, meta, pages) }
     if worktree && cmd.args.get_cloned(1) == .Some("add") {
         if cmd.args.len() < 4 { return .None }
-        let path = cmd.args[cmd.args.len()-2].clone()
+        let path = ""
+        for arg in cmd.args { if arg.starts_with("${scope.root}/") { path = arg.clone() } }
         let marker = tree_marker(scope, path)
         if (std.path.parent(path) ?? "") != scope.root || directory(scope.root).is_empty() ||
-            !repo_missing(path) || !repo_missing(marker) { return .None }
-        let .Some(out) = tree_git(run, co, cmd, config, meta, pages) else { return .None }
-        if out.code != 0 { return .Some(out) }
+            !repo_missing(path) { return .None }
+        if cmd.args.contains("--no-checkout") {
+            let ran = tree_call(std.path.parent(co.common_dir) ?? co.root, cmd.args.clone())
+            if ran.code != 0 { return .Some(octree.Output { code: 1, out: ran.message.clone() }) }
+        } else {
+            let .Some(out) = tree_git(run, co, cmd, config, meta, pages) else { return .None }
+            if out.code != 0 { return .Some(out) }
+        }
         let .Some(created) = repo_bind(path) else { return .None }
         let stamp = refs_stamp(created)
         if stamp.is_empty() || created.common_dir != co.common_dir || created.git_dir == co.common_dir ||
-            tree_registration(created).is_none() || !repo_missing(marker) { return .None }
+            tree_registration(created).is_none() { return .None }
         // A pending marker cannot pass tree_owned. Persist the exact checkout
         // before any further read of the independently locked provenance store.
         if !pending.is_empty() { std.sys.Fs.write_atomic(marker, "${scope.owner}:$stamp:$pending") ?? return .None }
         if contributor_checkout(config,created) != .Some(ContributorPin {}) || !refs_begin(mut extra, created) { return .None }
         if pending.is_empty() { std.sys.Fs.write_atomic(marker, "${scope.owner}:$stamp") ?? return .None }
-        return .Some(out)
+        return .Some(octree.Output { code: 0, out: "" })
     }
     tree_git(run, co, cmd, config, meta, pages)
 }
@@ -488,7 +495,7 @@ priv fn tree_finish(mut items: Vec<RefTicket>) -> bool needs { std.sys.Fs, std.s
     for item in mut items {
         let co = item.co.clone()
         if !(repo_missing(co.root) && repo_missing(co.git_dir)) &&
-            (!ocrepo.current(co) || ocgit.status(co.root, false).code != 200) { stable = false }
+            !ocrepo.current(co) { stable = false }
         else if !item.queue.finish(item.ticket) { stable = false }
     }
     stable

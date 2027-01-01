@@ -30,8 +30,9 @@ pub fn non_repository_status() -> Response {
 }
 
 /// The caller authorizes the canonical working tree root before invoking this read.
-pub fn status(directory: str, light: bool) -> Response needs { std.sys.Fs, std.sys.Env } {
-    read_root(directory, .Status(light))
+/// `admin` replaces the Git folder of the checkout: a copy whose index can be read here.
+pub fn status(directory: str, light: bool, admin: str = "") -> Response needs { std.sys.Fs, std.sys.Env } {
+    read_root(directory, .Status(light), admin)
 }
 
 pub fn check(root: str) -> Response needs { std.sys.Fs, std.sys.Env } {
@@ -63,7 +64,7 @@ priv fn without_files(repo: git.Repo) -> bool needs { std.sys.Fs } {
     }
 }
 
-priv fn read_root(directory: str, op: Read) -> Response needs { std.sys.Fs, std.sys.Env } {
+priv fn read_root(directory: str, op: Read, admin: str = "") -> Response needs { std.sys.Fs, std.sys.Env } {
     if !ocdirlock.absolute(directory) {
         return Response { code: 400, body: r#"{"error":"Invalid repository root"}"# }
     }
@@ -94,6 +95,7 @@ priv fn read_root(directory: str, op: Read) -> Response needs { std.sys.Fs, std.
         }
         let readable = !(op is .Status(_) || op is .Batch(_) || op is .Top(_))
         if !readable && without_files(repo) { return refused(op, NO_WORKTREE) }
+        if !admin.is_empty() { repo.git_dir = admin.clone() }
         let body = match op {
             .Check => r#"{"isGitRepository":true}"#,
             .Top(path) => {

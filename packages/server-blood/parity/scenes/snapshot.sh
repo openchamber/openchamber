@@ -135,7 +135,12 @@ snap_repo() {
   done < "$tmp/$pfx.status"
   printf 'HEAD-ref %s\n' "${head_ref:-unborn}"
   printf 'HEAD %s\n' "${head_oid:-unborn}"
-  printf '\n@@ refs %s\n' "$label"; cat "$tmp/$pfx.refs"
+  # An archive commit names the time it was made, so its own hash says nothing. Show what it holds.
+  printf '\n@@ refs %s\n' "$label"; grep -v ' refs/openchamber/archive/' "$tmp/$pfx.refs"
+  for ref in $(awk '$3 ~ /^refs\/openchamber\/archive\// { print $3 }' "$tmp/$pfx.refs" | LC_ALL=C sort); do
+    printf '%s\n' "$ref"
+    git -C "$dir" cat-file commit "$ref" | sed -E 's/("archivedAt": ?)[0-9]+/\1<time>/'
+  done
   printf '\n@@ config %s\n' "$label"; show_file "$common/config"
   if [ "$label" = repo ]; then
     printf '\n@@ worktrees %s\n' "$label"

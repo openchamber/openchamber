@@ -202,7 +202,7 @@ priv fn fetch_policy(config: Access, checkout: ocrepo.Checkout, profile: str, re
     let dir = checkout.common_dir
     let info = std.os.lstat(dir) ?? return .None
     let ino = std.sys.stat_ino(info)
-    let repository = contributor_repository(dir,profile) ?? return .None
+    let repository = contributor_repository(dir,profile,false) ?? return .None
     let raw = repo_text("$dir/config") ?? return .None
     let endpoints = transport_urls(sb_uninstall(raw)?)?
     let urls = transport_displays(endpoints)?

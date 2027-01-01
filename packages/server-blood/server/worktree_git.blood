@@ -20,7 +20,7 @@ priv const TREE_SUBJECT: str = "OpenChamber worktree archive"
 priv const TREE_READ_FAILED: str = "Failed to read the worktree state"
 priv const TREE_COMMAND_MARK: str = "openchamber-created-by-command"
 
-priv fn worktree_git_route(id: u32) -> bool { id == 278 || (id >= 280 && id <= 286) }
+priv fn worktree_git_route(id: u32) -> bool { id == 278 || id == 279 || (id >= 280 && id <= 286) }
 
 priv fn tree_fault(message: str, code: str = "") -> TreeFault { TreeFault { message: message.clone(), code: code.clone() } }
 
@@ -890,6 +890,22 @@ priv fn worktree_git(id: u32, raw: str, body: std.json.Value, config: Access, pa
             278 => {
                 let work = tree_module_work(directory)?
                 "{\"uncommitted\":${std.json.encode(work.uncommitted)},\"unpushed\":${std.json.encode(work.unpushed)}}"
+            },
+            279 => {
+                let name = field_text(body, "ref").trim()
+                let parts = name.split("/")
+                let bad = !name.starts_with("refs/openchamber/runs/") || parts.len() != 5 || name.contains("..")
+                for i in 3..parts.len() {
+                    if parts[i].is_empty() { bad = true }
+                    for c in parts[i].chars() {
+                        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') { bad = true }
+                    }
+                }
+                if bad { fail tree_fault("Invalid snapshot ref") }
+                let state = tree_read_state(config, directory, false)?
+                let commit = tree_commit_state(directory, state, "OpenChamber run snapshot")?
+                let _ = tree_line(directory, ["update-ref", name.clone(), commit.clone()])?
+                "{\"ref\":${std.json.encode(name)},\"commit\":${std.json.encode(commit)},\"head\":${std.json.encode(state.head)}}"
             },
             280 => tree_put_away(config, directory, body, tree_network_now(), pages)?,
             281 => {

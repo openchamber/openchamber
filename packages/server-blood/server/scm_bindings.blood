@@ -95,7 +95,7 @@ priv fn sb_auxiliary(root: str, body: std.json.Value, repo: std.json.Value) -> O
 priv fn sb_http(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, paired_read: bool = false) -> http.Response
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Env, http.Client } {
-    let read = req.route_id == 683 && req.method() == http.Method.Get
+    let read = (req.route_id == 682 || req.route_id == 683) && req.method() == http.Method.Get
     if (!owner_request(req,config) && !(read && (paired_read || scm_browser_reader(req,meta,config,pages)))) ||
         !request_header(req,config) || !repo_live(config,meta,pages) {
         return problem(403,"Repository access denied")
@@ -140,7 +140,7 @@ priv fn sb_read_repository(config: Access) -> Option<std.json.Value>
     if checkout.common_dir != "$primary/.git" || (primary == config.root && checkout.git_dir != checkout.common_dir) ||
         (config.git_origin.is_some() && config.git_origin != .Some(checkout.clone())) ||
         contributor_checkout(config,checkout)?.revision != 0 { return .None }
-    let id = contributor_repository(checkout.common_dir,config.profile.path)?
+    let id = contributor_repository(checkout.common_dir,config.profile.path,false)?
     let context = sb_context(id,repo_text("${checkout.common_dir}/config")?)?
     if git_local_pin(primary) != pin { return .None }
     .Some(context)
@@ -149,7 +149,7 @@ priv fn sb_read_repository(config: Access) -> Option<std.json.Value>
 // The folder a signed-in caller names. Any repository answers, confirmed here or not.
 priv fn sb_named_repository(config: Access) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } {
     let checkout = repo_bind(config.root)?
-    let id = contributor_repository(checkout.common_dir,config.profile.path)?
+    let id = contributor_repository(checkout.common_dir,config.profile.path,false)?
     sb_context(id,repo_text("${checkout.common_dir}/config")?)
 }
 
