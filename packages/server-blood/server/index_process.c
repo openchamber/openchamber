@@ -156,7 +156,10 @@ static int index_pipe(operation *op, int pair[2]) {
 static int launch(operation *op, const char *git, const char *root, char **argv, char **env,
                   const char *input, uint64_t bytes) {
     int in = win_child_file(op->folder, input, bytes), ok = 0;
-    if (in < 0) return 0;
+    if (in < 0) {
+        fprintf(stderr, "Could not write Git input in %s, system error %lu\n", op->folder, GetLastError());
+        return 0;
+    }
     HANDLE write[2] = {0};
     op->streams[0] = op->streams[1] = NULL;
     if (CreatePipe(&op->streams[0], &write[0], NULL, 65536) && CreatePipe(&op->streams[1], &write[1], NULL, 65536)) {
@@ -423,7 +426,11 @@ int ocindex_start(operation *op, const char *root, const char *args, uint64_t le
     }
 #ifdef _WIN32
     char git[MAX_PATH * 3];
-    return win_child_find(env[1] + 5, L"git.exe", git, sizeof git) && launch(op, git, root, argv, env, input, bytes);
+    if (!win_child_find(env[1] + 5, L"git.exe", git, sizeof git)) {
+        fprintf(stderr, "Could not find git.exe in %s\n", env[1]);
+        return 0;
+    }
+    return launch(op, git, root, argv, env, input, bytes);
 #else
 #ifdef __APPLE__
     int limit = getdtablesize();
@@ -460,6 +467,7 @@ int ocindex_start(operation *op, const char *root, const char *args, uint64_t le
     op->stop = pipes[2][1];
     ok = 1;
 done:
+    if (!ok) fprintf(stderr, "Could not start Git in %s, system error %d\n", root, errno);
     close(in);
     for (int i = 0; i < count; i++) {
         close(pipes[i][i != 2]);
@@ -470,7 +478,7 @@ done:
 }
 
 // -2 pending, -1 interruption, otherwise the exact Git exit code.
-int ocindex_step(operation *op) {
+static int step(operation *op) {
     if (op->native) {
         int code = tree_git->step(op->native);
         if (code == -2) return code;
@@ -574,6 +582,16 @@ int ocindex_step(operation *op) {
     return ended > 0 && WIFEXITED(status) && WEXITSTATUS(status) != 255 ? WEXITSTATUS(status) : -1;
 #endif
 #endif
+}
+
+int ocindex_step(operation *op) {
+    int code = step(op);
+#ifdef _WIN32
+    if (code == -1) fprintf(stderr, "Git ended without a usable exit code (%lu), system error %lu\n", op->code, GetLastError());
+#else
+    if (code == -1) fprintf(stderr, "Git ended without a usable exit code, system error %d\n", errno);
+#endif
+    return code;
 }
 
 uint64_t ocindex_read(operation *op, int i, char *out, uint64_t capacity) {

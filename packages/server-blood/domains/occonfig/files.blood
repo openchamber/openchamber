@@ -1,5 +1,16 @@
 namespace occonfig
 
+priv fn wire_path(path: str) -> str {
+    if std.os.target() is .Windows { path.replace("\\", "/") } else { path }
+}
+
+priv fn rooted_path(path: str) -> bool {
+    if std.os.target() is .Windows {
+        return path.len() >= 3 && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\')
+    }
+    path.starts_with("/")
+}
+
 // Files are read and written as the web server did it: links are followed, a
 // file that exists keeps its mode, and a new one takes the process mask.
 pub fn exists(path: str) -> bool needs { std.sys.Fs } { kind(path).is_some() }
@@ -18,7 +29,7 @@ pub fn is_file(path: str) -> bool needs { std.sys.Fs } { kind(path) is .Some(.Fi
 // The path with links resolved, or as it is when nothing is there.
 pub fn real(path: str) -> str needs { std.sys.Fs } {
     if !exists(path) { return std.path.normalize(path) }
-    std.sys.Fs.resolve(path) ?? std.path.normalize(path)
+    wire_path(std.sys.Fs.resolve(path) ?? std.path.normalize(path))
 }
 
 // Node's words for the codes a caller can meet.
@@ -70,7 +81,7 @@ priv fn write_target(path: str) -> str needs { std.sys.Fs, std.os.Libc } fails {
     if st.kind != .Symlink { return path.clone() }
     if exists(path) { return std.sys.Fs.resolve(path)? }
     let link = std.sys.Fs.read_link(path)?
-    let target = std.path.normalize(if link.starts_with("/") { link } else { "${folder_of(path)}/$link" })
+    let target = std.path.normalize(if rooted_path(link) { link } else { "${folder_of(path)}/$link" })
     std.sys.Fs.make_dir_all(folder_of(target))?
     target
 }
