@@ -292,6 +292,8 @@ priv fn push_marked(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, gate: Pu
 // Whether at least one browser or phone took it.
 priv fn push_rang(config: Access, item: PushSend) -> bool
     needs { AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    // The machine rings by itself once this time has passed.
+    if item.gate is .Some(gate) { if gate.deadline != 0 && machine_time() > gate.deadline { return false } }
     let rang = push_told(config,item.messages)
     if !item.cleared.is_null() { account_push_clear(config,item.cleared) }
     if item.content.is_null() { return rang }

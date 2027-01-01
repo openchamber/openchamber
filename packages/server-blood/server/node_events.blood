@@ -394,11 +394,12 @@ priv fn node_event_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         if now >= refresh {
             snapshot = machine_book(config)
             linked.clear()
+            let known = Set.new<str>()
+            if snapshot is .Some(book) { for row in book.rows { let _ = known.insert(field_text(row,"id")) } }
+            pages.with_mutex { mut p => node_reply_sweep(mut p,known) }
             if snapshot is .Some(book) {
                 node_claims_load(config,pages,book.rows)
-                let known = Set.new<str>()
-                for row in book.rows { let _ = known.insert(field_text(row,"id")) }
-                pages.with_mutex { mut p => node_index_forget(mut p,known); node_reply_sweep(mut p,known) }
+                pages.with_mutex { mut p => node_index_forget(mut p,known) }
                 for view in machine_views(config,cold_nodes()) ?? [] {
                     if (view.get("linked") ?? .Null) == .Bool(true) { linked.push(field_text(view,"id")) }
                 }

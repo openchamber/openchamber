@@ -146,6 +146,24 @@ export const scenes: { [name: string]: Scene } = {
     }
     await remove(play, id);
   },
+  'a machine asks for a third one': async (play) => {
+    const id = nodeOf(await play.send(play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } }));
+    await play.until('online', play.hub, NODES, online(id));
+    const made = await play.send(play.hub, 'POST', '/api/client-auth/clients', { body: { label: 'Third', clientKind: 'hub', hubServerId: play.peer.serverId } });
+    play.note('key', made.status);
+    const who = made.body.token ?? 'no key';
+    const call = 'sessionId=ses_remote00000001&callId=call_1';
+    for (const [step, method, target, body] of [
+      ['extensions', 'GET', 'guests'], ['permissions', 'GET', 'guests/chat-permissions'], ['permission', 'PUT', 'guests/demo/chat-permission', { allowed: null }],
+      ['extension file', 'POST', 'guests/demo/file', { path: 'main.js' }], ['extension call', 'POST', 'guests/demo/call', { call: 'service-status' }],
+      ['extension session', 'POST', 'guests/demo/start-session', {}], ['extension text', 'POST', 'guests/demo/generate', { prompt: 'x' }],
+      ['card', 'GET', `secret/fields?${call}`], ['card answer', 'POST', 'secret/answer', { sessionId: 'ses_remote00000001', callId: 'call_1' }],
+      ['forget', 'POST', 'secret/forget-saved', { sessionId: 'ses_remote00000001', callId: 'call_1', env: 'A' }],
+      ['project match', 'GET', 'projects/match'], ['retry', 'POST', 'retry', {}],
+    ] as [string, string, string, unknown?][]) await play.ask(step, play.hub, method, `${NODES}/${id}/${target}`, { who, ...(body ? { body } : {}) } as any);
+    play.passed('third', (item) => /guest|secret/.test(item.path));
+    await remove(play, id);
+  },
   'pair through the relay only': async (play) => {
     await play.ask('relay before', play.peer, 'GET', '/api/openchamber/relay/status');
     await play.ask('relay on', play.peer, 'POST', '/api/openchamber/relay/enable', { body: {} });

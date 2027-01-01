@@ -218,11 +218,16 @@ priv fn origin_of(raw: str) -> str {
 
 // The addresses other devices of this network reach this computer at.
 priv fn lan_origins(config: Access) -> Vec<str> needs { PushDisk } {
-    let network = config.desktop_lan || config.embedded_network || !(config.foreground_host.is_empty() || config.foreground_host == "127.0.0.1")
+    let host = std.text.ascii_lower_str(config.foreground_host)
+    let every = host == "0.0.0.0" || host == "::" || host == "[::]"
     let data = relay_call(-1,"machine-addresses",.Null)
     let set = origin_of(field_text(data,"url"))
     if !set.is_empty() { return [set] }
-    if !network { return [] }
+    if !config.desktop_lan && !config.embedded_network && !every {
+        if host.is_empty() || host == "127.0.0.1" || host == "localhost" || host == "::1" { return [] }
+        let name = if config.foreground_host.contains(":") { "[${config.foreground_host}]" } else { config.foreground_host.clone() }
+        return ["http://$name:${config.port}"]
+    }
     let found: Vec<str> = []
     let rows = queue_value(data,"addresses")
     for i in 0..(if rows.is_array() { rows.len() } else { 0 }) {

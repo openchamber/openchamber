@@ -333,7 +333,13 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
                 ok = p.buffers.transform(id) { raw => published_page(config,owner,query,raw) }
             }
             if ok && p.node_marks.remove(id) is .Some(marks) {
-                ok = p.buffers.transform(id) { raw => node_page_merge(marks,raw) }
+                let own: Vec<str> = []
+                ok = p.buffers.transform(id) { raw => node_page_merge(marks,raw,mut own) }
+                // What this computer lists is its own, whatever a machine claimed.
+                for session in own {
+                    host_session_seen(mut p.places,session)
+                    if p.node_events.claims.lookup(session) is .Some(node) { node_release(mut p,node,session) }
+                }
             }
             if ok && profiled {
                 let reading = p.baseline.get((std.sys.Clock.wall().ns / 1000000).to_u64())

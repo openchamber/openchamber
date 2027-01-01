@@ -477,7 +477,21 @@ priv fn node_reply_lines(mut reply: NodeReply, bytes: [u8], done: bool) -> std.b
     let out = std.bytes.Bytes.new()
     let paths: Vec<str> = if reply.change is .Lines(list) { list.clone() } else { [] }
     for byte in bytes {
-        if byte != 10 { reply.line.push_byte(byte); continue }
+        if reply.large {
+            // Too long to change, so the rest of this line goes on as it is.
+            out.push_byte(byte)
+            if byte == 10 { reply.large = false }
+            continue
+        }
+        if byte != 10 {
+            reply.line.push_byte(byte)
+            if reply.line.len() > NODE_LIST_BYTES {
+                out.push_bytes(reply.line.view_of())
+                reply.line.clear()
+                reply.large = true
+            }
+            continue
+        }
         out.push_bytes(std.bytes.of_str(node_reply_line(reply.id,reply.line.to_str() ?? "",paths)).view_of())
         out.push_byte(10)
         reply.line.clear()

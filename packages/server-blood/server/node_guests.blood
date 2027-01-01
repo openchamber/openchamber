@@ -201,6 +201,9 @@ priv fn node_guest_request(req: http.Request, meta: http.RequestMeta, config: Ac
     }
     // A machine that is only saved by a desktop window, or is being removed, is
     // not paired with this hub.
+    if hub(req, config).is_some() {
+        return json(403, r#"{"error":"A machine does not pass requests on to its own machines","code":"hub_internal_only"}"#)
+    }
     let known = if machine_book(config) is .Some(book) { machine_binding(book, id).is_some() } else { false }
     if !known { return node_guest_failed(node_guest_error("node_not_found", "There is no such machine")) }
     let body: std.json.Value = if meta.route_id >= 2102 && session_project_json(req) {

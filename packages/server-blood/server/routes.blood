@@ -354,7 +354,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/link", 1900, .Worker { max_bytes: .Some(8192) })?
         b.add_with_plan(http.Method.Post, "/api/client-auth/clients/hub-exchange", 1901, .Worker { max_bytes: .Some(8192) })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/nodes", 1902, .Worker { max_bytes: .Some(65536) })?
-        b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/{id}/retry", 1903, read)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/{id}/retry", 1903, .Worker { max_bytes: .Some(65536) })?
         b.add_with_plan(http.Method.Delete, "/api/openchamber/nodes/{id}", 1904, read)?
         node_guest_routes(mut b)?
         b.add_with_plan(http.Method.Put, "/api/openchamber/nodes/{id}/satellite", 2140, .Worker { max_bytes: .Some(65536) })?

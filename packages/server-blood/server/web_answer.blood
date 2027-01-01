@@ -522,7 +522,8 @@ priv fn web_limit(route: u32) -> u64 {
 // once. The settings save treats a missing body as {}, the others let their
 // schema refuse it. Broken JSON never reaches a handler.
 priv fn web_body(mut req: http.Request) -> Option<http.Response> {
-    if !web_json(req.route_id) { return .None }
+    // A request for another machine goes there with the body it came with.
+    if !web_json(req.route_id) || node_dispatched(req) { return .None }
     if !web_json_typed(req.header("content-type") ?? "") {
         web_put_body(mut req, if req.route_id == 851 { "{}" } else { web_form(req) })
         return .None

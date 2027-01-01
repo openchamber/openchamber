@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -76,6 +77,8 @@ type machineBridge struct {
 	secure    bool
 	port      int
 	sessions  tls.ClientSessionCache
+	asked     time.Time
+	serving   *http.Server
 
 	mu     sync.Mutex
 	tokens [][32]byte
@@ -106,6 +109,9 @@ func machineBridgeCall(in relayFrame) ([]byte, error) {
 		return machineChoose(in)
 	case "machine-wake", "machine-retire":
 		tunnelRetire(route, in.Op == "machine-wake")
+		if in.Op == "machine-retire" {
+			bridgeRetire(route)
+		}
 		return []byte(`{}`), nil
 	}
 	b, pass, err := bridgeFor(route, in.ServerID, in.Content, in.Message, in.Key)
@@ -129,7 +135,7 @@ func bridgeFor(route bridgeRoute, server, policy, version, token string) (*machi
 	b := bridges.open[string(named)]
 	if b == nil {
 		if len(bridges.open) >= bridgeMax {
-			return nil, "", badPush
+			bridgeDrop()
 		}
 		b = &machineBridge{route: route, server: server, policy: policy, sessions: tls.NewLRUClientSessionCache(1)}
 		if err := b.listen(version); err != nil {
@@ -137,10 +143,37 @@ func bridgeFor(route bridgeRoute, server, policy, version, token string) (*machi
 		}
 		bridges.open[string(named)] = b
 	}
+	b.asked = time.Now()
 	if token != "" {
 		b.accept(token)
 	}
 	return b, bridges.pass, nil
+}
+
+// A machine that was removed ends whatever it still sends.
+func bridgeRetire(route bridgeRoute) {
+	gone, _ := json.Marshal(route)
+	bridges.Lock()
+	defer bridges.Unlock()
+	for name, b := range bridges.open {
+		if own, _ := json.Marshal(b.route); bytes.Equal(own, gone) {
+			b.serving.Close()
+			delete(bridges.open, name)
+		}
+	}
+}
+
+// Every address a machine ever had keeps a listener, so the one nobody asked
+// for the longest makes room.
+func bridgeDrop() {
+	oldest := ""
+	for name, b := range bridges.open {
+		if oldest == "" || b.asked.Before(bridges.open[oldest].asked) {
+			oldest = name
+		}
+	}
+	bridges.open[oldest].serving.Close()
+	delete(bridges.open, oldest)
 }
 
 func (b *machineBridge) listen(version string) error {
@@ -203,6 +236,7 @@ func (b *machineBridge) listen(version string) error {
 			}
 			proxy.ServeHTTP(w, r)
 		})}
+	b.serving = server
 	go server.Serve(listener)
 	return nil
 }
@@ -299,12 +333,15 @@ func (b *machineBridge) refused(carrier http.RoundTripper, res *http.Response) e
 	ask.Header["User-Agent"] = nil
 	answer, err := carrier.RoundTrip(ask)
 	if err != nil {
-		return nil
+		return err
 	}
 	defer answer.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(answer.Body, 1<<20))
-	if answer.StatusCode != 401 && answer.StatusCode != 403 {
+	if answer.StatusCode == 200 {
 		return nil
+	}
+	if answer.StatusCode != 401 && answer.StatusCode != 403 {
+		return machineFailed("node_unreachable", "The machine answered its status with "+strconv.Itoa(answer.StatusCode))
 	}
 	return machineFailed("node_refused", "The machine no longer accepts the hub's token; add it again")
 }

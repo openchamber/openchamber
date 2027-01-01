@@ -66,6 +66,8 @@ priv struct ViaTurns {
     // What users' messages OpenCode took in, for a prompt without an id.
     priv taken: Vec<(str,str,u64)> = [],
     priv told: Vec<PushGate> = [],
+    // When a session was last opened here.
+    priv opened: Map<str,u64> = Map.new(),
 }
 
 priv struct ViaMark { priv hub: str, priv notified: str, priv turn: str }
@@ -375,7 +377,7 @@ priv fn via_remote(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     if !via_wanted(config,peer,end) { return }
     let gate = PushGate { node: end.node.clone(), session: end.session.clone(), message: end.message.clone(), turn: end.turn.clone(), deadline: end.since + VIA_HUB_MS }
     queue.with_mutex { mut q =>
-        if q.stopped || notice_stale(q,event) || q.push_jobs.len() >= 128 { return }
+        if q.stopped || notice_stale(q,event) || (q.agent.via.opened.lookup(end.session) ?? 0) >= end.since || q.push_jobs.len() >= 128 { return }
         q.push_jobs.push(PushJob { event: "", session: end.session.clone(), kind: end.kind.clone(), notice: .Some(notice.clone()), gate: .Some(gate.clone()) })
     }
 }

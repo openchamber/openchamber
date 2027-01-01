@@ -114,9 +114,16 @@ priv fn legacy_transit(directory: str) -> bool {
 }
 
 priv fn legacy_clean_path(value: str) -> str {
-    if !value.starts_with("/") { return value.clone() }
-    let path = std.path.normalize(value)
-    while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let path = project_whole(value)
+    if std.os.target() is .Linux { path } else { std.text.ascii_lower_str(path) }
+}
+
+// An absolute path without "..", a last slash or a drive's own slashes.
+priv fn project_whole(value: str) -> str {
+    let path = ocdirlock.wire(value)
+    if path.starts_with("/") { path = std.path.normalize(path) }
+    else if std.os.target() is .Windows { path = ocdirlock.wire(std.path.normalize_in(.Windows, path)) }
+    while path.len() > 1 && path.ends_with("/") && !path.ends_with(":/") { path = path[0..path.len() - 1].clone() }
     path
 }
 
@@ -322,7 +329,7 @@ priv fn project_origin(directory: str) -> Result<ProjectOrigin, ProjectRefusal>
     if remote.unread { return .Err(project_stopped("The remotes of this project could not be read")) }
     let none = project_refusal("no_remote", "This project has no remote to clone from; push it somewhere first", 400)
     let identity = ocsatellite.repository_identity(remote.url.clone()) ?? return .Err(none)
-    .Ok(ProjectOrigin { identity, url: remote.url.clone() })
+    .Ok(ProjectOrigin { identity, url: remote.source.clone() })
 }
 
 // A folder of this computer under its real path.
@@ -720,9 +727,8 @@ priv fn project_register(body: std.json.Value, config: Access, reader: std.sync.
     if directory.is_empty() || occonfig.js_length(directory) > 4096 || directory.contains("\0") || label.as_str().is_none() || occonfig.js_length(name) > 200 {
         return node_failure(400, "invalid_request", "Name the folder to add")
     }
-    let path = tree_from("/", directory)
-    while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
-    if tree_probe(path, ["rev-parse", "--show-toplevel"]) != path { return node_failure(400, "not_a_repository", "$path is not a repository root there") }
+    let path = project_whole(directory)
+    if legacy_clean_path(tree_probe(path, ["rev-parse", "--show-toplevel"])) != legacy_clean_path(path) { return node_failure(400, "not_a_repository", "$path is not a repository root there") }
     reader.with { mut state =>
         let row = satellite_register(config, mut state, path, name, true) ?? return node_failure(500, "intake_failed", "The project could not be added to the settings")
         json(200, "{\"project\":{\"id\":${std.json.encode(field_text(row, "id"))},\"path\":${std.json.encode(field_text(row, "path"))}}}")
@@ -758,8 +764,9 @@ priv fn project_outgoing(req: http.Request, body: std.json.Value, config: Access
         return match project_candidates(directory) { .Ok(list) => .Ok(json(200, list)), .Err(reason) => .Err(reason) }
     }
     let id = req.param(0) ?? ""
-    let book = machine_book(config) ?? return .Err(project_stopped("The machines registry could not be read"))
-    let .Some(row) = machine_named(book.rows, id) else { return .Err(project_refusal("node_not_found", "There is no such machine", 404)) }
+    let nowhere = project_refusal("node_not_found", "There is no such machine", 404)
+    let book = machine_book(config) ?? return .Err(nowhere)
+    let .Some(row) = machine_named(book.rows, id) else { return .Err(nowhere) }
     let work = ProjectSend { config: config.clone(), id, name: field_text(row, "name") }
     if req.route_id == 1925 {
         let directory = match project_folder(config, named) { .Ok(found) => found, .Err(reason) => return .Err(reason) }

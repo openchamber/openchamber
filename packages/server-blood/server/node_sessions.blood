@@ -221,7 +221,7 @@ priv fn node_list_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
     }
     // A session that left the list may be archived there, or gone.
     for session in missing {
-        let reply = machine_request(way,"/api/session/$session",.None,false,false,"",NODE_LIST_MS)
+        let reply = machine_request(way,"/api/session/${service_part(session)}",.None,false,false,"",NODE_LIST_MS)
         pages.with_mutex { mut p =>
             if reply is .Some(answer) {
                 if answer.status == 404 { node_release(mut p,id,session); let _ = p.node_events.index.checked.remove(session) }
@@ -571,7 +571,7 @@ priv fn node_project_mark(id: str, project: std.json.Value, own: Vec<std.json.Va
 }
 
 // Puts the machines' sessions under this computer's own in a finished list.
-priv fn node_page_merge(page: NodePage, raw: str) -> Option<str> {
+priv fn node_page_merge(page: NodePage, raw: str, mut own: Vec<str>) -> Option<str> {
     let doc = std.json.Value.parse(raw) ?? return .None
     let rows = doc.get("data") ?? doc.clone()
     if !rows.is_array() { return .Some(raw.clone()) }
@@ -579,7 +579,8 @@ priv fn node_page_merge(page: NodePage, raw: str) -> Option<str> {
     let here = Set.new<str>()
     for i in 0..rows.len() {
         let row = rows.at(i) ?? .Null
-        let _ = here.insert(field_text(row,"id"))
+        let id = field_text(row,"id")
+        if !id.is_empty() && here.insert(id.clone()) { own.push(id) }
         if !page.machine { data.push(row) }
     }
     let room = if page.limit > data.len() { page.limit - data.len() } else { 0 }
