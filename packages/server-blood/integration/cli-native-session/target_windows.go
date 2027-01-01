@@ -102,13 +102,11 @@ func childOf(pid, parent int) bool {
 	return false
 }
 
-func image(h windows.Handle, path string) (int64, error) {
+// Start time identifies the process even after its package folder is renamed
+// or replaced by an update.
+func processStart(h windows.Handle) (int64, error) {
 	var start, exit, kernel, user windows.Filetime
-	var buf [32768]uint16
-	size := uint32(len(buf))
-	if windows.GetProcessTimes(h, &start, &exit, &kernel, &user) != nil ||
-		windows.QueryFullProcessImageName(h, 0, &buf[0], &size) != nil ||
-		!strings.EqualFold(windows.UTF16ToString(buf[:size]), path) {
+	if windows.GetProcessTimes(h, &start, &exit, &kernel, &user) != nil {
 		return 0, changed
 	}
 	return start.Nanoseconds(), nil
@@ -271,7 +269,7 @@ func (i installation) child(l locator) (int64, error) {
 		return 0, err
 	}
 	defer windows.CloseHandle(h)
-	return image(h, i.server())
+	return processStart(h)
 }
 
 func (i installation) readState() ([]locator, error) {
@@ -345,7 +343,7 @@ func (i installation) check(l locator) (windows.Handle, bool, error) {
 	if err != nil {
 		return 0, false, err
 	}
-	start, err := image(h, i.launcher())
+	start, err := processStart(h)
 	if err != nil || start != l.Started {
 		windows.CloseHandle(h)
 		return 0, false, nil
@@ -507,18 +505,31 @@ func (i installation) waitExit(l locator, h windows.Handle, timeout time.Duratio
 }
 
 func (i installation) terminate(l locator, h windows.Handle) error {
-	child, err := windows.OpenProcess(query, false, uint32(l.PID))
-	if err != nil {
-		return changed
+	if result, _ := windows.WaitForSingleObject(h, 0); result == windows.WAIT_OBJECT_0 {
+		return nil
 	}
-	defer windows.CloseHandle(child)
-	if started, err := image(child, i.server()); err != nil || started != l.ChildStarted {
-		return changed
+	var child windows.Handle
+	if opened, err := windows.OpenProcess(query, false, uint32(l.PID)); err == nil {
+		child = opened
+		defer windows.CloseHandle(child)
+		if started, err := processStart(child); err != nil || started != l.ChildStarted {
+			return changed
+		}
 	}
 	if err := windows.TerminateProcess(h, 1); err != nil {
 		return err
 	}
-	if result, err := windows.WaitForMultipleObjects([]windows.Handle{h, child}, true, uint32(10*time.Second/time.Millisecond)); err != nil || result != windows.WAIT_OBJECT_0 {
+	handles := []windows.Handle{h}
+	if child != 0 {
+		handles = append(handles, child)
+	}
+	if result, err := windows.WaitForMultipleObjects(handles, true, uint32(30*time.Second/time.Millisecond)); err != nil || result != windows.WAIT_OBJECT_0 {
+		if child != 0 {
+			windows.TerminateProcess(child, 1)
+			if r, e := windows.WaitForMultipleObjects([]windows.Handle{h, child}, true, uint32(5*time.Second/time.Millisecond)); e == nil && r == windows.WAIT_OBJECT_0 {
+				return nil
+			}
+		}
 		return errors.New("Server did not stop.")
 	}
 	return nil
