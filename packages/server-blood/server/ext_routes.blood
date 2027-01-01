@@ -53,15 +53,16 @@ priv fn ext_folders(config: Access, value: std.json.Value) -> Option<Vec<str>> {
     .Some(out)
 }
 
-priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>, env: std.sys.EnvMap) -> http.Response
-    needs { ImageData, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, occapabilities.Idna } {
+priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>, env: std.sys.EnvMap, linear_config: str) -> http.Response
+    needs { std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, ImageData, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, occapabilities.Idna } {
     if !call_live(pages, meta) && !ext_free(meta.route_id) { return problem(401, "Authentication required") }
     let id = ""
     let raw = req.param(0) ?? ""
     std.enc.push_percent_decode(mut id, raw) ?? return web_error_page(400, "URIError: Failed to decode param '$raw'")
     let body = std.json.Value.parse_bytes(req.body_bytes()) ?? std.json.Value.Null
-    provide { ExtHost(config, pages, env) } {
+    provide { ExtHost(config, pages, env), ExtWire(config, pages, linear_config) } {
         match meta.route_id {
+            360 | 362 | 363 | 367 | 372 | 374 | 378 | 381 | 382 => ext_auth(req, meta.route_id, config, pages, id, body),
             340 => ext_remove(config, pages, id),
             341 => ext_granted_file(req, config, pages, id),
             342 => ext_catalog(config, pages),
@@ -76,6 +77,7 @@ priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, p
             351 => ext_capabilities(config, pages, id, body),
             352 | 354 => ext_switch(config, pages, id, body, meta.route_id == 354),
             353 => ext_save_folders(config, pages, id, body),
+            365 | 366 | 375 | 376 | 380 => ext_service_route(req, meta, config, pages, env, id, body),
             355 => turn.with { mut _held => ext_storage(req, config, pages, id) },
             _ => problem(404, "Not found"),
         }
@@ -240,16 +242,7 @@ priv fn ext_install_zip(place: ocext.Place, pages: std.sync.Shared<std.sync.Mute
 }
 
 priv fn ext_download(url: str) -> Option<Vec<u8>> needs { FetchNative, std.sys.Clock } {
-    let id = provide { std.mem.Arena } { FetchNative.guest_zip(std.ffi.CStr.from_str(url) ?? return .None) }
-    let size = FetchNative.models_state(id)
-    while size == 0 {
-        std.sys.Clock.sleep(NATIVE_WAIT)
-        size = FetchNative.models_state(id)
-    }
-    if size < 0 { return .None }
-    let bytes = std.bytes.Bytes.zeroed(size.to_u64())
-    FetchNative.models_read(id, mut bytes.slice_mut(0, size.to_u64()))
-    .Some(std.bytes.Bytes.into_vec(move bytes))
+    ext_job(provide { std.mem.Arena } { FetchNative.guest_zip(std.ffi.CStr.from_str(url) ?? return .None) })
 }
 
 // Empty when cloned, else the code of the refusal.
@@ -292,7 +285,7 @@ priv fn ext_copy(bytes: [u8]) -> Vec<u8> {
 }
 
 priv fn ext_remove(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> http.Response
-    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { ocextauth.Wire, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let broken = ext_failed("Failed to uninstall guest")
     if !ocext.panel_id(id) { return problem(404, "not-found") }
     if ext_find(config, pages, id).is_none() { return broken }
@@ -303,6 +296,7 @@ priv fn ext_remove(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         p.extensions.memory.changed(id)
         let _ = p.extensions.checks.remove(id)
     }
+    if !ocextauth.forget(ext_auth_file(config), id) { return broken }
     ext_deactivated(pages, id)
     http.Response { status: 204, content_type: "", headers: "", body: .Text("") }
 }

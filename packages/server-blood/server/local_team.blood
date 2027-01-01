@@ -250,7 +250,7 @@ priv fn local_team_action(config: Access, call: occaller.Call, pages: std.sync.S
             return local_catalog(config,call,doc)
         }
         let result = std.json.object()
-        result.push("projects",call_projects(doc,config.root))
+        result.push("projects",project_rows(doc,config.root,chats_root(config)))
         return occaller.finish(call,.Success(result.finish()))
     }
     if call.action == "session.status" || call.action == "session.messages" || call.action == "session.fork" {

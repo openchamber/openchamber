@@ -356,7 +356,9 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
             }
             // web: res.json() of Express names the answer it made.
             let tag = ""
+            let short = false
             if ok { ok = p.buffers.transform(id) { raw =>
+                short = raw.len() < WEB_SQUEEZE_FROM
                 // One chat without an id goes on as OpenCode sent it.
                 if meta.route_id != 20 || running || chat_named(raw) { tag = web_tag(std.bytes.of_str(raw)) }
                 .Some(raw.clone())
@@ -368,6 +370,7 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
                             headers.set("etag", tag) ?? ()
                             headers.set("content-type", "application/json; charset=utf-8") ?? ()
                         }
+                        if short { headers.set(SQUEEZE_SHORT, "1") ?? () }
                         out.push(.OpenedHead { conn: owner, meta: asked, status, headers, head_only, minor: version, has_body })
                     }
                     other => out.push(move other),
@@ -392,6 +395,7 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
                 let body = if timed_out { r#"{"error":"OpenCode upstream timed out"}"# } else { r#"{"error":"OpenCode service unavailable"}"# }
                 let headers = http.ClientHeaders.new()
                 headers.set("content-type", "application/json; charset=utf-8") ?? ()
+                headers.set(SQUEEZE_SHORT, "1") ?? ()
                 if info.prompt && status == 503 {
                     headers.set("x-openchamber-error", "opencode-unreachable") ?? ()
                 }

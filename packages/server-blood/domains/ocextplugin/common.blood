@@ -1,0 +1,216 @@
+namespace ocextplugin
+
+pub const PLUGIN_SECRET_MARKER_KEY: str = r#"$openchamberPluginSecret"#
+pub const PLUGIN_SECRET_MARKER_VERSION: u64 = 1
+pub const PLUGIN_SECRETS_DIR_ENV: str = "OPENCHAMBER_PLUGIN_SECRETS_DIR"
+pub const PLUGIN_SECRET_BINDINGS_FILE: str = "guest-plugin-secret-bindings.json"
+
+pub struct PluginSecretKey {
+    pub guest_id: str
+    pub installation_id: str
+    pub field_id: str
+    pub version: str
+}
+
+@derive(std.Eq)
+pub struct VaultFailure {
+    pub message: str = ""
+    // True for PluginSecretStorageError; false for the plain Error of a bad key.
+    pub storage: bool = true
+}
+
+pub struct ResolvedOptions {
+    pub options: std.json.Value
+    // Absent when the input had no secret marker.
+    pub revision: Option<str> = .None
+}
+
+pub struct Ran {
+    pub code: Option<i64> = .None
+    pub stdout: str = ""
+    pub stderr: str = ""
+    // Set when the command could not start or its input closed.
+    pub error: Option<str> = .None
+}
+
+pub shareable service Tool {
+    fn run(command: str, args: Vec<str>, input: Option<str>, timeout_ms: u64) -> Ran;
+    fn executable(path: str) -> bool;
+}
+
+priv fn io_text(e: std.sys.IoError) -> str {
+    let what = match e.kind {
+        .NotFound => "ENOENT: no such file or directory",
+        .Denied => "EACCES: permission denied",
+        .Exists => "EEXIST: file already exists",
+        .NotDir => "ENOTDIR: not a directory",
+        .IsDir => "EISDIR: illegal operation on a directory",
+        .NotEmpty => "ENOTEMPTY: directory not empty",
+        .Invalid => "EINVAL: invalid argument",
+        .NotPermitted => "EPERM: operation not permitted",
+        .TimedOut => "ETIMEDOUT: operation timed out",
+        .BrokenPipe => "EPIPE: broken pipe",
+        .UnexpectedEof => "EIO: unexpected end of file",
+        .WouldBlock => "EAGAIN: resource temporarily unavailable",
+        .Other { .. } => "EIO: i/o error",
+    }
+    "$what, '${e.path}'"
+}
+
+priv fn lstat_exists(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    let stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return .None }
+    .Some(stat)
+}
+
+// JSON.parse keeps the first place of a repeated name and its last value.
+priv fn dedupe_json(v: std.json.Value) -> std.json.Value {
+    if v.is_array() {
+        let rows: Vec<std.json.Value> = []
+        for i in 0..v.len() { rows.push(dedupe_json(v.at(i) ?? .Null)) }
+        return ocext.list(rows)
+    }
+    if v is .Object { keys, values } {
+        let order: Vec<str> = []
+        let kept: Vec<std.json.Value> = []
+        for i in 0..keys.len() {
+            let key = keys[i].clone()
+            let value = dedupe_json(values[i].clone())
+            let at: i64 = -1
+            for j in 0..order.len() { if order[j] == key { at = j.to_i64() } }
+            if at >= 0 { kept[at.to_u64()] = value }
+            else {
+                order.push(key)
+                kept.push(value)
+            }
+        }
+        let out = std.json.object()
+        for i in 0..order.len() { out.push(order[i].clone(), kept[i].clone()) }
+        return out.finish()
+    }
+    v.clone()
+}
+
+priv fn pretty_value(v: std.json.Value) -> str {
+    let plain = occonfig.plain(dedupe_json(v))
+    let compact = plain.encode()
+    std.json.format_pretty(compact) ?? compact
+}
+
+priv fn plain_value(v: std.json.Value) -> std.json.Value { occonfig.plain(dedupe_json(v)) }
+
+priv fn is_letter(b: u8) -> bool { (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+priv fn is_alnum(b: u8) -> bool { is_letter(b) || is_digit(b) }
+
+priv fn valid_panel_id(id: str) -> bool { ocext.valid_id(id) }
+
+priv fn valid_secret_id(s: str) -> bool {
+    if s.is_empty() || s.len() > 64 || !is_letter(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        let c = s.byte(i)
+        if !(is_alnum(c) || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn valid_installation_id(s: str) -> bool {
+    if s.is_empty() || s.len() > 128 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(is_alnum(c) || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn valid_secret_version(s: str) -> bool {
+    if s.is_empty() || s.len() > 128 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(is_alnum(c) || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn valid_field_id(s: str) -> bool {
+    if s.is_empty() || s.len() > 64 || !is_letter(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        let c = s.byte(i)
+        if !(is_alnum(c) || c == '_' || c == '.' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn valid_option_key(s: str) -> bool {
+    valid_field_id(s) && s != "prototype" && s != "constructor"
+}
+
+priv fn contains_substitution(s: str) -> bool { s.contains("{file:") || s.contains("{env:") }
+
+priv fn host_absolute(p: str) -> bool { std.path.is_abs_in(std.path.host_flavor(), p) }
+
+// Node path.resolve for an existing current directory: lexical, except a
+// relative path starts at the resolved current directory.
+priv fn node_resolve(path: str) -> str needs { std.sys.Fs } {
+    let flavor = std.path.host_flavor()
+    if std.path.is_abs_in(flavor, path) { return std.path.normalize_in(flavor, path) }
+    let cwd = std.sys.Fs.resolve(".") ?? "/"
+    std.path.normalize_in(flavor, std.path.join_in(flavor, cwd, path))
+}
+
+priv fn node_join(base: str, child: str) -> str {
+    std.path.normalize_in(std.path.host_flavor(), std.path.join_in(std.path.host_flavor(), base, child))
+}
+
+priv fn node_join3(a: str, b: str, c: str) -> str { node_join(node_join(a, b), c) }
+
+priv fn node_dirname(path: str) -> str {
+    std.path.parent_in(std.path.host_flavor(), path) ?? "."
+}
+
+priv fn temp_suffix() -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let (pid, _nonce) = std.sys.Fs.temp_seed("x")
+    let ms = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    let rand = std.enc.hex_str(std.sys.Random.bytes(4) ?? [0])
+    "tmp-$pid-$ms-$rand"
+}
+
+// The plain temporary sibling and rename of the old writer. No parent creation.
+priv fn write_private(path: str, text: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    ocext.write_private(path, text, temp_suffix())
+}
+
+// writePrivateFileAtomic: an existing target is resolved through links first.
+priv fn write_private_atomic(path: str, text: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let target = if ocext.exists(path) { ocext.real(path) ?? path.clone() } else { path.clone() }
+    ocext.write_private(target, text, temp_suffix())
+}
+
+priv fn ensure_private_dir(path: str) -> bool needs { std.sys.Fs } {
+    if ocext.exists(path) { return ocext.is_dir(path) }
+    let parent = ocext.folder_of(path)
+    if !parent.is_empty() && !ocext.is_dir(parent) && !ensure_private_dir(parent) { return false }
+    (try std.sys.Fs.create_dir_mode(path, 0o700)).is_ok() || ocext.is_dir(path)
+}
+
+priv fn ensure_dir(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.make_dir_all(path)).is_ok() || ocext.is_dir(path)
+}
+
+priv fn base64_encode(bytes: [u8]) -> str { std.enc.base64_str(bytes, .Standard) }
+
+priv fn base64_decode_lenient(text: str) -> Vec<u8> {
+    let bytes = std.bytes.of_str(text)
+    std.enc.base64_decode_vec_with(bytes.view_of(), .Standard, .Lenient) ?? []
+}
+
+priv fn strip_newline(value: str) -> str {
+    if value.ends_with("\n") { value[0..value.len() - 1].clone() } else { value.clone() }
+}
+
+priv fn array_value(rows: Vec<std.json.Value>) -> std.json.Value { ocext.list(rows) }
+
+priv fn object_value(rows: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for (key, value) in rows { out.push(key.clone(), value.clone()) }
+    out.finish()
+}

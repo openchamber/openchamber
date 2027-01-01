@@ -1,0 +1,574 @@
+namespace ocextplugin
+
+priv const T_FIELDS_NO_KEY: str = r#"[{"id":"endpoint","label":"Endpoint","type":"string","default":"https://default.example.com"},{"id":"maxRetries","label":"Max retries","type":"number","min":0,"max":10,"step":1,"default":3},{"id":"verbose","label":"Verbose","type":"boolean","default":false},{"id":"tone","label":"Tone","type":"select","default":"concise","choices":[{"value":"concise","label":"Concise"},{"value":"detailed","label":"Detailed"}]}]"#
+
+priv const T_FIELDS_RENAMED: str = r#"[{"id":"endpoint","label":"Endpoint","type":"string","default":"https://default.example.com"},{"id":"token","label":"Token","type":"string","secret":true},{"id":"maxRetries","label":"Max retries","type":"number","min":0,"max":3,"step":1,"default":3},{"id":"verbose","label":"Verbose","type":"boolean","default":false},{"id":"tone","label":"Tone","type":"select","default":"concise","choices":[{"value":"concise","label":"Concise"}]}]"#
+
+priv fn t_linux_setup(base: str) needs { std.sys.Fs } {
+    t_tool(base.clone(), "linux", ["/fake/secret-tool".clone()])
+}
+
+priv fn t_linux_provide(base: str) -> std.sys.EnvMap {
+    let _ = base
+    t_env([("PATH", "/fake"), ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/bus")])
+}
+
+priv fn t_options_file(root: str) -> str {
+    match options_file(root.clone()) {
+        .Ok(path) => path.clone(),
+        .Err(_) => "$root/guest-plugin-options.json",
+    }
+}
+
+priv fn t_error_of(result: Result<UpdateResult, str>) -> str {
+    let value = t_refused(result)
+    if value.is_null() { return "thrown" }
+    ocext.text(value, "message")
+}
+
+priv fn t_has_error(result: Result<UpdateResult, str>, code: str, message: str) -> bool {
+    let value = t_refused(result)
+    if value.is_null() { return false }
+    ocext.text(value, "error") == code && ocext.text(value, "message") == message
+}
+
+priv fn t_store(file: str) -> std.json.Value needs { std.sys.Fs } {
+    match read_store(file) {
+        .Ok(value) => value,
+        .Err(_) => .Null,
+    }
+}
+
+priv fn t_read(result: Result<std.json.Value, str>) -> std.json.Value {
+    match result {
+        .Ok(value) => value.clone(),
+        .Err(_) => .Null,
+    }
+}
+
+priv fn t_pending_versions(file: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let store = t_store(file)
+    for item in ocext.items(ocext.field(store, "pendingSecretDeletions")) { out.push(ocext.text(item, "version")) }
+    out
+}
+
+priv fn t_has_pending(file: str, version: str) -> bool needs { std.sys.Fs } {
+    t_pending_versions(file).contains(version)
+}
+
+test "options validation, storage, replacement and exact file format" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let root = "$base/data"
+        std.sys.Fs.make_dir_all(root.clone())?
+        let file = t_options_file(root.clone())
+        t_linux_setup(base.clone())
+        let vars = t_linux_provide(base.clone())
+        let plugin = "$base/pkg/plugin"
+        assert options_file("relative") == .Err("Guest plugin options need an absolute OpenChamber data dir")
+        assert options_file("") == .Err("Guest plugin options need an absolute OpenChamber data dir")
+        assert options_file("/bad\0path") == .Err("Guest plugin options need an absolute OpenChamber data dir")
+        assert options_file_from_extensions("$base/profile/extensions.json") == "$base/profile/guest-plugin-options.json"
+        provide { TestHost(base.clone()), FakeTool(base.clone()), std.sys.Env.Fixed(vars) } {
+            let guest = t_guest()
+            let vault = t_linux_vault(root.clone())
+            assert vault.available
+            let empty = read_options(guest.clone(), file.clone(), .Some(vault.clone()), true)
+            assert empty == .Ok(t_parse(r#"{"options":{"endpoint":"https://default.example.com","maxRetries":3,"verbose":false,"tone":"concise"},"secretsSet":[],"secretStorage":"system"}"#))
+            // Schema and field validation.
+            assert t_has_error(update_options(guest.clone(), t_parse(r#"{"options":{"maxRetries":99}}"#), file.clone(), .Some(vault.clone()), false, true), "invalid-options", "Option \"maxRetries\" must be at most 10.")
+            assert t_has_error(update_options(guest.clone(), t_parse(r#"{"options":{"maxRetries":-1}}"#), file.clone(), .Some(vault.clone()), false, true), "invalid-options", "Option \"maxRetries\" must be at least 0.")
+            assert t_has_error(update_options(guest.clone(), t_parse(r#"{"options":{"verbose":"yes"}}"#), file.clone(), .Some(vault.clone()), false, true), "invalid-options", "Option \"verbose\" must be a boolean.")
+            assert t_has_error(update_options(guest.clone(), t_parse(r#"{"options":{"tone":"unknown"}}"#), file.clone(), .Some(vault.clone()), false, true), "invalid-options", "Option \"tone\" must match one of the declared choices.")
+            assert t_has_error(update_options(guest.clone(), t_parse(r#"{"options":{"extraTag":"live"}}"#), file.clone(), .Some(vault.clone()), false, true), "invalid-options", "Option \"extraTag\" is not declared by this extension.")
+            assert t_has_error(update_options(guest.clone(), t_parse(r#"{"unset":["extraTag"]}"#), file.clone(), .Some(vault.clone()), false, true), "invalid-options", "Option \"extraTag\" is not declared by this extension.")
+            assert t_has_error(update_options(guest.clone(), t_parse(r#"{"options":{"endpoint":"{env:NOT_DEFINED"}}"#), file.clone(), .Some(vault.clone()), false, true), "invalid-options", "Option \"endpoint\" cannot contain {file:…} or {env:…}, which OpenCode replaces when it loads the config.")
+            assert t_has_error(update_options(guest.clone(), t_parse(r#"null"#), file.clone(), .Some(vault.clone()), false, true), "invalid-options", "Invalid input: expected object, received null")
+            assert t_has_error(update_options(guest.clone(), t_parse(r#"{"options":{"constructor":1}}"#), file.clone(), .Some(vault.clone()), false, true), "invalid-options", "Invalid key in record")
+            assert t_has_error(update_options(guest.clone(), t_parse(r#"{"unset":["constructor"]}"#), file.clone(), .Some(vault.clone()), false, true), "invalid-options", "option key is invalid.")
+            assert t_has_error(update_options(guest.clone(), t_parse(r#"{"extra":1,"other":2}"#), file.clone(), .Some(vault.clone()), false, true), "invalid-options", "Unrecognized keys: \"extra\", \"other\"")
+            assert t_has_error(update_options(guest.clone(), t_parse(r#"{"extra":1}"#), file.clone(), .Some(vault.clone()), false, true), "invalid-options", "Unrecognized key: \"extra\"")
+            assert ocext.text(effective_options(guest.clone(), t_parse(r#"{"endpoint":"{file:/etc/hosts}"}"#)), "endpoint") == "https://default.example.com"
+            // Ordinary options, exact bytes and mode.
+            let saved = update_options(guest.clone(), t_parse(r#"{"options":{"endpoint":"https://custom.example.com","maxRetries":5,"verbose":true}}"#), file.clone(), .Some(vault.clone()), false, true)
+            let projected = t_ok(saved)
+            assert projected.encode() == r#"{"options":{"endpoint":"https://custom.example.com","maxRetries":5,"verbose":true,"tone":"concise"},"secretsSet":[]}"#
+            let expected_file = "{\n  \"guests\": {\n    \"teapot\": {\n      \"endpoint\": \"https://custom.example.com\",\n      \"maxRetries\": 5,\n      \"verbose\": true\n    }\n  }\n}\n"
+            assert t_text(file.clone()) == expected_file
+            assert std.sys.Fs.stat(file.clone())?.mode & 0o777 == 0o600
+            assert t_files(root.clone()).len() == 1
+            let stored = t_store(file.clone())
+            assert occonfig.same(occonfig.field(occonfig.field(occonfig.field(stored.clone(), "guests"), "teapot"), "endpoint"), .Str("https://custom.example.com".clone()))
+            // Secret write, projection and binding.
+            let secret_saved = update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"sk-secret-1","maxRetries":6}}"#), file.clone(), .Some(vault.clone()), true, true)
+            let with_secret = t_ok(secret_saved)
+            assert with_secret.encode() == r#"{"options":{"endpoint":"https://custom.example.com","maxRetries":6,"verbose":true,"tone":"concise"},"secretsSet":["apiKey"],"secretStorage":"system"}"#
+            assert !t_text(file.clone()).contains("sk-secret-1")
+            let stored = t_store(file.clone())
+            let state = occonfig.field(occonfig.field(stored.clone(), "secrets"), "teapot")
+            let version = ocext.text(occonfig.field(state, "fields"), "apiKey")
+            assert ocext.is_uuid(version.clone()) && ocext.text(state, "installationId") == "11111111-1111-4111-8111-111111111111"
+            assert ocext.text(occonfig.field(occonfig.field(stored.clone(), "guests"), "teapot"), "endpoint") == "https://custom.example.com"
+            assert !occonfig.has(occonfig.field(stored.clone(), "guests"), "apiKey")
+            assert !occonfig.exists("$root/guest-plugin-secrets")
+            assert t_values(base.clone()) == ["sk-secret-1"]
+            let listed = secret_options(guest.clone(), plugin.clone(), file.clone(), .Some(vault.clone()))
+            let .Ok(secret_opts) = listed else { assert false; return }
+            assert secret_opts.markers.encode() == r#"{"apiKey":{"$openchamberPluginSecret":1}}"#
+            let .Some(binding) = secret_opts.binding.clone() else { assert false; return }
+            assert binding.directory == plugin && binding.fields.encode() == "{\"apiKey\":\"$version\"}"
+            let resolved = resolve_markers(plugin.clone(), t_obj([("apiKey", ocext.field(secret_opts.markers.clone(), "apiKey")), ("tone", .Str("detailed".clone()))]), .Some(vault.clone()), [binding.clone()])
+            assert ocext.text(resolved.options.clone(), "apiKey") == "sk-secret-1" && ocext.text(resolved.options, "tone") == "detailed"
+            assert ocext.text(effective_options(guest.clone(), t_parse(r#"{"apiKey":"hand-edited","tone":"detailed"}"#)), "tone") == "detailed"
+            assert !occonfig.has(effective_options(guest.clone(), t_parse(r#"{"apiKey":"hand-edited"}"#)), "apiKey")
+            // Replace keeps secrets and drops old ordinary options.
+            let replaced = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"tone":"detailed"},"replace":true}"#), file.clone(), .Some(vault.clone()), false, true))
+            assert replaced.encode() == r#"{"options":{"endpoint":"https://default.example.com","maxRetries":3,"verbose":false,"tone":"detailed"},"secretsSet":["apiKey"]}"#
+            let stored = t_store(file.clone())
+            assert ocext.field(occonfig.field(occonfig.field(stored.clone(), "guests"), "teapot"), "tone").as_str() == .Some("detailed")
+            assert occonfig.names(occonfig.field(occonfig.field(stored.clone(), "guests"), "teapot")).len() == 1
+            assert ocext.text(occonfig.field(occonfig.field(stored.clone(), "secrets"), "teapot"), "installationId") == "11111111-1111-4111-8111-111111111111"
+            assert t_values(base.clone()) == ["sk-secret-1"]
+            let replaced_unset = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{},"replace":true,"unset":["apiKey"]}"#), file.clone(), .Some(vault.clone()), false, true))
+            assert t_field_list(replaced_unset.clone(), "secretsSet").is_empty() && ocext.text(ocext.field(replaced_unset, "options"), "endpoint") == "https://default.example.com"
+            let stored = t_store(file.clone())
+            assert occonfig.names(occonfig.field(stored.clone(), "guests")).len() == 0
+            assert t_pending_versions(file.clone()).is_empty() && t_values(base.clone()).is_empty()
+            let listed_empty = secret_options(guest.clone(), plugin.clone(), file.clone(), .Some(vault.clone()))
+            let .Ok(secret_empty) = listed_empty else { assert false; return }
+            assert ocext.names(secret_empty.markers).is_empty() && secret_empty.binding.is_none()
+            // Rotation and clearing by empty value.
+            let _ = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"sk-secret-1"}}"#), file.clone(), .Some(vault.clone()), false, true))
+            let rotated = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"sk-secret-2"}}"#), file.clone(), .Some(vault.clone()), false, true))
+            assert t_field_list(rotated, "secretsSet") == ["apiKey"]
+            let rotated_store = t_store(file.clone())
+            let rotated_version = ocext.text(occonfig.field(occonfig.field(occonfig.field(rotated_store, "secrets"), "teapot"), "fields"), "apiKey")
+            assert rotated_version != version && t_values(base.clone()) == ["sk-secret-2"]
+            let cleared = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":""}}"#), file.clone(), .Some(vault.clone()), false, true))
+            assert t_field_list(cleared, "secretsSet").is_empty() && t_values(base.clone()).is_empty()
+            // Supports secrets false refuses writes but allows ordinary options.
+            assert t_has_error(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"cannot-save"}}"#), file.clone(), .Some(vault.clone()), false, false), "vault-unavailable", "Plugin secrets require the bundled OpenCode server.")
+            assert !t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"maxRetries":2}}"#), file.clone(), .Some(vault.clone()), false, false)).is_null()
+            assert flush_deletions("$root/missing.json".clone(), .Some(vault.clone())) == .Ok(())
+            // Busy store lock reports the old lock message and refuse cleanup.
+            t_put("$file.lock", "x")
+            assert !forget_options("teapot", file.clone(), .Some(vault.clone()))
+            let locked = update_options(guest.clone(), t_parse(r#"{"options":{"maxRetries":1}}"#), file.clone(), .Some(vault.clone()), false, true)
+            match locked {
+                .Err(message) => assert message == "Source control lock guest-plugin-options.json.lock is busy. Retry in a moment.",
+                _ => assert false,
+            }
+            std.sys.Fs.remove("$file.lock") ?? ()
+            // A damaged store is rejected everywhere.
+            t_put(file.clone(), "{bad")
+            assert read_store(file.clone()) == .Err("Invalid guest plugin options store")
+            assert read_options(guest.clone(), file.clone(), .Some(vault.clone()), false).is_err()
+            assert update_options(guest, t_parse(r#"{"options":{"maxRetries":2}}"#), file, .Some(vault), false, true).is_err()
+        }
+    }
+}
+
+test "options restart, unavailable vault and missing value" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let root = "$base/data"
+        std.sys.Fs.make_dir_all(root.clone())?
+        let file = t_options_file(root.clone())
+        let plugin = "$base/pkg/plugin"
+        t_linux_setup(base.clone())
+        let vars = t_linux_provide(base.clone())
+        provide { TestHost(base.clone()), FakeTool(base.clone()), std.sys.Env.Fixed(vars) } {
+            let guest = t_guest()
+            let vault = t_linux_vault(root.clone())
+            let saved = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"persisted-secret"}}"#), file.clone(), .Some(vault.clone()), false, true))
+            assert t_field_list(saved, "secretsSet") == ["apiKey"]
+            let store = t_store(file.clone())
+            let state = occonfig.field(occonfig.field(store, "secrets"), "teapot")
+            let active_version = ocext.text(occonfig.field(state.clone(), "fields"), "apiKey")
+            let restarted = t_linux_vault(root.clone())
+            assert restarted.available
+            let read = t_read(read_options(guest.clone(), file.clone(), .Some(restarted.clone()), false))
+            assert read.encode() == r#"{"options":{"endpoint":"https://default.example.com","maxRetries":3,"verbose":false,"tone":"concise"},"secretsSet":["apiKey"]}"#
+            let secret_opts = secret_options(guest.clone(), plugin.clone(), file.clone(), .Some(restarted.clone()))
+            let .Ok(so) = secret_opts else { assert false; return }
+            let .Some(binding) = so.binding.clone() else { assert false; return }
+            assert binding.fields.encode() == "{\"apiKey\":\"$active_version\"}"
+            assert ocext.text(resolve_markers(plugin.clone(), t_obj([("apiKey", ocext.field(so.markers.clone(), "apiKey"))]), .Some(restarted.clone()), [binding]).options, "apiKey") == "persisted-secret"
+            // Unavailable vault refuses secret writes and returns no markers.
+            let unavailable = create_vault(VaultOptions { data_dir: root.clone(), platform: "other" })
+            assert !unavailable.available
+            assert t_has_error(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"must-not-fall-back"}}"#), file.clone(), .Some(unavailable.clone()), false, true), "vault-unavailable", "Protected secret storage is not available on this server.")
+            assert !t_text(file.clone()).contains("must-not-fall-back")
+            let unavailable_opts = secret_options(guest.clone(), plugin.clone(), file.clone(), .Some(unavailable.clone()))
+            let .Ok(uo) = unavailable_opts else { assert false; return }
+            assert ocext.names(uo.markers).is_empty() && uo.binding.is_some()
+            let ordinary = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"maxRetries":6}}"#), file.clone(), .Some(unavailable.clone()), false, true))
+            assert occonfig.field(ocext.field(ordinary, "options"), "maxRetries").as_f64() == .Some(6.0)
+            let listed = t_read(read_options(guest.clone(), file.clone(), .Some(unavailable.clone()), true))
+            assert ocext.field(listed, "secretStorage").as_str() == .Some("unavailable")
+            // A missing value in the vault is normal; a new write still succeeds.
+            t_put("$base/linux.json", "{}")
+            let saved_missing = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"written-over-missing"}}"#), file.clone(), .Some(restarted.clone()), false, true))
+            assert t_field_list(saved_missing, "secretsSet") == ["apiKey"]
+            assert t_values(base.clone()) == ["written-over-missing"]
+        }
+    }
+}
+
+test "failed staged write, failed unset and pending cleanup" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let root = "$base/data"
+        std.sys.Fs.make_dir_all(root.clone())?
+        let file = t_options_file(root.clone())
+        let plugin = "$base/pkg/plugin"
+        t_linux_setup(base.clone())
+        let vars = t_linux_provide(base.clone())
+        provide { TestHost(base.clone()), FakeTool(base.clone()), std.sys.Env.Fixed(vars) } {
+            let guest = t_guest()
+            let vault = t_linux_vault(root.clone())
+            let _ = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"before"}}"#), file.clone(), .Some(vault.clone()), false, true))
+            let before_store = t_store(file.clone())
+            let before_version = ocext.text(occonfig.field(occonfig.field(occonfig.field(before_store.clone(), "secrets"), "teapot"), "fields"), "apiKey")
+            t_config_set(base.clone(), "store_write_first", .Bool(true))
+            t_config_num(base.clone(), "store_code", 2)
+            t_config_num(base.clone(), "clear_code", 1)
+            let failed = update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"after","tone":"detailed"}}"#), file.clone(), .Some(vault.clone()), false, true)
+            assert t_has_error(failed, "vault-unavailable", "Could not store protected plugin secret (exit 2)")
+            let after_fail = t_store(file.clone())
+            let active_after = ocext.text(occonfig.field(occonfig.field(occonfig.field(after_fail.clone(), "secrets"), "teapot"), "fields"), "apiKey")
+            assert active_after == before_version && !occonfig.has(occonfig.field(after_fail.clone(), "guests"), "teapot")
+            let pending = ocext.items(occonfig.field(after_fail.clone(), "pendingSecretDeletions"))
+            assert pending.len() == 1
+            let staged_version = ocext.text(pending[0].clone(), "version")
+            assert staged_version != before_version && ocext.text(pending[0], "fieldId") == "apiKey"
+            assert t_values(base.clone()).contains("after") && t_values(base.clone()).contains("before")
+            let warns = t_text("$base/warns.txt")
+            assert warns.contains("[guests] Could not clean up 1 pending OpenCode plugin secret(s): teapot/apiKey: Could not delete protected plugin secret (exit 1)") && !warns.contains("after")
+            let so = secret_options(guest.clone(), plugin.clone(), file.clone(), .Some(vault.clone()))
+            let .Ok(secret_opts) = so else { assert false; return }
+            let .Some(binding) = secret_opts.binding.clone() else { assert false; return }
+            assert binding.fields.encode() == "{\"apiKey\":\"$before_version\"}"
+            assert ocext.text(resolve_markers(plugin.clone(), t_obj([("apiKey", ocext.field(secret_opts.markers, "apiKey"))]), .Some(vault.clone()), [binding]).options, "apiKey") == "before"
+            // A working vault flushes the staged cleanup intent.
+            t_config_num(base.clone(), "clear_code", 0)
+            t_config_num(base.clone(), "store_code", 0)
+            t_config_set(base.clone(), "store_write_first", .Bool(false))
+            let working = t_linux_vault(root.clone())
+            assert t_field_list(t_read(read_options(guest.clone(), file.clone(), .Some(working.clone()), false)), "secretsSet") == ["apiKey"]
+            assert flush_deletions(file.clone(), .Some(working.clone())) == .Ok(())
+            assert t_pending_versions(file.clone()).is_empty()
+            assert !t_values(base.clone()).contains("after") && t_values(base.clone()) == ["before"]
+            assert ocext.text(occonfig.field(occonfig.field(occonfig.field(t_store(file.clone()), "secrets"), "teapot"), "fields"), "apiKey") == before_version
+        }
+    }
+}
+
+test "unset detaches, queues and a later save survives old cleanup" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let root = "$base/data"
+        std.sys.Fs.make_dir_all(root.clone())?
+        let file = t_options_file(root.clone())
+        t_linux_setup(base.clone())
+        let vars = t_linux_provide(base.clone())
+        provide { TestHost(base.clone()), FakeTool(base.clone()), std.sys.Env.Fixed(vars) } {
+            let guest = t_guest()
+            let vault = t_linux_vault(root.clone())
+            let _ = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"old-value","maxRetries":4}}"#), file.clone(), .Some(vault.clone()), false, true))
+            let old_store = t_store(file.clone())
+            let old_version = ocext.text(occonfig.field(occonfig.field(occonfig.field(old_store, "secrets"), "teapot"), "fields"), "apiKey")
+            t_config_num(base.clone(), "clear_code", 1)
+            let unset = t_ok(update_options(guest.clone(), t_parse(r#"{"unset":["apiKey"]}"#), file.clone(), .Some(vault.clone()), false, true))
+            assert unset.encode() == r#"{"options":{"endpoint":"https://default.example.com","maxRetries":4,"verbose":false,"tone":"concise"},"secretsSet":[]}"#
+            let after_unset = t_store(file.clone())
+            assert !occonfig.has(occonfig.field(after_unset.clone(), "secrets"), "teapot")
+            assert t_has_pending(file.clone(), old_version.clone()) && t_values(base.clone()) == ["old-value"]
+            let so = secret_options(guest.clone(), "$base/plugin", file.clone(), .Some(vault.clone()))
+            let .Ok(empty_secret) = so else { assert false; return }
+            assert ocext.names(empty_secret.markers).is_empty() && empty_secret.binding.is_none()
+            let saved = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"new-value"}}"#), file.clone(), .Some(vault.clone()), false, true))
+            assert t_field_list(saved, "secretsSet") == ["apiKey"]
+            let after_resave = t_store(file.clone())
+            let new_version = ocext.text(occonfig.field(occonfig.field(occonfig.field(after_resave.clone(), "secrets"), "teapot"), "fields"), "apiKey")
+            assert new_version != old_version && t_has_pending(file.clone(), old_version.clone())
+            let values = t_values(base.clone())
+            assert values.contains("old-value") && values.contains("new-value")
+            let so2 = secret_options(guest.clone(), "$base/plugin", file.clone(), .Some(vault.clone()))
+            let .Ok(secret_opts) = so2 else { assert false; return }
+            let .Some(binding) = secret_opts.binding.clone() else { assert false; return }
+            assert binding.fields.encode() == "{\"apiKey\":\"$new_version\"}"
+            assert ocext.text(resolve_markers("$base/plugin".clone(), t_obj([("apiKey", ocext.field(secret_opts.markers, "apiKey"))]), .Some(vault.clone()), [binding]).options, "apiKey") == "new-value"
+            t_config_num(base.clone(), "clear_code", 0)
+            let working = t_linux_vault(root.clone())
+            assert t_field_list(t_read(read_options(guest.clone(), file.clone(), .Some(working.clone()), false)), "secretsSet") == ["apiKey"]
+            assert flush_deletions(file.clone(), .Some(working.clone())) == .Ok(())
+            let cleaned = t_store(file.clone())
+            assert ocext.items(occonfig.field(cleaned.clone(), "pendingSecretDeletions")).is_empty()
+            assert t_values(base.clone()) == ["new-value"]
+            assert ocext.text(occonfig.field(occonfig.field(occonfig.field(cleaned, "secrets"), "teapot"), "fields"), "apiKey") == new_version
+        }
+    }
+}
+
+test "manifest cleanup, forgotten guests and old values" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let root = "$base/data"
+        std.sys.Fs.make_dir_all(root.clone())?
+        let file = t_options_file(root.clone())
+        t_linux_setup(base.clone())
+        let vars = t_linux_provide(base.clone())
+        provide { TestHost(base.clone()), FakeTool(base.clone()), std.sys.Env.Fixed(vars) } {
+            let guest = t_guest()
+            let renamed_fields = t_guest_with(T_FIELDS_NO_KEY)
+            let unavailable = create_vault(VaultOptions { data_dir: root.clone(), platform: "other" })
+            let vault = t_linux_vault(root.clone())
+            let _ = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"old-secret","maxRetries":4}}"#), file.clone(), .Some(vault.clone()), false, true))
+            let old_version = t_pending_versions(file.clone())
+            let old_store = t_store(file.clone())
+            let old_version = ocext.text(occonfig.field(occonfig.field(occonfig.field(old_store, "secrets"), "teapot"), "fields"), "apiKey")
+            let _ = old_version
+            let stored_old = ocext.text(occonfig.field(occonfig.field(occonfig.field(t_store(file.clone()), "secrets"), "teapot"), "fields"), "apiKey")
+            let saved = t_ok(update_options(renamed_fields.clone(), t_parse(r#"{"options":{"verbose":true}}"#), file.clone(), .Some(unavailable.clone()), false, true))
+            assert occonfig.field(ocext.field(saved.clone(), "options"), "maxRetries").as_f64() == .Some(4.0)
+            let queued = t_store(file.clone())
+            assert !occonfig.has(occonfig.field(queued.clone(), "secrets"), "teapot")
+            assert t_has_pending(file.clone(), stored_old.clone())
+            assert ocext.field(occonfig.field(occonfig.field(queued, "guests"), "teapot"), "verbose").as_bool() == .Some(true)
+            assert t_values(base.clone()) == ["old-secret"]
+            let listed = t_read(read_options(renamed_fields.clone(), file.clone(), .Some(vault.clone()), false))
+            assert listed.encode() == r#"{"options":{"endpoint":"https://default.example.com","maxRetries":4,"verbose":true,"tone":"concise"},"secretsSet":[]}"#
+            assert flush_deletions(file.clone(), .Some(vault.clone())) == .Ok(())
+            assert t_pending_versions(file.clone()).is_empty() && t_values(base.clone()).is_empty()
+            // Guests without a storage id get distinct installation identities.
+            std.sys.Fs.remove(file.clone()) ?? ()
+            let no_storage = t_guest_no_storage()
+            let _ = t_ok(update_options(no_storage.clone(), t_parse(r#"{"options":{"tone":"detailed"}}"#), file.clone(), .Some(vault.clone()), false, true))
+            let _ = t_ok(update_options(no_storage.clone(), t_parse(r#"{"options":{"apiKey":"first-install-secret"}}"#), file.clone(), .Some(vault.clone()), false, true))
+            let first_store = t_store(file.clone())
+            let first_state = occonfig.field(occonfig.field(first_store.clone(), "secrets"), "teapot")
+            let first_installation = ocext.text(first_state.clone(), "installationId")
+            let first_version = ocext.text(occonfig.field(first_state, "fields"), "apiKey")
+            assert first_installation.starts_with("inst-") && first_installation != "unidentified"
+            assert t_values(base.clone()) == ["first-install-secret"]
+            // Write a binding and the legacy secret folder; forget removes both.
+            let binding = t_binding("$base/plugin".clone(), first_installation.clone(), "apiKey".clone(), first_version.clone())
+            assert write_bindings(root.clone(), [binding.clone()]) == .Ok(())
+            t_put("$root/guest-plugin-secrets/teapot/old", "x")
+            assert forget_options("teapot", file.clone(), .Some(unavailable.clone()))
+            let after_forget = t_store(file.clone())
+            assert !occonfig.has(occonfig.field(after_forget.clone(), "guests"), "teapot") && !occonfig.has(occonfig.field(after_forget.clone(), "secrets"), "teapot")
+            assert t_has_pending(file.clone(), first_version.clone())
+            assert !occonfig.exists("$root/guest-plugin-secrets/teapot")
+            assert read_bindings(root.clone()).is_empty()
+            // Reinstall with failing delete keeps old pending and new active secret.
+            t_config_num(base.clone(), "clear_code", 1)
+            let saved_second = t_ok(update_options(no_storage.clone(), t_parse(r#"{"options":{"maxRetries":7,"apiKey":"second-install-secret"}}"#), file.clone(), .Some(vault.clone()), false, true))
+            assert t_field_list(saved_second, "secretsSet") == ["apiKey"]
+            let second_store = t_store(file.clone())
+            let second_state = occonfig.field(occonfig.field(second_store.clone(), "secrets"), "teapot")
+            let second_installation = ocext.text(second_state.clone(), "installationId")
+            let second_version = ocext.text(occonfig.field(second_state, "fields"), "apiKey")
+            assert second_installation.starts_with("inst-") && second_installation != first_installation && second_version != first_version
+            assert ocext.field(occonfig.field(occonfig.field(second_store.clone(), "guests"), "teapot"), "maxRetries").as_f64() == .Some(7.0)
+            assert t_values(base.clone()).contains("second-install-secret") && t_values(base.clone()).contains("first-install-secret")
+            assert t_has_pending(file.clone(), first_version.clone())
+            let listed_second = t_read(read_options(no_storage.clone(), file.clone(), .Some(vault.clone()), false))
+            assert listed_second.encode() == r#"{"options":{"endpoint":"https://default.example.com","maxRetries":7,"verbose":false,"tone":"concise"},"secretsSet":["apiKey"]}"#
+            t_config_num(base.clone(), "clear_code", 0)
+            let working = t_linux_vault(root.clone())
+            assert flush_deletions(file.clone(), .Some(working.clone())) == .Ok(())
+            let cleaned = t_store(file.clone())
+            assert t_pending_versions(file.clone()).is_empty()
+            assert t_values(base.clone()) == ["second-install-secret"]
+            assert ocext.text(occonfig.field(occonfig.field(occonfig.field(cleaned, "secrets"), "teapot"), "fields"), "apiKey") == second_version
+        }
+    }
+}
+
+test "renamed manifest drops old secret and keeps stale ordinary options" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let root = "$base/data"
+        std.sys.Fs.make_dir_all(root.clone())?
+        let file = t_options_file(root.clone())
+        t_linux_setup(base.clone())
+        let vars = t_linux_provide(base.clone())
+        provide { TestHost(base.clone()), FakeTool(base.clone()), std.sys.Env.Fixed(vars) } {
+            let guest = t_guest()
+            let vault = t_linux_vault(root.clone())
+            let _ = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"sk-old","maxRetries":5,"tone":"detailed"}}"#), file.clone(), .Some(vault.clone()), false, true))
+            let old_store = t_store(file.clone())
+            let old_version = ocext.text(occonfig.field(occonfig.field(occonfig.field(old_store, "secrets"), "teapot"), "fields"), "apiKey")
+            let renamed = t_guest_with(T_FIELDS_RENAMED)
+            let effective = t_read(read_options(renamed.clone(), file.clone(), .Some(vault.clone()), false))
+            assert effective.encode() == r#"{"options":{"endpoint":"https://default.example.com","maxRetries":3,"verbose":false,"tone":"concise"},"secretsSet":[]}"#
+            let so = secret_options(renamed.clone(), "$base/plugin", file.clone(), .Some(vault.clone()))
+            let .Ok(secret_empty) = so else { assert false; return }
+            assert ocext.names(secret_empty.markers).is_empty()
+            let saved = t_ok(update_options(renamed.clone(), t_parse(r#"{"options":{"verbose":true}}"#), file.clone(), .Some(vault.clone()), false, true))
+            assert t_field_list(saved, "secretsSet").is_empty()
+            let store = t_store(file.clone())
+            let stored_guest = occonfig.field(occonfig.field(store, "guests"), "teapot")
+            assert stored_guest.encode() == r#"{"maxRetries":5,"tone":"detailed","verbose":true}"#
+            assert t_values(base.clone()).is_empty() && t_pending_versions(file.clone()).is_empty()
+            let _ = old_version
+        }
+    }
+}
+
+test "mounted options lock, unreadable repair and unset" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let root = "$base/data"
+        std.sys.Fs.make_dir_all(root.clone())?
+        let file = t_options_file(root.clone())
+        let key_file = "$base/credential"
+        let key_two = "$base/credential2"
+        let hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        let hex2 = "1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        t_put(key_file.clone(), hex.clone())
+        t_chmod(key_file.clone(), 0o600)?
+        t_put(key_two.clone(), hex2.clone())
+        t_chmod(key_two.clone(), 0o600)?
+        t_tool(base.clone(), "linux", [])
+        provide { TestHost(base.clone()), FakeTool(base.clone()) } {
+            let guest = t_guest()
+            let plugin = "$base/plugin"
+            let vars = t_env([("OPENCHAMBER_PLUGIN_KEY_FILE", key_file.clone())])
+            provide { std.sys.Env.Fixed(vars) } {
+                let vault = create_vault(VaultOptions { data_dir: root.clone() })
+                assert vault.available && vault.backend == "mounted"
+                let saved = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"mounted-secret"}}"#), file.clone(), .Some(vault.clone()), true, true))
+                assert t_field_list(saved.clone(), "secretsSet") == ["apiKey"] && ocext.text(saved, "secretStorage") == "mounted"
+                let store = t_store(file.clone())
+                let version = ocext.text(occonfig.field(occonfig.field(occonfig.field(store, "secrets"), "teapot"), "fields"), "apiKey")
+                assert version.starts_with(vault.version_prefix.clone())
+                let files = t_files("$root/plugin-secrets-vault")
+                assert files.len() == 1
+                let sealed_file = "$root/plugin-secrets-vault/${files[0]}"
+                let sealed = t_text(sealed_file.clone())
+                assert !sealed.contains("mounted-secret") && !t_text(file.clone()).contains("mounted-secret")
+                let listed = t_read(read_options(guest.clone(), file.clone(), .Some(vault.clone()), true))
+                assert t_field_list(listed.clone(), "secretsSet") == ["apiKey"] && ocext.text(listed, "secretStorage") == "mounted"
+                // Corrupt the sealed file, then remove it: both are unreadable.
+                let bad = if sealed.starts_with("a") { "b" } else { "a" }
+                t_put(sealed_file.clone(), "${bad}${sealed[1..sealed.len()]}")
+                let broken = t_read(read_options(guest.clone(), file.clone(), .Some(vault.clone()), true))
+                assert t_field_list(broken.clone(), "secretsSet").is_empty() && t_field_list(broken, "unreadableSecrets") == ["apiKey"]
+                let so = secret_options(guest.clone(), plugin.clone(), file.clone(), .Some(vault.clone()))
+                let .Ok(so_value) = so else { assert false; return }
+                let .Some(binding) = so_value.binding.clone() else { assert false; return }
+                let unresolved = resolve_markers(plugin.clone(), t_obj([("apiKey", ocext.field(so_value.markers.clone(), "apiKey"))]), .Some(vault.clone()), [binding.clone()])
+                assert !occonfig.has(unresolved.options.clone(), "apiKey")
+                std.sys.Fs.remove(sealed_file) ?? ()
+                let missing = t_read(read_options(guest.clone(), file.clone(), .Some(vault.clone()), true))
+                assert t_field_list(missing.clone(), "secretsSet").is_empty() && t_field_list(missing, "unreadableSecrets") == ["apiKey"]
+                let unresolved_missing = resolve_markers(plugin.clone(), t_obj([("apiKey", ocext.field(so_value.markers, "apiKey"))]), .Some(vault.clone()), [binding])
+                assert !occonfig.has(unresolved_missing.options, "apiKey")
+                // Repair with a new secret.
+                let repaired = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"new"}}"#), file.clone(), .Some(vault.clone()), true, true))
+                assert t_field_list(repaired.clone(), "secretsSet") == ["apiKey"] && !occonfig.has(repaired.clone(), "unreadableSecrets")
+                let store = t_store(file.clone())
+                let repaired_version = ocext.text(occonfig.field(occonfig.field(occonfig.field(store, "secrets"), "teapot"), "fields"), "apiKey")
+                assert vault_get(vault.clone(), PluginSecretKey { guest_id: "teapot".clone(), installation_id: "11111111-1111-4111-8111-111111111111".clone(), field_id: "apiKey".clone(), version: repaired_version }).ok() == .Some(.Some("new".clone()))
+                // Unset removes its sealed file.
+                let unset = t_ok(update_options(guest.clone(), t_parse(r#"{"unset":["apiKey"]}"#), file.clone(), .Some(vault.clone()), false, true))
+                assert t_field_list(unset, "secretsSet").is_empty() && t_pending_versions(file.clone()).is_empty() && t_files("$root/plugin-secrets-vault").is_empty()
+            }
+            // A different mounted key can read options but refuses to replace the secret.
+            let vars1 = t_env([("OPENCHAMBER_PLUGIN_KEY_FILE", key_file.clone())])
+            provide { std.sys.Env.Fixed(vars1) } {
+                let vault1 = create_vault(VaultOptions { data_dir: root.clone() })
+                let _ = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"original"}}"#), file.clone(), .Some(vault1.clone()), false, true))
+                let vars2 = t_env([("OPENCHAMBER_PLUGIN_KEY_FILE", key_two.clone())])
+                provide { std.sys.Env.Fixed(vars2) } {
+                    let vault2 = create_vault(VaultOptions { data_dir: root.clone() })
+                    assert vault2.available && vault2.version_prefix != vault1.version_prefix
+                    let listed = t_read(read_options(guest.clone(), file.clone(), .Some(vault2.clone()), true))
+                    assert ocext.field(listed.clone(), "secretStorage").as_str() == .Some("locked")
+                    assert t_field_list(listed, "secretsSet") == ["apiKey"]
+                    assert t_has_error(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"replacement"}}"#), file.clone(), .Some(vault2.clone()), false, true), "vault-unavailable", "Restore the original plugin secret storage before replacing secrets.")
+                    let replaced = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"maxRetries":5},"replace":true}"#), file.clone(), .Some(vault2.clone()), false, true))
+                    assert t_field_list(replaced, "secretsSet") == ["apiKey"]
+                }
+                let after = t_read(read_options(guest.clone(), file.clone(), .Some(vault1.clone()), true))
+                assert ocext.field(after.clone(), "secretStorage").as_str() == .Some("mounted")
+                assert t_field_list(after, "secretsSet") == ["apiKey"]
+                let so = secret_options(guest.clone(), plugin.clone(), file.clone(), .Some(vault1.clone()))
+                let .Ok(so_value) = so else { assert false; return }
+                let .Some(binding) = so_value.binding else { assert false; return }
+                let resolved = resolve_markers(plugin.clone(), t_obj([("apiKey", ocext.field(so_value.markers, "apiKey"))]), .Some(vault1.clone()), [binding])
+                assert ocext.text(resolved.options, "apiKey") == "original"
+            }
+        }
+    }
+}
+
+test "mounted vault decrypts an old node fixture" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let root = "$base/data"
+        std.sys.Fs.make_dir_all(root.clone())?
+        let key_file = "$base/credential"
+        let hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        t_put(key_file.clone(), hex)
+        let vars = t_env([("OPENCHAMBER_PLUGIN_KEY_FILE", key_file)])
+        t_tool(base.clone(), "linux", [])
+        provide { TestHost(base.clone()), FakeTool(base.clone()), std.sys.Env.Fixed(vars) } {
+            let vault = create_vault(VaultOptions { data_dir: root.clone() })
+            assert vault.available && vault.version_prefix == "sealed_4884fdaafea47c29fea7159d0daddd9c_"
+            let key = PluginSecretKey { guest_id: "teapot".clone(), installation_id: "11111111-1111-4111-8111-111111111111".clone(), field_id: "apiKey".clone(), version: "sealed_4884fdaafea47c29fea7159d0daddd9c_fixedversion".clone() }
+            let .Ok(record) = mounted_record(vault.clone(), key.clone()) else { assert false; return }
+            let file = record.1.clone()
+            assert file == "$root/plugin-secrets-vault/7e588db2c7c616128d3a0701cb29eb02cc1d5a74539ca3e7a1b7c407d5fb710e.sealed"
+            t_put(file, "AAECAwQFBgcICQoL7rBkhm+JgwlPBo3U4R9LNOxr73NygkYl6a6qYRLL")
+            assert vault_get(vault, key) == .Ok(.Some("mounted-secret"))
+        }
+    }
+}
+
+test "default vault comes from the options folder" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let root = "$base/data"
+        std.sys.Fs.make_dir_all(root.clone())?
+        let file = t_options_file(root.clone())
+        let key_file = "$base/credential"
+        let hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        t_put(key_file.clone(), hex.clone())
+        t_chmod(key_file.clone(), 0o600)?
+        t_tool(base.clone(), "linux", [])
+        let vars = t_env([("OPENCHAMBER_PLUGIN_KEY_FILE", key_file.clone())])
+        provide { TestHost(base.clone()), FakeTool(base.clone()), std.sys.Env.Fixed(vars) } {
+            let guest = t_guest()
+            let saved = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"apiKey":"via-default"}}"#), file.clone(), .None, true, true))
+            assert t_field_list(saved.clone(), "secretsSet") == ["apiKey"] && ocext.text(saved, "secretStorage") == "mounted"
+            let listed = t_read(read_options(guest.clone(), file.clone(), .None, true))
+            assert t_field_list(listed.clone(), "secretsSet") == ["apiKey"] && ocext.text(listed, "secretStorage") == "mounted"
+            // The same key works again; an unavailable default vault refuses writes without secret support.
+            let again = t_ok(update_options(guest.clone(), t_parse(r#"{"options":{"maxRetries":4}}"#), file.clone(), .None, false, true))
+            assert occonfig.field(ocext.field(again, "options"), "maxRetries").as_f64() == .Some(4.0)
+        }
+    }
+}

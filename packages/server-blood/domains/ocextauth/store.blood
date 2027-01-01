@@ -1,0 +1,312 @@
+namespace ocextauth
+
+priv fn empty_store() -> std.json.Value {
+    let out = std.json.object()
+    out.push("guests", std.json.object().finish())
+    out.finish()
+}
+
+priv fn canonical_target(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    if !occonfig.has(v, "apiOrigin") { return .None }
+    let origin = occonfig.field(v, "apiOrigin")
+    let .Some(origin_text) = origin.as_str() else { return .None }
+    if origin_text.is_empty() { return .None }
+    out.push("apiOrigin", .Str(origin_text.clone()))
+    for key in ["authorizeUrl", "tokenUrl"] {
+        if !occonfig.has(v, key.clone()) { continue }
+        let item = occonfig.field(v, key.clone())
+        let .Some(text) = item.as_str() else { return .None }
+        if text.is_empty() { return .None }
+        out.push(key, .Str(text.clone()))
+    }
+    .Some(out.finish())
+}
+
+priv fn canonical_entry(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    for key in ["clientId", "clientSecret", "accessToken"] {
+        if !occonfig.has(v, key.clone()) { continue }
+        let item = occonfig.field(v, key.clone())
+        let .Some(text) = item.as_str() else { return .None }
+        if text.is_empty() { return .None }
+        out.push(key, .Str(text.clone()))
+    }
+    if occonfig.has(v, "refreshToken") {
+        let item = occonfig.field(v, "refreshToken")
+        if item.is_null() {
+            out.push("refreshToken", std.json.Value.Null)
+        } else {
+            let .Some(text) = item.as_str() else { return .None }
+            if text.is_empty() { return .None }
+            out.push("refreshToken", .Str(text.clone()))
+        }
+    }
+    if occonfig.has(v, "tokenType") {
+        let item = occonfig.field(v, "tokenType")
+        let .Some(text) = item.as_str() else { return .None }
+        if text.is_empty() { return .None }
+        out.push("tokenType", .Str(text.clone()))
+    }
+    if occonfig.has(v, "expiresAt") {
+        let item = occonfig.field(v, "expiresAt")
+        if item.is_null() {
+            out.push("expiresAt", std.json.Value.Null)
+        } else {
+            let .Some(number) = item.as_f64() else { return .None }
+            if !number.is_finite() || number <= 0.0 || std.f64.floor(number) != number { return .None }
+            out.push("expiresAt", std.json.Value.from_f64(number))
+        }
+    }
+    if occonfig.has(v, "account") {
+        let item = occonfig.field(v, "account")
+        let .Some(text) = item.as_str() else { return .None }
+        if occonfig.js_length(text) > ACCOUNT_MAX { return .None }
+        out.push("account", .Str(text.clone()))
+    }
+    if occonfig.has(v, "settings") {
+        let item = occonfig.field(v, "settings")
+        if !item.is_object() { return .None }
+        let record = std.json.object()
+        for key in occonfig.names(item) {
+            if !ocext.valid_id(key) { return .None }
+            let entry = occonfig.field(item, key.clone())
+            let .Some(text) = entry.as_str() else { return .None }
+            if occonfig.js_length(text) > SETTING_VALUE_MAX { return .None }
+            record.push(key, .Str(text.clone()))
+        }
+        out.push("settings", record.finish())
+    }
+    if occonfig.has(v, "extensionSettings") {
+        let item = occonfig.field(v, "extensionSettings")
+        if !item.is_object() { return .None }
+        let record = std.json.object()
+        for key in occonfig.names(item) {
+            if !ocext.valid_id(key) { return .None }
+            let entry = occonfig.field(item, key.clone())
+            if !entry.is_object() { return .None }
+            if !occonfig.has(entry, "value") || !occonfig.has(entry, "secret") { return .None }
+            let value_item = occonfig.field(entry, "value")
+            let .Some(text) = value_item.as_str() else { return .None }
+            if occonfig.js_length(text) > SETTING_VALUE_MAX { return .None }
+            let secret_item = occonfig.field(entry, "secret")
+            let .Some(secret) = secret_item.as_bool() else { return .None }
+            let row = std.json.object()
+            row.push("value", .Str(text.clone()))
+            row.push("secret", .Bool(secret))
+            record.push(key, row.finish())
+        }
+        out.push("extensionSettings", record.finish())
+    }
+    if occonfig.has(v, "authorizedAt") {
+        let item = occonfig.field(v, "authorizedAt")
+        let .Some(number) = item.as_f64() else { return .None }
+        if !number.is_finite() || number <= 0.0 || std.f64.floor(number) != number { return .None }
+        out.push("authorizedAt", std.json.Value.from_f64(number))
+    }
+    for key in ["target", "clientTarget"] {
+        if !occonfig.has(v, key.clone()) { continue }
+        let .Some(target) = canonical_target(occonfig.field(v, key.clone())) else { return .None }
+        out.push(key, target)
+    }
+    .Some(out.finish())
+}
+
+priv fn parse_guest_store(doc: std.json.Value) -> Option<std.json.Value> {
+    if !doc.is_object() || !occonfig.has(doc, "guests") { return .None }
+    let guests = occonfig.field(doc, "guests")
+    if !guests.is_object() { return .None }
+    let out_guests = std.json.object()
+    for id in occonfig.names(guests) {
+        if !ocext.valid_id(id) { return .None }
+        let .Some(entry) = canonical_entry(occonfig.field(guests, id.clone())) else { return .None }
+        out_guests.push(id, entry)
+    }
+    let out = std.json.object()
+    out.push("guests", out_guests.finish())
+    .Some(out.finish())
+}
+
+priv fn load_store(file: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(file) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return .Some(empty_store()) }
+            return .None
+        },
+    }
+    let raw = std.text.from_utf8_lossy(bytes.view_of())
+    let text = occonfig.js_trim(raw)
+    if text.is_empty() { return .Some(empty_store()) }
+    let doc = std.json.Value.parse(text) ?? return .None
+    parse_guest_store(doc)
+}
+
+priv fn load_guests(file: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let .Some(store) = load_store(file) else { return .None }
+    .Some(occonfig.field(store, "guests"))
+}
+
+priv fn write_store(file: str, store: std.json.Value) -> bool needs { std.sys.Fs, std.sys.Random } {
+    let .Some(canonical) = parse_guest_store(store) else { return false }
+    let encoded = occonfig.plain(canonical).encode()
+    let pretty = std.json.format_pretty(encoded) ?? return false
+    let folder = ocext.folder_of(file)
+    if !(try std.sys.Fs.make_dir_all(folder)).is_ok() { return false }
+    let suffix = "tmp-${ocext.random_hex(8)}"
+    ocext.write_private(file, "${pretty}\n", suffix)
+}
+
+priv fn write_guests(file: str, guests: std.json.Value) -> bool needs { std.sys.Fs, std.sys.Random } {
+    let store = std.json.object()
+    store.push("guests", guests)
+    write_store(file, store.finish())
+}
+
+priv enum Edit { Put(std.json.Value), Drop }
+
+priv struct PatchOut { pub ok: bool, pub saved: Option<std.json.Value> }
+
+priv enum Guard {
+    Any,
+    TokenIs(str),
+    Callback { client_id: str, target: std.json.Value },
+    Refresh { token: Option<str>, refresh: str, target: std.json.Value },
+}
+
+priv fn access_of(entry: std.json.Value) -> Option<str> {
+    if !entry.is_object() { return .None }
+    let item = occonfig.field(entry, "accessToken")
+    let .Some(text) = item.as_str() else { return .None }
+    .Some(text.clone())
+}
+
+priv fn same_option_text(a: Option<str>, b: Option<str>) -> bool {
+    match (a, b) {
+        (.Some(left), .Some(right)) => left == right,
+        (.None, .None) => true,
+        _ => false,
+    }
+}
+
+priv fn guard_allows(guard: Guard, current: std.json.Value) -> bool {
+    match guard {
+        Guard.Any => true,
+        Guard.TokenIs(expected) => {
+            let item = occonfig.field(current, "accessToken")
+            let .Some(text) = item.as_str() else { return false }
+            text == expected
+        },
+        Guard.Callback { client_id, target } => {
+            trimmed_field(current, "clientId") == client_id &&
+                same_target(occonfig.field(current, "clientTarget"), target)
+        },
+        Guard.Refresh { token, refresh, target } => {
+            same_option_text(access_of(current), token) &&
+                trimmed_field(current, "refreshToken") == refresh &&
+                same_target(occonfig.field(current, "target"), target)
+        },
+    }
+}
+
+priv fn apply_edits(current: std.json.Value, move edits: Vec<(str, Edit)>) -> std.json.Value {
+    let next = current.clone()
+    for (key, edit) in move edits {
+        match edit {
+            Edit.Put(value) => next = occonfig.assign(next, key, value),
+            Edit.Drop => next = occonfig.without(next, key),
+        }
+    }
+    next
+}
+
+priv fn is_empty_entry(entry: std.json.Value) -> bool {
+    if occonfig.truthy(occonfig.field(entry, "clientId")) { return false }
+    if occonfig.truthy(occonfig.field(entry, "clientSecret")) { return false }
+    if occonfig.truthy(occonfig.field(entry, "accessToken")) { return false }
+    if occonfig.truthy(occonfig.field(entry, "refreshToken")) { return false }
+    if occonfig.truthy(occonfig.field(entry, "extensionSettings")) { return false }
+    let settings = occonfig.field(entry, "settings")
+    if settings.is_object() && settings.len() > 0 { return false }
+    true
+}
+
+priv fn put_entry(guests: std.json.Value, id: str, next: std.json.Value) -> std.json.Value {
+    if is_empty_entry(next) { occonfig.without(guests, id) } else { occonfig.assign(guests, id, next) }
+}
+
+priv fn current_entry(guests: std.json.Value, id: str) -> std.json.Value {
+    if ocext.has(guests, id) { occonfig.field(guests, id) } else { std.json.Value.Null }
+}
+
+priv fn patch_auth(
+    file: str,
+    id: str,
+    move edits: Vec<(str, Edit)>,
+    guard: Guard,
+) -> PatchOut needs { std.sys.Fs, std.sys.Random, Wire } {
+    let _ = Wire.hold("store")
+    defer Wire.release("store")
+    let .Some(guests) = load_guests(file) else { return PatchOut { ok: false, saved: .None } }
+    let present = ocext.has(guests, id)
+    let current = current_entry(guests, id.clone())
+    if !guard_allows(guard, current.clone()) {
+        return PatchOut { ok: true, saved: if present { .Some(current) } else { .None } }
+    }
+    let next = apply_edits(current, move edits)
+    let out_guests = put_entry(guests, id.clone(), next)
+    if !write_guests(file, out_guests.clone()) { return PatchOut { ok: false, saved: .None } }
+    PatchOut {
+        ok: true,
+        saved: if ocext.has(out_guests, id) { .Some(occonfig.field(out_guests, id)) } else { .None },
+    }
+}
+
+priv fn read_auth(file: str, id: str) -> PatchOut needs { std.sys.Fs } {
+    let .Some(guests) = load_guests(file) else { return PatchOut { ok: false, saved: .None } }
+    if !ocext.has(guests, id) { return PatchOut { ok: true, saved: .None } }
+    PatchOut { ok: true, saved: .Some(occonfig.field(guests, id)) }
+}
+
+priv fn drop_guest_tokens(file: str, id: str, guard: Guard) -> PatchOut needs { std.sys.Fs, std.sys.Random, Wire } {
+    let _ = Wire.hold("store")
+    defer Wire.release("store")
+    let .Some(guests) = load_guests(file) else { return PatchOut { ok: false, saved: .None } }
+    if !ocext.has(guests, id) { return PatchOut { ok: true, saved: .None } }
+    let current = occonfig.field(guests, id.clone())
+    if !guard_allows(guard, current.clone()) { return PatchOut { ok: true, saved: .Some(current) } }
+    let edits: Vec<(str, Edit)> = [
+        ("accessToken", Edit.Drop),
+        ("refreshToken", Edit.Drop),
+        ("target", Edit.Drop),
+        ("tokenType", Edit.Drop),
+        ("expiresAt", Edit.Drop),
+        ("account", Edit.Drop),
+        ("authorizedAt", Edit.Drop),
+    ]
+    let next = apply_edits(current, edits)
+    let out_guests = put_entry(guests, id.clone(), next)
+    if !write_guests(file, out_guests.clone()) { return PatchOut { ok: false, saved: .None } }
+    PatchOut {
+        ok: true,
+        saved: if ocext.has(out_guests, id) { .Some(occonfig.field(out_guests, id)) } else { .None },
+    }
+}
+
+pub fn read_guests(file: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    load_guests(file)
+}
+
+pub fn forget(file: str, id: str) -> bool needs { std.sys.Fs, std.sys.Random, Wire } {
+    let _ = Wire.hold("store")
+    defer Wire.release("store")
+    let .Some(guests) = load_guests(file) else { return false }
+    if !ocext.has(guests, id) { return true }
+    write_guests(file, occonfig.without(guests, id))
+}
+
+pub fn drop_tokens(file: str, id: str) -> bool needs { std.sys.Fs, std.sys.Random, Wire } {
+    if !read_auth(file, id).ok { return false }
+    drop_guest_tokens(file, id, Guard.Any).ok
+}

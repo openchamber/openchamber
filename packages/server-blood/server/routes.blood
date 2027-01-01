@@ -997,7 +997,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                 let streaming = _meta.route_id == 9 || _meta.route_id == 410 || _meta.route_id == 442 || _meta.route_id == 832
                 let chat = fields.get("origin") == .Some("openchamber-ui://app") && desktop_chat(_meta.route_id, std.text.from_utf8_slice(req.path()) ?? "")
                 p.calls.insert(_meta.conn_id.slot, CallTicket { id: _meta.request_id, browser, until, terminal_busy, desktop_chat: chat, writing: writing || streaming, endless: endless_route(_meta.route_id), secret,
-                    gzip: web_takes_gzip(req.header("accept-encoding") ?? "") && !(req.header("accept") ?? "").contains("text/event-stream"),
+                    coding: if std.text.ascii_lower_str(req.header("accept") ?? "").contains("text/event-stream") { .None } else { squeeze_coding(req.header("accept-encoding") ?? "") },
                     tunnel: scope_state.tunnel_digest.clone(), surplus: surplus.clone() })
                 0
             }

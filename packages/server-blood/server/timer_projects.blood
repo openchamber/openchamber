@@ -57,10 +57,6 @@ priv fn timer_select(config:Access,id:str) -> Option<Access> needs { std.sys.Fs,
     .None
 }
 
-    for pin in config.timer_roots { if pin.path == path { return true } }
-    false
-}
-
 // HTTP routes name the project in the path. Control takes one selector and
 // falls back to the launch folder, its only calling directory.
 priv fn timer_target(config:Access,req:http.Request,input:std.json.Value) -> Option<Access>
