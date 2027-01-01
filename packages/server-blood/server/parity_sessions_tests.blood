@@ -242,7 +242,7 @@ test "parity sessions quiet compaction stays hidden from the hub" {
 
 test "parity sessions created chat keeps its title note" {
     if !(std.os.target() is .Linux) { return }
-    provide { Natives, std.sys.Host, tls.Unaudited, http.Client.Stub(http.ClientStubConfig.empty()), ParitySessionsGate } {
+    provide { Natives, std.sys.Host, octls.Sys, octls.Live, http.Client.Stub(http.ClientStubConfig.empty()), ParitySessionsGate } {
         parity_sessions_home() { config, root =>
             let settings = "{\"projects\":[{\"id\":\"p\",\"path\":${std.json.encode(root)},\"label\":\"P\",\"addedAt\":1}],\"activeProjectId\":\"p\",\"lastDirectory\":${std.json.encode(root)}}"
             std.sys.write_text("${config.profile.path}/settings.json", settings)?
@@ -321,7 +321,7 @@ test "parity sessions archived chat stops its agent runs but an interrupted turn
 
 test "parity sessions another session cannot stop a user's action run" {
     if !(std.os.target() is .Linux) { return }
-    provide { Natives, std.sys.Host, pty.PtySys, octerminal.ProcessTable, ParitySessionsGate, tls.Unaudited } {
+    provide { Natives, std.sys.Host, octls.Sys, octls.Live, pty.PtySys, octerminal.ProcessTable, ParitySessionsGate } {
         parity_sessions_home() { config, root =>
             let project_id = ocknowledge.project_id(root)
             let settings = "{\"projects\":[{\"id\":\"$project_id\",\"path\":${std.json.encode(root)},\"label\":\"P\",\"addedAt\":1}],\"activeProjectId\":\"$project_id\",\"lastDirectory\":${std.json.encode(root)},\"agentActionsToolEnabled\":true}"
