@@ -182,13 +182,13 @@
   },
   "devDependencies": {
     "@clack/prompts": "1.9.0",
-    "@oxlint/plugins": "1.98.0",
+    "@oxlint/plugins": "1.99.0",
     "@remixicon/react": "4.9.0",
     "@tailwindcss/postcss": "4.3.5",
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-react": "6.4.0",
     "autoprefixer": "10.7.1",
     "babel-plugin-react-compiler": "1.0.0",
     "concurrently": "10.1.0",
@@ -197,13 +197,13 @@
     "knip": "6.58.0",
     "node-addon-api": "8.9.2",
     "nodemon": "3.1.14",
-    "oxlint": "1.98.0",
+    "oxlint": "1.99.0",
     "sharp": "0.35.6",
     "tailwindcss": "4.3.5",
     "tsx": "4.23.16",
     "tw-animate-css": "1.5.0",
     "typescript": "7.1.2",
-    "vite": "8.4.4"
+    "vite": "8.4.6"
   },
   "patchedDependencies": {
     "@tanstack/virtual-core@3.22.2": "bun-patches/@tanstack+virtual-core+3.22.2.patch",
