@@ -740,10 +740,6 @@ const machines: Chain = {
     play.service.fail(/GET \/v1\/keys/, { status: 0, delay: 1500, times: 1 });
     await page('an unknown browser, a slow service', 'device-invented-1111', 1000, 9000);
     play.service.heal();
-    // A body that is still on its way when the answer comes, and far too much of it to keep.
-    play.service.fail(/GET \/v1\/keys/, { status: 0, delay: 1500, times: 1 });
-    await play.ask('a large body meanwhile', play.a, 'PUT', '/api/config/settings', { who: 'none', raw: JSON.stringify({ showReasoningTraces: true, notes: 'x'.repeat(700_000) }), headers: { cookie: play.session(play.a, { accountId: 'acc_first', accessEpoch: epoch, browserDeviceId: other }) } });
-    play.service.heal();
     play.service.fail(/GET \/v1\/keys/, { status: 503, times: 99 });
     await page('the service refuses', 'device-invented-2222', 0, 1500);
     play.service.heal();
@@ -759,7 +755,10 @@ const machines: Chain = {
     play.service.heal();
     play.service.fail(/GET \/v1\/keys/, { status: 0, delay: 1500, times: 2 });
     await play.again(play.a);
+    // A body that is still on its way while the answer is awaited, and far too much of it to keep.
+    const large = play.ask('a large body meanwhile', play.a, 'PUT', '/api/config/settings', { who: 'none', raw: JSON.stringify({ showReasoningTraces: true, notes: 'x'.repeat(700_000) }), headers: { cookie: play.session(play.a, { accountId: 'acc_first', accessEpoch: epoch, browserDeviceId: other }) } });
     await page('a known browser after a restart', other, 0, 25_000);
+    await large;
     play.service.heal();
   },
   'waking': async (play) => {
