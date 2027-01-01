@@ -132,10 +132,10 @@ priv fn review(db: ocorchestrator.Db, s: Scope, v: std.json.Value, io: Request -
         let known = strings(field(state,"ids"))
         let reports = rows(field(state,"reports"))
         for report in rows(field(page,"reports")) {
-            known.push(text(report,"id"))
+            if !known.contains(text(report,"id")) { known.push(text(report,"id")) }
             reports.push(report.clone())
         }
-        if source == "decisions" { for row in rows(field(page,"rows")) { known.push(text(row,"id")) } }
+        if source == "decisions" { for row in rows(field(page,"rows")) { if !known.contains(text(row,"id")) { known.push(text(row,"id")) } } }
         state = put(state,"ids",parsed(std.json.encode(known)))
         state = put(state,"reports",parsed(std.json.encode(reports)))
         state = put(state,"spent",number(spent + units(page.encode())))

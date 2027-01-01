@@ -63,8 +63,10 @@ const lines = (at: string, a: string[], b: string[], found: string[]) => {
 // A server that keeps one more internal name shifts the number of every later one. Within a line, or within one answer, the numbers start anew.
 const fresh = (text: string) => { const known = new Map<string, number>(); return text.replace(/<(uuid|msg|ses|squad|secret|nonce) \d+>/g, (name, kind: string) => { if (!known.has(name)) known.set(name, known.size + 1); return `<${kind} ${known.get(name)}>`; }); };
 const renumbered = (t: Transcript): Transcript => ({
-  ...t, took: t.took.map((step) => JSON.parse(fresh(JSON.stringify(step))) as typeof step),
-  events: t.events.map(fresh), queue: t.queue.map(fresh), aside: t.aside.map(fresh), sent: t.sent.map(fresh), marks: t.marks.map(fresh), reads: t.reads.map(fresh),
+  ...t, // A squad's revision only counts internal writes.
+  took: t.took.map((step) => JSON.parse(fresh(JSON.stringify(step)).replace(/"revision":\d+/g, '"revision":0')) as typeof step),
+  events: t.events.map(fresh), queue: t.queue.map(fresh), // Both servers call a chat idle two seconds after its turn, and check on a silent agent at the same moment.
+  aside: t.aside.filter((event) => !/"phase":"idle".*openchamber:session-activity/.test(event)).map(fresh), sent: t.sent.map(fresh), marks: t.marks.map(fresh), reads: t.reads.map(fresh),
 });
 // Names and counters inside a table that no answer shows, and rows that count how often a background pass looked.
 const inside = (name: string, value: Json | undefined): Json | undefined => {

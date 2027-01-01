@@ -321,7 +321,7 @@ pub fn review_context(db: ocorchestrator.Db, s: Scope, brief: str, session: std.
     let known: Vec<str> = []
     for list in [reports.clone(),scoped.clone(),starts.clone()] { for row in list { if !known.contains(text(row,"id")) { known.push(text(row,"id")) } } }
     known.push(board_id.clone())
-    for list in [questions.clone(),replies.clone(),decisions.clone()] { for row in list { known.push(text(row,"id")) } }
+    for list in [questions.clone(),replies.clone(),decisions.clone()] { for row in list { if !known.contains(text(row,"id")) { known.push(text(row,"id")) } } }
     let sources: Vec<std.json.Value> = [parsed("{\"id\":${quoted(board_id)},\"kind\":\"board\"}")]
     for (list,kind,key) in [(questions.clone(),"question","question"),(replies.clone(),"reply","text"),(scoped.clone(),"squad","goal")] {
         for row in list { sources.push(parsed("{\"id\":${quoted(text(row,"id"))},\"kind\":\"$kind\",\"text\":${quoted(text(row,key))}}")) }

@@ -20,6 +20,9 @@ export const scenes = [
   scene('grows-large-at-end', [start(L), { opencode: { do: 'end', id: L, text: 'First', input: 170_000 } }, pause(2500), start(L), { opencode: { do: 'end', id: L, text: 'Second', input: 170_000 } }, pause(2500)], { files }),
   scene('grows-large-refused', [{ opencode: { do: 'answer', match: 'POST /api/session/[^/]+/compact', status: 500 } }, start(L), step(L, 170_000), pause(2500), step(L, 170_000), pause(2000), end(L, 'Done'), pause(1000)], { files }),
   scene('grows-large-off', [start(L), step(L, 170_000), pause(2500)], { files, settings: { leadsAutoCompact: false } }),
+  // A lead that already has its instructions hears a new brief, and its agents new team rules.
+  scene('brief-told', [pause(500), { opencode: { do: 'entry', id: L, key: 'openchamber.lead', value: 'You lead' } }, { file: `leads/${L}.md`, text: '# Goal\n\nShip the lexer first.\n' }, pause(2500),
+    { file: `leads/${L}.md`, text: '' }, pause(2500), callback('lead-compaction', { sessionID: L })], { files }),
   scene('brief-by-hand', [pause(500), { file: `leads/${L}.md`, text: '# Goal\n\nShip the lexer first.\n' }, pause(1500), tool(L, 'lead.brief'), { file: `leads/${L}.team.md`, text: 'Write tests first.\n' }, pause(1500),
     create(), pause(1000), { file: `leads/${L}.team.md`, text: 'Write tests first. Ask about names.\n' }, pause(1500), { put: `data/leads/${L}.md`, text: null }, pause(1500), tool(L, 'lead.brief'), overview], { files }),
   scene('other-project', [tool(L, 'lead.board'), create(), report(N, 'done'), end(N, 'Written'), sent(`/api/session/${L}/`), tool(L, 'lead.board'), tool(L, 'lead.digest', { suggestions: ['Write docs'] }), overview,
