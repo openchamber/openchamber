@@ -64,11 +64,15 @@ export class Play {
         .replace(/oc_ui_session_\d+=[^;]*/g, 'oc_ui_session=<session>')
         .replace(/\b[0-9a-f]{32}(?=\.previews\.)/g, (found) => this.name('label', found))
         .replace(/socket hang up|read ECONNRESET/, 'The machine closed the connection')
+        // A cut stream is noticed first as its end or as the end of its command.
+        .replace(/(?<=inside could not be reached: )(The machine closed the connection|\S+ exec exited with code 1)/, '<cut>')
         .replace(/\b[0-9a-f]{64}\b/g, '<hash>')
         .replace(new RegExp(`\\b(${this.hub.port}|${this.peer.port}|${this.door.port}|${this.relay.port})\\b`, 'g'), '<port>');
     }
     if (Array.isArray(value)) return value.map((item) => this.calm(item, key));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, item]) => [this.calm(name) as string,
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value)
+      // When a machine's picture is first known is a matter of time.
+      .filter(([name]) => !(key === 'last' && name === 'icon')).map(([name, item]) => [this.calm(name) as string,
       ['secret', 'signature', 'sig', 'nonce', 'challenge', 'sealed'].includes(name) && typeof item === 'string' ? `<${name}>` : this.calm(item, name)]));
     return value;
   }

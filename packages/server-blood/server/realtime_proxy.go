@@ -233,7 +233,11 @@ func (c *spaceCall) realtime(req *http.Request, src *bufio.Reader) {
 	res, err := client.Do(ask)
 	if err != nil {
 		if c.ctx.Err() == nil {
-			c.realtimeSay(502, machineKnown(err).Error)
+			said := "fetch failed"
+			if t.server != "" {
+				said = machineKnown(err).Error
+			}
+			c.realtimeSay(502, said)
 		}
 		return
 	}
@@ -319,11 +323,14 @@ func (c *spaceCall) realtimeSocket(req *http.Request, src *bufio.Reader) {
 	if c.realtimeHead(101, http.Header{"Upgrade": {"websocket"}, "Connection": {"Upgrade"}, "Sec-Websocket-Accept": {accept(key)}}) != nil {
 		return
 	}
+	piping := make(chan struct{})
+	close(piping)
 	end := func(code int, reason string) {
 		c.client.SetWriteDeadline(time.Now().Add(time.Second))
 		c.client.Write(append([]byte{0x88, byte(len(reason) + 2), byte(code >> 8), byte(code)}, reason...))
 		if line, ok := c.client.(*net.TCPConn); ok && line.CloseWrite() == nil {
 			line.SetReadDeadline(time.Now().Add(2 * time.Second))
+			<-piping
 			io.Copy(io.Discard, src)
 		}
 	}
@@ -339,9 +346,51 @@ func (c *spaceCall) realtimeSocket(req *http.Request, src *bufio.Reader) {
 	}
 	defer conn.Close()
 	defer context.AfterFunc(c.ctx, func() { conn.Close() })()
-	go func() { io.Copy(conn, src); c.cancel() }()
-	io.Copy(c.client, back)
-	end(1000, "")
+	piping = make(chan struct{})
+	go func() { defer close(piping); io.Copy(conn, src); conn.Close() }()
+	frames := &socketFrames{}
+	io.Copy(io.MultiWriter(c.client, frames), back)
+	if !frames.closed {
+		end(1000, "")
+	}
+}
+
+// Follows the frames on their way, to tell a goodbye from a cut line.
+type socketFrames struct {
+	head   []byte
+	left   uint64
+	closed bool
+}
+
+func (f *socketFrames) Write(p []byte) (int, error) {
+	n := len(p)
+	for len(p) > 0 {
+		if f.left > 0 {
+			take := min(f.left, uint64(len(p)))
+			p, f.left = p[take:], f.left-take
+			continue
+		}
+		f.head, p = append(f.head, p[0]), p[1:]
+		if len(f.head) < 2 {
+			continue
+		}
+		size, wide := uint64(f.head[1]&127), 0
+		if size > 125 {
+			wide = 2 << (2 * (size - 126))
+		}
+		if len(f.head) < 2+wide {
+			continue
+		}
+		if wide > 0 {
+			size = 0
+			for _, b := range f.head[2:] {
+				size = size<<8 | uint64(b)
+			}
+		}
+		f.closed = f.closed || f.head[0]&15 == 8
+		f.left, f.head = size, f.head[:0]
+	}
+	return n, nil
 }
 
 func (t *realtimeTarget) socket(ctx context.Context, key, accept string) (net.Conn, *bufio.Reader) {

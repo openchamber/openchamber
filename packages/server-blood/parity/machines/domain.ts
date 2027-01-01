@@ -24,7 +24,12 @@ const socket = (host: string, origin: string, cookie: string) => new Promise<str
   const line = net.connect(PORT, '127.0.0.1', () => line.write(`GET /live HTTP/1.1\r\nHost: ${host}\r\nOrigin: ${origin}\r\nCookie: ${cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n`));
   let text = '';
   line.on('data', (part) => { text += String(part); if (text.includes('hello')) line.write('ping'); if (text.includes('pong')) line.destroy(); });
-  line.on('close', () => done(text.split('\r\n').filter((row) => !/^date:/i.test(row)).join('|')));
+  line.on('close', () => {
+    // Node and Go write the same headers in their own order and case.
+    const [first = '', ...rows] = text.split('\r\n\r\n')[0]?.split('\r\n') ?? [];
+    const names = rows.filter((row) => !/^date:/i.test(row)).map((row) => row.replace(/^[^:]+/, (name) => name.toLowerCase())).sort();
+    done([first, ...names, '', text.split('\r\n\r\n').slice(1).join('|')].join('|'));
+  });
   line.on('error', () => {});
   setTimeout(() => line.destroy(), 4000);
 });
