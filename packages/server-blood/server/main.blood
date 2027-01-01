@@ -24,8 +24,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     defer slow.release()
     let usage = git_pool(4)?
     defer usage.release()
-    // An agent that starts a dev server holds one for up to two minutes. Terminals must still open.
-    let commands = http.WorkerPool.new(http.WorkerConfig { workers: 12, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    let commands = http.WorkerPool.new(http.WorkerConfig { workers: 4, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
     defer commands.release()
     let transfers = git_pool(8)?
     defer transfers.release()

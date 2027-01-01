@@ -53,9 +53,7 @@ priv fn marks_moved(config: Access, id: str) needs { std.sys.Fs, std.sys.Clock }
 // The permission mode an older version kept in the settings.
 priv fn marks_mode(config: Access, id: str, metadata: std.json.Value) -> std.json.Value needs { std.sys.Fs, std.os.Libc } {
     if ocpermissions.metadata_mode(metadata).is_some() { return metadata.clone() }
-    let kept = service_settings(config).get("permissionAutoAccept") ?? return metadata.clone()
-    if kept.is_null() { return metadata.clone() }
-    let mode = ocpermissions.Stored.load(kept, .Auto).mode(id) ?? return metadata.clone()
+    let mode = mode_stored(config).mode(id) ?? return metadata.clone()
     fork_replace(metadata, "permissions", std.json.Value.parse("{\"mode\":${std.json.encode(mode.name())}}") ?? .Null)
 }
 

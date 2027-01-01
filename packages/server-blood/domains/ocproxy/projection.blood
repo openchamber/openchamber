@@ -72,6 +72,7 @@ priv struct Kept {
     archive: Map<str, std.json.Value>,
     marks: std.json.Value,
     modes: std.json.Value,
+    safety: bool,
 }
 
 priv fn kept_file(data_dir: str, name: str) -> std.json.Value needs { std.sys.Fs } {
@@ -81,7 +82,8 @@ priv fn kept_file(data_dir: str, name: str) -> std.json.Value needs { std.sys.Fs
 
 priv fn kept_state(data_dir: str) -> Kept needs { std.sys.Fs } {
     let policy = kept_file(data_dir, "settings.json").get("permissionAutoAccept") ?? .Null
-    Kept { archive: archives(data_dir), marks: kept_file(data_dir, "sessions-metadata.json"), modes: policy.get("sessions") ?? .Null }
+    Kept { archive: archives(data_dir), marks: kept_file(data_dir, "sessions-metadata.json"), modes: policy.get("sessions") ?? .Null, 
+        safety: !data_dir.is_empty() && ocrouting.guarded(std.sys.Fs.read_text(std.path.join(data_dir, "routing.json")) ?? "") }
 }
 
 priv fn overlay(item: std.json.Value, kept: Kept) -> std.json.Value {
@@ -97,7 +99,7 @@ priv fn overlay(item: std.json.Value, kept: Kept) -> std.json.Value {
         row = replace(row, "metadata", metadata)
     }
     let entry = kept.modes.get(id) ?? return row
-    let mode = if entry == .Bool(true) { "auto" } else if entry == .Bool(false) { "ask" } else { entry.as_str() ?? "" }
+    let mode = if entry == .Bool(true) { if kept.safety { "safety" } else { "auto" } } else if entry == .Bool(false) { "ask" } else { entry.as_str() ?? "" }
     let known: Vec<str> = ["ask", "safety", "auto"]
     let own = (metadata.get("permissions") ?? .Null).get("mode") ?? .Null
     if !known.contains(mode) || known.contains(own.as_str() ?? "") { return row }
