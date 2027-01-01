@@ -3,13 +3,18 @@ namespace server
 // Keep the secret in the same inactive OpenCode integration as account sync.
 // The Git inventory only carries its opaque credential ID.
 priv fn sb_phrase_request(config: Access, suffix: str, body: Option<str>) -> Option<std.json.Value> needs { http.Client } {
-    if config.upstream == 0 || config.upstream_auth.is_empty() { return .None }
-    let request = signed_request(config,"/api/credential$suffix",body,!suffix.is_empty())?
-    let response = opencode_execute(request.with_max_response_bytes(16777216)) ?? return .None
-    if response.status < 200 || response.status >= 300 { return .None }
-    if !suffix.is_empty() { return .Some(.Null) }
-    let doc = std.json.Value.parse_bytes(response.body) ?? return .None
-    try doc.get("data")
+    match sb_phrase_asked(config,suffix,body) { .Ok(value) => .Some(value), .Err(_) => .None }
+}
+
+// The error names the step that failed, never the phrase, so it may be logged.
+priv fn sb_phrase_asked(config: Access, suffix: str, body: Option<str>) -> Result<std.json.Value, str> needs { http.Client } {
+    if config.upstream == 0 || config.upstream_auth.is_empty() { return .Err("this server has no OpenCode") }
+    let request = signed_request(config,"/api/credential$suffix",body,!suffix.is_empty()) ?? return .Err("the request could not be made")
+    let response = opencode_execute(request.with_max_response_bytes(16777216)) ?? return .Err("OpenCode did not answer")
+    if response.status < 200 || response.status >= 300 { return .Err("OpenCode answered ${response.status}") }
+    if !suffix.is_empty() { return .Ok(.Null) }
+    let doc = std.json.Value.parse_bytes(response.body) ?? return .Err("OpenCode answered something else than JSON")
+    .Ok(doc.get("data") ?? return .Err("OpenCode answered without data"))
 }
 
 priv fn sb_phrase_value(row: std.json.Value, id: str) -> Option<str> {
@@ -35,10 +40,13 @@ priv fn sb_phrase_read(config: Access, id: str) -> Option<str> needs { http.Clie
     result
 }
 
-priv fn sb_phrase_save(config: Access, id: str, phrase: str) -> bool needs { http.Client } {
+// "" when saved, otherwise why not.
+priv fn sb_phrase_save(config: Access, id: str, phrase: str) -> str needs { http.Client } {
     let body = "{\"id\":\"$id\",\"integrationID\":\"openchamber-git-ssh\",\"label\":\"Git SSH key\",\"value\":{\"type\":\"key\",\"key\":${std.json.encode(phrase)}},\"activate\":false}"
-    let row = sb_phrase_request(config,"",.Some(body)) ?? return false
-    sb_phrase_value(row,id) == .Some(phrase.clone()) && (row.get("active") ?? .Null) == .Bool(false)
+    let row = match sb_phrase_asked(config,"",.Some(body)) { .Ok(value) => value, .Err(why) => return why }
+    if sb_phrase_value(row,id) != .Some(phrase.clone()) { return "OpenCode returned another credential" }
+    if (row.get("active") ?? .Null) != .Bool(false) { return "OpenCode made it the active credential" }
+    ""
 }
 
 priv fn sb_phrase_rollback(config: Access, id: str, phrase: str) needs { http.Client } {
