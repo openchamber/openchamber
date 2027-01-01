@@ -97,7 +97,7 @@ priv fn readable_rows(raw: [u8], name: str) -> Vec<Map<str, std.json.Value>> nee
         if text(row, "id").is_empty() { row.insert("id", .Str(std.enc.hex_str(random(12)))) }
         if name == CLIENTS {
             // A field of another kind, or an empty one, counts as absent. The key stays: other readers of the file ask for it.
-            for field in ["revokedAt", "issuedBy", "dedupeKey", "clientKind"] { if text(row, field).is_empty() { row.insert(field, .Null) } }
+            for field in ["revokedAt", "issuedBy", "dedupeKey", "clientKind"] { if text(row, field).is_empty() { row.insert(field.clone(), .Null) } }
             for field in ["agentsOff", "denyAccountAccess", "denyHubAccess"] {
                 if (row.get(field) ?? .Null).as_bool().is_none() { let _ = row.remove(field) }
             }
