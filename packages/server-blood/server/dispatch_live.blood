@@ -298,7 +298,8 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
     defer_post: (ocdispatch.Post, DispatchSession) -> Option<bool>) -> bool
     needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } {
     if !dispatch_allowed(config) { return false }
-    let owner = result_owner(config) ?? return false
+    // A request that registers work holds the file for a moment.
+    let owner = work_owner(config,1000000000) ?? return false
     defer release_results(move owner)
     if owner.file.fork_pending { return false }
     let handled: Set<str> = Set.new()
