@@ -1,0 +1,252 @@
+namespace ocext
+
+pub enum Inspected {
+    Guest { guest: std.json.Value },
+    Refused { code: str, reason: str, required: str },
+}
+
+priv fn refused(code: str, reason: str = "") -> Inspected { .Refused { code: code.clone(), reason: reason.clone(), required: "" } }
+
+priv fn scripts_ready(root: str, entry: str) -> bool needs { std.sys.Fs } {
+    let .Some(page) = asset_path(root, entry) else { return false }
+    let .Some(html) = read_text(page) else { return false }
+    for href in script_hrefs(html) {
+        let .Some(file) = page_file(entry, href) else { return false }
+        if !file.ends_with(".js") || asset_path(root, file).is_none() { return false }
+    }
+    true
+}
+
+// The code of a page that cannot be opened, empty when it can.
+priv fn page_fault(root: str, entry: str) -> str needs { std.sys.Fs } {
+    if asset_path(root, entry).is_none() { return "invalid-manifest" }
+    if scripts_ready(root, entry) { "" } else { "missing-build" }
+}
+
+priv fn object_field(v: std.json.Value, key: str) -> str { if v.is_object() { text(v, key) } else { "" } }
+
+priv fn logo_fine(root: str, path: str) -> bool needs { std.sys.Fs } {
+    let .Some(file) = asset_path(root, path) else { return false }
+    let .Some(st) = stat_of(file) else { return false }
+    st.len > 0 && st.len <= 1048576
+}
+
+priv fn joined(folder: str, path: str) -> str {
+    let out: Vec<str> = []
+    for part in "$folder/$path".split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." && !out.is_empty() && out[out.len() - 1] != ".." {
+            let _ = out.pop() ?? ""
+            continue
+        }
+        out.push(part.clone())
+    }
+    if out.is_empty() { "." } else { std.text.join(out, "/") }
+}
+
+pub fn read_icon_pack(root: str, manifest: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let file = asset_path(root, manifest)?
+    let st = stat_of(file)?
+    if st.len == 0 || st.len > 131072 { return .None }
+    let pack = ocmanifest.icon_pack(std.json.Value.parse(read_text(file)?) ?? return .None)?
+    let cut = manifest.rfind("/") ?? 0
+    let folder = manifest[0..cut].clone()
+    for key in ["icons", "details"] {
+        if !has(pack, key) { continue }
+        let images = std.json.object()
+        for name in names(field(pack, key)) { images.push(name, .Str(joined(folder, text(field(pack, key), name)))) }
+        pack = assign(pack, key, images.finish())
+    }
+    .Some(pack)
+}
+
+priv fn png_fine(root: str, path: str) -> bool needs { std.sys.Fs } {
+    let .Some(file) = asset_path(root, path) else { return false }
+    if content_type(file) != "image/png" { return false }
+    let .Some(st) = stat_of(file) else { return false }
+    if st.len > 1048576 || st.len < 24 { return false }
+    let bytes = std.sys.Fs.read(file) ?? return false
+    let start: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]
+    for i in 0..start.len() { if bytes[i] != start[i] { return false } }
+    for at in [16u64, 20] {
+        let side: u64 = 0
+        for i in 0..4 { side = side * 256 + bytes[at + i].to_u64() }
+        if side < 1 || side > 512 { return false }
+    }
+    true
+}
+
+priv fn icon_packs(root: str, paths: Vec<str>) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let rows: Vec<std.json.Value> = []
+    for path in paths { rows.push(read_icon_pack(root, path) ?? .Null) }
+    let .Some(packs) = ocmanifest.icon_packs(list(rows)) else { return .Err("Invalid or duplicate icon pack manifest.") }
+    for pack in items(packs) {
+        for key in ["icons", "details"] {
+            for name in names(section(pack, key)) {
+                let image = text(field(pack, key), name)
+                if !png_fine(root, image) {
+                    return .Err("$image must be a PNG inside the extension folder, at most 1 MB and 512x512 pixels.")
+                }
+            }
+        }
+    }
+    .Ok(packs)
+}
+
+// opencode-plugin.ts: which file of a plugin folder OpenCode would load.
+priv fn exported(v: std.json.Value) -> str {
+    if v.as_str() is .Some(s) { return s.clone() }
+    if !v.is_object() { return "" }
+    for name in names(v) {
+        if name != "bun" && name != "node" && name != "import" && name != "default" { continue }
+        let file = exported(field(v, name))
+        if !file.is_empty() { return file }
+    }
+    ""
+}
+
+priv fn export_target(v: std.json.Value, subpath: str) -> str {
+    let paths = false
+    if v.is_object() { for name in names(v) { if name.starts_with(".") { paths = true } } }
+    if !paths { return if subpath == "." { exported(v) } else { "" } }
+    exported(field(v, subpath))
+}
+
+pub fn plugin_folder(root: str, relative: str) -> Option<str> needs { std.sys.Fs } {
+    let base = real(root)?
+    let folder = real(std.path.normalize(std.path.join(base, relative)))?
+    if !inside(base, folder) || !is_dir(folder) { return .None }
+    let manifest = std.json.Value.parse(read_text("$folder/package.json") ?? "") ?? .Null
+    let files: Vec<str> = []
+    if manifest.is_object() && field(manifest, "name").as_str().is_some() && has(manifest, "exports") {
+        for subpath in ["./server", "."] {
+            let file = export_target(field(manifest, "exports"), subpath)
+            if !file.is_empty() { files.push(file) }
+        }
+    } else {
+        for base_name in ["server", "index"] { for ext in [".ts", ".tsx", ".js", ".jsx", ".mts", ".mjs", ".cts", ".cjs"] { files.push("$base_name$ext") } }
+    }
+    for file in files {
+        let .Some(found) = real(std.path.normalize(std.path.join(folder, file))) else { continue }
+        if inside(folder, found) && is_file(found) { return .Some(folder) }
+    }
+    .None
+}
+
+pub fn plugin_entry(contribution: std.json.Value) -> str {
+    if contribution.as_str() is .Some(s) { s.clone() } else { text(contribution, "entry") }
+}
+
+// Checks a package folder and gives its record. `version` is the version of this program, empty for a folder
+// that is installed already: then an extension made for a newer one still loads.
+pub fn inspect(root: str, version: str = "", installing: bool = false) -> Inspected needs { std.sys.Fs } {
+    let .Some(raw) = read_text("$root/package.json") else { return refused("invalid-manifest") }
+    let parsed = match ocmanifest.parse(raw, if installing { .Some(version.clone()) } else { .None }) {
+        .Ok { parsed } => parsed,
+        .Failed { message, .. } => return refused("invalid-manifest", message),
+        .TooOld { required } => return .Refused { code: "host-too-old", reason: "", required },
+    }
+    let at = text(parsed, "version")
+    if installing && at.is_empty() { return refused("invalid-manifest") }
+    let manifest = field(parsed, "manifest")
+    let c = field(manifest, "contributes")
+    let panel = field(c, "panel")
+    let entry = text(panel, "entry")
+    if !entry.is_empty() && asset_path(root, entry).is_none() { return refused("invalid-manifest") }
+    let icon = text(panel, "icon")
+    if std.text.ascii_lower_str(icon).ends_with(".svg") && asset_path(root, icon).is_none() { return refused("invalid-manifest") }
+    if !entry.is_empty() && !scripts_ready(root, entry) { return refused("missing-build") }
+    let out = std.json.object()
+    for key in ["id", "name", "icon"] { out.push(key, field(panel, key)) }
+    out.push("packageRoot", .Str(root.clone()))
+    if !entry.is_empty() { out.push("entry", .Str(entry.clone())) }
+    if has(panel, "dock") { out.push("entryDock", field(panel, "dock")) }
+    if has(panel, "size") { out.push("entrySize", field(panel, "size")) }
+    if !entry.is_empty() && is_true(panel, "mobile") { out.push("entryMobile", .Bool(true)) }
+    let background = object_field(field(c, "background"), "entry")
+    if !background.is_empty() {
+        let fault = page_fault(root, background)
+        if !fault.is_empty() { return refused(fault) }
+        out.push("backgroundEntry", .Str(background))
+    }
+    if !at.is_empty() { out.push("version", .Str(at)) }
+    if has(manifest, "engines") { out.push("engines", field(manifest, "engines")) }
+    let attach = field(c, "attach")
+    let mode = attach_mode(attach)
+    if !mode.is_empty() { out.push("attach", .Str(mode.clone())) }
+    let attach_entry = if attach.is_object() && mode == "dialog" { text(attach, "entry") } else { "" }
+    if !attach_entry.is_empty() {
+        let fault = page_fault(root, attach_entry)
+        if !fault.is_empty() { return refused(fault) }
+        out.push("attachEntry", .Str(attach_entry))
+    }
+    let page = field(c, "page")
+    let page_entry = if page.as_bool() == .Some(true) { entry.clone() } else { object_field(page, "entry") }
+    if !page_entry.is_empty() {
+        let fault = page_fault(root, page_entry)
+        if !fault.is_empty() { return refused(fault) }
+        out.push("pageEntry", .Str(page_entry))
+        if !object_field(page, "title").is_empty() { out.push("pageTitle", field(page, "title")) }
+        if is_true(if page.is_object() { page } else { panel }, "mobile") { out.push("pageMobile", .Bool(true)) }
+    }
+    let status = field(c, "statusSection")
+    let status_entry = if status.as_bool() == .Some(true) { entry.clone() } else { object_field(status, "entry") }
+    if !status_entry.is_empty() {
+        let fault = page_fault(root, status_entry)
+        if !fault.is_empty() { return refused(fault) }
+        out.push("statusEntry", .Str(status_entry.clone()))
+    }
+    let source = if status.is_object() { field(status, "source") } else { std.json.Value.Null }
+    if source.is_object() {
+        let row = std.json.object()
+        row.push("path", field(source, "path"))
+        row.push("interval", if has(source, "interval") { field(source, "interval") } else { std.json.Value.from_u64(2000) })
+        out.push("statusSource", row.finish())
+    }
+    if status.is_object() && (!status_entry.is_empty() || source.is_object()) {
+        if !text(status, "title").is_empty() { out.push("statusTitle", field(status, "title")) }
+        for pair in [("height", "statusHeight"), ("defaultExpanded", "statusDefaultExpanded"), ("requiresProject", "statusRequiresProject")] {
+            if has(status, pair.0) { out.push(pair.1, field(status, pair.0)) }
+        }
+    }
+    for key in ["fileEditors", "blocks"] {
+        for item in items(field(c, key)) {
+            let fault = page_fault(root, text(item, "entry"))
+            if !fault.is_empty() { return refused(fault) }
+        }
+    }
+    for key in ["blocks", "fileEditors", "capabilities"] { if field(c, key).len() > 0 { out.push(key, field(c, key)) } }
+    for key in ["settings", "integration"] { if has(c, key) { out.push(key, field(c, key)) } }
+    for key in ["filesystem", "origins", "urlSchemes", "actions", "commands", "tools"] { if field(c, key).len() > 0 { out.push(key, field(c, key)) } }
+    if has(c, "toolAccents") { out.push("toolAccents", field(c, "toolAccents")) }
+    let logos = field(c, "providerLogos")
+    if logos.is_object() {
+        for name in names(logos) { if !logo_fine(root, text(logos, name)) { return refused("invalid-manifest") } }
+        out.push("providerLogos", logos)
+    }
+    if field(c, "iconPacks").is_array() {
+        match icon_packs(root, strings(field(c, "iconPacks"))) {
+            .Ok(packs) => out.push("iconPacks", packs),
+            .Err(reason) => return refused("invalid-manifest", reason),
+        }
+    }
+    if has(c, "service") {
+        if asset_path(root, text(field(c, "service"), "entry")).is_none() { return refused("missing-build") }
+        out.push("service", field(c, "service"))
+    }
+    for key in ["sourceControl", "sessionEvents", "waits", "notifications", "tracker", "quota", "sessionControl"] { if has(c, key) { out.push(key, field(c, key)) } }
+    for key in ["instructions", "marks", "providerAccounts"] { if occonfig.truthy(field(c, key)) { out.push(key, .Bool(true)) } }
+    for key in ["mentions", "links", "inlineWidgets"] { if has(c, key) { out.push(key, field(c, key)) } }
+    if has(c, "skills") {
+        let .Some(base) = real(root) else { return refused("invalid-manifest") }
+        let folder = real(std.path.normalize(std.path.join(base, text(c, "skills")))) ?? ""
+        if !inside(base, folder) || !is_dir(folder) { return refused("invalid-manifest") }
+        out.push("skills", field(c, "skills"))
+    }
+    if has(c, "opencodePlugin") {
+        let plugin = field(c, "opencodePlugin")
+        if plugin_entry(plugin).is_empty() || plugin_folder(root, plugin_entry(plugin)).is_none() { return refused("invalid-opencode-plugin") }
+        out.push("opencodePlugin", plugin)
+    }
+    .Guest { guest: out.finish() }
+}

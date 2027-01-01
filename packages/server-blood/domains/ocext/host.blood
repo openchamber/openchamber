@@ -1,0 +1,333 @@
+namespace ocext
+
+// What the extension files need from the running server.
+pub shareable service Host {
+    // The lock files the old server takes. Empty when another owner keeps it longer than `wait_ms`.
+    fn lock(path: str, wait_ms: u64) -> str;
+    fn unlock(path: str, token: str);
+    // Ends the service of an extension and forgets why it last failed.
+    fn stop(id: str);
+    // Drops the saved plugin options and their secrets.
+    fn forget_options(id: str);
+    fn warn(text: str);
+    // Git without a network, and with the account or key an address needs. .None when none can be prepared.
+    fn git(args: Vec<str>, timeout_ms: u64) -> Ran;
+    fn git_network(source: str, identity: str, args: Vec<str>, timeout_ms: u64) -> Option<Ran>;
+}
+
+pub struct Ran { pub ok: bool, pub out: str = "", pub err: str = "" }
+
+pub struct Policy { pub enterprise: bool = false, pub allowed: Vec<str> = [], pub local: bool = false }
+
+pub struct Place {
+    // extensions.json of the profile.
+    pub file: str
+    pub home: str
+    pub builtin_root: str = ""
+    pub version: str = ""
+    pub temp: str = "/tmp"
+    pub policy: Policy = Policy {}
+}
+
+pub fn Place.folder(p: Place) -> str { folder_of(p.file) }
+pub fn Place.copies(p: Place) -> str { "${folder_of(p.file)}/extensions" }
+
+priv struct Loaded { guest: std.json.Value, unloaded: bool }
+
+// What the old server kept in memory about the installed extensions.
+pub struct Memory {
+    priv loaded: Map<str, Loaded> = Map.new()
+    priv revisions: Map<str, u64> = Map.new()
+    pub notes: Map<str, str> = Map.new()
+    priv guests: Option<Vec<std.json.Value>> = .None
+    priv stamp: str = ""
+    priv until: u64 = 0
+    priv turn: u64 = 0
+}
+
+pub fn Memory.forget(mut m: Memory) {
+    m.guests = .None
+    m.turn += 1
+}
+
+pub fn Memory.changed(mut m: Memory, id: str) {
+    m.revisions.insert(id.clone(), (m.revisions.lookup(id) ?? 0) + 1)
+    m.forget()
+}
+
+pub fn Memory.last_at(m: Memory, root: str) -> std.json.Value { if m.loaded.lookup(root) is .Some(row) { row.guest.clone() } else { .Null } }
+pub fn Memory.is_unloaded(m: Memory, root: str) -> bool { if m.loaded.lookup(root) is .Some(row) { row.unloaded } else { false } }
+
+// Takes over what a listing found, unless something changed meanwhile.
+pub fn Memory.settle(mut m: Memory, next: Memory) {
+    let turn = m.turn
+    for root in next.loaded.keys() { if next.loaded.lookup(root) is .Some(row) { m.loaded.insert(root.clone(), row.clone()) } }
+    if turn == next.turn {
+        m.guests = next.guests.clone()
+        m.stamp = next.stamp.clone()
+        m.until = next.until
+    }
+}
+
+priv struct StoreTurn { pub store: std.json.Value, priv token: str, priv path: str }
+
+// .None when the file is there and cannot be read.
+pub fn read_store(path: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => return if kind is .NotFound { .Some(empty_store()) } else { .None } }
+    parse_store(std.text.from_utf8_lossy(bytes.view_of()))
+}
+
+pub fn store_open(path: str) -> Option<StoreTurn> needs { std.sys.Fs, Host } {
+    std.sys.Fs.make_dir_all(folder_of(path)) ?? return .None
+    let token = Host.lock("$path.write.lock", 10000)
+    if token.is_empty() { return .None }
+    let .Some(store) = read_store(path) else {
+        Host.unlock("$path.write.lock", token)
+        return .None
+    }
+    .Some(StoreTurn { store, token, path: path.clone() })
+}
+
+// Writes the next store, or only gives the lock back for .None.
+pub fn store_close(turn: StoreTurn, next: Option<std.json.Value>) -> bool needs { std.sys.Fs, std.sys.Random, Host } {
+    let done = if next is .Some(store) { write_private(turn.path, store_text(store), "tmp-${random_hex(8)}") } else { true }
+    Host.unlock("${turn.path}.write.lock", turn.token)
+    done
+}
+
+pub fn random_hex(size: u64) -> str needs { std.sys.Random } { std.enc.hex_str(std.sys.Random.bytes(size) ?? [0]) }
+
+pub fn panel_id(id: str) -> bool { valid_id(id) }
+pub fn reserved_id(id: str) -> bool { id.starts_with("openchamber-builtin-") }
+
+pub fn package_root(raw: str) -> Option<str> needs { std.sys.Fs } {
+    if !raw.starts_with("/") || raw.contains("\0") { return .None }
+    let root = real(raw)?
+    if is_dir(root) { .Some(root) } else { .None }
+}
+
+priv const GATED: str = "network origins urlSchemes service transcript sessionControl sessionAnswers instructions skills opencodePlugin opencode providerAccounts"
+
+pub fn blocked_by_policy(guest: std.json.Value, source: str, url: str, policy: Policy) -> Vec<str> {
+    let out: Vec<str> = []
+    if !policy.enterprise { return out }
+    for name in requested(guest) {
+        if GATED.split(" ").contains(name) { out.push(name.clone()) }
+    }
+    if (source == "git" && !url.is_empty() && allowed_repository(url, policy.allowed)) || (source == "path" && policy.local) { return [] }
+    out
+}
+
+priv fn with_policy(guests: Vec<std.json.Value>, policy: Policy) -> Vec<std.json.Value> {
+    if !policy.enterprise { return guests.clone() }
+    let out: Vec<std.json.Value> = []
+    for guest in guests {
+        let blocked = blocked_by_policy(guest, text(guest, "source"), text(field(guest, "gitOrigin"), "url"), policy)
+        if blocked.is_empty() {
+            out.push(guest.clone())
+            continue
+        }
+        let kept: Vec<str> = []
+        for name in granted(guest) { if !blocked.contains(name) { kept.push(name.clone()) } }
+        out.push(assign(assign(guest, "capabilityGrants", string_list(kept)), "enterpriseBlocked", string_list(blocked)))
+    }
+    out
+}
+
+pub fn expand_home(value: str, home: str) -> str {
+    if value == "~" { return home.clone() }
+    if value.starts_with("~/") || value.starts_with("~\\") { return std.path.normalize("$home/${value[2..value.len()]}") }
+    value.clone()
+}
+
+// Where each socket of a service is on this machine.
+pub fn socket_bindings(guest: std.json.Value, overrides: std.json.Value, home: str) -> std.json.Value needs { std.sys.Fs } {
+    let rows: Vec<std.json.Value> = []
+    let platform = match std.os.target() { .Windows => "win32", .Linux => "linux", _ => "darwin" }
+    for binding in items(field(field(field(guest, "service"), "permissions"), "sockets")) {
+        let id = text(binding, "id")
+        let candidates: Vec<str> = []
+        for path in strings(field(field(binding, "candidatesByPlatform"), platform)) { candidates.push(expand_home(path, home)) }
+        let chosen = occonfig.js_trim(text(overrides, id))
+        let found: std.json.Value = .Null
+        if !chosen.is_empty() { found = .Str(expand_home(chosen, home)) }
+        else { for path in candidates { if found.is_null() && exists(path) { found = .Str(path.clone()) } } }
+        let row = std.json.object()
+        row.push("id", .Str(id))
+        row.push("candidates", string_list(candidates))
+        row.push("resolved", found)
+        row.push("override", if chosen.is_empty() { .Null } else { .Str(expand_home(chosen, home)) })
+        rows.push(row.finish())
+    }
+    list(rows)
+}
+
+pub struct Listing { pub guests: Vec<std.json.Value>, pub recovered: Vec<str> = [] }
+
+priv fn stamp_of(path: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(target) = real(path) else { return .Some("none") }
+    let st = std.sys.Fs.stat(target) catch { std.sys.IoError { kind, .. } => return if kind is .NotFound { .Some("none") } else { .None } }
+    .Some("${st.inode}:${st.modified.ns}:${st.changed.ns}:${st.len}")
+}
+
+// The installed extensions. .None when the store cannot be read, which the old server answers with 500.
+pub fn installed(place: Place, mut memory: Memory, under_lock: bool = false) -> Option<Listing> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
+    let stamp = stamp_of(place.file)?
+    if !under_lock && memory.stamp == stamp && std.sys.Clock.now() < memory.until {
+        if memory.guests is .Some(rows) { return .Some(Listing { guests: with_policy(rows, place.policy) }) }
+    }
+    let store = read_store(place.file)?
+    let pending = false
+    for root in names(section(store, "portableSources")) { if is_true(field(field(store, "portableSources"), root), "pinPending") { pending = true } }
+    let recovered = if under_lock { recover_checkouts(place, pending) } else { recover_idle(place, pending) }
+    if !recovered.is_empty() { store = read_store(place.file)? }
+    let owners = section(store, "installedIds")
+    for path in strings(field(store, "paths")) {
+        if has(owners, path) { continue }
+        if !pin_legacy(place.file) { return .None }
+        store = read_store(place.file)?
+        break
+    }
+    let guests = list_uncached(place, mut memory, store)
+    memory.guests = if pending { .None } else { .Some(guests.clone()) }
+    memory.stamp = stamp_of(place.file)?
+    memory.until = std.sys.Clock.now() + 5000000000
+    .Some(Listing { guests: with_policy(guests, place.policy), recovered })
+}
+
+pub fn find(rows: Vec<std.json.Value>, id: str) -> Option<std.json.Value> {
+    for row in rows { if text(row, "id") == id { return .Some(row.clone()) } }
+    .None
+}
+
+priv fn load(root: str) -> Option<std.json.Value> needs { std.sys.Fs } { match inspect(root) { .Guest { guest } => .Some(guest), _ => .None } }
+
+priv fn common(guest: std.json.Value, store: std.json.Value, home: str) -> std.json.Value needs { std.sys.Fs } {
+    let id = text(guest, "id")
+    let out = assign(guest, "enabled", .Bool(!is_true(section(store, "disabledGuests"), id)))
+    out = assign(out, "notifyEnabled", .Bool(is_true(section(store, "notifyEnabledGuests"), id)))
+    if has(section(store, "guestFolders"), id) { out = assign(out, "folders", field(field(store, "guestFolders"), id)) }
+    if field(field(field(guest, "service"), "permissions"), "sockets").len() > 0 {
+        out = assign(out, "socketBindings", socket_bindings(guest, section(section(store, "serviceSocketOverrides"), id), home))
+    }
+    out
+}
+
+priv fn list_uncached(place: Place, mut memory: Memory, store: std.json.Value) -> Vec<std.json.Value> needs { std.sys.Fs, std.sys.Random, Host } {
+    let guests: Vec<std.json.Value> = []
+    let seen: Vec<str> = []
+    if real(place.builtin_root) is .Some(base) {
+        let registry = std.json.Value.parse(read_text("$base/registry.json") ?? "") ?? .Null
+        for entry in items(field(registry, "extensions")) {
+            let id = text(entry, "id")
+            seen.push(id.clone())
+            let root = real("$base/${text(entry, "directory")}") ?? ""
+            if !inside(base, root) {
+                Host.warn("Built-in extension is unavailable: $id")
+                continue
+            }
+            let guest = load(root) ?? .Null
+            if text(guest, "id") != id {
+                Host.warn("Built-in extension is invalid: $id")
+                continue
+            }
+            guest = assign(assign(guest, "source", .Str("bundled")), "path", .Null)
+            guests.push(common(assign(guest, "capabilityGrants", string_list(requested(guest))), store, place.home))
+        }
+    }
+    for stored in strings(field(store, "paths")) {
+        let id = text(section(store, "installedIds"), stored)
+        if id.is_empty() { continue }
+        let .Some(root) = package_root(stored) else { continue }
+        let loaded = load(root)
+        let previous = memory.last_at(root)
+        let guest = loaded ?? previous
+        if text(guest, "id") != id {
+            let _ = memory.loaded.remove(root)
+            continue
+        }
+        memory.loaded.insert(root.clone(), Loaded { guest: guest.clone(), unloaded: loaded.is_none() })
+        if seen.contains(id) || reserved_id(id) { continue }
+        seen.push(id.clone())
+        let kinds = section(store, "sources")
+        let source = if has(kinds, root) { text(kinds, root) } else if has(kinds, stored) { text(kinds, stored) } else { "path" }
+        let row = assign(assign(guest, "source", .Str(source.clone())), "path", .Str(root.clone()))
+        if source == "git" {
+            let origins = section(store, "gitOrigins")
+            let origin = if has(origins, root) { field(origins, root) } else { field(origins, stored) }
+            if origin.is_object() { row = assign(row, "gitOrigin", origin) }
+        }
+        let waiting = is_true(section(store, "importedApprovals"), id) && is_true(field(section(store, "portableSources"), stored), "pinPending")
+        let given: Vec<str> = if waiting { [] } else { strings(field(section(store, "capabilityGrants"), id)) }
+        row = assign(row, "capabilityGrants", string_list(effective_grants(given, field(section(store, "capabilityScopes"), id), grant_scope(guest))))
+        row = common(row, store, place.home)
+        row = assign(row, "revision", std.json.Value.from_u64(memory.revisions.lookup(id) ?? 0))
+        guests.push(assign(row, "storedPath", .Str(stored.clone())))
+    }
+    with_identities(place.file, guests, store)
+}
+
+// Gives every extension its storage identity. A failure leaves it out, as before.
+priv fn with_identities(path: str, guests: Vec<std.json.Value>, store: std.json.Value) -> Vec<std.json.Value> needs { std.sys.Fs, std.sys.Random, Host } {
+    let ids = section(store, "storageIds")
+    let missing = false
+    for guest in guests { if !has(ids, text(guest, "id")) { missing = true } }
+    if missing {
+        ids = made_identities(path, guests) ?? empty()
+        if ids.len() == 0 { Host.warn("Guest storage identities are temporarily unavailable.") }
+    }
+    let out: Vec<std.json.Value> = []
+    for guest in guests {
+        let row = without(guest, "storedPath")
+        let id = text(guest, "id")
+        out.push(if has(ids, id) { assign(row, "storageId", field(ids, id)) } else { row })
+    }
+    out
+}
+
+priv fn made_identities(path: str, guests: Vec<std.json.Value>) -> Option<std.json.Value> needs { std.sys.Fs, std.sys.Random, Host } {
+    let turn = store_open(path)?
+    let ids = section(turn.store, "storageIds")
+    let out = empty()
+    let changed = false
+    let paths = strings(field(turn.store, "paths"))
+    for guest in guests {
+        let id = text(guest, "id")
+        if text(guest, "source") != "bundled" && !paths.contains(text(guest, "storedPath")) { continue }
+        if !has(ids, id) {
+            ids = assign(ids, id, .Str(new_uuid() ?? ""))
+            changed = true
+        }
+        out = assign(out, id, field(ids, id))
+    }
+    if !store_close(turn, if changed { .Some(assign(turn.store, "storageIds", ids)) } else { .None }) { return .None }
+    .Some(out)
+}
+
+// An installation from before the store knew which extension each folder holds.
+pub fn pin_legacy(path: str) -> bool needs { std.sys.Fs, std.sys.Random, Host } {
+    let .Some(turn) = store_open(path) else { return false }
+    let owners = section(turn.store, "installedIds")
+    let before = owners.len()
+    let claims: Vec<(str, str)> = []
+    for root in strings(field(turn.store, "paths")) {
+        if has(owners, root) { continue }
+        let registered = text(field(section(turn.store, "portableSources"), root), "id")
+        if !registered.is_empty() {
+            owners = assign(owners, root, .Str(registered))
+            continue
+        }
+        let .Some(raw) = read_text("$root/package.json") else { continue }
+        if ocmanifest.parse(raw, .None) is .Ok { parsed } {
+            claims.push((text(field(field(field(parsed, "manifest"), "contributes"), "panel"), "id"), root.clone()))
+        }
+    }
+    let taken: Vec<str> = []
+    for root in names(owners) { taken.push(text(owners, root)) }
+    for (id, root) in claims {
+        let same: u64 = 0
+        for other in claims { if other.0 == id { same += 1 } }
+        if same == 1 && !taken.contains(id) { owners = assign(owners, root, .Str(id.clone())) }
+    }
+    store_close(turn, if owners.len() > before { .Some(assign(turn.store, "installedIds", owners)) } else { .None })
+}

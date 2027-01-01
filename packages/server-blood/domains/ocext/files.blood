@@ -1,0 +1,102 @@
+namespace ocext
+
+pub fn real(path: str) -> Option<str> needs { std.sys.Fs } {
+    if path.is_empty() { return .None }
+    .Some(std.sys.Fs.resolve(path) ?? return .None)
+}
+
+// What stands at a path after its links are followed.
+pub fn stat_of(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    .Some(std.sys.Fs.stat(real(path)?) ?? return .None)
+}
+
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs } { stat_of(path) is .Some(st) && st.kind == .Dir }
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } { stat_of(path) is .Some(st) && st.kind == .File }
+pub fn exists(path: str) -> bool needs { std.sys.Fs } { stat_of(path).is_some() }
+
+// fs.readFile(path, 'utf8'): bytes that are no text turn into replacement characters.
+pub fn read_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) ?? return .None
+    .Some(std.text.from_utf8_lossy(bytes.view_of()))
+}
+
+pub fn inside(root: str, path: str) -> bool { path.starts_with("$root/") }
+
+pub fn within(root: str, path: str) -> bool { path == root || inside(root, path) }
+
+// A file of a package by its relative path, .None when it is missing or leads outside.
+pub fn asset_path(root: str, relative: str) -> Option<str> needs { std.sys.Fs } {
+    if relative.contains("\0") || relative.contains("\\") || relative.contains("://") { return .None }
+    for part in relative.split("/") { if part.is_empty() || part == "." || part == ".." { return .None } }
+    let base = real(root)?
+    let found = real("$base/$relative")?
+    if !inside(base, found) || !is_file(found) { return .None }
+    .Some(found)
+}
+
+pub fn content_type(path: str) -> str {
+    let low = std.text.ascii_lower_str(path)
+    let name = base_of(low)
+    let dot = name.rfind(".") ?? return ""
+    if dot == 0 { return "" }
+    match name[dot..name.len()].clone() {
+        ".html" => "text/html; charset=utf-8",
+        ".js" => "text/javascript; charset=utf-8",
+        ".css" => "text/css; charset=utf-8",
+        ".svg" => "image/svg+xml",
+        ".json" => "application/json",
+        ".png" => "image/png",
+        _ => "",
+    }
+}
+
+pub fn digest_text(s: str) -> str { digest_bytes(std.bytes.of_str(s).view_of()) }
+pub fn digest_bytes(b: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(b)) }
+
+// The digest of every file of a package, .None when it holds something else than files and folders.
+pub fn package_digest(root: str) -> Option<str> needs { std.sys.Fs } {
+    let all = std.bytes.Bytes.new()
+    if !digest_folder(root, "", mut all) { return .None }
+    .Some(digest_bytes(all.view_of()))
+}
+
+priv fn digest_folder(root: str, relative: str, mut all: std.bytes.Bytes) -> bool needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(if relative.is_empty() { root } else { "$root/$relative" }) ?? return false
+    let found: Map<str, bool> = Map.new()
+    let rows: Vec<str> = []
+    for entry in entries {
+        if relative.is_empty() && entry.name == ".git" { continue }
+        if entry.kind != .Dir && entry.kind != .File { return false }
+        rows.push(entry.name.clone())
+        found.insert(entry.name.clone(), entry.kind == .Dir)
+    }
+    js_sort(mut rows)
+    for name in rows {
+        let child = if relative.is_empty() { name.clone() } else { "$relative/$name" }
+        if found.lookup(name) == .Some(true) {
+            if !digest_folder(root, child, mut all) { return false }
+            continue
+        }
+        let bytes = std.sys.Fs.read("$root/$child") ?? return false
+        all.push_str(list([.Str(child.clone()), .Str(digest_bytes(bytes.view_of()))]).encode())
+    }
+    true
+}
+
+// Writes a file the way the old server does: a new private file beside it, then a rename.
+pub fn write_private(path: str, text: str, suffix: str) -> bool needs { std.sys.Fs } {
+    let temporary = "$path.$suffix"
+    let done = put_new(temporary, text, 0o600) && (try std.sys.Fs.rename(temporary, path)).is_ok()
+    if !done { std.sys.Fs.remove(temporary) ?? () }
+    done
+}
+
+pub fn put_new(path: str, text: str, mode: u32) -> bool needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode) ?? return false
+    let wrote = (try std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())).is_ok()
+    (try std.sys.Fs.close(move fd)).is_ok() && wrote
+}
+
+pub fn folder_of(path: str) -> str { std.path.parent(path) ?? "" }
+
+pub fn base_of(path: str) -> str { std.path.file_name(path) ?? "" }

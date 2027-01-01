@@ -1,0 +1,146 @@
+namespace ocext
+
+priv struct Version { core: Vec<f64>, pre: Vec<str> }
+
+priv fn version_of(raw: str) -> Option<Version> {
+    let s = occonfig.js_trim(raw)
+    let plus = s.find("+") ?? s.len()
+    if plus < s.len() && (plus + 1 == s.len() || !worded(s[plus + 1..s.len()].clone(), ".-") || s[plus..s.len()].clone().contains("_")) { return .None }
+    let bare = s[0..plus].clone()
+    let dash = bare.find("-") ?? bare.len()
+    let pre: Vec<str> = []
+    if dash < bare.len() {
+        let tail = bare[dash + 1..bare.len()].clone()
+        if tail.is_empty() || !worded(tail, ".-") || tail.contains("_") { return .None }
+        pre = tail.split(".")
+    }
+    let core: Vec<f64> = []
+    for part in bare[0..dash].clone().split(".") {
+        if !digits(part) { return .None }
+        core.push(std.num.parse_f64(part) ?? return .None)
+    }
+    if core.len() == 3 { .Some(Version { core, pre }) } else { .None }
+}
+
+// -1, 0 or 1, .None when either is no version.
+pub fn compare_versions(a: str, b: str) -> Option<i32> {
+    let left = version_of(a)?
+    let right = version_of(b)?
+    for i in 0..3 { if left.core[i] != right.core[i] { return .Some(if left.core[i] < right.core[i] { -1 } else { 1 }) } }
+    if left.pre.is_empty() || right.pre.is_empty() {
+        return .Some(if left.pre.is_empty() && right.pre.is_empty() { 0 } else if left.pre.is_empty() { 1 } else { -1 })
+    }
+    for i in 0..std.num.min(left.pre.len(), right.pre.len()) {
+        let (x, y) = (left.pre[i].clone(), right.pre[i].clone())
+        if digits(x) && digits(y) {
+            let (m, n) = (std.num.parse_f64(x) ?? 0.0, std.num.parse_f64(y) ?? 0.0)
+            if m != n { return .Some(if m < n { -1 } else { 1 }) }
+        } else if digits(x) { return .Some(-1) }
+        else if digits(y) { return .Some(1) }
+        else if x != y { return .Some(if js_before(x, y) { -1 } else { 1 }) }
+    }
+    .Some(if left.pre.len() == right.pre.len() { 0 } else if left.pre.len() < right.pre.len() { -1 } else { 1 })
+}
+
+pub struct Checked { pub version: str = "", pub error: str = "", pub available: bool = false }
+
+priv fn remote_manifest(place: Place, origin: std.json.Value) -> Result<str, str> needs { std.sys.Fs, std.sys.Random, Host } {
+    let scratch = "${place.temp}/openchamber-update-check-${random_hex(8)}"
+    std.sys.Fs.create_dir_mode(scratch, 0o700) ?? return .Err("fetch-failed")
+    let result = remote_read(scratch, origin)
+    std.sys.Fs.remove_tree(scratch) ?? Host.warn("[guests] Could not remove ${base_of(scratch)}")
+    result
+}
+
+priv fn joined_args(a: Vec<str>, b: Vec<str>) -> Vec<str> {
+    let out = a.clone()
+    for item in b { out.push(item.clone()) }
+    out
+}
+
+priv fn remote_read(scratch: str, origin: std.json.Value) -> Result<str, str> needs { std.sys.Random, Host } {
+    let url = text(origin, "url")
+    let identity = text(origin, "gitIdentityId")
+    let name = "update-${random_hex(16)}"
+    let repo: Vec<str> = ["--git-dir", scratch.clone()]
+    if !Host.git(joined_args(repo, ["init", "--quiet", "--bare", "--template="]), 20000).ok || !Host.git(joined_args(repo, ["remote", "add", "--", name.clone(), url.clone()]), 20000).ok { return .Err("fetch-failed") }
+    let wanted = text(origin, "ref")
+    let net: Vec<str> = ["-c", "protocol.version=2", "--git-dir", scratch.clone()]
+    let fetched = Host.git_network(url, identity, joined_args(net, ["fetch", "--quiet", "--no-tags", "--depth", "1", "--filter=blob:none", "--", name.clone(), if wanted.is_empty() { "HEAD" } else { wanted }]), 20000) ?? return .Err("fetch-failed")
+    if !fetched.ok { return .Err("fetch-failed") }
+    let listed = Host.git(joined_args(repo, ["ls-tree", "FETCH_HEAD", "--", "package.json"]), 20000)
+    let row = listed.out.trim()
+    if !listed.ok || !row.ends_with("\tpackage.json") { return .Err("invalid-manifest") }
+    let parts = row[0..row.len() - 13].clone().split(" ")
+    if parts.len() != 3 || !digits(parts[0]) || parts[1] != "blob" { return .Err("invalid-manifest") }
+    let shown = Host.git_network(url, identity, joined_args(net, ["cat-file", "blob", parts[2].clone()]), 20000) ?? return .Err("fetch-failed")
+    if shown.ok { .Ok(shown.out.clone()) } else { .Err("fetch-failed") }
+}
+
+pub fn check_update(place: Place, guest: std.json.Value) -> Checked needs { std.sys.Fs, std.sys.Random, Host } {
+    if text(guest, "version").is_empty() { return Checked { error: "invalid-manifest" } }
+    let raw = match remote_manifest(place, field(guest, "gitOrigin")) { .Ok(raw) => raw, .Err(error) => return Checked { error } }
+    let .Ok { parsed } = ocmanifest.parse(raw, .None) else { return Checked { error: "invalid-manifest" } }
+    let next = text(parsed, "version")
+    if next.is_empty() { return Checked { error: "invalid-manifest" } }
+    let .Some(order) = compare_versions(text(guest, "version"), next) else { return Checked { error: "invalid-manifest" } }
+    Checked { version: next, available: order < 0 }
+}
+
+// Whether the checkout still is what the check or the update started from.
+pub fn checkout_unchanged(place: Place, guest: std.json.Value) -> bool needs { std.sys.Fs } {
+    let .Some(store) = read_store(place.file) else { return false }
+    let root = text(guest, "packageRoot")
+    let origin = field(guest, "gitOrigin")
+    let saved = field(section(store, "gitOrigins"), root)
+    if !strings(field(store, "paths")).contains(root) || text(section(store, "sources"), root) != "git" { return false }
+    for key in ["url", "ref", "gitIdentityId"] { if text(saved, key) != text(origin, key) { return false } }
+    let .Some(raw) = read_text("$root/package.json") else { return false }
+    let .Ok { parsed } = ocmanifest.parse(raw, .None) else { return false }
+    text(field(field(field(parsed, "manifest"), "contributes"), "panel"), "id") == text(guest, "id") && text(parsed, "version") == text(guest, "version")
+}
+
+// Replaces the checkout by what was cloned into `staging`. Empty when done, else the code and the version needed.
+pub fn apply_update(place: Place, mut memory: Memory, guest: std.json.Value, staging: str) -> (str, str)
+    needs { std.sys.Fs, std.sys.Random, Host } {
+    let id = text(guest, "id")
+    let origin = field(guest, "gitOrigin")
+    let staged = unwrap_root(staging)
+    let next = match inspect(staged, place.version, true) {
+        .Guest { guest: row } => row,
+        .Refused { code, required, .. } => return (code, required),
+    }
+    if text(next, "id") != id { return ("invalid-manifest", "") }
+    if !blocked_by_policy(next, "git", text(origin, "url"), place.policy).is_empty() { return ("enterprise-mode", "") }
+    let token = take_checkouts(place)
+    if token.is_empty() { return ("swap-failed", "") }
+    let done = swap_in(place, mut memory, guest, staged)
+    give_checkouts(place, token)
+    (if done { "" } else { "swap-failed" }, "")
+}
+
+priv fn swap_in(place: Place, mut memory: Memory, guest: std.json.Value, staged: str) -> bool needs { std.sys.Fs, std.sys.Random, Host } {
+    if !checkout_unchanged(place, guest) { return false }
+    let id = text(guest, "id")
+    let root = text(guest, "packageRoot")
+    let origin = field(guest, "gitOrigin")
+    let portable = git_source(staged, text(origin, "url"), text(origin, "ref"))
+    let .Some(turn) = store_open(place.file) else { return false }
+    let saved = field(section(turn.store, "portableSources"), root)
+    if !store_close(turn, if saved.is_object() { .Some(put(turn.store, "portableSources", root, assign(saved, "pinPending", .Bool(true)))) } else { .None }) { return false }
+    Host.stop(id)
+    let swapped = swap_checkout(place, id, root, staged)
+    let old = detached(place)
+    memory.forget()
+    if !swapped {
+        if portable.is_object() { let _ = repair_pins(place) }
+        discard(old)
+        return false
+    }
+    if portable.is_object() {
+        let .Some(last) = store_open(place.file) else { return false }
+        if !store_close(last, .Some(pinned(last.store, root, id, portable))) { return false }
+    }
+    discard(old)
+    true
+}
