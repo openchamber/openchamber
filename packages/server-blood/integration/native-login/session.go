@@ -189,8 +189,12 @@ type loginChannel struct {
 
 // The status is 0 when the service did not answer.
 func loginDial(parent context.Context, api, token string) (*loginChannel, int) {
+	return loginDialWithin(parent, api, token, 5*time.Second)
+}
+
+func loginDialWithin(parent context.Context, api, token string, limit time.Duration) (*loginChannel, int) {
 	ctx, cancel := context.WithCancel(parent)
-	timeout := time.AfterFunc(5*time.Second, cancel)
+	timeout := time.AfterFunc(limit, cancel)
 	defer timeout.Stop()
 	req, err := http.NewRequestWithContext(ctx, "GET", api+"/v1/account/channel", nil)
 	if err != nil {
