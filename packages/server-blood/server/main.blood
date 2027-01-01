@@ -168,7 +168,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 if config.place_enabled { space_loop(config,pages) }
             }
             let pushes = fork { provide { NativeOffers } { push_loop(config,queue,bells) } }
-            let assistance = fork { assist_loop(config, queue, bells) }
+            let assistance = fork { assist_loop(config, pages, queue, bells) }
             let turns = fork { turn_loop(config, pages, queue, bells) }
             let modes = fork { mode_loop(config, pages, queue, links, bells) }
             let goals = fork { goal_loop(config, pages, queue, bells) }

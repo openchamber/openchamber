@@ -134,8 +134,8 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
   };
   for (const place of ['project', 'other']) put(`${place}/opencode.json`, '{}');
   put('data/settings.json', { projects: ['/p/project', '/p/other'].map((place) => ({ id: idOf(place), path: place, label: place.slice(3), addedAt: 1700000000000 })), activeProjectId: idOf('/p/project'), lastDirectory: '/p/project', ...scene.settings });
-  for (const [name, content] of Object.entries(scene.files ?? {})) put(name, content);
   const stub = startOpenCode(['/p/project', '/p/other']);
+  for (const [name, content] of Object.entries(scene.files ?? {})) put(name, typeof content === 'string' ? content : JSON.stringify(content, null, 2).replace(':STUB/', `:${stub.port}/`));
   for (const act of scene.chats ?? []) stub.control(act);
   // Both servers start OpenCode themselves. What they start is a door to the stand-in, which outlives it as saved chats do.
   const door = scene.bundled !== false ? 'bin/opencode-server/serve.mjs' : 'bin/opencode';
