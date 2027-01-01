@@ -517,7 +517,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             }
         }
         if ext_route(meta.route_id) && ext_open(config) {
-            let said = ext_request(req, meta, config, pages, builtins, scm_env, linear_config, queue)
+            let said = ext_request(req, meta, config, pages, builtins, scm_env, linear_config, queue, reports)
             provide { std.sys.Env.Fixed(scm_env.clone()) } { forge_guests_gone(config, home, pages, scm_env) }
             return .Reply(said)
         }

@@ -1131,12 +1131,22 @@ func outsideFetch(life context.Context, q outsideRequest, sent []byte) (outsideR
 		tr.Proxy = http.ProxyURL(via)
 	}
 	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+	client := &http.Client{Transport: tr, CheckRedirect: func(next *http.Request, via []*http.Request) error {
 		if !q.Follow {
 			return http.ErrUseLastResponse
 		}
 		if len(via) > 20 {
 			return errors.New("redirect count exceeded")
+		}
+		// As fetch does: another scheme, host or port gets no credentials, nor does anything after it.
+		away := !sameOrigin(next.URL, u)
+		for _, hop := range via {
+			away = away || !sameOrigin(hop.URL, u)
+		}
+		if away {
+			for _, name := range []string{"Authorization", "Cookie", "Proxy-Authorization"} {
+				next.Header.Del(name)
+			}
 		}
 		return nil
 	}}
