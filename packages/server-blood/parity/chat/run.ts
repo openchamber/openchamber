@@ -1,4 +1,5 @@
 // Plays the scenes of `scenes/` and compares two servers.
+//   --group knowledge plays the scenes of that folder, sessions without it
 //   bun chat/run.ts twice  <old checkout>                    the old server against itself: what differs is noise
 //   bun chat/run.ts record <old checkout> <cases.jsonl>      writes what the old server did
 //   bun chat/run.ts check  <old checkout> <cases.jsonl> <server binary>
@@ -7,11 +8,15 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Json } from '../model.ts';
+import { openWorld } from '../world.ts';
 import { play, show, type Ask, type Scene, type Transcript } from './play.ts';
 
 const args = process.argv.slice(2);
 const option = (name: string) => { const at = args.indexOf(`--${name}`); return at < 0 ? undefined : args.splice(at, 2)[1]; };
 const only = new RegExp(option('only') ?? '');
+const group = option('group') ?? 'sessions';
+const [folder, number] = ({ sessions: ['scenes', '06 '], knowledge: ['knowledge', '07 '] } as Record<string, [string, string]>)[group] ?? [];
+if (!folder || !number) throw new Error(`No scenes for ${group}`);
 const jobs = Number(option('jobs') ?? 6);
 const out = option('out');
 const acceptedPath = option('accepted');
@@ -20,8 +25,8 @@ const [mode = '', old = '', casesPath = '', binary = ''] = args;
 if (!['twice', 'record', 'check'].includes(mode) || !old || (mode !== 'twice' && !casesPath) || (mode === 'check' && !binary)) throw new Error('Usage: see the head of chat/run.ts');
 
 const scenes: Scene[] = [];
-for (const file of readdirSync(path.join(import.meta.dir, 'scenes')).filter((name) => name.endsWith('.ts')).sort()) {
-  const { scenes: some } = await import(path.join(import.meta.dir, 'scenes', file)) as { scenes: Scene[] };
+for (const file of readdirSync(path.join(import.meta.dir, folder)).filter((name) => name.endsWith('.ts')).sort()) {
+  const { scenes: some } = await import(path.join(import.meta.dir, folder, file)) as { scenes: Scene[] };
   scenes.push(...some);
 }
 const twins = scenes.map((scene) => scene.id).filter((id, i, all) => all.indexOf(id) !== i);
@@ -78,6 +83,7 @@ export function compare(a: Transcript, b: Transcript): string[] {
   lines('sent', a.sent.map(bare), b.sent.map(bare), found);
   lines('mark', a.marks, b.marks, found);
   lines('read', a.reads, b.reads, found);
+  lines('asked', a.asked ?? [], b.asked ?? [], found);
   for (const name of new Set([...Object.keys(a.sockets), ...Object.keys(b.sockets)])) lines(`socket ${name}`, a.sockets[name] ?? [], b.sockets[name] ?? [], found);
   return found;
 }
@@ -91,7 +97,7 @@ const wrong: string[] = [];
 // Addresses of the group, as the list of the old server names them.
 type Row = { asked: number; scenes: Set<string>; roles: Set<string>; wrong: number; accepted: number };
 const requests = new Map<string, Row>();
-const routes = readFileSync(path.join(import.meta.dir, '../../lab/routes/old-server.tsv'), 'utf8').split('\n').map((line) => line.split('\t')).filter((cells) => cells[0]?.startsWith('06 '))
+const routes = readFileSync(path.join(import.meta.dir, '../../lab/routes/old-server.tsv'), 'utf8').split('\n').map((line) => line.split('\t')).filter((cells) => cells[0]?.startsWith(number))
   .map(([, method = '', where = '']) => ({ name: `${method} ${where}`, method: method === 'WS' ? 'GET' : method, fixed: !where.includes('{'), test: new RegExp(`^${where.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{[^}]*\}/g, '[^/]+')}/?$`) }))
   .sort((a, b) => Number(b.fixed) - Number(a.fixed));
 const asks = (step: Scene['steps'][number] | undefined): Ask[] => (!step ? [] : 'together' in step ? step.together : 'path' in step ? [step as Ask] : []);
@@ -105,14 +111,16 @@ const row = (ask: Ask): Row => {
 };
 const todo = [...chosen];
 let played = 0;
-await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async () => {
+const world = chosen.some((scene) => scene.world) && (mode !== 'check' || binary) ? await openWorld(Math.min(jobs, chosen.length)) : undefined;
+await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async (_, worker) => {
+  const outside = world && { world, number: worker };
   for (let scene = todo.shift(); scene; scene = todo.shift()) {
     try {
-      const first = mode === 'check' ? recorded.get(scene.id) : await play(scene, old, '');
+      const first = mode === 'check' ? recorded.get(scene.id) : await play(scene, old, '', outside);
       if (!first) { wrong.push(`${scene.id}\tnot recorded`); continue; }
       played += 1;
       if (mode === 'record') { recorded.set(scene.id, first); continue; }
-      const second = await play(scene, old, mode === 'check' ? binary : '');
+      const second = await play(scene, old, mode === 'check' ? binary : '', outside);
       const mine = accepted.get(scene.id) ?? [];
       const found = compare(first, second);
       for (const item of found) if (!mine.includes(item)) wrong.push(`${scene.id}\t${item}`);
@@ -123,6 +131,7 @@ await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async ()
     } catch (error) { wrong.push(`${scene.id}\tbroke: ${String((error as Error).message).slice(0, 1200)}`); }
   }
 }));
+world?.stop();
 if (mode === 'record') writeFileSync(casesPath, `${[...recorded.values()].filter((item) => scenes.some((scene) => scene.id === item.scene)).sort((a, b) => (a.scene < b.scene ? -1 : 1)).map((item) => JSON.stringify(item)).join('\n')}\n`);
 wrong.sort();
 if (reportPath) {

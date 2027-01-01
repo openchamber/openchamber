@@ -1,0 +1,468 @@
+namespace server
+
+// What the lists show about pull requests, issues and discussions of any
+// repository the signed-in account of a host can read.
+priv struct CardAccount { auth: str, oauth: bool = false }
+
+// Until when a GitHub host asked to be left alone, in milliseconds.
+priv struct CardPauses { hosts: Map<str,u64> = Map.new() }
+
+priv fn card_account(config: Access, batch: octracked.Batch) -> Option<CardAccount>
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    let b = ScmBinding { provider: batch.provider.clone(), instance: batch.instance.clone(), accountId: batch.account.clone(),
+        repositoryId: "", primaryRemote: "", bindingRevision: 0, directory: config.root.clone(), owner: "", repo: "" }
+    let grant = card_stored(config,b)?
+    if grant.cli.is_some() { grant = card_signed(config,grant)? }
+    else if !grant.renewal.is_empty() && card_renew(config,b.instance,grant.renewal) { grant = card_stored(config,b)? }
+    if b.provider == "gitlab" { return .Some(CardAccount { auth: grant.token.clone(), oauth: !grant.renewal.is_empty() || grant.cli.is_some() }) }
+    .Some(CardAccount { auth: if b.provider == "gerrit" { sa_authorization("gerrit",grant.login,grant.token)? } else { "token ${grant.token}" } })
+}
+
+priv fn card_ask(move request: http.ClientRequest) -> Option<http.ClientResponse> needs { http.Client } {
+    let res = http.Client.execute(request.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+        total_ms: 30000, connect_ms: 10000, headers_ms: 30000
+    })) ?? return .None
+    .Some(move res)
+}
+
+priv fn card_live(config: Access, batch: octracked.Batch, mut pauses: CardPauses) -> octracked.Response
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    let account = card_account(config,batch) ?? return .Disconnected
+    match batch.provider {
+        "github" => card_hub(batch,account,mut pauses),
+        "gitlab" | "gitea" | "forgejo" | "gerrit" => card_forge(batch,account),
+        _ => .Disconnected,
+    }
+}
+
+priv const CARD_PULL: str = "\n  number\n  title\n  state\n  isDraft\n  mergeable\n  mergeStateStatus\n  isInMergeQueue\n  mergeQueueEntry { state position }\n  autoMergeRequest { enabledAt mergeMethod }\n  headRefOid\n  headRefName\n  headRepository { nameWithOwner }\n  baseRefName\n  comments { totalCount }\n  reviews { totalCount }\n  commits(last: 1) {\n    nodes {\n      commit {\n        statusCheckRollup {\n          contexts(first: 100) {\n            nodes {\n              __typename\n              ... on CheckRun {\n                databaseId\n                name\n                status\n                conclusion\n                startedAt\n                checkSuite { app { databaseId } }\n              }\n              ... on StatusContext {\n                context\n                state\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n"
+priv const CARD_REMOVAL: str = "\n  timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {\n    nodes { ... on RemovedFromMergeQueueEvent { id createdAt reason } }\n  }\n"
+
+priv struct CardAsked { kind: str, item: octracked.Thread }
+
+priv fn card_question(part: Vec<CardAsked>, removals: bool) -> str {
+    let declared: Vec<str> = []
+    let chosen: Vec<str> = []
+    let values = std.json.object()
+    let kinds: Set<str> = Set.new()
+    for i in 0..part.len() {
+        let t = part[i].item
+        let _ = kinds.insert(part[i].kind.clone())
+        values.push("o$i",.Str(t.owner.clone()))
+        values.push("n$i",.Str(t.repo.clone()))
+        values.push("p$i",std.json.Value.from_u64(t.number))
+        declared.push("$$o$i: String!, $$n$i: String!, $$p$i: Int!")
+        let field = match part[i].kind {
+            "issue" => "issue(number: $$p$i) { ...IssueSummary }",
+            "discussion" => "discussion(number: $$p$i) { ...DiscussionSummary }",
+            _ => if removals && t.queue_removal {
+                "pullRequest(number: $$p$i) { ...PrSummary } queueRemoval: pullRequest(number: $$p$i) {$CARD_REMOVAL}"
+            } else { "pullRequest(number: $$p$i) { ...PrSummary }" },
+        }
+        chosen.push("a$i: repository(owner: $$o$i, name: $$n$i) { $field }")
+    }
+    let parts: Vec<str> = []
+    if kinds.contains("pull") { parts.push("fragment PrSummary on PullRequest {$CARD_PULL}") }
+    if kinds.contains("issue") { parts.push("fragment IssueSummary on Issue {\n  number\n  title\n  state\n  stateReason\n}") }
+    if kinds.contains("discussion") { parts.push("fragment DiscussionSummary on Discussion {\n  number\n  title\n  closed\n  stateReason\n  isAnswered\n}") }
+    let query = "query(${std.text.join(declared,", ")}) {\n${std.text.join(chosen,"\n")}\n}\n${std.text.join(parts,"\n")}"
+    "{\"query\":${std.json.encode(query)},\"variables\":${values.finish().encode()}}"
+}
+
+priv enum CardAnswer { Data { doc: std.json.Value, errors: std.json.Value }, Gone, Away }
+
+priv fn card_pause(mut pauses: CardPauses, host: str, res: http.ClientResponse) needs { std.sys.Clock } {
+    let now = machine_time()
+    let wait: u64 = 60000
+    let after = std.num.parse_u64(res.header("retry-after") ?? "") ?? 0
+    let reset = (std.num.parse_u64(res.header("x-ratelimit-reset") ?? "") ?? 0) * 1000
+    if after > 0 { wait = after * 1000 } else if reset > now { wait = reset - now }
+    let until = now + std.num.min(wait,900000)
+    if until > (pauses.hosts.lookup(host) ?? 0) { pauses.hosts.insert(host.clone(),until) }
+}
+
+priv fn card_told(host: str, account: CardAccount, part: Vec<CardAsked>, removals: bool, mut pauses: CardPauses) -> CardAnswer
+    needs { std.sys.Clock, http.Client } {
+    let url = if host == "github.com" { "https://api.github.com/graphql" } else { "https://$host/api/graphql" }
+    let ask = http.ClientRequest.post(url).with_json_body(card_question(part,removals))
+    ask = ask.with_header("Authorization",account.auth) ?? return .Away
+    ask = ask.with_header("User-Agent","OpenChamber") ?? return .Away
+    let res = card_ask(move ask) ?? return .Away
+    if res.status == 401 { return .Gone }
+    let doc = std.json.Value.parse_bytes(res.body) ?? .Null
+    let limited = res.status == 429 || (res.status == 403 && (res.header("x-ratelimit-remaining") == .Some("0") ||
+        res.header("retry-after").is_some() || std.text.ascii_lower_str(field_text(doc,"message")).contains("rate limit")))
+    let errors = doc.get("errors") ?? .Null
+    let rejected = res.status == 200 && errors.is_array()
+    if rejected {
+        for i in 0..errors.len() { if field_text(errors.at(i) ?? .Null,"type") == "RATE_LIMITED" { limited = true } }
+    }
+    if limited {
+        card_pause(mut pauses,host,res)
+        return .Away
+    }
+    let data = doc.get("data") ?? .Null
+    if res.status == 200 && data.is_object() { return .Data { doc: data, errors } }
+    let asks = false
+    for row in part { if row.item.queue_removal { asks = true } }
+    if removals && asks && (rejected || res.status == 502 || res.status == 504) { return card_told(host,account,part,false,mut pauses) }
+    .Away
+}
+
+priv fn card_hub(batch: octracked.Batch, account: CardAccount, mut pauses: CardPauses) -> octracked.Response
+    needs { std.sys.Clock, http.Client } {
+    let host = if batch.instance.is_empty() { "github.com" } else { batch.instance.clone() }
+    if machine_time() < (pauses.hosts.lookup(host) ?? 0) { return .Unavailable(.None) }
+    let asked: Vec<CardAsked> = []
+    for t in batch.pulls { asked.push(CardAsked { kind: "pull", item: t.clone() }) }
+    for t in batch.issues { asked.push(CardAsked { kind: "issue", item: t.clone() }) }
+    for t in batch.discussions { asked.push(CardAsked { kind: "discussion", item: t.clone() }) }
+    let out = octracked.Summaries {}
+    let at: u64 = 0
+    while at < asked.len() {
+        let part = asked.slice(at,std.num.min(at + 25,asked.len()))
+        at += 25
+        match card_told(host,account,part,true,mut pauses) {
+            .Gone => return .Disconnected,
+            .Away => return .Unavailable(.None),
+            .Data { doc, errors } => {
+                for i in 0..part.len() {
+                    let repo = doc.get("a$i") ?? .Null
+                    let t = part[i].item
+                    match part[i].kind {
+                        "issue" => if card_hub_issue(t,repo.get("issue") ?? .Null) is .Some(row) { out.issues.push(row) },
+                        "discussion" => if card_hub_discussion(t,repo.get("discussion") ?? .Null) is .Some(row) { out.discussions.push(row) },
+                        _ => if card_hub_pull(t,repo.get("pullRequest") ?? .Null,repo.get("queueRemoval") ?? .Null,"a$i",errors) is .Some(row) { out.pulls.push(row) },
+                    }
+                }
+            },
+        }
+    }
+    .Ok(move out)
+}
+
+priv fn card_named(t: octracked.Thread, raw: std.json.Value, kind: str) -> Option<std.json.ObjectBuilder> {
+    if card_number(raw,"number") != .Some(t.number) || !(raw.get("title") ?? .Null).is_str() { return .None }
+    let out = std.json.object()
+    out.push("owner",.Str(t.owner.clone()))
+    out.push("repo",.Str(t.repo.clone()))
+    out.push("number",std.json.Value.from_u64(t.number))
+    if kind != "pull" { out.push("title",raw.get("title") ?? .Null) }
+    .Some(out)
+}
+
+priv fn card_textual(raw: std.json.Value, key: str) -> bool {
+    let value = raw.get(key) ?? return false
+    value.is_null() || value.is_str()
+}
+
+priv fn card_hub_issue(t: octracked.Thread, raw: std.json.Value) -> Option<std.json.Value> {
+    let out = card_named(t,raw,"issue")?
+    let state = field_text(raw,"state")
+    if (state != "OPEN" && state != "CLOSED") || !card_textual(raw,"stateReason") { return .None }
+    out.push("state",.Str(if state == "OPEN" { "open" } else {
+        match field_text(raw,"stateReason") { "DUPLICATE" => "duplicate", "NOT_PLANNED" => "not_planned", _ => "completed" }
+    }))
+    .Some(out.finish())
+}
+
+priv fn card_hub_discussion(t: octracked.Thread, raw: std.json.Value) -> Option<std.json.Value> {
+    let out = card_named(t,raw,"discussion")?
+    let closed = (raw.get("closed") ?? .Null).as_bool()?
+    let answered = raw.get("isAnswered") ?? return .None
+    if !card_textual(raw,"stateReason") || !(answered.is_null() || answered is .Bool(_)) { return .None }
+    out.push("state",.Str(if !closed { "open" } else {
+        match field_text(raw,"stateReason") { "OUTDATED" => "outdated", "DUPLICATE" => "duplicate", _ => "resolved" }
+    }))
+    out.push("answered",answered)
+    .Some(out.finish())
+}
+
+// None for a run or status GitHub would never send.
+priv fn card_hub_checks(nodes: std.json.Value) -> Option<std.json.Value> {
+    let c = CardCounts {}
+    let runs = Map.new<str,std.json.Value>()
+    for i in 0..nodes.len() {
+        let row = nodes.at(i) ?? return .None
+        if field_text(row,"__typename") == "StatusContext" {
+            if !(row.get("context") ?? .Null).is_str() || !(row.get("state") ?? .Null).is_str() { return .None }
+            match field_text(row,"state") {
+                "SUCCESS" => { c.passed += 1 },
+                "ERROR" | "FAILURE" => { c.failed += 1 },
+                "PENDING" => { c.pending += 1; c.running += 1 },
+                _ => {},
+            }
+            continue
+        }
+        if field_text(row,"__typename") != "CheckRun" || !(row.get("name") ?? .Null).is_str() || !(row.get("status") ?? .Null).is_str() ||
+            !card_textual(row,"conclusion") || !card_textual(row,"startedAt") || row.get_view("databaseId").is_none() || row.get_view("checkSuite").is_none() { return .None }
+        let app = ((row.get("checkSuite") ?? .Null).get("app") ?? .Null).get("databaseId") ?? .Null
+        let key = "${app.encode()}:${field_text(row,"name")}"
+        if runs.get_view(key) is .Some(old) {
+            let prev = card_started(old) ?? 0
+            let time = card_started(row) ?? 0
+            if prev > time || (prev == time && (card_number(old,"databaseId") ?? 0) >= (card_number(row,"databaseId") ?? 0)) { continue }
+        }
+        runs.insert(key,row)
+    }
+    for key in runs.keys_view() {
+        let row = runs.get_view(key)?
+        let status = field_text(row,"status")
+        match field_text(row,"conclusion") {
+            _ if status == "IN_PROGRESS" => {
+                c.pending += 1
+                c.running += 1
+                let start = field_text(row,"startedAt")
+                if !start.is_empty() && (c.started.is_empty() || start < c.started) { c.started = start }
+            },
+            _ if status == "QUEUED" => { c.pending += 1; c.queued += 1 },
+            "" => { c.pending += 1 },
+            "SUCCESS" | "NEUTRAL" | "SKIPPED" => { c.passed += 1 },
+            _ => { c.failed += 1 },
+        }
+    }
+    .Some(card_counts(c,true))
+}
+
+priv fn card_hub_pull(t: octracked.Thread, raw: std.json.Value, removal: std.json.Value, alias: str, errors: std.json.Value) -> Option<std.json.Value> {
+    let out = card_named(t,raw,"pull")?
+    let state = match field_text(raw,"state") { "OPEN" => "open", "CLOSED" => "closed", "MERGED" => "merged", _ => return .None }
+    let draft = raw.get("isDraft") ?? return .None
+    let commits = (raw.get("commits") ?? .Null).get("nodes") ?? return .None
+    if !(draft is .Bool(_)) || !card_textual(raw,"mergeable") || !card_textual(raw,"mergeStateStatus") || !commits.is_array() ||
+        !(raw.get("headRefOid") ?? .Null).is_str() || !(raw.get("baseRefName") ?? .Null).is_str() { return .None }
+    let rollup = if commits.len() == 0 { std.json.Value.Null } else {
+        ((commits.at(0) ?? .Null).get("commit") ?? .Null).get("statusCheckRollup") ?? return .None
+    }
+    let nodes = if rollup.is_null() { std.json.Value.Null } else {
+        let found = (rollup.get("contexts") ?? .Null).get("nodes") ?? return .None
+        if !found.is_array() { return .None }
+        found
+    }
+    let checks = card_hub_checks(nodes)?
+    out.push("state",.Str(state.clone()))
+    out.push("draft",draft)
+    out.push("title",raw.get("title") ?? .Null)
+    out.push("headSha",raw.get("headRefOid") ?? .Null)
+    out.push("base",raw.get("baseRefName") ?? .Null)
+    out.push("mergeable",match field_text(raw,"mergeable") { "MERGEABLE" => std.json.Value.Bool(true), "CONFLICTING" => .Bool(false), _ => .Null })
+    let merge = field_text(raw,"mergeStateStatus")
+    out.push("mergeableState",if merge.is_empty() { .Null } else { .Str(std.text.ascii_lower_str(merge)) })
+    out.push("isInMergeQueue",.Bool((raw.get("isInMergeQueue") ?? .Null) == .Bool(true)))
+    for (key,names) in [("mergeQueueEntry",["state","position"]),("autoMergeRequest",["enabledAt","mergeMethod"])] {
+        let value = raw.get(key) ?? .Null
+        if value.is_null() { out.push(key,.Null); continue }
+        let kept = std.json.object()
+        for name in names { kept.push(name,value.get(name) ?? return .None) }
+        out.push(key,kept.finish())
+    }
+    out.push("checks",if state == "open" { checks } else { .Null })
+    if !field_text(raw,"headRefName").is_empty() { out.push("head",raw.get("headRefName") ?? .Null) }
+    let from = raw.get("headRepository") ?? .Null
+    if !from.is_null() { out.push("headRepository",from.get("nameWithOwner") ?? return .None) }
+    let comments = card_number(raw.get("comments") ?? .Null,"totalCount")
+    let reviews = card_number(raw.get("reviews") ?? .Null,"totalCount")
+    if comments is .Some(a) && reviews is .Some(b) { out.push("activity",std.json.Value.from_u64(a + b)) }
+    if card_hub_removal(removal,alias,errors) is .Some(last) { out.push("latestQueueRemoval",last) }
+    .Some(out.finish())
+}
+
+// Null when there was none. None when GitHub could not say.
+priv fn card_hub_removal(removal: std.json.Value, alias: str, errors: std.json.Value) -> Option<std.json.Value> {
+    let nodes = (removal.get("timelineItems") ?? .Null).get("nodes") ?? return .None
+    if !nodes.is_array() || nodes.len() > 1 { return .None }
+    let event = nodes.at(0) ?? .Null
+    if nodes.len() == 1 && (field_text(event,"id").is_empty() || (try std.time.parse_rfc3339(field_text(event,"createdAt"))).is_err()) { return .None }
+    let silent = !card_textual(event,"reason")
+    for i in 0..errors.len() {
+        let path = (errors.at(i) ?? .Null).get("path") ?? .Null
+        if path.len() == 0 {
+            if event.is_null() { return .None }
+            continue
+        }
+        let part: Vec<str> = []
+        for at in 0..6 { part.push((path.at(at) ?? .Null).as_str() ?? "") }
+        if part[0] != alias || (path.len() > 1 && part[1] != "queueRemoval") || (path.len() > 2 && part[2] != "timelineItems") { continue }
+        if event.is_null() || part[3] != "nodes" || (path.at(4) ?? .Null).as_u64() != .Some(0) || part[5] != "reason" { return .None }
+        silent = true
+    }
+    if event.is_null() { return .Some(.Null) }
+    let out = std.json.object()
+    out.push("id",event.get("id") ?? .Null)
+    out.push("createdAt",event.get("createdAt") ?? .Null)
+    if !silent { out.push("reason",event.get("reason") ?? .Null) }
+    .Some(out.finish())
+}
+
+// GitLab, Gitea, Forgejo and Gerrit answer one item at a time. An item that
+// cannot be read is left out, a refused account ends the whole read.
+priv fn card_forge_get(batch: octracked.Batch, account: CardAccount, path: str) -> Result<std.json.Value,u16> needs { http.Client } {
+    let ask = http.ClientRequest.get("${batch.instance}$path")
+    let (name,value) = if batch.provider == "gitlab" && !account.oauth { ("PRIVATE-TOKEN",account.auth.clone()) }
+        else if batch.provider == "gitlab" { ("Authorization","Bearer ${account.auth}") } else { ("Authorization",account.auth.clone()) }
+    ask = ask.with_header(name,value) ?? return .Err(0)
+    ask = ask.with_header("Accept","application/json") ?? return .Err(0)
+    ask = ask.with_header("User-Agent","OpenChamber") ?? return .Err(0)
+    let res = card_ask(move ask) ?? return .Err(0)
+    if res.status < 200 || res.status >= 300 { return .Err(res.status) }
+    let body = std.text.from_utf8_slice(res.body) ?? return .Err(0)
+    if batch.provider == "gerrit" { return .Ok(gr_json(body) ?? return .Err(0)) }
+    .Ok(std.json.Value.parse(body) ?? return .Err(0))
+}
+
+priv fn card_part(raw: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out,raw)
+    out
+}
+
+priv fn card_forge(batch: octracked.Batch, account: CardAccount) -> octracked.Response needs { http.Client } {
+    let out = octracked.Summaries {}
+    for issue in [false,true] {
+        if issue && batch.provider == "gerrit" { continue }
+        for t in if issue { batch.issues.clone() } else { batch.pulls.clone() } {
+            let full = if t.owner.is_empty() { t.repo.clone() } else { "${t.owner}/${t.repo}" }
+            let path = match batch.provider {
+                "gitlab" => "/api/v4/projects/${card_part(full)}/${if issue { "issues" } else { "merge_requests" }}/${t.number}",
+                "gerrit" => "/a/changes/${card_part(full)}~${t.number}?o=CURRENT_REVISION&o=SUBMITTABLE",
+                _ => "/api/v1/repos/${card_part(t.owner)}/${card_part(t.repo)}/${if issue { "issues" } else { "pulls" }}/${t.number}",
+            }
+            let raw = match card_forge_get(batch,account,path) {
+                .Ok(doc) => doc.clone(),
+                .Err(401) => return .Unavailable(.None),
+                .Err(_) => continue,
+            }
+            if card_number(raw,match batch.provider { "gitlab" => "iid", "gerrit" => "_number", _ => "number" }).is_none() { continue }
+            if issue { out.issues.push(card_forge_issue(t,raw,batch.provider == "gitlab")); continue }
+            let extra = std.json.Value.Null
+            if batch.provider == "gitlab" {
+                let from = card_number(raw,"source_project_id") ?? 0
+                if field_text(raw,"state") == "merged" && from > 0 && (card_number(raw,"target_project_id") ?? 0) != from {
+                    match card_forge_get(batch,account,"/api/v4/projects/$from") {
+                        .Ok(doc) => { extra = doc.clone() },
+                        .Err(401) => return .Unavailable(.None),
+                        .Err(_) => {},
+                    }
+                }
+            } else if batch.provider != "gerrit" {
+                let sha = field_text(raw.get("head") ?? .Null,"sha")
+                if field_text(raw,"state") == "open" && (raw.get("merged") ?? .Null) != .Bool(true) && !sha.is_empty() {
+                    match card_forge_get(batch,account,"/api/v1/repos/${card_part(t.owner)}/${card_part(t.repo)}/commits/${card_part(sha)}/status?limit=50") {
+                        .Ok(doc) => { extra = doc.clone() },
+                        .Err(401) => return .Unavailable(.None),
+                        .Err(_) => {},
+                    }
+                }
+            }
+            out.pulls.push(match batch.provider {
+                "gitlab" => card_lab_pull(t,raw,field_text(extra,"path_with_namespace")),
+                "gerrit" => card_gerrit_pull(t,raw),
+                _ => card_tea_pull(t,raw,extra),
+            })
+        }
+    }
+    .Ok(move out)
+}
+
+priv fn card_forge_start(t: octracked.Thread, number: u64, title: str) -> std.json.ObjectBuilder {
+    let out = std.json.object()
+    out.push("owner",.Str(t.owner.clone()))
+    out.push("repo",.Str(t.repo.clone()))
+    out.push("number",std.json.Value.from_u64(number))
+    out.push("title",.Str(title.clone()))
+    out
+}
+
+priv fn card_forge_issue(t: octracked.Thread, raw: std.json.Value, lab: bool) -> std.json.Value {
+    let out = card_forge_start(t,card_number(raw,if lab { "iid" } else { "number" }) ?? 0,field_text(raw,"title"))
+    out.push("state",.Str(if field_text(raw,"state") == (if lab { "opened" } else { "open" }) { "open" } else { "completed" }))
+    out.finish()
+}
+
+priv fn card_checks_one(state: str, rows: CardCounts, total: u64) -> std.json.Value {
+    let out = std.json.object()
+    out.push("state",.Str(state.clone()))
+    out.push("total",std.json.Value.from_u64(total))
+    out.push("success",std.json.Value.from_u64(rows.passed))
+    out.push("failure",std.json.Value.from_u64(rows.failed))
+    out.push("pending",std.json.Value.from_u64(rows.pending))
+    out.finish()
+}
+
+priv fn card_lab_pull(t: octracked.Thread, raw: std.json.Value, source: str) -> std.json.Value {
+    let out = card_forge_start(t,card_number(raw,"iid") ?? 0,field_text(raw,"title"))
+    let state = match field_text(raw,"state") { "opened" => "open", "merged" => "merged", _ => "closed" }
+    let conflict = (raw.get("has_conflicts") ?? .Null) == .Bool(true)
+    let ready = field_text(raw,"detailed_merge_status") == "mergeable"
+    let pipeline = field_text(raw.get("head_pipeline") ?? .Null,"status")
+    out.push("state",.Str(state.clone()))
+    out.push("draft",.Bool((raw.get("draft") ?? .Null) == .Bool(true) || (raw.get("work_in_progress") ?? .Null) == .Bool(true)))
+    out.push("mergeable",if conflict { .Bool(false) } else if ready { .Bool(true) } else { .Null })
+    out.push("mergeableState",if conflict { .Str("dirty") } else if ready { .Str("clean") } else { .Null })
+    out.push("checks",if state != "open" || pipeline.is_empty() { .Null } else {
+        match pipeline {
+            "success" | "skipped" => card_checks_one("success",CardCounts { passed: 1 },1),
+            "failed" | "canceled" => card_checks_one("failure",CardCounts { failed: 1 },1),
+            "created" | "waiting_for_resource" | "preparing" | "pending" | "running" | "manual" | "scheduled" => card_checks_one("pending",CardCounts { pending: 1 },1),
+            _ => card_checks_one("unknown",CardCounts {},1),
+        }
+    })
+    for (key,name) in [("sha","headSha"),("source_branch","head"),("target_branch","base")] {
+        if !field_text(raw,key).is_empty() { out.push(name,.Str(field_text(raw,key))) }
+    }
+    let from = card_number(raw,"source_project_id")
+    if from.is_some() && from == card_number(raw,"target_project_id") { out.push("headRepository",.Str("${t.owner}/${t.repo}")) }
+    else if !source.is_empty() { out.push("headRepository",.Str(source.clone())) }
+    if card_number(raw,"user_notes_count") is .Some(n) { out.push("activity",std.json.Value.from_u64(n)) }
+    out.finish()
+}
+
+priv fn card_tea_draft(title: str) -> bool {
+    let name = std.text.ascii_lower_str(title.trim())
+    name.starts_with("wip:") || name.starts_with("[wip]")
+}
+
+priv fn card_tea_pull(t: octracked.Thread, raw: std.json.Value, ci: std.json.Value) -> std.json.Value {
+    let title = field_text(raw,"title")
+    let out = card_forge_start(t,card_number(raw,"number") ?? 0,title)
+    let state = if (raw.get("merged") ?? .Null) == .Bool(true) { "merged" } else if field_text(raw,"state") == "open" { "open" } else { "closed" }
+    let able = raw.get("mergeable") ?? .Null
+    if state != "open" || !(able is .Bool(_)) { able = .Null }
+    out.push("state",.Str(state))
+    out.push("draft",.Bool((raw.get("draft") ?? .Null) == .Bool(true) || card_tea_draft(title)))
+    out.push("mergeableState",if able == .Bool(true) { .Str("clean") } else if able == .Bool(false) { .Str("dirty") } else { .Null })
+    out.push("mergeable",able)
+    let rows = ci.get("statuses") ?? .Null
+    let c = CardCounts {}
+    for i in 0..rows.len() {
+        match field_text(rows.at(i) ?? .Null,"status") {
+            "success" | "skipped" => { c.passed += 1 },
+            "failure" | "error" | "warning" => { c.failed += 1 },
+            "pending" => { c.pending += 1 },
+            _ => {},
+        }
+    }
+    let all = if c.failed > 0 { "failure" } else if c.pending > 0 { "pending" } else if c.passed > 0 { "success" } else { "unknown" }
+    out.push("checks",if rows.len() == 0 { .Null } else { card_checks_one(all,c,rows.len()) })
+    let sha = field_text(raw.get("head") ?? .Null,"sha")
+    if !sha.is_empty() { out.push("headSha",.Str(sha)) }
+    let base = field_text(raw.get("base") ?? .Null,"ref")
+    if !base.is_empty() { out.push("base",.Str(base)) }
+    out.finish()
+}
+
+priv fn card_gerrit_pull(t: octracked.Thread, raw: std.json.Value) -> std.json.Value {
+    let out = card_forge_start(t,card_number(raw,"_number") ?? 0,field_text(raw,"subject"))
+    let state = match field_text(raw,"status") { "NEW" => "open", "MERGED" => "merged", _ => "closed" }
+    let able = raw.get("submittable") ?? .Null
+    if state != "open" || !(able is .Bool(_)) { able = .Null }
+    out.push("state",.Str(state))
+    out.push("draft",.Bool((raw.get("work_in_progress") ?? .Null) == .Bool(true)))
+    out.push("mergeableState",if able == .Bool(true) { .Str("clean") } else if able == .Bool(false) { .Str("blocked") } else { .Null })
+    out.push("mergeable",able)
+    out.push("checks",.Null)
+    let sha = field_text(raw,"current_revision")
+    if hub_sha(sha) { out.push("headSha",.Str(sha)) }
+    if !field_text(raw,"branch").is_empty() { out.push("base",.Str(field_text(raw,"branch"))) }
+    out.finish()
+}

@@ -77,6 +77,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
             fail std.sys.IoError { kind: .Denied, path: "" }
         }
     }
+    identities_start(settings, pages)
     let transport = http.ServerConfig {
         addr,
         port,
@@ -204,6 +205,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                             theme_change.with_mutex { mut pending => pending = true }
                         }
                         settings_look(mut settings_watch, config, pages)
+                        identities_follow(config, pages)
                         next_theme_scan = std.sys.Clock.now() + 1000000000
                     }
                     let clock = std.sys.Clock.now()

@@ -291,9 +291,12 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Post, "/api/git/integrate/continue", 268, write)?
         agent_callback_routes(mut b)?
         owned_routes(mut b)?
-        b.add_with_plan(http.Method.Post, "/api/tracked-items/interest", 871, .Buffer { max_bytes: .Some(131072) })?
-        b.add_with_plan(http.Method.Post, "/api/tracked-items/presence", 872, .Buffer { max_bytes: .Some(131072) })?
-        b.add_with_plan(http.Method.Post, "/api/tracked-items/refresh", 873, .Buffer { max_bytes: .Some(131072) })?
+        b.add(http.Method.Post, "/api/tracked-items/interest", 871, http.RoutePolicy { max_body: .Some(WEB_WIRE), body_plan: .Buffer { max_bytes: .Some(WEB_WIRE) } })?
+        b.take_any_tail(871)
+        b.add(http.Method.Post, "/api/tracked-items/presence", 872, http.RoutePolicy { max_body: .Some(WEB_WIRE), body_plan: .Buffer { max_bytes: .Some(WEB_WIRE) } })?
+        b.take_any_tail(872)
+        b.add(http.Method.Post, "/api/tracked-items/refresh", 873, http.RoutePolicy { max_body: .Some(WEB_WIRE), body_plan: .Buffer { max_bytes: .Some(WEB_WIRE) } })?
+        b.take_any_tail(873)
         b.add_with_plan(http.Method.Post, "/api/browser-control/active", 650, .Buffer { max_bytes: .Some(1048576) })?
         view_routes(mut b)?
         standalone_routes(mut b)?
@@ -387,25 +390,26 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/notifications/channels", 194, read)?
         b.add_with_plan(http.Method.Get, "/api/usage-history", 195, read)?
         b.add_with_plan(http.Method.Post, "/api/usage-history/sync", 1299, write)?
-        b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}", 1250, read)?
-        b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, .Worker { max_bytes: .Some(4194304) })?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, write)?
-        b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/todos/{item}", 1253, write)?
-        b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/todos/{item}", 1254, read)?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/notes", 1255, write)?
-        b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/notes/{item}", 1256, write)?
-        b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/notes/{item}", 1257, read)?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans", 1258, write)?
-        b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}/plans/{item}", 1259, read)?
-        b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/plans/{item}", 1260, .Worker { max_bytes: .Some(4194304) })?
-        b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/plans/{item}", 1261, write)?
-        b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/plans/{item}", 1262, read)?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/share", 1263, write)?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/unshare", 1264, write)?
-        b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/plans/{item}/session", 1265, write)?
-        b.add_with_plan(http.Method.Get, "/api/projects/{project}/config", 1266, read)?
-        b.add_with_plan(http.Method.Put, "/api/projects/{project}/config", 1267, write)?
-        b.add_with_plan(http.Method.Put, "/api/projects/{project}/config/shared", 1268, write)?
+        b.add(http.Method.Get, "/api/project-context/{projectId}", 1250, named_read(read))?
+        b.add(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, named_body(WEB_WIRE))?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, named_body(WEB_WIRE))?
+        b.add(http.Method.Patch, "/api/project-context/{projectId}/todos/{item}", 1253, named_body(WEB_WIRE))?
+        b.add(http.Method.Delete, "/api/project-context/{projectId}/todos/{item}", 1254, named_read(read))?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/notes", 1255, named_body(WEB_WIRE))?
+        b.add(http.Method.Patch, "/api/project-context/{projectId}/notes/{item}", 1256, named_body(WEB_WIRE))?
+        b.add(http.Method.Delete, "/api/project-context/{projectId}/notes/{item}", 1257, named_read(read))?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/plans", 1258, named_body(WEB_WIRE))?
+        b.add(http.Method.Get, "/api/project-context/{projectId}/plans/{item}", 1259, named_read(read))?
+        b.add(http.Method.Put, "/api/project-context/{projectId}/plans/{item}", 1260, named_body(WEB_WIRE))?
+        b.add(http.Method.Patch, "/api/project-context/{projectId}/plans/{item}", 1261, named_body(WEB_WIRE))?
+        b.add(http.Method.Delete, "/api/project-context/{projectId}/plans/{item}", 1262, named_read(read))?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/share", 1263, named_body(WEB_WIRE))?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/unshare", 1264, named_body(WEB_WIRE))?
+        b.add(http.Method.Put, "/api/project-context/{projectId}/plans/{item}/session", 1265, named_body(WEB_WIRE))?
+        b.add(http.Method.Get, "/api/projects/{project}/config", 1266, named_read(read))?
+        b.add(http.Method.Put, "/api/projects/{project}/config", 1267, named_body(WEB_WIRE))?
+        b.add(http.Method.Put, "/api/projects/{project}/config/shared", 1268, named_body(WEB_WIRE))?
+        for id in 1250u32..1269 { b.take_any_tail(id) }
         b.add_with_plan(http.Method.Get, "/api/routing", 1600, read)?
         b.add_with_plan(http.Method.Put, "/api/routing", 1601, .Worker { max_bytes: .Some(1048576) })?
         b.add_with_plan(http.Method.Get, "/api/agent-memory", 196, read)?
@@ -975,7 +979,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             let owner = key ?? UrlPass {}
             let until = if grant is .Some(g) { g.until } else if scope_state.tunnel_session { scope_state.tunnel_until } else { owner.until }
             let browser = if grant is .Some(g) { g.id } else { owner.browser }
-            if (_meta.route_id == 407 || _meta.route_id == 871 || _meta.route_id == 1597 || _meta.route_id == 1760) && fields.get("cookie").is_some() && grant.is_none() && key.is_none() && !scope_state.tunnel_session {
+            if (_meta.route_id == 407 || _meta.route_id == 1597 || _meta.route_id == 1760) && fields.get("cookie").is_some() && grant.is_none() && key.is_none() && !scope_state.tunnel_session {
                 return .Reply(problem(401, "Authentication required"))
             }
             let writing = req.method() != http.Method.Get
@@ -1284,6 +1288,13 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
 
 // A plan alone never exceeds the HTTP default of 1 MiB. The policy must name
 // the size too.
+// The same with names in the address that may hold any character.
+priv fn named_body(limit: u64) -> http.RoutePolicy {
+    http.RoutePolicy { max_body: .Some(limit), body_plan: .Worker { max_bytes: .Some(limit) }, encoding: .Encoded }
+}
+
+priv fn named_read(plan: http.BodyPlan) -> http.RoutePolicy { http.RoutePolicy { body_plan: plan, encoding: .Encoded } }
+
 priv fn large_body(limit: u64) -> http.RoutePolicy {
     http.RoutePolicy { max_body: .Some(limit), body_plan: .Worker { max_bytes: .Some(limit) } }
 }

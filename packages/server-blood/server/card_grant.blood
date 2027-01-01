@@ -8,6 +8,7 @@ priv struct CardGrant {
     revision: u64
     token: str
     user: u64
+    login: str = ""
     // The account to renew before use, and the login of a gh or glab account.
     // A command line account has no token until card_command asks for it.
     renewal: str = ""
@@ -47,7 +48,7 @@ priv fn card_credential(b: ScmBinding, raw: str) -> Option<CardGrant> {
         let uid = (who.get("id") ?? .Null).as_u64()?
         let token = field_text(row,if gh { "accessToken" } else { "token" })
         if !sd_token(token) { return .None }
-        return .Some(CardGrant { binding: b.clone(), revision: fetch_revision(row)?, token, user: uid,
+        return .Some(CardGrant { binding: b.clone(), revision: fetch_revision(row)?, token, user: uid, login: field_text(who,"login"),
             renewal: if field_text(row,"refreshToken").is_empty() { "" } else { account } })
     }
     .None
@@ -162,15 +163,23 @@ priv fn card_grant(config: Access, batch: CardTarget)
     // Remote Git and provider requests are closed on Windows.
     if std.os.target() is .Windows { return .None }
     let b = card_binding(config,batch)?
+    let found = card_stored(config,b)?
+    if found.cli.is_some() && !batch.wait { return .None }
+    .Some(found)
+}
+
+// The account of a host, or the current one there when none is named.
+priv fn card_stored(config: Access, b: ScmBinding) -> Option<CardGrant> needs { std.sys.Fs, std.os.Libc } {
+    let settings = card_file(config,"settings.json")?
     let file = sa_file(b.provider,b.instance)
     let raw = if repo_missing("${config.profile.path}/$file") && repo_missing("${config.profile.path}/$file.lock") { "" }
         else { card_raw(config,file)? }
     let login = card_cli(b.provider,b.instance,settings,raw)
     let prefix = "${b.instance}#cli:"
     if b.accountId.starts_with(prefix) || (b.accountId.is_empty() && login.is_some()) {
-        if !batch.wait || login.is_none() { return .None }
+        if login.is_none() { return .None }
         let user = if b.accountId.is_empty() { 0 } else { std.num.parse_u64(b.accountId[prefix.len()..]) ?? return .None }
-        return .Some(CardGrant { binding: b, revision: 1, token: "", user, cli: login })
+        return .Some(CardGrant { binding: b.clone(), revision: 1, token: "", user, cli: login })
     }
     card_credential(b,raw)
 }
@@ -188,7 +197,14 @@ priv fn card_current(config: Access, batch: CardTarget) -> Option<CardGrant>
 priv fn card_command(config: Access, batch: CardTarget) -> Option<CardGrant>
     needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
     let grant = card_grant(config,batch)?
-    let .Some(login) = grant.cli else { return card_current(config,batch) }
+    if grant.cli.is_none() { return card_current(config,batch) }
+    card_signed(config,grant)
+}
+
+// Asks gh or glab for the token of its account.
+priv fn card_signed(config: Access, grant: CardGrant) -> Option<CardGrant>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    let login = grant.cli?
     let b = grant.binding
     let gh = b.provider == "github"
     let token = ""

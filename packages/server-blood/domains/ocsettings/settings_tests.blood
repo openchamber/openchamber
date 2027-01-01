@@ -220,7 +220,7 @@ test "a goal budget below 1 is ignored, and a stored one does not block other se
     let stored = r#"{"sessionGoalDefaultBudget":50000}"#
     let kept = r#"{"version":1,"fields":{"sessionGoalDefaultBudget":{"value":50000,"updatedAt":1}}}"#
     let (next, prefs) = merge_settings(stored, kept, half, Options {}, 2, budget_key)?
-    assert next == r#"{"sessionGoalDefaultBudget":50000,"themeVariant":"dark"}"#
+    assert next == r#"{"sessionGoalDefaultBudget":50000,"themeVariant":"dark","securityScopedBookmarks":[]}"#
     assert field(field(std.json.Value.parse(prefs)?, "fields"), "sessionGoalDefaultBudget").encode() == r#"{"value":50000,"updatedAt":1}"#
     provide { std.sys.MemFs } {
         let old = r#"{"sessionGoalDefaultBudget":0.5}"#
@@ -233,7 +233,7 @@ test "a goal budget below 1 is ignored, and a stored one does not block other se
         assert parsed(result).get_view("sessionGoalDefaultBudget").is_none()
         let change = std.json.Value.parse(r#"{"sessionGoalDefaultBudget":75000.9,"themeVariant":"dark"}"#)?
         let (replaced, _) = merge_settings(old, profile, change, Options {}, 2, budget_key)?
-        assert replaced == r#"{"sessionGoalDefaultBudget":75000,"themeVariant":"dark"}"#
+        assert replaced == r#"{"sessionGoalDefaultBudget":75000,"themeVariant":"dark","securityScopedBookmarks":[]}"#
         write("settings", r#"{"sessionGoalDefaultBudget":0}"#)
         assert reader.read(Options {}).settings == .Invalid
     }
@@ -304,7 +304,7 @@ test "settings of the machine, its tunnel and its agents are saved and read back
         let update = std.json.Value.parse(r#"{"managedRemoteTunnelToken":" fixture-token "}"#)?
         assert accepts_update(usable_update(update, some_profile), Options {}, some_profile)
         let (kept, _) = merge_settings("{}", "", update, Options {}, 7, some_profile)?
-        assert kept == r#"{"managedRemoteTunnelToken":"fixture-token"}"#
+        assert kept == r#"{"managedRemoteTunnelToken":"fixture-token","securityScopedBookmarks":[]}"#
         write("settings", kept)
         let reader = Reader.new("/")
         let shown = parsed(reader.read(Options {}))
@@ -315,32 +315,32 @@ test "settings of the machine, its tunnel and its agents are saved and read back
         r#"{"sessionRetentionAction":"drop"}"#, r#"{"isolatedSpacesSshHost":"-oProxyCommand=x"}"#] { assert usable_text(raw) == "{}" }
     let (cleared, _) = merge_settings(r#"{"defaultGitIdentityId":"work","themeVariant":"dark"}"#, "",
         std.json.Value.parse(r#"{"defaultGitIdentityId":""}"#)?, Options {}, 7, some_profile)?
-    assert cleared == r#"{"themeVariant":"dark"}"#
+    assert cleared == r#"{"themeVariant":"dark","securityScopedBookmarks":[]}"#
 }
 
 test "an empty small model clears the stored choice" {
     let old = r#"{"smallModelOverride":"p/m","smallModelVariant":"high","themeVariant":"dark"}"#
     let update = std.json.Value.parse(r#"{"smallModelOverride":"","smallModelVariant":null}"#)?
     let (next, prefs) = merge_settings(old, "", usable_update(update, some_profile), Options {}, 7, some_profile)?
-    assert next == r#"{"themeVariant":"dark"}"#
+    assert next == r#"{"themeVariant":"dark","securityScopedBookmarks":[]}"#
     assert !prefs.contains("p/m") && !prefs.contains("high")
 }
 
 test "a cost warning at or above the critical amount changes neither stored amount" {
     let old = r#"{"sessionCostWarnThreshold":3,"sessionCostCriticalThreshold":9}"#
-    for (raw, expected) in [(r#"{"sessionCostWarnThreshold":9,"themeVariant":"dark"}"#, r#"{"sessionCostWarnThreshold":3,"sessionCostCriticalThreshold":9,"themeVariant":"dark"}"#),
-        (r#"{"sessionCostWarnThreshold":8}"#, r#"{"sessionCostWarnThreshold":8,"sessionCostCriticalThreshold":9}"#)] {
+    for (raw, expected) in [(r#"{"sessionCostWarnThreshold":9,"themeVariant":"dark"}"#, r#"{"sessionCostWarnThreshold":3,"sessionCostCriticalThreshold":9,"themeVariant":"dark","securityScopedBookmarks":[]}"#),
+        (r#"{"sessionCostWarnThreshold":8}"#, r#"{"sessionCostWarnThreshold":8,"sessionCostCriticalThreshold":9,"securityScopedBookmarks":[]}"#)] {
         let (next, _) = merge_settings(old, "", std.json.Value.parse(raw)?, Options {}, 7, some_profile)?
         assert next == expected
     }
     let (fresh, _) = merge_settings("{}", "", std.json.Value.parse(r#"{"sessionCostWarnThreshold":30}"#)?, Options {}, 7, some_profile)?
-    assert fresh == "{}"
+    assert fresh == r#"{"securityScopedBookmarks":[]}"#
 }
 
 test "notification templates are saved as sent" {
     let raw = r#"{"notificationTemplates":{"completion":{"title":"Done","message":"{last_message}"}}}"#
     let (next, prefs) = merge_settings("{}", "", usable_update(std.json.Value.parse(raw)?, notice_key), Options {}, 7, notice_key)?
-    assert next == raw
+    assert next == "${raw[0..raw.len()-1]},\"securityScopedBookmarks\":[]}"
     assert field(field(std.json.Value.parse(prefs)?, "fields"), "notificationTemplates").get_view("value").is_some()
 }
 
@@ -372,7 +372,7 @@ test "saved values follow web normalization and clearing removes the field" {
 test "device settings are ignored on save, and tilde paths use HOME" {
     let (saved, _) = merge_settings("{}", "", usable_update(std.json.Value.parse(r#"{"inputBarOffset":9,"mobileKeyboardMode":"native"}"#)?, any_key),
         Options {}, 7, any_key)?
-    assert saved == "{}"
+    assert saved == r#"{"securityScopedBookmarks":[]}"#
     let home = Options { home: "/p/home", cwd: "/p/project" }
     let (path, _) = merge_settings("{}", "", usable_update(std.json.Value.parse(r#"{"managedLocalTunnelConfigPath":"~/x"}"#)?, any_key),
         home, 7, any_key)?

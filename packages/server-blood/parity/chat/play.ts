@@ -3,12 +3,16 @@
 // profile, so scenes do not see each other and can stop it in the middle.
 import { spawn, type Subprocess } from 'bun';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 import type { Json } from '../model.ts';
 import { startOpenCode, type Control } from './opencode.ts';
+import type { openWorld } from '../world.ts';
+
+// What the stand-in for public services answers: "GET https://host/path" to an answer, see world.mjs.
+export type World = Record<string, Json>;
 
 export type Role = 'owner' | 'none' | 'wrong cookie' | 'foreign origin' | 'no origin' | 'device' | 'hub' | 'revoked';
 export type Ask = { method?: string; path: string; body?: Json; raw?: string; type?: string; as?: Role; headers?: Record<string, string>;
@@ -32,7 +36,8 @@ export type Step = Ask
   | { stream: string; path: string; as?: Role; close?: boolean }
   | { restart: 'stop' | 'kill'; before?: { file: string; text: string | null }[] }
   | { file: string; text?: string; json?: Json }
-  | { look: string };
+  | { look: string }
+  | { world: World };
 export type Scene = { id: string; steps: Step[];
   // Files of the profile (`data/`), home or project before the start.
   files?: Record<string, Json>; settings?: Record<string, Json>; chats?: Control[]; env?: Record<string, string>;
@@ -42,10 +47,16 @@ export type Scene = { id: string; steps: Step[];
   racing?: boolean;
   // /p/project is a Git repository; these commands follow its first commit.
   repo?: string[][];
+  // Files another group writes and this one owns: patterns over names in the profile.
+  watch?: string[];
+  // Folders beside the profile whose files count too, such as project/.openchamber.
+  trees?: string[];
+  // Public names lead to a stand-in with these answers, and what the server asks there is compared.
+  world?: World;
   // Events this scene is not about.
   quiet?: string[] };
 export type Took = { at: string; status?: number; headers?: Record<string, string>; body?: Json; files?: Record<string, Json>; missed?: string };
-export type Transcript = { scene: string; took: Took[]; events: string[]; queue: string[]; aside: string[]; sent: string[]; marks: string[]; sockets: Record<string, string[]>; reads: string[] };
+export type Transcript = { scene: string; took: Took[]; events: string[]; queue: string[]; aside: string[]; sent: string[]; marks: string[]; sockets: Record<string, string[]>; reads: string[]; asked?: string[] };
 
 process.umask(0o077);
 const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
@@ -80,6 +91,9 @@ const quietHeaders = new Set(['date', 'connection', 'keep-alive', 'transfer-enco
 const quietFiles = [/\.sqlite(-shm|-wal)?$/, /^logs\//, /^run\//, /^bin\//, /^plugins\//, /^opencode\//, /\.lock(\.\d+)?$/, /\.last-good$/, /\.sock$/, /\.tmp-|\.tmp$/, /^runtime-bridge/, /^managed-opencode/,
   /^projects\//, /^message-queue\.blood/, /^control-uncertain\.json$/, /^pinned-context-v1\.json$/, /^dispatch-results\./, /^hub-folders\.blood\.json$/, /^openchamber-(agent-shell|limit)-port\.json$/, /^apns-tokens\.json$/, /^project-identities\.json$/, /^git-credential/, /^git-network-operations\.json$/, /^source-control-audit\.json$/, /^git-worktree-bootstrap\.json$/, /^repository-identities\//, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
 
+// Who of several at once got which ID is chance.
+const unnamed = <T>(value: T): T => JSON.parse(JSON.stringify(value).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '<some uuid>')) as T;
+
 export class Names {
   private seen = new Map<string, string>();
   private counts = new Map<string, number>();
@@ -93,6 +107,7 @@ export class Names {
   }
   text(value: string): string {
     return value
+      .replace(/\b(local|repository):[a-z0-9]{1,40}\.(\d+)\b/g, '$1:<run>.$2')
       .replace(new RegExp(`(?<![\\w-])${HOST}(?![\\w-])`, 'g'), '<this computer>')
       // Newer versions of Git add advice.
       .replace(/\n?hint: [^\n]*/g, '')
@@ -122,8 +137,9 @@ const parse = (text: string): Json => { try { return JSON.parse(text) as Json; }
 const page = (text: string) => text.replace(/<pre>([^<]*?)(<br>[\s\S]*?)?<\/pre>/, (_all, first: string) => `<pre>${first.split('\n')[0].replace(/^SyntaxError: .*$/, 'Bad Request').replace(/^PayloadTooLargeError: .*$/, 'Content Too Large')}</pre>`);
 export const show = (ask: Ask) => `${ask.method ?? (ask.body === undefined && ask.raw === undefined ? 'GET' : 'POST')} ${ask.path}${ask.as && ask.as !== 'owner' ? ` as ${ask.as}` : ''}`;
 
-export async function play(scene: Scene, old: string, binary: string): Promise<Transcript> {
+export async function play(scene: Scene, old: string, binary: string, outside?: { world: Awaited<ReturnType<typeof openWorld>>; number: number }): Promise<Transcript> {
   const clock = [Date.now()];
+  let made = 0;
   const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-chat-'));
   for (const part of ['home', 'data', 'project', 'other', 'tmp']) mkdirSync(path.join(root, part), { recursive: true, mode: 0o700 });
   const idOf = (place: string) => `path_${Buffer.from(place).toString('base64url')}`;
@@ -131,6 +147,8 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     const file = path.join(root, name);
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content, null, 2), { mode: 0o600 });
+    // What a server sorts by time has one order.
+    utimesSync(file, new Date(), new Date(clock[0]! + made++));
   };
   for (const place of ['project', 'other']) put(`${place}/opencode.json`, '{}');
   put('data/settings.json', { projects: ['/p/project', '/p/other'].map((place) => ({ id: idOf(place), path: place, label: place.slice(3), addedAt: 1700000000000 })), activeProjectId: idOf('/p/project'), lastDirectory: '/p/project', ...scene.settings });
@@ -166,6 +184,13 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     command = ['/usr/bin/node', path.join(old, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];
     Object.assign(env, { OPENCHAMBER_UI_PASSWORD: password });
   }
+  const world = scene.world ? outside : undefined;
+  if (scene.world && !world) throw new Error('This scene needs the stand-in for public services');
+  const setWorld = async (answers: World) => { if (world) await fetch(world.world.control(world.number), { method: 'PUT', body: JSON.stringify(answers) }); };
+  if (world) { env.NODE_EXTRA_CA_CERTS = world.world.ca; await setWorld(scene.world ?? {}); }
+  const asked: string[] = [];
+  const gatherWorld = async () => { if (world) for (const item of await (await fetch(world.world.control(world.number))).json() as { method: string; url: string; headers: Record<string, string>; body: string }[])
+    asked.push(names.text(clean(`${item.method} ${item.url} ${JSON.stringify(names.value({ headers: Object.fromEntries(Object.entries(item.headers).filter(([name]) => !['user-agent', 'accept', 'content-type', 'cache-control', 'pragma', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'upgrade-insecure-requests'].includes(name))), body: parse(item.body) }))}`))); };
   let child: Subprocess | undefined;
   let cookie = '';
   const tokens = new Map<Role, string>();
@@ -201,7 +226,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
   };
   const start = async () => {
     child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
-      '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old, ...mounts, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []), '--bind', root, '/p', '--chdir', '/p/project', '--clearenv',
+      '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old, ...mounts, ...(world ? world.world.binds(world.number) : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []), '--bind', root, '/p', '--chdir', '/p/project', '--clearenv',
       ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command], { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(root, 'log.txt')), stderr: Bun.file(path.join(root, 'err.txt')) });
     for (let i = 0; i < 400; i += 1) {
       if (child.exitCode !== null) break;
@@ -248,22 +273,26 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
   const filesNow = () => {
     const out: Record<string, Json> = {};
     const now = new Set<string>();
-    const walk = (at: string) => {
-      for (const entry of readdirSync(path.join(root, 'data', at), { withFileTypes: true })) {
+    const watched = (scene.watch ?? []).map((item) => new RegExp(item));
+    const walk = (at: string, base = 'data') => {
+      if (!existsSync(path.join(root, base, at))) return;
+      for (const entry of readdirSync(path.join(root, base, at), { withFileTypes: true })) {
         const name = at ? `${at}/${entry.name}` : entry.name;
-        if (quietFiles.some((item) => item.test(name))) continue;
-        if (entry.isDirectory()) { walk(name); continue; }
+        if (entry.isDirectory()) { if (!/^(logs|run|bin|plugins|opencode|managed-opencode)$/.test(name)) walk(name, base); continue; }
+        if (quietFiles.some((item) => item.test(name)) && !(watched.some((item) => item.test(name)) && !/\.lock(\.\d+)?$|\.last-good$|\.tmp/.test(name))) continue;
         try {
-          const text = readFileSync(path.join(root, 'data', name), 'utf8');
-          now.add(name);
-          const mark = `${statSync(path.join(root, 'data', name)).mode & 0o777} ${text}`;
-          if (marks.get(name) === mark) continue;
-          marks.set(name, mark);
-          out[names.text(name)] = names.value(parse(clean(text)));
+          const text = readFileSync(path.join(root, base, name), 'utf8');
+          const shown = base === 'data' ? name : `${base}/${name}`;
+          now.add(shown);
+          const mark = `${statSync(path.join(root, base, name)).mode & 0o777} ${text}`;
+          if (marks.get(shown) === mark) continue;
+          marks.set(shown, mark);
+          out[names.text(shown)] = names.value(parse(clean(text)));
         } catch { /* gone meanwhile */ }
       }
     };
     walk('');
+    for (const tree of scene.trees ?? []) walk('', tree);
     for (const name of [...marks.keys()]) if (!now.has(name)) { marks.delete(name); out[names.text(name)] = '<removed>'; }
     return out;
   };
@@ -310,9 +339,12 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     clock.push(Date.now());
     gather.raw.length = 0;
     stub.log.length = 0;
+    await gatherWorld();
+    asked.length = 0;
     // What a wait has already seen does not count for the next one.
     let seenSent = 0; let seenEvents = 0;
     for (const step of scene.steps) {
+      if ('world' in step) { await gatherWorld(); await setWorld(step.world); continue; }
       if ('path' in step && !('socket' in step) && !('stream' in step)) {
         if (step.later) { waiting.set(step.later, ask(step)); await Bun.sleep(60); continue; }
         const one = await ask(step);
@@ -336,7 +368,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
         took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: filesNow() });
       } else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
-      else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })) : all), { at: 'after all', files: filesNow() }); }
+      else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })).sort((a, b) => `${a.at} ${a.status}`.localeCompare(`${b.at} ${b.status}`)) : all), { at: 'after all', files: scene.racing ? unnamed(filesNow()) : filesNow() }); }
       else if ('socket' in step) {
         if (step.close) { open.get(step.socket)?.close(); continue; }
         const list = (gather.sockets[step.socket] ??= []);
@@ -371,6 +403,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     for (let cooling = gather.raw.filter((line) => line.includes('"phase":"cooldown"')).length, end = Date.now() + 2500; cooling > 0 && Date.now() < end;) await Bun.sleep(50);
     await settle();
     if (process.env.PARITY_TIME) console.error(`${scene.id}: start ${(clock[1] as number) - (clock[0] as number)} ms, scene ${Date.now() - (clock[1] as number)} ms`);
+    await gatherWorld();
     const tidy = (line: string) => JSON.stringify(names.value(parse(line)));
     // Background writers announce themselves when they are done, so their order against the turn is chance.
     const aside = /"type":"(openchamber:session-metadata|openchamber:auto-review\.updated|openchamber:session-assist|session\.metadata\.updated|openchamber:session-todos|openchamber:session-folders-changed|openchamber:session-archived|session.archived|session.unarchived|openchamber:render-later\.updated)"|"phase":"idle"/;
@@ -379,7 +412,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     const all = sent().map((line) => { const [method, where, ...rest] = line.split(' '); return names.text(clean(`${method} ${where} ${JSON.stringify(names.value(parse(rest.join(' '))))}`)); });
     const note = /^PATCH \/api\/session\/[^/ ]+ \{"metadata"/;
     return { scene: scene.id, took, events: gather.raw.filter((line) => !aside.test(line) && !queued.test(line)).map(tidy), queue: gather.raw.filter((line) => queued.test(line)).map(tidy).slice(scene.racing ? -1 : 0), aside: gather.raw.filter((line) => aside.test(line)).map(tidy).sort(), sent: all.filter((line) => !note.test(line)), marks: all.filter((line) => note.test(line)).sort(),
-      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads };
+      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads, ...(world ? { asked: asked.sort() } : {}) };
   } finally {
     await halt('SIGKILL').catch(() => {});
     stub.stop();
