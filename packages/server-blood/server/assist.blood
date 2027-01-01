@@ -210,7 +210,7 @@ priv layer AssistGate(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
 }
 
 priv fn assist_session(config: Access, id: str) -> Option<std.json.Value>
-    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Clock, DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
     if !context_available(config, id) { return .None }
     let reply = work_read(config, id)
     if reply.status != 200 { return .None }

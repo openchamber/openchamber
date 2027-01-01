@@ -16,7 +16,7 @@ if [[ $group == quota ]]; then
   # stand-in for OpenCode and one for the providers. PARITY_SERVER names a built server.
   #   PARITY_RECORD=<old checkout> daily.sh quota   writes the answers of the old server again
   export RUN=daily PARITY_VERSION=2.12.1
-  scenes=notices,roles,usage,logins,resets,saved,providers
+  scenes=roles,notices,usage,logins,resets,saved,providers
   out=$(mktemp -d); stand=
   trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
   mode=replay; place=$(cd ../../.. && pwd -P); servers=(--alone)
@@ -30,8 +30,8 @@ if [[ $group == quota ]]; then
   for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
   rc=0; bun scenes.ts "$scenes" "$mode" "cases/$group.jsonl" "$out/state.json" > "$out/play" || rc=$?
   tail -1 "$out/play"
-  # One line per difference, the most frequent first.
-  grep '^DIFFERENT' "$out/play" | cut -f3 | cut -c1-240 | sort | uniq -c | sort -rn | head -40 || :
+  # One line per difference with the first scene that shows it, the most frequent first.
+  awk -F '\t' '$1 == "DIFFERENT" { place = substr($3, 1, 240); if (!count[place]++) first[place] = $2 } END { for (place in count) printf "%7d %s  [%s]\n", count[place], place, first[place] }' "$out/play" | sort -rn | head -40
   [[ -z $accept ]] || { grep '^DIFFERENT' "$out/play" | cut -f2-; } > "cases/$group.accepted.tsv" || :
   exit "$rc"
 fi
