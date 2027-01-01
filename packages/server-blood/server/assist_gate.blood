@@ -15,24 +15,36 @@ priv fn assist_edges(text: str, edge: u64) -> str {
     "${assist_head(text, edge)} ${text[start..text.len()].trim()}"
 }
 
-priv fn assist_question(context: str, question: str, criteria: bool = false) -> std.json.Value {
+priv fn assist_question(context: str, question: str, yes: str = "", no: str = "") -> std.json.Value {
     let item = std.json.object()
     item.push("type", .Str("noul"))
     let instructions: Vec<str> = [context.clone(), question.clone()]
     item.push("instructions", std.json.Value.parse(std.json.encode(instructions)) ?? .Null)
-    if criteria {
+    if !yes.is_empty() {
         let rules = std.json.object()
-        rules.push("true", .Str("The agent changed code, fixed or diagnosed something, answered a real question with a concrete finding, or the user and agent settled a decision."))
-        rules.push("false", .Str("Only small talk, a greeting, an acknowledgment, a trivial lookup, or a command whose output needs no reminder."))
+        rules.push("true", .Str(yes.clone()))
+        rules.push("false", .Str(no.clone()))
         item.push("criteria", rules.finish())
     }
     item.finish()
 }
 
-priv fn assist_questions(snapshot: ocproxy.Snapshot, recap: bool, suggestion: bool, waits: bool = false, done: bool = false, bare: bool = false) -> str {
+// What one check of a finished turn is asked about.
+@derive(Copy)
+priv struct AssistAsk {
+    priv wrap: bool = false
+    priv review: bool = false
+    priv recap: bool = false
+    priv suggestion: bool = false
+    priv waits: bool = false
+    // Only a notice hangs on the answer: it is asked about the answer alone.
+    priv bare: bool = false
+}
+
+priv fn assist_questions(snapshot: ocproxy.Snapshot, ask: AssistAsk) -> str {
     let history: Vec<std.json.Value> = []
     let last = snapshot.turns.len() - 1
-    for i in 0..(if bare { 0 } else { last }) {
+    for i in 0..(if ask.bare { 0 } else { last }) {
         let .Some(turn) = snapshot.turns.get_view(i) else { return "" }
         for role in ["user", "assistant"] {
             let text = if role == "user" { assist_head(turn.shown, 600) } else { assist_edges(turn.assistant, 300) }
@@ -45,17 +57,25 @@ priv fn assist_questions(snapshot: ocproxy.Snapshot, recap: bool, suggestion: bo
     }
     let state = std.json.object()
     state.push("history", queue_list(history))
-    state.push("request", .Str(if bare { "" } else { assist_head(snapshot.turns[last].shown, 1500) }))
-    state.push("answer", .Str(assist_edges(if bare { plain_text(snapshot.turns[last].assistant) } else { snapshot.turns[last].assistant }, 500)))
+    state.push("request", .Str(if ask.bare { "" } else { assist_head(snapshot.turns[last].shown, 1500) }))
+    state.push("answer", .Str(assist_edges(if ask.bare { plain_text(snapshot.turns[last].assistant) } else { snapshot.turns[last].assistant }, 500)))
     let questions = std.json.object()
     let message = "`answer` is a message an AI coding agent wrote to its user. `request` and `history` are the conversation before it."
-    if done { questions.push("report", assist_question(message, "Does `answer` read like a report of finished work?")) }
-    if suggestion || done { questions.push("agent_continues", assist_question(message, "Does `answer` say the agent will do more work itself?")) }
-    if suggestion || waits || done { questions.push("waits_reader", assist_question(message, "Does `answer` wait for the reader's answer or decision before going on?")) }
-    if suggestion || done { questions.push("offers_agent", assist_question(message, "Does `answer` offer optional extra work the agent could do?")) }
-    if recap {
-        let context = "This is a turn in a chat between a user and an AI coding agent. `request` is the latest user message, `answer` is the agent's reply to it, and `history` holds earlier turns, oldest first, only to explain what a short `request` refers to."
-        questions.push("recap", assist_question(context, "Is there substantive work or a finding in this conversation worth a one-line reminder later: something the agent changed, fixed, found out, or a decision that was reached?", true))
+    let signs = ask.wrap || ask.suggestion
+    if ask.wrap { questions.push("report", assist_question(message, "Does `answer` read like a report of finished work?")) }
+    if signs { questions.push("agent_continues", assist_question(message, "Does `answer` say the agent will do more work itself?")) }
+    if signs || ask.waits { questions.push("waits_reader", assist_question(message, "Does `answer` wait for the reader's answer or decision before going on?")) }
+    if signs { questions.push("offers_agent", assist_question(message, "Does `answer` offer optional extra work the agent could do?")) }
+    let context = "This is a turn in a chat between a user and an AI coding agent. `request` is the latest user message, `answer` is the agent's reply to it, and `history` holds earlier turns, oldest first, only to explain what a short `request` refers to."
+    if ask.review {
+        questions.push("review_ready", assist_question(context, "Did the agent change the project in this turn, so there are new changes the user could look over now?",
+            "`answer` reports that the agent itself edited the project in this turn: implemented, fixed, added, removed, refactored, or rewrote code, UI, docs, tests, or configuration.",
+            "The agent only explained, answered a question, investigated, reviewed code or a PR, proposed or planned a change without making it, drafted a message, ran commands to show output, or committed, pushed, or merged changes made earlier; or it failed before changing anything."))
+    }
+    if ask.recap {
+        questions.push("recap", assist_question(context, "Is there substantive work or a finding in this conversation worth a one-line reminder later: something the agent changed, fixed, found out, or a decision that was reached?",
+            "The agent changed code, fixed or diagnosed something, answered a real question with a concrete finding, or the user and agent settled a decision.",
+            "Only small talk, a greeting, an acknowledgment, a trivial lookup, or a command whose output needs no reminder."))
     }
     "{\"state\":${state.finish().encode()},\"questions\":${questions.finish().encode()}}"
 }
@@ -95,25 +115,36 @@ priv fn assist_source(config: Access) -> Option<occlassify.Target>
 // administrator's pin in enterprise mode. The reads before it take time, so the
 // choice, its key, the settings and the trust are all read again right here.
 // An outer .None drops the job. An inner one means nobody was asked.
-priv fn assist_ask(config: Access, id: str, context: AssistContext, metadata: std.json.Value) -> Option<Option<AssistVerdict>>
+priv fn assist_ask(config: Access, id: str, context: AssistContext, row: std.json.Value) -> Option<Option<AssistVerdict>>
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     let source = assist_source(config)
     let settings = assist_settings(config)?
     let recap = assist_enabled(settings, "sessionRecapEnabled")
     let suggestion = assist_enabled(settings, "sessionSuggestionEnabled")
-    let waits = context.reply == context.last && assist_waits(settings, metadata)
-    let done = context.reply == context.last && context_field(settings, "notifyOnWorkDone") == .Bool(true)
-    if (!recap && !suggestion && !waits && !done) || !dispatch_allowed(config) { return .None }
+    let ask = assist_wants(config, settings, row, context, recap, suggestion)
+    if (!recap && !suggestion && !ask.waits && !ask.wrap && !ask.review) || !dispatch_allowed(config) { return .None }
     let .Some(target) = source else { return .Some(.None) }
-    let question = assist_questions(context.history, recap, suggestion, waits, done, !recap && !suggestion && !(assist_hints(settings) && waits))
+    let question = assist_questions(context.history, ask)
     let answers: std.json.Value = .Null
     if classification_ask(target, question, 4000) is .Answered(reply) { answers = target.answers(question, reply) ?? .Null }
-    .Some(.Some(assist_verdict(id, context.last, answers)))
+    .Some(.Some(assist_verdict(id, context.last, answers, ask)))
+}
+
+// The hint and the review offer are only for a chat that can be in work.
+priv fn assist_wants(config: Access, settings: std.json.Value, row: std.json.Value, context: AssistContext, recap: bool, suggestion: bool) -> AssistAsk {
+    let metadata = context_field(row, "metadata")
+    let fits = ocsession.can_work(row, control_chatty(config, field_text(context_field(row, "location"), "directory")))
+    let review = fits && context_field(settings, "sessionReviewOfferEnabled") == .Bool(true) && context.changed != .Some(false)
+    AssistAsk { recap, suggestion, review, bare: !recap && !suggestion && !review && !(fits && assist_open(settings, metadata)), waits: context.reply == context.last && assist_waits(settings, metadata),
+        wrap: context.reply == context.last && (context_field(settings, "notifyOnWorkDone") == .Bool(true) || (fits && assist_open(settings, metadata))) }
 }
 
 // Without an answer, or for a question not asked, the field stays allowed. The
 // waiting sign needs a yes.
-priv fn assist_verdict(id: str, message: str, answers: std.json.Value) -> AssistVerdict {
+priv fn assist_verdict(id: str, message: str, answers: std.json.Value, ask: AssistAsk = AssistAsk {}) -> AssistVerdict {
+    let no: fn(Option<f64>) -> bool = { score => (score ?? 1.0) < 0.5 }
+    let done = (assist_score(answers, "report") ?? 0.0) >= 0.5 && no(assist_score(answers, "agent_continues")) &&
+        no(assist_score(answers, "waits_reader")) && no(assist_score(answers, "offers_agent"))
     AssistVerdict { id: id.clone(), message: message.clone(),
         recap: (assist_score(answers, "recap") ?? 1.0) >= 0.3,
         suggestion: (assist_score(answers, "agent_continues") ?? 1.0) >= 0.5 ||
@@ -121,8 +152,8 @@ priv fn assist_verdict(id: str, message: str, answers: std.json.Value) -> Assist
             (assist_score(answers, "offers_agent") ?? 1.0) >= 0.5,
         waits: (assist_score(answers, "waits_reader") ?? 0.0) >= 0.5,
         waiting: (assist_score(answers, "waits_reader") ?? 0.0) >= 0.5,
-        done: (assist_score(answers, "report") ?? 0.0) >= 0.5 && (assist_score(answers, "agent_continues") ?? 1.0) < 0.5 &&
-            (assist_score(answers, "waits_reader") ?? 1.0) < 0.5 && (assist_score(answers, "offers_agent") ?? 1.0) < 0.5 }
+        done, hint: ask.wrap && done,
+        review: ask.review && (assist_score(answers, "review_ready") ?? 0.0) >= 0.7 }
 }
 
 // Decides which fields are worth the small model. Everything short of an answer
@@ -143,12 +174,12 @@ priv fn assist_classify(config: Access, queue: std.sync.Shared<std.sync.Mutex<Qu
     if assist_source(config).is_none() { return .Some(move updated) }
     let session = assist_session(config, job.id)
     let metadata = context_field(session ?? .Null, "metadata")
-    if !fields && !assist_waits(settings, metadata) && !assist_notices(settings) { return .Some(move updated) }
+    if !fields && !assist_waits(settings, metadata) && !assist_notices(settings) && context_field(settings, "sessionReviewOfferEnabled") != .Bool(true) { return .Some(move updated) }
     let read: Option<AssistContext> = if session.is_some() { assist_context(config, job.id) } else { .None }
     if read is .Some(context) {
         let verdict = queue.with_mutex { mut q => assist_remembered(q, job.id, context.last) }
         if verdict.is_none() {
-            verdict = assist_ask(config, job.id, context, metadata)?
+            verdict = assist_ask(config, job.id, context, session ?? .Null)?
             if verdict is .Some(fresh) { queue.with_mutex { mut q => assist_remember(mut q, fresh) } }
         }
         if verdict is .Some(known) {
@@ -166,6 +197,18 @@ priv fn assist_classify(config: Access, queue: std.sync.Shared<std.sync.Mutex<Qu
                 settled.waits = false
                 queue.with_mutex { mut q => assist_remember(mut q, settled) }
             }
+        }
+        if verdict is .Some(known) && (known.hint || known.review) && dispatch_allowed(config) {
+            let done = known.hint && assist_open(settings, metadata) && !notice_paused(config, job.id, context.asked)
+            queue.with_mutex { mut q =>
+                if known.review { turn_hint(mut q.turns, job.id, config.root, true, machine_time()) }
+                if done { turn_hint(mut q.turns, job.id, config.root, false, machine_time()) }
+            }
+            let settled = known.clone()
+            settled.hint = false
+            settled.review = false
+            settled.waits = false
+            queue.with_mutex { mut q => assist_remember(mut q, settled) }
         }
         if fields && verdict is .Some(known) {
             updated.recap = known.recap

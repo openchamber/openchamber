@@ -184,3 +184,21 @@ priv fn link_patch(oc: std.json.Value, data: std.json.Value) -> std.json.Value {
     if encoded == current.encode() { return .Null }
     std.json.Value.parse("{\"openchamber\":{\"linked_issues\":$encoded}}") ?? .Null
 }
+
+/// The metadata after a change the person or a tool asked for, as the web
+/// server stored it: link owners stay, closing the work stamps it.
+pub fn stored(metadata: std.json.Value, patch: std.json.Value, now: u64, closes: bool) -> std.json.Value {
+    let clean = protect(field(metadata, "openchamber"), patch)
+    merge(metadata, if closes { settle_close(clean, now) } else { clean })
+}
+
+pub fn same_json(a: std.json.Value, b: std.json.Value) -> bool { equal(a, b) }
+
+/// What is wrong with a request that links or unlinks issues.
+pub fn link_refusal(data: std.json.Value) -> Option<str> { link_error(data) }
+
+/// The change the links ask for. Null when the chat already holds them so.
+pub fn link_change(metadata: std.json.Value, data: std.json.Value) -> std.json.Value { link_patch(field(metadata, "openchamber"), data) }
+
+/// The patch without link owners the chat does not hold.
+pub fn owned_patch(metadata: std.json.Value, patch: std.json.Value) -> std.json.Value { protect(field(metadata, "openchamber"), patch) }

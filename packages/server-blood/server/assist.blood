@@ -29,6 +29,9 @@ priv struct AssistVerdict {
     // The answers as they were: the agent waits for the user, or its work looks done.
     priv waiting: bool = false
     priv done: bool = false
+    // The chat in work looks finished, and the turn left changes to look over.
+    priv hint: bool = false
+    priv review: bool = false
 }
 
 priv struct AssistState {
@@ -39,6 +42,9 @@ priv struct AssistState {
     priv retire: Map<str, Option<str>>
     priv asked: Vec<AssistVerdict> = []
     priv compacted: Vec<AssistRenewal> = []
+    // The folder of each chat, and the chats whose wait was announced.
+    priv homes: Map<str, str> = Map.new()
+    priv told: Set<str> = Set.new()
 }
 
 // The folder whose sessions get recaps and suggestions. A managed launch has them
@@ -52,7 +58,9 @@ priv fn assist_pin(config: Access) -> Profile needs { std.sys.Fs, std.os.Libc } 
 }
 
 priv fn assist_pending(mut q: QueueOwner, id: str, pending: bool) {
-    let props = "{\"sessionID\":${std.json.encode(id)},\"directory\":${std.json.encode(q.root)},\"pending\":$pending}"
+    if pending { if !q.assist.told.insert(id.clone()) { return } } else if !q.assist.told.remove(id) { return }
+    let home = q.assist.homes.lookup(id) ?? q.root.clone()
+    let props = "{\"sessionID\":${std.json.encode(id)},\"directory\":${std.json.encode(home)},\"pending\":$pending}"
     q.events.push("{\"type\":\"openchamber:session-assist\",\"properties\":$props}")
 }
 
@@ -79,7 +87,23 @@ priv fn assist_enabled(settings: std.json.Value, field: str) -> bool {
     settings.is_object() && context_field(settings, field) != .Bool(false)
 }
 
-priv fn assist_event(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, payload: std.json.Value)
+// A chat of any folder, with the pins its background work asks for.
+priv fn chat_home_scope(config: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc } {
+    if folder.is_empty() || folder == config.root { return config.clone() }
+    let scope = project_for_folder(config, folder)
+    if scope.root != folder { return config.clone() }
+    let pin = fork_root(folder)
+    if !config.assist_root.path.is_empty() { scope.assist_root = pin.clone() }
+    if !config.session_work_root.path.is_empty() { scope.session_work_root = pin.clone() }
+    if !config.automation_root.path.is_empty() { scope.automation_root = pin.clone() }
+    scope
+}
+
+priv fn assist_scope(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str) -> Access needs { std.sys.Fs, std.os.Libc } {
+    chat_home_scope(config, queue.with_mutex({ mut q => q.assist.homes.lookup(id) ?? "" }))
+}
+
+priv fn assist_event(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, payload: std.json.Value, home: str)
     needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let kind = field_text(payload, "type")
     if !kind.starts_with("session.") && kind != "message.updated" { return }
@@ -98,9 +122,6 @@ priv fn assist_event(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
         _ => return,
     }
     if status.is_empty() { return }
-    for directory in [field_text(context_field(payload, "location"), "directory"), field_text(data, "directory"), field_text(info, "directory")] {
-        if !directory.is_empty() && directory != config.root { return }
-    }
     let id = field_text(data, "sessionID")
     if id.is_empty() { id = field_text(info, "sessionID") }
     if !work_id(id) { return }
@@ -109,6 +130,8 @@ priv fn assist_event(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
     let quiet = std.sys.Clock.now() / 1000000 + 60000
     queue.with_mutex { mut q =>
         if q.stopped || !q.online { return }
+        if kind == "session.deleted" { let _ = q.assist.homes.remove(id) }
+        else if q.assist.homes.contains(id) || q.assist.homes.len() < 10000 { q.assist.homes.insert(id.clone(), home.clone()) }
         if status == "compacted" {
             assist_compacted(mut q, id)
             return
@@ -182,7 +205,7 @@ priv layer AssistGate(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
     DispatchGate needs { std.sys.Fs, std.os.Libc } {
     fn current() -> bool {
         !config.assist_root.path.is_empty() && fork_root(config.root) == config.assist_root &&
-            work_clean(config.profile.path) && queue.with_mutex({ mut q => assist_current(q, job) })
+            queue.with_mutex({ mut q => assist_current(q, job) })
     }
 }
 
@@ -286,8 +309,9 @@ priv fn assist_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
             bells_rest(bells,.Assist,!queue.with_mutex({ mut q => assist_calls(q,std.sys.Clock.now() / 1000000) }),100000000)
             continue
         }
+        let here = assist_scope(config, queue, job.id)
         if !job.revert && !job.renew && job.remove.is_empty() && job.due == 0 {
-            let allowed = provide { AssistGate(config, queue, job) } { assist_classify(config, queue, job) }
+            let allowed = provide { AssistGate(here, queue, job) } { assist_classify(here, queue, job) }
             queue.with_mutex { mut q =>
                 if !assist_current(q, job) { return }
                 if !q.agent.verdicts.contains(job.id) { notice_verdict(mut q, job.id, "", "") }
@@ -297,7 +321,7 @@ priv fn assist_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
             }
             continue
         }
-        let saved = provide { AssistGate(config, queue, job) } { assist_run(config, job) }
+        let saved = provide { AssistGate(here, queue, job) } { assist_run(here, job) }
         if job.renew {
             queue.with_mutex { mut q => if assist_current(q, job) { assist_forget(mut q, job.id) } }
             continue

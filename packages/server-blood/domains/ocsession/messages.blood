@@ -143,3 +143,10 @@ priv fn page_reply(move p: Pending, row: std.json.Value) -> Step {
     let dir = std.json.encode(p.input.directory)
     done("{\"sessionId\":$id,\"directory\":$dir,\"role\":${std.json.encode(role)},\"sessionStatus\":${p.live.encode()},\"messages\":${std.json.encode(p.messages)}}")
 }
+
+/// A positive whole number as the web server read it. 0 is anything else.
+pub fn positive(data: std.json.Value, key: str) -> u64 {
+    let only = std.json.object()
+    only.push("limit", field(data, key))
+    count(only.finish(), 0)
+}

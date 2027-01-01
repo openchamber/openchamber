@@ -76,6 +76,8 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
                 let (status, headers, body) = response.into_parts()
                 let mime = if e.seeded { "text/event-stream" } else { "application/json" }
                 ok = status == 200 && (headers.get("content-type") ?? "").starts_with(mime)
+                // The list only names chats to hide. Events do not wait for it.
+                let blind = !ok && !e.seeded
                 if ok && e.seeded {
                     e.since = now
                     e.connected_once = true
@@ -94,6 +96,8 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
                     e.refresh_delay = 500000000
                     pages.with_mutex { mut p =>
                         p.connected = true
+                        p.page_work.line += 1
+                        p.page_work.touched = true
                         if e.retry != 0 { p.usage_events.push(("", "")) }
                         warming_connected(mut p.warming)
                         lead_sleep_connected(mut p.lead_sleep)
@@ -103,6 +107,11 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
                 e.opening = false
                 if ok { ok = feed_read(mut e.core, socket, body, now) }
                 e.handles.push_linear(move body)
+                if blind {
+                    e.seeded = true
+                    Events.end_read(mut e, now)
+                    ok = true
+                }
             }
             .ReadDone { chunk, .. } => {
                 e.fed = true
@@ -140,12 +149,19 @@ priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sy
         if event_roots(config, pages, now) is .Some(roots) {
             let current = std.mem.replace(mut e.sockets, Vec.new_linear<Peer>())
             current.drain_with { move peer =>
-                if peer.folder.is_empty() || roots.contains(peer.folder) { e.sockets.push_linear(move peer) }
+                if peer.folder.is_empty() || roots.contains(peer.folder) || folder_open(config, peer.folder) { e.sockets.push_linear(move peer) }
                 else { std.sys.Net.close_quiet(move peer.fd) }
+            }
+            if !folder_fixed(config) {
+                e.hub.open()
+                e.gate.open()
             }
             e.hub.folders(roots)
             e.gate.folders(roots)
-            pages.with_mutex { mut p => p.activity.folders(roots) }
+            pages.with_mutex { mut p =>
+                if !folder_fixed(config) { p.activity.open() }
+                p.activity.folders(roots)
+            }
         }
         let due = pages.with_mutex { mut p => event_released(mut p.places, mut e.held, config, now) }
         events_late(mut e, due, config, pages, todos, queue, links, now)
@@ -162,7 +178,6 @@ priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sy
         if ok && !e.opening && e.handles.is_empty() { ok = Events.start(mut e, config, pages, now) }
         if !ok {
             desktop_connected(mut e.desk,false)
-            todos.with_mutex { mut owner => todos_disconnected(mut owner) }
             queue.with_mutex { mut owner => queue_connected(mut owner, false) }
             links.with_mutex { mut owner => children_disconnected(mut owner) }
             e.refresh_at = 0
@@ -190,6 +205,7 @@ priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sy
             }
             pages.with_mutex { mut p =>
                 p.connected = false
+                p.page_work.touched = true
                 search_gap(mut p.indexing)
                 let _ = p.activity.reconnect()
             }

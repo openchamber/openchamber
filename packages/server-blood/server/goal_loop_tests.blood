@@ -27,6 +27,8 @@ priv const GOAL_ID: str = "ses_goal"
 
 priv fn goal_core_answer(mut s: GoalCoreState, req: http.ClientRequest) -> (u16,str) {
     let path = req.url[(req.url.find("/api/") ?? 0)..req.url.len()].clone()
+    // The folder is not what these tests are about.
+    path = path.split("?directory=")[0].clone()
     let body = match req.body {
         .Json { data } | .Text { data } => data.clone(),
         _ => "",

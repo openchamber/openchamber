@@ -1,0 +1,494 @@
+namespace server
+
+// A new chat in its own worktree, a chat that moves into one, and the name of
+// the task there, as openchamber-sessions/routes.ts, worktree-move.ts and
+// work-naming.ts do it. The worktrees themselves are made by the Git addresses.
+
+priv service SessionTrees {
+    // The answer of a Git address, by its route number, for a folder a person names.
+    fn ask(id: u32, folder: str, body: std.json.Value) -> http.Response
+    fn git(folder: str, args: Vec<str>) -> GitRan
+    fn status(folder: str) -> std.json.Value
+}
+
+priv layer LiveTrees(config: Access, home: str, env: std.sys.EnvMap, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    repo: std.sync.Mutex<RepoOwner>): SessionTrees
+    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    fn ask(id: u32, folder: str, body: std.json.Value) -> http.Response {
+        provide { std.sys.Env.Fixed(env.clone()) } {
+            if id == 274 { return tree_title_set(config, folder, field_text(body, "title"), field_text(body, "by"), field_text(body, "session"), home, meta, pages, repo) }
+            tree_ask(id, config, folder, body, home, meta, pages, repo)
+        }
+    }
+    fn git(folder: str, args: Vec<str>) -> GitRan {
+        provide { std.sys.Env.Fixed(env.clone()) } { tree_call(folder, args) }
+    }
+    fn status(folder: str) -> std.json.Value {
+        provide { std.sys.Env.Fixed(env.clone()) } {
+            let answer = tree_saved_status(config, folder, pages)
+            std.json.Value.parse_bytes(answer.body.as_bytes()) ?? .Null
+        }
+    }
+}
+
+priv const TREES_FILES_WAIT: u64 = 60000000000
+priv const TREES_NETWORK_WAIT: u64 = 300000000000
+priv const TREES_SETUP_WAIT: u64 = 180000000000
+
+priv fn trees_line(folder: str, args: Vec<str>) -> str needs { SessionTrees } {
+    let ran = SessionTrees.git(folder, args)
+    if ran.code == 0 { ran.out.trim() } else { "" }
+}
+
+priv fn trees_fault(answer: http.Response, fallback: str) -> ServiceStop {
+    let doc = std.json.Value.parse_bytes(answer.body.as_bytes()) ?? .Null
+    let message = field_text(doc, "error")
+    ServiceStop { status: answer.status, message: if message.is_empty() { fallback.clone() } else { message }, code: field_text(doc, "code") }
+}
+
+priv fn trees_answer(answer: http.Response, fallback: str) -> std.json.Value fails { ServiceStop } {
+    if answer.status != 200 { fail trees_fault(answer, fallback) }
+    std.json.Value.parse_bytes(answer.body.as_bytes()) ?? .Null
+}
+
+priv fn trees_settled(pages: std.sync.Shared<std.sync.Mutex<Pages>>, real: str, most: u64) -> bool needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + most
+    while pages.with_mutex({ mut p => p.tree_busy.contains(real) }) {
+        if std.sys.Clock.now() >= until { return false }
+        std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
+    }
+    true
+}
+
+// Waits until a checkout has its files and its setup commands ended. True when those commands still run.
+priv fn trees_ready(pages: std.sync.Shared<std.sync.Mutex<Pages>>, folder: str) -> bool needs { SessionTrees, std.sys.Fs, std.sys.Clock } fails { ServiceStop } {
+    let real = tree_real(folder)
+    if !trees_settled(pages, real, TREES_FILES_WAIT) {
+        let now = SessionTrees.status(folder)
+        if field_text(now, "status") == "pending" && field_text(now, "phase") != "git-ready" && !trees_settled(pages, real, TREES_NETWORK_WAIT) {
+            now = SessionTrees.status(folder)
+            if field_text(now, "status") == "pending" && field_text(now, "phase") != "git-ready" {
+                fail ServiceStop { status: 500, message: "Timed out waiting for the worktree bootstrap" }
+            }
+        }
+        if field_text(now, "status") == "pending" && !trees_settled(pages, real, TREES_SETUP_WAIT) { return true }
+    }
+    let last = SessionTrees.status(folder)
+    let status = field_text(last, "status")
+    if status == "failed" {
+        let reason = field_text(last, "error")
+        fail ServiceStop { status: 500, message: "Worktree bootstrap failed: ${if reason.is_empty() { "unknown error" } else { reason }}" }
+    }
+    if status != "ready" { fail ServiceStop { status: 503, message: "Worktree bootstrap has not completed" } }
+    false
+}
+
+priv fn trees_top(folder: str) -> str needs { SessionTrees } {
+    let top = trees_line(folder, ["rev-parse", "--show-toplevel"])
+    if top.is_empty() { folder.clone() } else { top }
+}
+
+// The folder of the project inside its new checkout, and why it is not used.
+priv fn trees_start(config: Access, project: str, root: str) -> (str, str) needs { SessionTrees, std.sys.Fs } {
+    let inside = SessionTrees.git(project, ["rev-parse", "--show-prefix"])
+    if inside.code != 0 { return (folder_real(config, root), "unknown") }
+    let prefix = inside.out.trim()
+    while prefix.ends_with("/") { prefix = prefix[0..prefix.len() - 1].clone() }
+    if prefix.is_empty() { return (folder_real(config, root), "") }
+    let place = "$root/$prefix"
+    let real = tree_real(place)
+    if tree_dir(place) && (real == tree_real(root) || real.starts_with("${tree_real(root)}/")) { (folder_real(config, place), "") } else { (folder_real(config, root), "missing") }
+}
+
+priv struct TreesSetup {
+    start: str = ""
+    create: str = ""
+    skipped: std.json.Value
+}
+
+// The commands a project runs in its new checkouts. Shared ones the person has not trusted stay out.
+priv fn trees_setup(config: Access, folder: str) -> TreesSetup needs { ProjectFiles, std.sys.Fs, std.os.Libc } {
+    let doc = project_setup(config, folder)
+    let shared = queue_value(queue_value(doc, "shared"), "setupWorktree")
+    let personal = queue_value(doc, "personal")
+    let skips = shared.len() > 0 && field_text(personal, "setupWorktreeMode") != "replace" && queue_value(queue_value(doc, "trust"), "trusted") != .Bool(true)
+    let only = std.json.object()
+    only.push("directory", .Str(folder.clone()))
+    let root = (service_place(config, only.finish()) catch { ServiceStop { .. } => ServicePlace { folder: folder.clone() } }).path
+    let commands: Vec<str> = []
+    for line in instructions_strings(if skips { queue_value(personal, "setupWorktree") } else { queue_value(doc, "setupWorktree") }) {
+        let text = line.clone()
+        for name in ["ROOT_PROJECT_PATH", "ROOT_WORKTREE_PATH"] {
+            let mark = "\u{24}"
+            for key in ["$mark{${name}}", "$mark{${name}", "$mark${name}}", "$mark${name}"] { text = text.replace(key, root) }
+        }
+        commands.push(text)
+    }
+    TreesSetup { start: std.text.join(commands, " && "), create: field_text(personal, "createWorktreeCommand"), skipped: if skips { shared } else { .Null } }
+}
+
+priv fn trees_create(folder: str, body: std.json.Value, setup: TreesSetup) -> std.json.Value needs { SessionTrees } fails { ServiceStop } {
+    let asked = body.clone()
+    if !setup.start.is_empty() { asked = fork_replace(asked, "startCommand", .Str(setup.start.clone())) }
+    if !setup.create.is_empty() { asked = fork_replace(asked, "createCommand", .Str(setup.create.clone())) }
+    let ran = SessionTrees.git(folder, ["rev-parse", "--git-common-dir"])
+    if ran.code != 0 { fail ServiceStop { status: 500, message: "Command failed: git -C $folder rev-parse --git-common-dir\n${ran.err.trim()}" } }
+    trees_answer(SessionTrees.ask(272, trees_top(folder), asked), "Failed to create the worktree")?
+}
+
+// The worktree a request to create a chat asks for, none when it asks for none.
+priv fn trees_input(body: std.json.Value) -> Option<std.json.Value> {
+    let tree = body.get("worktree") ?? .Null
+    let name = service_text(tree, "name")
+    if !tree.is_object() || name.is_empty() { return .None }
+    let out = std.json.object()
+    let existing = service_text(tree, "existingBranch")
+    out.push("mode", .Str(if existing.is_empty() { "new" } else { "existing" }))
+    out.push("name", .Str(name))
+    for key in ["existingBranch", "branchName", "startRef"] {
+        let value = service_text(tree, key)
+        if !value.is_empty() { out.push(key, .Str(value)) }
+    }
+    if queue_value(body, "setUpstream").is_bool() { out.push("setUpstream", queue_value(body, "setUpstream")) }
+    .Some(out.finish())
+}
+
+priv fn trees_branch_here(folder: str, branch: str) needs { SessionTrees } fails { ServiceStop } {
+    let bare = if branch.starts_with("refs/heads/") { branch[11..branch.len()].clone() } else { branch.clone() }
+    let remote = if bare.starts_with("refs/remotes/") { bare[13..bare.len()].clone() } else if bare.starts_with("remotes/") { bare[8..bare.len()].clone() } else { bare.clone() }
+    let names: Vec<str> = ["refs/heads/$bare", "refs/remotes/$remote"]
+    for name in names.clone() {
+        if SessionTrees.git(folder, ["show-ref", "--verify", "--quiet", name.clone()]).code == 0 { return }
+    }
+    fail ServiceStop { status: 409, message: "Branch $branch is neither a local branch nor a fetched remote branch in this repository. Fetch it with a Git fetch operation (the Git panel's Fetch, or POST /api/git/network-operations), then retry" }
+}
+
+// A chat moves into a new worktree of its repository.
+
+priv fn trees_primary(folder: str) -> str needs { SessionTrees } fails { ServiceStop } {
+    let ran = SessionTrees.git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    if ran.code != 0 { fail ServiceStop { status: 500, message: if ran.err.is_empty() { trees_words(ran) } else { ran.err.clone() } } }
+    let common = ran.out.trim()
+    if common.ends_with("/.git") { common[0..common.len() - 5].clone() } else { trees_top(folder) }
+}
+
+priv fn trees_words(ran: GitRan) -> str {
+    let words = ran.err.trim()
+    if words.is_empty() { words = ran.out.trim() }
+    if words.is_empty() { ran.message.clone() } else { words }
+}
+
+priv fn trees_default_ref(root: str) -> str needs { SessionTrees } {
+    let locals = trees_line(root, ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"]).split("\n")
+    let heads: Vec<(str, str)> = []
+    for remote in trees_line(root, ["remote"]).split("\n") {
+        if remote.is_empty() { continue }
+        let head = trees_line(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/$remote/HEAD"])
+        if head.starts_with("$remote/") { heads.push((remote.clone(), head[remote.len() + 1..head.len()].clone())) }
+    }
+    let at: u64 = 0
+    for i in 0..heads.len() { if heads[i].0 == "origin" { at = i } }
+    if at < heads.len() {
+        let (remote, name) = heads[at].clone()
+        return if locals.contains(name) { name } else { "remotes/$remote/$name" }
+    }
+    for name in ["main", "master"] { if locals.contains(name) { return name.clone() } }
+    "HEAD"
+}
+
+priv struct TreesStash {
+    hash: str
+    message: str
+}
+
+priv fn trees_stashes(folder: str) -> Vec<TreesStash> needs { SessionTrees } fails { ServiceStop } {
+    let ran = SessionTrees.git(folder, ["stash", "list", "--format=%H%x1f%gs"])
+    if ran.code != 0 { fail ServiceStop { status: 500, message: trees_words(ran) } }
+    let out: Vec<TreesStash> = []
+    for line in ran.out.split("\n") {
+        let at = line.find("\u{1f}") ?? continue
+        out.push(TreesStash { hash: line[0..at].clone(), message: line[at + 1..line.len()].trim() })
+    }
+    out
+}
+
+// Puts the named files into the new checkout through a stash, which stays until the move ended.
+priv fn trees_carry(source: str, target: str, id: str, name: str, paths: Vec<str>, mut held: Option<TreesStash>) needs { SessionTrees } fails { ServiceStop } {
+    let message = "OpenChamber: session $id moved to worktree $name"
+    let before = trees_stashes(source)?
+    let args: Vec<str> = ["--literal-pathspecs", "stash", "push", "--include-untracked", "-m", message.clone(), "--"]
+    for path in paths { args.push(tree_from(source, path)) }
+    let pushed = SessionTrees.git(source, args)
+    if pushed.code != 0 { fail ServiceStop { status: 500, message: trees_words(pushed) } }
+    let after = trees_stashes(source) catch { ServiceStop { message: reason, .. } =>
+        fail ServiceStop { status: 500, message: "The stash list could not be read after stashing the uncommitted changes: $reason. If git stash list shows \"$message\", the changes are there" }
+    }
+    for stash in after {
+        let known = false
+        for old in before { if old.hash == stash.hash { known = true } }
+        if known || !stash.message.contains(message) { continue }
+        held = .Some(stash.clone())
+        let applied = SessionTrees.git(target, ["stash", "apply", "--index", stash.hash.clone()])
+        if applied.code != 0 { fail ServiceStop { status: 409, message: "The uncommitted changes do not apply in the new worktree: ${trees_words(applied)}" } }
+        return
+    }
+}
+
+// "" once the stash is gone, else why it stays.
+priv fn trees_drop(folder: str, stash: TreesStash) -> str needs { SessionTrees } {
+    let answer = SessionTrees.ask(254, folder, net_pair("ref", stash.hash))
+    if answer.status == 200 { return "" }
+    let stop = trees_fault(answer, "Failed to drop stash")
+    if stop.code == "STASH_NOT_LISTED" { "" } else { stop.message.trim() }
+}
+
+priv fn trees_move(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, source: str, input: std.json.Value) -> std.json.Value
+    needs { SessionTrees, ProjectFiles, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    if source.is_empty() { fail ServiceStop { status: 400, message: "The session has no directory to move from" } }
+    let name = service_text(input, "worktree")
+    if name.is_empty() { fail ServiceStop { status: 400, message: "worktree is required: a short folder name for the task" } }
+    let existing = service_text(input, "existingBranch")
+    let branch = service_text(input, "branch")
+    if !existing.is_empty() && (!branch.is_empty() || !service_text(input, "startRef").is_empty()) {
+        fail ServiceStop { status: 400, message: "existingBranch checks out that branch as it is; do not combine it with branch or startRef" }
+    }
+    let carry = queue_value(input, "carry")
+    let paths: Vec<str> = []
+    if !carry.is_null() {
+        let clean = carry.is_array()
+        for i in 0..carry.len() {
+            let path = context_trim((carry.at(i) ?? .Null).as_str() ?? "")
+            if path.is_empty() { clean = false }
+            if !paths.contains(path) { paths.push(path) }
+        }
+        if !clean { fail ServiceStop { status: 400, message: "carry is a list of file paths" } }
+    }
+    let same: Vec<str> = []
+    for path in paths {
+        let ran = SessionTrees.git(source, ["--literal-pathspecs", "status", "--porcelain", "--untracked-files=all", "--", path.clone()])
+        if ran.code != 0 || ran.out.trim().is_empty() { same.push(path.clone()) }
+    }
+    if !same.is_empty() { fail ServiceStop { status: 400, message: "carry paths have no uncommitted changes or cannot be resolved by git: ${std.text.join(same, ", ")}" } }
+    let root = trees_primary(source)?
+    let from = service_text(input, "startRef")
+    let ask = std.json.object()
+    ask.push("mode", .Str(if existing.is_empty() { "new" } else { "existing" }))
+    ask.push("name", .Str(name.clone()))
+    if existing.is_empty() {
+        if from.is_empty() { from = trees_default_ref(root) }
+        ask.push("startRef", .Str(from.clone()))
+        if !branch.is_empty() { ask.push("branchName", .Str(branch)) }
+    } else {
+        ask.push("existingBranch", .Str(existing.clone()))
+        ask.push("setUpstream", .Bool(true))
+    }
+    let body = ask.finish()
+    let setup = trees_setup(config, source)
+    let parts: Vec<str> = [id.clone(), source.clone(), root.clone(), body.encode(), setup.start.clone(), setup.create.clone()]
+    let key = std.json.encode(parts)
+    let waiting = pages.with_mutex { mut p => p.trees_waiting.remove(key) ?? "" }
+    let tree = std.json.Value.parse(waiting) ?? .Null
+    let kept = !tree.is_null() && (trees_primary(field_text(tree, "path")) catch { ServiceStop { .. } => "" }) == root
+    if !kept { tree = trees_create(root, body, setup)? }
+    let path = field_text(tree, "path")
+    let held: Option<TreesStash> = .None
+    let running = false
+    let start = (path.clone(), "")
+    try {
+        running = trees_ready(pages, path)?
+        if !running {
+            let project = service_place(config, net_pair("directory", source)) catch { ServiceStop { .. } => ServicePlace { folder: source.clone() } }
+            start = trees_start(config, if project.path.is_empty() { source.clone() } else { project.path.clone() }, path)
+            if !paths.is_empty() { trees_carry(source, path, id, name, paths, mut held)? }
+            let _ = service_call(config, "/api/session/${service_part(id)}/move", .Some("{\"directory\":${std.json.encode(start.0)}}"))?
+        }
+    } catch { ServiceStop { status, message, code, .. } => {
+        let words = if message.is_empty() { "Failed to move the session into the worktree" } else { message }
+        let stays = "The worktree was kept at $path to preserve any files created there."
+        if held is .Some(stash) {
+            let back = SessionTrees.git(source, ["stash", "apply", "--index", stash.hash.clone()])
+            if back.code != 0 {
+                fail ServiceStop { status: 500, message: "$words. $stays The uncommitted changes are kept in git stash ${stash.hash} (${stash.message}); restoring them failed: ${trees_words(back)}" }
+            }
+            let left = trees_drop(source, stash)
+            if !left.is_empty() {
+                fail ServiceStop { status, message: "$words. $stays The uncommitted changes are back in $source, but their stash ${stash.hash} (${stash.message}) could not be dropped: $left" }
+            }
+        }
+        fail ServiceStop { status, message: "$words. $stays", code }
+    } }
+    if running {
+        pages.with_mutex { mut p => p.trees_waiting.insert(key, tree.encode()) }
+        fail ServiceStop { status: 503, partial: "worktree-setup-running", folder: path.clone(),
+            message: "The project's setup commands are still running in $path, so session $id stayed in $source and no files were carried. Call session.moveToWorktree again with the same worktree to move in once they finish" }
+    }
+    let out = std.json.object()
+    out.push("sessionId", .Str(id.clone()))
+    out.push("directory", .Str(start.0.clone()))
+    out.push("previousDirectory", .Str(source.clone()))
+    let shown = std.json.object()
+    for field in ["name", "branch", "path"] { shown.push(field, .Str(field_text(tree, field))) }
+    if existing.is_empty() { shown.push("startRef", .Str(from)) } else { shown.push("existingBranch", .Str(existing)) }
+    out.push("worktree", shown.finish())
+    out.push("changesMoved", .Bool(held.is_some()))
+    out.push("carried", std.json.Value.parse(std.json.encode(paths)) ?? .Null)
+    if held is .Some(stash) {
+        let left = trees_drop(root, stash)
+        if !left.is_empty() { out.push("stashNotDropped", .Str("The changes moved, but their stash ${stash.hash} (${stash.message}) could not be dropped: $left")) }
+    }
+    if !start.1.is_empty() { out.push("startDirectoryFallback", .Str(start.1.clone())) }
+    if setup.skipped.len() > 0 { out.push("untrustedSetupCommandsSkipped", setup.skipped.clone()) }
+    out.finish()
+}
+
+priv fn trees_title(row: std.json.Value) -> (str, bool) {
+    let mark = queue_value(queue_value(queue_value(row, "metadata"), "openchamber"), "workTitle")
+    (service_text(row, "title"), !service_text(mark, "title").is_empty() && field_text(mark, "by") == "user")
+}
+
+// The new worktree takes over the name of the chat.
+priv fn trees_carry_title(config: Access, id: str, path: str) needs { SessionTrees, http.Client } {
+    let (title, own) = trees_title(service_session(config, id) catch { ServiceStop { .. } => return })
+    if title.is_empty() { return }
+    let body = fork_replace(fork_replace(net_pair("title", title), "by", .Str(if own { "user" } else { "agent" })), "session", .Str(id.clone()))
+    let _ = SessionTrees.ask(274, path, body)
+}
+
+priv fn trees_rename(config: Access, id: str, title: str) needs { http.Client } fails { ServiceStop } {
+    let path = "/api/session/${service_part(id)}"
+    let failed = ServiceStop { status: 500, message: "OpenCode PATCH $path failed" }
+    let request = http.ClientRequest.patch("http://127.0.0.1:${config.upstream}$path").with_json_body("{\"title\":${std.json.encode(title)}}")
+    let signed = request.with_header("Authorization", config.upstream_auth) ?? fail failed
+    let reply = opencode_execute(signed) ?? fail failed
+    if reply.status < 200 || reply.status >= 300 { fail ServiceStop { status: 500, message: "UnexpectedStatus: ${reply.status}" } }
+}
+
+priv fn trees_linked(folder: str) -> str needs { SessionTrees } {
+    let rows = trees_line(folder, ["worktree", "list", "--porcelain"])
+    let found = ""
+    let first = true
+    let main = false
+    for line in rows.split("\n") {
+        if !line.starts_with("worktree ") { continue }
+        let path = line[9..line.len()].trim()
+        if (folder == path || folder.starts_with("$path/")) && path.len() > found.len() { found = path; main = first }
+        first = false
+    }
+    if main { "" } else { found }
+}
+
+// Names the task of a chat: its lead, its space or its worktree.
+priv fn trees_name(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, input: std.json.Value) -> std.json.Value
+    needs { SessionTrees, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    if id.is_empty() { fail ServiceStop { status: 400, message: "sessionId is required when the call does not come from a session" } }
+    let title = link_prefix(context_trim(service_text(input, "title").split("\n").get_cloned(0) ?? ""), 120)
+    if title.is_empty() { fail ServiceStop { status: 400, message: "title is required" } }
+    let row = service_session(config, id) catch { ServiceStop { status, message, code, .. } => {
+        if status == 404 || code == "SessionNotFoundError" { fail ServiceStop { status: 404, message: "Session not found: $id" } }
+        fail ServiceStop { status, message, code }
+    } }
+    let folder = service_text(queue_value(row, "location"), "directory")
+    let out = std.json.object()
+    if ocknowledge.lead_mark(row) {
+        let (shown, own) = trees_title(row)
+        out.push("task", .Str("lead"))
+        out.push("sessionId", .Str(id.clone()))
+        out.push("title", .Str(if own { shown.clone() } else { title.clone() }))
+        out.push("named", .Bool(!own))
+        if own { out.push("reason", .Str("The user named this lead; keep their name.")) }
+        else if shown != title { let _ = trees_rename(config, id, title)? }
+        return out.finish()
+    }
+    if space_work_name(config, pages, folder, service_text(input, "title")) is .Some(result) {
+        return match result { .Ok(value) => value.clone(), .Err(reason) => fail ServiceStop { status: 400, message: reason } }
+    }
+    let branch = service_text(input, "branch")
+    let tree = if folder.is_empty() { "" } else { trees_linked(folder) }
+    if tree.is_empty() {
+        out.push("task", .Str("session"))
+        out.push("sessionId", .Str(id.clone()))
+        out.push("title", .Str(service_text(row, "title")))
+        out.push("named", .Bool(false))
+        out.push("reason", .Str("Tasks in the main checkout or a plain folder use their session titles. Nothing needs naming here."))
+        if !branch.is_empty() { trees_branch_kept(mut out) }
+        return out.finish()
+    }
+    let old = trees_placeholder(tree)
+    let renamed = ""
+    if !old.is_empty() {
+        if branch.is_empty() {
+            fail ServiceStop { status: 400, message: "This worktree's branch `$old` is a placeholder OpenChamber generated, and it is not pushed. Call work.name again with both title and branch: the branch named after the task, following the naming the repository's other branches use (`git branch -a`); with none, `<type>/<short-kebab-case>` with the conventional commit types, such as `fix/login-timeout`. No tool or app prefix. Nothing was named yet." }
+        }
+        renamed = octree.item_key(branch, trees_line(tree, ["config", "--get", "branch.$old.openchamberGeneratedPrefix"]))
+        if renamed == old { fail ServiceStop { status: 400, message: "Name the branch after the task, not `$old`" } }
+        if SessionTrees.git(tree, ["check-ref-format", "--branch", renamed.clone()]).code != 0 { fail ServiceStop { status: 400, message: "`$renamed` is not a valid branch name" } }
+        let _ = trees_answer(SessionTrees.ask(242, tree, fork_replace(net_pair("oldName", old), "newName", .Str(renamed.clone()))), "Failed to rename branch")?
+    }
+    let told = trees_answer(SessionTrees.ask(274, tree, fork_replace(net_pair("title", title), "by", .Str("agent"))), "Failed to name the worktree")?
+    let applied = queue_value(told, "applied") == .Bool(true)
+    out.push("task", .Str("worktree"))
+    out.push("title", queue_value(told, "title"))
+    out.push("named", .Bool(applied))
+    if !applied { out.push("reason", .Str("The user named this task; keep their name.")) }
+    if !renamed.is_empty() {
+        out.push("branch", .Str(renamed))
+        out.push("branchRenamed", .Bool(true))
+    } else if !branch.is_empty() { trees_branch_kept(mut out) }
+    out.finish()
+}
+
+priv fn trees_branch_kept(mut out: std.json.ObjectBuilder) {
+    out.push("branchRenamed", .Bool(false))
+    out.push("branchNote", .Str(octree.kept_note()))
+}
+
+// The branch of a checkout while it is still the generated one and was never pushed.
+priv fn trees_placeholder(folder: str) -> str needs { SessionTrees } {
+    let branch = trees_line(folder, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+    if branch.is_empty() || trees_line(folder, ["config", "--get", "branch.$branch.openchamberGeneratedName"]) != branch ||
+        !trees_line(folder, ["config", "--get", "branch.$branch.remote"]).is_empty() { return "" }
+    let pushed = SessionTrees.git(folder, ["for-each-ref", "--format=%(refname)", "refs/remotes/*/$branch"])
+    if pushed.code != 0 || !pushed.out.trim().is_empty() { "" } else { branch }
+}
+
+// A worktree an agent named after its chat goes on carrying the name of that
+// chat. A name the person gave it, or changed since, stays.
+priv fn rename_follow(config: Access, id: str) needs { SessionTrees, http.Client, std.sys.Fs } {
+    let chat = service_session(config, id) catch { ServiceStop { .. } => return }
+    let title = service_text(chat, "title")
+    let folder = service_text(queue_value(chat, "location"), "directory")
+    if title.trim().is_empty() || folder.is_empty() { return }
+    let lines = trees_line(folder, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--abbrev-ref", "HEAD"]).split("\n")
+    if lines.len() != 3 || lines[0] == lines[1] || lines[2] == "HEAD" { return }
+    let branch = lines[2].clone()
+    let linked = trees_line(folder, ["config", "--get", "branch.$branch.openchamberTitleSession"])
+    let current = trees_line(folder, ["config", "--get", "branch.$branch.description"])
+    if current.is_empty() || linked != "$id $current" { return }
+    let body = std.json.object()
+    body.push("title", .Str(title))
+    body.push("by", .Str("agent"))
+    body.push("session", .Str(id.clone()))
+    let _ = SessionTrees.ask(274, folder, body.finish())
+}
+
+priv fn rename_one(config: Access, env: std.sys.EnvMap, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    repo: std.sync.Mutex<RepoOwner>, id: str)
+    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    provide { LiveTrees(config, config.options.home, env.clone(), meta, pages, repo) } { rename_follow(config, id) }
+}
+
+priv fn rename_loop(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    bells: std.sync.Shared<Bells>)
+    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let repo: std.sync.Mutex<RepoOwner> = std.sync.Mutex.new(RepoOwner {})
+    defer { let _ = std.sync.Mutex.into_inner(move repo) }
+    let meta = http.RequestMeta { request_id: OWN_WORK, conn_id: http.ConnId { slot: 1, gen: 1 }, route_id: 274 }
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        let ids = pages.with_mutex { mut p => std.mem.replace(mut p.chat_renames, []) }
+        for id in ids { rename_one(config, env, meta, pages, repo, id) }
+        bells_rest(bells, .Renames, true, 25000000)
+    }
+}

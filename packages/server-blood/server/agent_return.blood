@@ -323,7 +323,7 @@ priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
             if !dispatch_allowed(config) { continue }
             team_pass(config,mut team)
             if config.server_id.is_empty() { continue }
-            remote_pass(config,mut remote)
+            remote_pass(config,mut remote,pages.with_mutex({ mut p => std.mem.take(mut p.remote_ended) }))
             // The computer that waits for this work reads it on this notice.
             let size = outbox_size(config)
             if size > box { pages.with_mutex { mut p => node_control_queue(mut p,"{\"type\":\"openchamber:dispatch.outbox\",\"properties\":{}}") } }

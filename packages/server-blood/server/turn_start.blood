@@ -1,0 +1,34 @@
+namespace server
+
+// A turn this server did not see begin gets its start from the chat itself, and the windows hear of it.
+priv const START_PAGE: u64 = 50
+
+priv fn turn_began(config: Access, id: str) -> Option<u64> needs { http.Client } {
+    let start: Option<u64> = .None
+    let cursor = ""
+    for _page in 0..10 {
+        let rest = if cursor.is_empty() { "order=desc" } else { "cursor=${service_part(cursor)}" }
+        let doc = service_call(config, "/api/session/${service_part(id)}/message?limit=$START_PAGE&$rest") catch { ServiceStop { .. } => return .None }
+        let rows = doc.get("data") ?? .Null
+        if !rows.is_array() { return .None }
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? continue
+            let kind = field_text(row, "type")
+            let at = queue_value(queue_value(row, "time"), "created").as_f64() ?? continue
+            if kind == "idle" { return start }
+            if kind != "agent-switched" && kind != "model-switched" && kind != "location-switched" && at > 0.0 { start = .Some(at.to_u64()) }
+        }
+        cursor = field_text(queue_value(doc, "cursor"), "next")
+        if rows.len() < START_PAGE || cursor.is_empty() { return start }
+    }
+    .None
+}
+
+priv fn turn_starts(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { http.Client, std.sys.Clock } {
+    for read in pages.with_mutex({ mut p => p.activity.missing_starts() }) {
+        let at = turn_began(config, read.id) ?? continue
+        pages.with_mutex { mut p =>
+            if p.activity.restore_start(read, at) && p.activity.restored(read.id, machine_time()) is .Some(event) { p.live_notices.push(event.clone()) }
+        }
+    }
+}

@@ -1,0 +1,116 @@
+namespace server
+
+// Answers to pages shown with answerLater. The browser gets its reply once the
+// answer is saved. This loop brings it to the chat and repeats until OpenCode
+// has taken it, across restarts and lost connections.
+
+priv struct PageWork {
+    priv line: u64 = 0,
+    priv touched: bool = true,
+    priv due: u64 = 0,
+    priv gone: Vec<str> = [],
+}
+
+priv fn page_calls(w: PageWork, now: u64) -> bool { w.touched || !w.gone.is_empty() || (w.due != 0 && now >= w.due) }
+
+priv fn page_event(mut w: PageWork, kind: str, id: str) { if kind == "session.deleted" { w.gone.push(id.clone()) } }
+
+priv fn page_touch(pages: std.sync.Shared<std.sync.Mutex<Pages>>) { pages.with_mutex { mut p => p.page_work.touched = true } }
+
+priv fn page_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    answers: std.sync.Mutex<AnswerOwner>, bells: std.sync.Shared<Bells>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    if answers.with({ mut owner => owner.writer.is_none() }) || space_here(config) { return }
+    let line: u64 = 0
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        if pages.with_mutex({ mut p => !page_calls(p.page_work, machine_time()) }) {
+            bells_rest(bells, .Pages, true, 20000000)
+            continue
+        }
+        let (connected, current, gone) = pages.with_mutex { mut p =>
+            p.page_work.touched = false
+            p.page_work.due = 0
+            (p.connected, p.page_work.line, std.mem.take(mut p.page_work.gone))
+        }
+        let here = opencode_here(config, pages)
+        answers.with { mut owner =>
+            if !page_ready(config, mut owner) { return }
+            if !connected { owner.runtimes[0].disconnect() } else if current != line { owner.runtimes[0].reconnect() }
+            for id in gone { let _ = owner.runtimes[0].deleted(id) }
+            page_settle(pages, mut owner)
+        }
+        line = if connected { current } else { 0 }
+        loop {
+            let next: Option<ocanswers.Ticket> = answers.with { mut owner =>
+                if owner.runtimes.is_empty() || !local_page_writer(config, owner) { return .None }
+                owner.runtimes[0].next(machine_time())
+            }
+            let .Some(ticket) = next else { break }
+            page_deliver(here, pages, answers, ticket)
+        }
+        let due: Option<u64> = answers.with { mut owner => if owner.runtimes.is_empty() { .None } else { owner.runtimes[0].due() } }
+        if due is .Some(at) { pages.with_mutex { mut p => p.page_work.due = std.num.max(at, 1) } }
+    }
+}
+
+// Opens the saved pages. A file that cannot be read as pages is moved aside by the runtime.
+priv fn page_ready(config: Access, mut owner: AnswerOwner) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Clock } {
+    if !local_page_writer(config, owner) { return false }
+    if !owner.runtimes.is_empty() { return true }
+    let runtime = ocanswers.Runtime.start(config.profile.path, machine_time()) catch { std.sys.IoError { .. } => {
+        std.sys.Stdio.eprintln("[render.page] failed to load later pages")
+        return false
+    } }
+    owner.runtimes.push(move runtime)
+    true
+}
+
+priv fn page_settle(pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: AnswerOwner) {
+    if owner.runtimes.is_empty() { return }
+    local_page_events(pages, owner.runtimes[0].drain())
+    // A write that may have happened is read again.
+    if owner.runtimes[0].needs_reload() { owner.runtimes.clear(); owner.pending.clear(); page_touch(pages) }
+}
+
+priv fn page_deliver(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, answers: std.sync.Mutex<AnswerOwner>, first: ocanswers.Ticket)
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let ticket = first.clone()
+    let path = "/api/session/${service_part(ticket.key.session)}"
+    // 0 is no answer and only waits for the next try.
+    let status: u16 = 0
+    let archived: Option<bool> = .None
+    if page_ask(config, path, .None) is .Some(reply) {
+        if reply.status == 404 { archived = .Some(false) }
+        let doc = if reply.status == 200 { std.json.Value.parse_bytes(reply.body) ?? std.json.Value.Null } else { std.json.Value.Null }
+        if doc.is_object() {
+            let row = doc.get("data") ?? doc
+            archived = .Some(!queue_value(queue_value(row, "time"), "archived").is_null())
+        }
+    }
+    if archived is .Some(quiet) {
+        for turn in 0..3 {
+            let body: Option<str> = answers.with { mut owner => if owner.runtimes.is_empty() { .None } else { owner.runtimes[0].post(ticket, quiet) } }
+            let .Some(text) = body else { return }
+            status = if page_ask(config, "$path/synthetic", .Some(text)) is .Some(reply) { reply.status } else { 0 }
+            if status != 409 { break }
+            if turn != 1 { continue }
+            // The same ID was refused twice, so another message holds it.
+            let id = "msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? break)}"
+            let other: Option<ocanswers.Ticket> = answers.with { mut owner => if owner.runtimes.is_empty() { .None } else { owner.runtimes[0].rotate(ticket, id) } }
+            let .Some(renamed) = other else { break }
+            ticket = renamed.clone()
+        }
+    }
+    answers.with { mut owner =>
+        if owner.runtimes.is_empty() { return }
+        let _ = owner.runtimes[0].ack(ticket, if status == 409 { 500 } else { status }, machine_time())
+        page_settle(pages, mut owner)
+    }
+}
+
+priv fn page_ask(config: Access, path: str, body: Option<str>) -> Option<http.ClientResponse> needs { http.Client } {
+    let req = signed_request(config, path, body)?
+    try opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+        connect_ms: 15000, headers_ms: 15000, idle_ms: 15000, total_ms: 15000
+    }))
+}

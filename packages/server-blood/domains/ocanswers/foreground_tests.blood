@@ -3,36 +3,30 @@ namespace ocanswers
 priv fn foreground_delivery() needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all("/private")?
     let r = Runtime.start("/private", 1)?
-    for session in ["ses_a","ses_b"] {
-        let key = Key { session: session.clone(), call: "same" }
-        assert(r.open(Page { key, directory: "/project", title: "Pick" }, 2).status == 200)
-    }
-    let a = input_of(r#"{"sessionId":"ses_a","callId":"same","summary":"blue"}"#)
-    let b = input_of(r#"{"sessionId":"ses_b","callId":"same","declined":true}"#)
-    let (wrong,none) = r.answer_once("ses_b","/project",a,3,"msg_1")
-    assert(wrong.status == 403 && none.is_none())
-    let (outside,no_ticket) = r.answer_once("ses_a","/elsewhere",a,3,"msg_1")
-    assert(outside.status == 403 && no_ticket.is_none())
-    let (ok_a,first) = r.answer_once("ses_a","/project",a,4,"msg_1")
-    let .Some(accepted) = first else { assert(false); return }
-    assert(ok_a.body == "{\"answered\":true}")
-    assert((r.post(accepted,false) ?? "").contains("\"id\":\"msg_1\""))
-    assert(r.ack(accepted,200,5))
-    let (ok_b,second) = r.answer_once("ses_b","/project",b,6,"msg_2")
-    let .Some(lost) = second else { assert(false); return }
-    assert(ok_b.body == "{\"answered\":false}")
-    assert((r.post(lost,true) ?? "").contains("\"resume\":false"))
-    let restored = Runtime.start("/private",7)?
+    let key = Key { session: "ses_a", call: "same" }
+    assert(r.open(Page { key, directory: "/project", title: "Pick" }, 2).status == 200)
+    let input = input_of(r#"{"sessionId":"ses_a","callId":"same","summary":"blue"}"#)
+    assert(r.apply(.Owner, .Answer, input, 4, "msg_1") { _ => .Unavailable }.body == "{\"answered\":true}")
+    assert(!snapshot(r, "ses_a", false).contains("undelivered"))
+    // Nothing leaves before the event stream is open, and a failure only waits.
+    assert(r.next(5).is_none() && r.due().is_none())
+    r.reconnect()
+    let .Some(first) = r.next(5) else { assert(false); return }
+    assert(!r.ack(first, 500, 5) && r.due() == .Some(2005) && r.next(2004).is_none())
+    assert(snapshot(r, "ses_a", false).contains("\"undelivered\":true"))
+    // The answer survives a restart and is sent again.
+    let restored = Runtime.start("/private", 7)?
     restored.reconnect()
-    assert(restored.next(9999).is_none())
-    assert(!snapshot(restored,"ses_a",false).contains("undelivered"))
-    assert(snapshot(restored,"ses_b",false).contains("\"undelivered\":true"))
-    let (duplicate,again) = restored.answer_once("ses_b","/project",b,8,"msg_3")
-    assert(duplicate.status == 404 && again.is_none())
-    assert(restored.rows[1].message == "msg_2")
+    let .Some(again) = restored.next(8) else { assert(false); return }
+    assert(again.id == "msg_1")
+    let .Some(other) = restored.rotate(again, "msg_2") else { assert(false); return }
+    assert((restored.post(other, false) ?? "").contains("\"id\":\"msg_2\""))
+    assert(restored.rotate(other, "msg_3").is_none())
+    assert(restored.ack(other, 200, 9) && restored.due().is_none())
+    assert(restored.apply(.Owner, .Answer, input, 10, "msg_4") { _ => .Unavailable }.status == 404)
 }
 
-test "foreground answer persists uncertainty without replay" {
+test "an answer is delivered until OpenCode takes it" {
     provide { std.sys.MemFs } {
         foreground_delivery() catch { std.sys.IoError { .. } => assert(false) }
     }

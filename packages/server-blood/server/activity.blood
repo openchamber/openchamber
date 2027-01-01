@@ -1,26 +1,40 @@
 namespace server
 
 // Returns what windows should hear after the event itself.
-priv fn observe_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: std.json.Value) -> Vec<str> needs { std.sys.Clock, http.SseHub } {
+priv fn observe_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: std.json.Value) -> ocsync.Notices needs { std.sys.Clock, http.SseHub } {
+    let id = field_text(payload.get("data") ?? .Null,"sessionID")
     pages.with_mutex { mut p =>
-        lead_sleep_event(mut p.lead_sleep, payload, machine_time())
+        let now = machine_time()
+        lead_sleep_event(mut p.lead_sleep, payload, now)
         let stream = p.activity.stream()
-        if p.activity.wire(stream, payload, machine_time()) { warming_event(mut p.warming, payload, p.activity) }
-        let heard = activity_news(mut p)
-        notice_share(mut p,heard)
+        let before = p.activity.live(id, now)
+        if p.activity.wire(stream, payload, now) { warming_event(mut p.warming, payload, p.activity) }
+        let heard = p.activity.announce(payload, before, now)
+        notice_share(mut p, heard.each)
+        notice_share(mut p, heard.changed)
         heard
     }
 }
 
-priv fn activity_news(mut p: Pages) -> Vec<str> needs { std.sys.Clock } {
-    let hidden = p.buffers.hidden_ids()
-    let out: Vec<str> = []
-    for frame in p.activity.take_news(machine_time()) {
-        let row = std.json.Value.parse(frame) ?? continue
-        let about = row.get("properties") ?? .Null
-        if !hidden.contains(field_text(about,"sessionId")) && !hidden.contains(field_text(about,"sessionID")) { out.push(frame.clone()) }
+// Not kept for a reconnect: the client then reads the status itself.
+// `folder` also reaches the sockets that follow one folder.
+priv fn show_notices(mut e: Events, notices: Vec<str>, folder: str = "", begins: bool = false) {
+    for payload in notices {
+        let frame = "{\"type\":\"event\",\"directory\":\"global\",\"payload\":$payload}"
+        let plain = if folder.is_empty() { "" } else if begins { payload.clone() } else { notice_plain(payload) }
+        for peer in mut e.sockets {
+            if !peer.ready { continue }
+            if peer.folder.is_empty() { event_frame(mut peer, frame) }
+            else if peer.folder == folder { event_frame(mut peer, "{\"type\":\"event\",\"directory\":\"global\",\"payload\":$plain}") }
+        }
     }
-    out
+}
+
+// A socket of one folder learns the start only from the event that begins the turn.
+priv fn notice_plain(payload: str) -> str {
+    if !payload.contains("\"turnStartedAt\"") { return payload.clone() }
+    let doc = std.json.Value.parse(payload) ?? return payload.clone()
+    fork_replace(doc, "properties", service_replace(doc.get("properties") ?? .Null, "turnStartedAt", .None)).encode()
 }
 
 // `nodes`: this caller also sees paired machines. `paired`: the caller is a

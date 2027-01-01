@@ -6,175 +6,124 @@ priv struct ReviewOwner {
     priv generation: u64 = 0,
 }
 
-// A profile that stays has a file of this kind per project, see project_state.
 priv const REVIEWS: str = "auto-review.json"
+priv const REVIEW_PAGE_LIMIT: u64 = 50
 
 priv fn review_route(id: u32) -> bool { id >= 295 && id <= 297 }
 
 priv fn review_guard(meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    if !valid_profile(config) || config.upstream == 0 { return .Some(problem(503, "Session unavailable")) }
-    if refusal(config, config.root, false) is .Some(denied) { return .Some(denied) }
+    let _ = config
     if meta.cancelled || !call_live(pages, meta) { return .Some(problem(401, "Authentication required")) }
     .None
 }
 
-// Only the two live records can establish the link created by reviewFlow.
-priv fn review_link(config: Access, id: str, other: str, reviewer: bool, delivering: bool = false) -> bool needs { http.Client } {
-    let path = "/api/session/$id"
-    let request = signed_request(config, path, .None) ?? return false
-    let reply = opencode_execute(request.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
-        total_ms: 15000
-    })) ?? return false
-    if reply.status != 200 { return false }
-    let doc = std.json.Value.parse_bytes(reply.body) ?? return false
-    let session = doc.get("data") ?? return false
-    let metadata = session.get("metadata") ?? return false
-    let oc = metadata.get("openchamber") ?? return false
-    let direct = session.get("directory") ?? .Null
-    let location = session.get("location") ?? .Null
-    let nested = location.get("directory") ?? .Null
-    if delivering {
-        let time = session.get("time") ?? .Null
-        if !answer_unique(doc) || !time.is_object() || !(time.get("archived") ?? .Null).is_null() ||
-            !(time.get("suspended") ?? .Null).is_null() || !(session.get("parentID") ?? .Null).is_null() ||
-            !(session.get("revert") ?? .Null).is_null() || !(oc.get("parentID") ?? .Null).is_null() ||
-            (!reviewer && !(oc.get("kind") ?? .Null).is_null()) { return false }
+priv fn review_json_field(v: std.json.Value, key: str) -> std.json.Value { queue_value(v, key) }
+
+priv fn review_unwrap(value: std.json.Value) -> std.json.Value {
+    if value.is_object() && value.get_view("data").is_some() && value.get_view("cursor").is_none() {
+        return review_json_field(value, "data")
     }
-    if field_text(session, "id") != id || (!location.is_null() && !location.is_object()) ||
-        (direct.is_null() && nested.is_null()) ||
-        (!direct.is_null() && direct.as_str() != .Some(config.root.clone())) ||
-        (!nested.is_null() && nested.as_str() != .Some(config.root.clone())) ||
-        (metadata.get("hidden") ?? .Bool(false)) != .Bool(false) ||
-        !(oc.get("remoteOwner") ?? .Null).is_null() { return false }
-    if reviewer { return field_text(oc, "kind") == "review" && field_text(oc, "originalSessionID") == other }
-    field_text(oc, "reviewSessionID") == other
+    value.clone()
 }
 
-// Reviews.open may quarantine a corrupt file. Before the first open,
-// check ownership without recovery or disclosing session IDs to the upstream.
-priv fn review_preflight(config: Access) -> Option<http.Response> needs { std.sys.Fs } {
-    let path = std.path.join(config.profile.path, project_state(config, config.root, REVIEWS))
-    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, std.u64.MAX) catch {
-        std.sys.IoError { kind: .NotFound, .. } => return .None,
-        std.sys.IoError { .. } => return .Some(problem(500, "Failed to load auto-reviews")),
+priv fn review_call(scope: Access, path: str, body: Option<str>, post: bool, ms: u64) -> Option<http.ClientResponse>
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    if scope.upstream == 0 { return .None }
+    let url = "http://127.0.0.1:${scope.upstream}$path"
+    let write = if post { http.ClientRequest.post(url) } else { http.ClientRequest.get(url) }
+    let req = if body is .Some(data) { write.with_json_body(data) } else { write }
+    let req = req.with_header("x-opencode-directory", encoded_root(scope)) ?? return .None
+    let req = req.with_header("accept", "application/json") ?? return .None
+    let req = req.with_header("accept-encoding", "identity") ?? return .None
+    let req = req.with_header("Authorization", scope.upstream_auth) ?? return .None
+    let timeout = http.ClientTimeout { connect_ms: ms, headers_ms: ms, idle_ms: ms, total_ms: ms }
+    try opencode_execute(req.with_max_response_bytes(16777216).with_timeout(timeout))
+}
+
+priv fn review_html(reply: http.ClientResponse) -> bool {
+    let kind = std.text.ascii_lower_str(reply.headers.get("content-type") ?? "")
+    kind.contains("text/html")
+}
+
+priv struct ReviewPost {
+    priv status: u16,
+    priv detail: str,
+}
+
+priv fn review_failure(method: str, path: str, reply: http.ClientResponse) -> ReviewPost {
+    if reply.status >= 200 && reply.status < 300 && review_html(reply) {
+        return ReviewPost { status: 0, detail: "OpenCode $method $path failed: runtime returned HTML instead of an API response" }
     }
-    let file = std.json.Value.parse_bytes(bytes.view_of()) ?? return .None
-    if file.get_view("owner").is_some() && field_text(file, "owner") != config.root {
-        return .Some(problem(403, "Forbidden"))
-    }
-    let rows = file.get("runs") ?? return .None
-    if rows.is_array() {
-        for i in 0..rows.len() {
-            let directory = field_text(rows.at(i) ?? .Null, "directory")
-            if !directory.is_empty() && directory != config.root { return .Some(problem(403, "Forbidden")) }
-        }
-    }
+    let raw = std.text.from_utf8_slice(reply.body) ?? ""
+    let detail = if raw.len() > 200 { raw[0..200].clone() } else { raw.clone() }
+    let suffix = if detail.is_empty() { "" } else { ": $detail" }
+    ReviewPost { status: reply.status, detail: "OpenCode $method $path failed with ${reply.status}$suffix" }
+}
+
+priv fn review_validate(body: std.json.Value) -> Option<http.Response> {
+    if ocgoals.validate_start(body, 0) is .Some(reply) { return .Some(json(reply.status, reply.body.clone())) }
     .None
-}
-
-// Use the domain's exact schema and errors. An empty pair cannot match any
-// valid input, so start stops at the authorization boundary before persistence.
-priv fn review_validate(pair: ocgoals.ReviewPair, body: std.json.Value) -> Option<http.Response> {
-    provide { std.sys.MemFs } {
-        let place = if std.os.target() is .Windows { "C:/validation" } else { "/validation" }
-        let empty = ocgoals.Reviews.open(place, pair.owner, "validation", 0) ?? return .Some(problem(500, "Failed to validate auto-review"))
-        let result = empty.start(pair, body, 0)
-        if result.status == 400 { return .Some(json(result.status, move result.body)) }
-        if result.status != 403 { return .Some(problem(500, "Failed to validate auto-review")) }
-        .None
-    }
 }
 
 priv fn review_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut owner: ReviewOwner) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !review_route(meta.route_id) { return problem(404, "Not found") }
-    let params = parameters(req) ?? return problem(400, "Invalid query")
-    for (name, value) in params {
-        if name != "directory" && name != "location[directory]" { return problem(400, "Invalid query") }
-        if value != config.root { return problem(403, "Directory not authorized") }
-    }
-    let body = std.json.Value.Null
-    let original = req.param(0) ?? ""
-    let reviewer = ""
-    if meta.route_id == 296 {
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return problem(415, "Expected application/json")
-        }
-        body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON"))
-        original = field_text(body, "originalSessionID")
-        reviewer = field_text(body, "reviewSessionID")
-        let directory = field_text(body, "directory").trim()
-        if !directory.is_empty() && directory != config.root { return problem(403, "Directory not authorized") }
-    }
     if review_guard(meta, config, pages) is .Some(denied) { return denied }
-    // A profile may be reopened with another root. Never expose or rewrite
-    // runs from that project, including imports of the ownerless web file.
-    let scope = config.root.clone()
-    if owner.store.is_none() {
-        if review_preflight(config) is .Some(denied) { return denied }
-    }
-    let pair = ocgoals.ReviewPair { owner: scope.clone(), original: "", reviewer: "", directory: config.root.clone() }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    let input = if meta.route_id == 296 {
+        if body.is_null() { std.json.object().finish() } else { request_body(body) }
+    } else { body }
+    let original = if meta.route_id == 296 { field_text(input, "originalSessionID") }
+        else if meta.route_id == 297 { req.param(0) ?? "" } else { "" }
     if meta.route_id == 297 && !ocgoals.valid_id(original) { return problem(400, "originalSessionID is invalid") }
     if meta.route_id == 296 {
-        if review_validate(pair, body) is .Some(denied) { return denied }
-        if !ocgoals.valid_id(original) || !ocgoals.valid_id(reviewer) ||
-            field_text(body, "directory").trim() != config.root { return problem(403, "Forbidden") }
-        if review_guard(meta, config, pages) is .Some(denied) { return denied }
-        if !review_link(config, original, reviewer, false) { return problem(403, "Forbidden") }
-        if review_guard(meta, config, pages) is .Some(denied) { return denied }
-        if !review_link(config, reviewer, original, true) { return problem(403, "Forbidden") }
-        let hidden = pages.with_mutex { mut p => p.buffers.hidden_ids() }
-        if hidden.contains(original) || hidden.contains(reviewer) { return problem(403, "Forbidden") }
-        pair.original = original.clone()
-        pair.reviewer = reviewer.clone()
+        if review_validate(input) is .Some(denied) { return denied }
     }
     if owner.store.is_none() {
         if review_guard(meta, config, pages) is .Some(denied) { return denied }
-        let opened = ocgoals.Reviews.open(config.profile.path, scope, "${std.sys.Clock.wall().ns}", machine_time(),
-            project_state(config, config.root, REVIEWS), REVIEWS, true) catch {
-            ocgoals.ReviewError.Denied => return problem(403, "Forbidden"),
-            ocgoals.ReviewError.Invalid | ocgoals.ReviewError.Storage => return problem(500, "Failed to load auto-reviews"),
+        let opened = ocgoals.Reviews.open(config.profile.path, "${std.sys.Clock.wall().ns}", machine_time()) catch {
+            ocgoals.ReviewError.Invalid | ocgoals.ReviewError.Storage | ocgoals.ReviewError.Denied => return problem(500, "Failed to load auto-reviews"),
         }
         owner.store = .Some(move opened)
         owner.connected = false
         if owner.store is .Some(saved) { review_restore_coverage(queue,saved) }
     }
     let .Some(store) = std.mem.replace(mut owner.store, .None) else { return problem(503, "Auto-review unavailable") }
-    let activated = meta.route_id == 296 && review_enabled(config) && review_trusted(config) &&
-        (owner_request(req, config) || pages.with_mutex({ mut p =>
-            let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
-            ticket.id == meta.request_id && ticket.browser != 0
-        }))
-    let response = review_apply(meta, config, pages, queue, mut store, pair, original, body, activated)
-    if response.status != 403 { owner.store = .Some(move store) }
+    let response = review_apply(meta, config, pages, queue, mut store, input, original)
+    owner.store = .Some(move store)
     move response
 }
 
 priv fn review_apply(meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
-    mut store: ocgoals.Reviews, pair: ocgoals.ReviewPair, original: str, body: std.json.Value, activated: bool) -> http.Response
+    mut store: ocgoals.Reviews, input: std.json.Value, original: str) -> http.Response
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let snapshot = store.snapshot(pair.owner)
-    if snapshot.status != 200 { return json(snapshot.status, move snapshot.body) }
-    let doc = std.json.Value.parse(snapshot.body) ?? return problem(500, "Failed to load auto-reviews")
-    let rows = doc.get("runs") ?? return problem(500, "Failed to load auto-reviews")
-    for i in 0..rows.len() {
-        if field_text(rows.at(i) ?? .Null, "directory") != config.root { return problem(403, "Forbidden") }
-    }
-    if meta.route_id == 295 { return json(snapshot.status, move snapshot.body) }
-    // Removal remains available after either session has disappeared.
+    let _ = config
+    if meta.route_id == 295 { let snapshot = store.snapshot(); return json(snapshot.status, snapshot.body.clone()) }
     if review_guard(meta, config, pages) is .Some(denied) { return denied }
-    let result = if meta.route_id == 296 { store.start(pair, body, machine_time(), activated) }
-        else { store.remove(pair.owner, original, machine_time()) }
+    let result = if meta.route_id == 296 { store.start(input, machine_time()) }
+        else { store.remove(original, machine_time()) }
     review_publish(pages, queue, mut store)
     json(result.status, move result.body)
 }
 
-priv fn review_restore_coverage(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, store: ocgoals.Reviews) {
+priv fn review_restore_coverage(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, store: ocgoals.Reviews) needs { std.sys.Clock } {
     let coverage = store.notice_coverage()
-    queue.with_mutex { mut q => q.agent.review_through = coverage.clone() }
+    queue.with_mutex { mut q =>
+        q.agent.review_through = coverage.clone()
+        review_hold(mut q, store)
+    }
+}
+
+// Messages queued for a chat under review wait until the review ends.
+priv fn review_hold(mut q: QueueOwner, store: ocgoals.Reviews) needs { std.sys.Clock } {
+    let held = store.held()
+    let over: Vec<str> = []
+    for id in q.holds.items_view() { if !held.contains(id) { over.push(id.clone()) } }
+    for id in over { queue_hold(mut q, id, false) }
+    for id in held.items_view() { if !q.holds.contains(id) { queue_hold(mut q, id, true) } }
 }
 
 priv fn review_publish(pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
@@ -184,6 +133,7 @@ priv fn review_publish(pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std
     let coverage = store.notice_coverage()
     queue.with_mutex { mut q =>
         q.agent.review_through = coverage.clone()
+        review_hold(mut q, store)
         for notice in notices {
             let .Some(status) = notice.ended else { continue }
             if q.stopped || q.agent.turns.len() >= 256 { break }
@@ -209,20 +159,19 @@ priv fn review_pending(owner: ReviewOwner) -> bool {
 
 priv fn review_trusted(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
     valid_profile(config) && !config.automation_root.path.is_empty() && fork_root(config.root) == config.automation_root &&
-        refusal(config, config.root, false).is_none() && work_clean(config.profile.path)
+        refusal(config, config.root, false).is_none()
 }
 
 priv fn review_signal(mut p: Pages, id: str, event: ocgoals.Event) {
-    if p.review_signals.len() < 512 && work_id(id) { p.review_signals.push((id.clone(), event)) }
+    if p.review_signals.len() < 512 && !id.is_empty() { p.review_signals.push((id.clone(), event)) }
 }
 
 priv fn review_step(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut owner: ReviewOwner)
     -> Option<ocgoals.ReviewProbe> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let now = machine_time()
     if owner.store.is_none() {
-        if !review_trusted(config) || review_preflight(config).is_some() { return .None }
-        let store = ocgoals.Reviews.open(config.profile.path, config.root, "${std.sys.Clock.wall().ns}", now,
-            project_state(config, config.root, REVIEWS), REVIEWS, true) ?? return .None
+        if !review_trusted(config) { return .None }
+        let store = ocgoals.Reviews.open(config.profile.path, "${std.sys.Clock.wall().ns}", now) ?? return .None
         review_restore_coverage(queue,store)
         owner.store = .Some(move store)
         owner.connected = false
@@ -237,7 +186,7 @@ priv fn review_step(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         owner.generation = generation
     }
     if connected && !signals.is_empty() && review_trusted(config) {
-        for (id, event) in signals { store.event(config.root, id, event, now) ?? () }
+        for (id, event) in signals { store.event(id, event, now) ?? () }
         review_publish(pages, queue, mut store)
     }
     let probe = store.next(now)
@@ -247,7 +196,7 @@ priv fn review_step(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 
 priv fn review_current(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, probe: ocgoals.ReviewProbe) -> bool needs { std.sys.Fs, std.os.Libc } {
-    if probe.pair.directory != config.root || !work_id(probe.pair.original) || !work_id(probe.pair.reviewer) ||
+    if !ocgoals.valid_id(probe.pair.original) || !ocgoals.valid_id(probe.pair.reviewer) ||
         !review_trusted(config) { return false }
     reviews.with_mutex { mut owner =>
         let .Some(store) = std.mem.replace(mut owner.store, .None) else { return false }
@@ -259,52 +208,343 @@ priv fn review_current(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
                 if (id == probe.session && !(event is .Idle)) ||
                     ((event is .Deleted) && (id == probe.pair.original || id == probe.pair.reviewer)) { return false }
             }
-            let hidden = p.buffers.hidden_ids()
-            !hidden.contains(probe.pair.original) && !hidden.contains(probe.pair.reviewer)
+            true
         })
     }
 }
 
-priv fn review_ready(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, probe: ocgoals.ReviewProbe) -> ocgoals.ReviewRead
-    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client } {
-    let pair = probe.pair
-    if !review_current(config, pages, reviews, probe) || !review_link(config, pair.original, pair.reviewer, false, true) ||
-        !review_current(config, pages, reviews, probe) || !review_link(config, pair.reviewer, pair.original, true, true) ||
-        !review_current(config, pages, reviews, probe) { return .Unknown }
-    let active = queue_read(config, "/api/session/active") ?? return .Unknown
-    if !active.is_object() { return .Unknown }
-    if active.get_view(probe.session).is_some() { return .Running }
-    // Avoid reading unrelated sessions to infer parentage. A nonempty
-    // active set may include a working child, so defer until it clears.
-    if active.len() != 0 { return .Children }
-    if !review_current(config, pages, reviews, probe) { return .Unknown }
-    let reply = queue_fetch(config, "/api/session/${probe.session}/message?limit=50&order=desc", .None) ?? return .Unknown
-    if reply.status == 404 { return .Deleted }
-    if reply.status != 200 { return .Unknown }
-    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Unknown
-    let rows = doc.get("data") ?? return .Unknown
-    if !rows.is_array() || rows.len() > 50 || (doc.get("partial") ?? .Bool(false)) != .Bool(false) { return .Unknown }
-    for i in 0..rows.len() {
-        let row = rows.at(i) ?? return .Unknown
-        if field_text(row, "type").is_empty() || (row.get("sessionID") ?? .Str(probe.session.clone())) != .Str(probe.session.clone()) { return .Unknown }
-    }
-    .Idle(move rows)
+priv struct ReviewPage {
+    priv data: std.json.Value,
+    priv next: Option<str>,
 }
 
-priv fn review_post(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, probe: ocgoals.ReviewProbe,
-    message: ocgoals.ReviewMessage, context: bool) -> u16 needs { ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client } {
-    if !(review_ready(config, pages, reviews, probe) is .Idle(_)) || !review_current(config, pages, reviews, probe) { return 0 }
+priv enum ReviewPageRead { Ok(ReviewPage), Missing, Unknown }
+
+priv fn review_message_page(scope: Access, session_id: str, cursor: Option<str>) -> ReviewPageRead
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let path = if cursor is .Some(value) {
+        let encoded = ""
+        std.enc.push_percent(mut encoded, value, .Component)
+        "/api/session/$session_id/message?limit=50&cursor=$encoded"
+    } else { "/api/session/$session_id/message?limit=50&order=desc" }
+    let .Some(reply) = review_call(scope, path, .None, false, 15000) else { return .Unknown }
+    if reply.status == 404 { return .Missing }
+    if reply.status != 200 || review_html(reply) { return .Unknown }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Unknown
+    let page = review_unwrap(doc)
+    if !page.is_object() { return .Unknown }
+    let rows = review_json_field(page, "data")
+    if !rows.is_array() { return .Unknown }
+    let next: Option<str> = .None
+    if page.get_view("cursor") is .Some(cursor_value) {
+        if cursor_value.is_object() {
+            let next_value = review_json_field(cursor_value, "next")
+            if next_value.is_null() { next = .None }
+            else if next_value.as_str() is .Some(text) { if !text.is_empty() { next = .Some(text.clone()) } }
+        }
+    }
+    .Ok(ReviewPage { data: rows, next })
+}
+
+priv fn review_idle_at(record: std.json.Value, index: u64) -> Option<u64> {
+    if !record.is_object() { return .None }
+    let id = review_json_field(record, "id")
+    let .Some(id_text) = id.as_str() else { return .None }
+    if id_text.is_empty() { return .None }
+    if review_json_field(record, "type").as_str() != .Some("idle") { return .None }
+    let outcome = review_json_field(record, "outcome")
+    if outcome.as_str() is .Some(kind) && (kind == "succeeded" || kind == "failed" || kind == "interrupted") {} else { return .None }
+    let time = review_json_field(record, "time")
+    if !time.is_object() { return .None }
+    let created = review_json_field(time, "created")
+    let .Some(seconds) = created.as_f64() else { return .None }
+    if !seconds.is_finite() || seconds < 0.0 { return .None }
+    .Some(index)
+}
+
+priv fn review_record_type(record: std.json.Value) -> Option<str> {
+    if !record.is_object() { return .None }
+    let kind = review_json_field(record, "type")
+    if kind.as_str() is .Some(text) { return .Some(text.clone()) }
+    .None
+}
+
+priv fn review_needs_older(records: std.json.Value, cursors: Vec<Option<str>>) -> bool {
+    let oldest: Option<u64> = .None
+    for i in 0..records.len() {
+        if review_idle_at(records.at(i) ?? .Null, i) is .Some(at) { oldest = .Some(at) }
+    }
+    let .Some(oldest_index) = oldest else { return false }
+    for i in oldest_index + 1..records.len() {
+        let record = records.at(i) ?? .Null
+        if review_record_type(record) is .Some(kind) &&
+            (kind == "assistant" || kind == "user" || kind == "synthetic") { return false }
+    }
+    for cursor in cursors {
+        let .Some(id) = cursor else { return true }
+        let found = false
+        for i in 0..records.len() {
+            let record = records.at(i) ?? .Null
+            if record.is_object() && review_json_field(record, "id").as_str() == .Some(id.clone()) { found = true; break }
+        }
+        if !found { return true }
+    }
+    false
+}
+
+priv struct ReviewWalk {
+    priv parent: Option<str>,
+    priv via: bool,
+}
+
+priv fn review_remote_owner(oc: std.json.Value) -> bool {
+    let .Some(remote) = oc.get_view("remoteOwner") else { return false }
+    if !remote.is_object() { return false }
+    let hub = review_json_field(remote, "hub")
+    let label = review_json_field(remote, "hubLabel")
+    let sid = review_json_field(remote, "sessionId")
+    if !(hub.as_str() is .Some(value) && !value.is_empty()) { return false }
+    if !label.is_str() { return false }
+    if !(sid.as_str() is .Some(value) && !value.is_empty()) { return false }
+    if remote.get_view("chosenByAuto") is .Some(chosen) {
+        if chosen.as_bool() != .Some(true) { return false }
+    }
+    true
+}
+
+priv fn review_walk(record: std.json.Value, id: str) -> Option<ReviewWalk> {
+    if !record.is_object() { return .None }
+    let rid = review_json_field(record, "id")
+    let .Some(record_id) = rid.as_str() else { return .None }
+    if record_id.is_empty() || record_id != id { return .None }
+    let direct_present = record.get_view("parentID")
+    let direct: Option<str> = .None
+    if direct_present is .Some(value) {
+        if value.is_null() {}
+        else if value.as_str() is .Some(text) && !text.is_empty() { direct = .Some(text.clone()) }
+        else { return .None }
+    }
+    let metadata = review_json_field(record, "metadata")
+    let oc = review_json_field(metadata, "openchamber")
+    let kind_value = review_json_field(oc, "kind")
+    let kind = kind_value.as_str() ?? ""
+    let parent_kind_value = review_json_field(oc, "parentKind")
+    let parent_kind = parent_kind_value.as_str() ?? ""
+    let run = metadata.is_object() && oc.is_object() && kind == "workflow-agent" && parent_kind == "run"
+    let parent: Option<str> = .None
+    if !run {
+        if direct.is_some() { parent = direct.clone() }
+        else if kind == "workflow-agent" || kind == "operator-child" {
+            let remote = kind == "operator-child" && review_remote_owner(oc)
+            if !remote {
+                let linked = review_json_field(oc, "parentID")
+                if linked.as_str() is .Some(value) && !value.is_empty() { parent = .Some(value.clone()) }
+            }
+        }
+    }
+    let via = direct.is_none() && parent.is_some()
+    .Some(ReviewWalk { parent, via })
+}
+
+priv fn review_session_record(scope: Access, current: str, deadline: u64) -> Option<std.json.Value> needs { std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client } {
+    let now = std.sys.Clock.now()
+    if now >= deadline { return .None }
+    let remaining = (deadline - now) / 1000000
+    let timeout_ms = std.num.max(std.num.min(remaining, 15000), 1)
+    let .Some(reply) = review_call(scope, "/api/session/$current", .None, false, timeout_ms) else { return .None }
+    if reply.status != 200 || review_html(reply) { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    .Some(review_unwrap(doc))
+}
+
+priv fn review_children(scope: Access, id: str, active: std.json.Value) -> Option<bool>
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Object { keys, .. } = active else { return .None }
+    let deadline = std.sys.Clock.now() + 15000000000
+    let parents: Map<str, Option<ReviewWalk>> = Map.new()
+    let unknown = false
+    for i in 0..keys.len() {
+        let active_id = keys.get(i).clone()
+        if active_id == id { continue }
+        let visited: Set<str> = Set.new()
+        let current = active_id
+        let depth: u64 = 0
+        while depth < 8 && !current.is_empty() {
+            if std.sys.Clock.now() >= deadline { return .None }
+            if !visited.insert(current.clone()) { unknown = true; break }
+            if !parents.contains(current) {
+                let link: Option<ReviewWalk> = if review_session_record(scope, current, deadline) is .Some(record) {
+                    review_walk(record, current)
+                } else { .None }
+                parents.insert(current.clone(), move link)
+            }
+            let .Some(stored) = parents.lookup(current) else { return .None }
+            let .Some(link) = stored else { unknown = true; break }
+            if link.parent is .Some(parent) {
+                if parent == id {
+                    if depth == 0 || link.via { return .Some(true) }
+                    break
+                }
+                current = parent.clone()
+            } else { break }
+            depth += 1
+        }
+    }
+    if unknown { .None } else { .Some(false) }
+}
+
+priv fn review_ready(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, probe: ocgoals.ReviewProbe) -> ocgoals.ReviewRead
+    needs { std.sys.Fs, std.os.Libc, http.Client, std.sys.Clock } {
+    let pair = probe.pair.clone()
+    if !review_current(config, pages, reviews, probe) { return .Unknown }
+    let scope = project_scoped(config, pair.directory)
+    let .Some(active_reply) = review_call(scope, "/api/session/active", .None, false, 15000) else { return .Unknown }
+    if active_reply.status != 200 || review_html(active_reply) { return .Unknown }
+    let active_doc = std.json.Value.parse_bytes(active_reply.body) ?? return .Unknown
+    let active = review_unwrap(active_doc)
+    if !active.is_object() { return .Unknown }
+    if active.get_view(probe.session).is_some() { return .Running }
+    if !review_current(config, pages, reviews, probe) { return .Unknown }
+    let children = review_children(scope, pair.original, active)
+    if children is .None { return .Unknown }
+    if children == .Some(true) { return .Children }
+    if !review_current(config, pages, reviews, probe) { return .Unknown }
+    let baselines: Vec<Option<str>> = []
+    if !probe.sending && probe.waiting {
+        baselines.push(probe.after_idle.clone())
+    }
+    let first = match review_message_page(scope, probe.session, .None) {
+        .Ok(page) => page,
+        .Missing => return .Deleted,
+        .Unknown => return .Unknown,
+    }
+    let records = first.data.clone()
+    let .Some(next_cursor) = first.next else { return .Idle(records) }
+    if records.len() < REVIEW_PAGE_LIMIT || !review_needs_older(records, baselines.clone()) { return .Idle(records) }
+    let older = match review_message_page(scope, probe.session, .Some(next_cursor)) {
+        .Ok(page) => page,
+        .Missing => return .Deleted,
+        .Unknown => return .Unknown,
+    }
+    let items: Vec<std.json.Value> = []
+    for i in 0..records.len() { items.push(records.at(i) ?? .Null) }
+    for i in 0..older.data.len() { items.push(older.data.at(i) ?? .Null) }
+    .Idle(std.json.Value.List { items: items.items })
+}
+
+priv fn review_commit_revert(scope: Access, session_id: str) -> Option<ReviewPost>
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let path = "/api/session/$session_id"
+    let .Some(reply) = review_call(scope, path, .None, false, 15000) else {
+        return .Some(ReviewPost { status: 0, detail: "OpenCode GET $path failed" })
+    }
+    if reply.status < 200 || reply.status >= 300 || review_html(reply) {
+        return .Some(review_failure("GET", path, reply))
+    }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
+    let session = review_unwrap(doc)
+    if !session.is_object() {
+        return .Some(ReviewPost { status: 0, detail: "OpenCode returned no record for session $session_id" })
+    }
+    let revert = review_json_field(session, "revert")
+    if !revert.is_null() && !revert.is_object() {
+        return .Some(ReviewPost { status: 0, detail: "OpenCode returned no record for session $session_id" })
+    }
+    if revert.is_object() {
+        let commit = "/api/session/$session_id/revert/commit"
+        let .Some(saved) = review_call(scope, commit, .None, true, 15000) else {
+            return .Some(ReviewPost { status: 0, detail: "OpenCode POST $commit failed" })
+        }
+        if saved.status < 200 || saved.status >= 300 || review_html(saved) {
+            return .Some(review_failure("POST", commit, saved))
+        }
+    }
+    .None
+}
+
+priv fn review_send_once(scope: Access, session_id: str, message: ocgoals.ReviewMessage, context: bool) -> ReviewPost
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
     let route = if context { "synthetic" } else { "prompt" }
     let extra = if context { ",\"resume\":false" } else { "" }
     let body = "{\"id\":${std.json.encode(message.id)},\"text\":${std.json.encode(message.text)}$extra}"
-    let response = queue_fetch(config, "/api/session/${probe.session}/$route", .Some(body)) ?? return 0
-    response.status
+    let path = "/api/session/$session_id/$route"
+    let .Some(reply) = review_call(scope, path, .Some(body), true, 15000) else {
+        return ReviewPost { status: 0, detail: "OpenCode POST $path failed" }
+    }
+    if reply.status >= 200 && reply.status < 300 && !review_html(reply) {
+        return ReviewPost { status: reply.status, detail: "" }
+    }
+    review_failure("POST", path, reply)
+}
+
+priv fn review_next_id() -> Option<str> needs { std.sys.Random } {
+    let random: Option<Vec<u8>> = try std.sys.Random.bytes(16)
+    let .Some(bytes) = random else { return .None }
+    .Some("msg_${std.enc.hex_str(bytes)}")
+}
+
+priv fn review_admit_message(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, job: ocgoals.ReviewProbe, scope: Access,
+    message: ocgoals.ReviewMessage, context: bool, slot_key: str) -> Option<ReviewPost>
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if message.id.is_empty() {
+        return .Some(ReviewPost { status: 0, detail: "Cannot read properties of undefined (reading '${message.index}')" })
+    }
+    let first = review_send_once(scope, job.session, message, context)
+    if first.status != 409 { return .Some(first) }
+    if !review_current(config, pages, reviews, job) { return .None }
+    let second = review_send_once(scope, job.session, message, context)
+    if second.status != 409 { return .Some(second) }
+    if !review_current(config, pages, reviews, job) { return .None }
+    let .Some(next_id) = review_next_id() else {
+        return .Some(ReviewPost { status: 0, detail: "Could not create a message ID" })
+    }
+    let rotated = reviews.with_mutex { mut owner =>
+        let .Some(store) = std.mem.replace(mut owner.store, .None) else { return ocgoals.ReviewRotate.Aborted }
+        let result = store.rotate(job, if context { .Some(message.index) } else { .None }, slot_key, message.id, next_id, machine_time())
+        owner.store = .Some(move store)
+        move result
+    }
+    match rotated {
+        .Rotated => {
+            if !review_current(config, pages, reviews, job) { return .None }
+            let moved = ocgoals.ReviewMessage { index: message.index, id: next_id, text: message.text.clone() }
+            .Some(review_send_once(scope, job.session, moved, context))
+        },
+        .AlreadyRotated => .Some(second),
+        .Aborted => .None,
+        .Failed => .Some(ReviewPost { status: 0, detail: "Could not save the new message ID" }),
+    }
+}
+
+priv fn review_post(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, scope: Access, job: ocgoals.ReviewProbe,
+    delivery: ocgoals.ReviewDelivery) -> Option<ReviewPost>
+    needs { std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, occapabilities.Idna, ocrepo.Native, ProjectFiles, std.sys.Process, std.sys.Fs, std.os.Libc, http.Client, std.sys.Clock, std.sys.Random } {
+    for message in delivery.context {
+        if message.id.is_empty() {
+            return .Some(ReviewPost { status: 0, detail: "Cannot read properties of undefined (reading '${message.index}')" })
+        }
+    }
+    let _ = instructions_sync(scope, pages, job.session)
+    if !delivery.context.is_empty() {
+        if review_commit_revert(scope, job.session) is .Some(failed) { return .Some(move failed) }
+    }
+    for message in delivery.context {
+        let key = "ctx:${message.index}"
+        let result = match review_admit_message(config, pages, reviews, job, scope, message, true, key) {
+            .Some(value) => value,
+            .None => return .None,
+        }
+        if result.status < 200 || result.status >= 300 { return .Some(move result) }
+    }
+    if auto_send(scope, pages, job.session, delivery.prompt.text) is .Some(_) { return .Some(ReviewPost { status: 0, detail: "Model selection failed" }) }
+    review_admit_message(config, pages, reviews, job, scope, delivery.prompt, false, "prompt")
 }
 
 priv fn review_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Random } {
+    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, occapabilities.Idna, ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Random } {
     if !review_enabled(config) { return }
     let probe = reviews.with_mutex { mut owner => review_step(config, pages, queue, mut owner) }
     let .Some(job) = probe else { return }
@@ -326,15 +566,12 @@ priv fn review_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         move result
     }
     let .Some(send) = effect else { return }
-    let status: u16 = 200
-    for msg in send.context {
-        status = review_post(config, pages, reviews, job, msg, true)
-        if status != 409 && (status < 200 || status >= 300) { break }
-    }
-    if status == 409 || (status >= 200 && status < 300) { status = review_post(config, pages, reviews, job, send.prompt, false) }
+    let scope = project_scoped(config, job.pair.directory)
+    let outcome = review_post(config, pages, reviews, scope, job, send)
+    let result = if outcome is .Some(post) { post } else { return }
     reviews.with_mutex { mut owner =>
         let .Some(store) = std.mem.replace(mut owner.store, .None) else { return }
-        if review_trusted(config) { store.ack(job, status, "Admission unavailable", machine_time()) ?? () }
+        if review_trusted(config) { store.ack(job, result.status, result.detail.clone(), machine_time()) ?? () }
         else {
             store.connection(false, machine_time())
             owner.connected = false

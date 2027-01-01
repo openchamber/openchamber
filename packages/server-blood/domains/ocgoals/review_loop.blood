@@ -4,13 +4,16 @@ pub struct ReviewProbe {
     pub pair: ReviewPair,
     pub session: str,
     pub ids_needed: u64,
+    pub sending: bool,
+    pub waiting: bool,
+    pub after_idle: Option<str>,
     priv epoch: str,
     priv serial: u64,
 }
 
 pub enum ReviewRead { Unknown, Running, Children, Deleted, Idle(std.json.Value) }
 
-pub struct ReviewMessage { pub id: str, pub text: str }
+pub struct ReviewMessage { pub index: u64, pub id: str, pub text: str }
 pub struct ReviewDelivery {
     pub context: Vec<ReviewMessage>,
     pub prompt: ReviewMessage,
@@ -27,15 +30,13 @@ pub fn Reviews.connection(mut s: Reviews, connected: bool, now: u64) {
     }
 }
 
-pub fn Reviews.event(mut s: Reviews, owner: str, id: str, event: Event, now: u64) needs { std.sys.Fs } fails { ReviewError } {
-    if owner != s.owner { fail .Denied }
+pub fn Reviews.event(mut s: Reviews, id: str, event: Event, now: u64) needs { std.sys.Fs } fails { ReviewError } {
     if !valid_id(id) { fail .Invalid }
-    if (event is .Deleted) && locate(s, id) is .Some(i) && (!s.explicit_only || s.slots[i].activated) {
-        if s.remove(owner, id, now).status != 200 { fail .Storage }
+    if (event is .Deleted) && locate(s, id) is .Some(_) {
+        if s.remove(id, now).status != 200 { fail .Storage }
         return
     }
     for slot in mut s.slots {
-        if s.explicit_only && !slot.activated { continue }
         if slot.run.status != "running" { continue }
         if (event is .Deleted) && slot.run.reviewSessionID == id {
             slot.flight = 0
@@ -57,7 +58,6 @@ pub fn Reviews.event(mut s: Reviews, owner: str, id: str, event: Event, now: u64
 pub fn Reviews.next(mut s: Reviews, now: u64) -> Option<ReviewProbe> {
     if !s.connected { return .None }
     for i in 0..s.slots.len() {
-        if s.explicit_only && !s.slots[i].activated { continue }
         let due = s.slots[i].due ?? continue
         if due > now || s.slots[i].flight != 0 || s.slots[i].run.status != "running" { continue }
         s.serial += 1
@@ -66,20 +66,63 @@ pub fn Reviews.next(mut s: Reviews, now: u64) -> Option<ReviewProbe> {
         let run = s.slots[i].run
         let count: u64 = 0
         if run.send is .Some(send) && send.messageID.is_none() { count = send.context.len() + 1 }
+        let after_idle: Option<str> = if run.awaiting is .Some(wait) { wait.afterIdleID.clone() } else { .None }
         return .Some(ReviewProbe {
-            pair: ReviewPair { owner: s.owner.clone(), original: run.originalSessionID.clone(), reviewer: run.reviewSessionID.clone(), directory: run.directory.clone() },
-            session: watched(run), ids_needed: count, epoch: s.epoch.clone(), serial: s.serial,
+            pair: ReviewPair { original: run.originalSessionID.clone(), reviewer: run.reviewSessionID.clone(), directory: run.directory.clone() },
+            session: watched(run), ids_needed: count, sending: run.send.is_some(), waiting: run.awaiting.is_some(),
+            after_idle, epoch: s.epoch.clone(), serial: s.serial,
         })
     }
     .None
 }
 
 pub fn Reviews.current(s: Reviews, probe: ReviewProbe) -> bool {
-    if !s.connected || probe.epoch != s.epoch || probe.pair.owner != s.owner { return false }
+    if !s.connected || probe.epoch != s.epoch { return false }
     let i = locate(s, probe.pair.original) ?? return false
     let slot = s.slots[i]
     slot.flight == probe.serial && slot.run.status == "running" && watched(slot.run) == probe.session
         && slot.run.reviewSessionID == probe.pair.reviewer && slot.run.directory == probe.pair.directory
+}
+
+pub fn Reviews.rotate(mut s: Reviews, probe: ReviewProbe, context: Option<u64>, key: str, old_id: str, next_id: str, now: u64) -> ReviewRotate needs { std.sys.Fs } {
+    let _ = now
+    if !s.current(probe) { return .Aborted }
+    let i = locate(s, probe.pair.original) ?? return .Aborted
+    let slot = s.slots[i].clone()
+    if slot.rotated.contains(key) { return .AlreadyRotated }
+    let .Some(send) = slot.run.send.clone() else { return .Aborted }
+    if context is .Some(index) {
+        let .Some(keys) = send.contextIDs else { return .Aborted }
+        let .Some(current) = keys.get_cloned(index) else { return .Aborted }
+        if current != old_id { return .Aborted }
+        let updated = keys.clone()
+        updated[index] = next_id.clone()
+        let next_send = ReviewSend {
+            sessionID: send.sessionID.clone(), text: send.text.clone(), context: send.context.clone(),
+            messageID: send.messageID.clone(), contextIDs: .Some(updated),
+            afterIdleID: send.afterIdleID.clone(), settle: send.settle.clone(),
+        }
+        let candidate = s.clone()
+        candidate.slots[i].run.send = .Some(next_send)
+        candidate.slots[i].rotated.push(key.clone())
+        persist_reviews(candidate) catch { _ => return .Failed }
+        s = move candidate
+        if !s.current(probe) { return .Aborted }
+        return .Rotated
+    }
+    if send.messageID != .Some(old_id.clone()) { return .Aborted }
+    let next_send = ReviewSend {
+        sessionID: send.sessionID.clone(), text: send.text.clone(), context: send.context.clone(),
+        messageID: .Some(next_id.clone()), contextIDs: send.contextIDs.clone(),
+        afterIdleID: send.afterIdleID.clone(), settle: send.settle.clone(),
+    }
+    let candidate = s.clone()
+    candidate.slots[i].run.send = .Some(next_send)
+    candidate.slots[i].rotated.push(key.clone())
+    persist_reviews(candidate) catch { _ => return .Failed }
+    s = move candidate
+    if !s.current(probe) { return .Aborted }
+    .Rotated
 }
 
 priv fn retry_delay(count: u64) -> u64 {
@@ -107,11 +150,8 @@ priv fn admit_review(mut s: Reviews, i: u64, records: std.json.Value, ids: Vec<s
     let .Some(send) = s.slots[i].run.send.clone() else { fail .Invalid }
     if send.messageID.is_none() {
         if ids.len() != send.context.len() + 1 { fail .Invalid }
-        if newest_idle(records) is .Some(index) {
-            let baseline = text(records.at(index) ?? .Null, "id")
-            if baseline == "" { fail .Invalid }
-            send.afterIdleID = .Some(baseline)
-        }
+        if newest_idle_id(records) is .Some(baseline) { send.afterIdleID = .Some(baseline) }
+        else { send.afterIdleID = .None }
         send.contextIDs = .Some(ids.slice(0, send.context.len()))
         send.messageID = .Some(ids[send.context.len()].clone())
         let candidate = s.clone()
@@ -121,13 +161,15 @@ priv fn admit_review(mut s: Reviews, i: u64, records: std.json.Value, ids: Vec<s
         s = move candidate
     }
     let context: Vec<ReviewMessage> = []
-    let keys = send.contextIDs ?? fail .Invalid
+    let keys: Option<Vec<str>> = send.contextIDs.clone()
     for j in 0..send.context.len() {
         if js_trim(send.context[j]).is_empty() { continue }
-        context.push(ReviewMessage { id: keys[j].clone(), text: send.context[j].clone() })
+        let id = if keys is .Some(list) { list.get_cloned(j) ?? "" } else { "" }
+        context.push(ReviewMessage { index: j, id, text: send.context[j].clone() })
     }
+    let prompt_id = send.messageID ?? ""
     s.slots[i].sending = true
-    ReviewDelivery { context, prompt: ReviewMessage { id: send.messageID ?? fail .Invalid, text: send.text.clone() } }
+    ReviewDelivery { context, prompt: ReviewMessage { index: 0, id: prompt_id, text: send.text.clone() } }
 }
 
 pub fn Reviews.observe(mut s: Reviews, probe: ReviewProbe, reading: ReviewRead, ids: Vec<str>, now: u64) -> Option<ReviewDelivery> needs { std.sys.Fs } fails { ReviewError } {
@@ -168,6 +210,7 @@ pub fn Reviews.observe(mut s: Reviews, probe: ReviewProbe, reading: ReviewRead, 
             if consume(mut slot.run, records) {
                 slot.checks = 0
                 slot.run.updatedAt = now
+                slot.rotated = []
                 slot.due = if slot.run.status == "running" { .Some(now) } else { .None }
                 save_step(mut s, i, move slot, now)?
                 return .None
@@ -190,14 +233,16 @@ pub fn Reviews.ack(mut s: Reviews, probe: ReviewProbe, status: u16, detail: str,
     let .Some(send) = slot.run.send else { fail .Invalid }
     slot.flight = 0
     slot.sending = false
-    if status == 409 || (status >= 200 && status < 300) {
+    if status >= 200 && status < 300 {
         slot.sends = 0
+        slot.checks = 0
+        slot.rotated = []
         if send.settle.is_some() {
             finish_review(mut slot.run, "clean", "")
         } else {
             slot.run.awaiting = .Some(Awaiting {
                 sessionID: send.sessionID.clone(), afterIdleID: send.afterIdleID.clone(),
-                messageID: if slot.activated { send.messageID.clone() } else { .None },
+                messageID: send.messageID.clone(),
             })
             slot.run.send = .None
             slot.due = .Some(now + 500)

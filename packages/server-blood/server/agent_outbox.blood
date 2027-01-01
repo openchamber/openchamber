@@ -10,6 +10,7 @@ priv struct RemoteWork {
     returns: bool = true,
     authority: str = "",
     rules: str = "",
+    auto: bool = false,
 }
 
 // What dispatch_session reports as the parent of this work.
@@ -39,7 +40,7 @@ priv fn remote_note(config: Access, work: RemoteWork, id: str) needs { DispatchG
     let meta = std.json.object()
     meta.push("source",.Str("openchamber-operator-child"))
     if work.own {
-        text = "Your parent agent runs this session. Send questions to the parent with openchamber_report. End every turn with a report.\n\n$text"
+        text = "$CHILD_NOTE\n\n$text"
         meta.push("parentSessionID",.Str(work.owner.session.clone()))
     }
     let note = squad_fields([("metadata",meta.finish()),("text",.Str(text)),
@@ -97,7 +98,9 @@ priv fn remote_end(config: Access, mut owner: ResultOwner, entry: ocdispatch.Pen
 
 priv fn remote_scopes(config: Access) -> Vec<Access> needs { std.sys.Fs,std.os.Libc } {
     let out: Vec<Access> = []
-    for root in project_roots(config) {
+    let roots = project_roots(config)
+    for folder in peer_folders(config) { if !roots.contains(folder) { roots.push(folder.clone()) } }
+    for root in roots {
         let scope = project_scoped(config,root)
         if std.sys.Fs.exists("${config.profile.path}/${project_state(scope,root,RESULTS)}") ?? false { out.push(scope) }
     }
@@ -111,7 +114,7 @@ priv struct RemoteWatch {
 
 // Read a child's history when its turn ends. The slow pass recovers an end
 // this server did not see, and finishes the holds that depend on time.
-priv fn remote_pass(config: Access, mut watch: RemoteWatch)
+priv fn remote_pass(config: Access, mut watch: RemoteWatch, ended: Set<str> = Set.new())
     needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
     let now = machine_time()
     let slow = now >= watch.due
@@ -127,7 +130,7 @@ priv fn remote_pass(config: Access, mut watch: RemoteWatch)
             if entry.remote.is_none() { continue }
             if active.is_null() { active = dispatch_active(scope) ?? break }
             if active.get_view(entry.child).is_some() { let _ = busy.insert(entry.child.clone()) }
-            if slow || (watch.busy.contains(entry.child) && !busy.contains(entry.child)) { let _ = keys.insert(entry.parent.clone()) }
+            if slow || ended.contains(entry.child) || (watch.busy.contains(entry.child) && !busy.contains(entry.child)) { let _ = keys.insert(entry.parent.clone()) }
         }
         for key in keys.items_view() {
             let owned = scope.clone()

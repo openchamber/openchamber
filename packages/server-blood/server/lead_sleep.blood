@@ -32,7 +32,7 @@ priv layer SleepGate(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     needs { std.sys.Fs, std.os.Libc } {
     fn current() -> bool {
         schedule_core(config) && config.supervised.is_none() && config.writer_pin.path == "schedule.lock" &&
-            work_clean(config.profile.path) && pages.with_mutex({ mut p =>
+            pages.with_mutex({ mut p =>
                 !p.admission.closed && !p.opencode.stopped && (!config.managed || p.opencode.port != 0)
             })
     }
