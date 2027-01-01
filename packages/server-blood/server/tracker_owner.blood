@@ -183,6 +183,22 @@ priv fn linear_deliver(mut owner: TrackerOwner, config: Access, linear_config: s
 
 priv fn tracker_request(mut owner: TrackerOwner, req: http.Request, config: Access, linear_config: str, tunnel: Option<oclinear.Tunnel>) -> http.Response
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } {
+    if owner.registry.is_none() {
+        let .Ok(registry) = octrackers.Registry.new([octrackers.linear()], ["github","gitlab","gitea","forgejo"]) else { return problem(500,"Invalid registry") }
+        owner.registry = .Some(registry)
+    }
+    let .Some(registry) = owner.registry.clone() else { return problem(500,"Missing registry") }
+    let starts = req.route_id == 1217 || (std.text.from_utf8_slice(req.path()) ?? "") == "/api/tracker/linear/auth/start"
+    linear_session(mut owner,config,linear_config,tunnel,starts) { mut state =>
+        linear_http(req,mut state,{ request => linear_send(request) }) ?? tracker_http(req,false,registry,mut state,{ request => linear_send(request) },
+            { _ => .Failure("Unavailable") }) ?? problem(404,"Not found")
+    }
+}
+
+// Runs one action on the saved Linear state and saves what it changed.
+priv fn linear_session(mut owner: TrackerOwner, config: Access, linear_config: str, tunnel: Option<oclinear.Tunnel>, starts: bool,
+    act: (mut oclinear.State) -> http.Response) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } {
     if !valid_profile(config) { return problem(503,"Profile unavailable") }
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return problem(503,"Profile unavailable")
     defer dir.close_quiet()
@@ -208,18 +224,12 @@ priv fn tracker_request(mut owner: TrackerOwner, req: http.Request, config: Acce
         }
     }
     state.now_ms = (std.sys.Clock.wall().ns / 1000000).to_u64()
-    if req.route_id == 1217 || (std.text.from_utf8_slice(req.path()) ?? "") == "/api/tracker/linear/auth/start" {
+    if starts {
         state.entropy = std.sys.Random.bytes(96) ?? return problem(503,"Entropy unavailable")
     }
-    if owner.registry.is_none() {
-        let .Ok(registry) = octrackers.Registry.new([octrackers.linear()], ["github","gitlab","gitea","forgejo"]) else { return problem(500,"Invalid registry") }
-        owner.registry = .Some(registry)
-    }
-    let .Some(registry) = owner.registry else { return problem(500,"Missing registry") }
     state.pending = std.mem.replace(mut owner.pending,.Null)
     state.missing = std.mem.replace(mut owner.missing,.Null)
-    let reply = linear_http(req,mut state,{ request => linear_send(request) }) ?? tracker_http(req,false,registry,mut state,{ request => linear_send(request) },
-        { _ => .Failure("Unavailable") }) ?? problem(404,"Not found")
+    let reply = act(mut state)
     let snapshot = LinearSnapshot { auth, settings: raw, maps, records, state: move state }
     if !linear_commit(mut owner,dir,config,move snapshot,{ request => linear_send(request) }) { return problem(503,"Linear profile changed") }
     move reply

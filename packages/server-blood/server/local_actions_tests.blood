@@ -1,0 +1,28 @@
+namespace server
+
+test "a dev server's address is read from what it printed" {
+    for (text, wanted) in [
+        ("  VITE v5.0  ready in 300 ms\n\n  ➜  Local:   http://localhost:5173/\n  ➜  Network: use --host\n", "http://localhost:5173/"),
+        ("Serving HTTP on 0.0.0.0 port 8000 (http://0.0.0.0:8000/) ...", "http://127.0.0.1:8000/"),
+        ("Listening on http://0.0.0.0:3000.", "http://127.0.0.1:3000"),
+        ("-- Using port 4321\n-> https://app.localhost\nready on http://localhost:4321", "https://app.localhost"),
+        ("docs: https://example.com/start\nopen (http://192.168.1.4:8080/a?b=1)", "http://192.168.1.4:8080/a?b=1"),
+        ("see http://10.0.0.2:81/ and http://localhost:82/", "http://localhost:82/"),
+        ("nothing here, http://localhost", ""),
+        ("Fetched https://example.com:9000/", ""),
+    ] { assert ready_url(text) == wanted }
+    assert ready_configured("localhost:3000") == "http://localhost:3000"
+    assert ready_configured("ftp://localhost") == ""
+    assert ready_building("http://localhost:3000/", 503)
+    assert !ready_building("http://localhost:3000/", 401)
+    assert !ready_building("http://192.168.1.4:3000/", 404)
+}
+
+test "the address of an action follows the checkout" {
+    let url = "http://{worktree}.app.localhost:3000/{branch}"
+    assert action_filled(url, "feature/New_Thing", true) == "http://new-thing.app.localhost:3000/feature-new-thing"
+    assert action_filled(url, "feature/New_Thing", false) == "http://app.localhost:3000/feature-new-thing"
+    assert action_filled(url, "main", true) == "http://app.localhost:3000/main"
+    assert action_filled("{branch}-app.test", "", false) == "app.test"
+    assert action_label("a".repeat(70)).len() == 63
+}

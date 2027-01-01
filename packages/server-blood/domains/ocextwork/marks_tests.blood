@@ -1,0 +1,115 @@
+namespace ocextwork
+
+priv fn mark_json(raw: str) -> std.json.Value { ocmanifest.parse_json(raw) ?? .Null }
+
+priv fn failed_mark() -> std.json.Value { mark_json(r#"{"icon":"close-circle","tone":"error","text":"2 tests failed"}"#) }
+priv fn passed_mark() -> std.json.Value { mark_json(r#"{"icon":"checkbox-circle","tone":"success","text":"All tests passed"}"#) }
+priv fn mark_target(raw: str) -> std.json.Value { mark_json(raw) }
+
+test "marks hold one entry per target and forget ended services" {
+    let live: Map<str, str> = Map.new()
+    live.insert("token-1".clone(), "desk".clone())
+    let m = Marks.new()
+    assert m.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"ses_1"}"#), failed_mark(), { => true }) == "changed"
+    assert m.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"ses_1"}"#), passed_mark(), { => true }) == "changed"
+    assert m.set("desk", "token-1", live.clone(), mark_target(r#"{"directory":"/repo","branch":"main"}"#), failed_mark(), { => true }) == "changed"
+    assert m.set("desk", "token-1", live.clone(), mark_target(r#"{"directory":"/repo"}"#), failed_mark(), { => true }) == "changed"
+    let listed = m.list(live.clone(), "desk")
+    assert listed.len() == 3
+    assert listed[0].target == mark_target(r#"{"sessionId":"ses_1"}"#) && listed[0].mark == passed_mark()
+    assert listed[1].target == mark_target(r#"{"directory":"/repo","branch":"main"}"#)
+    assert listed[2].target == mark_target(r#"{"directory":"/repo"}"#)
+    assert m.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"ses_1"}"#), .Null, { => true }) == "changed"
+    assert m.set("desk", "token-1", live.clone(), mark_target(r#"{"directory":"/repo","branch":"main"}"#), .Null, { => true }) == "changed"
+    assert m.list(live.clone(), "desk").len() == 1
+    // A set that changes nothing says so.
+    let with_url = mark_json(r#"{"icon":"close-circle","tone":"error","text":"2 tests failed","url":"https://ci.example/7"}"#)
+    assert m.set("desk", "token-1", live.clone(), mark_target(r#"{"directory":"/repo"}"#), with_url, { => true }) == "changed"
+    assert m.set("desk", "token-1", live.clone(), mark_target(r#"{"directory":"/repo"}"#), mark_json(r#"{"url":"https://ci.example/7","text":"2 tests failed","tone":"error","icon":"close-circle"}"#), { => true }) == "unchanged"
+    assert m.set("desk", "token-1", live.clone(), mark_target(r#"{"directory":"/repo"}"#), failed_mark(), { => true }) == "changed"
+    assert m.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"ses_2"}"#), .Null, { => true }) == "unchanged"
+    assert m.set("desk", "token-1", live.clone(), mark_target(r#"{"directory":"/repo","branch":"main"}"#), .Null, { => true }) == "unchanged"
+    // Similar looking targets stay apart.
+    let m2 = Marks.new()
+    m2.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"/repo"}"#), failed_mark(), { => true })
+    m2.set("desk", "token-1", live.clone(), mark_target(r#"{"directory":"/repo"}"#), failed_mark(), { => true })
+    m2.set("desk", "token-1", live.clone(), mark_target(r#"{"directory":"/repo","branch":"/repo"}"#), failed_mark(), { => true })
+    m2.set("desk", "token-1", live.clone(), mark_target(r#"{"directory":"/re","branch":"po"}"#), failed_mark(), { => true })
+    assert m2.list(live.clone(), "desk").len() == 4
+    // Ended tokens leave no marks behind.
+    let ended = Marks.new()
+    ended.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"ses_1"}"#), failed_mark(), { => true })
+    let gone: Map<str, str> = Map.new()
+    assert ended.list(gone.clone(), "desk").is_empty()
+    let restored: Map<str, str> = Map.new()
+    restored.insert("token-1".clone(), "desk".clone())
+    assert ended.list(restored.clone(), "desk").is_empty()
+    assert ended.set("desk", "token-1", restored.clone(), mark_target(r#"{"sessionId":"ses_1"}"#), failed_mark(), { => true }) == "changed"
+    restored.insert("token-1".clone(), "desk".clone())
+    // A new token drops the old marks once set, and stale tokens are ended.
+    let newer: Map<str, str> = Map.new()
+    newer.insert("token-2".clone(), "desk".clone())
+    assert ended.set("desk", "token-1", newer.clone(), mark_target(r#"{"sessionId":"ses_1"}"#), failed_mark(), { => true }) == "ended"
+    assert ended.set("desk", "token-2", newer.clone(), mark_target(r#"{"sessionId":"ses_2"}"#), passed_mark(), { => true }) == "changed"
+    let after = ended.list(newer.clone(), "desk")
+    assert after.len() == 1 && after[0].target == mark_target(r#"{"sessionId":"ses_2"}"#)
+    assert ended.drop_ended(newer.clone(), "desk") == false
+    assert ended.drop_ended(gone.clone(), "desk") == true
+    assert ended.drop_ended(gone.clone(), "desk") == false
+    assert ended.clear("desk") == false
+    assert ended.set("desk", "token-2", newer.clone(), mark_target(r#"{"sessionId":"ses_2"}"#), passed_mark(), { => true }) == "changed"
+    assert ended.clear("desk") == true
+    assert ended.clear("desk") == false
+}
+
+test "marks cap, lazy permission and answer filtering" {
+    let live: Map<str, str> = Map.new()
+    live.insert("token-1".clone(), "desk".clone())
+    let m = Marks.new()
+    for i in 0..200 {
+        let target = std.json.object()
+        target.push("sessionId", .Str("ses_$i"))
+        assert m.set("desk", "token-1", live.clone(), target.finish(), failed_mark(), { => true }) == "changed"
+    }
+    let extra = mark_target(r#"{"sessionId":"one-more"}"#)
+    let asked: u64 = 0
+    assert m.set("desk", "token-1", live.clone(), extra.clone(), failed_mark(), { => asked += 1; true }) == "full"
+    assert asked == 0
+    assert m.list(live.clone(), "desk").len() == 200
+    assert m.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"ses_0"}"#), passed_mark(), { => true }) == "changed"
+    assert m.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"ses_1"}"#), .Null, { => true }) == "changed"
+    assert m.set("desk", "token-1", live.clone(), extra, failed_mark(), { => true }) == "changed"
+    // Permission is asked only when a change would happen.
+    let m3 = Marks.new()
+    let ask: u64 = 0
+    m3.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"ses_1"}"#), failed_mark(), { => true })
+    assert m3.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"ses_1"}"#), failed_mark(), { => ask += 1; false }) == "unchanged"
+    assert m3.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"ses_2"}"#), .Null, { => ask += 1; false }) == "unchanged"
+    assert m3.set("desk", "stale", live.clone(), mark_target(r#"{"sessionId":"ses_2"}"#), failed_mark(), { => ask += 1; false }) == "ended"
+    assert ask == 0
+    assert m3.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"ses_1"}"#), passed_mark(), { => ask += 1; false }) == "limited"
+    assert m3.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"ses_2"}"#), failed_mark(), { => ask += 1; false }) == "limited"
+    assert m3.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"ses_1"}"#), .Null, { => ask += 1; false }) == "limited"
+    assert ask == 3
+    assert m3.list(live.clone(), "desk").len() == 1
+    // Guest filtering and flat list.
+    let shown = mark_json(r#"{"id":"desk","enabled":true,"service":{"entry":"s"},"marks":true,"capabilityGrants":["service","marks"]}"#)
+    let unapproved = mark_json(r#"{"id":"desk","enabled":true,"service":{"entry":"s"},"marks":true,"capabilityGrants":["marks"]}"#)
+    let paused = mark_json(r#"{"id":"desk","enabled":false,"service":{"entry":"s"},"marks":true,"capabilityGrants":["service","marks"]}"#)
+    let hidden = mark_json(r#"{"id":"desk","enabled":true,"service":{"entry":"s"},"capabilityGrants":["service","marks"]}"#)
+    assert may_show_marks(shown.clone())
+    assert !may_show_marks(unapproved.clone()) && !may_show_marks(paused.clone()) && !may_show_marks(hidden.clone())
+    let ci = mark_json(r#"{"id":"ci","enabled":true,"service":{"entry":"s"},"marks":true,"capabilityGrants":["service","marks"]}"#)
+    let m4 = Marks.new()
+    m4.set("desk", "token-1", live.clone(), mark_target(r#"{"sessionId":"ses_1"}"#), failed_mark(), { => true })
+    let other: Map<str, str> = Map.new()
+    other.insert("token-ci".clone(), "ci".clone())
+    m4.set("ci", "token-ci", other.clone(), mark_target(r#"{"directory":"/repo","branch":"main"}"#), passed_mark(), { => true })
+    live.insert("token-ci".clone(), "ci".clone())
+    let answer = marks_answer([shown.clone(), unapproved.clone(), paused.clone(), hidden.clone(), ci.clone()], mut m4, live.clone())
+    assert answer.status == 200
+    let rows = ocext.items(occonfig.field(answer.body.clone(), "marks"))
+    assert rows.len() == 2
+    assert occonfig.text(rows[0].clone(), "guestId") == "desk" && occonfig.text(rows[1].clone(), "guestId") == "ci"
+    assert occonfig.field(rows[0].clone(), "mark") == failed_mark()
+}

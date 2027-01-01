@@ -24,6 +24,7 @@ priv struct OpencodeLink {
     // A password was made for a managed OpenCode.
     secured: bool = false,
     last_process: str = "",
+    programs: Vec<str> = [],
     shortage: std.json.Value = .Null,
     // The background OpenCode of the user is connected, not a process of this server.
     shared: bool = false,
@@ -31,6 +32,9 @@ priv struct OpencodeLink {
     open: bool = false,
     waiting: Map<u64, OpencodeWait> = Map.new(),
     replies: Vec<http.OffloadResult<http.Outcome>> = [],
+    // Refusals about untrusted folders on their way to the code that asked.
+    refused: Map<u32, str> = Map.new(),
+    refused_last: u32 = 0,
     // The bridge file for the plugin is in place.
     bridge: bool = false,
     // An installation or upgrade is running, by its route, and how the last one ended.
@@ -125,8 +129,61 @@ priv fn opencode_unreachable(req: http.ClientRequest) -> http.ClientError {
     http.ClientError.Request { method: req.method, url: req.url.clone(), kind: http.RequestError.Connect { detail: "OpenCode is restarting" } }
 }
 
-priv layer OpencodeClient(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Client needs { http.Client } {
+// The answer to a question this server asks itself about a folder nobody trusted. OpenCode would run the
+// plugins of that folder to answer, so the question never leaves. What others ask is judged in forward.
+priv fn opencode_untrusted(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, req: http.ClientRequest) -> Option<str>
+    needs { http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let from = "http://127.0.0.1:${config.upstream}".len()
+    if config.upstream == 0 || !req.url.starts_with("http://127.0.0.1:${config.upstream}/") { return .None }
+    let target = req.url[from..req.url.len()]
+    let at = target.find("?") ?? target.len()
+    let path = target[0..at].clone()
+    let query = if at < target.len() { target[at + 1..target.len()].clone() } else { "" }
+    if !path.starts_with("/api/") || forward_global_route(req.method, path) { return .None }
+    let folders: Vec<str> = []
+    for wanted in ["directory", "location[directory]"] {
+        for part in query.split("&") {
+            let cut = part.find("=") ?? continue
+            let folder = query_text(part[cut + 1..part.len()])
+            if query_text(part[0..cut]) == wanted && !folder.is_empty() && !folders.contains(folder) { folders.push(folder) }
+        }
+    }
+    if req.headers.get("x-opencode-directory") is .Some(raw) {
+        let folder = ""
+        if (try std.enc.push_percent_decode(mut folder, raw)) is .Err(_) { folder = raw.clone() }
+        if !folder.is_empty() && !folders.contains(folder) { folders.push(folder) }
+    }
+    if forward_session_scoped(path) is .Some(raw) {
+        let id = ""
+        if raw != "global" && (try std.enc.push_percent_decode(mut id, raw)) is .Ok(_) {
+            if forward_lookup_session(config, pages, id, false) is .Some(.Some(folder)) {
+                if !folder.is_empty() && !folders.contains(folder) { folders.push(folder.clone()) }
+            }
+        }
+    }
+    let server = forward_mcp_connect(req.method, path)
+    for folder in folders {
+        if !ocdirlock.absolute(folder) { continue }
+        if folder_trust(config, folder, server.is_some(), server ?? "") is .Some(answer) {
+            if answer.status == 403 { return .Some(std.text.from_utf8_lossy(answer.body.as_bytes())) }
+        }
+    }
+    .None
+}
+
+priv layer OpencodeClient(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, cap: http.BodyMintCap): http.Client
+    needs { http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if opencode_untrusted(config, pages, req) is .Some(body) {
+            let slot = pages.with_mutex { mut p =>
+                p.opencode.refused_last = (p.opencode.refused_last + 1) % 4294967295
+                p.opencode.refused.insert(p.opencode.refused_last, body.clone())
+                p.opencode.refused_last
+            }
+            let headers = http.ClientHeaders.new()
+            let _ = try headers.append("content-type", "application/json")
+            return http.OpenedResponse.new(403, move headers, http.BodyHandle.mint(cap, slot, 1))
+        }
         match opencode_route(config, pages, req) {
             .Same => http.Client.open(req)?,
             .Moved(port, auth) => {
@@ -137,9 +194,20 @@ priv layer OpencodeClient(config: Access, pages: std.sync.Shared<std.sync.Mutex<
         }
     }
     fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        if http.BodyHandle.parts(cap, handle) is .Some((slot, _)) {
+            let body = pages.with_mutex { mut p => p.opencode.refused.remove(slot) ?? "" }
+            return http.ClientBodyChunk { data: std.bytes.of_str(body), done: true }
+        }
         http.Client.read_body(mut handle, max_bytes)?
     }
-    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } {
+        if http.BodyHandle.parts(cap, handle) is .Some((slot, _)) {
+            pages.with_mutex { mut p => p.opencode.refused.remove(slot) }
+            let _ = http.BodyHandle.unpack(cap, move handle)
+            return
+        }
+        http.Client.close_body(move handle)?
+    }
     fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
         let ready: Vec<http.ClientRequest> = []
         let sent: Vec<bool> = []
@@ -367,6 +435,14 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
     let program = opencode_program(launch)
     let config = launch.clone()
     config.opencode_binary = program.path.clone()
+    // The folder of every program this server ran stays in PATH, as in the process of the old server.
+    let used = pages.with_mutex { mut p =>
+        let before = p.opencode.programs.clone()
+        if !before.contains(program.path) { p.opencode.programs.push(program.path.clone()) }
+        before
+    }
+    config.opencode_env = program_variables(config, launch.opencode_binary)
+    for path in used { config.opencode_env = program_variables(config, path) }
     let shared = pages.with_mutex { mut p => p.opencode.shared }
     if config.opencode_port == 0 && shared_wanted(config) {
         let link = shared_connect(config, config.opencode_binary, { => opencode_halted(pages, server) })

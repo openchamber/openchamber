@@ -6,7 +6,50 @@ priv struct LocalPage {
     key: ocanswers.Key,
     ticket: str,
     draw_until: u64,
+    title: str,
+    // Empty for a ui program.
+    html: str,
     result: std.json.Value = .Null,
+}
+
+priv const PAGE_ANSWERED: str = "The user answered on the page. summary is their choice in words, data is what the page sent. Continue the task from it; the chat already shows the summary under the page, so don't repeat it back."
+priv const PAGE_NOT_DRAWN: str = "The chat could not draw this ui, so the user saw its source instead of fields. Fix the program from the errors below and call again."
+priv const PAGE_UNCONFIRMED: str = "Accepted, and the page stays in the chat, but no open chat confirmed that it could draw it: the user may not have this session open right now. Don't send the page again just for this, and don't assume the user has seen it."
+priv const PAGE_SCRIPT_FAILED: str = "The page's script threw before the page showed anything to answer with, so the user saw an empty page. Fix the script from the errors below and call again."
+priv const PAGE_DECLINED: str = "The user declined to answer on the page. Don't choose for them and don't ask the same question again. Stop here: say in one short line that you left it, and wait for their next message."
+priv const PAGE_EARLIER: str = "The page did not wait: the user had already written in the chat before it appeared, and that message follows this result. They wrote it without seeing the page, so it is not an answer to it. Continue from that message; show the page again only if it still fits."
+priv const PAGE_LATER: str = "Shown to the user, and you are not waiting: they answer it whenever they like, and the page stays open until they do. Their answer reaches you later as a message in this session, with the page's title and what it asked, their summary and data. Go on with work that does not depend on it, or end your turn; don't ask the same question again meanwhile."
+
+// What the agent reads once the page has its answer, or the chat said whether it drew it.
+priv fn page_told(config:Access, page:LocalPage) -> std.json.Value needs { std.os.Libc } {
+    let out = std.json.object()
+    let drawn = field_text(page.result,"result")
+    let reason = if drawn == "not-drawn" { "ui-not-drawn" } else { field_text(page.result,"reason") }
+    if page.draw_until != 0 && reason.is_empty() {
+        if drawn == "drawn" {
+            out.push("shown",.Bool(true))
+            out.push("title",.Str(page.title.clone()))
+            out.push("note",.Str(PAGE_SHOWN))
+        } else {
+            out.push("drawn",.Str("unconfirmed"))
+            out.push("title",.Str(page.title.clone()))
+            out.push("note",.Str(PAGE_UNCONFIRMED))
+        }
+        return out.finish()
+    }
+    out.push("title",.Str(page.title.clone()))
+    if reason == "ui-not-drawn" {
+        out.push("answer",squad_fields([("answered",.Bool(false)),("reason",.Str("ui-not-drawn"))]))
+        let lines:Vec<str> = [if page.html.is_empty() { PAGE_NOT_DRAWN.clone() } else { PAGE_SCRIPT_FAILED.clone() }]
+        let errors = queue_value(page.result,"errors")
+        for i in 0..errors.len() { lines.push((errors.at(i) ?? .Null).as_str() ?? "") }
+        out.push("note",.Str(std.text.join(lines,"\n")))
+        return out.finish()
+    }
+    out.push("answer",page.result.clone())
+    if reason == "declined" { out.push("note",.Str(PAGE_DECLINED)) }
+    else { occhatassets.describe_page(config.root,page.html,mut out,PAGE_ANSWERED) }
+    out.finish()
 }
 
 priv fn local_page_writer(config:Access, owner:AnswerOwner) -> bool needs { std.os.Libc } {
@@ -41,12 +84,9 @@ priv fn local_page_read(config:Access, mut owner:AnswerOwner, text:str,pages:std
         if !cancelled && data.is_null() && (end == 0 || machine_time() < end) { return "{\"waiting\":true}" }
         owner.runtimes[0].cancel(owner.pending[i].key)
         local_page_settled(pages,owner.pending[i])
+        let result = page_told(config,owner.pending[i]).encode()
         owner.pending = owner.pending.filter { page => page.ticket != ticket }
         if cancelled { return closed }
-        let result = if end == 0 { data.encode() } else {
-            let state = field_text(data,"result")
-            "{\"drawn\":${if state == "drawn" { "true" } else if state == "not-drawn" { "false" } else { "\"unconfirmed\"" }},\"errors\":${queue_value(data,"errors").encode()}}"
-        }
         return "{\"schemaVersion\":1,\"action\":\"render.page\",\"ok\":true,\"data\":$result}"
     }
     closed
@@ -65,6 +105,8 @@ priv fn local_render(config:Access, call:occaller.Call, pages:std.sync.Shared<st
     let ui = field_text(call.input,"ui")
     let program = !context_trim(ui).is_empty()
     let title = render_title(call.input,html)
+    let wrong = page_refusal(html,ui,title)
+    if !wrong.is_empty() { return occaller.finish(call,.Error(occaller.Failure { status:400,message:wrong })) }
     let live = queue_flag(call.input,"awaitAnswer")
     let later = queue_flag(call.input,"answerLater")
     if (live || later) && !session.parent.is_empty() {
@@ -101,10 +143,17 @@ priv fn local_render(config:Access, call:occaller.Call, pages:std.sync.Shared<st
     }
     if !live && !later && !program {
         let result = std.json.object()
-        result.push("title",.Str(title))
         result.push("shown",.Bool(true))
-        occhatassets.describe_page(config.root,html,mut result,"Shown in the chat. Do not repeat the page in your reply.")
+        result.push("title",.Str(title))
+        occhatassets.describe_page(config.root,html,mut result,PAGE_SHOWN)
         return occaller.finish(call,.Success(result.finish()))
+    }
+    if live && secret_unread(config,call.session) {
+        let early = std.json.object()
+        early.push("title",.Str(title.clone()))
+        early.push("answer",secret_early())
+        occhatassets.describe_page(config.root,html,mut early,PAGE_EARLIER)
+        return occaller.finish(call,.Success(early.finish()))
     }
     let key = ocanswers.Key { session:call.session.clone(),call:call.call_id.clone() }
     answers.with { mut owner =>
@@ -124,17 +173,25 @@ priv fn local_render(config:Access, call:occaller.Call, pages:std.sync.Shared<st
             if owner.runtimes[0].needs_reload() { owner.runtimes.clear(); owner.pending.clear(); return denied }
             if reply.status != 200 { return dispatch_finish(call,ocdispatch.Reply { status:reply.status,json:reply.body.clone() }) }
             local_page_events(pages,owner.runtimes[0].drain())
-            return occaller.finish(call,.Success(squad_fields([("title",.Str(title.clone())),("shown",.Bool(true)),
-                ("note",.Str("The answer will arrive later as a message in this session. Continue without waiting."))])))
+            return occaller.finish(call,.Success(later_told(config,html,title)))
         }
         let ticket = std.enc.hex_str(std.sys.Random.bytes(32) ?? return denied)
         if owner.pending.len() >= 500 || !owner.runtimes[0].wait(key,if live { .Live } else { .Draw }) { return denied }
-        owner.pending.push(LocalPage { key:key.clone(),ticket:ticket.clone(),draw_until:if live { 0 } else { machine_time()+5000 } })
+        owner.pending.push(LocalPage { key:key.clone(),ticket:ticket.clone(),draw_until:if live { 0 } else { machine_time()+5000 }, title:title.clone(), html:html.clone() })
         if live {
             local_page_events(pages,["{\"type\":\"openchamber:page-waiting\",\"properties\":{\"sessionID\":${std.json.encode(key.session)},\"directory\":${std.json.encode(config.root)},\"page\":{\"id\":${std.json.encode(key.call)},\"title\":${std.json.encode(title)}}}}"])
         }
         occaller.Reply { status:200,body:"{\"page\":\"$ticket\"}" }
     }
+}
+
+priv fn later_told(config:Access, html:str, title:str) -> std.json.Value needs { std.os.Libc } {
+    let out = std.json.object()
+    out.push("shown",.Bool(true))
+    out.push("title",.Str(title.clone()))
+    out.push("answerLater",.Bool(true))
+    occhatassets.describe_page(config.root,html,mut out,PAGE_LATER)
+    out.finish()
 }
 
 priv fn page_excerpt(html:str) -> str {

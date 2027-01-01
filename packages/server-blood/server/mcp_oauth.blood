@@ -20,6 +20,7 @@ priv fn mcp_callback(req: http.Request, mut registry: ocoauth.Registry) -> http.
 // Status, type and text of the answer, nothing else.
 priv fn signin_reply(move reply: http.ClientResponse) -> http.Outcome {
     let kind = reply.headers.get("content-type") ?? "application/octet-stream"
+    if !std.text.ascii_lower_str(kind).contains("charset") { kind.push("; charset=utf-8") }
     .Reply(http.Response { status: reply.status, content_type: kind, headers: "", body: .Bytes(move reply.body) })
 }
 

@@ -270,10 +270,6 @@ test "forwarded addresses require login, keep hubs off nodes and config, and let
             ("/api/echo/hub-nodes?directory=/nodes/abcdef012345/work", 400u16, "no_transit"),
             ("/api/config", 403u16, "Forbidden"),
             ("/api//config", 403u16, "Forbidden"),
-            ("/api/credential", 403u16, "Forbidden"),
-            ("/api//%63redential/", 403u16, "Forbidden"),
-            ("/api/x/../credential", 403u16, "Forbidden"),
-            ("/api/session/%2E%2e/credential", 403u16, "Forbidden"),
             ("/api/provider", 0u16, ""),
             ("/api//provider", 0u16, ""),
             ("/api/model", 0u16, ""),
@@ -288,6 +284,12 @@ test "forwarded addresses require login, keep hubs off nodes and config, and let
                 let .Reply(answer) = verdict else { assert false; return }
                 assert answer.status == status && std.text.from_utf8_lossy(answer.body.as_bytes()).contains(text)
             }
+        }
+        // Nobody gets the list of stored keys, however its address is spelled.
+        for target in ["/api/credential", "/api//%63redential/", "/api/x/../credential", "/api/session/%2E%2e/credential"] {
+            let req = forward_test_req("GET", target, "Authorization: Bearer $hub\r\n", "", FORWARD)?
+            let .Some(answer) = forward_enterprise(req, config, forward_path(req)) else { assert false; return }
+            assert answer.status == 403 && std.text.from_utf8_lossy(answer.body.as_bytes()).contains("credential_list_refused")
         }
         // A valid browser cookie is accepted even beside an invalid Authorization header.
         let session = BrowserSession { active: [BrowserGrant { id: 1, cookie: "oc_ui_session_4321=live", until: std.u64.MAX }] }
