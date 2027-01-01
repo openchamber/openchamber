@@ -262,7 +262,7 @@ priv fn machine_updates(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         let icon = ocsettings.machine_icon(settings.get("nodeIcon") ?? .Null)
         let change = "$state:${std.json.encode(icon)}:${std.json.encode(off)}"
         if change == previous { continue }
-        let local = machine_info()
+        let local = machine_info(config)
         local.version = config.version.clone()
         local.icon = icon
         local.agents_off = off

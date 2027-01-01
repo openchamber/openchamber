@@ -58,7 +58,7 @@ priv fn signal_name(number: u8) -> str {
 }
 
 // The worker's side: one request at a time until the server closes the pipe.
-priv fn speech_worker_run() -> u8 needs { Transcribe, Sherpa, KokoroPcm, std.sys.Stdio, std.sys.Fs } {
+priv fn speech_worker_run() -> u8 needs { Transcribe, Sherpa, KokoroPcm, std.sys.Stdio, std.sys.Fs, std.os.Libc } {
     let engines: Map<str, u64> = Map.new()
     let input = std.bytes.Bytes.new()
     let scanned: u64 = 0
@@ -87,7 +87,7 @@ priv fn speech_worker_run() -> u8 needs { Transcribe, Sherpa, KokoroPcm, std.sys
 
 priv fn worker_file(request: std.json.Value, i: u64) -> str { ((request.get("files") ?? .Null).at_view(i) ?? .Null).as_str() ?? "" }
 
-priv fn worker_text(request: std.json.Value, mut engines: Map<str, u64>) -> Result<str, str> needs { Transcribe, std.sys.Fs } {
+priv fn worker_text(request: std.json.Value, mut engines: Map<str, u64>) -> Result<str, str> needs { Transcribe, std.sys.Fs, std.os.Libc } {
     let model = field_text(request, "model")
     let kind = field_text(request, "kind")
     let dir = field_text(request, "dir")
@@ -179,7 +179,7 @@ priv fn model_language(model: str, kind: str, language: str) -> str {
     ""
 }
 
-priv fn worker_speech(request: std.json.Value, mut engines: Map<str, u64>) -> Result<str, str> needs { Sherpa, KokoroPcm, std.sys.Fs } {
+priv fn worker_speech(request: std.json.Value, mut engines: Map<str, u64>) -> Result<str, str> needs { Sherpa, KokoroPcm, std.sys.Fs, std.os.Libc } {
     let dir = field_text(request, "dir")
     provide { std.mem.Arena } {
         if engines.lookup(dir).is_none() {

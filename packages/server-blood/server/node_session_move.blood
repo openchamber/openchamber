@@ -434,7 +434,7 @@ priv fn move_redirect(config: Access, session: str) -> http.Response needs { occ
 }
 
 priv fn move_place_of(config: Access, id: str) -> MovePlace needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
-    if id.is_empty() || id == "local" { return MovePlace { id: "", name: server_label() } }
+    if id.is_empty() || id == "local" { return MovePlace { id: "", name: server_label(config) } }
     let nowhere = project_refusal("node_not_found", "There is no such machine", 404)
     let book = machine_book(config) ?? fail nowhere
     MovePlace { id: id.clone(), name: field_text(machine_named(book.rows, id) ?? fail nowhere, "name") }

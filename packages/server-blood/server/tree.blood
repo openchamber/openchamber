@@ -95,7 +95,8 @@ priv fn tree_owner_instance(config: Access) -> str {
 priv fn tree_host() -> str needs { std.sys.Env, std.sys.Fs } {
     let told = std.sys.Env.hostname() ?? ""
     if !told.trim().is_empty() { return told.trim() }
-    (std.sys.Fs.read_text("/proc/sys/kernel/hostname") ?? "localhost").trim()
+    if std.os.target() is .Linux { return (std.sys.Fs.read_text("/proc/sys/kernel/hostname") ?? "localhost").trim() }
+    "localhost"
 }
 
 priv fn tree_network_message(code: str) -> str {

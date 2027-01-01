@@ -73,7 +73,7 @@ priv fn voice_launch(config: Access, model: SpeechModel) -> Option<VoiceLaunch> 
 // The engine and its weights are compared with the digest built into the
 // server before every start. An engine changed earlier never runs. Neither the
 // project, PATH nor the request chooses the interpreter or its environment.
-priv fn voice_engine_start(launch: VoiceLaunch) -> Result<VoiceChild, VoiceReply> needs { std.sys.Fs, std.sys.Process } {
+priv fn voice_engine_start(launch: VoiceLaunch) -> Result<VoiceChild, VoiceReply> needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
     if launch.tree is .Some(tree) {
         try { speech_tree_verify(tree, launch.dir)? } catch { e => return .Err(.Changed(speech_tree_message(e))) }
     }
@@ -197,8 +197,8 @@ priv fn voice_engines_rest(pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u
 
 // engine-threads.ts: at most eight, fewer inside a container with a CPU quota,
 // and two when the quota cannot be read.
-priv fn voice_threads() -> u64 needs { std.sys.Fs } {
-    if !(std.os.target() is .Linux) { return 8 }
+priv fn voice_threads() -> u64 needs { std.sys.Fs, std.os.Libc } {
+    if !(std.os.target() is .Linux) { return std.num.max(1, std.num.min(8, std.os.cpu_count())) }
     std.num.min(voice_cpus(std.sys.Fs.read_text("/proc/self/status") ?? ""), voice_quota({ path => std.sys.Fs.read_text(path) ?? "" }))
 }
 

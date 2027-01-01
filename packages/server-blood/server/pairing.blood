@@ -181,9 +181,14 @@ priv fn device_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
     .Reply(http.Response { status: 401, content_type: "application/json; charset=utf-8", headers: "", body: .Text(r#"{"error":"UI authentication required","locked":true}"#) })
 }
 
-priv fn server_label() -> str needs { std.sys.Fs } {
-    let name = (std.sys.Fs.read_text("/proc/sys/kernel/hostname") ?? "").trim()
-    if name.is_empty() { "OpenChamber" } else { move name }
+priv fn server_label(config: Access) -> str needs { std.sys.Fs } {
+    let told = config.hostname.trim().clone()
+    if !told.is_empty() { return told }
+    if std.os.target() is .Linux {
+        let name = (std.sys.Fs.read_text("/proc/sys/kernel/hostname") ?? "").trim()
+        if !name.is_empty() { return move name }
+    }
+    "OpenChamber"
 }
 
 priv fn server_id_field(config: Access) -> str {
@@ -192,14 +197,14 @@ priv fn server_id_field(config: Access) -> str {
 }
 
 priv fn server_identity(config: Access) -> str needs { std.sys.Fs } {
-    "\"label\":${std.json.encode(server_label())}${server_id_field(config)}"
+    "\"label\":${std.json.encode(server_label(config))}${server_id_field(config)}"
 }
 
 // The desktop window's key lives in memory only, as DESKTOP_LOCAL_CLIENT_ID.
 priv fn desktop_window(config: Access) -> bool { config.token.starts_with("oc_client_desktop_") && config.token.len() == 61 }
 
 priv fn window_row(config: Access) -> str needs { std.sys.Fs } {
-    "{\"id\":\"desktop-local\",\"label\":${std.json.encode(server_label())},\"createdAt\":${std.json.encode(config.started)},\"lastUsedAt\":null,\"revokedAt\":null,\"expiresAt\":null,\"clientKind\":\"desktop-local\",\"authMethod\":null,\"pairingId\":null,\"deviceName\":null,\"devicePlatform\":null,\"deviceModel\":null,\"appVersion\":null,\"usesRelay\":false,\"localOnly\":false,\"lastTransport\":\"direct\",\"accountId\":null,\"accountDeviceId\":null,\"proofDeviceId\":null}"
+    "{\"id\":\"desktop-local\",\"label\":${std.json.encode(server_label(config))},\"createdAt\":${std.json.encode(config.started)},\"lastUsedAt\":null,\"revokedAt\":null,\"expiresAt\":null,\"clientKind\":\"desktop-local\",\"authMethod\":null,\"pairingId\":null,\"deviceName\":null,\"devicePlatform\":null,\"deviceModel\":null,\"appVersion\":null,\"usesRelay\":false,\"localOnly\":false,\"lastTransport\":\"direct\",\"accountId\":null,\"accountDeviceId\":null,\"proofDeviceId\":null}"
 }
 
 // An address the owner named, such as their own proxy in front of this port.
@@ -416,6 +421,6 @@ priv fn pairing_request(req: http.Request, config: Access, mut rate: Rate, mut e
     rate.redeem = move limits
     for client in grant.replacedClientIds { ended.push(client.clone()) }
     let url = "http://${req.header("host") ?? ""}"
-    let answer = json(200, "{\"ok\":true,\"server\":{\"label\":${std.json.encode(server_label())},\"url\":${std.json.encode(url)},\"fingerprint\":${std.json.encode(grant.fingerprint)}},\"client\":${std.json.encode(grant.client)},\"clientToken\":${std.json.encode(grant.clientToken)}${server_id_field(config)}}")
+    let answer = json(200, "{\"ok\":true,\"server\":{\"label\":${std.json.encode(server_label(config))},\"url\":${std.json.encode(url)},\"fingerprint\":${std.json.encode(grant.fingerprint)}},\"client\":${std.json.encode(grant.client)},\"clientToken\":${std.json.encode(grant.clientToken)}${server_id_field(config)}}")
     redeem_with_headers(answer, decision, false)
 }

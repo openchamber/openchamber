@@ -1174,17 +1174,24 @@ priv fn migrate_read_doc(path: str) -> Option<std.json.Value> needs { std.sys.Fs
     .None
 }
 
+priv fn migrate_process_gone(pid: u64) -> bool needs { std.sys.Process } {
+    std.sys.Process.kill(pid, 0) catch { std.os.Errno { code } => return code == std.os.ESRCH }
+    false
+}
+
 priv fn migrate_dead_pid(pid: u64) -> bool needs { std.sys.Fs, std.sys.Process } {
     if pid == 0 || pid > 2147483647 { return true }
     if std.os.target() is .Linux {
-        let raw = std.sys.Fs.read_text("/proc/$pid/stat") catch { _ => return true }
+        let raw = std.sys.Fs.read_text("/proc/$pid/stat") catch {
+            std.sys.IoError { .. } => return migrate_process_gone(pid),
+            std.Malformed { .. } => return migrate_process_gone(pid),
+        }
         let parts = raw.split(")")
         let tail = parts[parts.len() - 1].trim()
         if tail.starts_with("Z") || tail.starts_with("X") { return true }
         return false
     }
-    std.sys.Process.kill(pid, 0) catch { _ => return true }
-    false
+    migrate_process_gone(pid)
 }
 
 priv fn migrate_decimal(text: str) -> bool {
