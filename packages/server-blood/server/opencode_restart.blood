@@ -381,9 +381,10 @@ priv fn opencode_refused(binary: str, kind: std.sys.IoKind) -> str {
 }
 
 // Without the program or the settings of the plugins there is no mark of a launch, and nothing to start.
-priv fn opencode_unmarked(binary: str, switches: str) -> str needs { std.sys.Fs } {
-    let _ = std.sys.Fs.resolve(binary) catch {
-        std.sys.IoError { kind, .. } => return "spawn $binary ${(std.os.Errno { code: io_code(kind) }).name()}",
+priv fn opencode_unmarked(binary: str, switches: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    // `resolve` accepts a missing last part.
+    let _ = std.os.lstat(std.sys.Fs.resolve(binary) ?? binary) catch {
+        std.os.Errno { code } => return "spawn $binary ${(std.os.Errno { code }).name()}",
     }
     "OpenCode launch failed: $binary or $switches cannot be read"
 }
