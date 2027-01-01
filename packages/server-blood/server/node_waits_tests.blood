@@ -19,7 +19,7 @@ priv fn wait_notice(session: str, rows: Vec<std.json.Value>) -> std.json.Value {
 }
 
 priv layer WaitApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { owned_routes(mut b)? }
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         key_verdict(req,project_access(req,config))
@@ -149,7 +149,7 @@ test "a session belongs to the machine that made it until that machine is remove
 
 test "a hung OpenCode holds up waits for one short limit, however many sessions they name" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, std.sys.Host, std.os.Libc, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http:true,allow_private_ips:true }) } {
+    provide { octls.Sys, octls.Live, std.sys.Host, std.os.Libc, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http:true,allow_private_ips:true }) } {
         // Connections are accepted by the system and never answered.
         let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),std.sys.ListenOptions { backlog:64 })?
         defer std.sys.Net.close_quiet(move fd)

@@ -731,6 +731,7 @@ func oc_account_start(input *C.char, n C.uint64_t) C.int32_t {
 		device: acctDeviceInfo{q.Name, q.Kind, q.Platform, acctCut(q.Version, 40)}, reachable: true,
 		roots: map[string]acctRoot{}, heads: map[string]string{}, refused: map[string]bool{}, channels: map[string]*acctChannel{},
 		sync: &acctSync{}, woken: make(chan struct{}, 1)}
+	os.Remove(filepath.Join(r.dir, "projects", ".account-sync", "this-device.json"))
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.facts(q.acctFacts)

@@ -94,7 +94,7 @@ priv fn consent_changed(mut p: Pages) needs { std.sys.Clock } {
 
 /// Whether the hub behind this request may use the account here.
 priv fn hub_consents(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Some(peer) = hub(req, config) else { return false }
     pages.with_mutex { mut p => account_consent_allows(p.consent, peer, machine_time()) }
 }
@@ -187,7 +187,7 @@ priv fn account_access_route(id: u32) -> bool { id >= 2640 && id <= 2646 }
 
 // The worker decides whether a hub has consent. Here it only proves its key.
 priv fn account_access_admit(req: http.Request, fields: http.ClientHeaders, config: Access, session: BrowserSession, path: str)
-    -> Option<http.ExchangeHeadVerdict> needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    -> Option<http.ExchangeHeadVerdict> needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let own = account_access_route(req.route_id)
     if !own && !account_path(path) { return .None }
     let known = (!relayed(req, config) && authorized(fields, config.token)) || browser_authorized(fields, session, false)
@@ -212,7 +212,7 @@ priv fn account_access_admit(req: http.Request, fields: http.ClientHeaders, conf
 // access while it waited in the queue must not pass for a person.
 priv fn image_guard(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, reader: std.sync.Mutex<ocsettings.Reader>) -> Option<http.Outcome>
-    needs { PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let id = req.route_id
     let own = account_access_route(id)
     if !own && !account_path(std.text.from_utf8_slice(req.path()) ?? "") { return .None }

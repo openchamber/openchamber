@@ -1,0 +1,137 @@
+namespace server
+
+// A deleted space leaves its chats behind: each one is exported to a file,
+// then imported into this computer's OpenCode as a read-only chat.
+// As saveChats of space-archive.ts.
+
+priv const SPACE_CHAT_MOST: u64 = 268435456
+priv const SPACE_CHAT_SECONDS: u64 = 300
+priv const SPACE_SAVE_MS: i64 = 1800000
+
+priv fn space_ok(status: u64) -> bool { status >= 200 && status < 300 }
+
+// Every session of one space, page by page. False means the list goes on.
+priv fn space_chat_rows(id: str) -> (Vec<std.json.Value>, bool) needs { SpaceSide } fails { SpaceFault } {
+    let rows: Vec<std.json.Value> = []
+    let cursor = ""
+    for _ in 0..10 {
+        let more = ""
+        if !cursor.is_empty() { more = "&cursor="; std.url.encode_component(mut more, cursor) }
+        let answer = SpaceSide.inside(id, "GET", "/api/session?limit=100$more", "", 10, 8388608)?
+        if answer.status != 200 { fail space_fault("space_list_failed", "status ${answer.status}") }
+        let page = std.json.Value.parse(answer.body) ?? { fail space_fault("space_list_failed", "the list is not a list") }
+        let data = if page.is_array() { page.clone() } else { space_at(page, "data") }
+        if !data.is_array() { fail space_fault("space_list_failed", "the list is not a list") }
+        for i in 0..data.len() { rows.push(data.at(i) ?? .Null) }
+        cursor = field_text(space_at(page, "cursor"), "next")
+        if cursor.is_empty() || data.len() == 0 { return (rows, true) }
+    }
+    (rows, false)
+}
+
+priv fn space_chat_out(id: str, chat: str) -> std.json.Value needs { SpaceSide } fails { SpaceFault } {
+    let got: Result<SpaceAnswer, SpaceFault> = try SpaceSide.inside(id, "GET", "/api/experimental/session/$chat/export", "", SPACE_CHAT_SECONDS, SPACE_CHAT_MOST)
+    if got is .Err(fault) { if fault.code == "answer_too_large" { fail space_fault("chat_too_large", "The chat is larger than $SPACE_CHAT_MOST bytes") } }
+    let answer = got?
+    if answer.status != 200 { fail space_fault("chat_export_failed", "The space answered ${answer.status} for chat $chat") }
+    let data = space_at(std.json.Value.parse(answer.body) ?? .Null, "data")
+    if !data.is_object() || !space_at(data, "messages").is_array() || field_text(space_at(data, "info"), "id") != chat { fail space_fault("chat_export_failed", "The space did not give chat $chat whole") }
+    data
+}
+
+priv fn space_outside_why(got: Result<SpaceAnswer, SpaceFault>) -> str {
+    match got { .Ok(answer) => "${answer.status}", .Err(fault) => fault.code.clone() }
+}
+
+priv struct SpaceSaving { data: str, entry: SpaceArchiveEntry, earlier: Vec<str> }
+
+priv fn space_saving_put(s: SpaceSaving, chats: Vec<str>) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let entry = s.entry.clone()
+    entry.chats = space_archive_with_chats(s.earlier.clone(), chats.clone())
+    space_archive_write_entry(s.data, entry)?
+}
+
+priv fn space_chats_save(hub: SpaceHub, row: SpaceRow, running: bool, unsaved: bool) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let incoming = space_archive_incoming_of(hub.data, row.id)
+    let done: Result<str, SpaceFault> = try space_chats_saved(hub, row, running, unsaved, incoming)
+    space_archive_remove_tree_quiet(incoming)
+    done?.clone()
+}
+
+priv fn space_chats_saved(hub: SpaceHub, row: SpaceRow, running: bool, unsaved: bool, incoming: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let (id, name) = (row.id.clone(), row.name.clone())
+    let until = space_now_ms() + SPACE_SAVE_MS
+    let (failed, large): (u64, Vec<str>) = (0, [])
+    let listed: Result<(Vec<std.json.Value>, bool), SpaceFault> = if running { try space_chat_rows(id) } else { .Err(space_fault("space_not_running", "")) }
+    if listed is .Err(fault) {
+        SpaceSide.log("[spaces] the chats of space $id could not be listed: ${fault.code}")
+        if !unsaved { fail space_archive_refusal(name, [], 0, false) }
+        return "{\"saved\":0,\"tooLarge\":[],\"failed\":0,\"listed\":false}"
+    }
+    let (rows, complete) = listed?
+    let wanted: Vec<(str, std.json.Value)> = []
+    for chat in rows {
+        let at = field_text(chat, "id")
+        if !space_archive_chat_id_valid(at) { failed += 1 } else if wanted.len() >= SPACE_ARCHIVE_MAX_CHATS { failed += 1 } else { wanted.push((at, space_at(chat, "title"))) }
+    }
+    if !complete { failed += 1 }
+    if !unsaved && failed > 0 { fail space_archive_refusal(name, [], failed, true) }
+    space_archive_remove_tree_quiet(incoming)
+    space_archive_mkdir_private(incoming)?
+    let taken: Vec<SpaceArchiveTaken> = []
+    for (chat, title) in wanted {
+        if space_now_ms() > until { failed += 1; continue }
+        let out: Result<std.json.Value, SpaceFault> = try space_chat_out(id, chat)
+        match out {
+            .Ok(data) => {
+                space_archive_write_file("$incoming/$chat.json", data.encode(), 0o600)?
+                taken.push(SpaceArchiveTaken { id: chat.clone(), parent: field_text(space_at(data, "info"), "parentID") })
+            },
+            .Err(fault) => {
+                if fault.code == "chat_too_large" { large.push(if space_archive_title_shown(title) is .Some(shown) { shown.clone() } else { chat.clone() }) } else { failed += 1 }
+                SpaceSide.log("[spaces] chat $chat of space $id was not taken out: ${fault.code}")
+            },
+        }
+    }
+    if !unsaved && (failed > 0 || !large.is_empty()) { fail space_archive_refusal(name, large, failed, true) }
+    let order = space_archive_order(taken)
+    let directory = space_archive_directory_of(hub.data, id)
+    space_archive_mkdir_private(directory)?
+    let earlier: Vec<str> = []
+    if space_archive_find_entry(space_archive_read_entries(hub.data), id) is .Some(entry) { earlier = entry.chats.clone() }
+    let at = space_now_ms()
+    let saving = SpaceSaving { data: hub.data.clone(), earlier: earlier.clone(), entry: SpaceArchiveEntry { space_id: id.clone(), name: name.clone(), project_directory: row.project.clone(), archived_at: at, chats: [] } }
+    space_saving_put(saving, order)?
+    let (added, saved, missing): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for chat in order {
+        let parent = space_archive_taken_parent(taken, chat)
+        if !parent.is_empty() && missing.contains(parent) { missing.push(chat.clone()); failed += 1; continue }
+        let got: Result<SpaceAnswer, SpaceFault> = try space_chat_in("$incoming/$chat.json", directory, at, !parent.is_empty() && space_archive_taken_has(taken, parent))
+        let status = if got is .Ok(answer) { answer.status } else { 0 }
+        if space_ok(status) { added.push(chat.clone()); saved.push(chat.clone()); continue }
+        if status == 409 && earlier.contains(chat) { saved.push(chat.clone()); continue }
+        missing.push(chat.clone())
+        failed += 1
+        SpaceSide.log("[spaces] chat $chat of space $id was not imported: ${space_outside_why(got)}")
+        if !unsaved { break }
+    }
+    if !unsaved && !missing.is_empty() {
+        let i = added.len()
+        while i > 0 {
+            i -= 1
+            let got: Result<SpaceAnswer, SpaceFault> = try SpaceSide.outside("DELETE", "/api/session/${added[i]}", "")
+            let gone = if got is .Ok(answer) { space_ok(answer.status) } else { false }
+            if !gone { SpaceSide.log("[spaces] imported chat ${added[i]} could not be taken back: ${space_outside_why(got)}") }
+        }
+        space_saving_put(saving, [])?
+        fail space_archive_refusal(name, large, failed, true)
+    }
+    space_saving_put(saving, saved)?
+    "{\"saved\":${saved.len()},\"tooLarge\":${std.json.encode(large)},\"failed\":$failed,\"listed\":true}"
+}
+
+priv fn space_chat_in(file: str, directory: str, at: i64, keep: bool) -> SpaceAnswer needs { SpaceSide, std.sys.Fs } fails { SpaceFault } {
+    let text = std.text.from_utf8_lossy(std.sys.Fs.read(file) catch { _ => fail space_fault("chat_import_failed", "") })
+    let chat = space_archived_chat_of(std.json.Value.parse(text) ?? .Null, directory, at, keep)?
+    SpaceSide.outside("POST", "/api/experimental/session/import", chat.encode())?
+}

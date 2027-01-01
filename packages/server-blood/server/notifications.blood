@@ -13,13 +13,13 @@ priv struct NoticeStream {
 }
 
 // The token this server gives plugins of the OpenCode it started.
-priv fn notice_plugin(fields: http.ClientHeaders, config: Access, peer_loopback: bool = true) -> bool {
+priv fn notice_plugin(fields: http.ClientHeaders, config: Access, peer_loopback: bool = true) -> bool needs { occrypt.Crypto } {
     peer_loopback && config.limit_token.len() >= 32 && config.limit_token != config.token &&
         fields.get("cookie").is_none() && fields.get("origin").is_none() && authorized(fields,config.limit_token)
 }
 
 priv fn notice_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool, peer_loopback: bool = true) -> http.ExchangeHeadVerdict
-    needs { std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404,"Not found"))
     }
@@ -38,7 +38,7 @@ priv fn notice_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
 }
 
 priv fn notice_open(meta: http.RequestMeta, req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
-    needs { http.SseHub, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
+    needs { occrypt.Crypto, http.SseHub, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
     // The window gets back its own session. The server's own key has none, and
     // that key never leaves the server.
     let port = pages.with_mutex { mut p => p.diagnostic_port }

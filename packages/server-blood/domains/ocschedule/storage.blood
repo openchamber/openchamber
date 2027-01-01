@@ -125,6 +125,14 @@ pub fn Project.supported(p: Project, ctx: Context) -> bool {
     reconcile(mut copy,ctx,0)
 }
 
+/// A task of another device as this one keeps it. What the run left stays.
+pub fn synced_definition(old: std.json.Value, id: str, task: std.json.Value, zone: str, now: u64) -> Option<std.json.Value> {
+    let .Ok(row) = definition(old,id,task,false,zone,now) else { return .None }
+    let out = row.clone()
+    if !old.is_null() { put(mut out,"state",get(old,"state")) }
+    .Some(out)
+}
+
 // Only the Sync writer edits replicas. Keep machine ownership rules on
 // ordinary Schedule edits, and never turn a paused replica on by import.
 pub fn Project.import_definition(mut p: Project, s: Scope, ctx: Context, id: str, task: std.json.Value) -> Step {

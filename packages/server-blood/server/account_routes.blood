@@ -11,7 +11,7 @@ priv fn open_account_guests(state: std.sync.Mutex<LocalCatalog>, config: Access)
 }
 priv fn run_account_guests(guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mutex<LocalCatalog>,
     db: std.sync.Mutex<Vec<ocservicehost.Host>>)
-    needs { GuestFiles, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, GuestFiles, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random, occapabilities.Idna } {
     portable_service(guests,state,db)
 }
 priv fn close_account_guests() needs { GuestFiles } { GuestFiles.sync_close() }
@@ -29,7 +29,7 @@ priv fn image_sync_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
 
 priv fn image_account_request(mut req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>, _reader: std.sync.Mutex<ocsettings.Reader>) -> Option<http.Outcome>
-    needs { LoginIO, SyncIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, LaunchImage } {
+    needs { occrypt.Crypto, LoginIO, SyncIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, LaunchImage } {
     if meta.route_id == 2664 { return .Some(.Reply(writes.with { mut _writer => claim_request(req,config,pages) })) }
     if provision_route(meta.route_id) { return .Some(.Reply(provision_request(req,config,pages))) }
     if account_api_route(meta.route_id) {

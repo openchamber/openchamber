@@ -1,0 +1,257 @@
+namespace ocforge
+
+// Writes already sent, so that one sent twice happens once, and the audit
+// trail beside them.
+priv const MUTATIONS: str = "source-control-mutations.json"
+priv const AUDIT: str = "source-control-audit.json"
+priv const WEEK: u64 = 604800000
+priv const MONTH: u64 = 2592000000
+
+priv fn bad_journal() -> Fail { err("Source control mutation storage is invalid", "INVALID_SOURCE_CONTROL_MUTATIONS") }
+priv fn bad_audit() -> Fail { err("Source control audit storage is invalid", "INVALID_SOURCE_CONTROL_AUDIT") }
+pub fn conflict_err() -> Fail { err("Source control mutation idempotency key was already used with different input", "SOURCE_CONTROL_MUTATION_CONFLICT", 409) }
+priv fn unknown_err() -> Fail { err("Source control mutation outcome is unknown", "SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN", 409) }
+priv fn replay_err(record: std.json.Value) -> Fail {
+    let result = g(record, "result")
+    let code = t(result, "failureCode")
+    let status = count(result, "failureStatus")
+    err("Source control mutation previously failed", if code.is_empty() { "SOURCE_CONTROL_MUTATION_FAILED" } else { code }, if status == 0 { 409u16 } else { status.to_u16() })
+}
+
+priv fn records(file: str) -> std.json.Value needs { Host } fails { Fail } {
+    let bad = if file == AUDIT { bad_audit() } else { bad_journal() }
+    let .Some(raw) = Host.load(file)? else { return obj([]) }
+    let v = std.json.Value.parse(raw) ?? fail Fail { message: "Unexpected token in $file" }
+    let rows = g(v, "records")
+    if !only_keys(v, ["version", "records"], []) || int(g(v, "version")) != .Some(1) || !rows.is_object() { fail bad }
+    for key in names(rows) {
+        let row = g(rows, key)
+        let state = t(row, "state")
+        let shaped = if file == AUDIT {
+            only_keys(row, ["id", "initiator", "executorKind", "runtime", "repositoryId", "providerAccountId", "transportReference", "target", "state", "plannedAt", "startedAt", "finishedAt", "result", "expiresAt"], []) &&
+                t(row, "id") == key && one_of(state, ["planned", "running", "succeeded", "partial", "conflicted", "failed", "cancelled", "outcome-unknown"])
+        } else {
+            only_keys(row, ["key", "inputDigest", "kind", "actor", "target", "state", "startedAt", "updatedAt", "expiresAt"], ["result"]) && t(row, "key") == key &&
+                !t(row, "inputDigest").is_empty() && one_of(state, ["running", "succeeded", "failed", "outcome-unknown"]) && (state != "running" || !has(row, "result"))
+        }
+        if !shaped { fail bad }
+    }
+    rows
+}
+priv fn records_save(file: str, rows: std.json.Value) needs { Host } fails { Fail } { Host.save(file, "${pretty(obj([("version", n(1)), ("records", rows.clone())]))}\n")? }
+priv fn ended(state: str) -> bool { one_of(state, ["succeeded", "partial", "conflicted", "failed", "cancelled"]) }
+priv fn pruned(rows: std.json.Value, now: u64) -> std.json.Value {
+    let out = rows.clone()
+    for key in names(rows) {
+        let row = g(rows, key)
+        let stale_plan = t(row, "executorKind") == "openchamber-server-git" && t(row, "state") == "planned" && count(row, "plannedAt") + 3600000 <= now
+        if stale_plan || ended(t(row, "state")) && !g(row, "expiresAt").is_null() && count(row, "expiresAt") <= now { out = without(out, key) }
+    }
+    out
+}
+priv fn roomy(rows: std.json.Value, limit: u64, stamp: str, full: Fail) -> std.json.Value fails { Fail } {
+    let out = rows.clone()
+    while names(out).len() >= limit {
+        let oldest = ""
+        for key in names(out) {
+            let row = g(out, key)
+            if ended(t(row, "state")) && (oldest.is_empty() || count(row, stamp) < count(g(out, oldest), stamp)) { oldest = key.clone() }
+        }
+        if oldest.is_empty() { fail Fail { message: full.message.clone(), code: full.code.clone() } }
+        out = without(out, oldest)
+    }
+    out
+}
+
+pub fn mutation_read(key: str) -> std.json.Value needs { Host } fails { Fail } {
+    Host.lock(MUTATIONS)?
+    defer Host.unlock(MUTATIONS)
+    g(records(MUTATIONS)?, key)
+}
+priv struct Claim { status: str, record: std.json.Value }
+priv fn mutation_claim(wanted: std.json.Value) -> Claim needs { Host } fails { Fail } {
+    Host.lock(MUTATIONS)?
+    defer Host.unlock(MUTATIONS)
+    let now = Host.now()
+    let key = t(wanted, "key")
+    let held = records(MUTATIONS)?
+    let rows = pruned(held, now)
+    let existing = g(rows, key)
+    if !is_undef(existing) {
+        if names(rows).len() != names(held).len() { records_save(MUTATIONS, rows)? }
+        return Claim { status: if t(existing, "inputDigest") == t(wanted, "inputDigest") { "existing" } else { "conflict" }, record: existing }
+    }
+    rows = roomy(rows, 500, "updatedAt", err("Source control mutation storage is at capacity", "SOURCE_CONTROL_MUTATION_CAPACITY"))?
+    let record = wanted.clone()
+    for (name, value) in [("state", s("running")), ("startedAt", n(now)), ("updatedAt", n(now)), ("expiresAt", n(now + WEEK))] { record = with(record, name, value) }
+    records_save(MUTATIONS, with(rows, key, record))?
+    Claim { status: "claimed", record }
+}
+priv fn kept_result(v: std.json.Value) -> std.json.Value {
+    if gone(v) { return undef() }
+    let rows: Vec<(str, std.json.Value)> = []
+    for key in ["number", "head", "base", "headSha", "state", "merged", "outcome", "stacked", "ready", "draft", "commented", "failureStatus", "failureCode", "project"] { rows.push((key.clone(), g(v, key))) }
+    obj(rows)
+}
+priv fn mutation_complete(key: str, digest: str, state: str, result: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    Host.lock(MUTATIONS)?
+    defer Host.unlock(MUTATIONS)
+    let rows = records(MUTATIONS)?
+    let existing = g(rows, key)
+    if is_undef(existing) { fail err("Source control mutation record was not found", "SOURCE_CONTROL_MUTATION_NOT_FOUND") }
+    let kept = kept_result(result)
+    if t(existing, "inputDigest") != digest { fail err("Source control mutation digest changed", "SOURCE_CONTROL_MUTATION_CONFLICT") }
+    if t(existing, "state") != "running" {
+        if t(existing, "state") == state && dump(nul(kept_result(g(existing, "result")))) == dump(nul(kept)) { return existing }
+        fail err("Source control mutation is already complete", "SOURCE_CONTROL_MUTATION_CONFLICT")
+    }
+    let now = Host.now()
+    let next = with(with(with(with(existing, "state", s(state)), "updatedAt", n(now)), "expiresAt", n(now + WEEK)), "result", kept)
+    records_save(MUTATIONS, with(rows, key, next))?
+    next
+}
+
+pub fn runtime_identity() -> std.json.Value needs { Host } {
+    Host.enter("scm-runtime")
+    defer Host.leave("scm-runtime")
+    let id = Host.recall("scm-runtime") ?? { let fresh = "server_${uuid()}"; Host.keep("scm-runtime", .Some(fresh.clone())); fresh }
+    obj([("id", s(id)), ("platform", s(if Host.env("OPENCHAMBER_RUNTIME") == "desktop" { "desktop" } else { "web" }))])
+}
+// The fields that never change once an operation is planned.
+priv fn audit_plan(record: std.json.Value, user: str) -> std.json.Value needs { Host } fails { Fail } {
+    let id = "provider:${t(record, "key")}"
+    if id.len() > 1024 || !ssh_word(id, "._:-") { fail bad_audit() }
+    let kind = t(record, "kind")
+    let target = g(record, "target")
+    let rows: Vec<(str, std.json.Value)> = [("kind", s(if kind.starts_with("issue-") { "issue" } else if kind.starts_with("discussion-") { "discussion" } else { "change-request" })),
+        ("operation", s(kind)), ("projectId", g(g(target, "project"), "id"))]
+    for key in ["number", "head", "base", "headSha"] { rows.push((key.clone(), g(target, key))) }
+    Host.lock(AUDIT)?
+    defer Host.unlock(AUDIT)
+    let now = Host.now()
+    let all = pruned(records(AUDIT)?, now)
+    let existing = g(all, id)
+    let next = obj([("id", s(id)), ("initiator", s("user")), ("executorKind", s("provider-api")), ("runtime", or(g(existing, "runtime"), runtime_identity())), ("repositoryId", g(target, "repositoryId")),
+        ("providerAccountId", s(user)), ("transportReference", .Null), ("target", obj(rows)), ("state", s("planned")), ("plannedAt", n(now)), ("startedAt", .Null), ("finishedAt", .Null), ("result", .Null), ("expiresAt", .Null)])
+    if !is_undef(existing) {
+        for key in ["initiator", "executorKind", "runtime", "repositoryId", "providerAccountId", "transportReference", "target"] {
+            if dump(nul(g(existing, key))) != dump(nul(g(next, key))) { fail err("Source control audit record conflicts with existing state", "SOURCE_CONTROL_AUDIT_CONFLICT") }
+        }
+        return existing
+    }
+    all = roomy(all, 1000, "finishedAt", err("Source control audit storage is at capacity", "SOURCE_CONTROL_AUDIT_CAPACITY"))?
+    records_save(AUDIT, with(all, id, next))?
+    next
+}
+priv fn audit_start(key: str) needs { Host } fails { Fail } {
+    Host.lock(AUDIT)?
+    defer Host.unlock(AUDIT)
+    let rows = records(AUDIT)?
+    let row = g(rows, "provider:$key")
+    if is_undef(row) { fail err("Source control audit record was not found", "SOURCE_CONTROL_AUDIT_NOT_FOUND") }
+    if t(row, "state") == "planned" { records_save(AUDIT, with(rows, "provider:$key", with(with(row, "state", s("running")), "startedAt", n(Host.now()))))? }
+}
+priv fn audit_finish(record: std.json.Value, step: str) needs { Host } fails { Fail } {
+    let id = "provider:${t(record, "key")}"
+    let state = t(record, "state")
+    let code = t(g(record, "result"), "failureCode")
+    let words = if state == "failed" { if code.is_empty() { "SOURCE_CONTROL_MUTATION_FAILED" } else { code } } else if state == "outcome-unknown" { "SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN" } else { "" }
+    let result = obj([("state", s(state)), ("errorCode", text_or_null(words)), ("steps", list([s(step)]))])
+    Host.lock(AUDIT)?
+    defer Host.unlock(AUDIT)
+    let rows = records(AUDIT)?
+    let row = g(rows, id)
+    if is_undef(row) { fail err("Source control audit record was not found", "SOURCE_CONTROL_AUDIT_NOT_FOUND") }
+    if !one_of(t(row, "state"), ["planned", "running"]) {
+        if dump(g(row, "result")) == dump(result) { return }
+        fail err("Source control audit record conflicts with existing state", "SOURCE_CONTROL_AUDIT_CONFLICT")
+    }
+    let now = Host.now()
+    let next = with(with(with(with(with(row, "state", s(state)), "startedAt", or(g(row, "startedAt"), n(now))), "finishedAt", n(now)), "result", result), "expiresAt", if ended(state) { n(now + MONTH) } else { .Null })
+    records_save(AUDIT, with(rows, id, next))?
+}
+
+// What a provider found behind a write's target.
+pub struct Resolved {
+    // How the provider addresses it.
+    pub at: std.json.Value = .Null
+    // How the record and the receipt name it.
+    pub target: std.json.Value = .Null
+}
+pub struct Settled {
+    pub state: str
+    pub result: std.json.Value = .Null
+}
+pub struct Done {
+    pub record: std.json.Value
+    pub replayed: bool
+}
+pub struct Work {
+    pub session: Session
+    pub context: Context
+    pub route: str
+    pub intent: Intent
+    pub record: std.json.Value
+    pub resolved: Resolved
+    // Set when the key was used before.
+    pub replay: bool = false
+}
+priv fn complete(record: std.json.Value, state: str, result: std.json.Value, step: str) -> std.json.Value needs { Host } fails { Fail } {
+    let done = mutation_complete(t(record, "key"), t(record, "inputDigest"), state, result) catch {
+        Fail { message, code, status, .. } => {
+            if code.starts_with("SOURCE_CONTROL_LOCK_") { fail err("$message Provider outcome could not be recorded. Use the same idempotency key for reconciliation; do not submit a new mutation.", code, status) }
+            fail unknown_err()
+        },
+    }
+    audit_finish(done, step)?
+    done
+}
+priv fn recover(work: Work, record: std.json.Value) -> Done needs { Host } fails { Fail } {
+    let settled = reconcile(work) ?? Settled { state: "outcome-unknown" }
+    if !one_of(settled.state, ["succeeded", "failed"]) { settled.state = "outcome-unknown" }
+    let done = complete(record, settled.state, if gone(settled.result) { undef() } else { settled.result.clone() }, "provider-reconciliation")?
+    if settled.state == "succeeded" { return Done { record: done, replayed: true } }
+    if settled.state == "failed" { fail replay_err(done) }
+    fail unknown_err()
+}
+priv fn run_owner(work: Work) -> Done needs { Host } fails { Fail } {
+    let claim = mutation_claim(work.record)?
+    if claim.status == "conflict" { fail conflict_err() }
+    let record = claim.record.clone()
+    let key = t(record, "key")
+    let audit = audit_plan(record, work.session.user_id)?
+    if claim.status == "existing" {
+        let state = t(record, "state")
+        if state == "running" { audit_start(key)?; return recover(work, record)? }
+        if one_of(t(audit, "state"), ["planned", "running"]) { audit_start(key)?; audit_finish(record, "provider-request")? }
+        if state == "succeeded" { return Done { record, replayed: true } }
+        if state == "failed" { fail replay_err(record) }
+        fail unknown_err()
+    }
+    audit_start(key)?
+    if work.replay { fail_write(record, conflict_err())? }
+    let result = perform(work) catch { Fail { message, code, status, upstream, kind, extra, body, unapplied } => {
+        fail_write(record, Fail { message, code, status, upstream, kind, extra, body, unapplied })?
+        fail unknown_err()
+    } }
+    Done { record: complete(record, "succeeded", result, "provider-request")?, replayed: false }
+}
+// Records a refused write and raises what refused it.
+priv fn fail_write(record: std.json.Value, why: Fail) needs { Host } fails { Fail } {
+    let status = why.answered()
+    let refused = why.unapplied || !why.local() && status >= 400 && status < 500
+    if !refused { complete(record, "outcome-unknown", undef(), "provider-request")?; fail unknown_err() }
+    let seen = if why.status >= 400 { why.status } else if why.unapplied { 0 } else { status }
+    let result = obj([("failureStatus", if seen >= 400 && seen < 600 { n(seen.to_u64()) } else { undef() }), ("failureCode", text_or_undef(why.code))])
+    complete(record, "failed", if result.len() == 0 { undef() } else { result }, "provider-request")?
+    fail Fail { message: why.message.clone(), code: why.code.clone(), status: seen, upstream: why.upstream, kind: why.kind.clone(), extra: why.extra.clone(), body: why.body.clone(), unapplied: why.unapplied }
+}
+pub fn execute(work: Work) -> Done needs { Host } fails { Fail } {
+    let key = t(work.record, "key")
+    Host.enter("scm-write:$key")
+    defer Host.leave("scm-write:$key")
+    let lock = "$MUTATIONS.execution-${hex(Host.sha256(key))}"
+    Host.lock(lock)?
+    defer Host.unlock(lock)
+    run_owner(work)?
+}

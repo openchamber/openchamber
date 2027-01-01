@@ -58,7 +58,7 @@ priv fn node_satellite_files_blocked(config: Access) -> bool needs { std.sys.Fs,
 }
 
 priv fn node_satellite_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool)
-    -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    -> http.ExchangeHeadVerdict needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404, "Not found"))
     }

@@ -72,7 +72,7 @@ pub struct Accepted {
 pub enum Failure { Denied, Refused(occaller.Reply) }
 
 /// Consume the private frame once, including on an unsuccessful authorization.
-pub fn Registry.begin(mut r: Registry, child: Child, scope: Scope, execution: Execution, access: occaller.Access) -> Result<Accepted, Failure> {
+pub fn Registry.begin(mut r: Registry, child: Child, scope: Scope, execution: Execution, access: occaller.Access) -> Result<Accepted, Failure> needs { occrypt.Crypto } {
     if !bound(r, child) || r.seen.len() >= 65536 { return .Err(.Denied) }
     let identity: Vec<str> = [execution.session.clone(), execution.message.clone(), execution.call_id.clone()]
     for id in identity {
@@ -110,6 +110,6 @@ pub fn Registry.current(r: Registry, child: Child, ticket: Ticket, scope: Scope)
         && s.worker == scope.worker && s.squad == scope.squad && s.fence == scope.fence && s.subagent == scope.subagent
 }
 
-pub fn Registry.end(mut r: Registry, ticket: Ticket) {
+pub fn Registry.end(mut r: Registry, ticket: Ticket) needs { occrypt.Crypto } {
     if r.child.generation == ticket.generation { let _ = r.active.remove(ticket.key) }
 }

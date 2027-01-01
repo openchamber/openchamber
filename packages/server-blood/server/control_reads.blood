@@ -141,7 +141,7 @@ priv fn control_read_store(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrato
 priv fn control_agent(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>,
     registry: std.sync.Shared<std.sync.Mutex<Executions>>, child: ocinvocation.Child,
     frame: ocinvocation.Execution, authorization: str) -> Result<occaller.Reply, ocinvocation.Failure>
-    needs { ExecuteSource, LeadAux, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files } {
+    needs { occrypt.Crypto, ExecuteSource, LeadAux, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files } {
     if child.owner != host.config.server_id || !safe_id(frame.message) || !frame.message.starts_with("msg_") ||
         !frame.pool_fence.is_empty() { return .Err(.Denied) }
     dispatch_bound(host.config,registry,child,frame,authorization) { pending =>
@@ -153,7 +153,7 @@ priv fn control_agent(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Hos
 
 priv fn control_human(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, access: occaller.Access, raw: str)
     -> Result<occaller.Reply, ocinvocation.Failure>
-    needs { DispatchGate, LeadAux, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files } {
+    needs { occrypt.Crypto, DispatchGate, LeadAux, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files } {
     if !(access.authority is .Human(_)) { return .Err(.Denied) }
     let .Ok(admitted) = occaller.admit(.Control,access,raw) else { return .Err(.Denied) }
     let call = request_call(admitted)

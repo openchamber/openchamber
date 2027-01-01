@@ -55,13 +55,13 @@ priv fn forward_worker_case(mode: str, config: Access,
     search: std.sync.Shared<std.sync.Mutex<SearchOwner>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>) -> bool
-    needs { std.test.Asserts, AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO, PreviewIO,
+    needs { occrypt.Crypto, std.sys.Stdio, std.test.Asserts, AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO, PreviewIO,
         octhemes.Transport, ocdiagnostics.Native, LaunchImage, ProjectFiles, FileClone, ocskills.Names, ModelCollation,
         std.sys.Process, LoginIO, SyncIO, Sherpa, KokoroPcm, VoiceProcs, AutomationVM, ocgitdiff.Native, ocgitlog.Native,
         ocgitrange.Native, ocgitlive.Native, std.tasks.Tasks, PushDisk, PushWire, MoveWriters, ImageData, TunnelIO, BranchRead,
         FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, occapabilities.Idna, occlassify.Resolver,
         ocpairing.Native, ocpasskey.Native, ocuisecret.Native, ocsatellite.Native, ocsearch.Native, ocusage.Native,
-        std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns }
+        std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Dns }
     fails { std.sys.IoError, std.os.Errno, std.NotFound } {
     let second = if mode == "route27" { "" } else { run_path("$mode-second")? }
     if !second.is_empty() { std.sys.Fs.make_dir_all(second)? }
@@ -80,8 +80,10 @@ priv fn forward_worker_case(mode: str, config: Access,
         routes.push(http.StubRoute.text(.Get, .Exact { path: "/api/integration/mcp_demo" }, 404, "missing"))
     }
     let stub = http.ClientStubConfig { routes }
-    provide { tls.Unaudited, ForwardNoWatch, http.SseHub.Memory(http.SseHubConfig {}), http.Client.Stub(move stub),
-        ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, config, "/tmp", todos, queue,
+    let spaces = SpaceHub { data: "", tools: SpaceTools { web: "0", opencode: "0" }, shared: std.sync.Shared.new_mutex(SpaceShared {}) }
+    defer { let SpaceHub { shared, .. } = move spaces; shared.release_mutex() }
+    provide { ForwardNoWatch, http.SseHub.Memory(http.SseHubConfig {}), http.Client.Stub(move stub),
+        ReadWorker(spaces, walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, config, "/tmp", todos, queue,
             skills, search, theme_change, links, output, pages, reports, "", std.sys.EnvMap.empty()) } {
         if mode == "route27" {
             let auto = forward_worker_req("POST", "/api/session/ses_auto/model", "ses_auto", 27,
@@ -137,13 +139,13 @@ priv fn forward_worker_case(mode: str, config: Access,
 }
 
 priv fn forward_worker_state_case(mode: str, config: Access) -> bool
-    needs { std.test.Asserts, std.sys.Env, AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO,
+    needs { occrypt.Crypto, std.sys.Stdio, std.test.Asserts, std.sys.Env, AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO,
         PreviewIO, octhemes.Transport, ocdiagnostics.Native, LaunchImage, ProjectFiles, FileClone, ocskills.Names,
         ModelCollation, std.sys.Process, LoginIO, SyncIO, Sherpa, KokoroPcm, VoiceProcs, AutomationVM, ocgitdiff.Native,
         ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, std.tasks.Tasks, PushDisk, PushWire, MoveWriters, ImageData, TunnelIO,
         BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, occapabilities.Idna, occlassify.Resolver,
         ocpairing.Native, ocpasskey.Native, ocuisecret.Native, ocsatellite.Native, ocsearch.Native, ocusage.Native,
-        std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns }
+        std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Dns }
     fails { std.sys.IoError, std.os.Errno, std.NotFound } {
     let pages = std.sync.Shared.new_mutex(pages_new(config.root.clone()))
     defer pages.release_mutex()
@@ -210,7 +212,7 @@ test "published_read serves an OpenChamber message from its database and ignores
 }
 
 test "chat_watch includes paired machines only without a folder or query, and only for the owner" {
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, occapabilities.Idna } {
         let config = Access { root: "/work", port: 4321, token: "owner", upstream: 0, managed: true,
             server_id: "server-this-identity", policy: .Some(occapabilities.PolicyEnv.capture()) }
         let pages = std.sync.Shared.new_mutex(pages_new("/work"))
@@ -243,7 +245,7 @@ test "chat_watch includes paired machines only without a folder or query, and on
 }
 
 test "route 27 clears automatic routing on an ordinary model and still forwards" {
-    provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys,
+    provide { Natives, std.sys.Host, octls.Sys, octls.Live, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys,
         octerminal.ProcessTable, VoiceProcesses } {
         let config = forward_worker_access("worker-route27")?
         defer forward_worker_cleanup(config.clone())
@@ -252,7 +254,7 @@ test "route 27 clears automatic routing on an ordinary model and still forwards"
 }
 
 test "route 31 syncs agent instructions for the confirmed folder in the directory header" {
-    provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys,
+    provide { Natives, std.sys.Host, octls.Sys, octls.Live, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys,
         octerminal.ProcessTable, VoiceProcesses } {
         let config = forward_worker_access("worker-route31")?
         defer forward_worker_cleanup(config.clone())
@@ -261,7 +263,7 @@ test "route 31 syncs agent instructions for the confirmed folder in the director
 }
 
 test "a sign-in to an MCP server works in the folder of its header" {
-    provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys,
+    provide { Natives, std.sys.Host, octls.Sys, octls.Live, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys,
         octerminal.ProcessTable, VoiceProcesses } {
         let worker_config = forward_worker_access("worker-route33")?
         defer forward_worker_cleanup(worker_config.clone())

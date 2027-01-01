@@ -17,7 +17,7 @@ priv fn machine_project(id: u32) -> bool { (id >= 1920 && id <= 1926) || id == 2
 // Check again after the body has arrived: the policy and the paired
 // computer's registration may have changed while the worker was queued.
 priv fn machine_action_guard(req: http.Request, config: Access) -> Option<http.Response>
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) { return .Some(problem(503, "Profile unavailable")) }
     let id = req.route_id
     if id == 1960 || id == 1961 { return .None }
@@ -38,7 +38,7 @@ priv fn machine_action_guard(req: http.Request, config: Access) -> Option<http.R
 }
 
 priv fn machine_action_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool, restricted: bool)
-    -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    -> http.ExchangeHeadVerdict needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404, "Not found"))
     }
@@ -61,6 +61,7 @@ priv fn machine_action_admit(req: http.Request, config: Access, fields: http.Cli
             }
         } else if !valid { return .Reply(problem(401, "Authentication required")) }
     } else if hub_only_route(req.route_id) {
+        if req.route_id == 1942 && (valid || restricted) { return .Reply(json_plain(403,r#"{"error":"Only a connected hub can move sessions","code":"hub_internal_only"}"#)) }
         if valid || restricted { return .Reply(json(403,r#"{"error":"Only another OpenChamber that added this one as a machine may do this","code":"hub_only"}"#)) }
         if fields.get("authorization").is_none() { return .Reply(problem(401, "Authentication required")) }
     } else if !valid {

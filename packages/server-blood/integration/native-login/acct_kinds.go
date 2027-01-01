@@ -19,7 +19,7 @@ func (r *acctRuntime) syncAdapters(at acctPlace) []*acctAdapter {
 		r.skillsKind(), r.pluginsKind(), r.catalogsKind(),
 		r.secretsKind(config), r.sshKind(), r.signinsKind(at), config.documentKind(), config.serversKind(),
 		r.memoryKind(), r.contextKind("notes"), r.contextKind("todos"), r.plansKind(),
-		r.extensionsKind(), r.foldersKind(at), r.draftsKind()}
+		r.tasksKind(at), r.extensionsKind(), r.foldersKind(at), r.draftsKind()}
 }
 
 func (r *acctRuntime) markdownKind(ns string, legacy ...string) *acctAdapter {

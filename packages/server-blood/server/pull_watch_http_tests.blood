@@ -6,7 +6,7 @@ priv layer PullWatchIdle: http.WorkerHandler {
 
 // Real admission, folder choice and worker. Only the listener is absent.
 priv layer PullWatchApp(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { MoveWriters,ocrepo.Native,http.Client,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native,
+    needs { occrypt.Crypto, MoveWriters,ocrepo.Native,http.Client,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native,
         std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
     fn routes(mut b:http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get,"/api/pr-watch",312)?
@@ -57,7 +57,7 @@ priv fn pull_watch_numbers(body:str,key:str) -> Vec<u64> {
 }
 
 priv fn pull_watch_proof(external:bool,listed:bool)
-    needs { std.test.Asserts,MoveWriters,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native,
+    needs { occrypt.Crypto, std.test.Asserts,MoveWriters,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native,
         std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random }
     fails { std.sys.IoError,std.os.Errno,std.NotFound,std.Malformed } {
     std.sys.Fs.make_dir_all(temporary_prefix())?
@@ -134,34 +134,35 @@ priv fn pull_watch_proof(external:bool,listed:bool)
     for item in journal.pending() { kept.push(item.session.clone()) }
     assert kept == ["ses_launch","ses_moved"]
     assert result_raw(dir,"pr-watch.json") == .Some(saved)
-    // A failed read must not pass for watches that have ended.
+    // A silent OpenCode hides no watches and stops none of the asked ones from ending.
     let cold = std.sync.Shared.new_mutex(pages_new(root))
     defer cold.release_mutex()
+    live(cold)
     provide { http.Client.Stub(pull_watch_core(chats,500)),PullWatchApp(config,cold) } {
         let (status,_) = pull_watch_call(http.TestReq.get("/api/pr-watch"))?
-        assert status == 503
-        let (stop,_) = pull_watch_call(http.TestReq.delete("/api/pr-watch/sessions/ses_launch"))?
-        assert stop == 503
+        assert status == 200
+        let (stop,said) = pull_watch_call(http.TestReq.delete("/api/pr-watch/sessions/ses_launch"))?
+        assert (if stop == 200 { "" } else { said }) == ""
     }
 }
 
 test "an owner sees and stops watches in every folder" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host,std.os.Libc,MoveWriters,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native } {
+    provide { occrypt.Crypto, std.sys.Host,std.os.Libc,MoveWriters,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native } {
         pull_watch_proof(false,true)?
     }
 }
 
 test "a connected external OpenCode shows and stops the same watches" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host,std.os.Libc,MoveWriters,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native } {
+    provide { occrypt.Crypto, std.sys.Host,std.os.Libc,MoveWriters,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native } {
         pull_watch_proof(true,true)?
     }
 }
 
 test "watches need no project row in settings" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host,std.os.Libc,MoveWriters,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native } {
+    provide { occrypt.Crypto, std.sys.Host,std.os.Libc,MoveWriters,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native } {
         pull_watch_proof(false,false)?
     }
 }

@@ -245,7 +245,7 @@ priv fn outbox_route(id: u32) -> bool { id == OUTBOX_LIST || id == OUTBOX_ACK }
 // Only the hub that started the work may read or acknowledge its results.
 // The hub's identity comes from its live pairing, never from the request.
 priv fn outbox_request(req: http.Request, meta: http.RequestMeta, config: Access) -> http.Response
-    needs { ocpairing.Native,std.sys.Clock,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    needs { occrypt.Crypto, ocpairing.Native,std.sys.Clock,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
     let peer = hub(req,config) ?? return outbox_error(403,"hub_only","Only another OpenChamber that added this one as a machine may do this")
     if meta.route_id == OUTBOX_ACK { return outbox_ack(config,peer.server_id,req.body_bytes()) }
     outbox_list(config,peer.server_id,std.text.from_utf8_slice(req.query()) ?? "?",peer.agents_known && !peer.agents_off,mail_files(config))

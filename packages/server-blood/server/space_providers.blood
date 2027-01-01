@@ -1,0 +1,1088 @@
+namespace server
+
+// The host's custom providers, the providers of the host's OpenCode catalog, and
+// the model grants a space can be given from them.
+// As spaces/host-providers.ts, host-catalog.ts and model-grants.ts of the old server.
+
+priv const SPACE_PROVIDER_HOST_NAME: str = "host.docker.internal"
+
+priv fn space_provider_obj(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let parts: Vec<str> = []
+    for (key, value) in pairs { parts.push("${std.json.encode(key)}:${value.encode()}") }
+    std.json.Value.parse("{${std.text.join(parts, ",")}}") ?? .Null
+}
+
+priv fn space_provider_fault_copy(fault: SpaceFault) -> SpaceFault {
+    SpaceFault { code: fault.code.clone(), message: fault.message.clone(), details: fault.details.clone(), errno: fault.errno.clone() }
+}
+
+priv fn space_provider_array(items: Vec<std.json.Value>) -> std.json.Value {
+    let parts: Vec<str> = []
+    for item in items { parts.push(item.encode()) }
+    std.json.Value.parse("[${std.text.join(parts, ",")}]") ?? .Null
+}
+
+priv fn space_provider_str(value: str) -> std.json.Value { .Str { value: value.clone() } }
+priv fn space_provider_bool(value: bool) -> std.json.Value { .Bool { value } }
+priv fn space_provider_null() -> std.json.Value { std.json.Value.Null }
+
+priv fn space_provider_field(value: std.json.Value, key: str) -> std.json.Value {
+    if !value.is_object() { return std.json.Value.Null }
+    value.get(key) ?? .Null
+}
+
+priv fn space_provider_has(value: std.json.Value, key: str) -> bool {
+    if !value.is_object() { return false }
+    value.get_view(key) is .Some(_)
+}
+
+priv fn space_provider_opt(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let .Some(_) = value.get_view(key) else { return .None }
+    .Some(value.get(key) ?? .Null)
+}
+
+priv fn space_provider_truthy(value: std.json.Value) -> bool {
+    if value.is_null() { return false }
+    if value.is_bool() { return value.as_bool() ?? false }
+    if value.is_str() { return !(value.as_str() ?? "").is_empty() }
+    if value.is_number() { return (value.as_f64() ?? 0.0) != 0.0 }
+    true
+}
+
+priv fn space_provider_js_text(value: std.json.Value) -> str {
+    if value.is_str() { return (value.as_str() ?? "").clone() }
+    if value.is_null() { return "null" }
+    if value.is_bool() { return if (value.as_bool() ?? false) { "true" } else { "false" } }
+    if value.is_number() { return value.encode() }
+    if value.is_array() {
+        let parts: Vec<str> = []
+        for i in 0..value.len() {
+            let item = value.at(i) ?? .Null
+            if !item.is_null() { parts.push(space_provider_js_text(item)) }
+        }
+        return std.text.join(parts, ",")
+    }
+    "[object Object]"
+}
+
+priv fn space_provider_trimmed(value: std.json.Value) -> Option<str> {
+    if !value.is_str() { return .None }
+    let text = plain_trim(value.as_str() ?? "")
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+priv fn space_provider_words(value: std.json.Value) -> Option<str> {
+    if value.is_str() { .Some((value.as_str() ?? "").clone()) } else { .None }
+}
+
+priv fn space_provider_entries(value: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    if value.is_object() {
+        for key in space_keys(value) { out.push((key.clone(), value.get(key) ?? .Null)) }
+    }
+    out
+}
+
+// --- URLs and headers -------------------------------------------------------
+
+priv fn space_provider_http_url(value: std.json.Value) -> Option<std.url.Url> {
+    let text = space_provider_js_text(value)
+    let parsed: Result<std.url.Url, std.Malformed> = try std.url.parse(text)
+    match parsed {
+        .Err(_) => .None,
+        .Ok(url) => {
+            if url.scheme == "http" || url.scheme == "https" { .Some(url) } else { .None }
+        },
+    }
+}
+
+priv fn space_provider_loopback_host(host: str) -> bool {
+    let lower = std.text.ascii_lower_str(host)
+    if lower == "localhost" || lower == "[::1]" || lower == "0.0.0.0" { return true }
+    lower.starts_with("127.")
+}
+
+priv fn space_provider_url_with_host(url: std.url.Url, host: str) -> str {
+    let builder = std.text.Builder.with_capacity(url.text.len() + 32)
+    builder.push_str(url.scheme)
+    builder.push_str("://")
+    if !url.userinfo.is_empty() {
+        builder.push_str(url.userinfo)
+        builder.push_str("@")
+    }
+    builder.push_str(host)
+    if url.port is .Some(port) {
+        builder.push_str(":")
+        builder.push_u64(port.to_u64())
+    }
+    builder.push_str(url.path)
+    if url.query is .Some(query) { builder.push_str("?"); builder.push_str(query) }
+    if url.fragment is .Some(fragment) { builder.push_str("#"); builder.push_str(fragment) }
+    builder.finish()
+}
+
+priv fn space_provider_header_of_package(package_name: std.json.Value) -> std.json.Value {
+    let .Some(name) = space_provider_words(package_name) else { return std.json.Value.Null }
+    let found: Option<str> = if name == "aisdk:@ai-sdk/openai-compatible" || name == "aisdk:@ai-sdk/openai" { .Some("authorization") }
+        else if name == "aisdk:@ai-sdk/anthropic" { .Some("x-api-key") }
+        else if name == "@opencode/ai/providers/openai-compatible" || name == "@opencode/ai/providers/openai-compatible/responses" ||
+            name == "@opencode/ai/providers/openai-compatible-responses" || name == "@opencode/ai/providers/openai" ||
+            name == "@opencode/ai/providers/openai/chat" || name == "@opencode/ai/providers/openai/responses" { .Some("authorization") }
+        else if name == "@opencode/ai/providers/anthropic" || name == "@opencode/ai/providers/anthropic-compatible" { .Some("x-api-key") }
+        else { .None }
+    match found {
+        .Some(value) => space_provider_str(value),
+        .None => std.json.Value.Null,
+    }
+}
+
+priv fn space_provider_header_of_provider(provider: std.json.Value) -> std.json.Value {
+    let header = space_provider_header_of_package(space_provider_field(provider, "package"))
+    if header.is_null() { return std.json.Value.Null }
+    let models = space_provider_field(provider, "models")
+    if models.is_object() {
+        for key in space_keys(models) {
+            let model = models.get(key) ?? .Null
+            if model.is_object() {
+                let pkg = space_provider_field(model, "package")
+                if space_provider_truthy(pkg) {
+                    let other = space_provider_header_of_package(pkg)
+                    if other != header { return std.json.Value.Null }
+                }
+            }
+        }
+    }
+    header
+}
+
+priv fn space_provider_window_upstream(base_url: std.json.Value) -> std.json.Value {
+    let .Some(url) = space_provider_http_url(base_url) else { return std.json.Value.Null }
+    if space_provider_loopback_host(url.host) {
+        return space_provider_str(space_provider_url_with_host(url, SPACE_PROVIDER_HOST_NAME))
+    }
+    space_provider_str(url.text.clone())
+}
+
+priv fn space_provider_is_loopback_url(base_url: std.json.Value) -> bool {
+    let .Some(url) = space_provider_http_url(base_url) else { return false }
+    space_provider_loopback_host(url.host)
+}
+
+priv fn space_provider_is_http_url(base_url: std.json.Value) -> bool {
+    space_provider_http_url(base_url) is .Some(_)
+}
+
+// --- Provider entities from OpenCode configuration ---------------------------
+
+priv fn space_provider_object_from(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    space_provider_obj(pairs)
+}
+
+priv fn space_provider_to_package(value: std.json.Value) -> Option<str> {
+    let .Some(text) = space_provider_trimmed(value) else { return .None }
+    if text.starts_with("@opencode/ai/") { return .Some(text) }
+    if text.contains(":") { return .Some(text) }
+    .Some("aisdk:$text")
+}
+
+priv fn space_provider_clean_map(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let pairs: Vec<(str, std.json.Value)> = []
+    for key in space_keys(value) {
+        if key.is_empty() { continue }
+        let entry = value.get(key) ?? .Null
+        if entry.is_null() { continue }
+        pairs.push((key.clone(), space_provider_str(space_provider_js_text(entry))))
+    }
+    if pairs.is_empty() { .None } else { .Some(space_provider_obj(pairs)) }
+}
+
+priv fn space_provider_merge(base: std.json.Value, over: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    for (key, value) in space_provider_entries(base) { out.push((key.clone(), value.clone())) }
+    for (key, value) in space_provider_entries(over) {
+        let found = false
+        for i in 0..out.len() {
+            if out[i].0 == key {
+                out[i].1 = value.clone()
+                found = true
+                break
+            }
+        }
+        if !found { out.push((key.clone(), value.clone())) }
+    }
+    out
+}
+
+priv fn space_provider_model_to_entity(raw: std.json.Value) -> std.json.Value {
+    let source = raw
+    let legacy_options = if space_provider_field(source, "options").is_object() { space_provider_field(source, "options") } else { std.json.Value.Null }
+    let settings_source = if space_provider_field(source, "settings").is_object() { space_provider_field(source, "settings") } else { legacy_options }
+    let provider = space_provider_field(source, "provider")
+    let api = if provider.is_object() { space_provider_field(provider, "api") } else { std.json.Value.Null }
+    let settings_pairs = space_provider_merge(settings_source, std.json.Value.parse("{}") ?? .Null)
+    if space_provider_truthy(api) {
+        let found = false
+        for i in 0..settings_pairs.len() {
+            if settings_pairs[i].0 == "baseURL" {
+                settings_pairs[i].1 = api.clone()
+                found = true
+                break
+            }
+        }
+        if !found { settings_pairs.push(("baseURL".clone(), api.clone())) }
+    }
+    let pairs: Vec<(str, std.json.Value)> = []
+    let model_id = {
+        let first = space_provider_field(source, "modelID")
+        let chosen = if first.is_null() { space_provider_field(source, "id") } else { first }
+        space_provider_trimmed(chosen)
+    }
+    if model_id is .Some(value) { pairs.push(("modelID".clone(), space_provider_str(value))) }
+    let name = space_provider_trimmed(space_provider_field(source, "name"))
+    if name is .Some(value) { pairs.push(("name".clone(), space_provider_str(value))) }
+    let kind = space_provider_trimmed(space_provider_field(source, "type"))
+    if kind is .Some(value) { pairs.push(("type".clone(), space_provider_str(value))) }
+    let family = space_provider_trimmed(space_provider_field(source, "family"))
+    if family is .Some(value) { pairs.push(("family".clone(), space_provider_str(value))) }
+    let compatibility = space_provider_field(source, "compatibility")
+    if compatibility.is_object() {
+        if space_keys(compatibility).len() > 0 { pairs.push(("compatibility".clone(), compatibility.clone())) }
+    }
+    let pkg_source = {
+        let first = space_provider_field(source, "package")
+        if first.is_null() && provider.is_object() { space_provider_field(provider, "npm") } else { first }
+    }
+    let pkg = space_provider_to_package(pkg_source)
+    if pkg is .Some(value) { pairs.push(("package".clone(), space_provider_str(value))) }
+    if settings_pairs.len() > 0 { pairs.push(("settings".clone(), space_provider_obj(settings_pairs))) }
+    let headers = space_provider_clean_map(space_provider_field(source, "headers"))
+    if headers is .Some(value) { pairs.push(("headers".clone(), value)) }
+    let body = space_provider_field(source, "body")
+    if body.is_object() { pairs.push(("body".clone(), body.clone())) }
+    let limit = space_provider_field(source, "limit")
+    if limit.is_object() { pairs.push(("limit".clone(), limit.clone())) }
+    let disabled: Option<bool> = {
+        let flag = space_provider_field(source, "disabled")
+        if flag.is_bool() { Option.Some(flag.as_bool() ?? false) }
+        else if (space_provider_field(source, "status").as_str() ?? "") == "deprecated" { Option.Some(true) }
+        else { Option.None }
+    }
+    if disabled is .Some(value) { pairs.push(("disabled".clone(), space_provider_bool(value))) }
+    space_provider_obj(pairs)
+}
+
+priv fn space_provider_to_entity(raw: std.json.Value) -> std.json.Value {
+    let source = raw
+    let legacy_options = if space_provider_field(source, "options").is_object() { space_provider_field(source, "options") } else { std.json.Value.parse("{}") ?? .Null }
+    let legacy_settings = space_provider_eq_void_except(legacy_options, "headers", "body")
+    let legacy_headers = space_provider_field(legacy_options, "headers")
+    let legacy_body = space_provider_field(legacy_options, "body")
+    let source_settings = space_provider_field(source, "settings")
+    let merged = space_provider_merge(legacy_settings, if source_settings.is_object() { source_settings } else { std.json.Value.parse("{}") ?? .Null })
+    let settings_pairs: Vec<(str, std.json.Value)> = []
+    for (key, value) in merged { if key != "setCacheKey" { settings_pairs.push((key.clone(), value.clone())) } }
+    let base_candidate: Option<str> = {
+        let direct: Option<str> = if source_settings.is_object() { space_provider_trimmed(space_provider_field(source_settings, "baseURL")) } else { Option.None }
+        if direct is .Some(value) { Option.Some(value.clone()) }
+        else {
+            let legacy: Option<str> = space_provider_trimmed(space_provider_field(legacy_settings, "baseURL"))
+            if legacy is .Some(value) { Option.Some(value.clone()) } else { space_provider_trimmed(space_provider_field(source, "api")) }
+        }
+    }
+    if base_candidate is .Some(value) {
+        let found = false
+        for i in 0..settings_pairs.len() {
+            if settings_pairs[i].0 == "baseURL" {
+                settings_pairs[i].1 = space_provider_str(value)
+                found = true
+                break
+            }
+        }
+        if !found { settings_pairs.push(("baseURL".clone(), space_provider_str(value))) }
+    }
+    let pairs: Vec<(str, std.json.Value)> = []
+    let name = space_provider_trimmed(space_provider_field(source, "name"))
+    if name is .Some(value) { pairs.push(("name".clone(), space_provider_str(value))) }
+    let pkg_source = {
+        let pkg = space_provider_field(source, "package")
+        if pkg.is_null() { space_provider_field(source, "npm") } else { pkg }
+    }
+    let pkg = space_provider_to_package(pkg_source)
+    if pkg is .Some(value) { pairs.push(("package".clone(), space_provider_str(value))) }
+    let env_value = space_provider_field(source, "env")
+    if env_value.is_array() {
+        let env_items: Vec<std.json.Value> = []
+        for i in 0..env_value.len() {
+            let item = env_value.at(i) ?? .Null
+            if item.is_str() {
+                let trimmed = plain_trim(item.as_str() ?? "")
+                if !trimmed.is_empty() { env_items.push(space_provider_str(trimmed)) }
+            }
+        }
+        pairs.push(("env".clone(), space_provider_array(env_items)))
+    }
+    if settings_pairs.len() > 0 { pairs.push(("settings".clone(), space_provider_obj(settings_pairs))) }
+    let headers_source = if space_provider_has(source, "headers") && !space_provider_field(source, "headers").is_null() {
+        space_provider_field(source, "headers")
+    } else { legacy_headers }
+    let headers = space_provider_clean_map(headers_source)
+    if headers is .Some(value) { pairs.push(("headers".clone(), value)) }
+    let body = if space_provider_has(source, "body") && !space_provider_field(source, "body").is_null() { space_provider_field(source, "body") } else { legacy_body }
+    if body.is_object() { pairs.push(("body".clone(), body.clone())) }
+    let models_value = space_provider_field(source, "models")
+    if models_value.is_object() {
+        let model_pairs: Vec<(str, std.json.Value)> = []
+        for key in space_keys(models_value) {
+            model_pairs.push((key.clone(), space_provider_model_to_entity(models_value.get(key) ?? .Null)))
+        }
+        pairs.push(("models".clone(), space_provider_obj(model_pairs)))
+    }
+    space_provider_obj(pairs)
+}
+
+priv fn space_provider_eq_void_except(value: std.json.Value, skip_a: str, skip_b: str) -> std.json.Value {
+    let pairs: Vec<(str, std.json.Value)> = []
+    for (key, entry) in space_provider_entries(value) {
+        if key != skip_a && key != skip_b { pairs.push((key.clone(), entry.clone())) }
+    }
+    space_provider_obj(pairs)
+}
+
+priv fn space_provider_entity_has_package(entity: std.json.Value) -> bool {
+    if !entity.is_object() { return false }
+    let value = entity.get("package") ?? .Null
+    space_provider_truthy(value)
+}
+
+priv fn space_provider_section_entry(layer: std.json.Value, provider_id: str) -> Option<std.json.Value> {
+    if !layer.is_object() { return .None }
+    for key in ["providers", "provider"] {
+        let section = layer.get(key) ?? .Null
+        if section.is_object() {
+            let entry = space_provider_opt(section, provider_id)
+            if entry is .Some(value) { return .Some(value) }
+        }
+    }
+    .None
+}
+
+priv fn space_provider_layers(input: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for key in ["customConfig", "projectConfig", "userOverrideConfig", "userConfig"] {
+        out.push(space_provider_field(input, key))
+    }
+    out
+}
+
+priv fn space_provider_entry_of(layers: Vec<std.json.Value>, provider_id: str) -> Option<std.json.Value> {
+    for layer in layers {
+        let entry = space_provider_section_entry(layer, provider_id)
+        if entry is .Some(value) {
+            let entity = space_provider_to_entity(value)
+            if space_provider_entity_has_package(entity) { return .Some(entity) }
+            return .None
+        }
+    }
+    .None
+}
+
+priv fn space_provider_id_valid(id: str) -> bool {
+    if id.len() == 0 || id.len() > 64 { return false }
+    for c in id.chars() {
+        let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 45
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn space_provider_defined_ids(layers: Vec<std.json.Value>) -> Vec<str> {
+    let ids: Vec<str> = []
+    for layer in layers {
+        if !layer.is_object() { continue }
+        for key in ["providers", "provider"] {
+            let section = layer.get(key) ?? .Null
+            if section.is_object() {
+                for id in space_keys(section) {
+                    if space_provider_id_valid(id) && !ids.contains(id) {
+                        ids.push(id.clone())
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
+priv fn space_provider_key_of(value: std.json.Value) -> Option<str> {
+    if !value.is_str() { return .None }
+    let text = value.as_str() ?? ""
+    if text.is_empty() { .None } else { .Some(text.clone()) }
+}
+
+priv fn space_provider_env_value(environment: std.json.Value, name: str) -> std.json.Value {
+    if !environment.is_object() { return std.json.Value.Null }
+    environment.get(name) ?? .Null
+}
+
+priv fn space_provider_resolve_key(entity: std.json.Value, stored: std.json.Value, environment: std.json.Value) -> std.json.Value {
+    if space_provider_key_of(stored) is .Some(key) { return space_provider_str(key) }
+    let env_list = space_provider_field(entity, "env")
+    if env_list.is_array() {
+        for i in 0..env_list.len() {
+            let entry = env_list.at(i) ?? .Null
+            if entry.is_str() {
+                let name = entry.as_str() ?? ""
+                let candidate = space_provider_env_value(environment, name)
+                if space_provider_key_of(candidate) is .Some(key) { return space_provider_str(key) }
+            }
+        }
+    }
+    let settings = space_provider_field(entity, "settings")
+    if settings.is_object() {
+        if space_provider_key_of(space_provider_field(settings, "apiKey")) is .Some(key) { return space_provider_str(key) }
+    }
+    std.json.Value.Null
+}
+
+priv fn space_provider_entity_name(entity: std.json.Value, provider_id: str) -> str {
+    if entity.is_object() {
+        let name = entity.get("name") ?? .Null
+        if name.is_str() {
+            let text = name.as_str() ?? ""
+            if !text.is_empty() { return text.clone() }
+        }
+    }
+    provider_id.clone()
+}
+
+priv fn space_provider_entity_base_url(entity: std.json.Value) -> std.json.Value {
+    let settings = space_provider_field(entity, "settings")
+    if !settings.is_object() { return std.json.Value.Null }
+    let value = settings.get("baseURL") ?? .Null
+    if value.is_null() { std.json.Value.Null } else { value.clone() }
+}
+
+priv fn space_provider_entity_headers(entity: std.json.Value) -> std.json.Value {
+    let value = space_provider_field(entity, "headers")
+    if value.is_object() { value } else { std.json.Value.parse("{}") ?? .Null }
+}
+
+priv fn space_provider_entity_models(entity: std.json.Value) -> std.json.Value {
+    let value = space_provider_field(entity, "models")
+    if value.is_object() { value } else { std.json.Value.parse("{}") ?? .Null }
+}
+
+priv fn space_provider_definition_pairs(provider_id: str, entity: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let pairs: Vec<(str, std.json.Value)> = [
+        ("id".clone(), space_provider_str(provider_id)),
+        ("name".clone(), space_provider_str(space_provider_entity_name(entity, provider_id))),
+    ]
+    if entity.is_object() {
+        let pkg = entity.get("package") ?? .Null
+        if pkg.is_str() { pairs.push(("package".clone(), pkg.clone())) }
+    }
+    pairs.push(("baseURL".clone(), space_provider_entity_base_url(entity)))
+    pairs.push(("headers".clone(), space_provider_entity_headers(entity)))
+    pairs.push(("models".clone(), space_provider_entity_models(entity)))
+    pairs
+}
+
+// Reads one provider from the OpenCode configuration layers, with its key:
+// the stored credential first, then a named variable, then a literal in settings.
+priv fn space_provider_read(
+    layers_input: std.json.Value,
+    provider_id: str,
+    stored_key: Result<std.json.Value, SpaceFault>,
+    environment: std.json.Value,
+) -> std.json.Value fails { SpaceFault } {
+    let layers = space_provider_layers(layers_input)
+    let .Some(entity) = space_provider_entry_of(layers, provider_id) else { return std.json.Value.Null }
+    let stored = match stored_key {
+        .Ok(value) => value.clone(),
+        .Err(fault) => fail space_provider_fault_copy(fault),
+    }
+    let key = space_provider_resolve_key(entity, stored, environment)
+    let pairs = space_provider_definition_pairs(provider_id, entity)
+    pairs.push(("key".clone(), key))
+    space_provider_obj(pairs)
+}
+
+priv fn space_provider_list(layers_input: std.json.Value, stored_keys: std.json.Value, environment: std.json.Value) -> std.json.Value {
+    let layers = space_provider_layers(layers_input)
+    let ids = space_provider_defined_ids(layers)
+    let items: Vec<std.json.Value> = []
+    for provider_id in ids {
+        let .Some(entity) = space_provider_entry_of(layers, provider_id) else { continue }
+        let base_url = space_provider_entity_base_url(entity)
+        let loopback = if base_url.is_null() { false } else { space_provider_is_loopback_url(base_url.clone()) }
+        let models = space_provider_entity_models(entity)
+        let model_names: Vec<std.json.Value> = []
+        for key in space_keys(models) { model_names.push(space_provider_str(key)) }
+        let stored = if stored_keys.is_object() { stored_keys.get(provider_id) ?? .Null } else { std.json.Value.Null }
+        let key = space_provider_resolve_key(entity, stored, environment)
+        let has_key = !key.is_null()
+        let header = space_provider_header_of_provider(entity)
+        let supported = !header.is_null() && !base_url.is_null() && space_provider_is_http_url(base_url.clone())
+        let pairs: Vec<(str, std.json.Value)> = [
+            ("id".clone(), space_provider_str(provider_id)),
+            ("name".clone(), space_provider_str(space_provider_entity_name(entity, provider_id))),
+        ]
+        if entity.is_object() {
+            let pkg = entity.get("package") ?? .Null
+            if pkg.is_str() { pairs.push(("package".clone(), pkg.clone())) }
+        }
+        pairs.push(("baseURL".clone(), base_url))
+        pairs.push(("loopback".clone(), space_provider_bool(loopback)))
+        pairs.push(("models".clone(), space_provider_array(model_names)))
+        pairs.push(("hasKey".clone(), space_provider_bool(has_key)))
+        pairs.push(("supported".clone(), space_provider_bool(supported)))
+        items.push(space_provider_obj(pairs))
+    }
+    space_provider_array(items)
+}
+
+// --- The host's OpenCode catalog ---------------------------------------------
+
+priv fn space_catalog_header_of_package(package_name: std.json.Value) -> std.json.Value {
+    let .Some(name) = space_provider_words(package_name) else { return std.json.Value.Null }
+    let prefix = "@opencode/ai/providers/"
+    if !name.starts_with(prefix) { return std.json.Value.Null }
+    let rest = name[prefix.len()..name.len()]
+    let at = if rest.contains("/") {
+        let index: u64 = 0
+        for i in 0..rest.len() { if std.text.byte(rest, i) == 47 { index = i; break } }
+        index
+    } else { rest.len() }
+    let root = rest[0..at]
+    let tail = rest[at..rest.len()]
+    if root.is_empty() { return std.json.Value.Null }
+    for c in root.chars() {
+        let ok = (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45
+        if !ok { return std.json.Value.Null }
+    }
+    if !tail.is_empty() {
+        if !tail.starts_with("/") || tail.len() < 2 { return std.json.Value.Null }
+        let rest_tail = tail[1..tail.len()]
+        for c in rest_tail.chars() {
+            let ok = (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 47
+            if !ok { return std.json.Value.Null }
+        }
+    }
+    let bearer = root == "openai" || root == "openai-compatible" || root == "openai-compatible-responses" || root == "opencode" ||
+        root == "xai" || root == "venice" || root == "baseten" || root == "cerebras" || root == "cohere" || root == "deepinfra" ||
+        root == "deepseek" || root == "digitalocean" || root == "fireworks" || root == "groq" || root == "meta" || root == "minimax" ||
+        root == "mistral" || root == "moonshot" || root == "openrouter" || root == "togetherai" || root == "vercel-ai-gateway" ||
+        root == "zai" || root == "zai-coding-plan"
+    if bearer { return space_provider_str("authorization") }
+    if root == "anthropic" || root == "anthropic-compatible" { return space_provider_str("x-api-key") }
+    if root == "google" { return space_provider_str("x-goog-api-key") }
+    std.json.Value.Null
+}
+
+priv fn space_catalog_https_url_text(text: str) -> Option<std.url.Url> {
+    let parsed: Result<std.url.Url, std.Malformed> = try std.url.parse(text)
+    match parsed {
+        .Err(_) => .None,
+        .Ok(url) => {
+            if url.scheme != "https" { return .None }
+            if !url.userinfo.is_empty() { return .None }
+            if url.query is .Some(query) { if !query.is_empty() { return .None } }
+            if url.fragment is .Some(fragment) { if !fragment.is_empty() { return .None } }
+            .Some(url)
+        },
+    }
+}
+
+priv fn space_catalog_https_url(value: std.json.Value) -> Option<std.url.Url> {
+    let .Some(text) = space_provider_words(value) else { return .None }
+    space_catalog_https_url_text(text)
+}
+
+priv fn space_catalog_with_slash(path: str) -> str {
+    if path.ends_with("/") { path.clone() } else { "$path/" }
+}
+
+priv fn space_catalog_trim_slash(text: str) -> str {
+    if text.ends_with("/") && text.len() > 0 { text[0..text.len() - 1].clone() } else { text.clone() }
+}
+
+priv fn space_catalog_header_member(headers: Vec<Option<str>>, value: Option<str>) -> bool {
+    for item in headers {
+        if item is .None && value is .None { return true }
+        if item is .Some(left) && value is .Some(right) { if left == right { return true } }
+    }
+    false
+}
+
+priv fn space_catalog_header_push(mut headers: Vec<Option<str>>, package_name: std.json.Value, present: bool) {
+    if !present { return }
+    let header: Option<str> = if package_name.is_str() {
+        let text = package_name.as_str() ?? ""
+        let result = space_catalog_header_of_package(space_provider_str(text))
+        if result.is_str() { .Some((result.as_str() ?? "").clone()) } else { .None }
+    } else { .None }
+    if !space_catalog_header_member(headers, header) { headers.push(header) }
+}
+
+priv fn space_catalog_window_of(definition: std.json.Value) -> std.json.Value {
+    let id_value = space_provider_field(definition, "id")
+    let id = if id_value.is_str() { (id_value.as_str() ?? "").clone() } else { "".clone() }
+    if id == "opencode" { return std.json.Value.Null }
+    let addresses: Vec<std.json.Value> = []
+    let base_url = space_provider_field(definition, "baseURL")
+    if !base_url.is_null() { addresses.push(base_url) }
+    let models = space_provider_field(definition, "models")
+    if models.is_array() {
+        for i in 0..models.len() {
+            let model = models.at(i) ?? .Null
+            let url = space_provider_field(model, "baseURL")
+            if !url.is_null() { addresses.push(url) }
+        }
+    }
+    if addresses.len() == 0 { return std.json.Value.Null }
+    let urls: Vec<std.url.Url> = []
+    for address in addresses {
+        let .Some(url) = space_catalog_https_url(address) else { return std.json.Value.Null }
+        urls.push(url)
+    }
+    let origin = urls[0].origin()
+    for i in 1..urls.len() {
+        let other = urls[i].origin()
+        if other != origin { return std.json.Value.Null }
+    }
+    let headers: Vec<Option<str>> = []
+    space_catalog_header_push(mut headers, space_provider_field(definition, "package"), space_provider_has(definition, "package"))
+    if models.is_array() {
+        for i in 0..models.len() {
+            let model = models.at(i) ?? .Null
+            space_catalog_header_push(mut headers, space_provider_field(model, "package"), space_provider_has(model, "package"))
+        }
+    }
+    let chosen_header: Option<str> = if id == "opencode-go" {
+        if space_catalog_header_member(headers, .None) { .None } else { .Some("authorization") }
+    } else {
+        if headers.len() != 1 { .None } else {
+            match headers[0] {
+                .Some(value) => if value.is_empty() { Option.None } else { Option.Some(value.clone()) },
+                .None => Option.None,
+            }
+        }
+    }
+    let .Some(header) = chosen_header else { return std.json.Value.Null }
+    let paths: Vec<str> = []
+    for url in urls { paths.push(space_catalog_with_slash(url.path)) }
+    let prefix = paths[0].clone()
+    for path in paths {
+        while !path.starts_with(prefix) {
+            if prefix.is_empty() { break }
+            let cut = prefix.floor_char_boundary(prefix.len() - 1)
+            let without = prefix[0..cut]
+            let at: i64 = -1
+            for i in 0..without.len() {
+                if std.text.byte(without, i) == 47 { at = i.to_i64() }
+            }
+            prefix = if at >= 0 { without[0..(at + 1).to_u64()].clone() } else { "".clone() }
+        }
+    }
+    let upstream = "${origin}${prefix}"
+    space_provider_obj([("upstream".clone(), space_provider_str(upstream)), ("header".clone(), space_provider_str(header))])
+}
+
+priv fn space_catalog_address_through_window(address: str, upstream: str, window_url: str) -> std.json.Value {
+    let .Some(url) = space_catalog_https_url_text(address) else { return std.json.Value.Null }
+    let path = space_catalog_with_slash(url.path)
+    let full = "${url.origin()}${path}"
+    if !full.starts_with(upstream) { return std.json.Value.Null }
+    let parsed: Result<std.url.Url, std.Malformed> = try std.url.parse(upstream)
+    let up = match parsed {
+        .Ok(value) => value,
+        .Err(_) => return std.json.Value.Null,
+    }
+    let at = up.path.len()
+    if at > path.len() { return std.json.Value.Null }
+    let suffix = path[at..path.len()]
+    let base = space_catalog_trim_slash(window_url)
+    let combined = "${base}/${suffix}"
+    space_provider_str(space_catalog_trim_slash(combined))
+}
+
+priv struct SpaceCatalogModel { id: str, provider_id: str, package: Option<str>, base_url: Option<str> }
+
+priv struct SpaceCatalogProvider {
+    id: str
+    name: Option<str>
+    integration_id: Option<str>
+    package: Option<str>
+    base_url: Option<str>
+    headers: Option<std.json.Value>
+}
+
+priv fn space_catalog_parse_settings_base_url(value: std.json.Value) -> Option<str> {
+    if !value.is_object() { return .None }
+    let base = value.get("baseURL") ?? .Null
+    if base.is_str() { .Some((base.as_str() ?? "").clone()) } else { .None }
+}
+
+priv fn space_catalog_parse_headers(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    for key in space_keys(value) {
+        let entry = value.get(key) ?? .Null
+        if !entry.is_str() { return .None }
+    }
+    .Some(value.clone())
+}
+
+priv fn space_catalog_parse_model(entry: std.json.Value) -> Option<SpaceCatalogModel> {
+    if !entry.is_object() { return .None }
+    let id_value = entry.get("id") ?? .Null
+    let provider_value = entry.get("providerID") ?? .Null
+    if !id_value.is_str() || (id_value.as_str() ?? "").is_empty() { return .None }
+    if !provider_value.is_str() || (provider_value.as_str() ?? "").is_empty() { return .None }
+    let pkg = entry.get("package") ?? .Null
+    let package: Option<str> = if pkg.is_str() { Option.Some((pkg.as_str() ?? "").clone()) } else { Option.None }
+    let base = space_catalog_parse_settings_base_url(entry.get("settings") ?? .Null)
+    .Some(SpaceCatalogModel {
+        id: (id_value.as_str() ?? "").clone(),
+        provider_id: (provider_value.as_str() ?? "").clone(),
+        package,
+        base_url: base,
+    })
+}
+
+priv fn space_catalog_parse_provider(entry: std.json.Value) -> Option<SpaceCatalogProvider> {
+    if !entry.is_object() { return .None }
+    let id_value = entry.get("id") ?? .Null
+    if !id_value.is_str() || (id_value.as_str() ?? "").is_empty() { return .None }
+    let name: Option<str> = { let v = entry.get("name") ?? .Null; if v.is_str() { Option.Some((v.as_str() ?? "").clone()) } else { Option.None } }
+    let integration: Option<str> = { let v = entry.get("integrationID") ?? .Null; if v.is_str() && !(v.as_str() ?? "").is_empty() { Option.Some((v.as_str() ?? "").clone()) } else { Option.None } }
+    let pkg = entry.get("package") ?? .Null
+    let package: Option<str> = if pkg.is_str() { Option.Some((pkg.as_str() ?? "").clone()) } else { Option.None }
+    let base = space_catalog_parse_settings_base_url(entry.get("settings") ?? .Null)
+    let headers = space_catalog_parse_headers(entry.get("headers") ?? .Null)
+    .Some(SpaceCatalogProvider {
+        id: (id_value.as_str() ?? "").clone(),
+        name,
+        integration_id: integration,
+        package,
+        base_url: base,
+        headers,
+    })
+}
+
+priv fn space_catalog_document(source: Result<std.json.Value, SpaceFault>) -> std.json.Value fails { SpaceFault } {
+    match source {
+        .Ok(value) => value.clone(),
+        .Err(fault) => fail space_provider_fault_copy(fault),
+    }
+}
+
+priv fn space_catalog_parsed_providers(document: std.json.Value) -> Vec<SpaceCatalogProvider> {
+    let out: Vec<SpaceCatalogProvider> = []
+    let providers = space_provider_field(document, "providers")
+    if providers.is_array() {
+        for i in 0..providers.len() {
+            let entry = providers.at(i) ?? .Null
+            if space_catalog_parse_provider(entry) is .Some(provider) { out.push(provider) }
+        }
+    }
+    out
+}
+
+priv fn space_catalog_parsed_models(document: std.json.Value) -> Vec<SpaceCatalogModel> {
+    let out: Vec<SpaceCatalogModel> = []
+    let models = space_provider_field(document, "models")
+    if models.is_array() {
+        for i in 0..models.len() {
+            let entry = models.at(i) ?? .Null
+            if space_catalog_parse_model(entry) is .Some(model) { out.push(model) }
+        }
+    }
+    out
+}
+
+priv fn space_catalog_definition_of(provider: SpaceCatalogProvider, models: Vec<SpaceCatalogModel>) -> std.json.Value {
+    let pairs: Vec<(str, std.json.Value)> = []
+    pairs.push(("id".clone(), space_provider_str(provider.id)))
+    let name = if provider.name is .Some(text) { if text.is_empty() { provider.id.clone() } else { text.clone() } } else { provider.id.clone() }
+    pairs.push(("name".clone(), space_provider_str(name)))
+    let integration = if provider.integration_id is .Some(text) { text.clone() } else { provider.id.clone() }
+    pairs.push(("integration".clone(), space_provider_str(integration)))
+    if provider.package is .Some(text) { pairs.push(("package".clone(), space_provider_str(text.clone()))) }
+    pairs.push(("baseURL".clone(), match provider.base_url { .Some(text) => space_provider_str(text.clone()), .None => std.json.Value.Null }))
+    pairs.push(("headers".clone(), match provider.headers { .Some(value) => value.clone(), .None => std.json.Value.parse("{}") ?? .Null }))
+    let model_items: Vec<std.json.Value> = []
+    for model in models {
+        if model.provider_id == provider.id {
+            let mpairs: Vec<(str, std.json.Value)> = []
+            mpairs.push(("id".clone(), space_provider_str(model.id)))
+            if model.package is .Some(text) { mpairs.push(("package".clone(), space_provider_str(text.clone()))) }
+            mpairs.push(("baseURL".clone(), match model.base_url { .Some(text) => space_provider_str(text.clone()), .None => std.json.Value.Null }))
+            model_items.push(space_provider_obj(mpairs))
+        }
+    }
+    pairs.push(("models".clone(), space_provider_array(model_items)))
+    let definition = space_provider_obj(pairs)
+    let window = space_catalog_window_of(definition)
+    let out_pairs: Vec<(str, std.json.Value)> = []
+    for key in space_keys(definition) { out_pairs.push((key.clone(), definition.get(key) ?? .Null)) }
+    out_pairs.push(("window".clone(), window))
+    space_provider_obj(out_pairs)
+}
+
+priv fn space_catalog_read(source: Result<std.json.Value, SpaceFault>, provider_id: str) -> std.json.Value fails { SpaceFault } {
+    let document = space_catalog_document(source)?
+    let providers = space_catalog_parsed_providers(document)
+    let models = space_catalog_parsed_models(document)
+    for provider in providers {
+        if provider.id == provider_id { return space_catalog_definition_of(provider, models.clone()) }
+    }
+    std.json.Value.Null
+}
+
+priv fn space_catalog_text_present(value: std.json.Value) -> bool {
+    if value.is_str() { return !(value.as_str() ?? "").is_empty() }
+    false
+}
+
+priv fn space_catalog_list(source: Result<std.json.Value, SpaceFault>, stored_keys: std.json.Value, stored_logins: std.json.Value) -> std.json.Value fails { SpaceFault } {
+    let document = space_catalog_document(source)?
+    let providers = space_catalog_parsed_providers(document)
+    let models = space_catalog_parsed_models(document)
+    let items: Vec<std.json.Value> = []
+    for provider in providers {
+        let id = provider.id.clone()
+        let definition = space_catalog_definition_of(provider, models.clone())
+        let integration = space_provider_field(definition, "integration")
+        let integration_id = if integration.is_str() { (integration.as_str() ?? "").clone() } else { id.clone() }
+        let window = space_provider_field(definition, "window")
+        let supported = !window.is_null()
+        let key_value = if stored_keys.is_object() { stored_keys.get(integration_id) ?? .Null } else { std.json.Value.Null }
+        let stored_key = space_catalog_text_present(key_value)
+        let login = if !stored_key && stored_logins.is_object() {
+            let value = stored_logins.get(integration_id) ?? .Null
+            space_provider_truthy(value)
+        } else { false }
+        items.push(space_provider_obj([
+            ("id".clone(), space_provider_field(definition, "id")),
+            ("name".clone(), space_provider_field(definition, "name")),
+            ("supported".clone(), space_provider_bool(supported)),
+            ("storedKey".clone(), space_provider_bool(stored_key)),
+            ("storedLogin".clone(), space_provider_bool(login)),
+        ]))
+    }
+    space_provider_array(items)
+}
+
+// --- Model grants -------------------------------------------------------------
+
+priv fn space_grant_provider_known(provider_id: str) -> bool {
+    provider_id == "anthropic" || provider_id == "google" || provider_id == "openai" || provider_id == "openrouter" ||
+        provider_id == "groq" || provider_id == "mistral" || provider_id == "deepseek" || provider_id == "xai"
+}
+
+priv fn space_grant_known_header(provider_id: str) -> Option<str> {
+    if provider_id == "anthropic" { return .Some("x-api-key") }
+    if provider_id == "google" { return .Some("x-goog-api-key") }
+    if provider_id == "openai" || provider_id == "openrouter" || provider_id == "groq" || provider_id == "mistral" ||
+        provider_id == "deepseek" || provider_id == "xai" { return .Some("authorization") }
+    .None
+}
+
+priv fn space_grant_is_secret_string(value: std.json.Value) -> bool { value.is_str() }
+
+priv fn space_grant_secret_of(source: std.json.Value, stored_keys: std.json.Value, host_secrets: std.json.Value) -> std.json.Value {
+    let kind = space_provider_field(source, "kind")
+    if kind.is_str() && (kind.as_str() ?? "") == "env" {
+        let name = space_provider_field(source, "name")
+        if !name.is_str() { return std.json.Value.Null }
+        return space_provider_env_value(host_secrets, name.as_str() ?? "")
+    }
+    if kind.is_str() && (kind.as_str() ?? "") == "stored" {
+        let integration = space_provider_field(source, "integration")
+        if !integration.is_str() { return std.json.Value.Null }
+        if !stored_keys.is_object() { return std.json.Value.Null }
+        return stored_keys.get(integration.as_str() ?? "") ?? .Null
+    }
+    std.json.Value.Null
+}
+
+priv fn space_grant_headers_of(definition: std.json.Value) -> std.json.Value {
+    let headers = space_provider_field(definition, "headers")
+    if headers.is_object() && space_keys(headers).len() > 0 { headers } else { std.json.Value.Null }
+}
+
+
+priv fn space_grant_model(
+    asked: std.json.Value,
+    catalog_read: Result<std.json.Value, SpaceFault>,
+    stored_keys: std.json.Value,
+    stored_logins: std.json.Value,
+    host_secrets: std.json.Value,
+) -> std.json.Value fails { SpaceFault } {
+    let provider_value = space_provider_field(asked, "provider")
+    let provider = if provider_value.is_str() { (provider_value.as_str() ?? "").clone() } else { "".clone() }
+    let known = space_grant_known_header(provider)
+    let secret_asked = space_provider_field(asked, "secret")
+    let secret_kind_value = space_provider_field(secret_asked, "kind")
+    let secret_kind = if secret_kind_value.is_str() { (secret_kind_value.as_str() ?? "").clone() } else { "".clone() }
+    let needs_definition = known is .None || secret_kind == "stored"
+    let definition: std.json.Value = if needs_definition {
+        match catalog_read {
+            .Ok(value) => value.clone(),
+            .Err(fault) => fail space_fault("host_catalog_unreadable", "The providers of OpenCode on this computer could not be read: ${fault.message}"),
+        }
+    } else { std.json.Value.Null }
+    if known is .None && definition.is_null() {
+        fail space_fault("provider_not_offered", "OpenCode on this computer does not offer $provider, so a space cannot be given it. Connect it in Settings, Providers, then grant.")
+    }
+    if known is .None && space_provider_field(definition, "window").is_null() {
+        fail space_fault("provider_not_supported", "A key for $provider cannot be given through the network filter yet: it reads its key in a way the network filter does not know.")
+    }
+    let asked_upstream = space_provider_field(asked, "upstream")
+    if known is .Some(_) && !space_provider_truthy(asked_upstream) {
+        fail space_fault("invalid_grant_request", "A key for $provider names the provider's API.")
+    }
+    let upstream = if known is .Some(_) {
+        space_provider_js_text(asked_upstream)
+    } else {
+        let window = space_provider_field(definition, "window")
+        space_provider_js_text(space_provider_field(window, "upstream"))
+    }
+    let header = if known is .Some(value) { value.clone() } else {
+        let window = space_provider_field(definition, "window")
+        space_provider_js_text(space_provider_field(window, "header"))
+    }
+    let key_integration = if known is .Some(_) { provider.clone() } else {
+        let integration = space_provider_field(definition, "integration")
+        if integration.is_str() { (integration.as_str() ?? "").clone() } else { provider.clone() }
+    }
+    let source: std.json.Value = if secret_kind == "typed" {
+        space_provider_obj([("kind".clone(), space_provider_str("typed"))])
+    } else if secret_kind == "stored" {
+        space_provider_obj([("kind".clone(), space_provider_str("stored")), ("integration".clone(), space_provider_str(key_integration.clone()))])
+    } else {
+        space_provider_obj([("kind".clone(), space_provider_str("env")), ("name".clone(), space_provider_field(secret_asked, "name"))])
+    }
+    let secret: std.json.Value = if secret_kind == "typed" {
+        space_provider_field(secret_asked, "value")
+    } else {
+        space_grant_secret_of(source, stored_keys, host_secrets)
+    }
+    let has_secret = space_grant_is_secret_string(secret) && !(secret.as_str() ?? "").is_empty()
+    if !has_secret {
+        if secret_kind == "stored" {
+            let login = if stored_logins.is_object() { space_provider_truthy(stored_logins.get(key_integration) ?? .Null) } else { false }
+            if login {
+                fail space_fault("stored_key_is_login", "$provider is connected on this computer by a sign-in, not an API key, and a space can only be given a key. Connect it with an API key in Settings, Providers, or give a key another way.")
+            }
+            fail space_fault("stored_key_missing", "OpenChamber has no key saved for $provider. Add one in Settings, Providers, or give a key another way.")
+        }
+        let name_text = if secret_asked.is_object() && space_provider_has(secret_asked, "name") {
+            space_provider_js_text(space_provider_field(secret_asked, "name"))
+        } else { "undefined".clone() }
+        fail space_fault("secret_source_missing", "The environment variable $name_text is not set for OpenChamber, so there is no key to give.")
+    }
+    let secret_text = secret.as_str() ?? ""
+    let window_pairs: Vec<(str, std.json.Value)> = [
+        ("upstream".clone(), space_provider_str(upstream.clone())),
+        ("header".clone(), space_provider_str(header.clone())),
+        ("secret".clone(), space_provider_str(secret_text)),
+    ]
+    if known is .None {
+        let headers = space_grant_headers_of(definition)
+        if !headers.is_null() { window_pairs.push(("headers".clone(), headers)) }
+    }
+    let grant = space_provider_obj([
+        ("kind".clone(), space_provider_str("model")),
+        ("id".clone(), space_provider_str(provider.clone())),
+        ("provider".clone(), space_provider_str(provider.clone())),
+        ("upstream".clone(), space_provider_str(upstream)),
+        ("header".clone(), space_provider_str(header)),
+        ("source".clone(), source),
+    ])
+    space_provider_obj([
+        ("grant".clone(), grant),
+        ("window".clone(), space_provider_obj(window_pairs)),
+    ])
+}
+
+priv fn space_grant_catalog_headers_for(grant: std.json.Value, definition: std.json.Value) -> std.json.Value {
+    let provider_value = space_provider_field(grant, "provider")
+    let provider = if provider_value.is_str() { provider_value.as_str() ?? "" } else { "" }
+    if space_grant_provider_known(provider) { return std.json.Value.Null }
+    space_grant_headers_of(definition)
+}
+
+priv fn space_grant_catalog_definitions_of(grants: std.json.Value, catalog_reads: std.json.Value) -> std.json.Value fails { SpaceFault } {
+    let providers: Vec<str> = []
+    let values: Vec<std.json.Value> = []
+    if grants.is_array() {
+        for i in 0..grants.len() {
+            let grant = grants.at(i) ?? .Null
+            let kind = space_provider_field(grant, "kind")
+            if !kind.is_str() || (kind.as_str() ?? "") != "model" { continue }
+            let provider_value = space_provider_field(grant, "provider")
+            if !provider_value.is_str() { continue }
+            let provider = (provider_value.as_str() ?? "").clone()
+            if space_grant_provider_known(provider) { continue }
+            let definition = if catalog_reads.is_object() { catalog_reads.get(provider) ?? .Null } else { std.json.Value.Null }
+            if definition.is_null() {
+                fail space_fault("host_catalog_unreadable", "The provider $provider could not be read from OpenCode on this computer, so the space's model configuration was not written.")
+            }
+            let entry = space_provider_obj([
+                ("baseURL".clone(), space_provider_field(definition, "baseURL")),
+                ("models".clone(), space_provider_field(definition, "models")),
+            ])
+            let found = false
+            for j in 0..providers.len() {
+                if providers[j] == provider { values[j] = entry.clone(); found = true; break }
+            }
+            if !found { providers.push(provider); values.push(entry) }
+        }
+    }
+    let pairs: Vec<(str, std.json.Value)> = []
+    for i in 0..providers.len() { pairs.push((providers[i].clone(), values[i].clone())) }
+    space_provider_obj(pairs)
+}
+
+priv fn space_grant_list_catalog_providers(list: Result<std.json.Value, SpaceFault>, stored_keys: std.json.Value) -> std.json.Value fails { SpaceFault } {
+    let listing = match list {
+        .Ok(value) => value.clone(),
+        .Err(fault) => fail space_provider_fault_copy(fault),
+    }
+    let providers = space_provider_field(listing, "providers")
+    let items: Vec<std.json.Value> = []
+    if providers.is_array() {
+        for i in 0..providers.len() {
+            let provider = providers.at(i) ?? .Null
+            let id_value = space_provider_field(provider, "id")
+            let id = if id_value.is_str() { id_value.as_str() ?? "" } else { "" }
+            if space_grant_provider_known(id) {
+                let own = if stored_keys.is_object() { stored_keys.get(id) ?? .Null } else { std.json.Value.Null }
+                let has_key = space_grant_is_secret_string(own) && !(own.as_str() ?? "").is_empty()
+                let pairs: Vec<(str, std.json.Value)> = []
+                for key in space_keys(provider) {
+                    let value = if key == "supported" { space_provider_bool(true) }
+                        else if key == "storedKey" { space_provider_bool(has_key) }
+                        else if key == "storedLogin" { space_provider_bool(false) }
+                        else { provider.get(key) ?? .Null }
+                    pairs.push((key.clone(), value))
+                }
+                if !space_provider_has(provider, "supported") { pairs.push(("supported".clone(), space_provider_bool(true))) }
+                if !space_provider_has(provider, "storedKey") { pairs.push(("storedKey".clone(), space_provider_bool(has_key))) }
+                if !space_provider_has(provider, "storedLogin") { pairs.push(("storedLogin".clone(), space_provider_bool(false))) }
+                items.push(space_provider_obj(pairs))
+            } else {
+                items.push(provider)
+            }
+        }
+    }
+    space_provider_obj([("providers".clone(), space_provider_array(items))])
+}
+
+// The addresses and the header a door of the network filter needs.
+priv fn space_window_upstream(url: str) -> Option<str> { space_provider_window_upstream(.Str { value: url.clone() }).as_str() }
+priv fn space_provider_header(row: std.json.Value) -> Option<str> { space_provider_header_of_provider(row).as_str() }
+priv fn space_through_window(url: str, upstream: str, window: str) -> Option<str> { space_catalog_address_through_window(url, upstream, window).as_str() }

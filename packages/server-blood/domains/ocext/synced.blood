@@ -231,7 +231,7 @@ priv fn import_stored(place: Place, store: std.json.Value, wish: Wish) -> (Optio
 priv fn install_wished(place: Place, mut memory: Memory, wish: Wish) -> Option<Imported>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
     let source = field(wish.item, "source")
-    let wanted = Wanted { source: text(source, "type"), wish: .Some(wish) }
+    let wanted = Wanted { source: text(source, "type"), wish: .Some(wish.clone()) }
     let staging = new_staging(place)
     let code = ""
     if wanted.source == "zip" {

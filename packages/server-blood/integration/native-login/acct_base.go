@@ -28,8 +28,9 @@ import (
 // the network and slow keys. Nothing may hold state across an await that main
 // would not.
 type acctRuntime struct {
-	mu  sync.Mutex
-	dir string
+	tasks acctTaskDevices
+	mu    sync.Mutex
+	dir   string
 	// Where package-manager.ts keeps the install id.
 	configDir string
 	// The OpenCode configuration and the home of this person.

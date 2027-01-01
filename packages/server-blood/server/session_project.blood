@@ -19,7 +19,7 @@ priv fn session_project_routes(mut b: http.RouterBuilder) fails { http.RouteConf
 }
 
 priv fn session_project_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404, "Not found"))
     }
@@ -44,7 +44,7 @@ priv fn session_project_json(req: http.Request) -> bool {
 priv fn session_project_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>,
     reader: std.sync.Mutex<ocsettings.Reader>, metadata: std.sync.Mutex<u64>) -> http.Response
-    needs { occapabilities.Idna, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     match meta.route_id {
         1748 => json(410, r#"{"error":"This OpenChamber route has been retired"}"#),
         1741 => session_directory(req, meta, config, pages, writes, reader),
@@ -67,7 +67,7 @@ priv fn environment_key(req: http.Request, config: Access) -> Result<str, http.R
 }
 
 priv fn environment_connection_secure(req: http.Request, meta: http.RequestMeta, config: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { occrypt.Crypto } {
     let .Some(fields) = request_headers(req) else { return false }
     let peer = pages.with_mutex { mut p => peer_of(p.peers, meta.conn_id) }
     sc_secure_or_local(fields, sc_peer_text(peer), relayed(req,config), config.trusted_proxies)
@@ -75,7 +75,7 @@ priv fn environment_connection_secure(req: http.Request, meta: http.RequestMeta,
 
 priv fn project_environment_view(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc } {
     let key = match environment_key(req, config) { .Ok(found) => found, .Err(answer) => return answer }
     let view = occapabilities.project_environment(config.profile.path, key) catch { error => return json(500, error.json()) }
     let out = std.json.object()

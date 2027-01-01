@@ -44,7 +44,7 @@ priv fn owned_push_live(config: Access, row: OwnedPush) -> bool
 // Only a registration that this process admitted can return, and only when
 // its lease ended rather than the client's own access.
 priv fn owned_push_tick(config: Access, mut host: OwnedHost)
-    needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
+    needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
         ocruntimebinding.Wire, ocunlockedsource.Wire, ochandoff.Channel, ocsessionmembership.Wire } {
     if host.pushes.is_empty() && host.parked.is_empty() { return }
     let revision = owned_unlocked_revision()
@@ -71,7 +71,7 @@ priv fn owned_push_tick(config: Access, mut host: OwnedHost)
 }
 
 // Compact retired handles before another mutation can reuse the same key.
-priv fn owned_push_compact(dir: i32, active: Vec<OwnedPush>, parked: Vec<ParkedPush>) -> bool needs { PushDisk } {
+priv fn owned_push_compact(dir: i32, active: Vec<OwnedPush>, parked: Vec<ParkedPush>) -> bool needs { occrypt.Crypto, PushDisk } {
     let doc = push_load(dir)
     let keep = Set.new<str>()
     for row in active { let _ = keep.insert(row.identity.clone()) }
@@ -94,7 +94,7 @@ priv fn owned_push_compact(dir: i32, active: Vec<OwnedPush>, parked: Vec<ParkedP
 }
 
 priv fn owned_push_http(config: Access, mut host: OwnedHost, meta: http.RequestMeta, req: http.Request) -> http.Response
-    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
+    needs { occrypt.Crypto, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
         ocruntimebinding.Wire, ocunlockedsource.Wire, ochandoff.Channel, ocsessionmembership.Wire } {
     let .Some(fields) = request_headers(req) else { return problem(400,"Invalid headers") }
     let route = req.route_id

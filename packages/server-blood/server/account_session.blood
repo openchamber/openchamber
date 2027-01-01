@@ -134,7 +134,7 @@ priv fn browser_device_drop(config: Access, account: str, key_id: str) -> bool n
 // restores it on the next request and a worker may issue it.
 priv fn account_session_issue(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     claim: ocuisecret.Claim, tunnel: bool) -> Option<str>
-    needs { AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     if account_state(config,claim) != ACCOUNT_CURRENT { return .None }
     let wall = machine_time()
     if tunnel {

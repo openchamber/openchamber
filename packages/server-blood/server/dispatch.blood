@@ -35,7 +35,7 @@ priv fn dispatch_finish(call: occaller.Call, result: ocdispatch.Reply) -> occall
 
 priv fn dispatch_agent(config: Access, registry: std.sync.Shared<std.sync.Mutex<Executions>>, child: ocinvocation.Child,
     frame: ocinvocation.Execution, authorization: str) -> Result<occaller.Reply, ocinvocation.Failure>
-    needs { ExecuteSource, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, ExecuteSource, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     dispatch_bound(config, registry, child, frame, authorization) { pending =>
         provide { AgentGate(registry, child, frame, pending.ticket, config.root,false) } {
             if !dispatch_allowed(config) { return .Err(.Denied) }
@@ -48,14 +48,14 @@ priv fn dispatch_agent(config: Access, registry: std.sync.Shared<std.sync.Mutex<
 
 priv fn dispatch_bound(config: Access, registry: std.sync.Shared<std.sync.Mutex<Executions>>, child: ocinvocation.Child,
     frame: ocinvocation.Execution, authorization: str, run: ocinvocation.Accepted -> Result<occaller.Reply, ocinvocation.Failure>)
-    -> Result<occaller.Reply, ocinvocation.Failure> needs { ExecuteSource } {
+    -> Result<occaller.Reply, ocinvocation.Failure> needs { occrypt.Crypto, ExecuteSource } {
     if !frame.pool_fence.is_empty() { return .Err(.Denied) }
     bound_execution(config,registry,child,frame,authorization,run)
 }
 
 priv fn bound_execution(config: Access, registry: std.sync.Shared<std.sync.Mutex<Executions>>, child: ocinvocation.Child,
     frame: ocinvocation.Execution, authorization: str, run: ocinvocation.Accepted -> Result<occaller.Reply, ocinvocation.Failure>)
-    -> Result<occaller.Reply, ocinvocation.Failure> needs { ExecuteSource } {
+    -> Result<occaller.Reply, ocinvocation.Failure> needs { occrypt.Crypto, ExecuteSource } {
     let accepted = registry.with_mutex { mut state => begin_execute(mut state, child, frame, authorization) }
     let pending = match accepted {
         .Ok(value) => value,

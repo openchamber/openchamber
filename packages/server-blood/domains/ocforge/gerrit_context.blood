@@ -1,0 +1,125 @@
+namespace ocforge
+
+// One change with its comments, files and diff, as changeRequestContext builds it.
+priv fn gerrit_got_at(results: Vec<Result<GerritGot, Fail>>, index: u64) -> GerritGot fails { Fail } {
+    match results[index].clone() { .Ok(got) => got, .Err(why) => fail why }
+}
+pub fn gerrit_pull(session: Session, context: Context, ask: ContextAsk) -> std.json.Value needs { Host } fails { Fail } {
+    let api = gerrit_api_of(session.clone())
+    let number = ask.number
+    let options: Vec<str> = ["ALL_REVISIONS", "CURRENT_COMMIT", "LABELS", "DETAILED_LABELS", "DETAILED_ACCOUNTS", "MESSAGES", "SUBMITTABLE", "SUBMIT_REQUIREMENTS"]
+    let found = gerrit_find_change(session, context.directory.clone(), number, ask.project.clone(), context.remote.clone(), options, context.linked)?
+    let raw = found.raw.clone()
+    let sha = gerrit_revision_of(raw.clone(), ask.revision.clone())?
+    let path = gerrit_change_path(found.primary.project.clone(), number)
+    let state = t(found.request, "state")
+    let calls: Vec<GerritCall> = []
+    let files_index: Option<u64> = if ask.diff {
+        let idx = calls.len()
+        calls.push(GerritCall { path: "$path/revisions/$sha/files/" })
+        .Some(idx)
+    } else { .None }
+    let patch_index: Option<u64> = if ask.diff {
+        let idx = calls.len()
+        calls.push(GerritCall { path: "$path/revisions/$sha/patch", wants: "text" })
+        .Some(idx)
+    } else { .None }
+    let comments_index = calls.len()
+    calls.push(GerritCall { path: "$path/comments" })
+    let related_index: Option<u64> = if state == "open" {
+        let idx = calls.len()
+        calls.push(GerritCall { path: "$path/revisions/current/related" })
+        .Some(idx)
+    } else { .None }
+    let results = gerrit_many(api.clone(), calls)
+    let files_raw = if files_index is .Some(idx) { gerrit_got_at(results.clone(), idx)?.value } else { obj([]) }
+    let patch_bytes: Vec<u8> = if patch_index is .Some(idx) {
+        let got = gerrit_got_at(results.clone(), idx)?
+        gerrit_text_base64(got.value)?
+    } else { [] }
+    let diff = if ask.diff { gerrit_diff_of_patch(std.text.from_utf8_lossy(patch_bytes)) } else { "" }
+    let inline = gerrit_got_at(results.clone(), comments_index)?.value
+    let stack: Option<std.json.Value> = if state == "open" {
+        if related_index is .Some(idx) {
+            match results[idx].clone() {
+                .Ok(got) => .Some(gerrit_map_related_stack(got.value, api.origin.clone(), found.primary.project.clone(), t(found.request, "base"))),
+                .Err(why) => {
+                    if gerrit_unauthorized(why.clone()) { fail why }
+                    .None
+                },
+            }
+        } else { .None }
+    } else { .Some(.Null) }
+    let patches = gerrit_split_diff(diff.clone())
+    let files_mapped = gerrit_require_mapped(gerrit_map_files(files_raw), "Gerrit returned an invalid file list")?
+    let changed: Vec<std.json.Value> = []
+    for file in arr(files_mapped) {
+        let file_patch = undef()
+        for (file_path, patch) in patches.clone() {
+            if t(file, "path") == file_path { file_patch = s(patch.clone()) }
+        }
+        if !is_undef(file_patch) { changed.push(with(file.clone(), "patch", file_patch)) } else { changed.push(file.clone()) }
+    }
+    let url = t(found.request, "url")
+    let issue_comments: Vec<std.json.Value> = []
+    let messages = gerrit_field(raw, "messages")
+    if messages.is_array() {
+        for message in arr(messages) {
+            let mapped = gerrit_map_message(message, api.provider.clone(), api.origin.clone(), url.clone())
+            issue_comments.push(gerrit_require_mapped(mapped, "Gerrit returned an invalid change message")?)
+        }
+    }
+    let review_comments: Vec<std.json.Value> = []
+    let inline_obj = if inline.is_object() { inline } else { obj([]) }
+    for file_path in names(inline_obj) {
+        let comments = g(inline_obj, file_path.clone())
+        if !comments.is_array() { continue }
+        for comment in arr(comments) {
+            let mapped = gerrit_map_inline(file_path.clone(), comment, api.provider.clone(), api.origin.clone(), url.clone())
+            if !is_undef(mapped) { review_comments.push(mapped) }
+        }
+    }
+    let rows: Vec<(str, std.json.Value)> = [
+        ("identity", gerrit_identity(api.provider.clone(), api.origin.clone())),
+        ("project", found.project.clone()),
+        ("changeRequest", found.request.clone()),
+        ("issueComments", list(issue_comments)),
+        ("reviewComments", list(review_comments)),
+        ("files", list(changed)),
+        ("diff", s(diff)),
+        ("ci", .Null),
+        ("voteLabels", list(gerrit_map_vote_labels(raw.clone(), api.provider.clone(), api.origin.clone()))),
+        ("submitRequirements", list(gerrit_map_submit_requirements(raw.clone()))),
+        ("revisions", list(gerrit_map_revisions(raw.clone(), api.provider.clone(), api.origin.clone()))),
+    ]
+    if gerrit_map_reviewer_states(raw.clone(), api.provider.clone(), api.origin.clone()) is .Some(states) {
+        rows.push(("reviewerStates", states))
+    }
+    if stack is .Some(value) { rows.push(("stack", value)) }
+    if !ask.timeline { return obj(rows) }
+    let current_text = gerrit_js_string(g(raw, "current_revision"))
+    let revision_obj = gerrit_field(gerrit_field(raw, "revisions"), current_text)
+    let commit = gerrit_field(revision_obj, "commit")
+    let commits: Vec<std.json.Value> = []
+    if commit.is_object() {
+        let subject = gerrit_field(commit, "subject")
+        let headline = if is_text(subject) { subject.clone() } else { g(found.request, "title") }
+        let author_name = gerrit_field(gerrit_field(commit, "author"), "name")
+        let committed = gerrit_timestamp(gerrit_field(gerrit_field(commit, "committer"), "date"))
+        commits.push(obj([("sha", g(raw, "current_revision")), ("headline", headline),
+            ("authorName", if is_text(author_name) { author_name.clone() } else { .Null }),
+            ("committedAt", if committed is .Some(when) { s(when) } else { .Null }), ("url", g(found.request, "url"))]))
+    }
+    let reviewers: Vec<std.json.Value> = []
+    let roster = gerrit_field(gerrit_field(raw, "reviewers"), "REVIEWER")
+    if roster.is_array() {
+        for account in arr(roster) {
+            let mapped = gerrit_map_user(account, api.provider.clone(), api.origin.clone())
+            if !is_undef(mapped) { reviewers.push(mapped) }
+        }
+    }
+    rows.push(("commits", list(commits)))
+    rows.push(("commitsComplete", b(true)))
+    rows.push(("reviewers", list(reviewers)))
+    obj(rows)
+}

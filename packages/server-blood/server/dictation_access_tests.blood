@@ -1,7 +1,7 @@
 namespace server
 
 priv layer DictationGate(config: Access): http.Exchange
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/api/dictation/status", 441)?
         b.add(http.Method.Post, "/api/dictation/tts/speak", 443)?
@@ -15,7 +15,7 @@ priv layer DictationGate(config: Access): http.Exchange
 }
 
 priv fn dictation_status_of(config: Access, move req: http.TestReq, signed: bool) -> u16
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.test.Asserts } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.test.Asserts } {
     provide { DictationGate(config) } {
         let app = http.TestServer.new() ?? return 0
         let call = req.host("localhost:4321").header("origin", "http://localhost:4321").header("sec-fetch-site", "same-origin")
@@ -24,7 +24,7 @@ priv fn dictation_status_of(config: Access, move req: http.TestReq, signed: bool
 }
 
 test "a server started by npm or the CLI speaks and listens with its own OpenCode, after a sign-in only" {
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
         let root = run_path("dictation-access")?
         let home = run_path("oc-profile-dictation-access")?
         std.sys.Fs.make_dir_all(root)?

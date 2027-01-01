@@ -31,7 +31,7 @@ priv fn provision_route(id: u32) -> bool { id >= 2660 && id <= 2664 }
 
 /// A person's window or device drives a run. Only a hub asks for a claim.
 priv fn provision_admit(req: http.Request, fields: http.ClientHeaders, config: Access, session: BrowserSession)
-    -> Option<http.ExchangeHeadVerdict> needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    -> Option<http.ExchangeHeadVerdict> needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !provision_route(req.route_id) { return .None }
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Some(.Reply(problem(404, "Not found")))
@@ -87,7 +87,7 @@ priv fn provision_request(req: http.Request, config: Access, pages: std.sync.Sha
 
 // The caller proved its key again right before this, as image_guard does.
 priv fn claim_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { LoginIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    needs { occrypt.Crypto, LoginIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     let .Some(peer) = hub(req, config) else { return claim_hub_only() }
     if !hub_consents(req, config, pages) {
         return json(403, r#"{"error":"Nobody on this computer has allowed setting it up with an account","code":"consent_required"}"#)

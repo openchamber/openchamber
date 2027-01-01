@@ -283,7 +283,7 @@ priv fn timer_apply(config:Access,mut view:LocalSchedule,route:u32,queue:std.syn
         // finds the claim without its message and records it as cancelled.
         let cancelled = if step.effect is .Cancel(_) { waiting } else { Option<QueueRun>.None }
         if cancelled is .Some(run) && !queue_cancel_run(mut q,config,run) { return problem(409,"Schedule is not idle") }
-        let saved = ocprojectstore.commit(view.source,view.scope,view.base,candidate,step.effect)
+        let saved = timer_commit(mut q,view,candidate,step.effect)
         if saved.status != 200 {
             // Only a 500 may have saved the project.
             if saved.status != 500 && cancelled is .Some(run) { let _ = queue_enqueue_run(mut q,config,run,machine_time()) }

@@ -1,0 +1,326 @@
+namespace server
+
+// The docker command line: one call, one result, and the words of a failure.
+// As spaces/run-command.ts and places/docker-engine.ts of the old server.
+
+priv const SPACE_QUERY_MS: u64 = 30000
+priv const SPACE_CHANGE_MS: u64 = 120000
+priv const SPACE_OUTPUT: u64 = 4194304
+
+// `host` is empty for the Docker of this computer, otherwise `ssh://...`.
+priv struct SpaceDocker { place: str = "docker", program: str = "docker", host: str = "", owner: str = "", colima: str = "" }
+
+priv struct SpaceResult { code: i64, out: str, err: str }
+
+priv struct SpaceLeftover { kind: str, name: str, message: str }
+
+priv fn space_errno(kind: std.sys.IoKind) -> str { (std.os.Errno { code: io_code(kind) }).name() }
+
+priv fn space_spawn_fault(program: str, kind: std.sys.IoKind) -> SpaceFault {
+    let errno = space_errno(kind)
+    SpaceFault { code: "command_spawn_failed", message: "Could not start $program: spawn $program $errno",
+        details: std.json.Value.parse("{\"errno\":${std.json.encode(errno)}}") ?? .Null, errno }
+}
+
+// Both streams count against `limit`. With `tail` the last `limit` bytes of each
+// stay instead, and nothing is refused for its length.
+priv fn space_command_run(cmd: std.sys.Command, timeout_ms: u64, input: [u8], limit: u64, tail: bool, group: bool = false, watched: Option<(str, u64)> = .None) -> SpaceResult
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let named = "${cmd.program} ${if cmd.args.is_empty() { "" } else { cmd.args[0].clone() }}"
+    let options = std.sys.SpawnOptions.piped()
+    options.own_group = group
+    let started = std.sys.Clock.now()
+    let budget = timeout_ms * 1000000
+    let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { kind, .. } => { fail space_spawn_fault(cmd.program, kind) } }
+    defer std.sys.IoChild.abort(move child)
+    // A program that leaves before it read its input still has an answer to give.
+    if input.len > 0 { child.write_all(input) catch { _ => () } }
+    child.close_stdin()
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    let (out_open, err_open) = (true, true)
+    let looked = started
+    while out_open || err_open {
+        // A transfer is stopped once the folder it fills outgrows its limit.
+        if watched is .Some((folder, most)) {
+            if std.sys.Clock.now() - looked > 100000000 {
+                if space_folder_bytes(folder) > most { fail space_fault("transfer_too_large", "") }
+                looked = std.sys.Clock.now()
+            }
+        }
+        if std.sys.Clock.now() - started >= budget { fail space_fault("command_timeout", "$named did not finish within $timeout_ms ms and was stopped") }
+        if out_open {
+            let count = child.read_stdout_within(mut out, if err_open { 20000000 } else { 200000000 }) catch {
+                std.sys.IoError { kind, .. } => { if kind is .TimedOut { 1 } else { 0 } }
+            }
+            if count == 0 { out_open = false }
+        }
+        if err_open {
+            let count = child.read_stderr_within(mut err, if out_open { 1000000 } else { 200000000 }) catch {
+                std.sys.IoError { kind, .. } => { if kind is .TimedOut { 1 } else { 0 } }
+            }
+            if count == 0 { err_open = false }
+        }
+        if tail {
+            if out.len() > limit * 2 { out = space_bytes_end(out, limit) }
+            if err.len() > limit * 2 { err = space_bytes_end(err, limit) }
+        } else if out.len() + err.len() > limit {
+            fail space_fault("command_output_too_large", "$named printed more than $limit bytes and was stopped")
+        }
+    }
+    let spent = std.sys.Clock.now() - started
+    let ended = child.wait_within(if spent >= budget { 1 } else { budget - spent }) ?? .None
+    let .Some(exit) = ended else { fail space_fault("command_timeout", "$named did not finish within $timeout_ms ms and was stopped") }
+    let .Code(code) = exit else { fail space_fault("command_killed", "$named was stopped by a signal") }
+    SpaceResult { code: code.to_i64(), out: std.text.from_utf8_lossy(space_bytes_end(out, limit).view_of()), err: std.text.from_utf8_lossy(space_bytes_end(err, limit).view_of()) }
+}
+
+priv fn space_folder_bytes(folder: str) -> u64 needs { std.sys.Fs } {
+    let total: u64 = 0
+    for entry in std.sys.Fs.list(folder) ?? return 0 {
+        let full = "$folder/${entry.name}"
+        total += if entry.kind is .Dir { space_folder_bytes(full) } else { (std.sys.Fs.stat(full) ?? continue).len }
+    }
+    total
+}
+
+priv fn space_bytes_end(data: std.bytes.Bytes, limit: u64) -> std.bytes.Bytes {
+    let size = data.len()
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(data.view_of()[if size > limit { size - limit } else { 0 }..size])
+    out
+}
+
+priv fn space_docker_args(docker: SpaceDocker, args: Vec<str>) -> Vec<str> {
+    if docker.host.is_empty() { return args.clone() }
+    let out: Vec<str> = ["--host", docker.host.clone()]
+    space_args(mut out, args)
+    out
+}
+
+priv fn space_docker_run(docker: SpaceDocker, args: Vec<str>, timeout_ms: u64, input: str = "", limit: u64 = SPACE_OUTPUT, tail: bool = false, group: bool = false) -> SpaceResult
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let cmd = std.sys.command(docker.program)
+    cmd.args = space_docker_args(docker, args)
+    space_command_run(cmd, timeout_ms, std.bytes.of_str(input), limit, tail, group)?
+}
+
+priv fn space_docker_fault(args: Vec<str>, result: SpaceResult) -> SpaceFault {
+    let said = plain_trim(result.err)
+    space_fault("docker_command_failed", "docker ${args[0]}${if args.len() > 1 { " ${args[1]}" } else { "" }} failed: ${if said.is_empty() { "exit code ${result.code}" } else { said }}")
+}
+
+priv fn space_docker_do(docker: SpaceDocker, args: Vec<str>, timeout_ms: u64 = SPACE_CHANGE_MS) -> str
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let result = space_docker_run(docker, args, timeout_ms)?
+    if result.code != 0 { fail space_docker_fault(args, result) }
+    result.out.clone()
+}
+
+priv fn space_absent(result: SpaceResult) -> bool {
+    if result.code == 0 { return false }
+    for raw in result.err.split("\n") {
+        let line = std.text.ascii_lower_str(raw)
+        for kind in ["object", "container", "volume", "network", "image"] { if line.contains("no such $kind") { return true } }
+        for kind in ["container", "volume", "network"] {
+            if (try line.find(kind)) is .Ok(at) { if line[at..line.len()].contains("not found") { return true } }
+        }
+    }
+    false
+}
+
+priv fn space_inspect_args(kind: str, names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = if kind == "container" { ["inspect", "--type", "container"] } else { [kind.clone(), "inspect"] }
+    space_args(mut out, names)
+    out
+}
+
+priv fn space_docker_json(text: str) -> std.json.Value fails { SpaceFault } {
+    std.json.Value.parse(text) catch { _ => { fail space_fault("docker_output_unreadable", "Docker printed something that is not JSON") } }
+}
+
+// `.Null` stands for a resource Docker does not have.
+priv fn space_inspect(docker: SpaceDocker, kind: str, name: str) -> std.json.Value
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let args = space_inspect_args(kind, [name.clone()])
+    let result = space_docker_run(docker, args, SPACE_QUERY_MS)?
+    if space_absent(result) { return .Null }
+    if result.code != 0 { fail space_docker_fault(args, result) }
+    space_docker_json(result.out)?.at(0) ?? .Null
+}
+
+priv fn space_find(docker: SpaceDocker, kind: str, filters: Vec<str>) -> Vec<std.json.Value>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let list: Vec<str> = if kind == "container" { ["ps", "--all"] } else { [kind.clone(), "ls"] }
+    space_args(mut list, filters)
+    list.push("--format")
+    list.push(if kind == "container" { "{{.Names}}" } else { "{{.Name}}" })
+    let names: Vec<str> = []
+    for line in space_docker_do(docker, list, SPACE_QUERY_MS)?.split("\n") { if !line.is_empty() { names.push(line.clone()) } }
+    if names.is_empty() { return [] }
+    let args = space_inspect_args(kind, names)
+    let result = space_docker_run(docker, args, SPACE_QUERY_MS)?
+    if result.code != 0 && !space_absent(result) { fail space_docker_fault(args, result) }
+    let found = space_docker_json(result.out)?
+    let out: Vec<std.json.Value> = []
+    if found.is_array() { for i in 0..found.len() { out.push(found.at(i) ?? .Null) } }
+    out
+}
+
+priv fn space_entry_labels(kind: str, entry: std.json.Value) -> std.json.Value {
+    if kind == "container" { space_at(space_at(entry, "Config"), "Labels") } else { space_at(entry, "Labels") }
+}
+
+priv fn space_entry_name(entry: std.json.Value) -> str {
+    let name = field_text(entry, "Name")
+    if name.starts_with("/") { name[1..name.len()].clone() } else { name }
+}
+
+priv fn space_remove_with(docker: SpaceDocker, args: Vec<str>, kind: str, name: str) -> Option<SpaceLeftover> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let result = space_docker_run(docker, args, SPACE_CHANGE_MS) catch {
+        SpaceFault { message, .. } => return .Some(SpaceLeftover { kind: kind.clone(), name: name.clone(), message })
+    }
+    if result.code == 0 || space_absent(result) { return .None }
+    let said = std.text.ascii_lower_str(result.err)
+    if said.contains("removal of container ") && said.contains("is already in progress") { return .None }
+    .Some(SpaceLeftover { kind: kind.clone(), name: name.clone(), message: plain_trim(result.err) })
+}
+
+priv fn space_remove_one(docker: SpaceDocker, kind: str, name: str) -> Option<SpaceLeftover> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let args: Vec<str> = if kind == "container" { ["rm", "--force", name.clone()] } else { [kind.clone(), "rm", name.clone()] }
+    space_remove_with(docker, args, kind, name)
+}
+
+// Without force: a container that started meanwhile stays.
+priv fn space_remove_stopped(docker: SpaceDocker, name: str) -> Option<SpaceLeftover> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    space_remove_with(docker, ["rm", name.clone()], "container", name)
+}
+
+priv fn space_remove_named(docker: SpaceDocker, names: Vec<(str, str)>) -> Vec<SpaceLeftover> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let failed: Vec<SpaceLeftover> = []
+    for (kind, name) in names {
+        let held = space_inspect(docker, kind, name) catch {
+            SpaceFault { message, .. } => { failed.push(SpaceLeftover { kind: kind.clone(), name: name.clone(), message }); continue }
+        }
+        if held.is_null() { continue }
+        if space_remove_one(docker, kind, name) is .Some(left) { failed.push(left) }
+    }
+    failed
+}
+
+// Docker may finish a step after its command was cut off.
+priv fn space_interrupted(code: str) -> bool { code == "command_timeout" || code == "command_killed" || code == "command_output_too_large" }
+
+priv fn space_leftover_words(list: Vec<SpaceLeftover>) -> str {
+    let names: Vec<str> = []
+    for item in list { names.push("${item.kind} ${item.name}") }
+    std.text.join(names, ", ")
+}
+
+priv fn space_leftover_json(list: Vec<SpaceLeftover>) -> str {
+    let rows: Vec<str> = []
+    for item in list {
+        rows.push("{\"kind\":${std.json.encode(item.kind)},\"name\":${std.json.encode(item.name)},\"message\":${std.json.encode(item.message)}}")
+    }
+    "[${std.text.join(rows, ",")}]"
+}
+
+// A name of a resource in this process's space belongs to this installation only
+// when its labels say so.
+priv fn space_own_container(docker: SpaceDocker, id: str, name: str) -> std.json.Value
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let entry = space_inspect(docker, "container", name)?
+    if entry.is_null() { return .Null }
+    if space_labelled(space_entry_labels("container", entry)) is .Some((who, _, owner)) {
+        if who.id == id && owner == docker.owner { return entry }
+    }
+    fail space_fault("space_not_ours", "Container $name exists but this OpenChamber installation did not create it")
+}
+
+priv fn space_is_running(entry: std.json.Value) -> bool { space_at(space_at(entry, "State"), "Running") == .Bool(true) }
+
+priv fn space_container(docker: SpaceDocker, id: str) -> std.json.Value
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let entry = space_own_container(docker, id, space_name_of(id, "space"))?
+    if !entry.is_null() { return entry }
+    if !space_own_container(docker, id, space_name_of(id, "space-old"))?.is_null() {
+        fail space_fault("space_move_unfinished", "Space $id is in the middle of a move to new tools, or a move did not finish. Start the space to repair it.")
+    }
+    fail space_fault("space_not_found", "Space $id has no container in Docker")
+}
+
+priv fn space_gate(docker: SpaceDocker, id: str) -> std.json.Value
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let entry = space_own_container(docker, id, space_name_of(id, "gatekeeper"))?
+    if entry.is_null() { fail space_fault("gatekeeper_missing", "Space $id has no gatekeeper container. Apply or discard its work and create the space again.") }
+    entry
+}
+
+// Runs in a container this installation made, as the plain user of a space.
+priv struct SpaceExec { input: str = "", timeout_ms: u64 = 60000, limit: u64 = SPACE_OUTPUT, tail: bool = false, group: bool = false, gate: bool = false }
+
+priv fn space_exec_raw(docker: SpaceDocker, id: str, argv: Vec<str>, how: SpaceExec) -> SpaceResult
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let args: Vec<str> = ["exec", "--interactive", "--user", SPACE_USER.clone(), space_name_of(id, if how.gate { "gatekeeper" } else { "space" })]
+    space_args(mut args, argv)
+    space_docker_run(docker, args, how.timeout_ms, how.input, how.limit, how.tail, how.group)?
+}
+
+priv fn space_exec(docker: SpaceDocker, id: str, argv: Vec<str>, how: SpaceExec) -> SpaceResult
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    if argv.is_empty() { fail space_fault("invalid_command", "A command is a non-empty array of arguments") }
+    let _ = if how.gate { space_gate(docker, id)? } else { space_container(docker, id)? }
+    space_exec_raw(docker, id, argv, how)?
+}
+
+priv fn space_place_ready(docker: SpaceDocker) -> std.json.Value needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let machine = if docker.host.starts_with("ssh://") { docker.host[6..docker.host.len()].clone() } else { "" }
+    let asked: Result<SpaceResult, SpaceFault> = try space_docker_run(docker, ["version", "--format", "{{json .}}"], 10000)
+    let info: Result<SpaceResult, SpaceFault> = if asked is .Ok(_) { try space_docker_run(docker, ["info", "--format", "{{json .SecurityOptions}}"], 10000) } else { .Ok(SpaceResult { code: 1, out: "", err: "" }) }
+    for answer in [asked.clone(), info.clone()] {
+        let .Err(fault) = answer else { continue }
+        if fault.code == "command_spawn_failed" && fault.errno == "ENOENT" {
+            return space_unavailable("docker_cli_missing", "The docker command was not found. Install Docker Desktop, Colima or Docker Engine, then try again.")
+        }
+        if fault.code == "command_spawn_failed" {
+            return space_unavailable("docker_cli_unusable", "The docker command could not be started (${fault.errno}). Check that ${docker.program} is a program this user may run.")
+        }
+        if fault.code != "command_timeout" { fail fault.clone() }
+        if machine.is_empty() { return space_unavailable("docker_daemon_unreachable", "Docker did not answer in time. Restart Docker Desktop or Colima, then try again.") }
+        return space_unavailable("place_unreachable", "$machine did not answer. Check that it is on and reachable over SSH.")
+    }
+    let version = asked?
+    let security = info?
+    let server = (std.json.Value.parse(version.out) ?? .Null).get("Server") ?? .Null
+    let options = try std.json.Value.parse(security.out)
+    if version.code != 0 || security.code != 0 || !server.is_object() || options is .Err(_) {
+        let said = std.text.ascii_lower_str("${version.err}\n${security.err}")
+        if machine.is_empty() {
+            if said.contains("permission denied while trying to connect to the docker daemon") {
+                return space_unavailable("docker_permission_denied", "Docker is running, but this user may not use it. Add the user to the docker group, sign in again, then try again.")
+            }
+            return space_unavailable("docker_daemon_unreachable", "Docker is installed but not running. Start Docker Desktop or Colima, then try again.")
+        }
+        if said.contains("cannot connect to the docker daemon") || said.contains("is the docker daemon running") {
+            return space_unavailable("docker_daemon_unreachable", "Docker is not running on $machine. Start it there, then try again.")
+        }
+        if said.contains("docker: not found") || said.contains("docker: command not found") || said.contains("no such file or directory") {
+            return space_unavailable("docker_cli_missing", "Docker is not installed on $machine. Install Docker Engine there, then try again.")
+        }
+        return space_unavailable("place_unreachable", "Could not reach $machine over SSH. Check the connection, then try again.")
+    }
+    let sealed = false
+    for option in space_list(std.json.Value.parse("{\"o\":${security.out}}") ?? .Null, "o") {
+        if option == "name=seccomp,profile=builtin" || option == "name=seccomp,profile=default" { sealed = true }
+    }
+    if !sealed {
+        return space_unavailable("docker_seccomp_missing", "This Docker engine runs containers without its builtin seccomp profile. Turn seccomp back on in the Docker daemon settings, then try again.")
+    }
+    let text = field_text(server, "Version")
+    let major = text.split(".")[0].parse_u64() ?? 0
+    std.json.Value.parse("{\"available\":true,\"version\":${std.json.encode(text)},\"os\":${std.json.encode(field_text(server, "Os"))},\"arch\":${std.json.encode(field_text(server, "Arch"))},\"hostIsolation\":${major >= 28}}") ?? .Null
+}
+
+priv fn space_unavailable(code: str, message: str) -> std.json.Value {
+    std.json.Value.parse("{\"available\":false,\"code\":${std.json.encode(code)},\"message\":${std.json.encode(message)}}") ?? .Null
+}

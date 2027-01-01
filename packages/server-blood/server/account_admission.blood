@@ -1,7 +1,7 @@
 namespace server
 
 priv fn image_admission(req: http.Request, fields: http.ClientHeaders, config: Access, session: BrowserSession, owned: bool)
-    -> Option<http.ExchangeHeadVerdict> needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    -> Option<http.ExchangeHeadVerdict> needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if account_access_admit(req,fields,config,session,std.text.from_utf8_slice(req.path()) ?? "") is .Some(verdict) { return .Some(verdict) }
     if provision_admit(req,fields,config,session) is .Some(verdict) { return .Some(verdict) }
     if owned && config.supervised.is_some() && (req.route_id == 330 || req.route_id == 332 ||

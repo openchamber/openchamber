@@ -47,7 +47,7 @@ priv fn account_facts(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
 }
 
 priv fn account_host_facts(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.json.Value
-    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     let lan: Vec<str> = []
     for raw in lan_origins(config) { let origin = origin_of(raw); if !origin.is_empty() { lan.push(origin) } }
     let callbacks: Vec<str> = []
@@ -92,8 +92,8 @@ priv fn accounts_open(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
 
 /// Runs until the server stops.
 priv fn local_account_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, stop: std.sync.Channel<u8>)
-    needs { FetchNative, std.sys.Process, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client } {
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, stop: std.sync.Channel<u8>)
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client } {
     if !account_hosted(config) || !accounts_open(config, pages) { return }
     defer LoginIO.host_stop()
     scope {
@@ -101,7 +101,7 @@ priv fn local_account_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex
         let jobs = std.sync.Channel.new<str>(16)
         defer jobs.release()
         let asks = fork { account_asks(config, pages, queue, jobs, stop) }
-        let extensions = fork { account_extensions(config, pages, jobs) }
+        let extensions = fork { account_extensions(config, pages, env, jobs) }
         defer {
             std.tasks.Task.join_ok<()>(move machines)
             std.tasks.Task.join_ok<()>(move asks)
@@ -135,6 +135,13 @@ priv fn account_asks(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
             edit.push("ns", .Str(name.clone()))
             let _ = account_inner(config, pages, "edited", edit.finish())
         }
+        let gone = queue.with_mutex { mut q => std.mem.replace(mut q.tasks_gone, []) }
+        for (project, id) in gone {
+            let task = std.json.object()
+            task.push("project", .Str(project.clone()))
+            task.push("id", .Str(id.clone()))
+            let _ = account_inner(config, pages, "task-deleted", task.finish())
+        }
         let raw = account_taken(LoginIO.host_next(500))
         for line in (std.text.from_utf8_slice(raw.view_of()) ?? "").split("\n") {
             if line.is_empty() { continue }
@@ -146,9 +153,8 @@ priv fn account_asks(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
 }
 
 // Installing an extension can take minutes, so it has its own line.
-priv fn account_extensions(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, jobs: std.sync.Channel<str>)
-    needs { LoginIO, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, std.sys.Env, occapabilities.Idna } {
-    let env = worker_env()
+priv fn account_extensions(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, jobs: std.sync.Channel<str>)
+    needs { occrypt.Crypto, LoginIO, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, occapabilities.Idna } {
     loop {
         let line = jobs.recv() catch { std.sync.ChannelClosed { .. } => return }
         let ask = std.json.Value.parse(line) ?? continue
@@ -197,6 +203,7 @@ priv fn account_asked(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             "memory-flagged" => if ocmemory.flags(std.json.decode<Vec<str>>(value.encode()) ?? []) is .Some(marks) {
                 std.json.Value.parse(std.json.encode(marks)) ?? .Null
             } else { .Null },
+            "task" => ocschedule.synced_definition(value.get("old") ?? .Null, field_text(value, "id"), value.get("task") ?? .Null, managed_clock_zone(), machine_time()) ?? .Null,
             "swap" => .Bool(match field_text(value, "name") {
                 "sessions-directories.json" => queue.with_mutex { mut _owner => account_swap(config, value) },
                 "session-drafts.json" => {
@@ -229,6 +236,15 @@ priv fn account_asked(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             let told = (ask.get("revision") ?? .Null).as_f64() ?? 0.0
             p.folder_view = FolderView { machines: ask.get("machines") ?? .Null, kept,
                 revision: if told > p.folder_view.revision { told } else { p.folder_view.revision } }
+        }
+        return
+    }
+    if kind == "task-cancel" {
+        // The pass of the timers sees the claim without its message and ends the run.
+        queue.with_mutex { mut q =>
+            for run in queue_runs(q) {
+                if run.key.project == field_text(ask, "project") && run.key.id == field_text(ask, "id") { let _ = queue_cancel_run(mut q, config, run) }
+            }
         }
         return
     }
@@ -287,7 +303,7 @@ priv fn account_answer(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 
 /// None when main has no such address: the request goes on to OpenCode.
 priv fn account_serve(mut req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, session: Option<ocuisecret.Claim>) -> Option<http.Response>
-    needs { LoginIO, std.sys.Fs, occapabilities.Idna } {
+    needs { occrypt.Crypto, LoginIO, std.sys.Fs, occapabilities.Idna } {
     let path = std.text.from_utf8_slice(req.path()) ?? return .Some(problem(400, "Invalid path"))
     let most: u64 = if std.text.ascii_lower_str(path).starts_with("$ACCOUNT_BASE/sync/") { 1048576 } else { 4096 }
     let received = req.rx.len()
@@ -333,7 +349,7 @@ priv fn account_draft_opened(config: Access, pages: std.sync.Shared<std.sync.Mut
 
 // Express knows its addresses in any letter case, the router here only as written.
 priv fn account_anycase(mut req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Outcome>
-    needs { LoginIO, std.sys.Fs, occapabilities.Idna } {
+    needs { occrypt.Crypto, LoginIO, std.sys.Fs, occapabilities.Idna } {
     let path = std.text.ascii_lower_str(std.text.from_utf8_slice(req.path()) ?? "")
     if !path.starts_with("$ACCOUNT_BASE/") || !account_hosted(config) || req.method() == http.Method.Options { return .None }
     let answer = account_serve(mut req, config, pages, .None) ?? return .None

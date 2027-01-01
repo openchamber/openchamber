@@ -6,21 +6,21 @@ priv fn store_for(config: Access) -> ocpairing.Store {
         desktop: config.desktop_embedded || desktop_window(config) }
 }
 
-priv fn owner_request(req: http.Request, config: Access) -> bool {
+priv fn owner_request(req: http.Request, config: Access) -> bool needs { occrypt.Crypto } {
     // Called only after admission, which turned away every cookie but a live one.
     let auth = req.header("authorization") ?? ""
     if auth.is_empty() || (config.open_ui && !auth.starts_with("Bearer oc_client_")) {
         return (config.open_ui || !config.ui_password.is_empty()) && (req.route_id == 22 || (req.route_id >= 33 && req.route_id <= 35) || device_route(req.route_id))
     }
-    !config.token.is_empty() && std.crypto.ct_eq(req.header("authorization") ?? "", "Bearer ${config.token}")
+    !config.token.is_empty() && occrypt.same(req.header("authorization") ?? "", "Bearer ${config.token}")
 }
 
-priv fn hub(req: http.Request, config: Access) -> Option<ocpairing.Hub> needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn hub(req: http.Request, config: Access) -> Option<ocpairing.Hub> needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     hub_bearer(req.header("authorization") ?? "", config, relayed(req,config))
 }
 
 // The same where a cookie may have won over the key.
-priv fn carried_hub(req: http.Request, fields: http.ClientHeaders, config: Access) -> Option<ocpairing.Hub> needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn carried_hub(req: http.Request, fields: http.ClientHeaders, config: Access) -> Option<ocpairing.Hub> needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if fields.get("authorization").is_none() { return .None }
     hub(req, config)
 }
@@ -47,7 +47,7 @@ priv fn machine_kept(path: str) -> Option<http.Response> {
 // name what only another machine may ask; the rest is open to it as to a
 // paired device.
 priv fn key_admission(req: http.Request, scope: Access, mut current: BrowserSession, state: ScopeState) -> http.ExchangeHeadVerdict
-    needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let first = admission(req, scope, current, false, state)
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     if req.method() == .Options || !key_read(req.route_id, path) { return move first }
@@ -117,15 +117,15 @@ priv fn device_store(config: Access) -> Option<ocpairing.Store> needs { occapabi
 
 // Every call reads the store again, so a revoked key stops at once.
 priv fn device_key(auth: str, config: Access, relay: bool = false) -> Option<ocpairing.Device>
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    if !auth.starts_with("Bearer oc_client_") || std.crypto.ct_eq(auth, "Bearer ${config.token}") { return .None }
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !auth.starts_with("Bearer oc_client_") || occrypt.same(auth, "Bearer ${config.token}") { return .None }
     let store = device_store(config)?
     try store.device(auth[7..auth.len()].clone(), relay)
 }
 
 /// The live device behind an Authorization header. Neither the owner's key nor a paired computer's counts.
 priv fn device_bearer(auth: str, config: Access, relay: bool) -> Option<str>
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     .Some(device_key(auth, config, relay)?.client_id)
 }
 
@@ -156,12 +156,12 @@ priv fn account_settling(req: http.Request, config: Access, move verdict: http.E
 }
 
 priv fn device_request(req: http.Request, config: Access) -> bool
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     device_bearer(req.header("authorization") ?? "", config, relayed(req,config)).is_some()
 }
 
 priv fn device_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
         return .Reply(problem(400, "Ambiguous credentials"))
     }
@@ -222,7 +222,7 @@ priv fn policy_refusal() -> http.Response {
 priv enum Keeper { Owner, Client(str), Nobody }
 
 priv fn keeper(req: http.Request, config: Access) -> Keeper
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if owner_request(req, config) { return .Owner }
     if device_bearer(req.header("authorization") ?? "", config, relayed(req,config)) is .Some(id) { return .Client(id) }
     if hub(req, config) is .Some(peer) { return .Client(peer.client_id) }
@@ -231,7 +231,7 @@ priv fn keeper(req: http.Request, config: Access) -> Keeper
 
 // `ended` collects the credentials whose live streams have to close.
 priv fn device_request_handle(req: http.Request, config: Access, mut ended: Vec<str>, relay: Option<str>, tunnel_owner: bool = false, lan: Vec<str> = []) -> http.Response
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, ocpairing.Native } {
+    needs { occrypt.Crypto, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, ocpairing.Native } {
     let .Some(store) = device_store(config) else { return problem(503, "Private profile unavailable") }
     let failed = problem(500, "Could not read the devices")
     let route = req.route_id
@@ -367,7 +367,7 @@ priv fn redeem_with_headers(move answer: http.Response, decision: RedeemDecision
 }
 
 priv fn pairing_request(req: http.Request, config: Access, mut rate: Rate, mut ended: Vec<str>, relay: Option<str>, tunnel_owner: bool = false, peer: str = "", lan: Vec<str> = []) -> http.Response
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, ocpairing.Native } {
+    needs { occrypt.Crypto, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, ocpairing.Native } {
     if req.route_id == 1901 { return machine_exchange(req, config, mut ended) }
     if req.route_id != 43 { return device_request_handle(req, config, mut ended, relay, tunnel_owner, lan) }
     let invalid = r#"{"error":"Invalid or expired pairing session"}"#

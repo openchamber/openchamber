@@ -1,0 +1,401 @@
+namespace ocforge
+
+// Reads on Gerrit, as gerrit/resources.ts reads them.
+pub struct GerritFound {
+    pub primary: GerritRemote
+    pub project: std.json.Value
+    pub raw: std.json.Value
+    pub request: std.json.Value
+}
+pub fn gerrit_malformed(message: str) -> Fail { Fail { message: message.clone(), kind: "provider-error" } }
+pub fn gerrit_not_found(message: str) -> Fail { Fail { message: message.clone(), status: 404, kind: "provider-error" } }
+pub fn gerrit_unauthorized(why: Fail) -> bool { why.status == 401 || why.answered() == 401 }
+pub fn gerrit_require_mapped(value: std.json.Value, message: str) -> std.json.Value fails { Fail } {
+    if gone(value) { fail gerrit_malformed(message) }
+    value.clone()
+}
+pub fn gerrit_compact_project(project: std.json.Value) -> std.json.Value {
+    obj([("id", g(project, "id")), ("owner", g(project, "owner")), ("name", g(project, "name"))])
+}
+fn gerrit_join_selector(selector: std.json.Value) -> str {
+    join_path(t(selector, "owner"), t(selector, "name"))
+}
+priv fn gerrit_primary_project(session: Session, directory: str, remote: str) -> GerritRemote needs { Host } fails { Fail } {
+    let repos = gerrit_resolve_projects(directory, session.instance.clone(), remote)?
+    if repos.is_empty() { fail gerrit_malformed("No Gerrit project found for the repository remotes") }
+    repos[0].clone()
+}
+priv fn gerrit_bound_project(session: Session, directory: str, selector: std.json.Value, remote: str, linked: bool) -> GerritRemote needs { Host } fails { Fail } {
+    if linked && truthy(selector) {
+        let owner = t(selector, "owner")
+        let name = t(selector, "name")
+        let project = join_path(owner.clone(), name.clone())
+        return GerritRemote { owner, name, project: project.clone(), repo_path: project.clone(), url: "${session.instance}/admin/repos/$project", remote_name: remote.clone() }
+    }
+    let primary = gerrit_primary_project(session, directory, remote)?
+    if truthy(selector) && gerrit_join_selector(selector) != primary.project {
+        fail gerrit_not_found("Gerrit project is outside the bound project")
+    }
+    primary
+}
+priv fn gerrit_read_default_branch(api: GerritApi, name: str) -> Option<str> needs { Host } fails { Fail } {
+    let head = gerrit_get(api, "/projects/${component(name)}/HEAD") catch { Fail { message, code, status, upstream, kind, extra, body, unapplied } => {
+        if status == 401 || kind == "invalid-token" { fail Fail { message, code, status, upstream, kind, extra, body, unapplied } }
+        return .None
+    } }
+    if is_text(head) && text(head).starts_with("refs/heads/") { return .Some(tail(text(head), 11)) }
+    .None
+}
+fn gerrit_mapped_project(primary: GerritRemote, api: GerritApi, default_branch: Option<str>) -> std.json.Value fails { Fail } {
+    let project = gerrit_map_project(primary.project.clone(), api.provider.clone(), api.origin.clone(), default_branch, .Some(primary.remote_name.clone()))
+    gerrit_require_mapped(project, "Gerrit returned an invalid project")?
+}
+pub fn gerrit_query_options(options: Vec<str>) -> Vec<(str, str)> {
+    let rows: Vec<(str, str)> = []
+    for option in options { rows.push(("o", option.clone())) }
+    rows
+}
+pub fn gerrit_read_change(api: GerritApi, name: str, number: u64, options: Vec<str>) -> std.json.Value needs { Host } fails { Fail } {
+    let raw = gerrit_get(api, gerrit_change_path(name.clone(), number), gerrit_query_options(options))?
+    if !raw.is_object() { fail gerrit_malformed("Gerrit returned another change") }
+    let raw_number = g(raw, "_number")
+    if int(raw_number) != .Some(number.to_i64()) { fail gerrit_malformed("Gerrit returned another change") }
+    let raw_project = g(raw, "project")
+    if !is_text(raw_project) || text(raw_project) != name { fail gerrit_not_found("Gerrit change $number is not in $name") }
+    raw
+}
+pub fn gerrit_require_change(raw: std.json.Value, api: GerritApi, project: std.json.Value) -> std.json.Value fails { Fail } {
+    gerrit_require_mapped(gerrit_map_change(raw, api.provider.clone(), api.origin.clone(), project), "Gerrit returned an invalid change")?
+}
+pub fn gerrit_revision_of(raw: std.json.Value, revision: str) -> str fails { Fail } {
+    if revision.is_empty() {
+        let current = g(raw, "current_revision")
+        if !is_text(current) || !gerrit_valid_sha40(text(current)) { fail gerrit_malformed("Gerrit returned a change without a current patchset") }
+        return text(current)
+    }
+    let revisions = g(raw, "revisions")
+    if !revisions.is_object() || !has(revisions, revision) {
+        fail gerrit_not_found("Gerrit change ${gerrit_js_string(g(raw, "_number"))} has no patchset $revision")
+    }
+    revision.clone()
+}
+pub fn gerrit_find_change(session: Session, directory: str, number: u64, selector: std.json.Value, remote: str, options: Vec<str>, linked: bool) -> GerritFound needs { Host } fails { Fail } {
+    let api = gerrit_api_of(session)
+    let primary = gerrit_bound_project(session, directory, selector.clone(), remote, linked)?
+    let project = gerrit_mapped_project(primary.clone(), api.clone(), .None)?
+    let raw = gerrit_read_change(api, primary.project.clone(), number, options)?
+    let request = gerrit_require_change(raw.clone(), gerrit_api_of(session), project.clone())?
+    GerritFound { primary, project, raw, request }
+}
+pub fn gerrit_read_stack(api: GerritApi, name: str, number: u64, base: str) -> Option<std.json.Value> needs { Host } fails { Fail } {
+    let path = "${gerrit_change_path(name.clone(), number)}/revisions/current/related"
+    let got = gerrit_get(api, path) catch { Fail { message, code, status, upstream, kind, extra, body, unapplied } => {
+        if status == 401 || kind == "invalid-token" { fail Fail { message, code, status, upstream, kind, extra, body, unapplied } }
+        return .None
+    } }
+    .Some(gerrit_map_related_stack(got, api.origin.clone(), name.clone(), base.clone()))
+}
+pub fn gerrit_hashtag_terms(labels: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for name in labels {
+        let escaped = ""
+        for c in name.chars() {
+            if c == '"' || c == '\\' { escaped.push_char(std.text.Char(92)) }
+            escaped.push_char(c)
+        }
+        parts.push("hashtag:\"${escaped}\"")
+    }
+    std.text.join(parts, " ")
+}
+pub fn gerrit_search_term(query: str) -> str {
+    let value = trim(query)
+    if value.is_empty() { return "" }
+    if all_digits(value.clone()) { return "change:${value}" }
+    let words: Vec<str> = []
+    let word = ""
+    for c in value.chars() {
+        let gap = c == '"' || c == '\\' || std.text.is_whitespace(c)
+        if gap {
+            if !word.is_empty() { words.push(word.clone()); word = "" }
+        } else { word.push_char(c) }
+    }
+    if !word.is_empty() { words.push(word.clone()) }
+    if words.is_empty() { return "" }
+    "message:\"${std.text.join(words, " ")}\""
+}
+fn gerrit_newest(candidates: Vec<std.json.Value>) -> std.json.Value {
+    let best = undef()
+    let stamp = ""
+    for raw in candidates {
+        let stamp_now = gerrit_js_string(g(raw, "updated"))
+        if is_undef(best) || stamp_now > stamp { best = raw.clone(); stamp = stamp_now }
+    }
+    best
+}
+fn gerrit_open_on(open: Vec<std.json.Value>, branch: str) -> std.json.Value {
+    for raw in open {
+        if is_text(g(raw, "branch")) && text(g(raw, "branch")) == branch { return raw.clone() }
+    }
+    undef()
+}
+pub fn gerrit_select_for_branch(candidates: Vec<std.json.Value>, upstream: Option<str>, default_branch: Option<str>) -> std.json.Value {
+    let open: Vec<std.json.Value> = []
+    let closed: Vec<std.json.Value> = []
+    for raw in candidates.clone() {
+        let status = g(raw, "status")
+        if is_text(status) && text(status) == "NEW" { open.push(raw.clone()) } else { closed.push(raw.clone()) }
+    }
+    if upstream is .Some(branch) && !branch.is_empty() {
+        let hit = gerrit_open_on(open.clone(), branch)
+        if !is_undef(hit) { return hit }
+    }
+    if default_branch is .Some(branch) && !branch.is_empty() {
+        let hit = gerrit_open_on(open.clone(), branch)
+        if !is_undef(hit) { return hit }
+    }
+    if open.len() == 1 { return open[0].clone() }
+    let newest_open = gerrit_newest(open)
+    if !is_undef(newest_open) { return newest_open }
+    gerrit_newest(closed)
+}
+pub fn gerrit_status(session: Session, context: Context, branch: str, force: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let _ = force
+    let api = gerrit_api_of(session)
+    let primary = gerrit_primary_project(session.clone(), context.directory.clone(), context.remote.clone())?
+    let default_branch = gerrit_read_default_branch(api.clone(), primary.project.clone())?
+    let project = gerrit_mapped_project(primary.clone(), api.clone(), default_branch.clone())?
+    let identity = gerrit_identity(api.provider.clone(), api.origin.clone())
+    let base: Vec<(str, std.json.Value)> = [("identity", identity), ("project", project.clone()), ("branch", s(branch.clone())),
+        ("resolvedRemoteName", s(primary.remote_name.clone())),
+        ("defaultBranch", if default_branch is .Some(value) { s(value) } else { .Null })]
+    let local = gerrit_read_local_revision(context.directory.clone(), branch.clone())?
+    let local_sha: std.json.Value = if local.sha is .Some(sha) { s(sha) } else { .Null }
+    let change_id = if local.change_id is .Some(id) && !id.is_empty() { id } else { "" }
+    if change_id.is_empty() {
+        let rows = base.clone()
+        rows.push(("changeRequest", .Null))
+        rows.push(("localRevision", obj([("sha", local_sha), ("changeId", .Null), ("uploadedAs", .Null)])))
+        return obj(rows)
+    }
+    let query = "change:${change_id} project:${primary.project}"
+    let rows_q: Vec<(str, str)> = [("q", query)]
+    for option in ["ALL_REVISIONS", "LABELS", "SUBMITTABLE", "DETAILED_ACCOUNTS"] { rows_q.push(("o", option.clone())) }
+    rows_q.push(("n", "10".clone()))
+    let answer = gerrit_get(api.clone(), "/changes/", rows_q)?
+    if !answer.is_array() { fail gerrit_malformed("Gerrit returned an invalid change list") }
+    let candidates: Vec<std.json.Value> = []
+    for raw in arr(answer) {
+        if !raw.is_object() { continue }
+        let project_field = gerrit_field(raw, "project")
+        let change_field = gerrit_field(raw, "change_id")
+        if is_text(project_field) && text(project_field) == primary.project && is_text(change_field) && text(change_field) == change_id { candidates.push(raw.clone()) }
+    }
+    let upstream = gerrit_read_upstream(context.directory.clone(), branch.clone(), primary.remote_name.clone())
+    let selected = gerrit_select_for_branch(candidates, upstream, default_branch)
+    if is_undef(selected) {
+        let rows = base.clone()
+        rows.push(("changeRequest", .Null))
+        rows.push(("localRevision", obj([("sha", local_sha), ("changeId", s(change_id)), ("uploadedAs", .Null)])))
+        return obj(rows)
+    }
+    let request = gerrit_require_change(selected.clone(), api.clone(), project.clone())?
+    let uploaded: std.json.Value = .Null
+    if local.sha is .Some(sha) {
+        let revisions = gerrit_field(selected, "revisions")
+        if revisions.is_object() {
+            let found = false
+            for key in names(revisions) {
+                if !found && key == sha {
+                    let revision = g(revisions, key.clone())
+                    let number = gerrit_field(revision, "_number")
+                    if int(number) is .Some(_) { uploaded = number.clone() }
+                    found = true
+                }
+            }
+        }
+    }
+    let can_merge = t(request, "state") == "open" && g(request, "mergeable").as_bool() == .Some(true)
+    let rows = base.clone()
+    rows.push(("changeRequest", request.clone()))
+    rows.push(("ci", .Null))
+    rows.push(("canMerge", b(can_merge)))
+    rows.push(("localRevision", obj([("sha", local_sha), ("changeId", s(change_id)), ("uploadedAs", uploaded)])))
+    if t(request, "state") == "open" {
+        let number = count(request, "number")
+        let base_ref = t(request, "base")
+        if gerrit_read_stack(api, primary.project.clone(), number, base_ref)? is .Some(stack) { rows.push(("stack", stack)) }
+    }
+    obj(rows)
+}
+pub fn gerrit_pulls(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } {
+    let api = gerrit_api_of(session)
+    let primary = gerrit_primary_project(session.clone(), context.directory.clone(), context.remote.clone())?
+    let project = gerrit_mapped_project(primary.clone(), api.clone(), .None)?
+    let state_term = match ask.state {
+        "open" => "status:open", "closed" => "status:closed", "merged" => "status:merged", "all" => "", _ => "status:open"
+    }
+    let people_term = match ask.people {
+        "created" => "owner:self", "assigned" => "attention:self", "reviewRequested" => "reviewer:self -owner:self", _ => ""
+    }
+    let parts: Vec<str> = ["project:${primary.project}"]
+    if !state_term.is_empty() { parts.push(state_term) }
+    if !people_term.is_empty() { parts.push(people_term) }
+    let tags = gerrit_hashtag_terms(ask.labels)
+    if !tags.is_empty() { parts.push(tags) }
+    let search = gerrit_search_term(ask.query.clone())
+    if !search.is_empty() { parts.push(search) }
+    let q = std.text.join(parts, " ")
+    let rows: Vec<(str, str)> = [("q", q)]
+    for option in ["CURRENT_REVISION", "LABELS", "SUBMITTABLE", "DETAILED_ACCOUNTS"] { rows.push(("o", option.clone())) }
+    let page = gerrit_page(api.clone(), "/changes/", rows, (ask.page - 1) * 20, 20, true)?
+    let items: Vec<std.json.Value> = []
+    for raw in page.items { items.push(gerrit_require_change(raw, api.clone(), project.clone())?) }
+    obj([("items", list(items)), ("page", n(ask.page)), ("hasMore", b(page.more))])
+}
+pub fn gerrit_upstream(session: Session, context: Context) -> std.json.Value needs { Host } fails { Fail } {
+    let api = gerrit_api_of(session)
+    let _ = gerrit_primary_project(session, context.directory.clone(), context.remote.clone())?
+    obj([("identity", gerrit_identity(api.provider, api.origin)), ("isFork", b(false)), ("upstream", .Null)])
+}
+pub fn gerrit_branches(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let api = gerrit_api_of(session)
+    let primary = gerrit_bound_project(session, context.directory.clone(), project, context.remote.clone(), false)?
+    let names: Vec<str> = []
+    let start: u64 = 0
+    loop {
+        let page = gerrit_page(api.clone(), "/projects/${component(primary.project.clone())}/branches/", [], start, 500, false)?
+        for branch in page.items {
+            let reference = gerrit_field(branch, "ref")
+            if !is_text(reference) { fail gerrit_malformed("Gerrit returned an invalid branch") }
+            if text(reference).starts_with("refs/heads/") { names.push(tail(text(reference), 11)) }
+        }
+        if !page.more { return texts(names) }
+        if start + 500 >= 2000 { fail gerrit_malformed("Gerrit project has more branches than OpenChamber reads") }
+        start += 500
+    }
+}
+pub fn gerrit_people(session: Session, context: Context, project: std.json.Value, role: str) -> std.json.Value needs { Host } fails { Fail } {
+    let _ = role
+    let api = gerrit_api_of(session)
+    let primary = gerrit_bound_project(session, context.directory.clone(), project, context.remote.clone(), false)?
+    let rows: Vec<(str, str)> = [("q", "project:${primary.project}"), ("o", "LABELS"), ("o", "DETAILED_ACCOUNTS"), ("n", "25")]
+    let changes = gerrit_get(api.clone(), "/changes/", rows)?
+    if !changes.is_array() { fail gerrit_malformed("Gerrit returned an invalid change list") }
+    let ids: Vec<str> = []
+    let items: Vec<std.json.Value> = []
+    for raw in arr(changes) {
+        let accounts: Vec<std.json.Value> = [gerrit_field(raw, "owner")]
+        let reviewers = gerrit_field(gerrit_field(raw, "reviewers"), "REVIEWER")
+        if reviewers.is_array() { for account in arr(reviewers) { accounts.push(account.clone()) } }
+        for account in accounts {
+            let user = gerrit_map_user(account, api.provider.clone(), api.origin.clone())
+            if is_undef(user) { continue }
+            let id = t(user, "id")
+            if ids.contains(id.clone()) { continue }
+            ids.push(id.clone())
+            let item_rows: Vec<(str, std.json.Value)> = [("id", s(id.clone())), ("login", g(user, "username"))]
+            let avatar = g(user, "avatarUrl")
+            if is_text(avatar) && !text(avatar).is_empty() { item_rows.push(("avatarUrl", s(text(avatar)))) }
+            items.push(obj(item_rows))
+        }
+    }
+    list(items)
+}
+pub fn gerrit_patch(session: Session, context: Context, number: u64, project: std.json.Value, revision: str) -> std.json.Value needs { Host } fails { Fail } {
+    let api = gerrit_api_of(session)
+    let options: Vec<str> = ["ALL_REVISIONS"]
+    let found = gerrit_find_change(session.clone(), context.directory.clone(), number, project, context.remote.clone(), options, context.linked)?
+    let sha = gerrit_revision_of(found.raw.clone(), revision)?
+    let path = "${gerrit_change_path(found.primary.project.clone(), number)}/revisions/$sha/patch"
+    let bytes = gerrit_base64(api, path, [])?
+    let patch = gerrit_diff_of_patch(std.text.from_utf8_lossy(bytes))
+    obj([("patch", s(patch)), ("meta", obj([("owner", s(found.primary.owner)), ("repo", s(found.primary.name)), ("number", n(number))]))])
+}
+priv fn gerrit_file_side(heard: Vec<Result<GerritGot, Fail>>, index: Option<u64>, binary: bool) -> str fails { Fail } {
+    let .Some(i) = index else { return "" }
+    let got = match heard[i].clone() { .Ok(value) => value, .Err(why) => fail why }
+    let content = gerrit_text_base64(got.value)?
+    if binary { return data_url(content)? }
+    if content.len() > 5242880 { fail err("This file is too large to show in full", "file-too-large", 413) }
+    std.text.from_utf8_lossy(content)
+}
+pub fn gerrit_file(session: Session, context: Context, ask: FileAsk) -> std.json.Value needs { Host } fails { Fail } {
+    let api = gerrit_api_of(session)
+    let options: Vec<str> = ["ALL_REVISIONS"]
+    let found = gerrit_find_change(session.clone(), context.directory.clone(), ask.number, ask.project.clone(), context.remote.clone(), options, context.linked)?
+    let sha = gerrit_revision_of(found.raw.clone(), ask.revision.clone())?
+    let prefix = "${gerrit_change_path(found.primary.project.clone(), ask.number)}/revisions/$sha/files"
+    let old_path = if ask.previous.is_empty() { ask.path.clone() } else { ask.previous.clone() }
+    let need_old = !(ask.status == "A" || ask.path == "/COMMIT_MSG")
+    let need_new = ask.status != "D"
+    let calls: Vec<GerritCall> = []
+    let old_index: Option<u64> = if need_old {
+        let idx = calls.len()
+        calls.push(GerritCall { path: "$prefix/${component(old_path)}/content", query: [("parent", "1".clone())], wants: "text" })
+        .Some(idx)
+    } else { .None }
+    let new_index: Option<u64> = if need_new {
+        let idx = calls.len()
+        calls.push(GerritCall { path: "$prefix/${component(ask.path.clone())}/content", wants: "text" })
+        .Some(idx)
+    } else { .None }
+    let heard = gerrit_many(api, calls)
+    let original = gerrit_file_side(heard.clone(), old_index, ask.binary)?
+    let modified = gerrit_file_side(heard.clone(), new_index, ask.binary)?
+    obj([("original", s(original)), ("modified", s(modified))])
+}
+pub fn gerrit_head(session: Session, context: Context, number: u64) -> std.json.Value needs { Host } fails { Fail } {
+    let options: Vec<str> = ["ALL_REVISIONS"]
+    let found = gerrit_find_change(session, context.directory.clone(), number, undef(), context.remote.clone(), options, false)?
+    let raw_rev = g(found.raw, "current_revision")
+    let head = if is_text(raw_rev) && !text(raw_rev).is_empty() { lower(text(raw_rev)) } else { "" }
+    if !gerrit_valid_sha40(head.clone()) { fail Fail { message: "Gerrit returned an invalid current patchset", code: "MALFORMED_PROVIDER_RESPONSE", kind: "provider-error" } }
+    obj([("project", gerrit_compact_project(found.project)), ("headSha", s(head)), ("headBranch", s("change-$number")), ("headOwner", g(found.project, "owner"))])
+}
+pub fn gerrit_source(session: Session, context: Context, number: u64, project: std.json.Value, expected: str, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    let selector = obj([("owner", g(project, "owner")), ("name", g(project, "name"))])
+    let options: Vec<str> = ["ALL_REVISIONS"]
+    let found = gerrit_find_change(session, context.directory.clone(), number, selector, context.remote.clone(), options, false)?
+    let head = g(found.request, "headSha")
+    let head_text = if is_text(head) { lower(text(head)) } else { "" }
+    if t(found.project, "id") != t(project, "id") || head_text != lower(expected.clone()) {
+        fail err("Change request head changed", "SOURCE_CONTROL_CHANGE_REQUEST_STALE", 409)
+    }
+    let compact = gerrit_compact_project(found.project)
+    obj([("context", context.json()), ("sourceProject", compact.clone()), ("targetProject", compact), ("classification", s("same-repository")),
+        ("headSha", s(lower(expected))), ("headRef", g(found.request, "head")), ("endpoint", g(found.project, "cloneUrl")), ("requestedRemoteName", s(remote))])
+}
+pub fn gerrit_live(session: Session, refs: Vec<std.json.Value>, issues: Vec<std.json.Value>, discussions: Vec<std.json.Value>, details: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let _ = issues
+    let _ = discussions
+    let _ = details
+    let api = gerrit_api_of(session)
+    let summaries: Vec<std.json.Value> = []
+    let start: u64 = 0
+    while start < refs.len() {
+        let end = std.num.min(refs.len(), start + 4)
+        let calls: Vec<GerritCall> = []
+        let kept: Vec<std.json.Value> = []
+        for i in start..end {
+            let ref = refs[i].clone()
+            if gone(ref) { continue }
+            let project = join_path(t(ref, "owner"), t(ref, "repo"))
+            let number = count(ref, "number")
+            let path = gerrit_change_path(project, number)
+            calls.push(GerritCall { path, query: [("o", "CURRENT_REVISION"), ("o", "SUBMITTABLE")] })
+            kept.push(ref.clone())
+        }
+        let heard = gerrit_many(api.clone(), calls)
+        for i in 0..kept.len() {
+            match heard[i].clone() {
+                .Ok(got) => {
+                    let summary = gerrit_live_summary(kept[i].clone(), got.value)
+                    if !is_undef(summary) { summaries.push(summary) }
+                },
+                .Err(why) => { if gerrit_unauthorized(why.clone()) { fail why } },
+            }
+        }
+        start = end
+    }
+    obj([("summaries", list(summaries)), ("issueSummaries", list([]))])
+}

@@ -64,7 +64,7 @@ priv fn reset_ask(login: QuotaLogin, claude: bool) -> QuotaAsk {
             ("User-Agent", "claude-cli/2.1.330 (external, cli)")] }
 }
 
-priv fn reset_marker(id: str, login: QuotaLogin, key: Vec<u8>) -> str {
+priv fn reset_marker(id: str, login: QuotaLogin, key: Vec<u8>) -> str needs { occrypt.Crypto } {
     let other = if id == "claude" { login.refresh.clone() } else { login.owner.clone() }
     let parts: Vec<str> = [id.clone(), login.key.clone(), other]
     provider_seal(key, "quota-reset:${std.json.encode(parts)}")
@@ -113,7 +113,7 @@ priv fn claude_verdict(answer: ocquota.Read, quota: std.sync.Mutex<ocquota.Regis
 
 priv fn quota_reset_use(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, zone: str) -> http.Response
-    needs { http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocusage.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { occrypt.Crypto, http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocusage.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     let id = req.param(0) ?? ""
     if ocquota.resets_refusal(id) is .Some(reply) { return json(reply.status, reply.body.clone()) }
     let spend = meta.route_id == 1298
@@ -142,7 +142,7 @@ priv fn quota_reset_use(req: http.Request, meta: http.RequestMeta, config: Acces
     if !entries.is_array() { return reset_lost(spend, .Failed) }
     let key = provider_label_key(pages)
     if key.is_empty() { return reset_lost(spend, .Failed) }
-    provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let time = machine_time()
         let job = ResetJob { spend, account, kind, model, key, at: ocquota.At { ms: time, offset: ocusage.offset(zone, time.to_i64()) } }
         if claude { claude_reset(job, claude_login(config, entries), quota) { ask => quota_send(ask, ask.ms, config) } }
@@ -163,7 +163,7 @@ priv fn reset_changed(name: str) -> http.Response {
     reset_refused("The $name sign-in changed since usage was read. Refresh usage and try again.")
 }
 
-priv fn codex_reset(job: ResetJob, stored: QuotaLogin, cli: QuotaLogin, ask: QuotaAsk -> QuotaHeard) -> http.Response needs { std.sys.Random } {
+priv fn codex_reset(job: ResetJob, stored: QuotaLogin, cli: QuotaLogin, ask: QuotaAsk -> QuotaHeard) -> http.Response needs { occrypt.Crypto, std.sys.Random } {
     if stored.key.is_empty() { return reset_error(400, "NOT_CONFIGURED", "Not configured") }
     let login = stored.clone()
     let usage = ask(reset_ask(login, false)).read
@@ -192,7 +192,7 @@ priv fn codex_reset(job: ResetJob, stored: QuotaLogin, cli: QuotaLogin, ask: Quo
         }
         return json(200, ocquota.reset_list("codex", marker, doc, inventory, job.at))
     }
-    if !std.crypto.ct_eq(job.account, marker) { return reset_changed("Codex") }
+    if !occrypt.same(job.account, marker) { return reset_changed("Codex") }
     let fresh = memory_uuid()
     if fresh.is_empty() { return reset_lost(true, .Failed) }
     next.url = "$CREDITS_URL/consume"
@@ -202,13 +202,13 @@ priv fn codex_reset(job: ResetJob, stored: QuotaLogin, cli: QuotaLogin, ask: Quo
 }
 
 priv fn claude_reset(job: ResetJob, login: QuotaLogin, quota: std.sync.Mutex<ocquota.Registry>, ask: QuotaAsk -> QuotaHeard)
-    -> http.Response needs { std.sys.Random, std.sys.Clock } {
+    -> http.Response needs { occrypt.Crypto, std.sys.Random, std.sys.Clock } {
     if login.key.is_empty() { return reset_error(400, "NOT_CONFIGURED", "Not configured") }
     if login.expires > 0.0 && login.expires <= job.at.ms.to_f64() {
         return reset_told(if login.refresh.is_empty() { CLAUDE_GONE.clone() } else { "Claude access token expired. Send a Claude message to renew it." })
     }
     let marker = reset_marker("claude", login, job.key)
-    if job.spend && !std.crypto.ct_eq(job.account, marker) { return reset_changed("Claude") }
+    if job.spend && !occrypt.same(job.account, marker) { return reset_changed("Claude") }
     let next = reset_ask(login, true)
     let token = quota_mark(login.key)
     let kept = if job.spend { Option<str>.None } else { quota.with { mut r => r.kept_resets(marker, job.at.ms) } }

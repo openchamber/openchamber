@@ -137,9 +137,9 @@ func (r *acctRuntime) session(o *loginOwner, e *acctEntry, lease *acctLease) *lo
 // What the setup of another machine asks: enrolment-claim.ts and provision.ts.
 func (r *acctRuntime) inner(c acctCall) any {
 	var q struct {
-		Account, From, To, Nonce string
-		NS, ID, Attachment       string
-		Wire                     json.RawMessage
+		Account, From, To, Nonce    string
+		NS, ID, Attachment, Project string
+		Wire                        json.RawMessage
 	}
 	json.Unmarshal([]byte(c.Body), &q)
 	switch c.Path {
@@ -147,6 +147,8 @@ func (r *acctRuntime) inner(c acctCall) any {
 		r.answered([]byte(c.Body))
 	case "edited":
 		r.syncChanged(q.NS, true)
+	case "task-deleted":
+		r.taskDeleted(q.Project, q.ID)
 	case "open-draft":
 		return r.openDraft(q.ID, q.Attachment)
 	case "waiting":

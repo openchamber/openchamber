@@ -27,7 +27,7 @@ priv fn account_push_clear(config: Access, payload: std.json.Value) needs { Acco
 }
 
 // Which account device each signed-in device is.
-priv fn account_by_session(config: Access) -> std.json.Value needs { std.sys.Fs, std.os.Libc, ocpairing.Native, occapabilities.Idna, std.sys.Clock } {
+priv fn account_by_session(config: Access) -> std.json.Value needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, ocpairing.Native, occapabilities.Idna, std.sys.Clock } {
     let out = std.json.object()
     if device_store(config) is .Some(store) {
         for client in store.clients() ?? [] {

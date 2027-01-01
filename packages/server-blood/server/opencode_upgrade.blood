@@ -24,7 +24,7 @@ priv fn program_run(program: str, args: Vec<str>, env: Vec<str>, cwd: str, wait_
 
 // Puts the release of OpenCode 2 into the home of the user with its own installer. Returns the program, empty when that failed.
 priv fn opencode_install(config: Access) -> str
-    needs { FetchNative, occapabilities.Idna, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    needs { FetchNative, occapabilities.Idna, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.os.Libc } {
     let home = config.options.home.clone()
     if (std.os.target() is .Windows) || home.is_empty() { return "" }
     let dir = "$home/.opencode/bin"
@@ -42,7 +42,7 @@ priv fn opencode_install(config: Access) -> str
 }
 
 priv fn opencode_install_in(config: Access, dir: str, work: str) -> Option<str>
-    needs { FetchNative, occapabilities.Idna, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    needs { FetchNative, occapabilities.Idna, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.os.Libc } {
     let (status, text) = npm_fetch(config, "https://registry.npmjs.org/@opencode%2Fcli/latest", "", "*/*", 15000)
     let version = field_text(std.json.Value.parse(text) ?? .Null, "version")
     if status < 200 || status >= 300 || !version.starts_with("2.") || !update_plain(version) { return .Some("") }
@@ -88,7 +88,7 @@ priv fn opencode_renewed(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool 
 }
 
 priv layer OpencodeUpdates(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, binary: str): UpdateInstaller
-    needs { FetchNative, occapabilities.Idna, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    needs { FetchNative, occapabilities.Idna, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.os.Libc } {
     fn run(args: Vec<str>) -> str {
         if args == ["opencode", "upgrade"] {
             if program_run(binary, ["upgrade"], program_env(config, binary), config.options.home, 3600000) { return "" }
@@ -123,7 +123,7 @@ priv fn opencode_update_shared(pages: std.sync.Shared<std.sync.Mutex<Pages>>, ke
 }
 
 priv fn opencode_upgrade(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { FetchNative, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    needs { FetchNative, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.os.Libc } {
     let route = req.route_id
     if route == 807 && opencode_portless(config, pages) { return json(500, r#"{"available":null,"error":"OpenCode port is not available"}"#) }
     let host = UpdateRuntime { version: config.version.clone(), installation: "external" }

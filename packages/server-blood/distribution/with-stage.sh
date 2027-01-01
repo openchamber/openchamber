@@ -49,6 +49,12 @@ if (( ${#tools[@]} )); then
 fi
 oc_scratch oc-wave
 mkdir "$oc_root"/{home,tmp,work}
+if [[ -d $inputs/blood/pkgs ]]; then
+  # Older kits have no AWS-LC. The build below has no network, so get it here.
+  case $(uname -m) in aarch64) awslc=linux-arm64 ;; *) awslc=linux-x64 ;; esac
+  bash "$(dirname "$0")/awslc.sh" "$oc_root/awslc" "$awslc" "$inputs/blood/pkgs"
+  tools+=(--ro-bind "$oc_root/awslc" /awslc --setenv OC_AWSLC /awslc)
+fi
 out=$(mktemp -d /tmp/opencode/oc-output.XXXXXXXX)
 echo "Output: $out" >&2
 if $keep; then
