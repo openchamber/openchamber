@@ -53,7 +53,7 @@ priv fn ext_folders(config: Access, value: std.json.Value) -> Option<Vec<str>> {
     .Some(out)
 }
 
-priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>, env: std.sys.EnvMap, linear_config: str, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>, env: std.sys.EnvMap, linear_config: str, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>) -> http.Response
     needs { occrypt.Crypto, tls.Tls, http.SseHub, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, ImageData, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, occapabilities.Idna } {
     if !call_live(pages, meta) && !ext_free(meta.route_id) { return problem(401, "Authentication required") }
     let id = ""
@@ -63,7 +63,7 @@ priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, p
     provide { ExtHost(config, pages, env), ExtWire(config, pages, linear_config) } {
         match meta.route_id {
             360 | 362 | 363 | 367 | 372 | 374 | 378 | 381 | 382 => ext_auth(req, meta.route_id, config, pages, id, body),
-            340 => ext_remove(config, pages, id),
+            340 => ext_remove(config, pages, reports, id),
             341 => ext_granted_file(req, config, pages, id),
             342 => ext_catalog(config, pages),
             343 => ext_own_file(req, config, pages, id),
@@ -257,9 +257,7 @@ priv fn ext_clone(url: str, name: str, identity: str, staging: str) -> str needs
     let .Some(ran) = ocext.Host.git_network(url, identity, args, 60000) else { return "clone-failed" }
     if ran.ok { return "" }
     ocext.Host.warn("[guests] git network command failed")
-    let low = std.text.ascii_lower_str(ran.err)
-    for mark in ["authentication failed", "could not read username", "could not read password", "invalid username or password", "invalid username or token",
-        "http basic: access denied", "permission denied (publickey"] { if low.contains(mark) { return "clone-auth-failed" } }
+    if ocext.auth_failure(ran.err) { return "clone-auth-failed" }
     "clone-failed"
 }
 
@@ -285,7 +283,7 @@ priv fn ext_copy(bytes: [u8]) -> Vec<u8> {
     std.bytes.Bytes.into_vec(move out)
 }
 
-priv fn ext_remove(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> http.Response
+priv fn ext_remove(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, id: str) -> http.Response
     needs { ocextauth.Wire, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let broken = ext_failed("Failed to uninstall guest")
     if !ocext.panel_id(id) { return problem(404, "not-found") }
@@ -301,8 +299,10 @@ priv fn ext_remove(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     ext_hold(pages, "instructions")
     let _ = ocextwork.instructions_remove(config.profile.path, id)
     ext_release(pages, "instructions")
-    pages.with_mutex { mut p => p.extensions.channels.removed.push(id.clone()); p.forge.gone.push((id.clone(), true)) }
+    pages.with_mutex { mut p => p.forge.gone.push((id.clone(), true)) }
     ext_deactivated(pages, id)
+    // Who installs another extension under this name must not get the account of the old one.
+    if reports.with_mutex({ mut state => state.channels.deactivate(id, true).status }) != 200 { return broken }
     http.Response { status: 204, content_type: "", headers: "", body: .Text("") }
 }
 
@@ -356,7 +356,7 @@ priv fn ext_check_updates(config: Access, pages: std.sync.Shared<std.sync.Mutex<
         }
         let version = ocext.text(guest, "version")
         let saved = pages.with_mutex { mut p => ext_checked(p, id) }
-        if !force && saved is .Some(last) && last.version == version && now - last.at < 3600000 { continue }
+        if !force && saved is .Some(last) && last.version == version && std.u64.saturating_sub(now, last.at) < 3600000 { continue }
         let found = ocext.check_update(place, guest)
         if !ocext.checkout_unchanged(place, guest) {
             pages.with_mutex { mut p => p.extensions.memory.forget() }

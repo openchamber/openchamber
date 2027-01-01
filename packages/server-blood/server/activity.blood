@@ -1,10 +1,15 @@
 namespace server
 
+priv const CHAT_EDITS: str = "session.created session.forked session.renamed session.metadata.updated session.moved session.archived session.unarchived session.deleted"
+
 // Returns what windows should hear after the event itself.
 priv fn observe_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: std.json.Value) -> ocsync.Notices needs { std.sys.Clock, http.SseHub } {
     let id = field_text(payload.get("data") ?? .Null,"sessionID")
     pages.with_mutex { mut p =>
         let now = machine_time()
+        let kind = field_text(payload, "type")
+        if CHAT_EDITS.split(" ").contains(kind) { p.chat_edits += 1 }
+        if kind == "credential.updated" || kind == "credential.switched" { p.login_edits += 1 }
         lead_sleep_event(mut p.lead_sleep, payload, now)
         let stream = p.activity.stream()
         let before = p.activity.live(id, now)
