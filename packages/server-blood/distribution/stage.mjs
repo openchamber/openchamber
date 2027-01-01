@@ -192,6 +192,9 @@ case "$0" in */*) bindir=\${0%/*} ;; *) bindir=. ;; esac
 base=$(CDPATH= cd -P -- "$bindir/.." && pwd -P)
 case "$base" in *:*|*\\;*|*\\$*) echo 'Unsupported loader path' >&2; exit 1 ;; esac
 if [ -z "\${OPENCHAMBER_UPDATE_OWNER:-}" ] && [ -z "\${OPENCHAMBER_HANDOFF:-}" ]; then
+  # The server needs its own libraries. Programs of the person get theirs back.
+  # An owner starts this script again with the libraries of a release, so the first answer stays.
+  export OPENCHAMBER_LOCAL_LIBRARY_PATH="\${OPENCHAMBER_LOCAL_LIBRARY_PATH-\${LD_LIBRARY_PATH:-}}"
   case "$base" in
     */lib/node_modules/@openchamber/web/node_modules/@openchamber/web-linux-*)
       if [ "\${OPENCHAMBER_GLOBAL_NPM:-}" = 1 ]; then

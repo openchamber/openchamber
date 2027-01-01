@@ -60,6 +60,12 @@ pub fn private_name(name: str) -> bool {
     key.starts_with("OPENCHAMBER_LOCAL_") || own.contains(key)
 }
 
+// The library path of the person, which the launcher replaced with the one of this server.
+pub fn library_path(vars: Vec<(str, str)>) -> str {
+    for (name, value) in vars { if name == "OPENCHAMBER_LOCAL_LIBRARY_PATH" { return value.clone() } }
+    ""
+}
+
 /// What a terminal inherits from the server before any project variable.
 pub fn host_env() -> Vec<(str, str)> needs { std.sys.Env } {
     let env: Vec<(str, str)> = []
@@ -70,6 +76,8 @@ pub fn host_env() -> Vec<(str, str)> needs { std.sys.Env } {
         if std.text.ascii_upper_str(name) == "PATH" || name == "OPENCHAMBER_TERMINAL_PATH" { continue }
         env.push((name.clone(), value.clone()))
     }
+    let libraries = library_path(std.sys.Env.vars())
+    if !libraries.is_empty() && !std.os.windows() { env.push(("LD_LIBRARY_PATH", libraries)) }
     let path = std.sys.Env.var_non_empty("PATH") ?? (if std.os.windows() { "" } else { "/usr/bin:/bin" })
     env.push(("PATH", std.sys.Env.var_non_empty("OPENCHAMBER_TERMINAL_PATH") ?? path))
     env

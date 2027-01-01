@@ -137,7 +137,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     let upload_max = upload_limit(std.sys.Env.var("OPENCHAMBER_FS_UPLOAD_MAX_BYTES") ?? "")
     let rules = web_rules(config)
     let upload_rules = web_rules(config)
-    provide { Managed(children), Routes(rules, version, config, blocked, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), EnvironmentWorker(config, pages, reg), WebWork(rules), http.WorkerLane.FromPool(pool), http.LiteralLookup, http.PipeLane.Live(http.PipeConfig { client }), MovePipe(config), Projected(pages, config), Squeezed(pages, rules) } {
+    // Addresses resolve to themselves, names through the system, as with fetch of the old server.
+    provide { Managed(children), Routes(rules, version, config, blocked, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), EnvironmentWorker(config, pages, reg), WebWork(rules), http.WorkerLane.FromPool(pool), http.DnsLookup, http.PipeLane.Live(http.PipeConfig { client }), MovePipe(config), Projected(pages, config), Squeezed(pages, rules) } {
         let share_stop = std.sync.Channel.new<u8>(1)
         defer share_stop.release()
         scope {
@@ -704,7 +705,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                     // A standalone proxy setting never attests an instance.
                     config.upstream = 0
                     config.upstream_auth = ""
-                    provide { ocrepo.Native, FetchNative, ocorchestrator.Native, ocsquad.Files, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocruntimebinding.Wire, ocsessionmembership.Wire, ocunlockedsource.Wire, ocprincipal.Native, CoreChannel, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+                    provide { ocrepo.Native, FetchNative, ocorchestrator.Native, ocsquad.Files, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocruntimebinding.Wire, ocsessionmembership.Wire, ocunlockedsource.Wire, ocprincipal.Native, CoreChannel, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
                         if ochandoff.has_managed_host() && (LaunchImage.check(1) != 1 || LaunchImage.delivery_attach() != 1) { return startup_refused("managed host") }
                         if !attach_account_prompt() || !owned_binding_attach() { return startup_refused("runtime binding") }
                         if ochandoff.has_unlock() && (!ochandoff.has_binding() ||
@@ -726,7 +727,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
             if !requested_profile.is_empty() && (!standalone_profile(requested_profile) ||
                 supervised_paths(requested_profile, config.root).is_some()) { return startup_refused("supervised profile") }
             startup_data_migrate(config)
-            let opened = provide { http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { external_open(mut config) }
+            let opened = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { external_open(mut config) }
             if !opened {
                 std.sys.Stdio.eprintln("External OpenCode requires an allowed HTTP(S) origin with an explicit port or skip-start with OPENCODE_PORT")
                 return 78
@@ -796,7 +797,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                 plugin.hostname = config.opencode_hostname.clone()
                 launch_place(config, mut plugin)
                 if !team_plugin(config,mut plugin) { return 78 }
-                let shared_news = provide { http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { ext_first_share(config) }
+                let shared_news = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { ext_first_share(config) }
                 let .Some(switches) = switch_install(config, shared_news) else {
                     std.sys.Stdio.eprintln("Plugin switches could not be prepared")
                     return 78
@@ -804,7 +805,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                 shortage = watch_launch(mut plugin)
                 let share = shared_wanted(config) && !config.opencode_nowhere && config.opencode_port == 0
                 let mark = if share || config.opencode_binary.is_empty() || !program.error.is_empty() { "" } else { opencode_mark(config, config.opencode_binary, plugin, switches) }
-                let group = provide { ocprocess.Native, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+                let group = provide { ocprocess.Native, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
                     match move opencode_recover(mut config, mark) {
                         .Ok(left) => move left,
                         .Err(reason) => { std.sys.Stdio.eprintln(reason); return 78 },
@@ -881,7 +882,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                 provide { ocorchestrator.Native } { orchestrator_stop(move db, timer) }
                 let _ = timer.into_inner()
             }
-            provide { GuestFiles, AutomationVM, ocorchestrator.Native, ocsquad.Files, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, ocpasskey.Native, ocuisecret.Native, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            provide { GuestFiles, AutomationVM, ocorchestrator.Native, ocsquad.Files, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, ocpasskey.Native, ocuisecret.Native, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
                 if pending_web is .Some(pending) && !durable_reconcile(config,pending) {
                     std.sys.Stdio.eprintln("Profile unavailable: check and finish the message queue in web before switching servers")
                     return 78
