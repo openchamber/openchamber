@@ -152,8 +152,32 @@ priv fn refs_js_string(value: std.json.Value) -> str {
     "[object Object]"
 }
 
+// Each unfinished integration has its own journal, so two pairs of branches can wait for their conflicts at once.
+priv fn refs_journals(parent: str, key: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    for entry in std.sys.Fs.list(parent) ?? return found {
+        if entry.name.starts_with("openchamber-integrate-$key") && entry.name.ends_with(".json") { found.push("$parent/${entry.name}") }
+    }
+    found
+}
+
+// The journal a request means: the same pair of branches for a run, the same temporary checkout for the rest.
+priv fn refs_journal(op: ocgitrefs.Operation, body: std.json.Value, parent: str, key: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let ask = body.get(if op is .Run { "plan" } else { "state" }) ?? .Null
+    for file in refs_journals(parent, key) {
+        let saved = (std.json.Value.parse(repo_text(file) ?? continue) ?? continue).get("state") ?? continue
+        let same = if op is .Run {
+            refs_js_string(ask.get("sourceBranch") ?? .Null).trim() == field_text(saved, "sourceBranch") &&
+                refs_js_string(ask.get("targetBranch") ?? .Null).trim() == field_text(saved, "targetBranch")
+        } else { field_text(ask, "tempWorktreePath") == field_text(saved, "tempWorktreePath") }
+        if same { return file.clone() }
+    }
+    let pair = "${refs_js_string(ask.get("sourceBranch") ?? .Null).trim()}\0${refs_js_string(ask.get("targetBranch") ?? .Null).trim()}"
+    "$parent/openchamber-integrate-$key-${std.enc.hex_32(std.crypto.sha256(pair))[0..16]}.json"
+}
+
 priv fn refs_apply(bound: ocrepo.Checkout, body: std.json.Value, config: Access, home: str, meta: http.RequestMeta,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64) -> http.Response
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64, chosen: str = "") -> http.Response
     needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env } {
     if meta.route_id == 391 {
         let remote = refs_js_string(body.get("remote") ?? .Null).trim()
@@ -185,10 +209,24 @@ priv fn refs_apply(bound: ocrepo.Checkout, body: std.json.Value, config: Access,
     if !details && path != config.root { return problem(403, "Directory not authorized") }
     let key = std.enc.hex_32(std.crypto.sha256(bound.common_dir))
     let temp_parent = "$home/.config/openchamber/tmp"
-    let journal = "$temp_parent/openchamber-integrate-$key.json"
+    if op is .Conflicts && chosen.is_empty() {
+        let files = refs_journals(temp_parent, key)
+        if files.len() > 1 {
+            let rows: Vec<str> = []
+            for file in files {
+                let one = refs_apply(bound, body, config, home, meta, pages, deadline, file)
+                let text = std.text.from_utf8_lossy(one.body.as_bytes())
+                if one.status != 200 { return one }
+                if text.len() > 2 { rows.push(text[1..text.len() - 1].clone()) }
+            }
+            return json(200, "[${std.text.join(rows, ",")}]")
+        }
+    }
+    let journal = if !chosen.is_empty() { chosen.clone() } else if op is .Conflicts { refs_journals(temp_parent, key).get_cloned(0) ?? "$temp_parent/openchamber-integrate-$key.json" }
+        else { refs_journal(op, body, temp_parent, key) }
     let marker = "$journal.owner"
     let ctx = ocgitrefs.Context { checkout: bound.clone(), directory: path.clone(), journal: journal.clone(),
-        now_iso: std.time.format_rfc3339(std.sys.Clock.wall()),
+        now_iso: context_iso(machine_time().to_f64()) ?? "",
         release_allowed: !config.managed && config.upstream == 0 && config.upstream_auth.is_empty() }
     let changed = problem(409, "Integration checkout changed")
     ctx.provenance_pin = refs_provenance(config,bound,.None) ?? return contributor_error()

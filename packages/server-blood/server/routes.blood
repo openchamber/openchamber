@@ -1087,7 +1087,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         if quota_kept(_meta.route_id, status) { head.headers.remove("cache-control") }
         if _meta.route_id == 220 && status == 200 { head.headers.set("cache-control", "no-store") ?? () }
-        if _meta.route_id == 25 { head.headers.set("cache-control", "no-store, no-transform") ?? () }
+        if _meta.route_id == 25 && status == 200 { head.headers.set("cache-control", "no-store, no-transform") ?? () }
         if plugin_config_route(_meta.route_id) { head.headers.set("cache-control", "no-store") ?? () }
         if !forward_proxy(_meta.route_id) && (head.headers.get("content-type") ?? "").starts_with("text/event-stream") {
             head.headers.set("cache-control", "no-cache, no-transform") ?? ()

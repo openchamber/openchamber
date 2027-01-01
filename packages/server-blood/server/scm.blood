@@ -260,7 +260,7 @@ priv fn scm_checkout_bound(config: Access, b: ScmBinding, origin: str) -> bool
     let dir = checkout.common_dir
     if checkout.git_dir != dir || dir != "${config.root}/.git" || !repo_missing("$dir/config.worktree") { return false }
     if contributor_repository(dir,config.profile.path) != .Some(b.repositoryId.clone()) { return false }
-    let urls = fetch_config(repo_text("$dir/config") ?? return false) ?? return false
+    let urls = fetch_config(repo_file("$dir/config") ?? return false) ?? return false
     let url = "$origin/${b.owner}/${b.repo}.git"
     if urls.len() != 1 || urls.lookup("origin") != .Some(url.clone()) { return false }
     let hash = fetch_digest(url)

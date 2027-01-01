@@ -10,6 +10,6 @@ export type Step = {
   until?: { field: string; in: Json[] };
   keep?: Record<string, string>;
 };
-export type Scene = { id: string; repo: string; steps: Step[]; open?: false };
+export type Scene = { id: string; repo: string; steps: Step[]; open?: false; live?: true };
 export type CanonEntry = { repo: string; before?: Step[]; query?: Record<string, string>; body?: Json };
 export type Canon = Record<string, CanonEntry>;

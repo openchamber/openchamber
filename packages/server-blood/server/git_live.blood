@@ -116,15 +116,6 @@ priv fn git_binding_scope(original: Access) -> Access needs { std.sys.Fs, std.os
     config
 }
 
-priv fn git_network_granted(config: Access, a: ocgitnet.Authority) -> bool {
-    if config.git_group_access || config.durable.home.is_empty() { return true }
-    if a.target.mode != "managed" { return !config.git_live.metadata_only && a.endpoint == config.git_live.url }
-    let limit = config.git_live.managed_limit
-    config.git_writes && config.git_store && config.durable.profile.path == config.profile.path &&
-        a.target.binding > 0 && !a.credential_id.is_empty() && (limit.is_empty() || limit == a.endpoint) &&
-        (a.endpoint.starts_with("https://") || git_ssh_endpoint(a.endpoint))
-}
-
 priv fn git_current(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
     let grant = config.git_live
     !grant.pin.is_empty() && valid_profile(config) && git_grant_pin(config) == grant.pin &&

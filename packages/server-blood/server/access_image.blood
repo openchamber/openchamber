@@ -65,6 +65,8 @@ priv struct Access {
     git_group_access: bool = false,
     // The open project of a request outside the launch folder.
     git_primary: str = "",
+    // The folder a Git request named, when `root` is the checkout around it.
+    git_from: str = "",
     session_tree_root: Profile = Profile {},
     git_empty: bool = false,
     git_destination: str = "",
@@ -607,7 +609,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return machine_action_admit(req, config, fields, valid, device || session.keyed.is_some())
     }
     if view_admit(req, config, fields, valid, device || session.keyed.is_some()) is .Some(verdict) { return verdict }
-    if node_background(req.route_id) && !file_here(req, config) && !valid && carried_hub(req, fields, config).is_some() {
+    if node_background(req.route_id) && !git_group_route(req.route_id) && !file_here(req, config) && !valid && carried_hub(req, fields, config).is_some() {
         if !node_background_allowed(req,config) { return .Reply(transit()) }
         return .Proceed
     }

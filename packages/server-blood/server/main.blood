@@ -30,6 +30,8 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     defer transfers.release()
     let repositories = git_pool(2)?
     defer repositories.release()
+    let checkouts = git_pool(16)?
+    defer checkouts.release()
     let cancels = git_pool(4)?
     defer cancels.release()
     let voices = git_pool(4)?
@@ -142,6 +144,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
             let readings = fork { usage.run() }
             let git_transfers = fork { transfers.run() }
             let git_repositories = fork { repositories.run() }
+            let git_checkouts = fork { checkouts.run() }
             let git_cancels = fork { cancels.run() }
             let github_env = so_cli_env()
             let github = fork {
@@ -188,7 +191,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                     bells_rest(bells,.Children,links.with_mutex({ mut owner => owner.index.idle(std.sys.Clock.now() / 1000000) }),25000000)
                 }
             }
-            let stopper = fork { git_stop_loop(line, handle, queue, bells) }
+            let stopper = fork { git_stop_loop(line, handle, queue, bells, pages) }
             let refresh = fork {
                 let baseline = if valid_profile(config) { octhemes.fingerprint(config.profile.path) } else { "" }
                 let settings_watch = SettingsWatch {}
@@ -357,6 +360,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 pool.close()
                 transfers.close()
                 repositories.close()
+                checkouts.close()
                 cancels.close()
                 voices.close()
                 forwards.close()
@@ -366,6 +370,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 stop_models()
                 slow.close()
                 FetchNative.git_stop()
+                net_stop_all(pages)
                 pages.with_mutex { mut p =>
                     p.dispatch_closed = true
                     p.opencode.stopped = true
@@ -418,6 +423,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 std.tasks.Task.join_ok<()>(move readings)
                 std.tasks.Task.join_ok<()>(move git_transfers)
                 std.tasks.Task.join_ok<()>(move git_repositories)
+                std.tasks.Task.join_ok<()>(move git_checkouts)
                 std.tasks.Task.join_ok<()>(move git_cancels)
                 std.tasks.Task.join_ok<()>(move speaking)
                 std.tasks.Task.join_ok<()>(move forward_workers)
@@ -427,7 +433,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 pages.with_mutex { mut p => warming_stop(mut p.warming, config) }
             }
             provide { GitLane(calls,.Control) } { provide { GitLane(forwards,.Forward) } { provide { GitLane(voices,.Speech) } { provide { GitLane(transfers,.Network) } {
-                provide { GitLane(repositories,.Repository) } {
+                provide { GitLane(repositories,.Repository) } { provide { GitLane(checkouts,.Worktree) } {
                     provide { GitLane(cancels,.Cancel) } { provide { GitLane(usage,.Usage) } {
                         provide { HubLane(desk,hub_ready,bells) } { provide { WaitLane(line,handle), WaitHead(line) } {
                             provide { BrowserLane(config,pages) } {
@@ -449,7 +455,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                             }
                         } }
                     } }
-                }
+                } }
             } } } }
         }
     }

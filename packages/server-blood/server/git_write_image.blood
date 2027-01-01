@@ -3,7 +3,6 @@ namespace server
 priv shareable extern service IndexProcess {
     fn session_tree(root: std.ffi.CStr, path: std.ffi.CStr, branch: std.ffi.CStr, expected: std.ffi.CStr, mut oid: [u8]) -> i32 = "ocindex_session_tree"
     fn session_clean(root: std.ffi.CStr) -> i32 = "ocindex_session_clean"
-    fn tree_config(text: std.ffi.CStr, common: i32) -> i32 = "ocindex_tree_config"
     fn new(home: std.ffi.CStr) -> Option<std.ffi.MutPtr<u8>> = "ocindex_new"
     fn start(p: std.ffi.MutPtr<u8>, root: std.ffi.CStr, args: [u8], input: [u8], temporary: i32, author: [u8], tree: i32, identity: i32, extra: [u8]) -> i32 = "ocindex_start"
     fn step(p: std.ffi.MutPtr<u8>) -> i32 = "ocindex_step"
@@ -43,7 +42,7 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
         std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
     }
     if !repo_live(config, meta, pages) || repo_bind(config.root) != .Some(checkout.clone()) ||
-        directory(home).is_empty() || !repo_config("$home/.gitconfig") { return problem(409, "Checkout changed") }
+        directory(home).is_empty() { return problem(409, "Checkout changed") }
     let .Run(bound) = q.begin(ticket, config.root) else { return problem(409, "Checkout changed") }
     pending = false
     let result = problem(500, "Git operation failed")
@@ -55,7 +54,7 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
         provide { std.mem.Arena } {
             if (try std.ffi.CStr.from_str(home)) is .Ok(value) {
                 if IndexProcess.new(value) is .Some(p) {
-                    let reply = ocgitindex.apply(bound, config.root, op, body) { cmd =>
+                    let reply = ocgitindex.apply(bound, git_start(config), op, body) { cmd =>
                         git_command(p, cmd, bound, config, meta, pages, deadline)
                     }
                     if IndexProcess.free(p) != 0 { result = repo_result(move reply) }
@@ -65,7 +64,7 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
     }
     // No status cache. Read HEAD, index and working tree after reaping,
     // including failed hooks and interrupted operations. Fail closed if lost.
-    if repo_bind(config.root) != .Some(bound.clone()) || ocgit.status(config.root, false).code != 200 ||
+    if repo_bind(config.root) != .Some(bound.clone()) || (!ocrepo.bare(bound) && ocgit.status(config.root, false).code != 200) ||
         !q.finish(ticket) { return problem(500, "Git index state unavailable") }
     move result
 }
@@ -175,19 +174,20 @@ priv fn integrate_git_failed(path: str, args: str, detail: str) -> str {
     "Command failed: git -C $path $args\n${detail.trim()}"
 }
 
-priv fn write_dir_target(raw: str) -> str needs { std.sys.Fs } {
+// The old server knows "~" in most folders, which then needs the home folder here.
+priv fn write_dir_target(raw: str, home: str = "") -> str needs { std.sys.Fs } {
     let trimmed = raw.trim()
+    if !home.is_empty() && (trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\")) {
+        trimmed = if trimmed.len() > 2 { "$home/${trimmed[2..trimmed.len()]}" } else { home.clone() }
+    }
     if trimmed.starts_with("/") { return std.path.normalize(trimmed.clone()) }
     let cwd = std.sys.Fs.resolve("/proc/self/cwd") ?? "/"
     std.path.normalize(std.path.join(cwd, trimmed.clone()))
 }
 
 priv fn write_dir_error(target: str) -> str needs { std.sys.Fs, std.os.Libc } {
-    if directory(target).is_empty() {
-        let st = std.os.lstat(target) catch { _ => return "fatal: cannot change to '$target': No such file or directory\n" }
-        if std.sys.stat_meta(st).kind != .Dir { return "fatal: cannot change to '$target': Not a directory\n" }
-    }
-    "fatal: not a git repository (or any parent up to mount point /)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n"
+    let fault = git_folder_fault(target)
+    if fault.is_empty() { GIT_NO_TREE } else { fault }
 }
 
 priv fn legacy_git_error(route: u32, message: str) -> http.Response {
@@ -229,8 +229,10 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
             } else if trimmed.is_empty() {
                 return legacy_git_error(meta.route_id, "Git directory is required")
             }
-            target_dir = write_dir_target(query_dir)
-            if repo_bind(target_dir) is .None {
+            target_dir = repo_around(write_dir_target(query_dir, config.options.home))
+            let found = repo_bind(target_dir)
+            if found is .Some(co) { if ocrepo.bare(co) && req.route_id != 253 { return legacy_git_error(meta.route_id, GIT_NO_TREE) } }
+            if found is .None {
                 if meta.route_id == 248 { return json(409, r#"{"error":"HEAD is not on a branch","code":"DETACHED_HEAD"}"#) }
                 return legacy_git_error(meta.route_id, write_dir_error(target_dir))
             }
@@ -255,11 +257,11 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         let seen: u32 = 0
         let dir: str = ""
         for (key, value) in query { if key == "directory" { seen += 1; dir = value.clone() } }
-        if seen != 1 || dir.is_empty() { return problem(400, "directory parameter is required") }
-        selected = dir.clone()
+        if seen != 1 || dir.is_empty() || (worktree_git_route(meta.route_id) && dir.trim().is_empty()) { return problem(400, "directory parameter is required") }
+        selected = if git_named(config, dir) { config.root.clone() } else { dir.clone() }
     } else if !integrate && !legacy_write {
         for (key, value) in query {
-            if key != "directory" || query.len() != 1 || (!lifecycle && value != config.root) { return problem(403, "Directory not authorized") }
+            if key != "directory" || query.len() != 1 || (!lifecycle && !git_named(config, value)) { return problem(403, "Directory not authorized") }
             selected = value.clone()
         }
     }
@@ -288,7 +290,7 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         if remote.is_empty() { return problem(400, "remote is required") }
         if remote == "origin" { return problem(500, "Cannot remove origin remote") }
         if query_dir.trim().is_empty() { return problem(500, "Git directory is required") }
-        target_dir = write_dir_target(query_dir)
+        target_dir = repo_around(write_dir_target(query_dir, config.options.home))
         if repo_bind(target_dir) is .None { return problem(500, write_dir_error(target_dir)) }
     }
     if worktree_git_route(meta.route_id) { return worktree_git(meta.route_id, selected, data, config, pages) }
@@ -365,6 +367,9 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         if meta.route_id == 270 || meta.route_id == 272 {
             let pull = !(data.get("changeRequestSource") ?? .Null).is_null()
             if pull {
+                if tree_claims_fork(data, config.git_store) {
+                    return json(400, r#"{"error":"Invalid contributor worktree request","code":"INVALID_CONTRIBUTOR_WORKTREE"}"#)
+                }
                 if !answer_unique(data) || selected != config.root { return problem(403, "Worktree not authorized") }
                 // Only contributor_create derives the remote from a verified PR.
                 if !config.git_store { return problem(403, "Worktree not authorized") }
@@ -389,6 +394,8 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         if control_move.is_some() && tree is .Some(scope) && scope.source_pin.revision > 0 {
             return problem(403, "Move not authorized")
         }
+        // The repository gets its number even when Git then refuses the worktree.
+        if meta.route_id == 272 { let _ = contributor_repository(bound.common_dir, config.profile.path) }
     }
     owner.with { mut state =>
         repo_select(mut state, config.root)

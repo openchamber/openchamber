@@ -142,7 +142,9 @@ priv fn tree_trust(id: u32, raw: str, body: std.json.Value, config: Access) -> h
     if asked.is_empty() { return json(400, r#"{"error":"Contributor worktree is required","code":"INVALID_REQUEST"}"#) }
     let directory = write_dir_target(asked)
     let index = contributor_read(config) ?? return json(400, r#"{"error":"Contributor provenance store is invalid","code":"INVALID_REQUEST"}"#)
-    let admin = tree_real(tree_probe(directory, ["rev-parse", "--absolute-git-dir"]))
+    let place = tree_probe(directory, ["rev-parse", "--absolute-git-dir"])
+    let admin = tree_real(place)
+    if place.is_empty() { return json(400, r#"{"error":"Contributor provenance store is invalid","code":"INVALID_REQUEST"}"#) }
     let known = index.marked.lookup(admin) ?? ""
     let record = index.records.lookup(known) ?? std.json.Value.Null
     let fork = record.get("provenance") ?? .Null

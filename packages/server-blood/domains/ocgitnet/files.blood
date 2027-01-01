@@ -82,26 +82,6 @@ priv fn query_url(raw: str) -> Option<str> {
     .Some(url)
 }
 
-// Host-supplied 256-bit random nonce. The host resolves the returned reference
-// in memory only, and serializes access on this operation through consumption.
-pub fn Operation.lease(mut op: Operation, nonce: str, now: u64) -> bool {
-    let .Some(a) = op.authority else { return false }
-    if !op.permits(a.endpoint,a.credential_id) || !a.endpoint.starts_with("https://")
-        || !valid_id(nonce) || nonce.len() < 43 || !op.nonce.is_empty() || op.record.started { return false }
-    op.nonce = nonce.clone()
-    op.issued = now
-    true
-}
-
-pub fn Operation.consume(mut op: Operation, live: Authority, nonce: str, query: str, now: u64) -> Option<str> needs { ocrepo.Native } {
-    if op.nonce.is_empty() || nonce != op.nonce || now < op.issued || now - op.issued >= 120000
-        || op.authority != .Some(live.clone()) || !ocrepo.current(live.checkout) { return .None }
-    let url = query_url(query)?
-    if !op.permits(url,live.credential_id) { return .None }
-    op.nonce = ""
-    .Some(live.credential_id.clone())
-}
-
 priv fn credential(ctx: Context, b: std.json.Value, run: (Request) -> Option<str>) -> ocrepo.Reply {
     let none = reply(200,r#"{"mode":"none"}"#)
     if text(b,"cwd") != ctx.checkout.root { return none }

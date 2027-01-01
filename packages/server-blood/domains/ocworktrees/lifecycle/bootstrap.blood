@@ -143,19 +143,6 @@ priv fn old_store_write(ctx: Context, path: str, next: Option<Setup>) needs { st
     if ctx.profile.is_empty() || path.is_empty() { return }
     let file = "${ctx.profile}/git-worktree-bootstrap.json"
     let key = old_store_key(path)
-    let old = repo_text(file)
-    let records = std.json.object()
-    let existed = false
-    if old is .Some(raw) {
-        let doc = std.json.Value.parse(raw) ?? fail problem("Worktree bootstrap storage is invalid")
-        let rows = doc.get("records") ?? fail problem("Worktree bootstrap storage is invalid")
-        if rows is .Object { keys, values } {
-            for i in 0..keys.len() {
-                if keys[i] == key { existed = true; continue }
-                records.push(keys[i], values[i])
-            }
-        } else { fail problem("Worktree bootstrap storage is invalid") }
-    }
     if next is .Some(entry) {
         let rec = std.json.object()
         rec.push("status", .Str(entry.status.clone()))
@@ -168,14 +155,8 @@ priv fn old_store_write(ctx: Context, path: str, next: Option<Setup>) needs { st
             if detail.is_object() { rec.push("hydration", detail) }
         }
         rec.push("updatedAt", std.json.Value.from_u64(entry.updated))
-        records.push(key, rec.finish())
-    } else if !existed {
-        return
-    }
-    let out = std.json.object()
-    out.push("version", std.json.Value.from_u64(1))
-    out.push("records", records.finish())
-    std.sys.Fs.write_atomic(file, out.finish().encode()) ?? fail problem("Failed to save worktree state")
+        if !store_put(file, key, .Some(rec.finish()), entry.updated) { fail problem("Worktree bootstrap storage is invalid") }
+    } else if !store_put(file, key, .None, 0) { fail problem("Worktree bootstrap storage is invalid") }
 }
 
 priv fn status(ctx: Context, book: Book) -> ocrepo.Reply needs { std.os.Libc, std.sys.Fs } fails { Failure } {
