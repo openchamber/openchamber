@@ -11,6 +11,8 @@ const state = (more: Record<string, Json>): Record<string, Json> => { const a0 =
 const failing = { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [{ __typename: 'StatusContext', context: 'ci', state: 'FAILURE', targetUrl: null, description: null, createdAt: '2026-01-01T00:00:00Z' }] } } } }] };
 const fine = { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [{ __typename: 'StatusContext', context: 'ci', state: 'SUCCESS', targetUrl: null, description: null, createdAt: '2026-01-01T00:00:00Z' }] } } } }] };
 const auto = { autoMergeRequest: { enabledAt: '2026-01-01T00:00:00Z', mergeMethod: 'SQUASH' } };
+// Changed the way a person does: the old server keeps settings in memory and does not see the file replaced.
+const set = (more: Record<string, Json> = {}): Step => ({ method: 'PUT', target: '/api/config/settings', body: { nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnPullRequests: true, locale: 'en', ...more } });
 const add = (name: string, states: Record<string, Json>, more: { world?: World; settings?: Record<string, Json>; steps?: (ask: (input?: Record<string, Json>, step?: Partial<Step>) => Step) => Step[] } = {}) => {
   const one = account('github', n += 1);
   let turn = 0;
@@ -19,8 +21,8 @@ const add = (name: string, states: Record<string, Json>, more: { world?: World; 
   // The old server keeps what it follows in memory, so every scene ends with nothing followed.
   const gone: World = { ...world, ...done, ...graphql(state({ state: 'MERGED' })), [`PUT ${at}/pulls/3/merge-async`]: ok({ status: 'merged' }) };
   const end = /^(MERGED|CLOSED)$/.test(String(states.state));
-  out.push(scene(`github merge later: ${name}`, [look, ...(more.steps?.(ask) ?? [ask()]), ...(end ? [] : [ask({}, { world: gone })])], { listen: true, world: said, skip: 'preferences|tracked-items|lock\\.guard',
-    files: { ...repository({ origin: url('github') }), ...signedIn([['github', one]]), 'data/preferences.json': null, 'data/settings.json': { nativeNotificationsEnabled: true, notificationMode: 'always', ...more.settings } } }));
+  out.push(scene(`github merge later: ${name}`, [set(more.settings), look, ...(more.steps?.(ask) ?? [ask()]), ...(end ? [] : [ask({}, { world: gone })])], { listen: true, world: said, skip: 'preferences|settings|tracked-items|lock\\.guard',
+    files: { ...repository({ origin: url('github') }), ...signedIn([['github', one]]) } }));
 };
 add('merged', { state: 'MERGED' });
 add('closed', { state: 'CLOSED' });

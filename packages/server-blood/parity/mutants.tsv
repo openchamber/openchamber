@@ -99,3 +99,9 @@ review_runs_on	leads	server/lead_review.blood	if p.lead_reviews.owner == owner {
 lead_background_unheard	leads	domains/oclead/clock.blood	if key.starts_with("job:") { t.work.push((owner.clone(),.Started)) }	if key == "job:" { t.work.push((owner.clone(),.Started)) }
 lead_foreign_report	leads	server/team_host.blood	["complete", "snapshot", "waits", "lead"]	["complete", "snapshot", "waits"]
 held_answer_lost_on_delete	leads	domains/ocdispatch/journal.blood	if deleted || last.turn == "" { for body in before.kept	if false { for body in before.kept
+scm_refused_account_kept	scm	domains/ocforge/routes.blood	if why.answered() != 401 || why.kind	if why.answered() != 499 || why.kind
+scm_closed_unsaid	scm	domains/ocforge/follow.blood	if state != "open" { return [state] }	if state != "open" { return [] }
+scm_extension_writes_anything	scm	server/forge_outbound.blood	if !grant.methods.contains(method)	if method.is_empty()
+scm_secret_readable	scm	server/forge_host.blood	std.bytes.of_str(temp), flags, 0o600)	std.bytes.of_str(temp), flags, 0o644)
+scm_gitea_bearer	scm	domains/ocforge/gitea_client.blood	headers.push(("authorization", "token ${api.token}"))	headers.push(("authorization", "Bearer ${api.token}"))
+scm_watch_wrong_end	scm	domains/ocwait/watch.blood	"merged" => "it was merged"	"merged" => "it was closed"
