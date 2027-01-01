@@ -143,3 +143,60 @@ test "the update payload trusts a client app type and its platform, arch and ins
         }
     }
 }
+
+priv fn update_shells_stub(locations: str, shells: str, info: str) -> http.ClientStubConfig {
+    let stub = http.ClientStubConfig.empty()
+    stub.routes.push(http.StubRoute.text(.Get, .Exact { path:"/api/debug/location" }, 200, locations))
+    stub.routes.push(http.StubRoute.text(.Get, .Target { target:"/api/shell?location%5Bdirectory%5D=%2Fwork" }, 200, shells))
+    stub.routes.push(http.StubRoute.text(.Get, .Exact { path:"/api/info" }, 200, info))
+    stub
+}
+
+test "update-shells reports busy, idle and unknown from the managed OpenCode" {
+    if !(std.os.target() is .Linux) { return }
+    let pid = std.os.current_pid().to_u64()
+    let config = Access { root:"/work", port:4321, token:"owner", upstream:4097, upstream_auth:"Basic x", managed:true }
+    let pages = std.sync.Shared.new_mutex(pages_new())
+    defer pages.release_mutex()
+    pages.with_mutex { mut p => p.opencode = OpencodeLink { port:4097, auth:"Basic x", pid: pid.to_u32() } }
+    provide { std.sys.Host, std.os.Libc, LaunchImage } {
+        provide { http.Client.Stub(update_shells_stub(r#"[{"directory":"/work"}]"#, r#"{"data":[{"status":"running"}]}"#, "{}")) } {
+            let reply = update_shells_response(config.clone(), pages)
+            assert reply.status == 200 && reply.header("cache-control") == .Some("no-store")
+            assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "busy"
+        }
+        provide { http.Client.Stub(update_shells_stub(r#"[{"directory":"/work"}]"#, r#"{"data":[{"status":"exited"}]}"#, "{}")) } {
+            let reply = update_shells_response(config.clone(), pages)
+            assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "unknown"
+        }
+        provide { http.Client.Stub(update_shells_stub(r#"[{"directory":"/work"}]"#, r#"{"data":[]}"#, "{\"pid\":$pid}")) } {
+            let reply = update_shells_response(config.clone(), pages)
+            assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "idle"
+        }
+        provide { http.Client.Stub(update_shells_stub(r#"[{"directory":"/work"}]"#, r#"{"data":[]}"#, "{\"pid\":${pid+1}}")) } {
+            let reply = update_shells_response(config.clone(), pages)
+            assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "unknown"
+        }
+        provide { http.Client.Stub(update_shells_stub("{}", "{}", "{}")) } {
+            let reply = update_shells_response(config.clone(), pages)
+            assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "unknown"
+        }
+        let stopped = http.ClientStubConfig.empty()
+        stopped.routes.push(http.StubRoute.err(.Get, .Exact { path:"/api/debug/location" }, .Connect { detail: "down" }))
+        provide { http.Client.Stub(move stopped) } {
+            let reply = update_shells_response(config.clone(), pages)
+            assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "unknown"
+        }
+    }
+    pages.with_mutex { mut p => p.opencode = OpencodeLink { port:0, pid:0 } }
+    provide { std.sys.Host, std.os.Libc, LaunchImage, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let reply = update_shells_response(config.clone(), pages)
+        assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "unknown"
+    }
+    let external = config.clone()
+    external.external_core = true
+    provide { std.sys.Host, std.os.Libc, LaunchImage, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let reply = update_shells_response(external, pages)
+        assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "idle"
+    }
+}

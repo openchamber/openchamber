@@ -70,11 +70,126 @@ priv fn embedded_update(install: bool, poll: bool) -> http.Response needs { Desk
         .with_header("X-OpenChamber-Embedded-Restart",update_text(reply,"ticket"))
 }
 
-priv fn update_shells_response(config: Access) -> http.Response needs { LaunchImage } {
-    let state = if !config.managed || config.external_core || config.upstream != 0 || config.skip_opencode_start { "idle" } else { "unknown" }
+priv fn update_shells_linux_children(pid: u64) -> Option<Vec<u64>> needs { std.sys.Fs, std.os.Libc } {
+    let tasks = std.sys.Fs.list("/proc/$pid/task") catch { std.sys.IoError { .. } => return .None }
+    let out: Vec<u64> = []
+    for task in tasks {
+        let raw = std.sys.Fs.read_text("/proc/$pid/task/${task.name}/children") catch {
+            std.sys.IoError { .. } => return .None,
+            std.Malformed { .. } => return .None,
+        }
+        for word in std.text.split_whitespace(raw.trim()) {
+            let child = std.num.parse_u64(word) ?? return .None
+            if child > 9007199254740991 { return .None }
+            out.push(child)
+        }
+    }
+    .Some(move out)
+}
+
+priv fn update_shells_linux_process(pid: u64) -> Option<(u64, bool, bool)> needs { std.sys.Fs } {
+    if pid < 1 || pid > 9007199254740991 { return .None }
+    let stat = std.sys.Fs.read_text("/proc/$pid/stat") catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    let end = stat.rfind(")") ?? return .None
+    if end + 2 > stat.len() { return .None }
+    let fields = stat[end + 2..stat.len()].clone().split(" ")
+    if fields.len() < 5 { return .None }
+    let status = fields[0].clone()
+    let parent = std.num.parse_u64(fields[1]) ?? return .None
+    let tty = fields[4].clone()
+    if status.is_empty() || tty.is_empty() { return .None }
+    .Some((parent, tty != "0", status == "Z" || status == "X"))
+}
+
+// Older OpenCode exposes its terminal commands through opencode-pty children.
+priv fn update_shells_linux_daemon(pid: u64) -> Option<bool> needs { std.sys.Fs, std.os.Libc } {
+    let children = update_shells_linux_children(pid)?
+    for child in children {
+        let comm = (std.sys.Fs.read_text("/proc/$child/comm") catch {
+            std.sys.IoError { .. } => return .None,
+            std.Malformed { .. } => return .None,
+        }).trim()
+        if comm != "opencode-pty" { continue }
+        let commands = update_shells_linux_children(child)?
+        for command in commands {
+            let (parent, terminal, exited) = update_shells_linux_process(command)?
+            if parent != child { return .None }
+            if !terminal && !exited { return .Some(true) }
+        }
+    }
+    .Some(false)
+}
+
+priv fn update_shells_linux_belongs(server: u64, launcher: u64) -> Option<bool> needs { std.sys.Fs } {
+    let visited: Set<u64> = Set.new()
+    let pid = server
+    while pid != launcher {
+        if pid <= 1 || visited.contains(pid) { return .Some(false) }
+        let _ = visited.insert(pid)
+        let (parent, _, _) = update_shells_linux_process(pid)?
+        pid = parent
+    }
+    .Some(true)
+}
+
+priv fn update_shells_state(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !config.managed || config.external_core || config.skip_opencode_start { return "idle" }
+    let (port, pid, restarting) = pages.with_mutex { mut p => (p.opencode.port, p.opencode.pid, p.opencode.restarting) }
+    if port == 0 || pid == 0 || restarting { return "unknown" }
+    let timeout = http.ClientTimeout { connect_ms: 3000, headers_ms: 3000, total_ms: 3000, idle_ms: 3000 }
+    let .Some(locations_req) = signed_request(config, "/api/debug/location", .None) else { return "unknown" }
+    let locations_reply = opencode_execute(locations_req.with_timeout(timeout).with_max_response_bytes(4194304)) ?? return "unknown"
+    if locations_reply.status != 200 { return "unknown" }
+    let locations = std.json.Value.parse_bytes(locations_reply.body) ?? return "unknown"
+    if !locations.is_array() { return "unknown" }
+    for i in 0..locations.len() {
+        let directory = field_text(locations.at(i) ?? .Null, "directory")
+        if directory.is_empty() { return "unknown" }
+        let query = "?location%5Bdirectory%5D="
+        std.enc.push_percent(mut query, directory, .Component)
+        let .Some(shells_req) = signed_request(config, "/api/shell$query", .None) else { return "unknown" }
+        let shells_reply = opencode_execute(shells_req.with_timeout(timeout).with_max_response_bytes(4194304)) ?? return "unknown"
+        if shells_reply.status != 200 { return "unknown" }
+        let doc = std.json.Value.parse_bytes(shells_reply.body) ?? return "unknown"
+        let rows = doc.get("data") ?? .Null
+        if !rows.is_array() { return "unknown" }
+        for j in 0..rows.len() {
+            if field_text(rows.at(j) ?? .Null, "status") == "running" { return "busy" }
+        }
+        if rows.len() > 0 { return "unknown" }
+    }
+    if std.os.target() is .Linux {
+        let .Some(info_req) = signed_request(config, "/api/info", .None) else { return "unknown" }
+        let info_reply = opencode_execute(info_req.with_timeout(timeout).with_max_response_bytes(4194304)) ?? return "unknown"
+        if info_reply.status != 200 { return "unknown" }
+        let info = std.json.Value.parse_bytes(info_reply.body) ?? return "unknown"
+        let server_pid = (info.get("pid") ?? .Null).as_u64() ?? return "unknown"
+        let (belongs, active) = if update_shells_linux_belongs(server_pid, pid.to_u64()) is .Some(true) {
+            match update_shells_linux_daemon(server_pid) {
+                .Some(found) => (true, found),
+                .None => (false, false),
+            }
+        } else { (false, false) }
+        if !belongs { return "unknown" }
+        if active { return "busy" }
+    }
+    let (now_port, now_pid, now_restarting, stopped) = pages.with_mutex { mut p =>
+        (p.opencode.port, p.opencode.pid, p.opencode.restarting, p.opencode.stopped)
+    }
+    if stopped || now_restarting || now_pid != pid || now_port != port { return "unknown" }
+    "idle"
+}
+
+priv fn update_shells_response(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { LaunchImage, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let state = update_shells_state(config, pages)
     let unit = config.systemd_unit.clone()
     let unit_json = if unit.is_empty() { "null" } else { std.json.encode(unit) }
-    json(200, "{\"pid\":${LaunchImage.pid()},\"unit\":$unit_json,\"state\":\"$state\"}")
+    json(200, "{\"pid\":${LaunchImage.pid()},\"unit\":$unit_json,\"state\":\"$state\"}").with_header("Cache-Control", "no-store")
 }
 
 priv fn zen_models_response() -> http.Response {
@@ -280,10 +395,10 @@ priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime
     feed.finish()
 }
 
-priv fn update_request(req: http.Request, config: Access) -> http.Response
+priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let route = req.route_id
-    if route == 808 { return update_shells_response(config) }
+    if route == 808 { return update_shells_response(config, pages) }
     let .Some(params) = parameters(req) else { return problem(400,"Invalid query") }
     let fields = std.json.object()
     for (key,value) in params {

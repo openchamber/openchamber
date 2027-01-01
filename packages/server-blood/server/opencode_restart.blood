@@ -9,6 +9,8 @@ priv struct OpencodeWait { conn: http.ConnId, request: u64 }
 priv struct OpencodeLink {
     // The port is 0 while no managed OpenCode runs.
     port: u16 = 0,
+    // The managed OpenCode process, 0 while none runs.
+    pid: u32 = 0,
     auth: str = "",
     starts: u64 = 0,
     wanted: bool = false,
@@ -262,6 +264,7 @@ priv fn opencode_restart(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     DuplexIO.close(0)
     pages.with_mutex { mut p =>
         p.opencode.port = 0
+        p.opencode.pid = 0
         p.opencode.shortage = .Null
         p.opencode.auth = ""
         p.opencode.error = "OpenCode is restarting"
@@ -292,10 +295,12 @@ priv fn opencode_restart(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
         return opencode_down(pages, "OpenCode did not start")
     }
     let port = child.port()
+    let pid = child.pid()
     let auth = opencode_auth(child)
     children.with { mut owned => owned.push_linear(move child) }
     pages.with_mutex { mut p =>
         p.opencode.port = port
+        p.opencode.pid = pid
         p.opencode.auth = auth
         p.opencode.starts += 1
         p.opencode.error = ""

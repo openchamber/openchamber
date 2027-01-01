@@ -62,7 +62,7 @@ priv layer PairedApp(config: Access, home: str, pages: std.sync.Shared<std.sync.
                 network.with { mut owner => http.Outcome.Reply(git_net_request(req, meta, config, pages, home, repo, mut owner)) }
             }
         }
-        if update_route(id) { return .Reply(update_request(req, config)) }
+        if update_route(id) { return .Reply(update_request(req, config, pages)) }
         .Reply(http.Response.text(299, "admitted"))
     }
 }
