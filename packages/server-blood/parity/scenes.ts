@@ -52,7 +52,7 @@ export function moving(value: Json, began: number): Json {
     if (typeof item === 'string') return text(item);
     if (typeof item === 'number') { const at = item > 1e12 ? item : item * 1000; return at > 1.6e12 && at < 2e12 ? mark(at, String(item)) === String(item) ? item : mark(at, '') : item; }
     if (Array.isArray(item)) return item.map(walk);
-    return item && typeof item === 'object' ? Object.fromEntries(Object.entries(item).map(([key, inner]) => [text(key), typeof inner === 'number' && key.endsWith('AfterSeconds') ? `<s ${Math.round(inner)} ${Math.round(began / 1000 + inner)} 0>` : walk(inner)])) : item;
+    return item && typeof item === 'object' ? Object.fromEntries(Object.entries(item).map(([key, inner]) => [text(key), typeof inner === 'number' && /(After|window)Seconds$/.test(key) ? `<s ${Math.round(inner)} ${Math.round(began / 1000 + inner)} 0>` : walk(inner)])) : item;
   };
   const out = walk(value) as { [key: string]: Json };
   // The player sorted these by text, and the times were part of it.
