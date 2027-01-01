@@ -8,6 +8,8 @@
 
 Old against old showed no difference in the scenes. The full run was made before the last merge with the shared branch. Each scene has its own repository and local remotes, nothing was asked outside the machine.
 
+Broken requests (`--derived`): the scenes that differed were fixed or played again. What still differs there is only random: the old server invents a worktree name when a request has none, and both servers keep their records under that name.
+
 Roles: the owner's session, nobody, a paired device and another machine.
 
 Deliberate faults: the daily check caught lost deleted lines, deletion of an unmerged branch, a lost stash index and a forgotten subfolder. The fifth fault of `mutants.tsv`, `git_relative_folder_refused`, is the difference the check itself found before it was fixed.
