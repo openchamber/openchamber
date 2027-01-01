@@ -107,8 +107,18 @@ priv fn ext_turn_look(pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut turn: E
     .Some(ext_ask_end(pages, id, turn.seq, turn.ask, ext_fetch_end(turn.fetch, size, turn.left)))
 }
 
-// One look at everything that waits. True while something does.
-priv fn ext_room(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>, rules: WebRules, mut turns: Vec<ExtTurn>) -> bool needs { FetchNative, std.sys.Clock, ocsqueeze.Native } {
+// Compression of many megabytes takes a second, and everybody else waits for the room.
+priv const EXT_REPLY_BIG: u64 = 262144
+
+priv fn ext_reply_big(said: Result<ocextauth.Got, (str, str)>) -> bool { if said is .Ok(got) { got.body.len() > EXT_REPLY_BIG } else { false } }
+
+priv fn ext_replied(pages: std.sync.Shared<std.sync.Mutex<Pages>>, rules: WebRules, conn: http.ConnId, ask: WebAsk, frame: bool, said: Result<ocextauth.Got, (str, str)>) needs { ocsqueeze.Native } {
+    let reply = web_reply(rules, ask, ext_reply(frame, said))
+    pages.with_mutex { mut p => p.extensions.room.replies.push((conn, reply)) }
+}
+
+// One look at everything that waits. True while something does. At the end of the server nobody takes tasks.
+priv fn ext_room(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>, rules: WebRules, mut turns: Vec<ExtTurn>, ending: bool) -> bool needs { FetchNative, std.sys.Clock, ocsqueeze.Native } {
     let (arrived, readying) = pages.with_mutex { mut p => (std.mem.replace(mut p.extensions.room.arrived, []), std.mem.replace(mut p.extensions.room.readying, [])) }
     for turn in arrived { turns.push(turn.clone()) }
     for row in readying {
@@ -121,9 +131,8 @@ priv fn ext_room(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.
     while at < turns.len() {
         let .Some(said) = ext_turn_look(pages, mut turns[at]) else { at += 1; continue }
         let turn = turns.swap_remove(at) ?? break
-        if turn.then is .Reply { conn, ask, frame } {
-            let reply = web_reply(rules, ask, ext_reply(frame, said))
-            pages.with_mutex { mut p => p.extensions.room.replies.push((conn, reply)) }
+        if turn.then is .Reply { conn, ask, frame } && (ending || !ext_reply_big(said)) {
+            ext_replied(pages, rules, conn, ask, frame, said)
             replied = true
         } else { pages.with_mutex { mut p => p.extensions.duties.tasks.push(.Said { then: turn.then.clone(), said }) } }
     }
@@ -140,7 +149,7 @@ priv fn ext_room_shut(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.
             if turn.fetch != 0 && !turn.left && std.sys.Clock.now() >= end { turn.left = true; FetchNative.outside_cancel(turn.fetch) }
             turns.push(turn)
         }
-        if !ext_room(pages, bells, rules, mut turns) { return }
+        if !ext_room(pages, bells, rules, mut turns, true) { return }
         std.sys.Clock.sleep(EXT_LOOK)
     }
 }
