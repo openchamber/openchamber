@@ -354,6 +354,14 @@ priv fn file_held(path: str, call: str) -> ocfiles.Root needs { std.os.Libc } fa
 }
 
 // Express answers of this group carry no Cache-Control unless the handler sets one.
+// The old server had named the file's type and headers before it opened the file, and they stayed on the refusal.
+priv fn file_unopened(error: ocfiles.Error, real: str, kind: str, headers: str, fallback: str) -> http.Response {
+    let said = file_failed(node_fault(file_error_code(error), "open", real), .Some((404, r#"{"error":"File not found"}"#)), "Access to file denied", fallback)
+    said.content_type = content_type(kind)
+    said.headers = headers.clone()
+    move said
+}
+
 priv fn file_said(status: u16, move body: str) -> http.Response {
     http.Response { status, content_type: "application/json; charset=utf-8", headers: "", body: .Text(move body) }
 }

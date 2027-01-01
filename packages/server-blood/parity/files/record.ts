@@ -1,5 +1,5 @@
 // Writes what the old server said to the requests of the scenes that need no second connection, for the daily check.
-// A scene is taken up to its first step that needs one: a socket, a stream, two requests at once.
+// A scene is taken up to its first step that needs one: a socket, a stream, two requests at once, an upload, which takes its connection over.
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { fixture, type Ask, type Content, type Scene, type Step } from './scenes.ts';
@@ -31,6 +31,10 @@ find "$part" -name .git -prune -o -type f -exec sha256sum {} + 2>/dev/null || :;
 export type Said = { status: number; headers: Record<string, string>; body: Buffer; cut?: boolean };
 type View = { port: number; echo: number; sh: (script: string) => string; calm: (text: string) => string };
 
+// What the daily check cannot repeat: answers of OpenCode, of the machine it was recorded on, and spellings its requests in memory cannot carry.
+const elsewhere = (step: Ask, reply: Said) => (reply.headers['content-type'] === 'application/json;charset=utf-8' && reply.status !== 401) || step.path.length > 8000 || /\/(\.\.|%2e%2e)\//i.test(step.path.split('?')[0] ?? '')
+  || step.path.includes('etc%2Fhostname') || step.path.startsWith('/api/terminal/shells') || (step.path.startsWith('/api/fs/reveal') && reply.status === 500);
+
 export class Recorder {
   scenes: unknown[] = [];
   steps: Record<string, unknown>[] = [];
@@ -42,7 +46,8 @@ export class Recorder {
   begin(scene: Scene) {
     const files = script(scene.files ?? {});
     this.steps = [];
-    this.open = files !== undefined && scene.id !== 'dev-servers';
+    // Images of a message ask OpenCode for the message.
+    this.open = files !== undefined && scene.id !== 'dev-servers' && !scene.id.startsWith('images');
     if (!this.open) return;
     const modes = Object.entries(scene.modes ?? {}).map(([name, mode]) => `chmod ${mode.toString(8)} ${quote(name)}`);
     this.scenes.push({ id: scene.id, setup: [files, ...modes, ...(scene.git ? ['cd /p/project; git init -q -b main .; git add -A; git commit -qm first'] : []), ...(scene.sh ? [`cd /p/project; ${scene.sh}`] : [])].filter(Boolean).join('\n'), steps: this.steps });
@@ -53,7 +58,8 @@ export class Recorder {
     if ('sh' in step) { this.steps.push({ sh: step.sh }); this.before = this.tree(); return; }
     if ('sleep' in step) { this.steps.push({ sleep: step.sleep }); return; }
     const text = JSON.stringify(step);
-    if (!('path' in step) || !reply || reply.cut || step.later || step.leave || step.stopAfter || text.includes('{{echo}}') || text.includes('{{closed port}}')) { this.open = false; return; }
+    if (!('path' in step) || !reply || (step.method === 'POST' && step.path.startsWith('/api/fs/upload')) || reply.cut || step.later || step.leave || step.stopAfter || text.includes('{{echo}}') || text.includes('{{closed port}}')) { this.open = false; return; }
+    if (elsewhere(step, reply)) return;
     const out = this.one(step, reply);
     if (!out) { this.open = false; return; }
     this.steps.push(out); this.asked += 1;

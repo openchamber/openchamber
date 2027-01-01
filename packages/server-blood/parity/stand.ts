@@ -72,11 +72,13 @@ async function start(name: string, binary: string): Promise<Server> {
     Object.assign(env, { OPENCHAMBER_UI_PASSWORD: password, PARITY_HOOK_PORT: String(hookPort),
       PARITY_ZOD: realpathSync(path.join(old, 'packages/web/node_modules/zod')) + '/index.js' });
   }
-  const child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', ...(gitWrap ? ['--ro-bind', path.join(gitWrap, 'git'), '/usr/bin/git'] : []), '--ro-bind', '/etc', '/etc',
+  // A person's server is not root and has the usual mask: with PARITY_PERSON closed files and folders refuse it,
+  // and new names show a mode that either server sets itself.
+  const child = spawn(['bwrap', '--die-with-parent', ...(process.env.PARITY_PERSON ? ['--cap-drop', 'ALL'] : []), '--tmpfs', '/', '--ro-bind', '/usr', '/usr', ...(gitWrap ? ['--ro-bind', path.join(gitWrap, 'git'), '/usr/bin/git'] : []), '--ro-bind', '/etc', '/etc',
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
     '--ro-bind', old, old, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
     '--bind', root, root, '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
-    ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command],
+    ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...(process.env.PARITY_PERSON ? ['/bin/sh', '-c', 'umask 022; exec "$0" "$@"'] : []), ...command],
   { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });
   children.push(child);
   const url = `http://127.0.0.1:${port}`;

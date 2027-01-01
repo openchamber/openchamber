@@ -118,9 +118,10 @@ priv fn file_raw(req: http.Request, meta: http.RequestMeta, config: Access, page
     try {
         let (real, info) = read_real(req, config, read_place(req, config, asked)?)?
         if !(std.sys.stat_meta(info).kind is .File) { return .Reply(problem(400, "Specified path is not a file")) }
-        let fd = ocfiles.open_canonical(real) catch { error => { fail node_fault(file_error_code(error), "open", real) } }
+        let headers = raw_headers(real, file_query(req, "download") == "true")
+        let fd = ocfiles.open_canonical(real) catch { error => return .Reply(file_unopened(error, real, mime(real), headers, "Failed to read file")) }
         let size = std.sys.stat_meta(fd.fstat() ?? { std.os.close_quiet(move fd); return .Abort }).len
-        file_send(move fd, content_type(mime(real)), "X-Oc-No-Etag: 1\r\n${raw_headers(real, file_query(req, "download") == "true")}", size,
+        file_send(move fd, content_type(mime(real)), "X-Oc-No-Etag: 1\r\n$headers", size,
             (req.header("range") ?? "").trim(), req.method() == http.Method.Head, meta, pages)
     } catch {
         fault => .Reply(file_failed(fault, .Some((404, r#"{"error":"File not found"}"#)), "Access to file denied", "Failed to read file")),

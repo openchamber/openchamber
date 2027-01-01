@@ -71,7 +71,7 @@ class Side {
     }
   }
   sh(script: string) {
-    const ran = spawnSync('bwrap', ['--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
+    const ran = spawnSync('bwrap', ['--die-with-parent', '--cap-drop', 'ALL', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
       '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--bind', this.server.dir, '/p', '--chdir', '/p/project', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'HOME', '/p/tmp', '--setenv', 'LANG', 'C.UTF-8',
       ...['AUTHOR', 'COMMITTER'].flatMap((who) => ['--setenv', `GIT_${who}_NAME`, 'Parity', '--setenv', `GIT_${who}_EMAIL`, 'parity@example.invalid', '--setenv', `GIT_${who}_DATE`, '2026-01-02T03:04:05Z']), '/bin/sh', '-euc', script], { encoding: 'utf8', maxBuffer: 1 << 28 });
     if (ran.status !== 0) throw new Error(`The script of a scene failed: ${ran.stderr}`);

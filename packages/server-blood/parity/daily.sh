@@ -47,7 +47,9 @@ while :; do
   exec 9>"$program.lock"
   if [[ -s $program.args ]] || flock -w 1 9; then break; fi
 done
-if [[ ! -s $program.args ]]; then
+ready=
+if [[ -s $program.args ]]; then ready=1; fi
+if [[ -z $ready ]]; then
   new=$program.$$
   (cd .. && "${run[@]}" env OC_PARITY_KEEP="$new" bash dev.sh test --show-output "$target" -k "parity $group") > "$log" 2>&1 9>&- || rc=$?
   # Someone else may have edited a source meanwhile. Then this program belongs to neither version.
@@ -58,7 +60,16 @@ if [[ ! -s $program.args ]]; then
     [[ -z $(find "$old" -mmin +10) ]] || rm -f "$old" "${old%.args}" "${old%.args}.lock"
   done
   flock -u 9
-else
+fi
+if [[ $group == files ]]; then
+  # It was only built so far: a relative path of a request starts in the folder the server was started in.
+  # New names get the modes of a server started with the mask of the recording.
+  umask 022
+  mkdir -p "$own/project"
+  run+=(--chdir /p/project --setenv PARITY_CASES "$PWD/cases")
+fi
+if [[ -n $ready || $group == files ]]; then
+  [[ -s $program.args ]] || { grep -v '^ok: ' "$log" | tail -40; exit 2; }
   mapfile -d '' -t args < "$program.args"
   chmod 700 "$program"
   touch "$program.args"

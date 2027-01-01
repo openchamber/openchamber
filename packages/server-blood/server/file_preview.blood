@@ -158,7 +158,10 @@ priv fn file_preview_read(req: http.Request, meta: http.RequestMeta, config: Acc
     if !path_under(real, grant.read_root) { return .Reply(outside) }
     let info = node_stat(real) catch { fault => return .Reply(preview_failed(fault)) }
     if !(std.sys.stat_meta(info).kind is .File) { return .Reply(problem(400, "Specified path is not a file")) }
-    let fd = ocfiles.open_canonical(real) catch { error => return .Reply(preview_failed(node_fault(file_error_code(error), "open", real))) }
+    let fd = ocfiles.open_canonical(real) catch { error => {
+        let kind = preview_kind(real)
+        return .Reply(file_unopened(error, real, kind, if kind == "text/html" { preview_headers() } else { "${preview_headers()}Accept-Ranges: bytes\r\n" }, failed))
+    } }
     let size = std.sys.stat_meta(fd.fstat() ?? { std.os.close_quiet(move fd); return .Reply(problem(500, failed)) }).len
     if size > PREVIEW_BYTES {
         std.os.close_quiet(move fd)

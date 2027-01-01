@@ -11,7 +11,7 @@ binaries=()
 while [[ $# -gt 0 && $1 != -- ]]; do binaries+=("$1"); shift; done
 [[ ${1:-} != -- ]] || shift
 state=$(mktemp -u "${TMPDIR:-/tmp}/files-state.XXXXXX.json")
-bun "$here/stand.ts" "$state" "$old" "${binaries[@]}" & stand=$!
+PARITY_PERSON=1 bun "$here/stand.ts" "$state" "$old" "${binaries[@]}" & stand=$!
 trap 'kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :' EXIT
 for _ in $(seq 900); do [[ ! -f $state ]] || break; kill -0 "$stand"; sleep 0.1; done
 rc=0

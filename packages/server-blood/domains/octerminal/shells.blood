@@ -171,6 +171,8 @@ priv const LINE: str = "stty iutf8 brkint ixany imaxbel hupcl 2>/dev/null; exec 
 priv fn spawn_shell(state: State, args: Options, theme: Theme, mut why: str) -> (pty.Pty, str)
     needs { pty.PtySys, std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
     let candidates = if args.shell == "auto" { state.shells.clone() } else { listed_shells(state.shells, state.win) }
+    // A folder that lets nobody in starts a terminal that ends at once, as node-pty did.
+    let shut = !state.win && (try std.os.stat_bytes(std.bytes.of_str("${args.cwd}/."))) is .Err(_)
     for attempt in attempts(state, candidates, args) {
         if !runnable(attempt.path, state.win) { continue }
         let env = if args.env.is_empty() { state.env.clone() } else { args.env.clone() }
@@ -185,8 +187,9 @@ priv fn spawn_shell(state: State, args: Options, theme: Theme, mut why: str) -> 
             program = "/bin/sh"
         }
         for arg in shell_argv(attempt.family, args, attempt.flag) { argv.push(arg.clone()) }
+        if shut { argv = ["-c", "exit 1"] }
         let child = pty.Pty.spawn(program, argv, pty.SpawnOptions {
-            cwd: native_dir(args.cwd, state.win), env: .Clear(env),
+            cwd: if shut { "/" } else { native_dir(args.cwd, state.win) }, env: .Clear(env),
             size: pty.WinSize.new(args.rows.to_u16(), args.cols.to_u16()),
             raw_win_args: raw_command(attempt.family, args, state.win),
         }) catch {

@@ -60,7 +60,7 @@ export const terminalScenes: Scene[] = [
   { id: 'term-env-light', steps: played('env | sort | grep -e COLOR -e TERM -e SHELL', { themeMode: 'light' }) },
   { id: 'term-env-bash', steps: played('echo "$-|$0|$BASH_VERSION|$PWD|$SHLVL"; shopt login_shell; ulimit -a | head -3; umask', { shell: 'bash', loginShell: true }) },
   { id: 'term-env-auto', steps: played('echo "$-|$0|$PWD|$SHELL|$(tty)"; stty -a | tr " " "\\n" | grep -v -e eol -e M- -e undef', { shell: 'auto' }) },
-  { id: 'term-history', steps: [...played('seq 100000 190000; echo done', {}, 1500), post('create', { cwd: P, sessionId: 'two', mode: 'command', shell: 'sh', command: 'seq 1 3000' }), { sleep: 300 }, attach('two', { z: 1 }), { hear: 'w', until: '<snapshot>' }, attach('two', { z: true }), { hear: 'w', until: '<snapshot>' }, attach('two', { z: '1' }), { hear: 'w', until: '<snapshot>' }] },
+  { id: 'term-history', steps: [...played('sleep 0.6; seq 100000 190000; echo done', {}, 1500), post('create', { cwd: P, sessionId: 'two', mode: 'command', shell: 'sh', command: 'seq 1 3000' }), { sleep: 300 }, attach('two', { z: 1 }), { hear: 'w', until: '<snapshot>' }, attach('two', { z: true }), { hear: 'w', until: '<snapshot>' }, attach('two', { z: '1' }), { hear: 'w', until: '<snapshot>' }] },
   { id: 'term-history-live', steps: [run('one', 'sleep 0.5; seq 1 30000; seq 1 30000; echo done'), ...open, attach('one'), { hear: 'w', until: 'done\r\n[^]*<exit>' }, attach('one'), { hear: 'w', until: '<snapshot>' }] },
   { id: 'term-history-bytes', steps: played('printf "\\377\\376 caf\\303\\251 \\360\\237\\230\\200 \\303"; sleep 0.2; printf "\\251 split\\n"; printf "a\\0b\\n"', {}, 600) },
   ...Object.entries({
