@@ -801,7 +801,8 @@ pub fn WorkerPool.run_within(pool: WorkerPool, budget: std.sync.Semaphore, kept:
     }
     // A task cannot be given a linear value when it starts, so it takes its request from here.
     let started = std.sync.Channel.new<WorkerWork>(n_workers)
-    defer started.close_drain(|move w: WorkerWork| { worker_drop_taken(guard, move w) })
+    // Empty by then: every task takes its request before the scope ends.
+    defer started.close_drain(|move w: WorkerWork| { worker_cancel_work(move w) })
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         loop {

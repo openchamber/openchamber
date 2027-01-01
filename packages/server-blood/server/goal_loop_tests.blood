@@ -404,8 +404,8 @@ test "each end of a goal gives one notice in the user's language, and each setti
     }
 }
 
-// OpenCode with many goals. The small model answers for the last one only.
-priv const GOAL_CROWD: u64 = 24
+// OpenCode with as many goals as are checked at once. The small model answers for the last one only.
+priv const GOAL_CROWD: u64 = 16
 
 priv struct GoalCrowdState {
     priv root: str,

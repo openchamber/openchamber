@@ -105,6 +105,7 @@ priv fn lead_clock_save(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     let db = ocorchestrator.open(config.profile.path) ?? return
     defer db.close()
     let (spans,spent,prompts,gone) = pages.with_mutex { mut p =>
+        p.lead_time.saves += 1
         (std.mem.replace(mut p.lead_time.spans,[]),std.mem.replace(mut p.lead_time.spent,[]),
             std.mem.replace(mut p.lead_time.prompts,[]),std.mem.replace(mut p.lead_time.gone,[]))
     }
@@ -114,6 +115,7 @@ priv fn lead_clock_save(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
             for (id,ms) in spent { p.lead_time.spent.push((id.clone(),ms)) }
         }
     }
+    pages.with_mutex { mut p => p.lead_time.saves += 1 }
     for prompt in prompts {
         let continued = pages.with_mutex { mut p => p.lead_time.continuing.contains(prompt.member) }
         let (kept,changed) = db.transaction({ tx => try oclead.save_prompt(tx,prompt,continued) }) ?? {
