@@ -107,7 +107,8 @@ priv fn tracker_rank(row: std.json.Value) -> u64 {
     let kind = field_text(row,"type")
     if kind.is_empty() { kind = field_text(row,"category") }
     let ranks: Vec<str> = ["triage","backlog","unstarted","started","completed","canceled"]
-    for i in 0..ranks.len() { if ranks[i] == kind { return i } }
+    let words: Vec<str> = ["triage","backlog","todo","in-progress","done","canceled"]
+    for i in 0..ranks.len() { if ranks[i] == kind || words[i] == kind { return i } }
     99
 }
 // Equal places follow the name, in the order of localeCompare.
