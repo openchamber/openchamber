@@ -434,7 +434,10 @@ priv fn quota_send(first: QuotaAsk, left: u64, config: Access) -> QuotaHeard
         if heard.next.is_empty() { return heard }
         let next = quota_moved(ask.url, heard.next) ?? return failed
         // Another site never sees the key.
-        if quota_site(next) != quota_site(ask.url) { ask.authorize = false }
+        if quota_site(next) != quota_site(ask.url) {
+            ask.authorize = false
+            ask.headers = ask.headers.filter { row => !row.0.eq_ignore_ascii_case("cookie") && !row.0.eq_ignore_ascii_case("authorization") }
+        }
         ask.url = next.clone()
         if status == 303 || status < 303 && ask.body.is_some() { ask.body = .None }
     }

@@ -148,7 +148,8 @@ priv fn owned_push_http(config: Access, mut host: OwnedHost, meta: http.RequestM
     }
     let tell: Vec<PushMessage> = []
     let response = push_register(config,dir,route,body,identity,req.header("user-agent") ?? "",host.queue,mut tell)
-    let _ = push_wire(tell)
+    // The relay may be silent, and the profile and this host are still held here.
+    if !push_later(host.queue,PushSend { messages: tell.clone() }) { let _ = push_wire(config,tell) }
     if response.status != 200 || route == 1540 { return response }
     let remaining: Vec<OwnedPush> = []
     for current in host.pushes {

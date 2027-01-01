@@ -111,7 +111,7 @@ priv fn cursor_summary_ask(token: str) -> Option<QuotaAsk> {
     std.url.encode_component(mut cookie, id)
     cookie.push("%3A%3A")
     std.url.encode_component(mut cookie, token)
-    .Some(QuotaAsk { url: "https://cursor.com/api/usage-summary", key: token.clone(), authorize: false, headers: [("Cookie", cookie)] })
+    .Some(QuotaAsk { url: "https://cursor.com/api/usage-summary", key: token.clone(), authorize: false, follow: false, headers: [("Cookie", cookie)] })
 }
 
 priv fn cursor_read(a: ocquota.Adapter, config: Access, login: QuotaLogin, at: ocquota.At, ask: QuotaAsk -> QuotaHeard)

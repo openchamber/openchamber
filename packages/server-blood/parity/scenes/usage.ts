@@ -78,6 +78,10 @@ export default [
   ...Object.entries({ 'a known chat spent': [heard('session.execution.succeeded', 'ses_1')], 'an unknown chat spent': [heard('session.execution.failed', 'ses_2')], 'a chat nobody has': [heard('session.deleted', 'ses_none')], 'a chat moved': [heard('session.moved', 'ses_1')],
     'an event without a chat': [heard('session.execution.interrupted')], 'an event that costs nothing': [heard('session.execution.started', 'ses_1')] }).map(([name, events]) => scene(name, {}, [{ ...sync, core: live },
     { target: '', events, core: { ...core(two, [session('ses_1', 'prj_a', ago(2)), session('ses_2', 'prj_b', ago(1))], stats(200, [date(ago(2)), date(ago(1)), date(ago(0))])), 'GET /api/session/ses_none': { status: 404, json: { _tag: 'SessionNotFoundError', message: 'gone' } } }, settle: 4200 }, read])),
+  // OpenCode moves the chat while its spending is being counted for the old project.
+  scene('a chat moved during the count', {}, [{ ...sync, core: live },
+    { target: '', events: [heard('session.execution.succeeded', 'ses_1')], settle: 3900, core: core(two, [session('ses_1', 'prj_a', ago(2)), session('ses_2', 'prj_b', ago(1))], null, { 'GET /api/experimental/session/stats': { json: { data: stats(200, [date(ago(2)), date(ago(1)), date(ago(0))]) }, wait: 2500 } }) },
+    { target: '', events: [heard('session.moved', 'ses_1')], settle: 9000, core: { ...core(two, [session('ses_1', 'prj_b', ago(2)), session('ses_2', 'prj_b', ago(1))], stats(200, [date(ago(2)), date(ago(1)), date(ago(0))])), ...talk } }, read]),
   scene('two at once', {}, [{ target: '', core: live }, { target: '', together: [sync, sync] }, read]),
   scene('callers', {}, [{ ...read, auth: 'none' }, { ...sync, auth: 'none' }, { method: 'PUT', target: '/api/usage-history' }, { ...sync, raw: '{' , headers: { 'content-type': 'application/json' } }]),
 ] satisfies Scene[];

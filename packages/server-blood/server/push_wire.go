@@ -6,6 +6,7 @@ import "C"
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
@@ -270,6 +271,31 @@ type pushResult struct {
 	Reply json.RawMessage `json:"reply,omitempty"`
 }
 
+// A shutdown ends every send that is still waiting.
+var (
+	pushLifeMu   sync.Mutex
+	pushLife     context.Context
+	pushLifeDone context.CancelFunc
+)
+
+func pushContext() context.Context {
+	pushLifeMu.Lock()
+	defer pushLifeMu.Unlock()
+	if pushLife == nil {
+		pushLife, pushLifeDone = context.WithCancel(context.Background())
+	}
+	return pushLife
+}
+
+func pushStop() {
+	pushLifeMu.Lock()
+	defer pushLifeMu.Unlock()
+	if pushLife != nil {
+		pushLifeDone()
+		pushLife = nil
+	}
+}
+
 func pushOne(p pushRequest) (out pushResult) {
 	if p.Path != "" {
 		out.Reply, _ = relayPost(p.Path, p.Proxy, p.Body)
@@ -288,7 +314,7 @@ func pushOne(p pushRequest) (out pushResult) {
 	}
 	client := pushClient(p.Phone, false)
 	defer client.CloseIdleConnections()
-	res, err := client.Do(req)
+	res, err := client.Do(req.WithContext(pushContext()))
 	if err != nil {
 		return
 	}
@@ -318,6 +344,10 @@ func pushOne(p pushRequest) (out pushResult) {
 //
 //export ocpush_send
 func ocpush_send(frame *C.char, out *C.uchar, size C.ulonglong) C.int {
+	if C.GoString(frame) == `"stop"` {
+		pushStop()
+		return 0
+	}
 	var list []pushRequest
 	if json.Unmarshal([]byte(C.GoString(frame)), &list) != nil {
 		return -1

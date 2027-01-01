@@ -262,7 +262,97 @@ priv fn push_devices(records: std.json.Value) -> Vec<std.json.Value> {
 }
 
 // Sends at once and forgets the addresses that no longer exist.
-priv fn push_send(config: Access, messages: Vec<PushMessage>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { PushDisk, PushWire, std.sys.Fs, occapabilities.Idna } {
+// What one notice still has to send once the profile is free again. The account's phones come first:
+// one that has the notice gets no second copy by its token.
+priv struct PushSend {
+    priv messages: Vec<PushMessage> = [],
+    priv about: std.json.Value = .Null,
+    priv content: std.json.Value = .Null,
+    priv cleared: std.json.Value = .Null,
+}
+
+// Hands the sending over when senders run, so a silent service holds up no other notice.
+priv fn push_later(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, item: PushSend) -> bool {
+    queue.with_mutex { mut q =>
+        if q.push_senders { q.push_out.push(item.clone()) }
+        q.push_senders
+    }
+}
+
+priv fn push_send(config: Access, item: PushSend, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    if !push_later(queue,item) { push_sent(config,item) }
+}
+
+priv fn push_sent(config: Access, item: PushSend)
+    needs { AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    push_told(config,item.messages)
+    if !item.cleared.is_null() { account_push_clear(config,item.cleared) }
+    if item.content.is_null() { return }
+    let delivered = account_push(config,item.content,push_plan(item.about))
+    let invalid = push_invalid(config)
+    let dir = push_profile_lock(config)
+    if dir < 0 { return }
+    let about = item.about.clone()
+    if delivered.len() > 0 { about = push_change(about,"accountBySession",account_by_session(config)) }
+    about = push_change(push_change(about,"part",.Str("phones")),"accountDelivered",delivered)
+    let phones = push_messages(config,dir,push_load(dir),about,item.content) { id,_phone => !invalid.contains(id) }
+    PushDisk.unlock(dir)
+    push_told(config,phones)
+}
+
+priv const PUSH_SENDERS: u64 = 4
+
+priv struct PushLine {
+    priv sends: std.sync.Channel<PushSend>
+    // Handed over and not finished yet.
+    priv open: std.sync.Atomic<u64>
+}
+
+priv fn push_line(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> PushLine {
+    queue.with_mutex { mut q => q.push_senders = true }
+    PushLine { sends: std.sync.Channel.new<PushSend>(0), open: std.sync.Atomic.new(0) }
+}
+
+priv fn push_line_release(move line: PushLine) {
+    let PushLine { sends, open } = move line
+    let _ = std.sync.Atomic.into_inner(move open)
+    sends.release()
+}
+
+priv fn push_sender(config: Access, line: PushLine)
+    needs { AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    loop {
+        let item = line.sends.recv() ?? break
+        push_sent(config,item)
+        let _ = line.open.fetch_sub(1,.AcqRel)
+    }
+}
+
+priv fn push_flush(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, line: PushLine) {
+    for item in queue.with_mutex({ mut q => std.mem.replace(mut q.push_out,[]) }) {
+        let _ = line.open.fetch_add(1,.AcqRel)
+        let _ = line.sends.send(item.clone())
+    }
+}
+
+// What is on its way gets two seconds. Then the connections close.
+priv fn push_finish(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, line: PushLine) needs { PushWire, std.sys.Clock } {
+    queue.with_mutex { mut q => q.push_senders = false }
+    push_flush(queue,line)
+    line.sends.close()
+    for _ in 0..80 {
+        if line.open.load(.Acquire) == 0 { return }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+    }
+    let none = std.bytes.Bytes.zeroed(1)
+    let _ = provide { std.mem.Arena } {
+        let frame = std.ffi.CStr.from_str("\"stop\"") ?? return
+        PushWire.send(frame,mut none.slice_mut(0,1))
+    }
+}
+
+priv fn push_told(config: Access, messages: Vec<PushMessage>) needs { PushDisk, PushWire, std.sys.Fs, occapabilities.Idna } {
     if messages.is_empty() { return }
     let results = push_wire(config,messages)
     let browsers = Set.new<str>()
@@ -288,7 +378,9 @@ priv fn push_wire(config: Access, messages: Vec<PushMessage>) -> std.json.Value 
     let frames: Vec<std.json.Value> = []
     let proxy = ""
     // Browsers and Apple are always reached directly, as in the old server.
-    if messages.iter().any { message => message.relay.is_some() } { proxy = outbound_proxy_raw(config,config.push_relay) }
+    for message in messages {
+        if proxy.is_empty() && message.relay.is_some() { proxy = outbound_proxy_raw(config,config.push_relay) }
+    }
     for message in messages {
         frames.push(if message.relay.is_some() && !proxy.is_empty() { push_change(message.frame,"proxy",.Str(proxy.clone())) } else { message.frame.clone() })
     }

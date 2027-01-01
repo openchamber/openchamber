@@ -104,6 +104,14 @@ func relaySigningKey(dir int, in relayFrame) (*ecdsa.PrivateKey, error) {
 	// changes with web and native writers as well.
 	const lockName = "settings.json.lock"
 	lock, err := root.OpenFile(lockName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	// Settings are saved in a moment. Without the identity the relay never hears of this phone.
+	for range 80 {
+		if !os.IsExist(err) {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+		lock, err = root.OpenFile(lockName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -283,8 +291,9 @@ func relayPost(path, proxy string, body []byte) ([]byte, error) {
 	} else if via != nil {
 		client = &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, Proxy: http.ProxyURL(via)}}
 	}
+	ctx := pushContext()
 	post := func() (*http.Response, error) {
-		req, err := http.NewRequest(http.MethodPost, relayURL(path), bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, relayURL(path), bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
@@ -298,7 +307,10 @@ func relayPost(path, proxy string, body []byte) ([]byte, error) {
 	var name *net.DNSError
 	if errors.As(err, &name) || errors.As(err, &dial) && dial.Op == "dial" {
 		// Nothing was sent: the laptop just woke up, or the network is changing.
-		time.Sleep(5 * time.Second)
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+		}
 		res, err = post()
 	}
 	if err != nil {

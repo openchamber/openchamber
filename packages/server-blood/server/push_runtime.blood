@@ -301,7 +301,7 @@ priv fn push_http(config: Access, req: http.Request, meta: http.RequestMeta,
     let tell: Vec<PushMessage> = []
     let response = push_register(config,dir,route,body,identity,req.header("user-agent") ?? "",queue,mut tell)
     PushDisk.unlock(dir)
-    push_send(config,tell,queue)
+    push_told(config,tell)
     response
 }
 
@@ -340,7 +340,7 @@ priv fn push_deliver(config: Access, job: PushJob, clients: std.json.Value, queu
     let .Some(settings) = assist_settings(config) else { return }
     let .Some(env) = config.policy else { return }
     let tag = if !notice.tag.is_empty() { notice.tag.clone() } else { "${job.kind}-${job.session}" }
-    if queue.with_mutex({ mut q => push_passed(q,notice.session) || push_claimed(mut q,job.event) }) { return }
+    if queue.with_mutex({ mut q => push_passed(q,notice.session) }) { return }
     let now = machine_time()
     let owner = std.json.object()
     owner.push("enterprise",.Bool(env.policy().enterpriseMode))
@@ -353,6 +353,7 @@ priv fn push_deliver(config: Access, job: PushJob, clients: std.json.Value, queu
     let native = !push_plan(about).interactive
     let dir = push_profile_lock(config)
     if dir < 0 { return }
+    if queue.with_mutex({ mut q => push_claimed(mut q,job.event) }) { PushDisk.unlock(dir); return }
     let doc = push_load(dir)
     let ledger = push_ledger(doc)
     ledger.last = std.num.max(now,ledger.last+1)
@@ -387,22 +388,13 @@ priv fn push_deliver(config: Access, job: PushJob, clients: std.json.Value, queu
     if !native || !account_phones(config,dir) {
         let messages = push_messages(config,dir,updated,about,content,current)
         PushDisk.unlock(dir)
-        push_send(config,messages,queue)
+        push_send(config,PushSend { messages },queue)
         return
     }
-    // The account's phones come first: one that has the notice gets no second
-    // copy by its token. The browsers do not wait for that.
+    // The browsers do not wait for the account.
     let browsers = push_messages(config,dir,updated,push_change(about,"part",.Str("browsers")),content,current)
     PushDisk.unlock(dir)
-    push_send(config,browsers,queue)
-    let delivered = account_push(config,content,push_plan(about))
-    dir = push_profile_lock(config)
-    if dir < 0 { return }
-    if delivered.len() > 0 { about = push_change(about,"accountBySession",account_by_session(config)) }
-    about = push_change(push_change(about,"part",.Str("phones")),"accountDelivered",delivered)
-    let phones = push_messages(config,dir,push_load(dir),about,content,current)
-    PushDisk.unlock(dir)
-    push_send(config,phones,queue)
+    push_send(config,PushSend { messages: browsers, about, content },queue)
 }
 
 priv fn push_badge(mut q: QueueOwner, tag: str) -> u64 {
@@ -436,9 +428,13 @@ priv fn push_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     needs { AccountOffers, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocuisecret.Native, ocpairing.Native, ocrepo.Native, std.tasks.Tasks } {
     if !push_enabled(config) { return }
     push_restore(config,queue)
+    let line = push_line(queue)
+    defer push_line_release(move line)
     scope {
         // Its own task: a slow push service must not delay the open windows.
         let notices = fork { notice_loop(config,queue,bells) }
+        let senders = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
+        for _ in 0..PUSH_SENDERS { senders.push_linear(fork { push_sender(config,line) }) }
         let checked = machine_time()
         while !queue.with_mutex({ mut q => q.stopped }) {
             let next = queue.with_mutex { mut q =>
@@ -449,6 +445,7 @@ priv fn push_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
             if next is .Some(job) {
                 let clients = queue.with_mutex { mut q => queue_list(q.push_clients) }
                 push_job(config,job,clients,queue)
+                push_flush(queue,line)
                 continue
             }
             // A new account has phones too.
@@ -458,6 +455,8 @@ priv fn push_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
             }
             bells_rest(bells,.Push,queue.with_mutex({ mut q => q.push_jobs.is_empty() }),50000000)
         }
+        push_finish(queue,line)
+        senders.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
         std.tasks.Task.join_ok<()>(move notices)
     }
 }

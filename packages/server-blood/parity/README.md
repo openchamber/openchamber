@@ -21,6 +21,23 @@ The test is `server/parity_tests.blood`. It calls `launch()`, the same start as 
 
 The daily player differs from the stand in known setup ways only: `/health` compares its stable fields because the in-memory run has no OpenCode stand-in and no socket peer; `/connect` uses the no-ip rate-limit bucket because the in-memory front has no peer; the old stand's version, server id, password, `OPENCHAMBER_SKIP_ONBOARDING` and login attempt limit come from the recorded header and environment.
 
+## Usage, limits and notifications
+
+What matters here is what the server asks providers, push services and OpenCode, so this group plays scenes against running servers. A scene sets the files of the profile, the answers of OpenCode and of the providers, sends requests and events, and compares the answers, the requests to the providers and to OpenCode, the files and what an open window hears.
+
+```sh
+PARITY_SERVER="$BLOOD" packages/server-blood/parity/daily.sh quota     # one Blood server against the recorded old answers
+PARITY_RECORD="$OLD" packages/server-blood/parity/daily.sh quota       # records them again, old against old
+cd packages/server-blood/parity
+bun stand.ts out/quota.json "$OLD" --world blood="$BLOOD" &
+bun scenes.ts scenes/providers.ts old out/calm.json out/quota.json     # old against old
+bun scenes.ts scenes/providers.ts blood out/found.json out/quota.json  # SCENE=<pattern> plays some of them
+```
+
+`world.ts` starts the stand-in for every public service. Inside the stand all names lead to it, so nothing leaves the machine, and all keys are invented. `unseal.ts` opens web pushes, sealed phone notices and account notices with the test keys, so their text is compared too. The daily check plays about a fifth of the scenes; the search plays all of them.
+
+What is not a difference here: the order of requests that start together, a repeated look at the same OpenCode list, seconds left that moved between two servers, and random ids. Requests and files of a neighbouring group are named in `skip` of a scene.
+
 ## Search
 
 Linux with `bwrap`, Node 24, Bun, a built old checkout at `ee5b826bb2` and a Blood server binary with its `libexec` folder. A stand takes about 1 GiB of memory and holds three servers.
@@ -75,6 +92,7 @@ Without a password the Blood server on a stand has no OpenCode: an already runni
 | `harvest.ts`, `values.ts`, `prepare.ts` | Request values: literals beside a key in the old source and its tests, zod schemas, boundaries, broken types |
 | `model.ts`, `parity.tear.ts` | What a request is, and the tear model |
 | `compare.ts` | Status, body, headers, files, requests to OpenCode, and the name of a difference |
+| `scenes.ts`, `scenes/`, `world.ts`, `world.mjs`, `unseal.ts` | The scenes of `quota`, the stand-in for public services and the keys that open its pushes |
 | `matrix.ts`, `scenarios.ts`, `doors.ts` | The table, the sequences and the tunnel and socket doors of `signin` |
 | `hunt.ts` | The loop: find, shrink, collect other symptoms of the same cause, switch it off, go on |
 | `cover.mjs`, `report.ts` | Coverage of the old handlers and the table |

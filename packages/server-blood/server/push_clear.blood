@@ -9,6 +9,8 @@ priv struct PushTag {
     // The request a question or permission notice asked about.
     priv cause: str = "",
     priv session: str = "",
+    // Only kept for the old server, which tells a space's sessions apart by it.
+    priv space: str = "",
     // The answer behind it starts a turn itself, so the first start keeps it.
     priv stays: bool = false,
 }
@@ -37,7 +39,7 @@ priv fn push_ledger(doc: std.json.Value) -> PushLedger {
         let nid = push_number(push_get(row,"nid"))
         let phone = if !push_yes(row,"native") { 0 } else if push_text(row,"nativeNid").is_empty() { nid } else { push_number(push_get(row,"nativeNid")) }
         ledger.last = std.num.max(ledger.last,std.num.max(nid,phone))
-        ledger.open.push(PushTag { tag, nid, phone, session, cause: push_text(row,"cause"), stays: push_yes(row,"skipTurnStart") })
+        ledger.open.push(PushTag { tag, nid, phone, session, cause: push_text(row,"cause"), space: push_text(row,"spaceId"), stays: push_yes(row,"skipTurnStart") })
     }
     let cleared = push_get(file,"cleared")
     for i in 0..cleared.len() {
@@ -52,6 +54,7 @@ priv fn push_save_ledger(doc: std.json.Value, ledger: PushLedger) -> std.json.Va
     for row in ledger.open {
         let claim = std.json.object()
         claim.push("sessionId",.Str(row.session.clone()))
+        if !row.space.is_empty() { claim.push("spaceId",.Str(row.space.clone())) }
         claim.push("cause",if row.cause.is_empty() { std.json.Value.Null } else { .Str(row.cause.clone()) })
         claim.push("native",.Bool(row.phone > 0))
         claim.push("nid",if row.nid == 0 { std.json.Value.Null } else { .Str("${row.nid}") })
@@ -127,8 +130,7 @@ priv fn push_clear(config: Access, wanted: Vec<PushTag>, queue: std.sync.Shared<
     let messages = push_clear_open(config,dir,wanted,queue,turn,mut cleared) { id,_phone => !invalid.contains(id) }
     let phones = !cleared.is_null() && account_phones(config,dir)
     PushDisk.unlock(dir)
-    push_send(config,messages,queue)
-    if phones { account_push_clear(config,cleared) }
+    push_send(config,PushSend { messages, cleared: if phones { cleared } else { .Null } },queue)
 }
 
 priv fn push_clear_open(config: Access, dir: i32, wanted: Vec<PushTag>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,

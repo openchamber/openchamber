@@ -12,6 +12,8 @@ priv struct Access {
     socket_home: str = "",
     guest_lease: str = "",
     vapid_subject: str = "",
+    // Only to choose the proxy: push_relay.go reads the address itself.
+    push_relay: str = "https://api.openchamber.dev",
     guest_project: Profile = Profile {},
     guest_adapter_scope: bool = false,
     guest_state: Profile = Profile {},
