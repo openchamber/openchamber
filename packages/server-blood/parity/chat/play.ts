@@ -84,7 +84,9 @@ export type Scene = { id: string; steps: Step[];
   // Public names lead to a stand-in with these answers, and what the server asks there is compared.
   world?: World;
   // Events this scene is not about.
-  quiet?: string[] };
+  quiet?: string[];
+  // A scene of workflows, which go on by themselves between the steps.
+  flows?: true };
 export type Took = { at: string; status?: number; headers?: Record<string, string>; body?: Json; files?: Record<string, Json>; missed?: string };
 export type Transcript = { scene: string; took: Took[]; events: string[]; queue: string[]; aside: string[]; sent: string[]; marks: string[]; sockets: Record<string, string[]>; reads: string[]; asked?: string[] };
 
@@ -137,7 +139,7 @@ export class Names {
     this.seen.set(value, `<${kind} ${count}>`);
     return `<${kind} ${count}>`;
   }
-  constructor(private given: ReadonlyMap<string, string> = new Map(), private posted: ReadonlyMap<string, string> = new Map(), private timeline?: Timeline) {}
+  constructor(private given: ReadonlyMap<string, string> = new Map(), private posted: ReadonlyMap<string, string> = new Map(), private timeline?: Timeline, private flows = false) {}
   // Events name a message as the stand-in counts it.
   event(value: string): string {
     for (const [id, name] of this.posted) value = value.replaceAll(`"inboxID":"${id}"`, `"inboxID":"${name}"`);
@@ -149,9 +151,12 @@ export class Names {
       .replace(/(?<=\/worktree\/[0-9a-f]{40}\/|\bopenchamber\/)[a-z]+-[a-z]+(-\d+)?\b/g, '<tree>')
       .replace(/(?<=%2Fworktree%2F[0-9a-f]{40}%2F)[a-z]+-[a-z]+(-\d+)?\b/g, '<tree>')
       .replace(/\bproject-[a-z]+-[a-z]+\b/g, 'project-<tree>')
-      .replace(/^(linux:[0-9a-f-]{36}):\d+$/, '$1:<started>')
-      // How long an agent of a workflow took.
-      .replace(/^(agent\(\) #\d+ [^]*: )\d+ ms$/, '$1<ms>');
+      .replace(/^(linux:[0-9a-f-]{36}):\d+$/, '$1:<started>');
+    if (this.flows) {
+      // How long an agent or a reply of a workflow took.
+      value = value.replace(/^((?:agent|reply)\(\) #\d+[^]*: )\d+ ms$/, '$1<ms>').replace(/(?<![\w.-])17\d{8}(?![\w.-])/g, '<seconds>').replace(/(?<=\/h\/)[\w-]{43}(?=\/|$)/g, (all) => this.name('relay', all)).replace(/(?<=\/h\/<relay \d+>\/)[\w-]{22}/g, (all) => this.name('hook', all));
+      for (const [id, name] of this.seen) if (/^<(secret|hook) /.test(name)) value = value.replaceAll(id, name);
+    }
     for (const [id, name] of this.given) value = value.replaceAll(id, name);
     return value
       .replace(/\b(local|repository):[a-z0-9]{1,40}\.(\d+)\b/g, '$1:<run>.$2')
@@ -180,12 +185,12 @@ export class Names {
     if (typeof value === 'string') return this.text(value);
     if (Array.isArray(value)) return value.map((item) => this.value(item));
     // Steps of a workflow script are timed by the process of the script, which has the real clock.
-    if (this.timeline && value && typeof value === 'object' && 'key' in value && 'name' in value && 'startedAt' in value && 'endedAt' in value) value = { ...value, startedAt: '<step>', endedAt: '<step>' };
+    if (this.flows && value && typeof value === 'object' && 'key' in value && 'name' in value && 'startedAt' in value && 'endedAt' in value) value = { ...value, startedAt: '<step>', endedAt: '<step>' };
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries('blockedStreak' in value ? { ...value, id: '<goal>' } : value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([key, item]) => [this.text(key), (key === 'durationMs' || key === 'lastDurationMs') && typeof item === 'number' ? '<ms>'
       // Random names a workflow webhook is known by.
-      : this.timeline && typeof item === 'string' && /^(secret|ref|deliveryKey|hookId)$/.test(key) && /^[\w-]{16,64}$/.test(item) ? this.name(key === 'hookId' ? 'hook' : key, item)
-      : this.timeline && key === 'id' && typeof item === 'string' && /^[\w-]{22}$/.test(item) && 'secret' in value ? this.name('hook', item)
-      : this.timeline && key === 'id' && typeof item === 'string' && /^[\w-]{16}$/.test(item) && 'payload' in value ? this.name('letter', item)
+      : this.flows && typeof item === 'string' && /^(secret|ref|deliveryKey|hookId)$/.test(key) && /^[\w-]{16,64}$/.test(item) ? this.name(key === 'hookId' ? 'hook' : key, item)
+      : this.flows && key === 'id' && typeof item === 'string' && /^[\w-]{22}$/.test(item) && ('secret' in value || 'accepting' in value) ? this.name('hook', item)
+      : this.flows && key === 'id' && typeof item === 'string' && /^[\w-]{16}$/.test(item) && 'payload' in value ? this.name('letter', item)
       : this.timeline && key === 'id' && typeof item === 'string' && this.seen.has(item) ? this.name('id', item)
       : this.timeline && (key === 'directoryIdentity' || ((key === 'pid' || key === 'ownerPID') && typeof item === 'number')) ? `<${key}>`
       // How much SQLite keeps in its log depends on when it last folded it in.
@@ -227,7 +232,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   if (scene.repo) for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'First'], ...scene.repo])
     Bun.spawnSync(['/usr/bin/git', ...args], { cwd: path.join(root, 'project'), env: REPO_ENV });
   chmodSync(path.join(root, door), 0o700);
-  const names = new Names(stub.given, stub.posted, timeline);
+  const names = new Names(stub.given, stub.posted, timeline, scene.flows);
   const password = randomBytes(24).toString('hex');
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
@@ -376,7 +381,9 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
       return found;
     } catch { return {}; } finally { db?.close(); }
   };
-  const filesNow = () => {
+  // What a workflow has written the moment after a request is chance. It counts once its runs are quiet.
+  const going = /^workflow-(runs|trigger-claims|webhook-events)\/|^workflow-triggers\.json$/;
+  const filesNow = (settled = true) => {
     // A file that is being written has its lock beside it. Look when the writer is done.
     const tasks = path.join(root, 'data/projects');
     for (let i = 0; timeline && i < 50 && existsSync(tasks) && readdirSync(tasks).some((name) => name.endsWith('.lock')); i += 1) Bun.sleepSync(20);
@@ -395,7 +402,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
           const shown = base === 'data' ? name : `${base}/${name}`;
           now.add(shown);
           const mark = `${statSync(path.join(root, base, name)).mode & 0o777} ${text}`;
-          if (marks.get(shown) === mark) continue;
+          if (marks.get(shown) === mark || (!settled && scene.flows && going.test(shown))) continue;
           marks.set(shown, mark);
           // Where a workflow script stands is an image of its process.
           out[names.text(shown)] = /^workflow-runs\/[^/]+\.state$/.test(shown) ? '<state>' : names.value(parse(clean(text)));
@@ -411,7 +418,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
       marks.set(name, mark);
       out[name] = rows;
     }
-    for (const name of [...marks.keys()]) if (!now.has(name)) { marks.delete(name); out[names.text(name)] = '<removed>'; }
+    for (const name of [...marks.keys()]) if (!now.has(name) && (settled || !scene.flows || !going.test(name))) { marks.delete(name); out[names.text(name)] = '<removed>'; }
     return hushed ? {} : out;
   };
   // The proof of the plugin belongs to the start of OpenCode.
@@ -468,11 +475,11 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         if (step.later) { waiting.set(step.later, ask(step)); await Bun.sleep(60); continue; }
         const one = await ask(step);
         await settle();
-        if (!step.aside) took.push({ ...one, files: filesNow() });
+        if (!step.aside) took.push({ ...one, files: filesNow(false) });
       } else if ('opencode' in step) {
         // The old server needs a moment to put the chat in work, and a real turn is never this short.
         if (step.opencode.do === 'end') await Bun.sleep(200);
-        stub.control(JSON.parse(fill(JSON.stringify(step.opencode))) as Control); if (!step.aside) { await settle(); took.push({ at: `OpenCode: ${step.opencode.do}`, files: filesNow() }); } }
+        stub.control(JSON.parse(fill(JSON.stringify(step.opencode))) as Control); if (!step.aside) { await settle(); took.push({ at: `OpenCode: ${step.opencode.do}`, files: filesNow(false) }); } }
       else if ('runs' in step) {
         const folder = path.join(root, 'data/workflow-runs');
         const look = () => {
@@ -509,7 +516,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         for (let n = 0; n < (until.times ?? 1); n += 1) for (const end = Date.now() + (step.within ?? 6000); !ready();) { if (Date.now() > end) { missed = `${until.sent ?? ''}${until.event ?? ''} never came`; break; } await Bun.sleep(10); }
         await settle();
         // A run writes its file while the request goes out. The next step compares it.
-        took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: timeline && until.sent ? {} : filesNow() });
+        took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: timeline && until.sent ? {} : filesNow(false) });
       } else if ('pass' in step) { setClock(step.pass); continue; }
       else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
