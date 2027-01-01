@@ -268,7 +268,7 @@ ${play.fixture}")
         std.sys.write_text("/p/data/settings.json",r#"{"projects":[{"id":"11111111-2222-4333-8444-555555555555","path":"/p/project","label":"Lab","addedAt":1700000000000}],"activeProjectId":"11111111-2222-4333-8444-555555555555","lastDirectory":"/p/project"}"#)?
         let env = std.sys.EnvMap.empty()
         for (name,value) in [("PATH","/usr/local/bin:/usr/bin:/bin"),("HOME","/p/home"),("TMPDIR","/p/tmp"),("LANG","C.UTF-8"),
-            ("OPENCHAMBER_DATA_DIR","/p/data"),("OPENCHAMBER_LOCAL_PERSISTENT","1"),("OPENCHAMBER_LOCAL_CLI_UI","1"),
+            ("OPENCHAMBER_DATA_DIR","/p/data"),("OPENCHAMBER_FS_EXEC_TIMEOUT_MS","2500"),("OPENCHAMBER_LOCAL_PERSISTENT","1"),("OPENCHAMBER_LOCAL_CLI_UI","1"),
             ("OPENCHAMBER_LOCAL_SERVER_ID","parity-server-01"),("OPENCHAMBER_LOCAL_DIRECTORY","/p/project"),("OPENCHAMBER_LOCAL_UI_PASSWORD",PARITY_PASSWORD),
             ("OPENCHAMBER_LOCAL_TOKEN",PARITY_TOKEN),("OPENCHAMBER_LOCAL_DIST","/p/dist")] { env = env.set(name,value)? }
         let shared = std.sync.Shared.new_mutex(move play)

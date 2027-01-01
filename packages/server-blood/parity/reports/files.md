@@ -1,6 +1,6 @@
 # files, terminal and preview: old server at ee5b826bb2 against Blood
 
-654 scenes, 5281 steps. Old against old: 5281 steps, 0 differences. Old against new: 0 differences. Another 62 requests went to neighbouring addresses.
+655 scenes, 5282 steps. Old against old: 5282 steps, 0 differences. Old against new: 0 differences. Another 62 requests went to neighbouring addresses.
 
 | Address | Result | Requests | Answered | Statuses of the old server |
 |---|---|---|---|---|
@@ -15,7 +15,7 @@
 | `POST /api/fs/create` | same | 113 | 13 | 200 400 401 403 409 500 |
 | `POST /api/fs/delete` | same | 113 | 56 | 200 400 401 403 500 |
 | `GET /api/fs/directory-stat` | same | 101 | 19 | 200 400 401 403 404 500 |
-| `POST /api/fs/directory-stats` | same | 90 | 61 | 200 400 401 403 |
+| `POST /api/fs/directory-stats` | same | 91 | 62 | 200 400 401 403 |
 | `POST /api/fs/exec` | same | 122 | 39 | 200 400 401 403 500 |
 | `GET /api/fs/exec/{}` | same | 12 | 8 | 200 401 404 |
 | `GET /api/fs/find-by-name` | same | 122 | 36 | 200 400 401 500 |

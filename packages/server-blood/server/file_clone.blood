@@ -161,6 +161,7 @@ priv fn file_clone(req: http.Request, home: str, config: Access, pages: std.sync
         // The folder is held by its real name, so a link above it is settled here.
         let parent = node_canonical(file_above(destination)) ?? return problem(500, "Failed to clone repository")
         destination = std.path.join(parent, file_leaf(destination))
+        if folder_fixed(config) && !path_under(destination, config.root) { return problem(403, "Directory not authorized") }
         parent
     }
     let root = if local { ocfiles.Root.pin(place) ?? return problem(403, "Directory not authorized") }

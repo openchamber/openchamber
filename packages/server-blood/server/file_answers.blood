@@ -178,7 +178,7 @@ priv fn file_list(req: http.Request, config: Access) -> http.Response needs { st
 
 priv fn directory_look(config: Access, value: str) -> std.sys.CStat needs { std.sys.Fs, std.os.Libc } fails { FileFault } {
     let path = path_here(file_spelled(value, config.options.home))
-    if folder_fixed(config) && !path_under(node_realpath(path)?, config.root) { fail FileFault { text: "Path outside authorized directory" } }
+    if folder_fixed(config) && !path_under(node_realpath(path)?, config.root) { fail file_refusal(403, "Path outside authorized directory") }
     node_stat(path)?
 }
 
@@ -188,7 +188,8 @@ priv fn directory_stat(req: http.Request, config: Access) -> http.Response needs
         match (try directory_look(config, path)) {
             .Ok(info) => if std.sys.stat_meta(info).kind is .Dir { file_said(200, r#"{"isDirectory":true}"#) }
                 else { file_said(400, r#"{"error":"Specified path is not a directory","reason":"not-directory"}"#) },
-            .Err(fault) => if fault.code == std.os.ENOENT { file_said(404, r#"{"error":"Directory not found","reason":"not-found"}"#) }
+            .Err(fault) => if fault.status != 0 { problem(fault.status, fault.text) }
+                else if fault.code == std.os.ENOENT { file_said(404, r#"{"error":"Directory not found","reason":"not-found"}"#) }
                 else if fault.code == std.os.ENOTDIR { file_said(400, r#"{"error":"Specified path is not a directory","reason":"not-directory"}"#) }
                 else if fault.code == std.os.EACCES || fault.code == std.os.EPERM { file_denied("Access to directory denied") }
                 else { problem(500, "Failed to stat directory") },

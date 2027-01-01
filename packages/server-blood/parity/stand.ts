@@ -67,6 +67,8 @@ exec sleep 3600
     OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_SKIP_START: 'true', OPENCODE_PORT: String(stub.port),
     // The Blood server takes a running OpenCode only in its Docker mode, so both run in it.
     OPENCHAMBER_DOCKER: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1',
+    // Short enough to wait for.
+    ...(process.env.PARITY_PERSON ? { OPENCHAMBER_FS_EXEC_TIMEOUT_MS: '2500' } : {}),
   };
   let command: string[];
   if (binary) {

@@ -3,7 +3,6 @@ namespace server
 // Commands of project actions and Git helpers, as exec-command.ts, exec-output.ts
 // and exec-jobs.ts of the old server. Whoever is signed in may run them, and may
 // open a terminal here just the same.
-priv const EXEC_NS: u64 = 300000000000
 priv const EXEC_OUTPUT: u64 = 1048576
 priv const EXEC_KEPT_MS: u64 = 1800000
 priv const EXEC_KEPT_BYTES: u64 = 16777216
@@ -51,28 +50,39 @@ priv fn exec_said(command: str, got: ExecOutput, code: str, error: str) -> str {
     text
 }
 
-priv fn exec_command(command: str, cwd: str, env: Vec<occapabilities.Variable>, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut left: u64) -> str
+// How commands run: the shell this server was started with, whatever a project sets for its commands.
+priv struct ExecWay { shell: str, flag: str, limit_ms: f64 }
+
+priv fn exec_way(launch: Vec<occapabilities.Variable>) -> ExecWay {
+    let win = std.os.target() is .Windows
+    let shell = occapabilities.found(launch, "SHELL") ?? ""
+    if shell.is_empty() { shell = if win { "cmd.exe" } else { "/bin/sh" } }
+    let limit = std.num.parse_f64((occapabilities.found(launch, "OPENCHAMBER_FS_EXEC_TIMEOUT_MS") ?? "").trim()) ?? 0.0
+    ExecWay { shell, flag: if win { "/c" } else { "-c" }, limit_ms: if limit > 0.0 && limit < 2147483648.0 { limit } else { 300000.0 } }
+}
+
+priv fn exec_command(command: str, cwd: str, way: ExecWay, env: Vec<occapabilities.Variable>, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut left: u64) -> str
     needs { std.sys.Process, std.sys.Clock } {
-    let shell = occapabilities.found(env, "SHELL") ?? ""
-    if shell.is_empty() { shell = "/bin/sh" }
-    let cmd = std.sys.command(shell)
-    cmd.args = ["-c", command.clone()]
+    let limit = (way.limit_ms * 1000000.0).to_u64()
+    let cmd = std.sys.command(way.shell)
+    cmd.args = [way.flag.clone(), command.clone()]
     cmd.cwd = cwd.clone()
     cmd.env = .Some(reveal_entries(env))
     let options = std.sys.SpawnOptions.piped()
     options.stdin = .Null
-    options.detached = true
+    // On Windows only a child that is not detached takes what it started down with it.
+    options.detached = !(std.os.target() is .Windows)
     let got = ExecOutput {}
     let started = std.sys.Clock.now()
     let child = std.sys.spawn_io(cmd, options) catch {
-        std.sys.IoError { kind, .. } => return exec_said(command, got, "", "spawn $shell ${(std.os.Errno { code: io_code(kind) }).name()}"),
+        std.sys.IoError { kind, .. } => return exec_said(command, got, "", "spawn ${way.shell} ${(std.os.Errno { code: io_code(kind) }).name()}"),
     }
     let out_open = true
     let err_open = true
     while out_open || err_open {
-        if std.sys.Clock.now() - started >= EXEC_NS || pages.with_mutex({ mut p => p.admission.closed || p.dispatch_closed }) {
+        if std.sys.Clock.now() - started >= limit || pages.with_mutex({ mut p => p.admission.closed || p.dispatch_closed }) {
             std.sys.IoChild.abort(move child)
-            return exec_said(command, got, "", "Command timed out after ${EXEC_NS / 1000000}ms")
+            return exec_said(command, got, "", "Command timed out after ${std.json.encode(way.limit_ms)}ms")
         }
         if out_open {
             let piece = std.bytes.Bytes.new()
@@ -98,9 +108,9 @@ priv fn exec_command(command: str, cwd: str, env: Vec<occapabilities.Variable>, 
             reveal_leave(move child)
             return exec_said(command, got, if exit is .Code(code) { "$code" } else { "" }, "")
         }
-        if std.sys.Clock.now() - started >= EXEC_NS || pages.with_mutex({ mut p => p.admission.closed || p.dispatch_closed }) {
+        if std.sys.Clock.now() - started >= limit || pages.with_mutex({ mut p => p.admission.closed || p.dispatch_closed }) {
             std.sys.IoChild.abort(move child)
-            return exec_said(command, got, "", "Command timed out after ${EXEC_NS / 1000000}ms")
+            return exec_said(command, got, "", "Command timed out after ${std.json.encode(way.limit_ms)}ms")
         }
     }
 }
@@ -126,6 +136,7 @@ priv fn file_exec(req: http.Request, config: Access, pages: std.sync.Shared<std.
         let id = (std.Uuid.v4() ?? return problem(500, "Failed to execute commands")).text()
         environment_prime(config, pages, place.path)
         let env = environment_sealed(occapabilities.overlay(config.shell_env, environment_variables(config, pages, place.path)))
+        let way = exec_way(config.shell_env)
         let left = EXEC_OUTPUT
         let rows: Vec<str> = []
         let success = true
@@ -134,7 +145,7 @@ priv fn file_exec(req: http.Request, config: Access, pages: std.sync.Shared<std.
             let command = item.as_str() ?? ""
             let row = if ocfilesearch.trimmed(command).is_empty() {
                 "{\"command\":${std.json.encode(item)},\"success\":false,\"error\":\"Invalid command\"}"
-            } else { exec_command(command, place.path, env, pages, mut left) }
+            } else { exec_command(command, place.path, way, env, pages, mut left) }
             if !row.starts_with("{\"command\":${std.json.encode(item)},\"success\":true") { success = false }
             rows.push(row)
         }
