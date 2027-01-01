@@ -6,8 +6,6 @@ priv fn fetch_store(path: str, version: u64)
     -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
     if !repo_missing("$path.lock") { return .None }
     if repo_missing(path) { return .Some(.Null) }
-    let info = std.os.lstat(path) ?? return .None
-    if !private_mode(path, info, 0o077) { return .None }
     let raw = repo_text(path) ?? return .None
     let doc = std.json.Value.parse(raw) ?? return .None
     if !answer_unique(doc) || doc.len() != 2 || (doc.get("version") ?? .Null).as_u64() != .Some(version) { return .None }

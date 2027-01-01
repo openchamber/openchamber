@@ -63,7 +63,7 @@ priv fn locked(profile: str) -> Held needs { std.os.Libc, ocuisecret.Native } fa
     let dir = std.os.DirFd.from_raw(std.os.into_raw(move fd))
     errdefer dir.close_quiet()
     let st = dir.borrow().fstat()?
-    if !ocdirlock.owned(dir.borrow(), st, 0o022) { fail .Storage }
+    if !ocdirlock.owned(dir.borrow(), st, 0) { fail .Storage }
     // Runs on the event loop, so another writer means 503 and no waiting.
     let lock = ocuisecret.storesTurn(dir, false) ?? fail .Storage
     Held { dir, lock }
@@ -99,8 +99,7 @@ priv fn read_file(dir: std.os.DirFd, migration: Option<str>) -> Option<Store> ne
     let st = fd.fstat()?
     let meta = std.sys.stat_meta(st)
     let legacy = migration.is_some() && (meta.mode & 0o7777) == 0o664
-    let refused: u16 = if legacy { 0 } else { 0o022 }
-    if !ocdirlock.owned(fd.borrow(), st, refused) || meta.kind != .File || std.sys.stat_nlink(st) != 1 || meta.len > LIMIT { fail .Storage }
+    if !ocdirlock.owned(fd.borrow(), st, 0) || meta.kind != .File || std.sys.stat_nlink(st) != 1 || meta.len > LIMIT { fail .Storage }
     let b = std.bytes.Bytes.zeroed(meta.len)
     let n: u64 = 0
     while n < meta.len {

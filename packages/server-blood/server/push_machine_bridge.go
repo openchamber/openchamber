@@ -648,14 +648,24 @@ func (c *commandConn) SetWriteDeadline(time.Time) error { return nil }
 // The IPv4 addresses of this machine that another device could use.
 func machineAddresses() []string {
 	found := []string{}
-	rows, err := net.InterfaceAddrs()
+	cards, err := net.Interfaces()
 	if err != nil {
 		return found
 	}
-	for _, row := range rows {
-		if network, ok := row.(*net.IPNet); ok {
-			if ip := network.IP.To4(); ip != nil && !ip.IsLoopback() {
-				found = append(found, ip.String())
+	for _, card := range cards {
+		// The loopback card may hold other addresses than 127.*, as it does in WSL. Nobody else reaches them.
+		if card.Flags&net.FlagUp == 0 || card.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		rows, err := card.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, row := range rows {
+			if network, ok := row.(*net.IPNet); ok {
+				if ip := network.IP.To4(); ip != nil && !ip.IsLoopback() {
+					found = append(found, ip.String())
+				}
 			}
 		}
 	}
