@@ -6,32 +6,7 @@ pub fn space_machine(raw: str) -> Option<str> {
     .Some(move machine)
 }
 
-// A profile with any existing Spaces data needs a real place and archive
-// reader. Never replace unavailable inventory with a successful empty list.
-// Only the registered Place has an archive reader. Never admit a
-// profile with other Spaces state or traverse links to unrelated storage.
-priv fn archive_only(dir: std.os.DirFd) -> bool needs { std.os.Libc } {
-    let spaces = dir.open_dir_at_nofollow("spaces") ?? return false
-    defer spaces.close_quiet()
-    let parent = spaces.fstatat(".",0) ?? return false
-    if !ocdirlock.exclusive_mode(spaces.borrow(),parent,0o700) { return false }
-    let entries = spaces.list_dir() ?? return false
-    if entries.len() != 1 || entries[0].name != "archive" || !(entries[0].kind is .Dir) { return false }
-    let archive = spaces.open_dir_at_nofollow("archive") ?? return false
-    defer archive.close_quiet()
-    let child = archive.fstatat(".",0) ?? return false
-    ocdirlock.exclusive_mode(archive.borrow(),child,0o700)
-}
-
-priv fn no_space_data(dir: std.os.DirFd, place: bool) -> bool needs { std.os.Libc } {
-    match (try dir.fstatat("spaces", std.os.AT_SYMLINK_NOFOLLOW)) {
-        .Ok(_) => place && archive_only(dir),
-        .Err(reason) => reason.code == std.os.ENOENT,
-    }
-}
-
-priv fn space_source(dir: std.os.DirFd, place: bool) -> Option<Source> needs { std.os.Libc } fails { Refused, std.os.Errno } {
-    if !no_space_data(dir,place) { fail Refused {} }
+priv fn space_source(dir: std.os.DirFd) -> Option<Source> needs { std.os.Libc } fails { Refused, std.os.Errno } {
     let source = read_instance(dir) catch {
         std.os.Errno { code } => {
             if code == std.os.ENOENT { return .None }
@@ -49,13 +24,12 @@ priv fn space_doc(data: str) -> std.json.Value fails { Refused } {
     value
 }
 
-pub fn Reader.space_settings(reader: Reader, dev: u64, inode: u64, place: bool) -> Option<std.json.Value> needs { std.os.Libc } {
+pub fn Reader.space_settings(reader: Reader, dev: u64, inode: u64) -> Option<std.json.Value> needs { std.os.Libc } {
     let dir = profile_dir(reader.directory,dev,inode) ?? return .None
     defer dir.close_quiet()
-    let before = space_source(dir,place) ?? return .None
+    let before = space_source(dir) ?? return .None
     let data = if before is .Some(source) { source.data.clone() } else { "{}" }
     let doc = space_doc(data) ?? return .None
-    if !place && !text(doc,"isolatedSpacesSshHost").is_empty() { return .None }
     .Some(move doc)
 }
 
@@ -82,15 +56,14 @@ priv fn space_edit(data: str, expected: std.json.Value, key: str, value: std.jso
     move next
 }
 
-priv fn save_space_settings(path: str, dev: u64, inode: u64, expected: std.json.Value, key: str, value: std.json.Value, place: bool)
+priv fn save_space_settings(path: str, dev: u64, inode: u64, expected: std.json.Value, key: str, value: std.json.Value)
     -> std.json.Value needs { std.sys.Fs, std.os.Libc } fails { Refused, std.os.Errno } {
-    if !place && (key == "isolatedSpacesSshHost" || !text(expected,"isolatedSpacesSshHost").is_empty()) { fail Refused {} }
     let dir = profile_dir(path,dev,inode)?
     defer dir.close_quiet()
     let lock = exclusive(dir,SETTINGS_LOCK)?
     defer std.os.close_quiet(move lock)
     defer unlink_owned(dir,SETTINGS_LOCK,lock)
-    let before = space_source(dir,place)?
+    let before = space_source(dir)?
     let data = if before is .Some(old) { old.data.clone() } else { "{}" }
     let next = space_edit(data,expected,key,value)?
     let (pid,nonce) = std.sys.Fs.temp_seed(SETTINGS)
@@ -106,7 +79,7 @@ priv fn save_space_settings(path: str, dev: u64, inode: u64, expected: std.json.
     std.os.sync(fd)?
     let check = profile_dir(path,dev,inode)?
     defer check.close_quiet()
-    if !owned(check,temp,fd) || !owned(check,SETTINGS_LOCK,lock) || !no_space_data(check,place) { fail Refused {} }
+    if !owned(check,temp,fd) || !owned(check,SETTINGS_LOCK,lock) { fail Refused {} }
     if before is .Some(old) {
         let latest = read_instance(check)?
         if !ocdirlock.same(old.st,latest.st) || latest.data != data || std.sys.stat_mode(old.st) != std.sys.stat_mode(latest.st) ||
@@ -120,12 +93,12 @@ priv fn save_space_settings(path: str, dev: u64, inode: u64, expected: std.json.
     let current = profile_dir(path,dev,inode)?
     defer current.close_quiet()
     if !owned(current,SETTINGS,fd) || !owned(current,SETTINGS_LOCK,lock) ||
-        read_instance(current)?.data != next || !no_space_data(current,place) { fail Refused {} }
+        read_instance(current)?.data != next { fail Refused {} }
     space_doc(next)?
 }
 
-pub fn Reader.space_patch(mut reader: Reader, dev: u64, inode: u64, expected: std.json.Value, key: str, value: std.json.Value, place: bool)
+pub fn Reader.space_patch(mut reader: Reader, dev: u64, inode: u64, expected: std.json.Value, key: str, value: std.json.Value)
     -> bool needs { std.sys.Fs, std.os.Libc } {
-    reader.instance = save_space_settings(reader.directory,dev,inode,expected,key,value,place) ?? return false
+    reader.instance = save_space_settings(reader.directory,dev,inode,expected,key,value) ?? return false
     true
 }

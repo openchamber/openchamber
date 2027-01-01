@@ -147,6 +147,9 @@ priv fn node_session_move(req: http.Request, meta: http.RequestMeta, config: Acc
     if !move_session_id(req.param(1) ?? "") {
         return json(400, r#"{"code":"invalid_session","error":"Name a session"}"#)
     }
+    if (from == "local" || target == "local") && !config.managed {
+        return json(409, r#"{"error":"Session moves need the OpenCode server managed by OpenChamber","code":"move_needs_managed_opencode"}"#)
+    }
     let insecure = json(409, r#"{"code":"insecure_route","error":"Update OpenChamber on both computers before moving a session"}"#)
     let session = req.param(1) ?? ""
     let .Some(root) = writes.with({ mut state => state.root.clone() }) else { return insecure }

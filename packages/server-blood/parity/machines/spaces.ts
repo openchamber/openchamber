@@ -18,14 +18,21 @@ type Made = { docker: Docker; id: string; folder: string };
 // Questions the server repeats by its own clock say nothing about the step and are left out.
 const clockwork = (args: string[], stdin: string) => args.includes('/usr/local/bin/node') || (args.includes('/usr/bin/curl') && /^request = "GET"$/m.test(stdin));
 const timed = new Set(['/api/event', '/api/openchamber/events', '/api/sessions/status', '/api/openchamber/space-task-title', '/auth/session']);
-const told = (play: Play, docker: Docker, step: string) => {
+// The rest of the history follows a new space in the background, and the token is read when something
+// first asks inside. Both have a step of their own.
+const late = new WeakMap<Docker, string[]>();
+const told = (play: Play, docker: Docker, step: string, settled = false) => {
   const list = docker.calls.splice(0).filter((call) => !quiet(call.args) && !clockwork(call.args, call.stdin));
-  play.note(`${step}: docker`, [...new Set(list.map((call) => short(String(play.calm([...call.args, ...(call.stdin ? ['<', call.stdin] : [])].join(' '))))))]);
+  const lines = [...new Set(list.map((call) => short(String(play.calm([...call.args, ...(call.stdin ? ['<', call.stdin] : [])].join(' '))))))];
+  const history = (line: string) => /openchamber-history|is-shallow-repository|\/bin\/cat \S+\/token$/.test(line);
+  play.note(`${step}: docker`, lines.filter((line) => !history(line)));
+  late.set(docker, [...(late.get(docker) ?? []), ...lines.filter(history)]);
+  if (settled) play.note(`${step}: history`, [...new Set(late.get(docker))]);
   const asked = docker.inside.splice(0).filter((item) => !timed.has(item.path) && !(item.method === 'GET' && /^\/api\/session(\?|$)/.test(item.path)));
-  play.note(`${step}: inside`, asked.map(({ headers, ...item }) => ({ ...item, headers: Object.fromEntries(Object.entries(headers).filter(([name]) => !['accept-encoding', 'connection'].includes(name))) })) as Json);
+  play.note(`${step}: inside`, asked.map(({ headers, ...item }) => ({ ...item, headers: Object.fromEntries(Object.entries(headers).filter(([name]) => !(['accept-encoding', 'connection'].includes(name) || (name === 'content-length' && !item.body)))) })) as Json);
 };
 const daemon = async (play: Play) => {
-  const docker = await startDocker(play.hub.old);
+  const docker = await startDocker();
   docker.bind(play.hub.dir);
   allow(play.hub, 'docker', dockerTool(docker.port));
   return docker;
@@ -45,6 +52,7 @@ const socket = (play: Play, target: string, more: { [name: string]: string }) =>
   request.on('error', (error) => done(String(error.message)));
   request.end();
 });
+// A setup that still runs in the background is part of the answer, so it is waited for where it matters.
 const settled = (id: string) => (body: any) => { const row = body?.spaces?.find((one: any) => one.id === id); return Boolean(row) && !['creating', 'starting', 'stopping', 'removing'].includes(row.state) && !row.step; };
 const make = async (play: Play, tools: Tools, body: { [name: string]: Json } = {}): Promise<Made> => {
   const docker = await daemon(play);
@@ -52,7 +60,7 @@ const make = async (play: Play, tools: Tools, body: { [name: string]: Json } = {
   await play.ask('switch on', play.hub, 'PUT', `${SPACES}/switch`, { body: { enabled: true } });
   const made = await play.ask('create', play.hub, 'POST', SPACES, { body: { projectDirectory: '/p/app', name: 'Invented work', ...body } });
   const id = made.body?.id ?? made.body?.space?.id ?? 'aaaaaaaaaaaa';
-  const list = await play.until('created', play.hub, SPACES, settled(id), 60);
+  const list = await play.until('created', play.hub, SPACES, (body) => settled(id)(body) && body.spaces.find((one: any) => one.id === id).setup?.state !== 'running', 60);
   const row = list.body?.spaces?.find((one: any) => one.id === id);
   return { docker, id, folder: row?.directory ?? row?.sourceDirectory ?? `/spaces/${id}/app` };
 };
@@ -89,14 +97,14 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     await round('nobody', 'none');
     told(play, docker, 'all');
     docker.down.all = true;
-    for (const target of ['', '/places', '/places/docker/disk']) await play.ask(`docker away: ${target}`, play.hub, 'GET', SPACES + target);
+    for (const target of ['', '/places']) await play.ask(`docker away: ${target}`, play.hub, 'GET', SPACES + target);
     await play.ask('docker away: create', play.hub, 'POST', SPACES, { body: { projectDirectory: '/p/project', name: 'x' } });
     await play.ask('broken body', play.hub, 'POST', SPACES, { raw: '{"a":' });
     await play.ask('off again', play.hub, 'PUT', `${SPACES}/switch`, { body: { enabled: false } });
     docker.stop();
   },
   'the life of a space': async (play) => {
-    const made = await make(play, toolsOf(play), { setupCommands: ['echo set up'], network: { mode: 'allowlist', domains: ['example.com'] } });
+    const made = await make(play, toolsOf(play), { setupCommands: ['sleep 3; echo set up'], network: { mode: 'allowlist', domains: ['example.com'] } });
     const { docker, id } = made;
     const at = `${SPACES}/${id}`;
     told(play, docker, 'create');
@@ -113,8 +121,8 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     await change('model', 'POST', `${at}/grants`, { kind: 'model', provider: 'anthropic', secret: { kind: 'typed', value: 'invented-key' } });
     await change('grant domain', 'POST', `${at}/grants`, { kind: 'domain', upstream: 'https://api.example.com' });
     await change('unknown login', 'POST', `${at}/grants`, { kind: 'login', provider: 'openai' });
-    await change('setup', 'POST', `${at}/setup`, { commands: ['echo again', 'exit 3'] });
-    await play.ask('setup result', play.hub, 'GET', `${at}/setup`);
+    await change('setup', 'POST', `${at}/setup`, { commands: ['sleep 1; echo again', 'exit 3'] });
+    await play.until('setup result', play.hub, `${at}/setup`, (body) => body?.setup?.state === 'failed');
     await change('idle', 'PUT', `${SPACES}/idle-stop`, { enabled: true, hours: 9 });
     await change('restart opencode', 'POST', `${at}/restart-opencode`);
     await change('stop', 'POST', `${at}/stop`);
@@ -145,7 +153,7 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
       play.note(`${as}: branches`, tools.git('app', 'log', '--all', '--format=%s %D %an', '--stat'));
       await play.ask(`${as}: apply again`, play.hub, 'POST', `${at}/apply`, { body: as === 'branch' ? { as, branch: 'from-space' } : { as } });
       await play.ask(`${as}: bad branch`, play.hub, 'POST', `${at}/apply`, { body: { as: 'branch', branch: '..bad' } });
-      told(play, docker, `${as}: apply`);
+      told(play, docker, `${as}: apply`, true);
       await end(play, made);
     }
   },

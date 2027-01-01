@@ -55,6 +55,15 @@ if [[ $group == opencode ]]; then
   [[ $rc == 0 ]] || bun -e 'for (const row of await Bun.file(process.argv[1]).json()) console.log(`${row.scene} | ${row.request.slice(0, 160)}\n  ${row.what}: ${row.old}\n  now: ${row.now}`)' "$out/routes.json" | cut -c1-300 | head -120
   exit "$rc"
 fi
+if [[ $group == machines ]]; then
+  # Two computers, the relay between them and a Docker: real connections again, in a network of their own.
+  # Both computers run Blood. PARITY_RECORD=<old checkout> writes down what two old ones did.
+  server=${PARITY_SERVER:-$(cd ../../.. && bun run --silent build:blood | grep '^/' | tail -1)}
+  [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
+  place=${PARITY_RECORD:-$(cd ../../.. && pwd -P)}
+  if [[ -n ${PARITY_RECORD:-} ]]; then set -- old-old --record cases/machines.jsonl; else set -- blood-blood --replay cases/machines.jsonl --accepted cases/machines.accepted.tsv; fi
+  exec unshare -rn sh -c 'ip link set lo up; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
+fi
 log=$(mktemp)
 own=
 gitwrap=

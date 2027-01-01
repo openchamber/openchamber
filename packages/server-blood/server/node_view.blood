@@ -163,7 +163,7 @@ priv fn view_admit(req: http.Request, config: Access, fields: http.ClientHeaders
     }
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Some(.Reply(problem(404,"Not found"))) }
     let .Some(identity) = tool_hub(fields.get("authorization") ?? "",config,relayed(req,config)) else { return .Some(.Reply(problem(401,"Authentication required"))) }
-    if fields.get("cookie").is_some() || fields.get("origin").is_some() || machine_transit(req) { return .Some(.Reply(transit())) }
+    if machine_transit(req) { return .Some(.Reply(transit())) }
     identity.guard(std.text.from_utf8_slice(req.path()) ?? "",[config.root.clone()]) ?? return .Some(.Reply(transit()))
     if req.method() == .Post && !session_project_json(req) { return .Some(.Reply(problem(415,"Expected application/json"))) }
     .Some(.Proceed)

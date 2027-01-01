@@ -5,6 +5,8 @@ priv const RELAY_BLOCKED: str = "In enterprise mode the relay runs on your own e
 
 // The same answers as the machine reads: a paired computer is recognized but
 // this belongs to the owner.
+priv fn relay_route(route: u32) -> bool { route == 1740 || (route >= 1795 && route <= 1797) }
+
 priv fn relay_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {

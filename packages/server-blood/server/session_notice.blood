@@ -294,6 +294,10 @@ priv fn notice_scope(launch: Access, event: NoticeEvent) -> Option<Access> needs
     if event.space.is_empty() { return chat_work_scope(launch,event.directory,event.session) }
     let scope = launch.clone()
     scope.root = event.directory.clone()
+    // The folder is inside the space, so nothing on this machine can vouch for it.
+    scope.queue_root = launch.root.clone()
+    scope.queue_launch = ""
+    scope.git_group_access = true
     .Some(scope)
 }
 

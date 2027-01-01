@@ -1,7 +1,8 @@
 // Plays the same scenes on pairs of computers and compares what each pair did with the old pair.
+// --record writes down what the old pair did. --replay compares a pair of Blood servers with that, without the old server.
 //   unshare -rn sh -c 'ip link set lo up; bun machines/run.ts <old checkout> <blood binary> [pairs] [--only regexp] [--out file]'
 // A pair is hub-machine: old-old is the measure and runs twice, blood-old and old-blood are the two directions.
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { brief, differences, type Diff } from '../compare.ts';
 import type { Json } from '../model.ts';
 import { hubIdentity, peerIdentity, startDoor, startRelay, startServer, stopAll } from './world.ts';
@@ -12,9 +13,12 @@ const args = process.argv.slice(2);
 const take = (name: string) => { const at = args.indexOf(name); return at < 0 ? '' : args.splice(at, 2)[1] ?? ''; };
 const only = new RegExp(take('--only') || '.');
 const out = take('--out');
+const record = take('--record');
+const replay = take('--replay');
+const accepted = take('--accepted');
 const [old = '', blood = '', wanted = 'old-old,blood-old,old-blood,blood-blood'] = args;
 if (!old || !blood) throw new Error('Usage: run.ts <old checkout> <blood binary> [pairs] [--only regexp] [--out file]');
-const pairs = ['old-old', ...wanted.split(',')];
+const pairs = replay ? ['blood-blood'] : ['old-old', ...wanted.split(',')];
 for (const pair of pairs) if (!/^(old|blood)-(old|blood)$/.test(pair)) throw new Error(`No such pair: ${pair}`);
 type Kind = 'old' | 'blood';
 
@@ -34,7 +38,7 @@ try {
     for (const [name, scene] of Object.entries(scenes)) {
       if (!only.test(name)) continue;
       const play = new Play(hub, peer, door, relay);
-      try { await scene(play); } catch (error) { play.records.push({ step: 'scene broke', value: String(error).slice(0, 300) }); if (i === 0) failed += 1; }
+      try { await scene(play); } catch (error) { play.records.push({ step: 'scene broke', value: String(error).slice(0, 300) }); if (i === 0 && !replay) failed += 1; }
       await play.end();
       found.set(name, play.records);
     }
@@ -43,7 +47,14 @@ try {
   }));
 } finally { await stopAll(); }
 
-const measure = results.get('0:old-old') as Map<string, Record[]>;
+type Line = { scene: string; step: string; value: Json };
+const written = new Map<string, Record[]>();
+if (replay) for (const line of readFileSync(replay, 'utf8').split('\n').filter(Boolean)) {
+  const { scene, step, value } = JSON.parse(line) as Line;
+  if (only.test(scene)) written.set(scene, [...(written.get(scene) ?? []), { step, value }]);
+}
+const measure = replay ? written : results.get('0:old-old') as Map<string, Record[]>;
+if (record) writeFileSync(record, [...measure].flatMap(([scene, list]) => list.map((item) => `${JSON.stringify({ scene, ...item })}\n`)).join(''));
 const text = (list: Record[]) => list.map((item) => item.step);
 let total = 0;
 const lines: string[] = [];
@@ -64,6 +75,15 @@ for (const [pair, found] of results) {
   }
   total += count;
   console.log(`${pair}: ${steps} steps, ${count} differences`);
+}
+// A difference is accepted by its whole line. One that is gone has to leave the list too.
+if (accepted) {
+  const known = new Set(existsSync(accepted) ? readFileSync(accepted, 'utf8').split('\n').filter(Boolean) : []);
+  const news = lines.filter((line) => !known.has(line));
+  const gone = [...known].filter((line) => !lines.includes(line));
+  for (const line of gone) console.log(`GONE ${line}`);
+  lines.splice(0, lines.length, ...news);
+  total = news.length + gone.length;
 }
 for (const line of lines) console.log(line);
 if (out) writeFileSync(out, JSON.stringify(Object.fromEntries([...results].map(([pair, found]) => [pair, Object.fromEntries(found)])), null, 1));

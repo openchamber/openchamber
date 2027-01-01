@@ -288,23 +288,13 @@ priv fn relay_request(req: http.Request, config: Access, reader: std.sync.Mutex<
     let saved = reader.with { mut state => relay_load(config,mut state) }
     let .Some(choice) = saved else { return problem(503,"Settings unavailable") }
     let url = relay_address_for(choice,policy)
-    if req.header("origin") == .Some("openchamber-ui://app") {
-        let .Some(fields) = request_headers(req) else { return problem(400,"Invalid headers") }
-        if !desktop_window(config) || !authorized(fields,config.token) || !relay_owner_host(config) ||
-            req.query().len != 0 || directory_present(req) || req.body_bytes().len != 0 {
-            return problem(403,"Desktop owner required")
-        }
-        if reset && blocked { return json(403,"{\"error\":${std.json.encode(RELAY_BLOCKED)},\"code\":\"enterprise_mode\"}") }
-    }
-    if enable && req.body_bytes().len > 0 {
-        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"Invalid JSON")
-        if !body.is_object() { return problem(400,"Expected a relay configuration") }
-        if body.get_view("relayUrl") is .Some(raw) {
-            let .Some(address) = raw.as_str() else { return problem(400,"Invalid relay URL") }
+    if enable {
+        // An address that cannot be used means the usual relay, and a value of another kind is no address.
+        if push_get(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null,"relayUrl").as_str() is .Some(address) {
             if policy.url.is_some() && address.trim() != url {
                 return json(403,r#"{"error":"The relay URL is pinned by policy.","code":"enterprise_mode"}"#)
             }
-            url = occapabilities.relay_address(address) ?? return problem(400,"Invalid relay URL")
+            url = occapabilities.relay_address(address) ?? RELAY_DEFAULT
         }
     }
     let id = match relay_identity(config,choice.key) {
@@ -312,15 +302,6 @@ priv fn relay_request(req: http.Request, config: Access, reader: std.sync.Mutex<
         .Err(reason) => return problem(500,reason),
     }
     let unavailable = problem(503,"Relay transport unavailable")
-    // The renderer only separates an active identity conflict. A stale
-    // confirmation must not rotate keys after the host or policy changed.
-    if reset && req.header("origin") == .Some("openchamber-ui://app") {
-        if !choice.enabled || revision.is_empty() || id.is_empty() { return unavailable }
-        let live = relay_call(-1,"host-status",relay_input(url,id,revision,config.version,port))
-        if !push_yes(live,"identityConflict") || field_text(live,"state") == "disabled" {
-            return problem(409,"Relay identity conflict is no longer active")
-        }
-    }
     if enable && revision.is_empty() { return unavailable }
     if enable || reset {
         let dir = push_profile_lock(config)

@@ -55,6 +55,8 @@ type spaceHead struct {
 	WS, Expect, Body, Secret bool
 	// What every answer of this server says to its caller.
 	Extra [][2]string
+	// The server would compress a text answer at this address.
+	Squeeze bool
 }
 
 // What Blood decided about a request: the command that reaches the space, or
@@ -258,9 +260,31 @@ func (c *spaceCall) refuse(status int, code, message string) {
 	h.Set("Connection", "close")
 	h.Set("Content-Type", "application/json; charset=utf-8")
 	h.Set("Content-Length", strconv.Itoa(len(out)))
+	c.vary(h)
 	fmt.Fprintf(c.client, "HTTP/1.1 %d %s\r\n", status, http.StatusText(status))
 	h.Write(c.client)
 	c.client.Write(append([]byte("\r\n"), out...))
+}
+
+var spaceSqueezable = regexp.MustCompile(`(?i)^(?:text/[^;]*|[^;]*\+(?:json|xml|text)|application/x-virtualbox-[^;]*|application/dart|application/ecmascript|application/javascript|application/json|application/octet-stream|application/postscript|application/raml\+yaml|application/rtf|application/tar|application/toml|application/vnd\.dart|application/vnd\.ms-fontobject|application/vnd\.ms-opentype|application/wasm|application/x-httpd-php|application/x-javascript|application/x-ns-proxy-autoconfig|application/x-sh|application/x-tar|application/x-www-form-urlencoded|application/xml|application/xml-dtd|font/otf|font/ttf|image/bmp|image/vnd\.adobe\.photoshop|image/vnd\.microsoft\.icon|image/vnd\.ms-dds|image/x-icon|image/x-ms-bmp|message/rfc822|model/gltf-binary|x-shader/x-fragment|x-shader/x-vertex)\s*(?:;|$)`)
+
+// Answers that could be compressed say that they depend on the caller's encodings.
+func (c *spaceCall) vary(h http.Header) {
+	if !c.Squeeze || h.Get("Content-Range") != "" ||
+		!spaceSqueezable.MatchString(h.Get("Content-Type")) || strings.HasPrefix(strings.ToLower(h.Get("Content-Type")), "text/event-stream") ||
+		 strings.Contains(strings.ToLower(h.Get("Cache-Control")), "no-transform") {
+		return
+	}
+	old := strings.Join(h.Values("Vary"), ", ")
+	for _, part := range strings.Split(old, ",") {
+		if part = strings.TrimSpace(part); part == "*" || strings.EqualFold(part, "accept-encoding") {
+			return
+		}
+	}
+	if old != "" {
+		old += ", "
+	}
+	h.Set("Vary", old+"Accept-Encoding")
 }
 
 func (c *spaceCall) fail(err error) {
@@ -730,6 +754,7 @@ func (c *spaceCall) reply(req *http.Request, res *http.Response) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Add("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.Set("Connection", "close")
+	c.vary(h)
 	fmt.Fprintf(c.client, "HTTP/1.1 %d %s\r\n", res.StatusCode, http.StatusText(res.StatusCode))
 	if h.Write(c.client) != nil {
 		return

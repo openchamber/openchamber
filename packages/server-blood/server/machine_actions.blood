@@ -61,6 +61,7 @@ priv fn machine_action_admit(req: http.Request, config: Access, fields: http.Cli
             }
         } else if !valid { return .Reply(problem(401, "Authentication required")) }
     } else if hub_only_route(req.route_id) {
+        if req.route_id == 1942 && (valid || restricted) { return .Reply(json_plain(403,r#"{"error":"Only a connected hub can move sessions","code":"hub_internal_only"}"#)) }
         if valid || restricted { return .Reply(json(403,r#"{"error":"Only another OpenChamber that added this one as a machine may do this","code":"hub_only"}"#)) }
         if fields.get("authorization").is_none() { return .Reply(problem(401, "Authentication required")) }
     } else if !valid {

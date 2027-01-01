@@ -4,9 +4,9 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Server as BunServer } from 'bun';
 import type { Json } from '../model.ts';
+import { createFakeDocker } from './daemon.ts';
 
 type Result = { code: number; stdout: string; stderr: string };
-type Fake = { runCommand(file: string, args: string[], options?: { stdin?: string }): Promise<Result> };
 type Mount = { Name: string; Destination: string; RW: boolean };
 export type Inside = { space: string; method: string; path: string; headers: { [name: string]: string }; body: string };
 export type Docker = { port: number; calls: { args: string[]; stdin: string }[]; inside: Inside[]; say(space: string, stream: string, event: Json): void; chats: Map<string, Json[]>; down: { all: boolean; server: boolean }; cut(): Promise<void>; bind(dir: string): void; stop(): void };
@@ -34,9 +34,8 @@ const input = () => new Promise((done) => { const parts = []; process.stdin.on('
 
 const field = (config: string, name: string) => config.split('\n').filter((line) => line.startsWith(`${name} = `)).map((line) => JSON.parse(line.slice(name.length + 3)) as string);
 
-export async function startDocker(old: string): Promise<Docker> {
-  const module = await import(path.join(old, 'packages/web/build/server/lib/spaces/places/fake-docker.js')) as { createFakeDocker(options: object): Fake };
-  const fake = module.createFakeDocker({ start: new Date() });
+export async function startDocker(): Promise<Docker> {
+  const fake = createFakeDocker({ start: new Date() });
   const calls: Docker['calls'] = [];
   const inside: Inside[] = [];
   const chats: Docker['chats'] = new Map();
@@ -100,6 +99,7 @@ export async function startDocker(old: string): Promise<Docker> {
   };
   const answer = async (args: string[], stdin: string): Promise<Result> => {
     if (down.all) return { code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' };
+    if (args[0] === 'pull') await Bun.sleep(1500);
     if (args[0] === 'version') return { code: 0, stdout: JSON.stringify({ Client: { Version: '28.0.0' }, Server: { Version: '28.0.0', ApiVersion: '1.48', Os: 'linux', Arch: 'amd64', Platform: { Name: 'Docker Engine' } } }), stderr: '' };
     if (args[0] === 'info' && args.join(' ').includes('SecurityOptions')) return { code: 0, stdout: '["name=seccomp,profile=builtin","name=cgroupns"]', stderr: '' };
     if (args[0] === 'exec' && args.includes('/usr/bin/curl')) {

@@ -32,6 +32,8 @@ priv struct SpaceHead {
     pub secret: bool = false,
     // What every answer of this server says to its caller.
     pub extra: Vec<Vec<str>> = [],
+    // The server would compress a text answer at this address.
+    pub squeeze: bool = false,
 }
 
 priv struct SpaceJob { serial: u64, id: str }
@@ -216,7 +218,8 @@ priv fn space_intercept(meta: http.RequestMeta, req: http.Request, config: Acces
     let secret = req.method() == .Post && (inner == "/api/openchamber/secret/answer" || inner == "/api/openchamber/secret/answer/") &&
         !secret_channel(fields,config,pages.with_mutex { mut p => peer_of(p.peers,meta.conn_id) })
     let head = SpaceHead { id: aim.id.clone(), serial: meta.request_id, browser, wire, ws, body, expect: fields.get("expect").is_some(), secret,
-        extra: if ws { [] } else { space_extra(rules,web_ask(meta,req)) } }
+        extra: if ws { [] } else { space_extra(rules,web_ask(meta,req)) },
+        squeeze: !ws && web_squeezes(rules,web_ask(meta,req),"application/json","",false) }
     captures.with { mut m => m.insert(meta.conn_id.slot,head.clone()) }
     .Take
 }

@@ -5,7 +5,7 @@ namespace server
 // the server inside a space. As the options of createSpacesHost in the old one.
 
 // The OpenCode a space gets: `@opencode/client` in packages/web/package.json.
-priv const SPACE_OPENCODE: str = "2.6.7"
+priv const SPACE_OPENCODE: str = "2.7.0"
 
 priv fn space_credentials(config: Access) -> Result<Vec<std.json.Value>, SpaceFault> needs { http.Client } {
     if config.upstream == 0 { return .Err(space_fault("opencode_unreachable", "OpenCode is not connected yet")) }
@@ -233,8 +233,8 @@ priv fn space_setting_save(config: Access, key: str, value: std.json.Value) need
     let pin = config.profile
     let reader = ocsettings.Reader.new(pin.path)
     for _ in 0..5 {
-        let doc = reader.space_settings(pin.dev, pin.inode, true) ?? break
-        if reader.space_patch(pin.dev, pin.inode, doc, key, value, true) { return }
+        let doc = reader.space_settings(pin.dev, pin.inode) ?? break
+        if reader.space_patch(pin.dev, pin.inode, doc, key, value) { return }
     }
     fail space_fault("space_journey_failed", "The settings could not be saved.")
 }

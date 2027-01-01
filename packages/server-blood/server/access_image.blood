@@ -455,8 +455,13 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if file_open_admit(req, fields, config, session) is .Some(verdict) { return verdict }
     if req.route_id == 2210 { return .Proceed }
     if account_loading(fields,session,path) is .Some(answer) { return .Reply(answer) }
-    if disabled_account(path,config) is .Some(answer) { return .Reply(answer) }
-    if node_dispatched(req) || session.space || space_route(req.route_id) { return node_admission(req,fields,config,session) }
+    if disabled_account(path,config) is .Some(answer) {
+        // The sign-in page asks some of these. The ones about machines want to know the caller first.
+        if std.text.ascii_lower_str(path).starts_with("/api/openchamber/node") && node_admission(req,fields,config,session) is .Reply(refusal) { return .Reply(refusal) }
+        return .Reply(answer)
+    }
+    if relay_route(req.route_id) && !relay_owner_host(config) && req.route_id != 1740 { return .Reply(problem(404,"Not found")) }
+    if node_dispatched(req) || session.space || space_route(req.route_id) || relay_route(req.route_id) { return node_admission(req,fields,config,session) }
     if old_signin(req, config) &&
         (forward_route(req.route_id) || req.route_id == 1708 || !request_folder(req).starts_with("/nodes/")) {
         return forward_admission(req, fields, config, session)
@@ -624,10 +629,10 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Reply(json(403,r#"{"error":"A paired device is a local way in; add it after signing in with the password","code":"account_session"}"#))
     }
     if device_route(req.route_id) && config.supervised.is_none() { return device_admit(req, fields, config, valid) }
-    if (req.route_id >= 601 && req.route_id <= 608) || req.route_id == 1740 || (req.route_id >= 1795 && req.route_id <= 1797) {
-        // A paired device reads and answers pages sent to this owner. Publishing and the relay stay with the owner.
+    if req.route_id >= 601 && req.route_id <= 608 {
+        // A paired device reads and answers pages sent to this owner. Publishing stays with the owner.
         if (device && !(req.route_id >= 601 && req.route_id <= 604)) || session.keyed.is_some() { return .Reply(problem(403,"Owner access required")) }
-        if req.route_id != 1740 && !relay_owner_host(config) { return .Reply(problem(404,"Not found")) }
+        if !relay_owner_host(config) { return .Reply(problem(404,"Not found")) }
         return relay_admit(req, fields, config, valid)
     }
     if session_project_route(req.route_id) { return session_project_admit(req, fields, config, valid) }

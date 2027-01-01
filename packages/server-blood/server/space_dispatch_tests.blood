@@ -98,7 +98,7 @@ test "a finished answer in a space asks for a notice and names its space" {
     defer bells_release(move bells)
     let folder = "/spaces/$SPACE_ONE/app"
     provide { std.sys.Clock.Test } {
-    space_notices([(SPACE_ONE.clone(), folder, space_json("{\"id\":\"e1\",\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"ses_a\"}}"))], queue, bells)
+    space_notices([(SPACE_ONE.clone(), folder.clone(), space_json("{\"id\":\"e1\",\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"ses_a\"}}"))], queue, bells)
     let next = queue.with_mutex { mut q => notice_next(mut q, machine_time()) }
     assert next is .Some(event) && event.space == SPACE_ONE && event.directory == folder && event.kind == "ready" && event.session == "ses_a"
     }
