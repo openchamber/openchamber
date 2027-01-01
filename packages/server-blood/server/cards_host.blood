@@ -2,134 +2,82 @@ namespace server
 
 priv struct Cards {
     service: octracked.Service = octracked.Service {},
-    scope: str = "",
-    scm: Option<CardStamp> = .None,
-    raw: Option<str> = .None,
+    opened: bool = false,
     next: u64 = 0,
 }
 
-priv fn cards_cache(mut c: Cards, config: Access, now: u64) -> bool needs { std.sys.Fs, std.os.Libc } {
-    let name = "tracked-linear-v1.json"
+priv const CARDS_FILE: str = "tracked-items.json"
+
+// The file the lists were saved to is read once.
+priv fn cards_open(mut c: Cards, config: Access, now: u64) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if c.opened { return true }
     if !valid_profile(config) { return false }
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
     defer dir.close_quiet()
-    if !writer_dir(config,dir) { return false }
-    if c.raw is .Some(original) {
-        let .Some(snapshot) = c.service.snapshot(now,true) else { return true }
-        let update = "{\"scope\":${std.json.encode(c.scope)},\"cache\":$snapshot}"
-        let ok = checkpoint(dir,config,name,original,update)
-        c.service.saved(now,ok)
-        if ok { c.raw = .Some(move update) }
-        return ok
-    }
-    let raw = result_raw(dir,name) ?? return false
-    if !raw.is_empty() {
-        let doc = std.json.Value.parse(raw) ?? .Null
-        if field_text(doc,"scope") == c.scope { c.service.restore((doc.get("cache") ?? .Null).encode(),now,true) }
-    }
-    c.raw = .Some(move raw)
+    c.service.restore(result_raw(dir,CARDS_FILE) ?? "",now)
+    c.opened = true
     true
 }
 
-priv fn cards_authorize(mut c: Cards, config: Access, now: u64) -> bool needs { ocrepo.Native, FetchNative, std.sys.Fs, std.os.Libc } {
-    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+priv fn cards_save(mut c: Cards, config: Access, now: u64) needs { std.sys.Fs, std.os.Libc } {
+    let .Some(next) = c.service.snapshot(now) else { return }
+    c.service.saved()
+    if !valid_profile(config) { return }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
     defer dir.close_quiet()
-    if !writer_dir(config,dir) { return false }
-    let raw = result_raw(dir,"linear-auth.json") ?? return false
-    let scope = std.enc.hex_32(std.crypto.sha256(raw))
-    if c.scope != scope || (c.scm is .Some(stamp) && !card_valid(config,stamp)) {
-        c.scm = .None
-        c.service.invalidate()
-        c.scope = move scope
-        c.raw = .None
-    }
-    c.raw.is_some() || cards_cache(mut c,config,now)
+    // Another server of this profile may have saved its own list since.
+    let was = result_raw(dir,CARDS_FILE) ?? ""
+    let _ = checkpoint(dir,config,CARDS_FILE,was,next)
 }
 
 priv fn cards_tick(mut c: Cards, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64)
-    needs { ocrepo.Native, FetchNative, http.SseHub, std.sys.Fs, std.os.Libc } {
-    if c.raw.is_none() || now < c.next { return }
+    needs { http.SseHub, std.sys.Fs, std.os.Libc } {
+    if !c.opened || now < c.next { return }
     c.next = now + 250
     for id in c.service.connections() {
         if http.SseHub.subscriber_count(id) == 0 { c.service.disconnect(id) }
     }
-    let active = !c.service.connections().is_empty()
-    if !active && c.service.snapshot(now).is_none() {
-        pages.with_mutex { mut p => p.card_job = .None; p.cards_changed = false }
+    cards_save(mut c,config,now)
+    let (turn,busy,done) = pages.with_mutex { mut p =>
+        let turn = std.mem.replace(mut p.cards_changed,false)
+        let .Some(job) = p.card_job else { return (turn,false,Option<Vec<octracked.Work>>.None) }
+        if !job.done { return (turn,true,.None) }
+        let work = job.work.clone()
+        p.card_job = .None
+        (turn,false,.Some(move work))
+    }
+    if done is .Some(work) {
+        for event in c.service.settle(work,now) {
+            if http.SseHub.publish(event.connection,http.SseFrame.data(event.data.clone())) == 0 {
+                c.service.disconnect(event.connection)
+            }
+        }
+    }
+    if c.service.connections().is_empty() && !busy && !c.service.waiting() {
         c.next = std.u64.MAX
         return
     }
-    if !valid_profile(config) || !cards_authorize(mut c,config,now) { return }
-    if pages.with_mutex({ mut p => std.mem.replace(mut p.cards_changed,false) }) {
-        c.service.turn_finished(now)
-    }
-    let stamp: Option<CardStamp> = pages.with_mutex { mut p =>
-        if p.card_job is .Some(job) { return job.stamp.clone() }
-        .None
-    }
-    if stamp is .Some(value) {
-        if !card_valid(config,value) {
-            pages.with_mutex { mut p => p.card_job = .None }
-            return
-        }
-        c.scm = stamp.clone()
-    }
-    let changes = provide { CardReader(pages,c.scope,stamp) } { c.service.tick(now) }
-    for event in changes {
-        if http.SseHub.publish(event.connection,http.SseFrame.data(event.data.clone())) == 0 {
-            c.service.disconnect(event.connection)
+    if turn { c.service.turn_finished(now) }
+    if !busy {
+        let work = c.service.plan(now)
+        if !work.is_empty() {
+            busy = true
+            pages.with_mutex { mut p => p.card_job = .Some(CardJob { work: work.clone() }) }
         }
     }
-    if c.service.snapshot(now).is_some() { let _ = cards_cache(mut c,config,now) }
-}
-
-// The SSE ticket, not browser-driver capability, owns a subscription.
-priv fn cards_owned(p: Pages, meta: http.RequestMeta, id: str, now: u64) -> bool {
-    let .Some(caller) = p.calls.lookup(meta.conn_id.slot) else { return false }
-    if p.admission.closed || caller.id != meta.request_id || (caller.until != 0 && now >= caller.until) { return false }
-    for request in p.browser_commands.beats.keys_view() {
-        let .Some(beat) = p.browser_commands.beats.get_view(request) else { continue }
-        if beat.connection_id != id { continue }
-        let .Some(stream) = p.calls.lookup(beat.conn.slot) else { return false }
-        return stream.id == request && stream.browser == caller.browser && (stream.until == 0 || now < stream.until)
-    }
-    false
+    if busy || c.service.waiting() { c.next = now + 20 }
 }
 
 priv fn cards_handle(mut c: Cards, config: Access, meta: http.RequestMeta, req: http.Request, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Outcome needs { ocrepo.Native, FetchNative, http.SseHub, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    -> http.Outcome needs { http.SseHub, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let now = machine_time()
     if !valid_profile(config) { return .Reply(problem(503,"Profile unavailable")) }
-    let path = std.text.from_utf8_slice(req.path()) ?? return .Abort
+    let path = match meta.route_id { 871 => "/api/tracked-items/interest", 872 => "/api/tracked-items/presence", _ => "/api/tracked-items/refresh" }
     let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return .Reply(problem(400,"Invalid JSON"))
     let body = std.json.Value.parse(raw) ?? return .Reply(problem(400,"Invalid JSON"))
+    if !cards_open(mut c,config,now) { return .Reply(problem(503,"Cache unavailable")) }
     let id = field_text(body,"connectionId").trim()
-    if !answer_unique(body) { return .Reply(problem(400,"Invalid JSON")) }
-    if !cards_authorize(mut c,config,now) { return .Reply(problem(503,"Cache unavailable")) }
-    let open = id.len() == 36 && http.SseHub.subscriber_count(id) > 0 &&
-        pages.with_mutex({ mut p => cards_owned(p,meta,id,std.sys.Clock.now()) })
-    // Unknown presence is a successful no-op, including for another session.
-    if meta.route_id == 872 && !id.is_empty() && !open && (body.get("visible") ?? .Null) is .Bool(_) {
-        return .Reply(json(200,r#"{"ok":true}"#))
-    }
-    let reply = c.service.post(path,body,open,now)
+    let reply = c.service.post(path,body,!id.is_empty() && http.SseHub.subscriber_count(id) > 0,now)
     c.next = 0
     .Reply(json(reply.status,reply.json.clone()))
-}
-
-test "tracked interest rejects closed streams and reused connection slots" {
-    let p = pages_new()
-    let meta = http.RequestMeta { request_id:1,conn_id:http.ConnId { slot:1,gen:1 } }
-    let conn = http.ConnId { slot:2,gen:1 }
-    p.calls.insert(1,CallTicket { id:1,browser:7,until:100 })
-    p.calls.insert(2,CallTicket { id:2,browser:7,until:90 })
-    p.browser_commands.beats.insert(2,ControlBeat { connection_id:"stream",conn,opened:0,due:100,interval:10,context_revision:0 })
-    assert cards_owned(p,meta,"stream",1)
-    assert !cards_owned(p,meta,"stream",90)
-    p.calls.insert(1,CallTicket { id:1,browser:8,until:100 })
-    assert !cards_owned(p,meta,"stream",1)
-    p.calls.insert(2,CallTicket { id:3,browser:8,until:100 })
-    assert !cards_owned(p,meta,"stream",1)
-    let _ = p.browser_commands.beats.remove(2)
-    assert !cards_owned(p,meta,"stream",1)
 }

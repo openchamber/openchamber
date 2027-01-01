@@ -108,6 +108,7 @@ priv struct Pages {
     // Unlike review events these also go to /api/openchamber/events.
     priv routing_events: Vec<str> = [],
     priv safety_seen: Vec<SafetySeen> = [],
+    priv identities: Identities = Identities {},
     priv page_work: PageWork = PageWork {},
     // For the global stream alone.
     priv socket_events: Vec<str> = [],
