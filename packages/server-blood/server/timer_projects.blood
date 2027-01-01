@@ -57,7 +57,6 @@ priv fn timer_select(config:Access,id:str) -> Option<Access> needs { std.sys.Fs,
     .None
 }
 
-priv fn timer_directory(config:Access,path:str) -> bool {
     for pin in config.timer_roots { if pin.path == path { return true } }
     false
 }

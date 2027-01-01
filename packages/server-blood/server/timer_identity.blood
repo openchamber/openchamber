@@ -9,7 +9,6 @@ priv layer TimerPeerGate(config:Access,req:http.Request,call:occaller.Call,meta:
     }
 }
 
-priv fn timer_control(req:http.Request,call:occaller.Call,meta:http.RequestMeta,config:Access,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>,reader:std.sync.Mutex<ocsettings.Reader>,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
     needs { IndexProcess,std.sys.Process,ocrepo.Native,FetchNative,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,ocpairing.Native } {
     let task = field_text(call.input,"taskId").trim()

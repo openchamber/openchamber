@@ -744,10 +744,6 @@ priv fn local_unproven(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueO
     }
 }
 
-// One pass over the tasks of a project. `back` means that earlier passes had no
-// access to it. False when the project could not be read or a missed slot could
-// not be given up, so the next pass must still treat it as just returned.
-priv fn local_schedule_pass(config:Access,project:str,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,boot:u64,back:bool) -> bool
     needs { IndexProcess,ocrepo.Native,FetchNative,std.sys.Process,MoveWriters,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna } {
     let view = local_schedule(config,project) ?? return false
     if ocprojectstore.locked(view.source) && ocprojectstore.finish_left(view.source,view.scope) {
