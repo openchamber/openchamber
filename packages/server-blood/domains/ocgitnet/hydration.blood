@@ -18,6 +18,19 @@ pub struct Hydrated {
     pub kind: str
     pub path: str
     pub code: str = ""
+    // Set by operations that say more than the code does.
+    pub status: str = ""
+    pub text: str = ""
+    pub endpoint: Option<CheckoutEndpoint> = .None
+}
+
+priv fn status_of(item: Hydrated) -> str { if item.status.is_empty() { part_status(item.code) } else { item.status.clone() } }
+
+pub fn hydration_status(items: Vec<Hydrated>) -> str {
+    for status in ["cancelled","invalid","client-missing","authorization-required","failed","succeeded"] {
+        for item in items { if status_of(item) == status { return status.clone() } }
+    }
+    "not-needed"
 }
 
 priv fn valid_part(kind: str, path: str) -> bool {
@@ -64,7 +77,7 @@ priv fn part_status(code: str) -> str {
 pub fn hydration_error(items: Vec<Hydrated>) -> str {
     for status in ["cancelled","invalid","client-missing","authorization-required","failed"] {
         for item in items {
-            if part_status(item.code) == status { return item.code.clone() }
+            if status_of(item) == status { return item.code.clone() }
         }
     }
     ""
@@ -74,14 +87,16 @@ pub fn hydration_json(items: Vec<Hydrated>) -> str {
     let modules: Vec<str> = []
     let files: Vec<str> = []
     for item in items {
-        let part = "{\"path\":${q(item.path)},\"status\":${q(part_status(item.code))}"
+        let part = "{\"path\":${q(item.path)},\"status\":${q(status_of(item))}"
+        if item.endpoint is .Some(end) { part.push(",\"endpoint\":{\"displayUrl\":${q(end.displayUrl)},\"fingerprint\":${q(end.fingerprint)}}") }
         if !item.code.is_empty() {
-            part.push(",\"error\":{\"code\":${q(item.code)},\"message\":${q(hydration_message(item.code))}}")
+            let text = if item.text.is_empty() { hydration_message(item.code) } else { item.text.clone() }
+            part.push(",\"error\":{\"code\":${q(item.code)},\"message\":${q(text)}}")
         }
         part.push("}")
         if item.kind == "lfs" { files.push(move part) } else { modules.push(move part) }
     }
-    let status = if items.is_empty() { "not-needed" } else { part_status(hydration_error(items)) }
+    let status = hydration_status(items)
     "{\"status\":${q(status)},\"submodules\":[${std.text.join(modules,",")}],\"lfs\":[${std.text.join(files,",")}]}"
 }
 

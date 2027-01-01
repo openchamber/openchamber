@@ -91,7 +91,7 @@ pub struct Context {
 }
 
 pub enum Operation {
-    List, Create(str), Update(str, str), Delete(str), Global, Current, HasLocal, Set(str), Validate(str), Canonicalize
+    List, Create(str), Update(str, str), Delete(str), Global, Current, HasLocal, Set(str), Validate(str, bool), Canonicalize
 }
 
 @derive(std.Json)
@@ -218,13 +218,31 @@ priv fn canonical(context: Context, r: std.ffi.MutPtr<u8>, repo: bool) -> Reply 
     ok(out.finish().encode())
 }
 
-priv fn validation(directory: str, root: str, repo: bool) -> Reply {
+priv fn canonical_path(path: str) -> str needs { std.sys.Fs } {
+    let resolved: Option<str> = try std.sys.Fs.resolve(path)
+    let value = if resolved is .Some(real) { real } else {
+        std.path.resolve(path) catch { std.sys.IoError { .. } => return path.clone() }
+    }
+    if std.os.target() is .Windows { return std.text.ascii_lower_str(value) }
+    value
+}
+
+priv fn validation(directory: str, root: str, repo: bool) -> Reply needs { std.sys.Fs } {
     if root.is_empty() { return error(400, "worktreeRoot is required") }
     let out = std.json.object()
     out.push("valid", .Bool(repo))
-    out.push("insideWorktreeRoot", .Bool(repo && (directory == root || directory.starts_with("$root/"))))
-    out.push("resolvedWorktreeRoot", if repo { nullable(root) } else { .Null })
-    out.push("resolvedCwd", if repo { nullable(directory) } else { .Null })
+    if !repo {
+        out.push("insideWorktreeRoot", .Bool(false))
+        out.push("resolvedWorktreeRoot", .Null)
+        out.push("resolvedCwd", .Null)
+        return ok(out.finish().encode())
+    }
+    let resolvedCwd = canonical_path(directory)
+    let resolvedRoot = canonical_path(root)
+    let inside = resolvedCwd == resolvedRoot || resolvedCwd.starts_with("$resolvedRoot/")
+    out.push("insideWorktreeRoot", .Bool(inside))
+    out.push("resolvedWorktreeRoot", .Str(resolvedRoot))
+    out.push("resolvedCwd", .Str(resolvedCwd))
     ok(out.finish().encode())
 }
 
@@ -259,7 +277,7 @@ priv fn set_identity(context: Context, r: std.ffi.MutPtr<u8>, checkout: Checkout
     ok("{\"success\":true,\"profile\":${selected.encode()}}")
 }
 
-priv fn dispatch(context: Context, op: Operation) -> Reply needs { Native, std.mem.Arena } fails { Failure } {
+priv fn dispatch(context: Context, op: Operation) -> Reply needs { Native, std.mem.Arena, std.sys.Fs } fails { Failure } {
     let r = handle()?
     defer Native.free(r)
     match op {
@@ -274,7 +292,7 @@ priv fn dispatch(context: Context, op: Operation) -> Reply needs { Native, std.m
         _ => {}
     }
     if context.directory.is_empty() {
-        if op is .Validate(_) || op is .Canonicalize { return error(400, "directory is required") }
+        if op is .Validate(_, _) || op is .Canonicalize { return error(400, "directory is required") }
         return error(400, "directory parameter is required")
     }
     if context.checkout is .Some(checkout) {
@@ -283,7 +301,7 @@ priv fn dispatch(context: Context, op: Operation) -> Reply needs { Native, std.m
         if actual != checkout { return error(409, "Checkout changed") }
     }
     if op is .Canonicalize { return canonical(context, r, context.checkout.is_some())? }
-    if op is .Validate(root) { return validation(context.directory, root, context.checkout.is_some()) }
+    if op is .Validate(root, repo) { return validation(context.directory, root, repo) }
     let .Some(checkout) = context.checkout else { return error(409, "Checkout unavailable") }
     if op is .Set(body) { return set_identity(context, r, checkout, body)? }
     if op is .Current {
@@ -297,7 +315,7 @@ priv fn dispatch(context: Context, op: Operation) -> Reply needs { Native, std.m
     ok(summary(r)?.encode())
 }
 
-pub fn apply(context: Context, op: Operation) -> Reply needs { Native } {
+pub fn apply(context: Context, op: Operation) -> Reply needs { Native, std.sys.Fs } {
     provide { std.mem.Arena } {
         dispatch(context, op) catch {
             Failure {} => match op {
@@ -309,7 +327,7 @@ pub fn apply(context: Context, op: Operation) -> Reply needs { Native } {
                 .Current => error(500, "Failed to get current git identity")
                 .HasLocal => error(500, "Failed to check local git identity")
                 .Set(_) => error(500, "Failed to set git identity")
-                .Validate(_) => error(500, "Failed to validate worktree directory")
+                .Validate(_, _) => error(500, "Failed to validate worktree directory")
                 .Canonicalize => error(500, "Failed to canonicalize worktree state")
             }
         }

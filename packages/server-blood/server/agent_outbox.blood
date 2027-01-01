@@ -106,7 +106,7 @@ priv struct RemoteWatch {
 // Read a child's history when its turn ends. The slow pass recovers an end
 // this server did not see, and finishes the holds that depend on time.
 priv fn remote_pass(config: Access, mut watch: RemoteWatch)
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
     let now = machine_time()
     let slow = now >= watch.due
     if slow { watch.due = now + 15000 }

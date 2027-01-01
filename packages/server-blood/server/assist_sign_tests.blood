@@ -90,7 +90,7 @@ priv fn sign_asked(place: str) -> Vec<str> needs { std.sys.Fs } {
 
 // The end of one turn, checked the way assist_loop checks it.
 priv fn sign_turn(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, oc: str, jobs: str = "") -> std.json.Value
-    needs { DispatchGate, http.Client, http.ClientStubCtrl, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ocrepo.Native, DispatchGate, http.Client, http.ClientStubCtrl, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     sign_core(config.root,oc,[SIGN_REPLY.clone(),SIGN_ASK.clone()],jobs)
     queue.with_mutex { mut q => q.assist.asked = [] }
     sign_event(config,queue,"session.execution.succeeded")
@@ -100,7 +100,7 @@ priv fn sign_turn(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
 }
 
 test "a finished turn that asks the user leaves a sign, with the one request the check makes anyway" {
-    provide { std.sys.Host,std.os.Libc,occapabilities.Idna,occlassify.Resolver,SignGate,http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { ocrepo.Native, std.sys.Host,std.os.Libc,occapabilities.Idna,occlassify.Resolver,SignGate,http.Client.Stub(http.ClientStubConfig.empty()) } {
         let home = std.r#test.TempDir.with_prefix("sign-judge")?
         defer home.close_quiet()
         let place = home.path().clone()

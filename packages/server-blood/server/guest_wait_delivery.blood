@@ -64,7 +64,7 @@ priv fn guest_wait_check(view: GuestWaitView, row: ocextworkflow.Subscription) -
 }
 
 priv fn guest_wait_pass(original: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { GuestWait,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna } {
+    needs { ocrepo.Native, GuestWait,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna } {
     let view = GuestWait.read() ?? return
     let config = original.clone()
     config.session_work_root = config.automation_root.clone()

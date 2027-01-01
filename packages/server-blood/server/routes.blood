@@ -160,7 +160,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/git/branch-base", 86, read)?
         b.add_with_plan(http.Method.Get, "/api/git/worktree-type", 87, read)?
         b.add_with_plan(http.Method.Get, "/api/git/blame", 89, read)?
-        b.add_with_plan(http.Method.Post, "/api/vcs/init", 2630, .Worker { max_bytes: .Some(8192) })?
         b.add_with_plan(http.Method.Post, "/api/git/commit-summaries", 88, .Worker { max_bytes: .Some(1048576) })?
         b.add_with_plan(http.Method.Delete, "/api/openchamber/spaces/{id}", 460, warm)?
         b.add_with_plan(http.Method.Get, "/api/openchamber/spaces", 461, read)?
@@ -249,7 +248,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/git/identities", 220, read)?
         b.add_with_plan(http.Method.Post, "/api/git/identities", 221, write)?
         b.add_with_plan(http.Method.Put, "/api/git/identities/{id}", 222, write)?
-        b.add_with_plan(http.Method.Delete, "/api/git/identities/{id}", 223, read)?
+        b.add_with_plan(http.Method.Delete, "/api/git/identities/{id}", 223, write)?
         b.add_with_plan(http.Method.Get, "/api/git/global-identity", 224, read)?
         b.add_with_plan(http.Method.Get, "/api/git/current-identity", 225, read)?
         b.add_with_plan(http.Method.Get, "/api/git/has-local-identity", 226, read)?
@@ -904,7 +903,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                     else { restore_device(fields, config, mut current) }
                 }
             }
-            if _meta.route_id != 2210 && _meta.route_id != SYSTEM_INFO && _meta.route_id != 1783 && config.web_session && req.header("cookie").is_some() {
+            if _meta.route_id != 2210 && _meta.route_id != 404 && _meta.route_id != SYSTEM_INFO && _meta.route_id != 1783 && config.web_session && req.header("cookie").is_some() {
                 let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
                 if local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") &&
                     !restore_browser(if (forward_proxy(_meta.route_id) || projection_route(_meta.route_id)) && fields.get("cookie").is_some() { forward_without_authorization(fields) } else { fields.clone() },
@@ -1032,11 +1031,13 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if (_meta.route_id == 341 || _meta.route_id == 343 || (_meta.route_id == 1783 && (status < 300 || status == 416))) && head.headers.get("content-security-policy").is_some() {
             head.headers.set("access-control-allow-origin", "null") ?? ()
         }
-        if machine_action(_meta.route_id) || node_satellite_route(_meta.route_id) || _meta.route_id == 654 || _meta.route_id == 13 || extension_route(_meta.route_id) || git_net_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
-            _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || repo_route(_meta.route_id) || git_diff_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50 {
+        if machine_action(_meta.route_id) || node_satellite_route(_meta.route_id) || _meta.route_id == 654 || _meta.route_id == 13 || extension_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
+            _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50 {
             head.headers.set("cache-control", if _meta.route_id == 100 && status == 200 { "no-cache" } else { "no-store" }) ?? ()
         }
         if quota_kept(_meta.route_id, status) { head.headers.remove("cache-control") }
+        if _meta.route_id == 220 && status == 200 { head.headers.set("cache-control", "no-store") ?? () }
+        if _meta.route_id == 25 { head.headers.set("cache-control", "no-store, no-transform") ?? () }
         if plugin_config_route(_meta.route_id) { head.headers.set("cache-control", "no-store") ?? () }
         if !forward_proxy(_meta.route_id) && (head.headers.get("content-type") ?? "").starts_with("text/event-stream") {
             head.headers.set("cache-control", "no-cache, no-transform") ?? ()

@@ -56,7 +56,7 @@ priv fn knowledge_summary(req: http.Request, config: Access, reader: std.sync.Mu
 
 priv fn sync_instructions(config: Access, mut hook: ocknowledge.Switch, target: ocknowledge.Target,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>,live:() -> bool) -> bool
-    needs { http.Client, std.sys.Fs, std.os.Libc,std.sys.Clock } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc,std.sys.Clock } {
     let row = queue_target(config,target.session) ?? return false
     let standing = team_sync(config,row)
     let tools:Vec<ocknowledge.Entry> = if target.agent_is_json { [] } else { render_guidance(config,row,target.agent,pages) }
@@ -94,7 +94,7 @@ priv fn sync_instructions(config: Access, mut hook: ocknowledge.Switch, target: 
     standing
 }
 
-priv fn knowledge(id: str, config: Access, body: str, header: str,pages:std.sync.Shared<std.sync.Mutex<Pages>>,live:() -> bool) -> bool needs { http.Client, std.sys.Fs, std.os.Libc,std.sys.Clock } {
+priv fn knowledge(id: str, config: Access, body: str, header: str,pages:std.sync.Shared<std.sync.Mutex<Pages>>,live:() -> bool) -> bool needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc,std.sys.Clock } {
     let hook = ocknowledge.begin(id, header, .Some(body.clone())) ?? return false
     if hook.target() is .Some(target) {
         if target.directory != config.root || target.session != id { return false }

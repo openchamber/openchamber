@@ -1,8 +1,6 @@
 namespace server
 
-priv fn git_route(id: u32) -> bool {
-    id == 4 || id == 13 || (id >= 23 && id <= 26) || (id >= 143 && id <= 147) || git_diff_route(id)
-}
+priv fn git_route(id: u32) -> bool { git_group_route(id) }
 
 priv fn git_diff_route(id: u32) -> bool { (id >= 80 && id <= 89) || (id >= 90 && id <= 93) }
 
@@ -16,16 +14,8 @@ priv fn git_batch_roots(config: Access) -> Vec<str> needs { std.sys.Fs, std.os.L
     project_roots(launch)
 }
 
-priv fn git_batch(req: http.Request, config: Access) -> http.Response needs { FetchNative, std.sys.Fs, std.sys.Env, std.os.Libc } {
+priv fn git_batch(req: http.Request, config: Access) -> http.Response needs { std.sys.Process, std.sys.Clock, FetchNative, std.sys.Fs, std.sys.Env, std.os.Libc } {
     let root = config.root
-    let .Some(query) = parameters(req) else { return problem(400, "Invalid query") }
-    for (name, value) in query {
-        if name != "directory" { return problem(400, "Invalid query") }
-        if value != root { return problem(403, "Directory not authorized") }
-    }
-    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-        return problem(415, "Expected application/json")
-    }
     let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
     if req.route_id != 25 {
         let batch = ocworktrees.parse_batch(body) catch {
@@ -38,10 +28,13 @@ priv fn git_batch(req: http.Request, config: Access) -> http.Response needs { Fe
         for key in batch.directories {
             if !result.ends_with("[") { result.push(",") }
             let canonical = wire_path(key)
-            let allowed = roots.contains(canonical) && !directory(canonical).is_empty()
+            let allowed = if git_group_route(req.route_id) { !canonical.is_empty() }
+                else { roots.contains(canonical) && !directory(canonical).is_empty() }
             if req.route_id == 147 {
                 let listing: Option<ocworktrees.Listing> = .None
-                if allowed && (try ocworktrees.list(root)) is .Ok(rows) { listing = contributor_listing(config,rows.clone()) }
+                if !canonical.is_empty() && (try ocworktrees.list_directory(canonical.clone())) is .Ok(rows) {
+                    listing = contributor_listing(config,rows.clone())
+                }
                 result.push(ocworktrees.project_worktrees(key, listing))
             } else {
                 // Chats is a collection, never a checkout. Do not inspect its files.
@@ -68,16 +61,53 @@ priv fn git_batch(req: http.Request, config: Access) -> http.Response needs { Fe
     let result = ""
     for key in batch.directories {
         let canonical = wire_path(key)
-        let grant = if roots.contains(canonical) && !directory(canonical).is_empty() { ocgit.Access.Root(canonical.clone()) }
-            else { ocgit.Access.Denied { error: "Directory not authorized", code: .None } }
-        result.push(ocgit.batch_entry(key, grant, batch.light))
+        let grant = if (git_group_route(req.route_id) && !canonical.is_empty()) || (roots.contains(canonical) && !directory(canonical).is_empty()) {
+                ocgit.Access.Root(canonical.clone())
+            } else { ocgit.Access.Denied { error: "Directory not authorized", code: .None } }
+        let entry = ocgit.batch_entry(key, grant, batch.light)
+        if entry.contains("UnsupportedExtension") { entry = git_full_index(canonical) { folder => ocgit.batch_entry(key, grant, batch.light, folder) } ?? entry }
+        result.push(entry)
     }
     http.Response { status: 200, content_type: "application/x-ndjson",
-        headers: "Cache-Control: no-store, no-transform\r\nX-Accel-Buffering: no\r\n", body: .Text(move result) }
+        headers: "Cache-Control: no-store, no-transform\r\nX-Accel-Buffering: no\r\nX-Oc-No-Etag: 1\r\n", body: .Text(move result) }
+}
+
+
+priv fn git_status_cli(root: str, args: Vec<str>, extra: Vec<str> = []) -> Option<str>
+    needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.cwd = root.clone()
+    let env: Vec<str> = ["PATH=/usr/bin:/bin", "HOME=${std.sys.Env.var("HOME") ?? ""}", "LC_ALL=C",
+        "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_CONFIG_NOSYSTEM=1"]
+    for item in extra { env.push(item.clone()) }
+    cmd.env = .Some(env)
+    cmd.args = args.clone()
+    let data = sb_run(cmd, false, "", 15000000000) ?? return .None
+    .Some(std.text.from_utf8_lossy(data.view_of()))
+}
+
+// The reader knows full indexes only. For a sparse one Git writes the full
+// form into a folder that is otherwise the checkout's own Git folder.
+priv fn git_full_index<T>(root: str, read: (str) -> T) -> Option<T>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let admin = (git_status_cli(root, ["rev-parse", "--absolute-git-dir"]) ?? return .None).trim()
+    if admin.is_empty() { return .None }
+    let temp = std.r#test.TempDir.with_prefix("ocindex") ?? return .None
+    defer temp.close_quiet()
+    let folder = temp.join("git") ?? return .None
+    std.sys.Fs.make_dir_all(folder) ?? return .None
+    for item in std.sys.Fs.list(admin) ?? return .None {
+        if item.name == "index" {
+            let bytes = std.sys.Fs.read("$admin/index") ?? return .None
+            std.sys.Fs.write("$folder/index", bytes) ?? return .None
+        } else { std.os.symlink("$admin/${item.name}", "$folder/${item.name}") ?? return .None }
+    }
+    let _ = git_status_cli(root, ["-c", "index.sparse=false", "update-index", "--force-write-index"], ["GIT_INDEX_FILE=$folder/index"]) ?? return .None
+    .Some(read(folder))
 }
 
 priv fn git_status(req: http.Request, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { FetchNative, std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, ocgitlive.Native, std.tasks.Tasks } {
+    -> http.Response needs { FetchNative, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc, ocgitlive.Native, ocrepo.Native, std.tasks.Tasks } {
     let root = config.root
     if req.route_id == 25 || req.route_id == 26 || req.route_id == 147 { return git_batch(req, config) }
     let .Some(pairs) = parameters(req, true) else { return problem(400, "Invalid query") }
@@ -98,11 +128,20 @@ priv fn git_status(req: http.Request, config: Access, meta: http.RequestMeta, pa
             live = value == "live"
         } else if key == "mode" {
             light = value == "light"
-        } else if key != "afterIndexWrites" {
-            return problem(400, "Invalid query")
         }
     }
     if !seen { return problem(400, "directory parameter is required") }
+    if req.route_id == 143 {
+        if root.is_empty() { return problem(400, "directory parameter is required") }
+        return try {
+            let listing = ocworktrees.list_directory(root)?
+            let enriched = contributor_listing(config,listing) ?? return contributor_error()
+            json(200, enriched.json())
+        } catch {
+            ocworktrees.Error.InvalidRoot | ocworktrees.Error.Read | ocworktrees.Error.Config =>
+                problem(500, "Failed to read the repository"),
+        }
+    }
     if directory(root).is_empty() { return problem(403, "Directory not authorized") }
     if req.route_id == 4 && managed_chat_root(config, root) { return json(200, ocgit.non_repository_status().body.clone()) }
     if live { return git_live(config, meta, pages) }
@@ -113,8 +152,20 @@ priv fn git_status(req: http.Request, config: Access, meta: http.RequestMeta, pa
                     let listing = contributor_listing(config,ocworktrees.list(root)?) ?? return contributor_error()
                     json(200, listing.json())
                 },
-                144 => json(200, "{\"root\":${std.json.encode(ocworktrees.primary_root(root, root)?)}}"),
-                145 => json(200, std.json.encode(ocworktrees.remotes(root)?)),
+                144 => {
+                    let top = ocgit.toplevel(root, root)
+                    let doc = std.json.Value.parse(top.body) ?? .Null
+                    let top_root = (doc.get("root") ?? .Null).as_str() ?? root.clone()
+                    json(200, "{\"root\":${std.json.encode(ocworktrees.primary_root(top_root.clone(), top_root)?)}}")
+                },
+                145 => {
+                    let probe = ocgit.check(root)
+                    if probe.body == r#"{"isGitRepository":false}"# {
+                        return problem(500, "fatal: not a git repository (or any parent up to mount point /)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n")
+                    }
+                    if repo_bind(root) is .None { return problem(500, "fatal: this operation must be run in a work tree\n") }
+                    json(200, std.json.encode(ocworktrees.remotes(root)?))
+                },
                 _ => json(200, std.json.encode(ocworktrees.remote_url(root, remote)?)),
             }
         } catch {
@@ -126,7 +177,10 @@ priv fn git_status(req: http.Request, config: Access, meta: http.RequestMeta, pa
         13 => ocgit.branches(root),
         23 => ocgit.check(root),
         24 => ocgit.toplevel(root, root),
-        _ => ocgit.status(root, light),
+        _ => {
+            let answer = ocgit.status(root, light)
+            if answer.code == 500 && answer.body.contains("UnsupportedExtension") { git_full_index(root) { folder => ocgit.status(root, light, folder) } ?? answer } else { answer }
+        },
     }
     json(result.code.to_u16(), result.body)
 }

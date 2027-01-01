@@ -131,7 +131,7 @@ priv fn notice_parts(content: std.json.Value) -> str {
     plain_trim(std.text.join(parts,"\n"))
 }
 
-priv fn notice_reply(config: Access, session: str, message: str) -> str needs { http.Client, std.sys.Fs, std.os.Libc } {
+priv fn notice_reply(config: Access, session: str, message: str) -> str needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     let .Some(page) = queue_read(config,"/api/session/$session/message?limit=5",3000) else { return "" }
     let rows = if page.is_array() { page } else { push_get(page,"data") }
     let stopped = std.json.Value.Null

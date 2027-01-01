@@ -37,6 +37,16 @@ priv fn sb_discover(profile: str, mut candidates: Map<str,SbCandidate>, phrase: 
         if name.len() > 128 || name.starts_with(".") || name.starts_with("-") || name.starts_with("_") ||
             name.ends_with(".pub") || !ocgitnet.valid_id(name.replace(".","_")) { continue }
         let path = "$root/$name"
+        let info = std.os.lstat(path) ?? continue
+        if std.sys.stat_meta(info).kind != .File { continue }
+        if !private_mode(path,info,0o077) {
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,131072) ?? continue
+            let raw = bytes.to_str() ?? continue
+            if raw.contains("PRIVATE KEY-----") {
+                entries.push("{\"label\":\"$name\",\"capability\":{\"status\":\"unavailable\",\"reason\":\"insecure-permissions\"}}")
+            }
+            continue
+        }
         let identity = sb_candidate_identity(path) ?? continue
         let contents = result_raw(dir,name,131072) ?? continue
         if !contents.contains("PRIVATE KEY-----") { continue }
@@ -88,7 +98,7 @@ priv fn sb_import(config: Access, body: std.json.Value, mut candidates: Map<str,
     if private_directory(store).path.is_empty() { return .None }
     let owned = std.os.DirFd.open_dir(store) ?? return .None
     defer owned.close_quiet()
-    let record = "ssh_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}"
+    let record = "ssh_${net_uuid().replace("-","_")}"
     let name = "$record.key"
     let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
     let fd = owned.open_at_bytes(std.bytes.of_str(name),flags,0o600) ?? return .None
@@ -125,7 +135,7 @@ priv fn sb_import(config: Access, body: std.json.Value, mut candidates: Map<str,
         if protected && !keep { sb_phrase_rollback(config,credential,phrase) }
     }
     if protected {
-        if !git_current(config) || !sb_phrase_save(config,credential,phrase) { return .None }
+        if !sb_phrase_save(config,credential,phrase) { return .None }
         item = service_replace(item,"passphraseCredentialId",.Some(.Str(credential.clone())))
         if !sb_key_check(profile,item,.Some(config.clone()))?.is_empty() { return .None }
     }
@@ -134,7 +144,7 @@ priv fn sb_import(config: Access, body: std.json.Value, mut candidates: Map<str,
     entries.push(item)
     let list = std.json.Value.List { items: entries.items }
     let next = "{\"version\":1,\"keys\":${list.encode()}}"
-    if !git_current(config) || !sa_commit(dir,config,file,original,next) {
+    if !sa_commit(dir,config,file,original,next) {
         keep = (result_raw(dir,file) ?? next).contains(record)
         return .None
     }

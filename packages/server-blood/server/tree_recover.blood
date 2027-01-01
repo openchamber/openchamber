@@ -1,0 +1,304 @@
+namespace server
+
+// A checkout whose setup failed: what the failure left for a later look, files
+// a partial clone still has to ask for, and how a repair is noticed.
+
+priv const TREE_NOTE: str = "openchamber-checkout-failure.json"
+
+priv fn tree_no(value: str) -> bool { net_in(["0", "false", "no", "off"], std.text.ascii_lower_str(value.trim())) }
+
+// ---- Files a partial clone left on its server
+
+priv struct TreePart { name: str, promise: Vec<str> = [], url: Vec<str> = [], filter: bool = false }
+
+// None when the settings cannot be read. A key without a value counts as set.
+priv fn tree_partial(dir: str) -> Option<(Vec<TreePart>, Vec<str>, bool)> needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let found = tree_plain(dir, ["config", "--local", "--no-includes", "--null", "--get-regexp", "^(extensions\\.partialclone|remote\\..*\\.(promisor|partialclonefilter|url))$"])
+    if found.code != 0 && found.code != 1 { return .None }
+    let parts: Vec<TreePart> = []
+    let named: Vec<str> = []
+    let partial = false
+    for row in found.out.split("\0") {
+        if row.is_empty() { continue }
+        let cut = net_at(row, "\n") ?? row.len()
+        let key = row[0..cut].clone()
+        let value = if cut < row.len() { row[cut + 1..].clone() } else { "\0" }
+        let low = std.text.ascii_lower_str(key)
+        if low == "extensions.partialclone" { named.push(value); partial = true; continue }
+        let last = low.rfind(".") ?? return .None
+        if last < 8 { return .None }
+        let name = key[7..last].clone()
+        let at: Option<u64> = .None
+        for i in 0..parts.len() { if parts[i].name == name { at = .Some(i) } }
+        if at.is_none() { parts.push(TreePart { name }); at = .Some(parts.len() - 1) }
+        let i = at ?? return .None
+        match low[last + 1..] {
+            "promisor" => { parts[i].promise.push(value.clone()); if value == "\0" || !tree_no(value) { partial = true } },
+            "url" => { parts[i].url.push(value) },
+            _ => { parts[i].filter = true; partial = true },
+        }
+    }
+    .Some((parts, named, partial))
+}
+
+// The one remote that promised the files, with its address.
+priv fn tree_promised(dir: str) -> Option<(str, str)> needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let (parts, named, _) = tree_partial(dir)?
+    let found: Option<TreePart> = .None
+    for part in parts {
+        if part.promise.is_empty() { continue }
+        if found.is_some() { return .None }
+        found = .Some(part.clone())
+    }
+    let part = found?
+    if !named.is_empty() && (named.len() != 1 || named[0] != part.name) { return .None }
+    if part.promise.len() != 1 || part.url.len() != 1 || !net_in(["1", "true", "yes", "on"], std.text.ascii_lower_str(part.promise[0])) { return .None }
+    let url = part.url[0].clone()
+    if url.is_empty() || url != url.trim() || url.starts_with("-") || net_controls(url, true) { return .None }
+    if !std.text.ascii_lower_str(url).starts_with("file://") { let _ = net_discovery(url, true) catch { _ => return .None } }
+    .Some((part.name.clone(), url))
+}
+
+// Settings of the repository that could run a program or send the request elsewhere.
+priv fn tree_promise_safe(dir: str) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let risky = "^(core\\.(sshcommand|askpass|gitproxy|fsmonitor|hookspath)|credential(\\..*)?\\.(helper|askpass)|http(\\..*)?\\.(proxy|extraheader|cookiefile|savecookies|emptyauth|delegation|ssl.*)|remote\\..*\\.(uploadpack|proxy)|uploadpack\\..*|protocol\\..*|url\\..*\\.(insteadof|pushinsteadof)|include\\..*|includeif\\..*)$"
+    let scopes: Vec<str> = ["--local"]
+    let own = tree_plain(dir, ["config", "--local", "--no-includes", "--null", "--get-regexp", "^extensions\\.worktreeconfig$"])
+    if own.code != 0 && own.code != 1 { return false }
+    for row in own.out.split("\0") {
+        if row.is_empty() { continue }
+        let cut = net_at(row, "\n") ?? row.len()
+        if cut == row.len() || !tree_no(row[cut + 1..]) { scopes.push("--worktree"); break }
+    }
+    for scope in scopes {
+        let found = tree_plain(dir, ["config", scope.clone(), "--no-includes", "--null", "--name-only", "--get-regexp", risky.clone()])
+        if found.code != 0 && found.code != 1 || !found.out.is_empty() { return false }
+    }
+    let moved = tree_plain(dir, ["config", "--includes", "--null", "--name-only", "--get-regexp", "^url\\..*\\.(insteadof|pushinsteadof)$"])
+    moved.code == 1 && moved.out.is_empty()
+}
+
+priv fn tree_missing(dir: str) -> Option<Vec<str>> needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let found = tree_call(dir, ["rev-list", "--objects", "--missing=print", "--no-walk", "HEAD"], tree_plain_env())
+    if found.code != 0 { return .None }
+    let out: Vec<str> = []
+    for line in found.out.split("\n") {
+        if !line.starts_with("?") { continue }
+        let id = line[1..].trim()
+        if !ph_hex(id, 40) && !ph_hex(id, 64) { return .None }
+        if !out.contains(id) { out.push(id) }
+    }
+    .Some(out)
+}
+
+priv fn tree_plain_env() -> Vec<str> {
+    let env: Vec<str> = []
+    for item in TREE_PLAIN_ENV { env.push(item.clone()) }
+    env
+}
+
+// False when files of the new checkout could not be asked for.
+priv fn tree_fetch_files(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, dir: str) -> bool
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } {
+    let (_, _, partial) = tree_partial(dir) ?? return false
+    if !partial { return true }
+    let missing = tree_missing(dir) ?? return false
+    if missing.is_empty() { return true }
+    if !tree_promise_safe(dir) { return false }
+    let (remote, url) = tree_promised(dir) ?? return false
+    let repo = net_repository(config, dir) catch { _ => return false }
+    net_bound(config, mut repo) catch { _ => return false }
+    let auth = net_authorize(repo, repo.id, repo.revision, repo.config, remote, false) catch { _ => return false }
+    if auth.endpoint != url { return false }
+    let op = NetOp { id: "git_${net_uuid()}", config: config.clone(), root: dir.clone(), action: "checkout-hydration", repository: repo.id.clone(), binding: repo.revision,
+        revision: repo.config.clone(), runtime: tree_runtime_id(config), mode: auth.mode.clone(), credential: auth.credential.clone(),
+        part: NetPart { remote, endpoint: url, finger: auth.finger.clone(), transport: repo.transport.clone(), mode: auth.mode.clone(), credential: auth.credential.clone() },
+        created: machine_time(), bare: true, objects: missing }
+    if !net_room(pages, op) || !net_saved(op) { return false }
+    let done = net_start(pages, op.id) catch { _ => return false }
+    if done.state != "succeeded" { return false }
+    let left = tree_missing(dir) ?? return false
+    left.is_empty()
+}
+
+priv fn net_run_objects(turn: NetTurn, op: NetOp) -> NetDone
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } {
+    try {
+        net_objects(turn, op)?
+        NetDone { state: "succeeded" }
+    } catch { err => {
+        if err.code == "UNSAVED" { return NetDone { state: "outcome-unknown", code: "OUTCOME_UNKNOWN", text: err.text.clone() } }
+        if err.cancelled || err.timed || net_halted(turn) { return net_fill_refused(turn, err) }
+        if net_in(["STALE_REPOSITORY", "STALE_BINDING", "STALE_CONFIG", "REMOTE_CHANGED"], err.code) {
+            return NetDone { state: "conflicted", code: err.code.clone(), text: "Checkout file transfer authority changed" }
+        }
+        NetDone { state: "failed", code: if net_in(["AUTHENTICATION_REQUIRED", "AUTHENTICATION_FAILED", "RUNTIME_UNSUPPORTED"], err.code) { err.code.clone() } else { "TRANSPORT_FAILED" }, text: "Checkout files could not be downloaded" }
+    } }
+}
+
+priv fn net_objects(turn: NetTurn, op: NetOp)
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    net_objects_same(op)?
+    net_step(turn, "validated")?
+    let way = net_login(turn, op, op.part)?
+    net_step(turn, "authenticated")?
+    net_objects_same(op)?
+    net_phase(turn)?
+    let args = way.args.clone()
+    for item in ["core.hooksPath=/dev/null", "core.fsmonitor=false", "protocol.ext.allow=never"] { args.push("-c"); args.push(item.clone()) }
+    for item in ["fetch", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin", "--", op.part.endpoint.clone()] { args.push(item.clone()) }
+    let env = way.env.clone()
+    if op.part.mode == "system" {
+        let kind = if net_at(op.part.endpoint, "://") is .Some(cut) { std.text.ascii_lower_str(op.part.endpoint[0..cut].clone()) } else { "ssh" }
+        env.push("GIT_ALLOW_PROTOCOL=$kind")
+    }
+    for item in ["GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_LFS_SKIP_SMUDGE=1"] { env.push(item.clone()) }
+    let ran = tree_call(op.root, args, env, "${std.text.join(op.objects, "\n")}\n", 300)
+    if ran.code != 0 {
+        let low = std.text.ascii_lower_str(ran.err)
+        let refused = low.contains("authentication failed") || low.contains("permission denied") || low.contains("could not read username")
+        fail net_stop(if refused { "AUTHENTICATION_FAILED" } else { "TRANSPORT_FAILED" }, "Checkout files could not be downloaded")
+    }
+    net_step(turn, "transferred")?
+}
+
+priv fn net_objects_same(op: NetOp) needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env } fails { NetStop } {
+    let changed = net_stop("REMOTE_CHANGED", "Checkout file transfer authority changed")
+    if !tree_promise_safe(op.root) { fail net_stop("TRANSPORT_FAILED", "Checkout files could not be downloaded") }
+    if tree_promised(op.root) != .Some((op.part.remote.clone(), op.part.endpoint.clone())) { fail net_stop("TRANSPORT_FAILED", "Checkout files could not be downloaded") }
+    let (repo, auth) = net_current(op, op.part) catch { NetFault { code, .. } => fail net_stop(net_authority(code), "Checkout file transfer authority changed") }
+    if auth.endpoint != op.part.endpoint || auth.finger != op.part.finger || auth.mode != op.part.mode || repo.transport != op.part.transport || auth.credential != op.part.credential { fail changed }
+}
+
+// ---- Noticing a repair
+
+// Next to the checkout: when it failed, and whether commands were still to run.
+priv fn tree_note_failure(path: str, at: u64, commands: bool) needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let admin = tree_probe(path, ["rev-parse", "--absolute-git-dir"])
+    if admin.is_empty() || !tree_there("$admin/gitdir") { return }
+    let _ = try std.sys.Fs.write_atomic("$admin/$TREE_NOTE", "{\"failedAt\":$at,\"hasSetupCommands\":$commands}")
+}
+
+// The saved state turns to ready once someone repaired the checkout by hand.
+priv fn tree_repaired(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, real: str, saved: std.json.Value) -> Option<std.json.Value>
+    needs { FetchNative, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, http.Client } {
+    let code = field_text(saved, "errorCode")
+    if field_text(saved, "status") != "failed" || field_text(saved, "phase") != "directory-created" || code != "UNKNOWN" && code != "TRANSPORT_FAILED" ||
+        !(saved.get("hydration") ?? .Null).is_null() { return .None }
+    let at = (saved.get("updatedAt") ?? .Null).as_u64() ?? return .None
+    let now = tree_network_now()
+    let early = pages.with_mutex { mut p => if p.tree_checked.lookup(real) is .Some(last) { last.0 == at && now < last.1 } else { false } }
+    if early { return .None }
+    if tree_repair_seen(config, real, at) {
+        if tree_let_go(config, real) { if tree_finished(config, real) is .Some(ready) { return .Some(ready) } }
+    }
+    pages.with_mutex { mut p => p.tree_checked.insert(real.clone(), (at, tree_network_now() + 5000)) }
+    .None
+}
+
+priv fn tree_repair_seen(config: Access, real: str, at: u64) -> bool
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let admin = tree_probe(real, ["rev-parse", "--absolute-git-dir"])
+    if admin.is_empty() { return false }
+    let note = std.json.Value.parse(repo_text("$admin/$TREE_NOTE") ?? return false) ?? return false
+    if (note.get("failedAt") ?? .Null).as_u64() != .Some(at) || (note.get("hasSetupCommands") ?? .Null).as_bool() != .Some(false) { return false }
+    tree_phase(real) == "git-ready" && !tree_unfinished(config, real, admin)
+}
+
+// Anything setup would still have done: submodules, large files, carried files, commands.
+priv fn tree_unfinished(config: Access, real: str, admin: str) -> bool
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let listed = tree_plain(real, ["ls-tree", "-r", "-z", "HEAD"])
+    if listed.code != 0 { return true }
+    let attributes: Vec<str> = []
+    let modules = false
+    for row in listed.out.split("\0") {
+        if row.is_empty() { continue }
+        let tab = net_at(row, "\t") ?? return true
+        let path = row[tab + 1..].clone()
+        if row.starts_with("160000 ") { modules = true; if !tree_there("$real/$path/.git") { return true } }
+        if path == ".gitmodules" || path.ends_with("/.gitmodules") { modules = true }
+        if path == ".lfsconfig" { return true }
+        if path == ".gitattributes" || path.ends_with("/.gitattributes") { attributes.push(path) }
+    }
+    if modules {
+        let status = tree_plain(real, ["submodule", "status", "--recursive"])
+        if status.code != 0 { return true }
+        for line in status.out.split("\n") { if !line.is_empty() && !line.starts_with(" ") { return true } }
+    }
+    if !attributes.is_empty() {
+        let args: Vec<str> = ["grep", "-q", "filter=lfs", "HEAD", "--"]
+        for path in attributes { args.push(path.clone()) }
+        if tree_plain(real, args).code != 1 { return true }
+    }
+    if tree_plain(real, ["grep", "-q", "^version https://git-lfs\\.github\\.com/spec/v1$", "HEAD"]).code != 1 { return true }
+    let common = tree_probe(real, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    if common.is_empty() { return true }
+    for dir in [admin.clone(), common.clone()] {
+        let file = "$dir/openchamber-carried-files.json"
+        if !tree_there(file) { continue }
+        let names = std.json.Value.parse(repo_text(file) ?? return true) ?? return true
+        if names.is_array() && names.len() > 0 { return true }
+    }
+    if !common.ends_with("/.git") { return true }
+    let primary = common[0..common.len() - 5].clone()
+    for dir in [real.clone(), primary.clone()] {
+        let file = "$dir/.openchamber/project.json"
+        if !tree_there(file) { continue }
+        let doc = std.json.Value.parse(repo_text(file) ?? return true) ?? return true
+        if !doc.is_object() || tree_commands(doc.get("setupWorktree") ?? .Null) { return true }
+    }
+    let projects = limit_settings(config).get("projects") ?? .Null
+    for i in 0..projects.len() {
+        let row = projects.at(i) ?? .Null
+        let path = tree_real(field_text(row, "path"))
+        if path != primary && !path.starts_with("$primary/") { continue }
+        for name in ["${field_text(row, "id")}.json", "${field_text(row, "id")}/setup.json"] {
+            let doc = std.json.Value.parse(repo_text("${config.profile.path}/projects/$name") ?? continue) ?? return true
+            if tree_commands(doc.get("setup-worktree") ?? .Null) { return true }
+        }
+    }
+    !tree_project_start(config, primary).is_empty()
+}
+
+priv fn tree_commands(list: std.json.Value) -> bool {
+    if !list.is_array() { return false }
+    for i in 0..list.len() { if !((list.at(i) ?? .Null).as_str() ?? "").trim().is_empty() { return true } }
+    false
+}
+
+// The saved setup of a checkout becomes ready.
+priv fn tree_finished(config: Access, real: str) -> Option<std.json.Value> needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    let file = "${config.profile.path}/git-worktree-bootstrap.json"
+    let key = std.enc.base64_str(std.crypto.sha256(real), .UrlNoPad)
+    let now = tree_network_now()
+    let marked = false
+    if repo_bind(real) is .Some(origin) {
+        if tree_identity(config, origin) is .Some(scope) {
+            marked = tree_mark(TreeJob { config: config.clone(), scope, path: real.clone(), branch: "" }, "ready", "setup-ready")
+        }
+    }
+    if !marked {
+        let ready = std.json.Value.parse("{\"status\":\"ready\",\"phase\":\"setup-ready\",\"updatedAt\":$now,\"error\":null}") ?? return .None
+        if !tree_store_merge(file, key, ready) { return .None }
+    }
+    tree_record(config, real)
+}
+
+priv fn tree_record(config: Access, real: str) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
+    let key = std.enc.base64_str(std.crypto.sha256(real), .UrlNoPad)
+    let doc = std.json.Value.parse(repo_text("${config.profile.path}/git-worktree-bootstrap.json")?) ?? return .None
+    let row = (doc.get("records") ?? .Null).get(key) ?? .Null
+    if row.is_object() { .Some(row) } else { .None }
+}
+
+// The missing files of a checkout arrived through the repair button.
+priv fn tree_filled(config: Access, folder: str) needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ocrepo.Native, http.Client } {
+    let real = tree_real(folder)
+    let saved = tree_record(config, real) ?? return
+    if field_text(saved, "status") != "failed" { return }
+    let files = saved.get("hydration") ?? return
+    if !files.is_object() { return }
+    let _ = tree_let_go(config, folder)
+    if !net_in(["succeeded", "not-needed"], field_text(files, "status")) { let _ = tree_finished(config, real) }
+}

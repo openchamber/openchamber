@@ -353,7 +353,7 @@ priv enum LocalSeen { Found, Inbox, Absent, Unknown }
 // Where OpenCode has the message of this run. Unknown means that OpenCode did
 // not answer the question. A message moves from the inbox to the history, so
 // the history is read again before the message counts as absent.
-priv fn local_seen(config:Access,run:QueueRun,ms:u64 = 15000) -> LocalSeen needs { http.Client,std.sys.Fs,std.os.Libc } {
+priv fn local_seen(config:Access,run:QueueRun,ms:u64 = 15000) -> LocalSeen needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc } {
     let first = local_run_history(config,run,ms)
     if !(first is .Absent) { return first }
     let path = "/api/session/${run.session}/inbox"
@@ -401,7 +401,7 @@ priv fn local_unchanged(task:std.json.Value,run:QueueRun) -> bool {
 }
 
 // Whether the history holds the exact message of this run.
-priv fn local_run_history(config:Access,run:QueueRun,ms:u64) -> LocalSeen needs { http.Client,std.sys.Fs,std.os.Libc } {
+priv fn local_run_history(config:Access,run:QueueRun,ms:u64) -> LocalSeen needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc } {
     let reply = queue_fetch(config,"/api/session/${run.session}/message/${run.message_id}",.None,ms) ?? return .Unknown
     if reply.status == 404 { return .Absent }
     if reply.status != 200 { return .Unknown }
@@ -545,7 +545,7 @@ priv fn local_ticket(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwn
 // the inbox of its session. The queue is read again after the inbox, because
 // the timer can send the run in between.
 priv fn local_held(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,project:str,id:str) -> bool
-    needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
     let view = local_schedule(config,project) ?? return false
     let found:Option<QueueRun> = queue.with_mutex { mut q => local_waiting(q,view,id) }
     let run = found ?? return false
@@ -574,7 +574,7 @@ priv fn local_marked(reply:http.Response) -> http.Response {
 // waits until the inbox is empty, and so does any run for a session that may
 // still hold the message of an interrupted run of this task.
 priv fn local_inbox_clear(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,run:QueueRun) -> bool
-    needs { http.Client,std.sys.Fs,std.os.Libc } {
+    needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc } {
     if !local_needs_empty(queue,run) { return true }
     let inbox = queue_read(config,"/api/session/${run.session}/inbox") ?? return false
     inbox.is_array() && inbox.len() == 0
@@ -590,7 +590,7 @@ priv fn local_needs_empty(queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,run:
 
 priv fn local_drain(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,mut view:LocalSchedule,
     current:std.json.Value,claim:std.json.Value)
-    needs { MoveWriters,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    needs { ocrepo.Native, MoveWriters,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
     let run = std.json.decode<QueueRun>(field_text(claim,"queueV1")) ?? return
     let task = local_queued(current,run,claim)
     if run.key.id != field_text(task,"id") || field_text(claim,"owner") != view.scope.owner ||
@@ -659,7 +659,7 @@ priv fn local_drain(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwne
 // session, while its run was in progress. As when that is done here, an unsent
 // message is cancelled and an interrupted send goes on record. Nothing is sent.
 priv fn local_lost(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,view:LocalSchedule,id:str)
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
     let claim = queue_value(queue_value(view.base.project.config,"nativeScheduleClaims"),id)
     let run = std.json.decode<QueueRun>(field_text(claim,"queueV1")) ?? return
     if run.key.project != view.source.id || run.key.id != id || run.run_id != field_text(claim,"run") ||
@@ -719,7 +719,7 @@ priv fn local_unclaimed(config:Access,queue:std.sync.Shared<std.sync.Mutex<Queue
 // goes on record and Run now asks first, as after any interrupted send. The
 // slot of that run goes first, because the older project can still owe it.
 priv fn local_unproven(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,mut view:LocalSchedule)
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
     let runs = queue.with_mutex { mut q => local_orphans(q,view) }
     for run in runs {
         if !queue.with_mutex({ mut q => queue_interrupted(q,run) }) { continue }

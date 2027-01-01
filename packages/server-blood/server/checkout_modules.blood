@@ -57,15 +57,13 @@ priv fn checkout_module_auth(config: Access, grant: CheckoutGrant, url: str) -> 
     .None
 }
 
-priv fn checkout_module_fetch(stage: str, auth: GitTransportAuth, refspec: str) -> Option<std.sys.Command>
-    needs { std.sys.Fs } {
+// The arguments and environment Git needs for one address and its sign-in.
+priv fn checkout_way(auth: GitTransportAuth) -> Option<(Vec<str>, Vec<str>)> needs { std.sys.Fs } {
     let url = auth.endpoint
     let protocol = if git_ssh_endpoint(url) { "ssh" } else if url.starts_with("https://") { "https" } else { "http" }
-    let cmd = std.sys.command("/usr/bin/git")
-    cmd.cwd = stage.clone()
     let env: Vec<str> = ["PATH=/usr/bin:/bin","HOME=/dev/null","GIT_CONFIG_NOSYSTEM=1","GIT_CONFIG_GLOBAL=/dev/null",
         "GIT_ALLOW_PROTOCOL=$protocol","GIT_LFS_SKIP_SMUDGE=1","GIT_TERMINAL_PROMPT=0","GIT_NO_LAZY_FETCH=1"]
-    cmd.args = ["-c","core.hooksPath=/dev/null","-c","http.followRedirects=false","-c","credential.useHttpPath=true"]
+    let args: Vec<str> = ["-c","core.hooksPath=/dev/null","-c","http.followRedirects=false","-c","credential.useHttpPath=true"]
     if protocol == "ssh" {
         env.push("GIT_SSH_VARIANT=ssh")
         env.push("GIT_SSH_COMMAND=/usr/bin/ssh -F none -l git -o IdentityFile=none -i ${auth.user} -o IdentitiesOnly=yes -o IdentityAgent=none -o StrictHostKeyChecking=yes -o PreferredAuthentications=publickey -o NumberOfPasswordPrompts=1")
@@ -80,9 +78,19 @@ priv fn checkout_module_fetch(stage: str, auth: GitTransportAuth, refspec: str) 
         env.push("OC_LFS_URL=$url")
         env.push("OC_LFS_USER=${auth.user}")
         env.push("OC_LFS_SECRET=${auth.secret}")
-        cmd.args.push("-c")
-        cmd.args.push(lfs_helper())
+        args.push("-c")
+        args.push(lfs_helper())
     }
+    .Some((args, env))
+}
+
+priv fn checkout_module_fetch(stage: str, auth: GitTransportAuth, refspec: str) -> Option<std.sys.Command>
+    needs { std.sys.Fs } {
+    let url = auth.endpoint
+    let (args, env) = checkout_way(auth)?
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.cwd = stage.clone()
+    cmd.args = args
     cmd.env = .Some(env)
     for arg in ["fetch","--quiet","--no-recurse-submodules","--no-tags","--",url.clone(),refspec.clone()] { cmd.args.push(arg.clone()) }
     .Some(cmd)

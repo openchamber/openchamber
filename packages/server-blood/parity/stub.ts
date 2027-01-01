@@ -12,6 +12,8 @@ const answers: Record<string, unknown> = {
   '/api/info': { version: '2.7.0', healthy: true, pid: 1 },
   '/api/health': { healthy: true, version: '2.7.0', pid: 1 },
   '/api/location': location,
+  '/api/project': [],
+  '/api/debug/location': [{ directory: '/p/project' }],
   '/api/config': [{ type: 'directory', path: '/p/project' },
     { type: 'document', path: '/p/project/opencode.json', info: { model: 'stub/alpha', default_agent: 'build', providers: { stub: { name: 'Stub', key: 'not-a-key' } },
       policies: [{ action: 'provider.use', resource: 'stub', effect: 'allow' }] } }],
@@ -180,6 +182,8 @@ export function startStub() {
       if (request.method !== 'HEAD' && (rawPath === '/api/session' || WRITE_ECHO_PREFIXES.some((prefix) => rawPath.startsWith(prefix)))) {
         return finish(json({ method: request.method, path: rawPath, query: rawQuery, body }));
       }
+      // Letting go of a folder is asked for when a worktree goes away or was repaired.
+      if (request.method === 'DELETE' && rawPath === '/api/debug/location') return finish(new Response(null, { status: 204 }));
       return finish(json({ error: 'The stand-in takes no writes' }, 404));
     },
   });

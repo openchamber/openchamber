@@ -498,7 +498,7 @@ int ocindex_start(operation *op, const char *root, const char *args, uint64_t le
         argv[n++] = (char *)args+i;
     }
     char *env[1024] = {op->home, "PATH=/usr/bin:/bin", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0",
-                   "GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1", "GIT_CONFIG_NOSYSTEM=1",
+                   "GIT_ALLOW_PROTOCOL=file", "GIT_NO_LAZY_FETCH=1", "GIT_CONFIG_NOSYSTEM=1",
                    "GIT_NO_REPLACE_OBJECTS=1", "GIT_EDITOR=:", "GIT_SEQUENCE_EDITOR=:"};
     int e = 10;
 #ifdef _WIN32

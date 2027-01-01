@@ -3,7 +3,7 @@ namespace server
 // Quit can run after the last work stream closes. Read Core on the worker
 // and keep both session samples across the independent background job read.
 priv fn idle_core(config: Access, path: str, jobs: bool = false) -> Option<std.json.Value>
-    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     let .Some(reply) = queue_fetch(config,path,.None,1500) else { return .None }
     let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
     if jobs && reply.status == 404 && doc.get_view("_tag").is_none() { return try std.json.Value.parse("[]") }
@@ -13,7 +13,7 @@ priv fn idle_core(config: Access, path: str, jobs: bool = false) -> Option<std.j
 }
 
 priv fn idle_sessions(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ocdesk.Sessions>
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Some(active) = idle_core(config,"/api/session/active") else { return .None }
     let .Object { keys, .. } = active else { return .None }
     let rows: Vec<ocdesk.Session> = []
@@ -88,7 +88,7 @@ priv fn idle_reply(before: ocdesk.Sessions, jobs: Option<Vec<str>>, mut input: o
 
 priv fn desktop_idle(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>) -> http.Response
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let unknown = json(200,r#"{"state":"unknown","count":null}"#)
     if !valid_profile(config) || config.upstream == 0 { return unknown }
     let (generation,terminal_busy,goal) = pages.with_mutex { mut p =>

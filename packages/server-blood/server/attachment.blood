@@ -135,7 +135,7 @@ priv fn relay_reply(raw: std.bytes.Bytes, ended: bool) -> RelayReply {
 // OpenCode drops a body that never became whole.
 priv fn relay_run(fd: std.os.Fd, up: std.os.Fd, head: UploadHead, mut body: UploadBody, config: Access, root: ocfiles.Root,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<UploadAnswer>
-    needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    needs { ocrepo.Native, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let since = std.sys.Clock.now()
     let limit = config.relay_ms * 1000000
     let out = relay_head(head, config)
@@ -217,7 +217,7 @@ priv fn relay_run(fd: std.os.Fd, up: std.os.Fd, head: UploadHead, mut body: Uplo
 
 priv fn upload_relay(fd: std.os.Fd, head: UploadHead, mut body: UploadBody, mut invited: bool, config: Access, root: ocfiles.Root,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<UploadAnswer>
-    needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    needs { ocrepo.Native, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if head.bad_query { return .Some(upload_said(400, "Invalid query")) }
     if upload_allowed(head, config, root, pages) is .Some(refused) { return .Some(refused) }
     let here = opencode_here(config, pages)

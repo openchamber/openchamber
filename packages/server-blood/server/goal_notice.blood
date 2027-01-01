@@ -40,7 +40,7 @@ priv fn goal_settled(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, root: s
 }
 
 priv fn goal_notice(config: Access, event: NoticeEvent, settings: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Some(session) = queue_target(config,event.session,2000) else { return }
     if !push_text(notice_link(session),"poolId").is_empty() { return }
     if push_get(settings,"notifyOnSubtasks") == .Bool(false) && !notice_owner(session).is_empty() { return }

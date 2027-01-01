@@ -128,7 +128,7 @@ priv fn assist_verdict(id: str, message: str, answers: std.json.Value) -> Assist
 // Decides which fields are worth the small model. Everything short of an answer
 // leaves both to the quiet wait, and assist_run checks the session again.
 priv fn assist_classify(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, job: AssistJob) -> Option<AssistJob>
-    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     let settings = assist_settings(config)?
     if !assist_wanted(settings) { return .None }
     let updated = job.clone()

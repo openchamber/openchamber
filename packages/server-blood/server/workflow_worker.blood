@@ -35,7 +35,7 @@ priv fn workflow_session(item:std.json.Value) -> str {
     "ses_${key[0..26]}"
 }
 
-priv fn workflow_missing(config:Access,id:str) -> bool needs { http.Client,std.sys.Fs,std.os.Libc } {
+priv fn workflow_missing(config:Access,id:str) -> bool needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc } {
     let response = queue_fetch(config,"/api/session/$id",.None) ?? return false
     response.status == 404 && field_text(std.json.Value.parse_bytes(response.body) ?? return false,"_tag") == "SessionNotFoundError"
 }
@@ -44,7 +44,7 @@ priv fn workflow_missing(config:Access,id:str) -> bool needs { http.Client,std.s
 // deterministic child and checks the original grant before attaching.
 priv fn workflow_start(config:Access,scope:ocflow.Scope,item:std.json.Value,create:bool,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
     if field_text(item,"node") != "" { return workflow_remote(config,scope,item,false,pages) }
     let parent = if scope.session != "" { (dispatch_session(config,scope.session,"workflow.run") ?? return false).row.clone() }
         else { std.json.Value.Null }
@@ -127,7 +127,7 @@ priv fn workflow_start(config:Access,scope:ocflow.Scope,item:std.json.Value,crea
 
 priv fn workflow_attach(config:Access,scope:ocflow.Scope,item:std.json.Value,stopping:bool,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
     let id = workflow_session(item)
     if field_text(item,"node") != "" { return workflow_remote(config,scope,item,stopping,pages) }
     let assigned = field_text(item,"session")

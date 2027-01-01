@@ -306,7 +306,7 @@ priv fn push_http(config: Access, req: http.Request, meta: http.RequestMeta,
 }
 
 priv fn push_job(config: Access, job: PushJob, clients: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
+    needs { ocrepo.Native, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
     let session = PushTag { tag: "", session: job.session.clone() }
     match job.kind {
         "read" | "turn" | "deleted" => {

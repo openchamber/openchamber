@@ -1,0 +1,282 @@
+namespace server
+
+// How an operation signs in to one remote. A system remote is left to the
+// person's own Git. A saved credential or none at all runs without their
+// settings, so nothing else can answer for it.
+
+priv struct NetWay { args: Vec<str> = [], env: Vec<str> = [] }
+
+priv fn net_login(turn: NetTurn, op: NetOp, part: NetPart) -> NetWay
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    if part.mode == "system" { return NetWay { env: net_env() } }
+    let keys = net_plain_keys(turn)?
+    let (args, env) = net_way(op.config, part.mode, part.credential, part.endpoint) catch { _ => fail net_stop("AUTHENTICATION_REQUIRED", "Managed Git credential is unavailable") }
+    if part.mode == "managed" {
+        let actor = net_actor(op.config, part.credential)
+        let role = part.push
+        if !net_update(turn, { mut now => if role && now.publish.is_some() { now.pusher = actor.clone() } else { now.actor = actor.clone() } }) { fail net_unsaved() }
+    }
+    let all: Vec<str> = []
+    if !net_at(part.endpoint, "://").is_none() && !std.text.ascii_lower_str(part.endpoint).starts_with("ssh://") { all = net_https_args(part.endpoint, keys) }
+    for arg in args { all.push(arg.clone()) }
+    NetWay { args: all, env }
+}
+
+// Settings of the repository that could redirect a request or answer for it.
+priv fn net_plain_keys(turn: NetTurn) -> Vec<str> needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { NetStop } {
+    let env = net_env(["GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "HOME=/dev/null", "XDG_CONFIG_HOME=/dev/null"], true)
+    net_phase(turn)?
+    let found = net_spawn(turn, ["config", "--includes", "--name-only", "--get-regexp", "^(http|credential|url)\\."], env)?
+    if found.cancelled || found.timed { fail NetStop { code: if found.timed { "TIMEOUT" } else { "CANCELLED" }, text: "Git configuration is unavailable", cancelled: found.cancelled, timed: found.timed } }
+    if found.code != 0 && found.code != 1 { fail net_stop("TRANSPORT_FAILED", "Git configuration is unavailable") }
+    let keys: Vec<str> = []
+    for key in found.out.split("\n") {
+        if key.is_empty() { continue }
+        if std.text.ascii_lower_str(key).starts_with("url.") { fail net_stop("RUNTIME_UNSUPPORTED", "This transport does not support repository URL rewrites") }
+        keys.push(key.clone())
+    }
+    keys
+}
+
+priv fn net_https_args(url: str, keys: Vec<str>) -> Vec<str> {
+    let http: Vec<(str, str)> = [("proxy", ""), ("sslVerify", "true"), ("followRedirects", "false"), ("extraHeader", ""), ("cookieFile", ""),
+        ("saveCookies", "false"), ("emptyAuth", "false"), ("delegation", "none"), ("sslAutoClientCert", "false")]
+    let set: Vec<str> = ["protocol.ext.allow=never", "core.askPass=", "credential.helper=", "credential.username=", "credential.interactive=false",
+        "submodule.recurse=false", "fetch.recurseSubmodules=false"]
+    for (name, value) in http { set.push("http.$name=$value"); set.push("http.$url.$name=$value") }
+    let more: Vec<(str, str)> = [("sslcainfo", ""), ("sslcapath", ""), ("sslcert", ""), ("sslcerttype", ""), ("sslcertpasswordprotected", "false"),
+        ("sslkey", ""), ("sslkeytype", "")]
+    for (name, value) in http { more.push((std.text.ascii_lower_str(name), value.clone())) }
+    for key in keys {
+        let low = std.text.ascii_lower_str(key)
+        let last = low[(low.rfind(".") ?? 0) + 1..].clone()
+        if low.starts_with("http.") { for (name, value) in more { if name == last { set.push("$key=$value") } } }
+        else if last == "helper" || last == "askpass" || last == "username" { set.push("$key=") }
+        else if last == "interactive" || last == "usehttppath" { set.push("$key=false") }
+    }
+    let args: Vec<str> = []
+    for item in set { args.push("-c"); args.push(item.clone()) }
+    args
+}
+
+// Whose credential it was, for the person to see.
+priv fn net_actor(config: Access, reference: str) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } {
+    if reference.starts_with("ocgit:v1:ssh:") {
+        let row = sb_key(config.profile.path, reference, .Some(config.clone())) ?? return .Null
+        return service_replace(net_pair("kind", "ssh-key"), "fingerprint", .Some(.Str(field_text(row, "fingerprint"))))
+    }
+    let parts = reference.split(":")
+    if parts.len() != 8 { return .Null }
+    let (provider, instance) = (parts[3].clone(), sb_decoded(parts[4]) ?? "")
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .Null
+    defer dir.close_quiet()
+    let raw = result_raw(dir, sa_file(provider, instance)) ?? return .Null
+    let row = sa_account(dir, config, raw, provider, instance, sb_decoded(parts[5]) ?? "") ?? return .Null
+    let out = std.json.object()
+    out.push("kind", .Str("provider"))
+    out.push("provider", .Str(provider))
+    out.push("instance", .Str(instance))
+    out.push("accountId", .Str(net_account(reference)))
+    let login = field_text(row.get("user") ?? .Null, "login")
+    if !login.is_empty() { out.push("login", .Str(login)) }
+    out.finish()
+}
+
+priv fn net_account(reference: str) -> str {
+    let parts = reference.split(":")
+    if parts.len() != 8 || !reference.starts_with("ocgit:v2:https:") { return "" }
+    sb_decoded(parts[7]) ?? ""
+}
+
+// The one person behind every saved credential of an operation.
+priv fn net_person_of(op: NetOp) -> str {
+    let found = ""
+    let parts: Vec<NetPart> = [op.part.clone()]
+    if op.publish is .Some(push) { parts.push(push.clone()) }
+    for part in parts {
+        if part.mode != "managed" { continue }
+        let who = net_account(part.credential)
+        if who.is_empty() || !found.is_empty() && found != who { return "" }
+        found = who
+    }
+    found
+}
+
+priv fn net_with(way: NetWay, args: Vec<str>) -> Vec<str> {
+    let all = way.args.clone()
+    for arg in args { all.push(arg.clone()) }
+    all
+}
+
+// ---- Git LFS files a push is about to publish
+
+priv fn net_upload_text(code: str) -> str {
+    match code {
+        "GIT_LFS_CLIENT_MISSING" => "Install git-lfs and retry this push; LFS objects must be uploaded before publishing Git refs",
+        "AUTHENTICATION_REQUIRED" => "Grant the exact HTTPS LFS upload endpoint a stored credential, then retry this push",
+        "INVALID_REQUEST" => "LFS publication discovery is invalid or incomplete; Git refs were not published",
+        "CANCELLED" => "LFS upload was cancelled; Git refs were not published",
+        "TIMEOUT" => "LFS upload timed out; Git refs were not published",
+        "RUNTIME_UNSUPPORTED" => "This transport does not support repository URL rewrites; Git refs were not published",
+        _ => "LFS upload preparation or transfer failed; Git refs were not published",
+    }
+}
+
+// Only a saved credential needs this: the person's own Git runs its LFS hook.
+// True when files were sent.
+priv fn net_upload(turn: NetTurn, op: NetOp, part: NetPart, sha: str) -> bool
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    if part.mode != "managed" || !part.push || op.action == "delete-remote-branch" { return false }
+    let sent = false
+    net_upload_files(turn, op, part, sha, mut sent) catch { err => {
+        let code = if err.timed { "TIMEOUT" } else if err.cancelled || net_halted(turn) { "CANCELLED" }
+            else if err.code == "GIT_AUXILIARY_AUTHORIZATION_REQUIRED" { "AUTHENTICATION_REQUIRED" }
+            else if err.code.contains("LFS") && err.code != "GIT_LFS_CLIENT_MISSING" { "INVALID_REQUEST" }
+            else if net_in(["GIT_LFS_CLIENT_MISSING", "AUTHENTICATION_REQUIRED", "REMOTE_CHANGED", "STALE_CONFIG", "INVALID_REQUEST", "RUNTIME_UNSUPPORTED", "UNKNOWN"], err.code) { err.code.clone() }
+            else { "TRANSPORT_FAILED" }
+        fail NetStop { code: code.clone(), text: net_upload_text(code), cancelled: code == "CANCELLED", timed: code == "TIMEOUT" }
+    } }
+    sent
+}
+
+// Names of the blobs in a list of objects that are LFS pointers.
+priv fn net_pointers(turn: NetTurn, listed: str) -> Vec<str> needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { NetStop } {
+    let all = listed.split("\n")
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < all.len() {
+        net_phase(turn)?
+        let end = std.num.min(at + 1024, all.len())
+        let some = std.text.join(all.slice(at, end), "\n").trim()
+        at = end
+        if some.is_empty() { continue }
+        let sizes = tree_call(turn.root, ["cat-file", "--batch-check"], ["GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1"], "$some\n")
+        if sizes.code != 0 { fail net_stop("TRANSPORT_FAILED", "Push object metadata is unavailable") }
+        let args: Vec<str> = ["grep", "-l", "-z", "-a", "--no-textconv", "-F", "-e", NET_POINTER]
+        let small: u64 = 0
+        for row in sizes.out.split("\n") {
+            let word = row.split(" ")
+            if word.len() != 3 || word[1] != "blob" || (std.num.parse_u64(word[2]) ?? 9999) > 1024 { continue }
+            args.push(word[0].clone())
+            small += 1
+        }
+        if small == 0 { continue }
+        for id in net_local(turn, turn.root, args, [0, 1])?.out.split("\0") {
+            if id.is_empty() { continue }
+            let text = net_local(turn, turn.root, ["cat-file", "blob", id.clone()])?.out
+            if !text.starts_with(NET_POINTER) { continue }
+            net_pointer(text)?
+            for line in text.split("\n") { if line.starts_with("oid sha256:") && !out.contains(line[11..]) { out.push(line[11..].clone()) } }
+            if out.len() > NET_MODULES { fail net_stop("LFS_DISCOVERY_LIMIT_EXCEEDED", "Push LFS object limit exceeded") }
+        }
+    }
+    out
+}
+
+priv fn net_published(turn: NetTurn, op: NetOp, part: NetPart, sha: str) -> Vec<str>
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    let limit: u64 = 16777216
+    let walk: Vec<str> = ["rev-list", "--objects", "--no-object-names", sha.clone()]
+    let first = net_local(turn, turn.root, walk)?
+    let over = first.out.len() > limit
+    if !over {
+        let found = net_pointers(turn, first.out) catch { err => {
+            if err.code != "LFS_DISCOVERY_LIMIT_EXCEEDED" { fail err }
+            over = true
+            []
+        } }
+        if !over { return found }
+    }
+    // Too much history to read: leave out what the remote already has.
+    let way = net_login(turn, op, part)?
+    let tips = net_command(turn, net_with(way, ["ls-remote", "--heads", "--tags", "--", part.endpoint.clone()]), way.env) catch { err => {
+        if err.cancelled || err.timed { fail err }
+        fail net_stop("LFS_DISCOVERY_LIMIT_EXCEEDED", "Push LFS object limit exceeded")
+    } }
+    let known = false
+    for row in tips.out.split("\n") {
+        let id = row.split("\t")[0].clone()
+        if !ph_hex(id, 40) && !ph_hex(id, 64) { continue }
+        if net_local(turn, turn.root, ["cat-file", "-e", id.clone()], [0, 1, 128])?.code == 0 { walk.push("^$id"); known = true }
+    }
+    if !known { fail net_stop("LFS_DISCOVERY_LIMIT_EXCEEDED", "Push LFS object limit exceeded") }
+    let rest = net_local(turn, turn.root, walk)?
+    if rest.out.len() > limit { fail net_stop("LFS_DISCOVERY_LIMIT_EXCEEDED", "Push LFS object limit exceeded") }
+    net_pointers(turn, rest.out)?
+}
+
+priv fn net_upload_files(turn: NetTurn, op: NetOp, part: NetPart, sha: str, mut sent: bool)
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    let files = net_published(turn, op, part, sha)?
+    if files.is_empty() { return }
+    let _ = net_plain_keys(turn)?
+    let committed = net_local(turn, turn.root, ["config", "--blob", "$sha:.lfsconfig", "--null", "--list"], [0, 1, 128])?
+    let wanted: Vec<str> = ["config", "--includes", "--null", "--get-regexp", "^(lfs\\.|filter\\.lfs\\.|remote\\..*\\.lfs(push)?url$)"]
+    let active = net_local(turn, turn.root, wanted, [0, 1])?
+    let saved = net_settings(if committed.code == 0 { committed.out.clone() } else { "" }, "Committed LFS configuration", false)?
+    let now = net_settings(active.out, "Effective LFS configuration", true)?
+    for key in now.keys() {
+        if key.starts_with("lfs.customtransfer.") || key == "lfs.standalonetransferagent" || !net_filter(key).is_empty() && net_filter(key) != (now.lookup(key) ?? "") {
+            fail net_stop("UNSAFE_LFS_EXECUTABLE_CONFIG", "Custom LFS configuration is unsafe")
+        }
+    }
+    let name = "remote.${std.text.ascii_lower_str(part.remote)}"
+    for key in saved.keys() {
+        if !net_in(["lfs.url", "lfs.pushurl", "lfs.allowincompletepush", "$name.lfsurl"], key) { fail net_large_bad("Unsupported committed LFS publication configuration") }
+    }
+    let chosen = now.lookup("lfs.pushurl") ?? saved.lookup("lfs.pushurl") ?? now.lookup("lfs.url") ?? saved.lookup("lfs.url") ??
+        now.lookup("$name.lfspushurl") ?? now.lookup("$name.lfsurl") ?? saved.lookup("$name.lfsurl") ?? ""
+    let base = net_discovery(part.endpoint, true)?
+    let url = if !chosen.is_empty() { net_large_address(chosen, part.endpoint)? } else if base.ssh { "" } else {
+        base.user = ""
+        if !base.path.ends_with(".git") { base.path = "${base.path}.git" }
+        base.path = "${base.path}/info/lfs"
+        net_large_address(net_address_text(base), part.endpoint)?
+    }
+    if !net_local(turn, turn.root, ["lfs", "version"], [0, 1, 128])?.out.starts_with("git-lfs/") { fail net_stop("GIT_LFS_CLIENT_MISSING", "Git LFS client is unavailable") }
+    if url.is_empty() { fail net_stop("AUTHENTICATION_REQUIRED", "Configure an explicit HTTPS LFS upload endpoint") }
+    let fill = net_fill_of(op)
+    fill.pinned = .None
+    fill.remote = part.remote.clone()
+    let aux = net_aux(fill, "lfs", url, "")?
+    if aux.mode != "managed" || aux.credential.is_empty() { fail net_stop("AUTHENTICATION_REQUIRED", "Grant this exact HTTPS LFS upload endpoint a stored credential") }
+    let common = net_local(turn, turn.root, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.out.trim()
+    let held = now.lookup("lfs.storage") ?? "lfs"
+    let storage = if held.starts_with("/") { held } else { "$common/$held" }
+    let (prefix, env) = net_way(op.config, "managed", aux.credential, url)?
+    let stage = "${op.config.profile.path}/lfs-upload-${op.id}"
+    std.os.mkdir(stage, 0o700) catch { _ => fail net_stop("TRANSPORT_FAILED", "LFS upload preparation failed") }
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let run = NetTurn { pages: turn.pages.share(), id: turn.id.clone(), root: stage.clone(), end: turn.end }
+    defer net_over(move run)
+    let _ = net_local(run, stage, ["init", "--bare", "--template=", "."])?
+    let id = "git:${op.id}:lfs-upload"
+    net_upload_audit(op, part, aux, id, "running", "", "")
+    if net_local(turn, turn.root, wanted, [0, 1])?.out != active.out { fail net_stop("STALE_CONFIG", "LFS publication configuration changed") }
+    net_recheck(turn, op, part, sha)?
+    if net_aux(fill, "lfs", url, "")? != aux { fail net_stop("REMOTE_CHANGED", "LFS upload endpoint grant changed; retry with the current grant") }
+    let args = prefix
+    for item in ["remote.openchamber-lfs.url=$url", "lfs.url=$url", "lfs.pushurl=$url", "lfs.$url.access=basic", "lfs.storage=$storage",
+        "lfs.basictransfersonly=true", "lfs.allowincompletepush=false", "lfs.locksverify=false"] { args.push("-c"); args.push(item.clone()) }
+    for arg in ["lfs", "push", "--object-id", "openchamber-lfs"] { args.push(arg.clone()) }
+    for file in files { args.push(file.clone()) }
+    let _ = net_command(run, args, env) catch { err => {
+        net_upload_audit(op, part, aux, id, if err.cancelled || err.timed { "cancelled" } else { "failed" }, "TRANSPORT_FAILED", "[\"validated\"]")
+        fail err
+    } }
+    sent = true
+    net_upload_audit(op, part, aux, id, "succeeded", "", "[\"validated\",\"authenticated\",\"transferred\"]")
+}
+
+priv fn net_upload_audit(op: NetOp, part: NetPart, aux: NetAux, id: str, state: str, code: str, steps: str)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let file = "${op.config.profile.path}/source-control-audit.json"
+    let now = machine_time()
+    let at = (stored_record(file, id).get("plannedAt") ?? .Null).as_u64() ?? now
+    let done = state != "running"
+    let who = net_account(aux.credential)
+    let row = "{\"id\":${std.json.encode(id)},\"initiator\":\"user\",\"executorKind\":\"openchamber-server-git\",\"runtime\":{\"id\":${std.json.encode(op.runtime)},\"platform\":\"web\"},\"repositoryId\":${std.json.encode(op.repository)},\"providerAccountId\":${if who.is_empty() { "null" } else { std.json.encode(who) }},\"transportReference\":{\"kind\":\"managed\",\"credentialId\":${std.json.encode(aux.credential)}},\"target\":{\"kind\":\"git-network\",\"operation\":\"push\",\"remotes\":[{\"role\":\"push\",\"name\":\"lfs-upload\",\"endpointFingerprint\":\"${aux.finger}\",\"sourceRef\":${std.json.encode(part.source)}}]},\"state\":\"$state\",\"plannedAt\":$at,\"startedAt\":$at,\"finishedAt\":${if done { "$now" } else { "null" }},\"result\":${if done { "{\"state\":\"$state\",\"errorCode\":${if code.is_empty() { "null" } else { std.json.encode(code) }},\"steps\":$steps}" } else { "null" }},\"expiresAt\":${if done { "${now + 2592000000}" } else { "null" }}}"
+    let value = std.json.Value.parse(row) ?? return
+    let _ = tree_store_merge(file, id, value)
+}

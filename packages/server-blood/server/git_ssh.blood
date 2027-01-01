@@ -6,7 +6,20 @@ priv extern service GitSsh {
     fn terminal(args: [u8]) -> i32 = "ocfetch_ssh_terminal"
 }
 
-priv fn sb_ssh_start(config: Access) needs { std.sys.Fs, std.os.Libc, GitSsh } {
+priv fn sb_credential_publish(config: Access) needs { std.sys.Fs, std.os.Libc, std.sys.Random } {
+    if config.profile.path.is_empty() || config.port == 0 { return }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
+    defer dir.close_quiet()
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str("git-credential-endpoint.json"),flags,0o600) ?? return
+    defer std.os.close_quiet(move fd)
+    let secret = std.enc.base64_str(std.sys.Random.bytes(32) ?? return, .UrlNoPad)
+    let text = "{\"version\":1,\"url\":\"http://127.0.0.1:${config.port}/api/git/repository-credential\",\"secret\":\"$secret\"}\n"
+    let _ = std.os.write_all(fd,text) catch { _ => () }
+}
+
+priv fn sb_ssh_start(config: Access) needs { std.sys.Fs, std.os.Libc, std.sys.Random, GitSsh } {
+    sb_credential_publish(config)
     if !(std.os.target() is .Linux) || !config.git_store || config.supervised.is_some() || !valid_profile(config) { return }
     let settings = std.json.object()
     settings.push("root",.Str(config.root.clone()))
