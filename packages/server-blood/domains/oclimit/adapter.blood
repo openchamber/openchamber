@@ -30,11 +30,11 @@ pub struct Request {
 }
 
 // The host supplies the managed child's token, never the UI's bearer.
-pub fn Runtime.receive(mut r: Runtime, request: Request, token: str, now: u64) -> Dispatch {
+pub fn Runtime.receive(mut r: Runtime, request: Request, token: str, now: u64) -> Dispatch needs { occrypt.Crypto } {
     let base = "/api/openchamber/limit-failover"
     let outcome = request.path == "$base/settle"
     if request.method != "POST" || (request.path != base && !outcome) { return .Unmatched }
-    if token == "" || !std.crypto.ct_eq(request.authorization, "Bearer $token") { return rejected(401, "Unauthorized") }
+    if token == "" || !occrypt.same(request.authorization, "Bearer $token") { return rejected(401, "Unauthorized") }
     let limit: u64 = if outcome { 16384 } else { 262144 }
     if request.body.len() > limit { return rejected(413, "Payload Too Large") }
     let doc = parse(request.body)
@@ -51,7 +51,7 @@ pub fn Runtime.receive(mut r: Runtime, request: Request, token: str, now: u64) -
 }
 
 // Resume only the head on settlement or lease expiry, with fresh settings.
-pub fn Runtime.resume(mut r: Runtime, pending: Pending, settings: std.json.Value, now: u64) -> Option<Reply> needs { std.sys.Random } {
+pub fn Runtime.resume(mut r: Runtime, pending: Pending, settings: std.json.Value, now: u64) -> Option<Reply> needs { occrypt.Crypto, std.sys.Random } {
     if !r.ready(pending.slot, now) { return .None }
     r.cancel(pending.slot)
     let .Some(input) = report(pending.body, now) else { return .Some(Reply { status: 400, body: parse(r#"{"error":"Invalid limit report"}"#) }) }

@@ -8,7 +8,7 @@ priv const RELAY_BLOCKED: str = "In enterprise mode the relay runs on your own e
 priv fn relay_route(route: u32) -> bool { route == 1740 || (route >= 1795 && route <= 1797) }
 
 // The relay knows a machine by the digest of its public signing key.
-priv fn relay_server_id(key: std.json.Value) -> Option<str> {
+priv fn relay_server_id(key: std.json.Value) -> Option<str> needs { occrypt.Crypto } {
     if field_text(key, "crv") != "P-256" || field_text(key, "kty") != "EC" { return .None }
     let parts: Vec<str> = []
     for name in ["x", "y"] {
@@ -16,14 +16,14 @@ priv fn relay_server_id(key: std.json.Value) -> Option<str> {
         if part.len() != 43 || !safe_id(part) { return .None }
         parts.push(part)
     }
-    .Some(std.enc.base64_str(std.crypto.sha256("{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"${parts[0]}\",\"y\":\"${parts[1]}\"}"), .UrlNoPad))
+    .Some(std.enc.base64_str(occrypt.sha256("{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"${parts[0]}\",\"y\":\"${parts[1]}\"}"), .UrlNoPad))
 }
 
 // Empty when this profile has no identity yet. Creating one makes key pairs,
 // so a read never does it and never moves a key out of settings.json.
 // The error is the message for the owner. Only broken contents may suggest
 // removing the file: its keys are what paired devices know this server by.
-priv fn relay_identity(config: Access, legacy: std.json.Value) -> Result<str, str> needs { std.sys.Fs } {
+priv fn relay_identity(config: Access, legacy: std.json.Value) -> Result<str, str> needs { occrypt.Crypto, std.sys.Fs } {
     let path = "${config.profile.path}/relay-identity.json"
     let corrupt = "Relay identity file is corrupt: $path (fix or remove it, then retry)"
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576) catch {
@@ -51,7 +51,7 @@ priv fn relay_identity(config: Access, legacy: std.json.Value) -> Result<str, st
 }
 
 // The old key lives in settings.json, so its fault never points at the identity file.
-priv fn relay_legacy(config: Access, key: std.json.Value) -> Result<str, str> {
+priv fn relay_legacy(config: Access, key: std.json.Value) -> Result<str, str> needs { occrypt.Crypto } {
     let .Some(id) = relay_server_id(key) else {
         return .Err("The old relay key in ${config.profile.path}/settings.json (relaySigningKey) is not a valid P-256 key. Correct that field. Keep relay-identity.json if it exists, it is not the cause.")
     }
@@ -61,7 +61,7 @@ priv fn relay_legacy(config: Access, key: std.json.Value) -> Result<str, str> {
 // Control registration does not establish a client data channel.
 priv fn relay_status(config: Access, reader: std.sync.Mutex<ocsettings.Reader>, live: str = "disabled", conflict: bool = false,
     last_error: str = "", subscribers: u64 = 0) -> http.Response
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, occapabilities.Idna, std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
     let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
     let (_,policy) = publication_policy(env,config.relay_pin)

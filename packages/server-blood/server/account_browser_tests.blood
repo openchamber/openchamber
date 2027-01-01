@@ -99,7 +99,7 @@ priv struct StepRun {
     cookie: str,
 }
 
-priv fn step_call(run: StepRun, op: BrowserOp, body: str = "") -> BrowserReply needs { ocpasskey.Native, std.sys.Random } {
+priv fn step_call(run: StepRun, op: BrowserOp, body: str = "") -> BrowserReply needs { occrypt.Crypto, ocpasskey.Native, std.sys.Random } {
     let input = std.json.Value.parse(body) ?? .Null
     provide { StepHost(run.world, run.pages) } { browser_step(run.pages, op, "a=b; ${run.cookie}", input, false) }
 }
@@ -138,7 +138,7 @@ priv fn step_ready(move world: StepWorld) -> StepRun needs { std.sys.Clock, std.
 }
 
 test "a new browser enrols, waits for approval and gets a session" {
-    provide { std.sys.Host, ocpasskey.Native } {
+    provide { occrypt.Crypto, std.sys.Host, ocpasskey.Native } {
         let run = step_run(StepWorld {})
         defer step_end(move run)
         step_has(step_call(run, .Read), 200, r#"{"state":"keys","accountId":"acc"}"#)
@@ -161,7 +161,7 @@ test "a new browser enrols, waits for approval and gets a session" {
 }
 
 test "a proof opens a session only for its key, machine, time and first attempt" {
-    provide { std.sys.Host, ocpasskey.Native } {
+    provide { occrypt.Crypto, std.sys.Host, ocpasskey.Native } {
         for sig in STEP_FORMS.split(" ") {
             let run = step_ready(StepWorld {})
             defer step_end(move run)
@@ -192,7 +192,7 @@ test "a proof opens a session only for its key, machine, time and first attempt"
 }
 
 test "Cancel, expiry, a lapsed lease or a removal during the proof issues no session" {
-    provide { std.sys.Host, ocpasskey.Native } {
+    provide { occrypt.Crypto, std.sys.Host, ocpasskey.Native } {
         let cases: Vec<(StepWorld, str)> = [
             (StepWorld { cancel_on: "members" }, "cancelled"), (StepWorld { expire_on: "members" }, "refused"),
             (StepWorld { lapse_on: "members" }, "signed_out"), (StepWorld { vouched: false }, "removed"),
@@ -219,7 +219,7 @@ test "Cancel, expiry, a lapsed lease or a removal during the proof issues no ses
 }
 
 test "an enrolment that returns to an ended step is withdrawn" {
-    provide { std.sys.Host, ocpasskey.Native } {
+    provide { occrypt.Crypto, std.sys.Host, ocpasskey.Native } {
         let cases: Vec<(StepWorld, str)> = [(StepWorld { cancel_on: "POST" }, "cancelled"),
             (StepWorld { expire_on: "POST" }, "expired"), (StepWorld { lapse_on: "POST" }, "signed_out")]
         for item in cases {
@@ -241,7 +241,7 @@ test "an enrolment that returns to an ended step is withdrawn" {
 }
 
 test "every step request needs its own cookie, a live lease and the stored key" {
-    provide { std.sys.Host, ocpasskey.Native } {
+    provide { occrypt.Crypto, std.sys.Host, ocpasskey.Native } {
         for op in [BrowserOp.Read, .Cancel, .Keys, .Enrol, .Reveal, .Prove] {
             for cookie in ["", "oc_account_browser=", "oc_account_browser=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"] {
                 let run = step_ready(StepWorld {})
@@ -279,7 +279,7 @@ test "every step request needs its own cookie, a live lease and the stored key" 
 }
 
 test "an ended enrolment names why and an unreachable service keeps the step" {
-    provide { std.sys.Host, ocpasskey.Native } {
+    provide { occrypt.Crypto, std.sys.Host, ocpasskey.Native } {
         for status in ["denied", "expired", "failed", "cancelled", "gone"] {
             let run = step_run(StepWorld {})
             defer step_end(move run)
@@ -305,7 +305,7 @@ test "an ended enrolment names why and an unreachable service keeps the step" {
 }
 
 test "at most 64 steps are kept and the oldest leaves first" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let steps = BrowserSteps {}
         let first = browser_step_open(mut steps, step_start(""), false) ?? ""
         for _ in 0..64 { assert browser_step_open(mut steps, step_start(""), false).is_some() }

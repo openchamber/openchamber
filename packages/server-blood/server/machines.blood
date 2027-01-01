@@ -143,7 +143,7 @@ priv fn local_machine(name: str, cores: u64, memory: u64, platform: str) -> ocno
 priv fn node_read(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     reader: std.sync.Mutex<ocsettings.Reader>, rate: std.sync.Mutex<Rate>,
     refreshes: std.sync.Channel<u8>)
-    -> http.Response needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    -> http.Response needs { occrypt.Crypto, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let .Some(store) = node_store(config) else { return problem(503, "Machine configuration unavailable") }
     let access = call_access(req, config)
     if access.authority is .Denied || !call_live(pages, meta) { return problem(401, "Unauthorized") }

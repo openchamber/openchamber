@@ -9,7 +9,7 @@ let
   # Blood clears the compiler environment. Pass the development paths to
   # the release compiler explicitly rather than relying on NIX_CFLAGS_COMPILE.
   flags = lib.concatMapStringsSep " " (p:
-    "-I${lib.getDev p}/include -L${lib.getLib p}/lib -Wl,-rpath,${lib.getLib p}/lib"
+    "-isystem ${lib.getDev p}/include -L${lib.getLib p}/lib -Wl,-rpath,${lib.getLib p}/lib"
   ) libraries;
   core = stdenv.mkDerivation {
     pname = "openchamber-core";

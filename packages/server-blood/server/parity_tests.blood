@@ -374,7 +374,7 @@ test "parity settings" {
             ("OPENCHAMBER_LOCAL_TOKEN",PARITY_TOKEN),("OPENCHAMBER_LOCAL_DIST","$root/dist")] { env = env.set(name,value)? }
         let shared = std.sync.Shared.new_mutex(move play)
         defer shared.release_mutex()
-        let code = provide { std.sys.Env.Fixed(move env), InstalledAt("$root/libexec/server"), NoSockets, ParityFront(shared) } { launch() }
+        let code = provide { std.sys.Env.Fixed(move env), InstalledAt("$root/libexec/server"), octls.Sys, octls.Live, NoSockets, ParityFront(shared) } { launch() }
         shared.with_mutex { mut done =>
             for line in done.wrong { std.sys.Stdio.eprintln("DIFFERENT\t$line") }
             std.sys.Stdio.eprintln("parity settings: ${done.asked} requests, ${done.same} same, ${done.known} accepted, ${done.wrong.len()} different, server code $code")
@@ -446,7 +446,7 @@ test "parity signin" {
         env = env.set("OPENCHAMBER_RATE_LIMIT_NO_IP_MAX_ATTEMPTS","10")?
         let shared = std.sync.Shared.new_mutex(move play)
         defer shared.release_mutex()
-        let code = provide { std.sys.Env.Fixed(move env), InstalledAt("$root/libexec/server"), NoSockets, ParityFront(shared) } { launch() }
+        let code = provide { std.sys.Env.Fixed(move env), InstalledAt("$root/libexec/server"), octls.Sys, octls.Live, NoSockets, ParityFront(shared) } { launch() }
         shared.with_mutex { mut done =>
             for line in done.wrong { std.sys.Stdio.eprintln("DIFFERENT\t$line") }
             std.sys.Stdio.eprintln("parity signin: ${done.asked} requests, ${done.same} same, ${done.known} accepted, ${done.wrong.len()} different, server code $code")

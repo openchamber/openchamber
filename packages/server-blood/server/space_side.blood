@@ -121,7 +121,7 @@ priv fn space_inside_answer(ask: SpaceInsideAsk) -> SpaceAnswer needs { SpaceIO 
 }
 
 // What finding a space takes, for the requests below that go inside one.
-priv layer SpaceFinder(config: Access): SpaceSide needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } {
+priv layer SpaceFinder(config: Access): SpaceSide needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Stdio } {
     fn projects() -> Vec<str> { space_project_paths(config) }
     fn idle() -> std.json.Value { .Null }
     fn save_idle(_setting: std.json.Value) -> () fails { SpaceFault } { }
@@ -144,12 +144,12 @@ priv layer SpaceFinder(config: Access): SpaceSide needs { std.sys.Fs, std.os.Lib
 }
 
 priv fn space_reach_plain(config: Access, hub: SpaceHub, id: str) -> Vec<str>
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    needs { occrypt.Crypto, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
     provide { SpaceFinder(config) } { space_reach(hub, id)? }
 }
 
 priv fn space_inside_ask(config: Access, hub: SpaceHub, id: str, method: str, path: str, body: str, seconds: u64, limit: u64) -> SpaceAnswer
-    needs { SpaceIO, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    needs { occrypt.Crypto, SpaceIO, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
     let argv = space_reach_plain(config, hub, id)?
     space_inside_answer(SpaceInsideAsk { ID: id.clone(), Argv: argv, Method: method.clone(), Path: path.clone(), Body: body.clone(), Seconds: seconds, Limit: limit })?
 }
@@ -165,7 +165,7 @@ priv fn space_project_paths(config: Access) -> Vec<str> needs { std.sys.Fs, std.
 }
 
 priv layer SpaceFacts(config: Access, hub: SpaceHub): SpaceSide
-    needs { std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
+    needs { occrypt.Crypto, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Dns, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
     fn projects() -> Vec<str> { space_project_paths(config) }
     fn idle() -> std.json.Value {
         let setting = space_at(limit_settings(config), "isolatedSpacesIdleStop")
@@ -267,6 +267,6 @@ priv fn space_places_built(config: Access) -> Vec<SpaceDocker> needs { std.sys.F
 }
 
 priv fn space_list_page(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, hub: SpaceHub) -> Vec<SpacePage>
-    needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
+    needs { occrypt.Crypto, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
     provide { SpaceFacts(config, hub) } { space_chats_page(hub, pages) }
 }

@@ -258,7 +258,7 @@ priv fn folder_queried(req: http.Request) -> bool {
 }
 
 // The same server for a request that names a folder, otherwise the launch folder.
-priv fn project_access(req: http.Request, config: Access) -> Access needs { std.sys.Fs, std.os.Libc } {
+priv fn project_access(req: http.Request, config: Access) -> Access needs { occrypt.Crypto, std.sys.Fs, std.os.Libc } {
     project_request_scope(req, config, folder_named(req, config))
 }
 
@@ -412,7 +412,7 @@ priv fn chat_checkout(tree: TreeScope, folder: str) -> Option<(str,str)> needs {
 
 // Archive requests can name the chat in the JSON body alone. Pin that leaf
 // for the work gate. No automation or fork grant follows from the launch folder.
-priv fn project_request_scope(req: http.Request, config: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc } {
+priv fn project_request_scope(req: http.Request, config: Access, folder: str) -> Access needs { occrypt.Crypto, std.sys.Fs, std.os.Libc } {
     if git_group_route(req.route_id) { return git_group_scope(config, git_asked(config, git_group_folder(req), req.route_id != 88 && req.route_id != 285 && req.route_id != 286)) }
     if checkout_request(req, config, folder) {
         let scope = project_scoped(config, folder)
@@ -547,7 +547,7 @@ priv fn project_refused(req: http.Request, config: Access, scope: Access) -> Opt
 }
 
 // Asked again when a worker starts, because the folder may be gone by then.
-priv fn project_dispatch(req: http.Request, config: Access) -> ChatScope needs { std.sys.Fs, std.os.Libc } {
+priv fn project_dispatch(req: http.Request, config: Access) -> ChatScope needs { occrypt.Crypto, std.sys.Fs, std.os.Libc } {
     // These name a project by its ID, or find their folder themselves.
     if knowledge_group(req.route_id) { return ChatScope { config: config.clone(), refused: .None } }
     if settings_folder_route(req.route_id) && !folder_away(request_folder(req)) { return ChatScope { config: config.clone() } }
@@ -802,7 +802,7 @@ priv struct ChatScope {
 
 // The chat decides the folder when the request names none.
 priv fn chat_scope(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ChatScope
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let dispatched = project_dispatch(req, config)
     if dispatched.refused.is_some() { return dispatched }
     let scope = move dispatched.config
@@ -837,7 +837,7 @@ priv fn chat_scope(req: http.Request, config: Access, pages: std.sync.Shared<std
 
 // The worktree a known chat works in, for a request that names no folder.
 priv fn chat_checkout_scope(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<Access>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let folder = pages.with_mutex { mut p =>
         let .Some(place) = p.places.known.get_view(id) else { return "" }
         let named = place.directory.clone()
@@ -856,7 +856,7 @@ priv fn chat_folder_open(req: http.Request, launch: Access, folder: str) -> bool
 
 // For a worker, which may ask OpenCode itself.
 priv fn chat_scope_now(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Result<Access, http.Response>
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let id = request_chat(req)
     // A chat can move, also from another OpenCode on the same history. Nothing is changed on an old answer.
     if config.managed && !id.is_empty() && project_route(req.route_id) && req.method() != http.Method.Get && req.method() != http.Method.Head {
@@ -1106,7 +1106,7 @@ priv fn stream_ready(mut places: ChatPlaces) -> Vec<http.ConnId> {
 }
 
 priv fn chat_watch(req: http.Request, meta: http.RequestMeta, path: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, _waiting: str)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let id = meta.conn_id.raw()
     if path == "/api/event" || path == "/api/global/event" {
         pages.with_mutex { mut p =>

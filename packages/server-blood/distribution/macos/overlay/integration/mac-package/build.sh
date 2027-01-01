@@ -85,7 +85,7 @@ step server
 {
   printf '#!/bin/bash\nexec clang '
   printf '%q ' "-DOC_OWNER_IMAGE=\"$server/managed\"" "$(sed -n 2p managed.pin)" "$(sed -n 3p managed.pin)" \
-    -D_DARWIN_C_SOURCE -ffp-contract=off "-I$tree/include" "-I$tree/integration" "-L$tree/lib" '-Wl,-rpath,@executable_path/../lib' \
+    -D_DARWIN_C_SOURCE -ffp-contract=off -isystem "$tree/include" "-I$tree/integration" "-L$tree/lib" '-Wl,-rpath,@executable_path/../lib' \
     -framework CoreFoundation -framework Security -lresolv -Qunused-arguments
   printf '"$@"\n'
 } > managed-cc

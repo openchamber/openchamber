@@ -101,7 +101,7 @@ priv fn agent_observe(config:Access, mut host:OwnedHost, call:CoreCall, frame:st
 }
 
 priv fn agent_execute(config:Access, writer:std.sync.Shared<std.sync.Mutex<OwnedHost>>, call:CoreCall, frame:std.json.Value,book:std.sync.Shared<std.sync.Mutex<PromptBook>>) -> bool
-    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel,
+    needs { occrypt.Crypto, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel,
         ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire, ocprincipal.Native,
         occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, ocsquad.Files } {
     let candidate = writer.with_mutex { mut _host => managed_child(config,call,frame) }
@@ -113,7 +113,7 @@ priv fn agent_execute(config:Access, writer:std.sync.Shared<std.sync.Mutex<Owned
 }
 
 priv fn agent_authorize(config:Access, writer:std.sync.Shared<std.sync.Mutex<OwnedHost>>, call:CoreCall, frame:std.json.Value,source:ManagedChild) -> bool
-    needs { AgentOrigin, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel,
+    needs { occrypt.Crypto, AgentOrigin, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel,
         ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire, ocprincipal.Native,
         occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, ocsquad.Files } {
     provide { NativeAgentEvidence(config) } {
@@ -138,7 +138,7 @@ priv fn agent_authorize(config:Access, writer:std.sync.Shared<std.sync.Mutex<Own
 // child authorization must come from the trusted execute transport.
 priv fn agent_dispatch(config:Access, writer:std.sync.Shared<std.sync.Mutex<OwnedHost>>, call:CoreCall, frame:std.json.Value,
     registry:std.sync.Shared<std.sync.Mutex<Executions>>, child:ocinvocation.Child, authorization:str, client:str) -> bool
-    needs { ExecuteSource, AgentInitiator, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel,
+    needs { occrypt.Crypto, ExecuteSource, AgentInitiator, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel,
         ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire, ocprincipal.Native,
         occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, ocsquad.Files } {
     defer writer.with_mutex { mut host => host.dispatch_source.terminal(call.execution,call.session,call.id) }

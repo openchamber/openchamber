@@ -16,9 +16,9 @@ Package {
         Dep { name: "ocsessionmembership", caps: [.Fs,.Clock,.Random], allow_ffi: true }
         Dep { name: "ocunlockedsource", caps: [.Fs,.Clock,.Random], allow_ffi: true }
         Dep { name: "octrackers" }
-        Dep { name: "oclimit", caps: [.Random] }
-        Dep { name: "octrackerhost" }
-        Dep { name: "oclinear" }
+        Dep { name: "oclimit", caps: [.Random], allow_ffi: true }
+        Dep { name: "octrackerhost", allow_ffi: true }
+        Dep { name: "oclinear", allow_ffi: true }
         Dep { name: "ocaccountsource", caps: [.Fs,.Clock,.Random], allow_ffi: true }
         Dep { name: "ocprincipal", caps: [.Fs,.Clock,.Random], allow_ffi: true }
         Dep { name: "oclivemembers", caps: [.Fs,.Clock,.Random], allow_ffi: true }
@@ -53,8 +53,8 @@ Package {
         Dep { name: "octhemes", caps: [.Clock], allow_ffi: true }
         Dep { name: "ocgoals", caps: [.Fs] }
         Dep { name: "occhildren" }
-        Dep { name: "occaller" }
-        Dep { name: "ocinvocation" }
+        Dep { name: "occaller", allow_ffi: true }
+        Dep { name: "ocinvocation", allow_ffi: true }
         Dep { name: "ocsession" }
         Dep { name: "ocdispatch" }
         Dep { name: "octracked" }
@@ -68,11 +68,13 @@ Package {
         Dep { name: "ocnotify", caps: [.Fs] }
         Dep { name: "ocusage", caps: [.Fs], allow_ffi: true }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "occrypt", allow_ffi: true }
+        Dep { name: "octls", caps: [.Env, .Fs, .Random], allow_ffi: true }
         Dep { name: "ocgueststore", caps: [.Fs] }
         Dep { name: "ocguest" }
         Dep { name: "ocguestservice" }
         Dep { name: "ocext", caps: [.Fs, .Random, .Clock] }
-        Dep { name: "ocextauth", caps: [.Fs, .Random, .Clock] }
+        Dep { name: "ocextauth", caps: [.Fs, .Random, .Clock], allow_ffi: true }
         Dep { name: "ocflow", caps: [.Fs] }
         Dep { name: "ochook", caps: [.Fs] }
         Dep { name: "ocgitnet", allow_ffi: true }

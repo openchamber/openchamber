@@ -50,7 +50,7 @@ priv struct AccountVisit {
 }
 
 priv fn account_visit(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<AccountVisit>
-    needs { std.sys.Clock, std.sys.Fs } {
+    needs { occrypt.Crypto, std.sys.Clock, std.sys.Fs } {
     let fields = request_headers(req)?
     let path = std.text.from_utf8_slice(req.path()) ?? return .None
     let scope = scope_state(pages, fields.clone(), meta.conn_id)
@@ -64,7 +64,7 @@ priv fn account_visit(req: http.Request, meta: http.RequestMeta, config: Access,
 }
 
 priv fn account_page_head(meta: http.RequestMeta, req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.ExchangeHeadVerdict needs { std.sys.Clock, std.sys.Fs } {
+    -> http.ExchangeHeadVerdict needs { occrypt.Crypto, std.sys.Clock, std.sys.Fs } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     if disabled_account(path,config) is .Some(answer) { return .Reply(answer) }
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Reply(problem(404,"Not found")) }
@@ -193,12 +193,12 @@ priv fn account_keep(mut state: AccountLoginState, move next: AccountTransaction
 }
 
 // One use: it is gone whether the callback succeeds or not.
-priv fn account_take(mut state: AccountLoginState, id: str, now: u64) -> Option<AccountTransaction> {
+priv fn account_take(mut state: AccountLoginState, id: str, now: u64) -> Option<AccountTransaction> needs { occrypt.Crypto } {
     if id.is_empty() { return .None }
     let found: Option<AccountTransaction> = .None
     let rest: Vec<AccountTransaction> = []
     for item in state.transactions {
-        if std.crypto.ct_eq(item.id,id) { found = .Some(item.clone()) } else { rest.push(item.clone()) }
+        if occrypt.same(item.id,id) { found = .Some(item.clone()) } else { rest.push(item.clone()) }
     }
     state.transactions = move rest
     let item = found?
@@ -206,7 +206,7 @@ priv fn account_take(mut state: AccountLoginState, id: str, now: u64) -> Option<
 }
 
 priv fn account_login_start(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { PushDisk, AccountGate, TunnelIO, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, PushDisk, AccountGate, TunnelIO, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let target = account_login_target(config) ?? return json(404,r#"{"error":"account_login_unavailable"}"#).with_header("Cache-Control","no-store")
     let foreign = json(400,r#"{"error":"account_login_origin_not_advertised"}"#).with_header("Cache-Control","no-store")
     let visit = account_visit(req,meta,config,pages) ?? return foreign
@@ -225,7 +225,7 @@ priv fn account_login_start(req: http.Request, meta: http.RequestMeta, config: A
     pages.with_mutex { mut p => account_keep(mut p.account_login,move next,now) }
     let query = ""
     for (name,value) in [("instance",target.instance.clone()),("redirect_uri","${visit.origin}$ACCOUNT_CALLBACK_PATH"),("state",state),
-        ("code_challenge",std.enc.base64_str(std.crypto.sha256(verifier),.UrlNoPad))] {
+        ("code_challenge",std.enc.base64_str(occrypt.sha256(verifier),.UrlNoPad))] {
         query.push(if query.is_empty() { "?" } else { "&" })
         query.push("$name=")
         std.url.encode_component(mut query,value)
@@ -251,7 +251,7 @@ priv fn account_login_ended(back: str, code: str, cookie: str) -> http.Response 
 }
 
 priv fn account_login_callback(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { AccountGate, TunnelIO, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, AccountGate, TunnelIO, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let visit = account_visit(req,meta,config,pages) ?? return problem(403,"Cross-origin request denied")
     let cleared = account_cookie("",0,visit.secure)
     let id = ""
@@ -268,7 +268,7 @@ priv fn account_login_callback(req: http.Request, meta: http.RequestMeta, config
         if name == "state" { state = value.clone() }
         if name == "code" { code = value.clone() }
     }
-    if !std.crypto.ct_eq(state,open.state) { return account_login_ended(open.return_path,"expired",cleared) }
+    if !occrypt.same(state,open.state) { return account_login_ended(open.return_path,"expired",cleared) }
     if code.is_empty() { return account_login_ended(open.return_path,"cancelled",cleared) }
     let target = account_login_target(config) ?? return account_login_ended(open.return_path,"unavailable",cleared)
     let known = browser_device_find(config,target.account,target.api,open.keys)
@@ -293,7 +293,7 @@ priv fn account_login_callback(req: http.Request, meta: http.RequestMeta, config
 }
 
 priv fn account_login_page(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { PushDisk, ocpasskey.Native, AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, PushDisk, ocpasskey.Native, AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     if meta.route_id == ACCOUNT_START { return account_login_start(req,meta,config,pages) }
     if meta.route_id == ACCOUNT_CALLBACK { return account_login_callback(req,meta,config,pages) }
     browser_step_page(req,meta,config,pages)

@@ -17,7 +17,7 @@ test "requires the configured listener address and an exact port" {
 }
 
 test "failed starts never return a child" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch {
             std.sys.IoError { .. } => { assert false; return }
         }
@@ -36,7 +36,7 @@ test "failed starts never return a child" {
 }
 
 test "silent child times out and is reaped" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch {
             std.sys.IoError { .. } => { assert false; return }
         }
@@ -62,7 +62,7 @@ test "silent child times out and is reaped" {
 }
 
 test "nonstandard descriptors stay open only in the parent" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc } {
         let file = std.sys.Fs.open("/dev/null", .Read) catch {
             std.sys.IoError { .. } => { assert false; return }
         }
@@ -87,7 +87,7 @@ test "nonstandard descriptors stay open only in the parent" {
 }
 
 test "a split announcement precedes spontaneous exit" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc } {
         let cmd = std.sys.command("/bin/sh")
         cmd.args = ["-c", "echo notice; printf 'server listen'; /bin/sleep 0.05; echo 'ing on http://127.0.0.1:3456'; exec /bin/sleep 0.1"]
         cmd.env = .Some([])
@@ -103,7 +103,7 @@ test "a split announcement precedes spontaneous exit" {
 }
 
 priv fn refuses_existing(binary: str, profile: str) -> bool
-    needs { std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let child = start(binary, profile, 2000) catch {
         Error.Profile => return true
         _ => { assert false; return false }
@@ -113,7 +113,7 @@ priv fn refuses_existing(binary: str, profile: str) -> bool
 }
 
 test "reject unsafe profiles before invoking the executable" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch {
             std.sys.IoError { .. } => { assert false; return }
         }
@@ -150,7 +150,7 @@ priv fn refers_to_original(root: str) -> bool needs { std.os.Libc, std.sys.Fs, s
 }
 
 test "profile isolation and restart with an installed OpenCode" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch {
             std.sys.IoError { .. } => { assert false; return }
         }
@@ -191,7 +191,7 @@ test "profile isolation and restart with an installed OpenCode" {
 }
 
 test "the user's own home replaces only the private folders" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch {
             std.sys.IoError { .. } => { assert false; return }
         }
@@ -312,7 +312,7 @@ test "a launch mark follows what the launch gives and nothing else" {
 }
 
 test "only the proven process is taken over" {
-    provide { std.sys.Host, std.os.Libc, Native } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, Native } {
         if !(std.os.target() is .Linux) { return }
         let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch { std.sys.IoError { .. } => { assert false; return } }
         defer tmp.close_quiet()
