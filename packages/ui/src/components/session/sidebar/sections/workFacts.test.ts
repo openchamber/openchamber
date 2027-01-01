@@ -123,6 +123,27 @@ describe('buildSidebarWorkFacts', () => {
     expect(factsFor(after)).toMatchObject({ scheduled: true, lead: true, inWork: true });
   });
 
+  test("a lead's open question needs an answer, on a connected machine too, and its subsessions' digests do not", () => {
+    const asking = (answered: string[] = []): Session['metadata'] => ({ openchamber: { lead: {
+      at: 1, answered, digest: { questions: [{ id: 'license', title: 'Which license?', about: '', question: '', options: [], at: 7 }], updatedAt: 7 },
+    } } });
+    const needsAnswerOnly = { ...EMPTY_SIDEBAR_SECTION_FILTER, states: ['needs-answer' as const] };
+    const lead = session(asking());
+    expect(factsFor(lead).needsAnswer).toBe(true);
+    expect(matchesSidebarSectionFilter(needsAnswerOnly, factsFor(lead), 4)).toBe(true);
+    expect(factsFor({ ...lead, directory: '/nodes/f0f00f5875a1/srv/app' }).needsAnswer).toBe(true);
+    expect(factsFor(lead, true, new Set(['s1']))).toMatchObject({ needsAnswer: true, running: true });
+    expect(factsFor(session(asking(['license@7']))).needsAnswer).toBe(false);
+    expect(factsFor(session(asking(['license@3']))).needsAnswer).toBe(true);
+    expect(factsFor({ ...lead, time: { created: 1, updated: 2, archived: 3 } }).needsAnswer).toBe(false);
+    const root = session({});
+    const child: Session = { ...lead, id: 'child', parentID: 's1' };
+    expect(buildSidebarWorkFacts(
+      { kind: 'session', key: 'session:s1', projectId: 'p', rootSessionId: 's1' },
+      { sessionById: new Map([['s1', root], ['child', child]]), childrenMap: new Map([['s1', [child]]]), runKeyBySessionId: new Map(), live: EMPTY_SIDEBAR_LIVE_FACTS, planSessionIds: new Set(), folderByMember: new Map(), doneHintEnabled: true },
+    ).needsAnswer).toBe(false);
+  });
+
   test('a session with a running linked /btw session reads as running', () => {
     const record = session({ openchamber: { btwSessionID: 'btw' } });
     expect(factsFor(record, true, new Set(['btw']))).toMatchObject({ running: true });

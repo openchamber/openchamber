@@ -117,6 +117,34 @@ describe('collapsed activity scalar selector', () => {
     }
   });
 
+  test("a lead's open question outranks its running turn and yields to a permission", async () => {
+    const dom = installHookTestDom();
+    const root = createRoot(dom.container);
+    const lead: Session = { ...record('lead'), metadata: { openchamber: { lead: {
+      at: 1, digest: { questions: [{ id: 'license', title: 'Which license?', about: '', question: '', options: [], at: 7 }], updatedAt: 7 },
+    } } } };
+    const nodes: SessionNode[] = [{ session: lead, children: [], worktree: null }];
+    const capture: ActivityStateCapture = { state: null };
+    const Harness = () => {
+      capture.state = useCollapsedSessionActivityState({ nodes });
+      return null;
+    };
+    try {
+      replaceGlobalSessionStatusById(new Map([['lead', { status: { type: 'busy' }, directory: '/workspace' }]]));
+      await act(async () => root.render(React.createElement(Harness)));
+      expect(capture.state).toBe('form');
+      await act(async () => applyGlobalBlockingRequestEvents('/workspace', [{
+        type: 'permission.asked', properties: { id: 'p1', sessionID: 'lead', action: 'bash', resources: [] },
+      }]));
+      expect(capture.state).toBe('permission');
+    } finally {
+      await act(async () => root.unmount());
+      replaceGlobalSessionStatusById(new Map());
+      resetGlobalBlockingRequests();
+      dom.restore();
+    }
+  });
+
   test('a linked /btw turn makes its owning session read as active', async () => {
     const dom = installHookTestDom();
     const root = createRoot(dom.container);

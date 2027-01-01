@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Metadata, Session } from '@/lib/opencode/model';
 
 import { derivedLeadAvatar } from './leadAvatar';
-import { getLeadAvatar, getLeadDigest, isLeadSession, leadReplySchema, leadReplyText, readSessionReport, withDismissedSuggestions, withLeadAvatar, withSessionLead } from './sessionLead';
+import { getLeadAvatar, getLeadDigest, hasOpenLeadQuestion, isLeadSession, leadReplySchema, leadReplyText, readSessionReport, withDismissedSuggestions, withLeadAvatar, withSessionLead } from './sessionLead';
 
 const lead = (digest: Metadata, dismissed: string[] = [], answered?: string[]): Metadata => {
   const stored: Metadata = { at: 1, digest, dismissed };
@@ -144,5 +144,23 @@ describe('lead reply', () => {
     expect(text).toContain('join your queue');
     expect(text).toContain('keep the work in progress going first.\n- Speed up CI');
     expect(text).toContain('do not offer them again.\n- Drop v1');
+  });
+});
+
+describe('a lead with an open question', () => {
+  const asking = (answered?: string[]) => session(lead({ questions: [question('relay')], updatedAt: 10 }, [], answered));
+
+  test('counts until that asking of the question is answered, and again once it is asked anew', () => {
+    expect(hasOpenLeadQuestion(asking())).toBe(true);
+    expect(hasOpenLeadQuestion(asking(['relay@7']))).toBe(false);
+    expect(hasOpenLeadQuestion(asking(['relay@3']))).toBe(true);
+  });
+
+  test('leaves out archived leads, subsessions, ordinary sessions and leads with only news', () => {
+    expect(hasOpenLeadQuestion({ ...asking(), time: { created: 1, updated: 1, archived: 2 } })).toBe(false);
+    expect(hasOpenLeadQuestion({ ...asking(), parentID: 'ses_parent' })).toBe(false);
+    expect(hasOpenLeadQuestion(session({}))).toBe(false);
+    expect(hasOpenLeadQuestion(session(lead({ news: ['Merged'], updatedAt: 10 })))).toBe(false);
+    expect(hasOpenLeadQuestion(null)).toBe(false);
   });
 });

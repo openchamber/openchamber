@@ -3,7 +3,7 @@ import type { Session } from '@/lib/opencode/model';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { getLinkedIssues, isLinkedChange } from '@/lib/linkedIssues';
 import { getSessionGoal } from '@/lib/sessionGoalMetadata';
-import { isLeadSession } from '@/lib/sessionLead';
+import { hasOpenLeadQuestion, isLeadSession } from '@/lib/sessionLead';
 import { getSessionPinList } from '@/lib/sessionPins';
 import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
 import { getSessionWork, isDoneSuggested, isWaitingOnYou } from '@/lib/sessionWorkMetadata';
@@ -25,6 +25,7 @@ type SessionRecordFacts = {
   looksDone: boolean;
   waitingOnYou: boolean;
   lead: boolean;
+  leadAsks: boolean;
   scheduled: boolean;
   pin: string | null;
   openGoal: boolean;
@@ -45,6 +46,7 @@ const recordFacts = (session: Session): SessionRecordFacts => {
     looksDone: isDoneSuggested(session),
     waitingOnYou: isWaitingOnYou(session),
     lead: isLeadSession(session),
+    leadAsks: hasOpenLeadQuestion(session),
     scheduled: scheduledRunSchema.safeParse(session.metadata).success,
     pin: getSessionPinList(session),
     openGoal: goal !== null && goal.status !== 'complete',
@@ -154,7 +156,7 @@ class WorkFacts implements SidebarWorkFacts {
       return Boolean(btwSessionId && activeIds.has(btwSessionId));
     });
   }
-  get needsAnswer() { return this.sessions.all.some((session) => this.context.live.blockingIds.has(session.id)); }
+  get needsAnswer() { return this.someTop((facts) => facts.leadAsks) || this.sessions.all.some((session) => this.context.live.blockingIds.has(session.id)); }
   get waitingOnYou() { return this.sessions.top.some((session) => !this.context.live.activeIds.has(session.id) && recordFacts(session).waitingOnYou); }
   get unread() { return this.sessions.top.some((session) => this.context.live.unreadIds.has(session.id)); }
   get failed() { return this.sessions.top.some((session) => this.context.live.failedIds.has(session.id)); }

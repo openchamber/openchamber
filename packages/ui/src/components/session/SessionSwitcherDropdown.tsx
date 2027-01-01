@@ -27,6 +27,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { refreshGlobalSessions, refreshRecentGlobalSessions, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { formatSessionCompactDateLabel } from './sidebar/utils';
 import { useI18n } from '@/lib/i18n';
+import { hasOpenLeadQuestion } from '@/lib/sessionLead';
 import { cn } from '@/lib/utils';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
@@ -201,7 +202,8 @@ function SwitcherNode({ item, depth, variant, expandedParents, toggleParent, clo
     () => selectBlockingBadgeSessionScopes(node, isExpanded, resolveGlobalSessionDirectory(session)),
     [isExpanded, node, session],
   );
-  const pendingRequests = useSessionBlockingRequests(blockingScopes);
+  const { hasPermission, hasForm } = useSessionBlockingRequests(blockingScopes);
+  const pendingRequests = { hasPermission, hasForm: hasForm || hasOpenLeadQuestion(session) };
 
   return (
     <>

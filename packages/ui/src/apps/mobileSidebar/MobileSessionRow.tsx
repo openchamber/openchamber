@@ -32,7 +32,7 @@ import { TrackBlockedByPinItem } from '@/components/session/sidebar/sessions/Tra
 import { isSessionPinned } from '@/lib/sessionPins';
 import { isDoneSuggested } from '@/lib/sessionWorkMetadata';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
-import { getLeadAvatar } from '@/lib/sessionLead';
+import { getLeadAvatar, hasOpenLeadQuestion } from '@/lib/sessionLead';
 import { LeadAvatarIcon } from '@/components/session/LeadAvatarIcon';
 import { openLeadAppearance } from '@/components/session/leadAppearanceRequest';
 import type { Session } from '@/lib/opencode/model';
@@ -211,6 +211,7 @@ export const MobileSessionRow: React.FC<{
     }
     const target = findBlockingRequestTarget(selectBlockingBadgeSessions(node, expanded, badgeDirectory, showSubagentSessions), kind);
     if (target) openBlockingRequestTarget(target, (sessionId, targetDirectory) => openMobileSession(sessionId, targetDirectory, row.projectId, actions.close));
+    else if (kind === 'form' && hasOpenLeadQuestion(session)) select();
   };
   const pendingBadgeButtons = waitingOnUser && !renaming
     ? <MobileSessionPendingBadgeButtons {...pendingRequests} onOpen={openPendingRequest} />
