@@ -928,6 +928,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if _meta.route_id == 298 && verdict is .Proceed { return .Reply(answer_connection_reply(secret)) }
         if verdict is .Proceed {
             if place_archive_guard(req,config) is .Some(refusal) { return .Reply(refusal) }
+            if settings_machine(req,config) is .Some(refusal) { return .Reply(refusal) }
             if !folder_away(request_folder(req)) && project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
             let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
             let ticket_fields = if cookie_wins { forward_without_authorization(fields) } else { fields.clone() }

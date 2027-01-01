@@ -401,16 +401,6 @@ priv fn plugin_config_reply(req: http.Request, meta: http.RequestMeta, config: A
 priv fn plugin_config_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Response needs { occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    let global = req.header("x-openchamber-settings-global").is_some()
-    let project = directory_present(req)
-    let query = std.text.from_utf8_slice(req.query()) ?? return problem(400, "Invalid query")
-    let params = request_query(query) ?? return problem(400, "Invalid query")
-    for (key, value) in params {
-        if key == "directory" || key == "location[directory]" {
-            if global || value != config.root { return problem(403, "Directory not authorized") }
-            project = true
-        }
-    }
     let changing = !plugin_config_read(req.route_id)
     let access = call_access(req, config)
     if access.authority is .Denied { return problem(401, "Unauthorized") }
@@ -432,7 +422,9 @@ priv fn plugin_config_request(req: http.Request, meta: http.RequestMeta, config:
     }
     let id = ""
     std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "Invalid plugin id")
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    let found = settings_folder(req, config) catch { FolderWrong { why } => return problem(400, why) }
+    let config = move found.config
+    let project = found.named
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     let reply = plugin_config_reply(req, meta, config, pages, project, paired || req.route_id >= 1642, id, body) catch {
         ocplugins.Error { status, message, code } => plugin_config_error(ocplugins.Error { status, message, code }),
@@ -440,7 +432,6 @@ priv fn plugin_config_request(req: http.Request, meta: http.RequestMeta, config:
     if !changing {
         if !call_live(pages, meta) || (paired && hub(req, config).is_none()) { return problem(401, "Unauthorized") }
         if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-        if refusal(config, config.root, false) is .Some(answer) { return answer }
     }
     move reply
 }

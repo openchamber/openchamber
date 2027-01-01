@@ -33,7 +33,7 @@ priv fn told(answer: http.TestRes, status: u16, text: str) needs { std.sys.Stdio
     assert answer.status == status && body.contains(text)
 }
 
-test "provider settings pass the real admission and trust checks" {
+test "provider settings pass the real admission" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
         let root = run_path("oc-project-provider")?
         let dir = run_path("oc-profile-provider")?
@@ -91,10 +91,10 @@ test "provider settings pass the real admission and trust checks" {
             assert std.sys.Fs.read_text(settings)?.contains("acme")
             told(app.call(owned(root, provider_delete("/acme/auth?scope=all"))), 200, r#""removed":true"#)
             assert !std.sys.Fs.read_text(settings)?.contains("acme")
-            // Trust refuses a config it cannot assess before the handler reads it.
+            // A file that cannot be read is never replaced.
             std.sys.write_text(settings, "{ broken")?
-            told(app.call(owned(root, provider_put("/acme/disabled", off))), 403, "Could not assess")
-            told(app.call(owned(root, provider_get("/acme/removal-check"))), 403, "Could not assess")
+            told(app.call(owned(root, provider_put("/acme/disabled", off))), 500, "Failed to update disabled providers")
+            told(app.call(owned(root, provider_get("/acme/removal-check"))), 409, "could not be read")
             assert std.sys.Fs.read_text(settings)? == "{ broken"
             let folder = std.os.DirFd.open_dir(user)?
             defer folder.close_quiet()

@@ -121,18 +121,8 @@ priv fn provider_config_request(req: http.Request, meta: http.RequestMeta, confi
     -> http.Response needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let route = req.route_id
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    // Settings can list providers without a checkout. Otherwise this server's
-    // only project is the active one.
-    let checkout = route != 1661 && req.header("x-openchamber-settings-global").is_none()
-    let scope = "auth"
-    let .Some(params) = parameters(req) else { return problem(400, "Invalid query") }
-    for (key, value) in params {
-        if (key == "directory" || key == "location[directory]") && value != config.root {
-            return problem(403, "Directory not authorized")
-        }
-        if key == "machineOnly" && value == "1" { checkout = false }
-        if key == "scope" { scope = value.clone() }
-    }
+    let scopes = query_values(req, "scope")
+    let scope = if scopes.len() == 1 { scopes[0].clone() } else { "auth" }
     // A paired computer never reaches this handler, so its owner may still turn
     // a provider off in enterprise mode, as on the web server.
     if route != 1661 && route != 1662 {
@@ -156,7 +146,22 @@ priv fn provider_config_request(req: http.Request, meta: http.RequestMeta, confi
         if id.is_empty() { return problem(400, "Provider ID is required") }
     }
     if id.len() > 256 || id.contains("\0") { return problem(400, "Invalid provider ID") }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    // Settings can list and change providers without a checkout.
+    let checkout = false
+    let config = config.clone()
+    if route != 1661 {
+        let wanted = folder_asked(req) || (if route == 1660 { field_text(body, "scope") == "project" } else { scope == "project" && route == 1664 })
+        match try settings_checkout(req, config) {
+            .Ok(found) => {
+                config = found.config.clone()
+                checkout = true
+            },
+            .Err(FolderWrong { why }) => {
+                if route == 1663 { if !machine_only(req) { return web_send_status(404) } }
+                else if wanted { return problem(400, why) }
+            },
+        }
+    }
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
     let .Some(src) = provider_files(config, id, checkout) else {
         return if route == 1663 { problem(409, "The provider configuration could not be read or is read-only.") }

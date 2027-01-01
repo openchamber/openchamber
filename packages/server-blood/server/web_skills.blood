@@ -5,6 +5,7 @@ namespace server
 // may own its folders, follows managed_skills.blood. The supervised server has its own handlers.
 
 priv struct SkillEdit {
+    config: Access
     name: str
     dir: str
     body: std.json.Value
@@ -20,8 +21,6 @@ priv fn web_skill_open(req: http.Request, meta: http.RequestMeta, config: Access
     -> SkillEdit needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { http.Response } {
     if config.supervised.is_some() { fail problem(403,"Project permission required") }
     if !valid_profile(config) || config.options.global_dirs.is_empty() { fail problem(503,"Private profile unavailable") }
-    let dir = catalog_directory(req,config)?
-    if refusal(config,config.root,false) is .Some(answer) { fail answer.clone() }
     let .Some(env) = config.policy else { fail problem(503,"Policy unavailable") }
     if env.policy().enterpriseMode { fail json(403,r#"{"error":"Configuration changes are disabled","code":"enterprise_mode"}"#) }
     let name = ""
@@ -35,8 +34,11 @@ priv fn web_skill_open(req: http.Request, meta: http.RequestMeta, config: Access
         if !body.is_object() { fail problem(400,"Invalid skill") }
     }
     if !call_live(pages,meta) { fail problem(401,"Authentication required") }
+    let found = settings_skills(req,config) catch { FolderWrong { why } => fail problem(400,why) }
+    let config = move found.config
+    let dir = if found.named { config.root.clone() } else { "" }
     let paths = skill_paths(config,dir,false)?
-    SkillEdit { name, dir, body, paths }
+    SkillEdit { config, name, dir, body, paths }
 }
 
 // The first folder that belongs to skills rather than to the project or home.
@@ -271,6 +273,7 @@ priv fn web_skill_write(req: http.Request, meta: http.RequestMeta, config: Acces
     needs { ocskills.Names, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let route = req.route_id
     let call = web_skill_open(req,meta,config,pages) catch { answer => return answer }
+    let config = call.config
     let child = ""
     let supporting = route == 663 || route == 664
     if supporting { std.enc.push_percent_decode(mut child,req.param(1) ?? "") ?? return problem(400,"Invalid file path") }

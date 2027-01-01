@@ -5,15 +5,6 @@ priv fn agent_route(id: u32) -> bool { id == 153 || (id >= 230 && id <= 234) || 
 priv fn agent_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Response needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    let global = req.header("x-openchamber-settings-global").is_some()
-    let project = directory_present(req)
-    let .Some(params) = parameters(req) else { return problem(400, "Invalid query") }
-    for (key, value) in params {
-        if key == "directory" || key == "location[directory]" {
-            if global || value != config.root { return problem(403, "Directory not authorized") }
-            project = true
-        }
-    }
     let name = ""
     std.enc.push_percent_decode(mut name, req.param(0) ?? "") ?? return problem(400, "Invalid name")
     if name.is_empty() || name.len() > 1024 || name.contains("\\") || name.contains("\0") { return problem(400, "Invalid name") }
@@ -31,15 +22,14 @@ priv fn agent_request(req: http.Request, meta: http.RequestMeta, config: Access,
             }
             body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON"))
             if !body.is_object() { return problem(400, "Invalid agent configuration") }
-            if body.get_view("directory") is .Some(dir) && (!project || dir.as_str() != .Some(config.root.clone())) {
-                return problem(403, "Directory not authorized")
-            }
         }
     }
+    let found = settings_folder(req, config) catch { FolderWrong { why } => return problem(400, why) }
+    let config = move found.config
+    let project = found.named
     let operation: ocagentconfig.Operation = match req.route_id {
         230 => .Detail, 231 => .Config, 232 => .Permissions, 233 => .Create(body), 153 => .Update(body), _ => .Delete(body),
     }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
     let .Some(src) = agent_sources(config, name, project) else { return problem(500, "Invalid agent configuration") }
     if !(operation is .Create) && agent_unproven(src) {

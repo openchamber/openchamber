@@ -7,7 +7,6 @@ priv fn config_switch_route(id: u32) -> bool { id >= 1735 && id <= 1738 }
 priv fn config_switch_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    if behavior_scope(req, config) is .Some(answer) { return answer }
     let route = req.route_id
     let body = std.json.object().finish()
     if req.method() == http.Method.Put && !req.body_bytes().is_empty() {
@@ -24,7 +23,6 @@ priv fn config_switch_request(req: http.Request, meta: http.RequestMeta, config:
     }
     if route == 1736 && enabled.is_none() { return problem(400, "enabled must be a boolean") }
     if route == 1738 && update.is_none() { return problem(400, "Expected a providerID/modelID or null") }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
 
     let failed = match route {

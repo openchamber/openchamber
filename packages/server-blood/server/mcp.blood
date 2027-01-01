@@ -11,15 +11,6 @@ priv fn mcp_paths(config: Access, project: bool) -> ocmcp.Paths {
 priv fn mcp_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    let global = req.header("x-openchamber-settings-global").is_some()
-    let located = directory_present(req)
-    let .Some(params) = parameters(req) else { return problem(400, "Invalid query") }
-    for (key, value) in params {
-        if key == "directory" || key == "location[directory]" {
-            if global || value != config.root { return problem(403, "Directory not authorized") }
-            located = true
-        }
-    }
     let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
     let changing = req.route_id >= 188
     if changing && env.policy().enterpriseMode {
@@ -39,10 +30,10 @@ priv fn mcp_request(req: http.Request, meta: http.RequestMeta, config: Access, p
         }
         body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON"))
         if !body.is_object() { return problem(400, "Invalid MCP configuration") }
-        if body.get_view("directory") is .Some(dir) && (!located || (dir.as_str() ?? "") != config.root) {
-            return problem(403, "Directory not authorized")
-        }
     }
+    let found = settings_folder(req, config) catch { FolderWrong { why } => return problem(400, why) }
+    let config = move found.config
+    let located = found.named
     let activation = ocmcp.Activation.Unknown
     // Settings sends the whole draft, Work status only the switch. In both
     // cases ocmcp checks hidden and legacy command origins before writing.
@@ -62,14 +53,12 @@ priv fn mcp_request(req: http.Request, meta: http.RequestMeta, config: Access, p
         189 => .Update { name, body },
         _ => .Delete(name),
     }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     let decision = ocmcp.Access { audience: if machine { .Machine } else { .Owner }, activation }
     let reply = ocmcp.apply(mcp_paths(config, located), decision, operation)
     if !changing {
         if !call_live(pages, meta) || (paired && hub(req, config).is_none()) { return problem(401, "Unauthorized") }
         if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-        if refusal(config, config.root, false) is .Some(answer) { return answer }
-    }
+        }
     json(reply.status, move reply.json)
 }

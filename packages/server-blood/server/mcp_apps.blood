@@ -63,7 +63,6 @@ priv fn mcp_apps_files(config: Access) -> Option<Vec<AgentFile>> needs { std.os.
 priv fn mcp_apps_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     mut job: Option<McpApps>) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    if behavior_scope(req, config) is .Some(answer) { return answer }
     let changing = req.method() == http.Method.Put
     let flag = if req.route_id >= 1731 { "mcp_skills" } else { "mcp_apps" }
     let next = false
@@ -71,7 +70,6 @@ priv fn mcp_apps_request(req: http.Request, meta: http.RequestMeta, config: Acce
         let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
         next = (body.get("enabled") ?? .Null).as_bool() ?? return problem(400, "enabled must be a boolean")
     }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
     let .Some(files) = mcp_apps_files(config) else { return problem(500, "Failed to read OpenCode configuration") }
     if !changing {

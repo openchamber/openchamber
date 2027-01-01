@@ -16,7 +16,7 @@ priv fn agent_current(dir: std.os.DirFd, before: AgentFile) -> bool needs { std.
 
 priv fn agent_live(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    valid_profile(config) && refusal(config, config.root, false).is_none() && call_live(pages, meta)
+    valid_profile(config) && call_live(pages, meta)
 }
 
 priv struct AgentStage {

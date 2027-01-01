@@ -96,21 +96,15 @@ priv fn settings_view_config(req: http.Request, meta: http.RequestMeta, config: 
     -> http.Response needs { occapabilities.Idna, ocpairing.Native, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let dirs = config.options.global_dirs
     if !valid_profile(config) || dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    if behavior_scope(req, config) is .Some(answer) { return answer }
     let access = call_access(req, config)
     if access.authority is .Denied { return problem(401, "Unauthorized") }
     let paired = access.authority is .Hub(_)
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
     if config.upstream == 0 { return problem(503, "OpenCode unavailable") }
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     // Machine settings leave the project's own configuration out.
-    let machine = req.header("x-openchamber-settings-global").is_some()
-    let .Some(params) = parameters(req) else { return problem(400, "Invalid query") }
-    for (key, value) in params {
-        if key == "machineOnly" && value == "1" { machine = true }
-    }
     let place = config.clone()
-    if machine { place.root = if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() } }
+    if settings_global(req) { place.root = if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() } }
+    else { place = (settings_folder(req, config) catch { FolderWrong { why } => return problem(400, why) }).config.clone() }
     let failed = problem(502, "OpenCode configuration is unavailable")
     let .Some(ask) = signed_request(place, "/api/config", .None) else { return failed }
     // Two workers serve every request, so a silent OpenCode may hold one only briefly.

@@ -17,18 +17,6 @@ priv fn behavior_admit(req: http.Request, fields: http.ClientHeaders, config: Ac
     .Proceed
 }
 
-// These resources belong to the machine. A directory can only name the root
-// this server was launched for.
-priv fn behavior_scope(req: http.Request, config: Access) -> Option<http.Response> {
-    let .Some(params) = parameters(req) else { return .Some(problem(400, "Invalid query")) }
-    for (key, value) in params {
-        if (key == "directory" || key == "location[directory]") && value != config.root {
-            return .Some(problem(403, "Directory not authorized"))
-        }
-    }
-    .None
-}
-
 // OPENCODE_CONFIG_DIR, when the launcher set one, replaces the default folder.
 priv fn agents_md_path(config: Access) -> str {
     let dirs = config.options.global_dirs
@@ -39,7 +27,6 @@ priv fn agents_md_path(config: Access) -> str {
 priv fn agents_md(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Response needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    if behavior_scope(req, config) is .Some(answer) { return answer }
     let changing = req.method() == http.Method.Put
     let body: std.json.Value = .Null
     if changing {
@@ -49,7 +36,6 @@ priv fn agents_md(req: http.Request, meta: http.RequestMeta, config: Access, pag
         // Web saves an empty file here. A malformed request must not erase instructions.
         if !(body.get("content") ?? .Null).is_str() { return problem(400, "Expected AGENTS.md content") }
     }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
     let path = agents_md_path(config)
     let failed = if changing { "Failed to write AGENTS.md" } else { "Failed to read AGENTS.md" }
@@ -79,7 +65,6 @@ priv fn agents_md(req: http.Request, meta: http.RequestMeta, config: Access, pag
 priv fn behavior_settings(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-    if behavior_scope(req, config) is .Some(answer) { return answer }
     let changing = req.method() == http.Method.Put
     let update = std.json.object().finish()
     if changing {

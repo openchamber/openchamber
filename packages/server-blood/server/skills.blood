@@ -12,7 +12,7 @@ priv struct Skills {
 
 priv fn skill_fetch(config: Access, path: str, ms: u64) -> Option<http.ClientResponse>
     needs { http.Client, std.sys.Fs, std.os.Libc } {
-    if config.upstream == 0 || !valid_profile(config) || refusal(config, config.root, false).is_some() { return .None }
+    if config.upstream == 0 || !valid_profile(config) { return .None }
     let .Some(req) = signed_request(config, path, .None) else { return .None }
     let reply = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
         connect_ms: ms, headers_ms: ms, idle_ms: ms, total_ms: ms
@@ -95,13 +95,13 @@ priv fn skill_tick(config: Access, skills: std.sync.Shared<std.sync.Mutex<Skills
 }
 
 priv fn skill_scope_current(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
-    if !valid_profile(config) || refusal(config, config.root, false).is_some() { return false }
+    if !valid_profile(config) { return false }
     if config.checkout_pin.is_some() { return true }
     if config.queue_root.is_empty() { return true }
     let launch = config.clone()
     launch.root = config.queue_root.clone()
     launch.queue_root = ""
-    project_paths(launch).contains(config.root) || managed_chat_open(launch, config.root) || managed_chat_root(launch, config.root)
+    folder_open(launch, config.root) || managed_chat_open(launch, config.root) || managed_chat_root(launch, config.root)
 }
 
 priv fn skill_list(config: Access, skills: std.sync.Shared<std.sync.Mutex<Skills>>, paths: ocskills.Paths) -> ocskills.Reply
@@ -189,22 +189,10 @@ priv fn skill_paths(config: Access, dir: str, machine: bool) -> ocskills.Paths n
 priv fn skill_request(req: http.Request, config: Access, skills: std.sync.Shared<std.sync.Mutex<Skills>>) -> http.Response
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    let .Some(params) = parameters(req) else { return problem(400, "Invalid query") }
-    let global = req.header("x-openchamber-settings-global").is_some()
-    let located = directory_present(req)
-    let machine = false
-    for (key, value) in params {
-        if key == "directory" || key == "location[directory]" {
-            if global || value != config.root { return problem(403, "Directory not authorized") }
-            located = true
-        }
-        if key == "machineOnly" { machine = value == "1" }
-    }
-    if refusal(config, config.root, false) is .Some(answer) {
-        skills.with_mutex { mut s => s.reader.invalidate() }
-        return answer
-    }
-    let dir = if global || (machine && !located) { "" } else { config.root.clone() }
+    let machine = machine_only(req)
+    let found = settings_skills(req, config) catch { FolderWrong { why } => return problem(400, why) }
+    let config = move found.config
+    let dir = if found.named { config.root.clone() } else { "" }
     let paths = skill_paths(config, dir, machine) catch { answer => return answer }
     let result = if req.route_id == 168 { skill_list(config, skills, paths) } else {
         let name = ""
@@ -226,6 +214,5 @@ priv fn skill_request(req: http.Request, config: Access, skills: std.sync.Shared
     }
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
     if !config.queue_root.is_empty() && !skill_scope_current(config) { return problem(403, "Directory not authorized") }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
     json(result.status.to_u16(), move result.json)
 }

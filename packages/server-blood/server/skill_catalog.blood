@@ -7,21 +7,6 @@ priv fn catalog_reply(move reply: ocskills.Reply) -> http.Response { json(reply.
 
 priv fn catalog_status(code: u16) -> http.Response { web_send_status(code) }
 
-priv fn catalog_directory(req: http.Request, config: Access) -> str fails { http.Response } {
-    let .Some(params) = parameters(req) else { fail problem(400, "Invalid query") }
-    let global = req.header("x-openchamber-settings-global").is_some()
-    let located = directory_present(req)
-    let machine = false
-    for (key, value) in params {
-        if key == "directory" || key == "location[directory]" {
-            if global || value != config.root { fail problem(403, "Directory not authorized") }
-            located = true
-        }
-        if key == "machineOnly" { machine = value == "1" }
-    }
-    if global || (machine && !located) { "" } else { config.root.clone() }
-}
-
 priv fn catalog_install_error(body: std.json.Value, dir: str) -> str {
     let scope = field_text(body, "scope")
     if scope == "project" && dir.is_empty() { return "Project installs require a directory parameter" }
@@ -109,15 +94,13 @@ priv fn skill_switch(body: std.json.Value, dir: str, meta: http.RequestMeta, con
     json(200, "{\"changed\":${std.json.encode(changed)}}")
 }
 
-priv struct CatalogCall { dir: str, body: std.json.Value, env: occapabilities.PolicyEnv }
+priv struct CatalogCall { config: Access, dir: str, body: std.json.Value, env: occapabilities.PolicyEnv }
 
 // The checks every catalog route shares, before it reads or changes anything.
 priv fn catalog_open(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> CatalogCall
     needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { http.Response } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { fail problem(503, "Private profile unavailable") }
     let route = req.route_id
-    let dir = catalog_directory(req, config)?
-    if refusal(config, config.root, false) is .Some(answer) { fail answer.clone() }
     let .Some(env) = config.policy else { fail problem(503, "Policy unavailable") }
     let body: std.json.Value = .Null
     if req.method() != http.Method.Get {
@@ -130,7 +113,15 @@ priv fn catalog_open(req: http.Request, meta: http.RequestMeta, config: Access, 
         body = std.json.Value.parse_bytes(req.body_bytes()) ?? fail problem(400, "Invalid JSON")
     }
     if !call_live(pages, meta) { fail problem(401, "Authentication required") }
-    CatalogCall { dir, body, env }
+    let wanted = if route == 1670 || route == 1674 { try settings_folder(req, config) } else { try settings_skills(req, config) }
+    match wanted {
+        .Ok(found) => CatalogCall { config: found.config.clone(), dir: if found.named { found.config.root.clone() } else { "" }, body, env },
+        .Err(FolderWrong { why }) => {
+            if route == 1672 || (route == 1674 && field_text(body, "scope") == "project") { fail catalog_reply(ocskills.catalog_error(400, "invalidSource", why)) }
+            if route == 1670 || route == 1675 { fail problem(400, why) }
+            CatalogCall { config: config.clone(), dir: "", body, env }
+        },
+    }
 }
 
 // The saved catalogs, or .None when the settings cannot be read.
@@ -143,7 +134,7 @@ priv fn catalog_custom(config: Access, mut reader: ocsettings.Reader) -> Option<
 priv fn skill_catalog_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut reader: ocsettings.Reader) -> http.Response
     needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let CatalogCall { dir, body, env } = catalog_open(req, meta, config, pages) catch { answer => return answer }
+    let CatalogCall { config, dir, body, env } = catalog_open(req, meta, config, pages) catch { answer => return answer }
     let route = req.route_id
     if route == 1671 {
         let .Some(file) = agent_file("${config.profile.path}/git-identities.json") else { return catalog_status(500) }

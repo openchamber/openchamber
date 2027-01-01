@@ -52,18 +52,6 @@ priv fn provider_read(req: http.Request, meta: http.RequestMeta, config: Access,
     if meta.route_id >= 1772 { return provider_choice(req, meta, config, pages) }
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
     let labels = meta.route_id == 1770
-    let checkout = req.header("x-openchamber-settings-global").is_none()
-    let selected = directory_present(req)
-    let machine = false
-    let .Some(params) = parameters(req) else { return problem(400, "Invalid query") }
-    for (key, value) in params {
-        if key == "directory" || key == "location[directory]" {
-            if value != config.root { return problem(403, "Directory not authorized") }
-            selected = true
-        }
-        if key == "machineOnly" && value == "1" { machine = true }
-    }
-    if machine { checkout = false }
     let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
     if labels && env.policy().enterpriseMode {
         return json(403, r#"{"error":"Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode.","code":"enterprise_mode"}"#)
@@ -71,9 +59,18 @@ priv fn provider_read(req: http.Request, meta: http.RequestMeta, config: Access,
     let id = ""
     std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "Invalid provider ID")
     if id.is_empty() || id.len() > 256 || id.contains("\0") { return problem(400, "Invalid provider ID") }
-    if labels && !checkout && !machine { return problem(404, "Not found") }
-    if !labels && machine && selected { return problem(400, "Select a checkout.") }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    let checkout = false
+    let config = config.clone()
+    match try settings_checkout(req, config) {
+        .Ok(found) => {
+            config = found.config.clone()
+            checkout = true
+        },
+        .Err(FolderWrong { why }) => {
+            if labels { if !machine_only(req) { return web_send_status(404) } }
+            else if folder_asked(req) { return problem(400, why) }
+        },
+    }
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
     let found = provider_labels(config, id, checkout)
     if labels {

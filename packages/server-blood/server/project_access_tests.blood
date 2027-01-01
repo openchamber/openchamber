@@ -112,6 +112,10 @@ priv layer ProjectRequest(config: Access): http.App needs { std.sys.Fs, std.os.L
         let scope = chat_scope(req, config, pages)
         if scope.refused is .Some(answer) { return answer }
         if req.route_id == 17 { return files(req, scope.config) }
+        if settings_folder_route(req.route_id) {
+            let found = settings_folder(req, scope.config) catch { FolderWrong { why } => return problem(400, why) }
+            return http.Response.text(200, found.config.root)
+        }
         http.Response.text(200, scope.config.root)
     }
 }
@@ -304,8 +308,10 @@ test "a moved chat reads its search and integration catalogs" {
                     assert std.text.from_utf8_lossy(moved.body) == target
                     let other = http.call_req(http.TestReq.get(route).header("x-opencode-directory", plain))
                     assert other.status == 200 && std.text.from_utf8_lossy(other.body) == plain
+                    // OpenCode judges a folder of a forwarded request itself.
                     for folder in ["$target/sub", "${tree.root}/ghost"] {
-                        assert http.call_req(http.TestReq.get(route).header("x-opencode-directory", folder)).status == 400
+                        let asked = http.call_req(http.TestReq.get(route).header("x-opencode-directory", folder))
+                        assert asked.status == 200
                     }
                 }
             }

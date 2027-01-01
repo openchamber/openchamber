@@ -72,25 +72,12 @@ priv fn catalog_view_read(req: http.Request, meta: http.RequestMeta, config: Acc
     if !valid_profile(config) || dirs.is_empty() { return problem(503, "Private profile unavailable") }
     let access = call_access(req, config)
     if access.authority is .Denied { return problem(401, "Unauthorized") }
-    // Machine settings read OpenCode's own folder and leave the project out,
-    // so an untrusted project does not hide them.
-    let machine = req.header("x-openchamber-settings-global").is_some()
-    let named = false
-    // A model list names several types, so a repeated key is valid here.
-    let query = std.text.from_utf8_slice(req.query()) ?? return problem(400, "Invalid query")
-    let params = http.parse_query_pairs(query) ?? return problem(400, "Invalid query")
-    for (key, value) in params {
-        if key == "machineOnly" && value == "1" { machine = true }
-        if key != "directory" && key != "location[directory]" { continue }
-        if value != config.root { return problem(403, "Directory not authorized") }
-        named = true
-    }
-    if named { machine = false }
-    if !machine && refusal(config, config.root, false) is .Some(answer) { return catalog_view_status(answer.status) }
     let .Some(target) = catalog_view_target(req) else { return problem(400, "Invalid provider") }
     if config.upstream == 0 { return catalog_view_status(502) }
+    // Machine settings read OpenCode's own folder and leave the project out.
     let place = config.clone()
-    if machine { place.root = if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() } }
+    if settings_global(req) { place.root = if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() } }
+    else { place = (settings_folder(req, config) catch { FolderWrong { why } => return problem(400, why) }).config.clone() }
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     let .Some(ask) = signed_request(place, target, .None) else { return catalog_view_status(502) }
     let reply = http.Client.execute(ask.with_max_response_bytes(MODELS_LIMIT).with_timeout(http.ClientTimeout {

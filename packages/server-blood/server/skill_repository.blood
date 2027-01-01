@@ -659,6 +659,7 @@ priv fn skill_repository_request(req: http.Request, meta: http.RequestMeta, conf
     skills: std.sync.Shared<std.sync.Mutex<Skills>>) -> http.Response
     needs { http.Client, FetchNative, ModelCollation, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let call = catalog_open(req, meta, config, pages) catch { answer => return answer }
+    let config = call.config
     if meta.route_id == 1673 { return skill_scan_request(config, call.body) }
     if meta.route_id == 1674 { return skill_install_request(config, call.dir, call.body, meta, pages, writes, skills) }
     let id = ""
