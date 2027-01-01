@@ -78,7 +78,7 @@ priv fn new_events(move core: http.ClientReactorCore, instance: str, root: str) 
 
 priv fn upgrade_events(mut e: Events, req: http.Request, id: u64, browser: u64, folder: str) -> http.Outcome needs { std.sys.Clock } {
     let .Some(params) = parameters(req) else { return .Reply(problem(400, "Invalid subscription")) }
-    if e.waiting.len() + e.sockets.len() >= 16 { return .Reply(problem(503, "Event stream full")) }
+    if e.waiting.len() + e.sockets.len() >= OPEN_VIEWS { return .Reply(problem(503, "Event stream full")) }
     let cursor = ""
     let scoped = false
     let lines = false

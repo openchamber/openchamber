@@ -4,7 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 old=${OLD:-$HOME/openchamber-main}
 mode=$1; shift
-# PARITY_GROUP=knowledge plays the scenes of chat/knowledge.
+# PARITY_GROUP=knowledge plays the scenes of chat/knowledge. The scenes of chat/load send hundreds of
+# requests at once and count threads, so they run one at a time.
+[[ ${PARITY_GROUP:-} != load ]] || set -- --jobs 1 "$@"
 group=${PARITY_GROUP:-sessions}
 set -- --group "$group" "$@"
 case $mode in
