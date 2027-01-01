@@ -26,14 +26,36 @@ priv fn finish(mut p: std.json.Value, s: Scope) {
     }
     let state = if stopping { "stopped" } else { "done" }
     put(mut p,"state",state)
-    if flag(p,"batchWakes") { return }
-    let id = shown(text(p,"poolId"))
-    let body = "Squad $id $state. Read full reports and evidence with squad.result and squad:{key,attempt?}."
-    for t in items(p,"tasks") {
-        let line = "\n${text(t,"key")} (${text(t,"state")}): ${text(t,"summary")}"
-        if units(body) + units(line) <= 12000 { body.push(line) }
+    note(mut p,s,"","result",completion_note(p))
+}
+priv fn result_label(t: std.json.Value) -> str {
+    let outcome = text(t,"outcome")
+    if text(t,"state") == "done" && text(get(latest_entry(t,"history"),"report"),"state") != "failed" {
+        if outcome == "fail" { return "completed, negative verdict" }
+        if outcome == "partial" { return "completed, partial result" }
     }
-    note(mut p,s,"","result",body)
+    let end = if outcome == "" { text(t,"state") } else { outcome }
+    if has(t,"closed") { "$end, closed by the owner" } else if get(t,"accepted") == .Bool(false) { "$end, unaccepted" } else { end }
+}
+priv fn completion_note(p: std.json.Value) -> str {
+    let heading = "Squad ${shown(text(p,"poolId"))} ${text(p,"state")}. Read full reports and evidence with squad.result and squad:{key,attempt?}. For pages use squad:{after:0,limit:5} and continue with the returned after while hasMore."
+    let names: Vec<str> = []
+    for t in items(p,"tasks") { names.push(text(t,"key")) }
+    let keys = "Task keys: ${std.text.join(names,", ")}"
+    let taken = units(heading) + units(keys) + 120
+    let lines: Vec<str> = [heading,keys]
+    let omitted: u64 = 0
+    for t in items(p,"tasks") {
+        let context = text(latest_entry(t,"history"),"context")
+        let line = "${text(t,"key")} (${result_label(t)}): ${get(t,"summary").as_str() ?? text(t,"state")}${if context == "" { "" } else { "\n$context" }}"
+        let size = units(line) + 1
+        if taken + size > 12000 { omitted += 1 } else {
+            taken += size
+            lines.push(line)
+        }
+    }
+    if omitted > 0 { lines.push("$omitted summaries omitted. Use squad.result for the complete records.") }
+    std.text.join(lines,"\n")
 }
 // A question to the owner says how full the chat of its worker is.
 priv fn question_note(mut p: std.json.Value, s: Scope, t: std.json.Value, question: str, advice: str) {
