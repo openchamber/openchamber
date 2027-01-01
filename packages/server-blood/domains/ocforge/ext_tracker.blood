@@ -1,5 +1,13 @@
 namespace ocforge
 
 // Trackers that extensions bring: (descriptor, whether its reads are not kept).
-pub fn ext_tracker_rows() -> Vec<(std.json.Value, bool)> needs { Host } { [] }
-pub fn ext_tracker_call(id: str, action: str, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail err("Not ready: $id $action ${dump(input)}") }
+// A service that signs in by itself changes what it shows without telling this server.
+pub fn ext_tracker_rows() -> Vec<(std.json.Value, bool)> needs { Host } {
+    let rows = ext_trackers()
+    if rows.is_empty() { return [] }
+    let own: std.Set<str> = std.Set.new()
+    for guest in match try Host.guests() { .Ok(x) => x, .Err(_) => [] } {
+        if etk_provider_id(t(guest, "id")) is .Some(id) && truthy(gg(guest, "tracker.auth.login")) { own.insert(id) }
+    }
+    [(x.clone(), own.contains(t(x, "id"))) for x in rows]
+}

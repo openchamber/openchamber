@@ -1026,6 +1026,16 @@ priv fn sc_login_admit(mut rates: LoginRates, key: str, now: u64, max_attempts: 
     return RateDecision { allowed: true, limit: max, remaining, reset: sc_seconds(record.last + SC_LOGIN_WINDOW_MS) }
 }
 
+priv fn sc_login_cleanup(mut rates: LoginRates, now: u64) {
+    let stale: Vec<str> = []
+    rates.entries.for_each { k, record =>
+        if (record.locked != 0 && now >= record.locked) || (record.last != 0 && now > record.last && now - record.last > SC_LOGIN_CLEAN_MS) {
+            stale.push(k.clone())
+        }
+    }
+    for k in stale { let _ = rates.entries.remove(k) }
+}
+
 priv fn sc_login_failed(mut rates: LoginRates, key: str, now: u64) {
     let found = rates.entries.lookup(key)
     match found {

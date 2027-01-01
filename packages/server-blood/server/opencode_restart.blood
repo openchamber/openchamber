@@ -524,6 +524,9 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
         p.diagnostics.record(diagnostic_clock(), if p.opencode.starts == 1 && p.opencode.last_process.is_empty() { "managed ready" } else { "managed restart ready" }, 0, "")
     }
     bridge_sync(config, pages)
+    if std.os.target() is .Windows {
+        relocate_sessions_from_drive_targets(config, pages, "win32")
+    }
     opencode_reloaded()
 }
 

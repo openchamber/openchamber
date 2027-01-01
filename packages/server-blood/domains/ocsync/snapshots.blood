@@ -74,18 +74,26 @@ pub fn Directory.cleanup(mut owner: Directory, now_ms: u64) {
     let ids: Vec<str> = []
     for id in owner.entries.keys_view() { ids.push(id.clone()) }
     for id in ids {
-        let .Some(entry) = owner.entries.lookup(id) else { continue }
+        let .Some(entry) = owner.entries.lookup(id.clone()) else { continue }
         Entry.expire_cooldown(mut entry, now_ms)
+        let report_stale = false
         if entry.report is .Some(report) && elapsed(now_ms, report.at) > 86400000 {
+            report_stale = true
             entry.report = .None
             entry.last_start = .None
             entry.started = .None
             entry.status = .Idle
+            if entry.phase is .Busy { entry.phase = .Idle }
         }
         if elapsed(now_ms, entry.phase_at) > 86400000 { entry.phase = .Absent }
-        owner.entries.insert(id.clone(), move entry)
+        if report_stale && entry.phase is .Absent && owner.requests.get_view(id).is_none() && owner.reads.get_view(id).is_none() && owner.context.get_view(id).is_none() {
+            let _ = owner.entries.remove(id);
+        } else {
+            owner.entries.insert(id.clone(), move entry)
+        }
     }
 }
+
 
 /// A managed OpenCode restart explicitly interrupts work. A stream gap does not.
 pub fn Directory.restart(mut owner: Directory, now_ms: u64) -> Vec<str> {

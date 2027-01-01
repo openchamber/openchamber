@@ -182,3 +182,27 @@ priv fn check_relay(path: str) needs { std.sys.Fs, Idna } fails { std.sys.IoErro
 test "a broken or governing policy never falls back to the environment's relay" {
     provide { std.sys.Host, Idna } { assert((try relay_policy_cases()).is_ok()) }
 }
+
+
+priv fn watch_cases() needs { std.sys.Fs, std.sys.Env, Idna } fails { std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("occap-watch")?
+    defer tmp.close_quiet()
+    let path = tmp.join("policy.json")?
+    let env = fixture_env()
+    let absent = watch_signature_for(path.clone(), read_file(path.clone()), env)
+    std.sys.write_text(path, r#"{"enterpriseMode":true}"#)?
+    let managed = watch_signature_for(path.clone(), read_file(path.clone()), env)
+    assert(managed != absent)
+    std.sys.write_text(path, "  { \"enterpriseMode\" : true }\n")?
+    assert(watch_signature_for(path.clone(), read_file(path.clone()), env) == managed)
+    std.sys.write_text(path, r#"{"enterpriseMode":true,"organization":"Org"}"#)?
+    let named = watch_signature_for(path.clone(), read_file(path.clone()), env)
+    assert(named != managed)
+    std.sys.write_text(path, "{")?
+    let broken = watch_signature_for(path.clone(), read_file(path.clone()), env)
+    assert(broken != named)
+}
+
+test "the policy watch signature changes when the effective policy changes" {
+    provide { std.sys.Host, Idna } { assert((try watch_cases()).is_ok()) }
+}

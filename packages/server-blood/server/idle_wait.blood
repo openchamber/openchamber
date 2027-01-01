@@ -8,9 +8,9 @@ namespace server
 priv const BELL_NS: u64 = 1000000000
 
 @derive(Copy)
-priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties }
+priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery }
 
-priv const BELL_COUNT: u64 = 31
+priv const BELL_COUNT: u64 = 33
 
 priv fn bell_index(at: Bell) -> u64 {
     match at {
@@ -45,6 +45,8 @@ priv fn bell_index(at: Bell) -> u64 {
         .Extensions => 28,
         .Panels => 29,
         .Duties => 30,
+        .Chat => 31,
+        .Recovery => 32,
     }
 }
 
@@ -271,6 +273,8 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
         if p.activity.seeks_starts() || mode_calls(p.modes,now,p.connected) { bells_ring(bells,.Modes); rung = true }
         if page_calls(p.page_work,now) { bells_ring(bells,.Pages); rung = true }
         if search_calls(p) { bells_ring(bells,.Search) }
+        if chat_cleanup_calls(p) { bells_ring(bells,.Chat); rung = true }
+        if session_recovery_calls(p) { bells_ring(bells,.Recovery); rung = true }
     }
     if links.with_mutex({ mut owner => !owner.index.idle(clock / 1000000) }) { bells_ring(bells,.Children); rung = true }
     if config.native_voice && voice.with_mutex({ mut h => voice_calls(h) }) { bells_ring(bells,.Voice); rung = true }

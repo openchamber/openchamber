@@ -90,7 +90,7 @@ exec sleep 3600
     env.OPENCODE_BINARY = '/p/tools/opencode';
   }
   const number = names.indexOf(name);
-  if (outside) env.NODE_EXTRA_CA_CERTS = outside.ca;
+  if (outside) Object.assign(env, { NODE_EXTRA_CA_CERTS: outside.ca, GIT_SSL_CAINFO: outside.ca });
   let command: string[];
   if (binary) {
     const libexec = path.dirname(realpathSync(binary));

@@ -303,7 +303,21 @@ priv fn directory_open(req: http.Request, meta: http.RequestMeta, config: Access
         std.sys.IoError { kind: .Denied, .. } => return problem(400, "Access to directory denied"),
         std.sys.IoError { .. } => return problem(400, "Failed to validate directory"),
     }
-    if info.kind != .Dir { return problem(400, "Specified path is not a directory") }
+    if info.kind != .Dir {
+        // stat does not follow a link: a broken or looping one has the old answer of fs.stat.
+        if info.kind is .Symlink {
+            match (try std.os.DirFd.open_dir(path.clone())) {
+                .Ok(dir) => { dir.close_quiet(); return problem(400, "Failed to validate directory") },
+                .Err(reason) => {
+                    if reason.code == std.os.ENOENT { return problem(400, "Directory not found") }
+                    if reason.code == std.os.EACCES { return problem(400, "Access to directory denied") }
+                    if reason.code == std.os.ENOTDIR { return problem(400, "Specified path is not a directory") }
+                    return problem(400, "Failed to validate directory")
+                },
+            }
+        }
+        return problem(400, "Specified path is not a directory")
+    }
     // The folder itself is opened and confirmed, not the link that led to it.
     let real = resolved_path(path)
     let opened: Result<str, http.Response> = if real.is_empty() { .Err(problem(400, "Failed to validate directory")) }

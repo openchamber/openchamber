@@ -166,6 +166,17 @@ test "API gate exemptions follow the old path shapes" {
     assert(sc_free_port_request("HEAD", "/API/SYSTEM/FREE-PORT"))
 }
 
+test "the login cleanup timer drops expired locks and stale attempts but keeps live ones" {
+    let rates = LoginRates {}
+    rates.entries.insert("locked", LoginRateEntry { count: 11, last: 1000, locked: 2000 })
+    rates.entries.insert("old", LoginRateEntry { count: 1, last: 1000, locked: 0 })
+    rates.entries.insert("fresh", LoginRateEntry { count: 1, last: 3600000, locked: 0 })
+    rates.entries.insert("active", LoginRateEntry { count: 2, last: 3600000, locked: 5000000 })
+    sc_login_cleanup(mut rates, 3601001)
+    assert(!rates.entries.contains("locked") && !rates.entries.contains("old"))
+    assert(rates.entries.contains("fresh") && rates.entries.contains("active"))
+}
+
 test "login rate limit locks after the attempts and resets after clear" {
     let rates = LoginRates {}
     for i in 0..10u64 {

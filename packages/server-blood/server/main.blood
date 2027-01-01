@@ -46,10 +46,6 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     // What services of extensions ask of this server.
     let callers = git_pool(4)?
     defer callers.release()
-    let desk = std.sync.Shared.new_mutex(HubDesk {})
-    defer desk.release_mutex()
-    let hub_ready = std.sync.Channel.unbounded<u64>()
-    defer hub_ready.release()
     let cron_ready = std.sync.Channel.new<u8>(1)
     defer cron_ready.release()
     let pull_ready = std.sync.Channel.new<u8>(1)
@@ -159,12 +155,6 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let git_repositories = fork { repositories.run() }
             let git_checkouts = fork { checkouts.run() }
             let git_cancels = fork { cancels.run() }
-            let github_env = so_cli_env()
-            let github = fork {
-                provide { std.sys.Env.Fixed(github_env.clone()) } {
-                    hub_host(config,pages,desk,hub_ready,line,handle,queue,bells)
-                }
-            }
             let services = fork { if ext_open(config) { ext_supervise(config, pages, bells) } }
             let asked_env = worker_env()
             let panel_env = worker_env()
@@ -369,6 +359,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             }
             let shells = fork { shell_loop(config, pages, queue, bells) }
             let folders = fork { chat_places_loop(config, pages, queue, bells) }
+            let cleaning = fork { chat_cleanup_loop(config, pages, queue, bells) }
+            let recovery_loops = fork { recovery_loop(config, pages, queue, bells) }
             let trees = fork { provide { std.sys.Env.Fixed(tree_env.clone()) } { tree_setup_lanes(config, pages, queue, bells) } }
             let renames = fork { rename_loop(config, tree_env.clone(), pages, queue, bells) }
             let inside = fork { space_inside_loop(config, pages, queue, handle, bells) }
@@ -462,6 +454,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move switches)
                 std.tasks.Task.join_ok<()>(move shells)
                 std.tasks.Task.join_ok<()>(move folders)
+                std.tasks.Task.join_ok<()>(move cleaning)
+                std.tasks.Task.join_ok<()>(move recovery_loops)
                 std.tasks.Task.join_ok<()>(move trees)
                 std.tasks.Task.join_ok<()>(move inside)
                 std.tasks.Task.join_ok<()>(move renames)
@@ -479,7 +473,6 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move forward_workers)
                 std.tasks.Task.join_ok<()>(move call_workers)
                 std.tasks.Task.join_ok<()>(move helper_workers)
-                std.tasks.Task.join_ok<()>(move github)
                 std.tasks.Task.join_ok<()>(move environments)
                 std.tasks.Task.join_ok<()>(move services)
                 pages.with_mutex { mut p => warming_stop(mut p.warming, config) }
@@ -487,7 +480,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             provide { GitLane(helpers,.Extension) } { provide { GitLane(calls,.Control) } { provide { GitLane(forwards,.Forward) } { provide { GitLane(voices,.Speech) } { provide { GitLane(transfers,.Network) } {
                 provide { GitLane(repositories,.Repository) } { provide { GitLane(checkouts,.Worktree) } {
                     provide { GitLane(cancels,.Cancel) } { provide { GitLane(usage,.Usage) } {
-                        provide { HubLane(desk,hub_ready,bells) } { provide { WaitLane(line,handle), WaitHead(line) } {
+                        provide { WaitLane(line,handle), WaitHead(line) } {
                             provide { BrowserLane(config,pages) } {
                                 provide { WalkLane(pages,wake) } {
                                     provide { LimitLane(config,pages) } {
@@ -505,7 +498,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                                     }
                                 }
                             }
-                        } }
+                        }
                     } }
                 } }
             } } } } }
@@ -723,6 +716,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
             }
             if !requested_profile.is_empty() && (!standalone_profile(requested_profile) ||
                 supervised_paths(requested_profile, config.root).is_some()) { return startup_refused("supervised profile") }
+            startup_data_migrate(config)
             let opened = provide { http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { external_open(mut config) }
             if !opened {
                 std.sys.Stdio.eprintln("External OpenCode requires an allowed HTTP(S) origin with an explicit port or skip-start with OPENCODE_PORT")

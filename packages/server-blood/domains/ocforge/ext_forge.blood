@@ -1,3 +1,349 @@
 namespace ocforge
 
-pub fn ext_forge_descriptor(guest: std.json.Value) -> Option<std.json.Value> needs { Host } { let _ = guest; .None }
+// Extensions that bring a Git host: eligibility, descriptor and its public form.
+
+priv fn xf_guest_provider_id(guest: std.json.Value) -> str {
+    if !guest.is_object() { return "" }
+    let id = g(guest, "id")
+    if !is_text(id) { return "" }
+    let gid = text(id)
+    if !is_provider_id(gid) { return "" }
+    let provider = "ext-$gid"
+    if provider.len() > 32 || !is_provider_id(provider) { return "" }
+    provider
+}
+
+priv fn xf_guest_provides(guest: std.json.Value) -> bool {
+    let service = g(guest, "service")
+    if !service.is_object() { return false }
+    let roles = g(service, "provides")
+    if !roles.is_array() { return false }
+    for x in arr(roles) { if is_text(x) && text(x) == "source-control" { return true } }
+    false
+}
+
+priv fn xf_guest_requested(guest: std.json.Value) -> Vec<str> {
+    let declared: Vec<str> = []
+    let caps = g(guest, "capabilities")
+    if caps.is_array() {
+        for x in arr(caps) { if is_text(x) && !declared.contains(text(x)) { declared.push(text(x)) } }
+    }
+    let actions = g(guest, "actions")
+    if actions.is_array() {
+        for action in arr(actions) {
+            let payload = g(action, "payload")
+            if payload.is_array() {
+                for x in arr(payload) { if is_text(x) && text(x) == "messages" && !declared.contains("conversation") { declared.push("conversation".clone()) } }
+            } else if is_text(payload) && text(payload).contains("messages") && !declared.contains("conversation") { declared.push("conversation".clone()) }
+        }
+    }
+    if truthy(g(guest, "service")) && !declared.contains("service") { declared.push("service".clone()) }
+    // Only a service with the opencode role asks for the opencode capability.
+    let roles = g(g(guest, "service"), "provides")
+    if roles.is_array() {
+        for role in arr(roles) { if is_text(role) && text(role) == "opencode" && !declared.contains("opencode") { declared.push("opencode".clone()) } }
+    }
+    if truthy(g(guest, "integration")) && !declared.contains("network") { declared.push("network".clone()) }
+    if g(guest, "filesystem").is_array() && g(guest, "filesystem").len() > 0 && !declared.contains("filesystem") { declared.push("filesystem".clone()) }
+    if g(guest, "origins").is_array() && g(guest, "origins").len() > 0 && !declared.contains("origins") { declared.push("origins".clone()) }
+    if g(guest, "urlSchemes").is_array() && g(guest, "urlSchemes").len() > 0 && !declared.contains("urlSchemes") { declared.push("urlSchemes".clone()) }
+    if (truthy(g(g(guest, "sessionEvents"), "content")) || truthy(g(g(guest, "sessionControl"), "content"))) && !declared.contains("transcript") { declared.push("transcript".clone()) }
+    if truthy(g(guest, "sessionControl")) && !declared.contains("sessionControl") { declared.push("sessionControl".clone()) }
+    if truthy(g(g(guest, "sessionControl"), "answers")) && !declared.contains("sessionAnswers") { declared.push("sessionAnswers".clone()) }
+    if truthy(g(guest, "instructions")) && !declared.contains("instructions") { declared.push("instructions".clone()) }
+    if truthy(g(guest, "skills")) && !declared.contains("skills") { declared.push("skills".clone()) }
+    if truthy(g(guest, "opencodePlugin")) && !declared.contains("opencodePlugin") { declared.push("opencodePlugin".clone()) }
+    if truthy(g(guest, "links")) && !declared.contains("links") { declared.push("links".clone()) }
+    if g(guest, "inlineWidgets").is_array() && g(guest, "inlineWidgets").len() > 0 && !declared.contains("inlineWidgets") { declared.push("inlineWidgets".clone()) }
+    if g(guest, "waits").is_array() && g(guest, "waits").len() > 0 && !declared.contains("wake") { declared.push("wake".clone()) }
+    if truthy(g(guest, "marks")) && !declared.contains("marks") { declared.push("marks".clone()) }
+    if truthy(g(guest, "providerAccounts")) && !declared.contains("providerAccounts") { declared.push("providerAccounts".clone()) }
+    let order: Vec<str> = ["prompt", "sessions", "files", "model", "shells", "knowledge", "workflows", "microphone", "notify", "conversation", "service", "network", "filesystem", "origins", "urlSchemes", "transcript", "sessionControl", "sessionAnswers", "instructions", "skills", "opencodePlugin", "opencode", "links", "inlineWidgets", "wake", "marks", "providerAccounts"]
+    let out: Vec<str> = []
+    for name in order { if declared.contains(name) { out.push(name.clone()) } }
+    out
+}
+
+priv fn xf_eligible(guest: std.json.Value) -> bool {
+    if !guest.is_object() { return false }
+    if g(guest, "enabled").as_bool() == .Some(false) { return false }
+    if !xf_guest_provides(guest) || !truthy(g(guest, "sourceControl")) { return false }
+    let granted: Vec<std.json.Value> = if g(guest, "capabilityGrants").is_array() { arr(g(guest, "capabilityGrants")) } else { [] }
+    let has_service = false
+    for x in granted.clone() { if is_text(x) && text(x) == "service" { has_service = true } }
+    if !has_service { return false }
+    for cap in xf_guest_requested(guest) {
+        let hit = false
+        for x in granted.clone() { if is_text(x) && text(x) == cap { hit = true } }
+        if !hit { return false }
+    }
+    !xf_guest_provider_id(guest).is_empty()
+}
+
+priv fn xf_guest_label(guest: std.json.Value, fallback: str) -> str {
+    let label = t(g(guest, "sourceControl"), "label")
+    if label.is_empty() { fallback } else { label }
+}
+
+priv fn xf_invalid(guest_id: str, reason: str) -> Fail {
+    err("Source control contribution of $guest_id is invalid: $reason")
+}
+
+priv fn xf_norm_origin(raw: std.json.Value, label: str, declared: std.json.Value) -> str fails { Fail } {
+    let input = if is_text(raw) { trim(text(raw)) } else { "" }
+    if input.is_empty() { fail err("$label instance is required") }
+    let address = if input.contains("://") { input.clone() } else { "https://$input" }
+    let u = parse_url(address) ?? fail err("Invalid $label instance URL")
+    if !u.bare() { fail err("$label instance must be an origin") }
+    let local = loopback(u.hostname)
+    if u.protocol != "https:" && !(u.protocol == "http:" && local) { fail err("$label instances must use HTTPS") }
+    let origin = u.origin()
+    if u.protocol == "http:" && !flag(declared, "allowLoopbackHttp") { fail err("$label instances must use HTTPS") }
+    if !u.port.is_empty() && !flag(declared, "allowPort") { fail err("$label instance must not name a port") }
+    let host = lower(u.hostname)
+    if one_of(host, ["github.com", "gitlab.com", "codeberg.org"]) {
+        fail err("$label cannot serve $host, which a built-in provider serves")
+    }
+    origin
+}
+
+priv fn xf_check_template(template: std.json.Value) fails { Fail } {
+    if !is_text(template) || !text(template).starts_with("/") || units(text(template)) > 256 {
+        fail err("URL template must be a path")
+    }
+    let seen: Vec<str> = []
+    let parts = text(template).split("/")
+    for i in 1..parts.len() {
+        let segment = parts[i]
+        if segment.is_empty() { fail err("URL template has an empty segment") }
+        if segment == "{owner}" || segment == "{namespace+}" {
+            seen.push(if segment == "{namespace+}" { "{owner}" } else { "{owner}" })
+        } else if segment == "{repo}" || segment == "{number}" {
+            seen.push(segment.clone())
+        } else if segment.contains("{") || segment.contains("}") {
+            fail err("URL template uses an unknown placeholder: $segment")
+        }
+    }
+    let once = true
+    for i in 0..seen.len() {
+        for j in i + 1..seen.len() { if seen[i] == seen[j] { once = false } }
+    }
+    if !once || !seen.contains("{owner}") || !seen.contains("{repo}") || !seen.contains("{number}") {
+        fail err("URL template must name the owner, repo and number once each")
+    }
+}
+
+priv fn xf_descriptor_build(guest: std.json.Value) -> std.json.Value fails { Fail } {
+    let guest_id = t(guest, "id")
+    let provider = xf_guest_provider_id(guest)
+    if provider.is_empty() { fail xf_invalid(guest_id, "the guest id cannot name a provider") }
+    let contribution = g(guest, "sourceControl")
+    if !contribution.is_object() { fail xf_invalid(guest_id, "unsupported wire version") }
+    if int(g(contribution, "wire")) != .Some(1) { fail xf_invalid(guest_id, "unsupported wire version") }
+    let label = text(g(contribution, "label"))
+    let declared = g(contribution, "instances")
+    if !declared.is_object() { fail xf_invalid(guest_id, "an extension without custom instances must name a default one") }
+    let defaults_raw = g(declared, "defaultInstances")
+    let default_instances: Vec<str> = []
+    if defaults_raw.is_array() {
+        for raw in arr(defaults_raw) {
+            let origin = xf_norm_origin(raw, label.clone(), declared.clone()) catch { Fail { message, .. } => fail xf_invalid(guest_id.clone(), "default instance: $message") }
+            default_instances.push(origin)
+        }
+    } else {
+        fail xf_invalid(guest_id.clone(), "default instance: $label instance is required")
+    }
+    if !truthy(g(declared, "custom")) && default_instances.is_empty() {
+        fail xf_invalid(guest_id.clone(), "an extension without custom instances must name a default one")
+    }
+    let presentation = g(contribution, "presentation")
+    let urls = g(presentation, "urls")
+    let change_urls = g(urls, "changeRequest")
+    let issue_urls = g(urls, "issue")
+    if !change_urls.is_array() || !issue_urls.is_array() || change_urls.len() > 8 || issue_urls.len() > 8 {
+        fail xf_invalid(guest_id.clone(), "URL templates are invalid")
+    }
+    for template in arr(change_urls) {
+        xf_check_template(template.clone()) catch { Fail { message, .. } => fail xf_invalid(guest_id.clone(), message) }
+    }
+    for template in arr(issue_urls) {
+        xf_check_template(template.clone()) catch { Fail { message, .. } => fail xf_invalid(guest_id.clone(), message) }
+    }
+    let capabilities = g(contribution, "capabilities")
+    let token = g(contribution, "token")
+    let has_token = truthy(token)
+    let scheme = t(token, "scheme")
+    let basic = scheme == "basic"
+    let login_value = g(contribution, "login")
+    let has_login = truthy(login_value)
+    let login: std.json.Value = if has_login { clean(login_value) } else { b(false) }
+
+    let caps: Vec<(str, std.json.Value)> = []
+    caps.push(("projects", g(capabilities, "projects")))
+    caps.push(("issues", g(capabilities, "issues")))
+    caps.push(("changeRequests", g(capabilities, "changeRequests")))
+    caps.push(("draftChangeRequests", g(capabilities, "draftChangeRequests")))
+    let merge_value = g(capabilities, "merge")
+    let merge: std.json.Value = if truthy(merge_value) {
+        let methods = g(merge_value, "methods")
+        obj([("methods", texts([text(x) for x in arr(methods)]))])
+    } else { b(false) }
+    caps.push(("merge", merge))
+    caps.push(("ci", g(capabilities, "ci")))
+    caps.push(("comments", g(capabilities, "comments")))
+    caps.push(("commentEdit", b(g(capabilities, "commentEdit").as_bool() == .Some(true))))
+    caps.push(("reviews", g(capabilities, "reviews")))
+    caps.push(("state", g(capabilities, "state")))
+    caps.push(("labels", g(capabilities, "labels")))
+    caps.push(("reviewers", g(capabilities, "reviewers")))
+    let review_threads = g(capabilities, "reviewThreads")
+    caps.push(("reviewThreads", obj([("start", b(false)), ("reply", b(g(review_threads, "reply").as_bool() == .Some(true))), ("resolve", b(g(review_threads, "resolve").as_bool() == .Some(true)))])))
+    caps.push(("uploads", b(false)))
+    caps.push(("stacks", b(false)))
+    caps.push(("changeRequestPatch", g(capabilities, "changeRequestPatch")))
+    caps.push(("liveSummaries", g(capabilities, "liveSummaries")))
+    caps.push(("referencePicker", b(false)))
+    caps.push(("multipleAccounts", b(true)))
+    if truthy(g(capabilities, "reviewModel")) { caps.push(("reviewModel", g(capabilities, "reviewModel"))) }
+    if truthy(g(capabilities, "revisions")) { caps.push(("revisions", b(true))) }
+    if truthy(g(capabilities, "draftConversion")) { caps.push(("draftConversion", b(true))) }
+    let drafts_cap = g(capabilities, "reviewDrafts")
+    let has_drafts = truthy(drafts_cap)
+    if has_drafts {
+        caps.push(("reviewDrafts", obj([("fileComments", b(g(drafts_cap, "fileComments").as_bool() == .Some(true)))])))
+    }
+    if has(capabilities, "reviewDismiss") {
+        caps.push(("reviewDismiss", g(capabilities, "reviewDismiss")))
+    }
+    if g(capabilities, "reviewUndismiss").as_bool() == .Some(true) { caps.push(("reviewUndismiss", b(true))) }
+    let capabilities_out = obj(caps)
+
+    let features = g(presentation, "features")
+    let feat: Vec<(str, std.json.Value)> = []
+    feat.push(("referenceSearch", b(false)))
+    feat.push(("referenceDetail", b(false)))
+    feat.push(("listStatuses", b(false)))
+    feat.push(("referencesAcross", b(false)))
+    feat.push(("startThread", b(false)))
+    feat.push(("authorCanReview", g(features, "authorCanReview")))
+    feat.push(("projectUploads", b(false)))
+    feat.push(("issueCloseReason", g(features, "issueCloseReason")))
+    feat.push(("issueAssignees", b(g(features, "issueAssignees").as_bool() == .Some(true))))
+    feat.push(("issueEdit", b(g(features, "issueEdit").as_bool() == .Some(true))))
+    feat.push(("changeRequestEdit", b(g(features, "changeRequestEdit").as_bool() == .Some(true))))
+    feat.push(("baseChange", b(g(features, "baseChange").as_bool() == .Some(true))))
+    feat.push(("updateBranch", b(g(features, "updateBranch").as_bool() == .Some(true))))
+    feat.push(("rebase", b(g(features, "rebase").as_bool() == .Some(true))))
+    feat.push(("advancedSearch", b(false)))
+    feat.push(("commentEdit", b(g(capabilities, "commentEdit").as_bool() == .Some(true))))
+    if has_drafts {
+        feat.push(("reviewDrafts", b(true)))
+        feat.push(("reviewDraftFileComments", b(g(drafts_cap, "fileComments").as_bool() == .Some(true))))
+    }
+    if truthy(g(features, "submitRequirements")) { feat.push(("submitRequirements", b(true))) }
+    let templates = g(presentation, "changeRequestTemplates")
+    let template_list: Vec<std.json.Value> = if templates.is_array() { [s(text(x)) for x in arr(templates)] } else { [] }
+    feat.push(("changeRequestTemplates", list(template_list.clone())))
+    let features_out = obj(feat)
+
+    let urls_out: Vec<(str, std.json.Value)> = []
+    urls_out.push(("changeRequest", texts([text(x) for x in arr(change_urls)])))
+    urls_out.push(("issue", texts([text(x) for x in arr(issue_urls)])))
+    if is_text(g(urls, "resolve")) && !text(g(urls, "resolve")).is_empty() { urls_out.push(("resolve", g(urls, "resolve"))) }
+    let path_urls = obj(urls_out)
+
+    let review_id = if t(g(contribution, "limits"), "reviewerId") == "numeric" { "/^\\d{1,20}$/" } else { "/^[^\\0\\r\\n]{1,256}$/" }
+    let extension_rows: Vec<(str, std.json.Value)> = [("guestId", s(guest_id.clone())), ("name", g(guest, "name")), ("version", s(if gone(g(guest, "version")) { "" } else { text(g(guest, "version")) }))]
+    let ext_rows = extension_rows
+    if has_token {
+        ext_rows.push(("token", obj([("header", g(token, "header")), ("scheme", g(token, "scheme"))])))
+    }
+    let extension = obj(ext_rows)
+
+    let http_kind = g(g(contribution, "transport"), "httpsUsername")
+    let https_username: std.json.Value = if t(http_kind, "kind") == "fixed" {
+        obj([("kind", s("fixed")), ("value", g(http_kind, "value"))])
+    } else { obj([("kind", s("login"))]) }
+    let transport = obj([("httpsUsername", https_username), ("managedHttpsInstances", s("any")), ("appendDotGitToHttpsClone", g(g(contribution, "transport"), "appendDotGitToHttpsClone"))])
+    let tracked = g(contribution, "trackedItems")
+    let tracked_out = obj([("nestedOwners", b(text(g(contribution, "repositoryPath")) == "namespace/name")), ("defaultInstance", .Null), ("batchLimit", g(tracked, "batchLimit"))])
+    let limits = g(contribution, "limits")
+    let limits_out = obj([("commentMaxLength", g(limits, "commentMaxLength")), ("reviewerId", s(review_id)), ("labelsMax", g(limits, "labelsMax")), ("reviewersMax", g(limits, "reviewersMax"))])
+
+    let auth_methods = obj([("device", b(false)), ("pat", b(has_token)), ("cli", login.clone())])
+    let default_list = texts(default_instances.clone())
+    let repo_path = text(g(contribution, "repositoryPath"))
+    let top: Vec<(str, std.json.Value)> = [
+        ("id", s(provider.clone())), ("label", s(label.clone())),
+        ("terminology", obj([("changeRequest", g(g(contribution, "terminology"), "changeRequest")), ("ci", g(g(contribution, "terminology"), "ci"))])),
+        ("referencePrefix", obj([("changeRequest", g(g(contribution, "referencePrefix"), "changeRequest")), ("issue", g(g(contribution, "referencePrefix"), "issue"))])),
+        ("iconId", s("branch")), ("repositoryPath", s(repo_path.clone())),
+        ("capabilities", capabilities_out.clone()), ("authMethods", auth_methods.clone()), ("transport", transport.clone()),
+        ("trackedItems", tracked_out.clone()), ("limits", limits_out.clone()),
+        ("instances", obj([("legacyFlow", .Null)])), ("defaultInstances", default_list.clone()), ("form", s("origin")),
+        ("features", features_out.clone()), ("pathUrls", path_urls.clone()), ("reviewerId", s(review_id.clone())),
+    ]
+
+    let fields_rows: Vec<std.json.Value> = []
+    fields_rows.push(obj([("id", s("instance")), ("kind", s("instance-url")), ("secret", b(false))]))
+    if basic { fields_rows.push(obj([("id", s("username")), ("kind", s("username")), ("secret", b(false))])) }
+    if has_token { fields_rows.push(obj([("id", s("token")), ("kind", s("personal-access-token")), ("secret", b(true))])) }
+
+    let methods_list: Vec<str> = []
+    if truthy(g(auth_methods, "device")) { methods_list.push("device".clone()) }
+    if truthy(g(auth_methods, "pat")) { methods_list.push("pat".clone()) }
+    if truthy(g(auth_methods, "cli")) { methods_list.push("cli".clone()) }
+    let auth_rows: Vec<(str, std.json.Value)> = [("methods", texts(methods_list)), ("cliTransport", b(false))]
+    let cli_value = g(auth_methods, "cli")
+    if is_text(g(cli_value, "tool")) && !text(g(cli_value, "tool")).is_empty() { auth_rows.push(("cliName", g(cli_value, "tool"))) }
+    if t(cli_value, "kind") == "service" { auth_rows.push(("login", obj([("kind", s("service")), ("hint", g(cli_value, "hint"))]))) }
+    if has_token {
+        let token_rows: Vec<(str, std.json.Value)> = [("scopes", texts([text(x) for x in arr(g(token, "scopes"))]))]
+        let token_out_rows = token_rows
+        if truthy(g(token, "createPath")) { token_out_rows.push(("createPath", g(token, "createPath"))) }
+        auth_rows.push(("token", obj(token_out_rows)))
+    }
+    let public_auth = obj(auth_rows)
+
+    let public_features_rows: Vec<(str, std.json.Value)> = []
+    for (key, value) in feat.clone() { public_features_rows.push((key.clone(), value.clone())) }
+    public_features_rows.push(("changeRequestPatch", b(g(capabilities, "changeRequestPatch").as_bool() == .Some(true))))
+    public_features_rows.push(("reviews", b(g(capabilities, "reviews").as_bool() == .Some(true))))
+    if has(capabilities_out, "reviewModel") { public_features_rows.push(("reviewModel", g(capabilities_out, "reviewModel"))) }
+    if has(capabilities_out, "revisions") { public_features_rows.push(("revisions", b(true))) }
+    let public_cap_rows: Vec<(str, std.json.Value)> = [("reviewThreads", obj([("start", b(false)), ("reply", b(g(review_threads, "reply").as_bool() == .Some(true))), ("resolve", b(g(review_threads, "resolve").as_bool() == .Some(true)))]))]
+    let pc_rows = public_cap_rows
+    if has(capabilities_out, "reviewDismiss") { pc_rows.push(("reviewDismiss", g(capabilities_out, "reviewDismiss"))) }
+    if has(capabilities_out, "reviewUndismiss") { pc_rows.push(("reviewUndismiss", b(true))) }
+    let public_value = obj([
+        ("id", s(provider.clone())), ("label", s(label.clone())), ("order", n(5)),
+        ("terminology", obj([("changeRequest", g(g(contribution, "terminology"), "changeRequest")), ("changeRequestPrefix", g(g(contribution, "referencePrefix"), "changeRequest")), ("issuePrefix", g(g(contribution, "referencePrefix"), "issue")), ("sharedNumberSpace", g(presentation, "sharedNumberSpace")), ("abbreviation", g(presentation, "abbreviation")), ("promptNoun", g(presentation, "promptNoun")), ("ci", g(g(contribution, "terminology"), "ci"))])),
+        ("icon", if truthy(g(presentation, "iconPath")) { obj([("path", g(presentation, "iconPath"))]) } else { obj([("sprite", s("git-branch"))]) }),
+        ("repository", obj([("nestedNamespaces", b(repo_path != "owner/name"))])),
+        ("instances", obj([("format", s("origin")), ("defaultInstance", if default_instances.is_empty() { .Null } else { s(default_instances[0].clone()) }), ("defaultInstances", default_list.clone()), ("multiple", b(truthy(g(declared, "custom")) || default_instances.len() > 1)), ("allowLoopbackHttp", g(declared, "allowLoopbackHttp")), ("allowPort", g(declared, "allowPort")), ("reserved", list([])), ("placeholder", g(declared, "placeholder"))])),
+        ("auth", public_auth),
+        ("settings", obj([("fields", list(fields_rows))])),
+        ("urls", path_urls.clone()),
+        ("features", obj(public_features_rows)),
+        ("capabilities", obj(pc_rows)),
+        ("extension", obj([("guestId", s(guest_id.clone())), ("name", g(guest, "name")), ("version", g(extension, "version"))])),
+    ])
+
+    let rows = top
+    rows.push(("public", public_value))
+    rows.push(("extension", extension))
+    rows.push(("guest", guest.clone()))
+    obj(rows)
+}
+
+pub fn ext_forge_descriptor(guest: std.json.Value) -> Option<std.json.Value> needs { Host } {
+    if !xf_eligible(guest) { return .None }
+    let guest_id = t(guest, "id")
+    let built = xf_descriptor_build(guest) catch { Fail { message, .. } => {
+        Host.log("[source-control] $guest_id cannot serve a Git host: $message")
+        return .None
+    } }
+    let provider = t(built, "id")
+    Host.keep("ext-forge:label:$provider", .Some(t(built, "label")))
+    .Some(built)
+}
