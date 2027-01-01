@@ -79,7 +79,7 @@ priv fn tool_open(req: http.Request, meta: http.RequestMeta, config: Access, pag
         if name == "browser" { capable = value == "1" }
         if name == "heartbeat" { interval = ocschedule.heartbeat_ms(value) }
     }
-    let connection = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Reply(problem(503,"Tool view unavailable")))
+    let connection = memory_uuid()
     let project = ocknowledge.project_id(config.root)
     let scope = ocschedule.Scope { owner: project.clone(), hub: identity.server_id.clone(),
         access: ocdispatch.Scope { caller: .Hub, directory: config.root.clone(), project, allowed: true, now: machine_time() } }

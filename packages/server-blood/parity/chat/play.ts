@@ -121,7 +121,8 @@ export class Names {
   text(value: string): string {
     // Random names of worktrees and their branches, and which process ran a task.
     if (this.timeline) value = value
-      .replace(/(?<=\/worktree\/[0-9a-f]{40}\/|\bopenchamber\/)[a-z]+-[a-z]+(-\d+)?\b/g, (all) => this.name('tree', all))
+      .replace(/(?<=\/worktree\/[0-9a-f]{40}\/|\bopenchamber\/)[a-z]+-[a-z]+(-\d+)?\b/g, '<tree>')
+      .replace(/\bproject-[a-z]+-[a-z]+\b/g, 'project-<tree>')
       .replace(/^(linux:[0-9a-f-]{36}):\d+$/, '$1:<started>');
     return value
       .replace(/\b(local|repository):[a-z0-9]{1,40}\.(\d+)\b/g, '$1:<run>.$2')

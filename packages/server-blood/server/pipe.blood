@@ -114,6 +114,10 @@ priv struct Pages {
     priv socket_events: Vec<str> = [],
     // The same for events of one folder: the folder and the event.
     priv folder_events: Vec<(str, str)> = [],
+    // How many of those the control streams already got.
+    priv folder_shown: u64 = 0,
+    // For the control streams alone.
+    priv control_events: Vec<str> = [],
     // Status changes learned outside the event stream.
     priv live_notices: Vec<str> = [],
     priv preview: PreviewState = PreviewState {},

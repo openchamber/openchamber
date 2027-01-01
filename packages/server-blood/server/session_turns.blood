@@ -21,6 +21,7 @@ priv struct TurnJob {
 @derive(Copy, std.Eq)
 priv enum TurnHint { Nothing, Done, Review, Clear }
 
+priv const TURN_SETTLE_MS: u64 = 3000
 priv const DONE_HINT_MS: u64 = 600000
 
 priv struct TurnWork {
@@ -28,6 +29,8 @@ priv struct TurnWork {
     priv seen: Vec<str> = []
     priv jobs: Vec<TurnJob> = []
     priv serial: u64 = 0
+    // Folders whose turn just ended, and when to tell about it.
+    priv settling: Map<str, u64> = Map.new()
     // Chats that show a hint.
     priv hinted: Map<str, str> = Map.new()
 }
@@ -53,6 +56,7 @@ priv fn turns_kept(config: Access) -> bool {
 }
 
 priv fn turn_calls(t: TurnWork, now: u64) -> bool {
+    for due in t.settling.values_view() { if due <= now { return true } }
     for job in t.jobs { if !job.archived && job.due <= now { return true } }
     false
 }
@@ -109,6 +113,7 @@ priv fn turn_event(mut t: TurnWork, payload: std.json.Value, directory: str, now
         },
         "left" => turn_unhint(mut t, id),
         "ended" => {
+            if !directory.is_empty() && directory != "global" && !t.settling.contains(directory) { t.settling.insert(directory.clone(), now + TURN_SETTLE_MS) }
             let start = t.starts.remove(id) ?? return
             turn_add(mut t, TurnJob { id: id.clone(), directory: directory.clone(), ended: at, took: if at > start { at - start } else { 0 } })
         },
@@ -125,6 +130,14 @@ priv fn turn_event(mut t: TurnWork, payload: std.json.Value, directory: str, now
         },
         _ => {},
     }
+}
+
+// Folders whose last turn ended long enough ago that their files and branches have settled.
+priv fn turn_settled(mut t: TurnWork, now: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for (folder, due) in t.settling.entries() { if due <= now { out.push(folder.clone()) } }
+    for folder in out { let _ = t.settling.remove(folder) }
+    out
 }
 
 priv fn turn_next(t: TurnWork, now: u64) -> Option<TurnJob> {
@@ -234,6 +247,10 @@ priv fn turn_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !turns_kept(config) { return }
     while !queue.with_mutex({ mut q => q.stopped }) {
+        for folder in queue.with_mutex({ mut q => turn_settled(mut q.turns, machine_time()) }) {
+            let event = "{\"type\":\"openchamber:source-control.activity\",\"properties\":{\"directory\":${std.json.encode(folder)}}}"
+            pages.with_mutex { mut p => p.control_events.push(event) }
+        }
         let next = queue.with_mutex { mut q => turn_next(q.turns, machine_time()) }
         let .Some(job) = next else {
             bells_rest(bells, .Turns, !queue.with_mutex({ mut q => turn_calls(q.turns, machine_time()) }), 100000000)

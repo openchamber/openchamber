@@ -741,6 +741,11 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         // Global replay already gets these through queued.
         for frame in control_frames(queued) { notices.push(frame.clone()) }
+        pages.with_mutex { mut p =>
+            for event in std.mem.take(mut p.control_events) { notices.push(event.clone()) }
+            for i in p.folder_shown..p.folder_events.len() { notices.push(p.folder_events[i].1.clone()) }
+            p.folder_shown = p.folder_events.len()
+        }
         // A scheduled run can create or remove its worktree.
         if !scheduled.is_empty() { tree_notice(config, pages, config.root, false) }
         // Not kept for a reconnect: a client reads the list again then.
@@ -785,7 +790,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                 let notices = std.mem.take(mut p.live_notices)
                 for event in p.activity.cooled(machine_time()) { notices.push(event.clone()) }
                 notice_share(mut p, notices)
-                (move notices, std.mem.take(mut p.folder_events))
+                (move notices, folder_events_take(mut p))
             }
             for feed in mut feeds {
                 if resume { feed.running = true }
@@ -1333,6 +1338,17 @@ priv fn page_notices(mut p: Pages, mut out: Vec<str>) {
 }
 
 // Notices that only /api/openchamber/events carries.
+// Only what the control streams already got. The rest waits for the next pass.
+priv fn folder_events_take(mut p: Pages) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let rest: Vec<(str, str)> = []
+    let all = std.mem.take(mut p.folder_events)
+    for i in 0..all.len() { if i < p.folder_shown { out.push(all[i].clone()) } else { rest.push(all[i].clone()) } }
+    p.folder_events = rest
+    p.folder_shown = 0
+    out
+}
+
 priv fn panel_only(frame: str) -> bool {
     for kind in ["scheduled-task-ran", "session-created", "agent-memory-changed", "browser-provider-reset", "file-open-request", "plan-open-request", "worktree-changed"] {
         if frame.starts_with("{\"type\":\"openchamber:$kind\"") { return true }

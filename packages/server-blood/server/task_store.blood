@@ -105,7 +105,7 @@ priv fn task_document(file: str) -> Option<std.json.Value> needs { std.sys.Fs } 
         },
         std.Malformed { .. } => "",
     }
-    let doc = std.json.Value.parse(text) ?? fail task_fault(ocquota.json_fault(text))
+    let doc = std.json.Value.parse(text) ?? fail task_fault(octasks.json_fault(text))
     .Some(if doc.is_object() { doc } else { std.json.object().finish() })
 }
 
