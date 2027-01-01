@@ -182,7 +182,7 @@ export class Play {
     for (const event of named) { const text = JSON.stringify(this.calm(event)); if ((shown.at(-1) ?? last) !== text) shown.push(text); }
     if (shown.length) this.lastTold.set(at, shown.at(-1) as string);
     // How many looks at the way to a new state were told is a matter of speed.
-    if (brief) shown.splice(0, shown.length, ...shown.filter((text, i) => !(shown.slice(i + 1).some((later) => later.includes('"openchamber:account.changed"')) && text.includes('"openchamber:account.changed"') && text.includes('"signedOutRemotely":[]'))));
+    if (brief) shown.splice(0, shown.length, ...shown.filter((text, i) => !(shown.slice(i + 1).some((later) => later.includes('"openchamber:account.changed"') && later.includes('"signedOutRemotely":[]')) && text.includes('"openchamber:account.changed"') && text.includes('"signedOutRemotely":[]'))));
     // The state of sync leaves at most once a second, so which steps on the way it shows is chance. The last one counts.
     if (String(type).includes('sync-changed')) shown.splice(0, shown.length - 1);
     this.note(`${step}: events`, [...new Set(shown)].sort().map((text) => JSON.parse(text) as Json));
