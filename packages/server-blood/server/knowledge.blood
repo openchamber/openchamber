@@ -56,13 +56,38 @@ priv fn knowledge_summary(req: http.Request, config: Access, reader: std.sync.Mu
     json(result.status.to_u16(), move result.json)
 }
 
+priv fn lead_model_approval(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let .Some(doc) = duplex_settings(config) else { return true }
+    (doc.get("leadModelApprovalEnabled") ?? .Null) != .Bool(false)
+}
+
+priv fn lead_brief_entry(config: Access, id: str) -> Option<str> needs { std.os.Libc } {
+    let reply = local_brief(config.profile.path, id)
+    if reply.status != 200 { return .None }
+    let doc = std.json.Value.parse(reply.body) ?? return .None
+    let file = field_text(doc, "file")
+    if file.is_empty() { return .None }
+    let body = queue_value(doc, "body")
+    let raw = if body.is_null() { "" } else { body.as_str() ?? return .None }
+    .Some(ocknowledge.lead_brief_text(file, raw))
+}
+
 priv fn sync_instructions(config: Access, mut hook: ocknowledge.Switch, target: ocknowledge.Target,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>,live:() -> bool) -> bool
     needs { http.Client, std.sys.Fs, std.os.Libc,std.sys.Clock } {
     let row = queue_target(config,target.session) ?? return false
     let standing = team_sync(config,row)
+    let permissions: Option<std.json.Value> = if target.agent_is_json { .None } else { render_rules(config,row,target.agent) }
+    let known = permissions is .Some(_)
     let tools:Vec<ocknowledge.Entry> = if target.agent_is_json { [] } else { render_guidance(config,row,target.agent,pages) }
     tools.push(ocknowledge.Entry { key:"openchamber.extensions",value:"" })
+    let worker = ocknowledge.worker_link(row)
+    let linking = if known && config.managed && managed_tool_host(config) && duplex_settings(config).is_some() {
+        tool_reachable(permissions ?? .Null, queue_value(row,"permissions") ?? queue_list([]), "openchamber") == .Some(true)
+    } else { false }
+    let active = ocknowledge.lead_mark(row)
+    let brief: Option<str> = if known && linking && active { lead_brief_entry(config,target.session) } else { .None }
+    let model = if known && linking && active { lead_model_approval(config) } else { true }
     let path = "/api/experimental/session/${target.session}/instructions/entries"
     let .Some(reply) = execute(config, path, .None) else { return false }
     if reply.status != 200 { return false }
@@ -78,9 +103,18 @@ priv fn sync_instructions(config: Access, mut hook: ocknowledge.Switch, target: 
     }
     let owner = ocknowledge.Scope { runtime: "local:${config.upstream}", project: config.root.clone(),
         directory: config.root.clone(), session: target.session.clone() }
-    let intended = ocknowledge.Knowledge {
-        scope: owner.clone(), agent: target.agent.clone(), agent_is_json: target.agent_is_json,
-        tools: .Available, entries: tools,
+    let intended = if known || worker {
+        let made = ocknowledge.build(ocknowledge.Input { linking, lead: ocknowledge.LeadState {
+            active, brief, model_approval: model }, worker, entries: tools })
+        ocknowledge.Knowledge {
+            scope: owner.clone(), agent: target.agent.clone(), agent_is_json: target.agent_is_json,
+            tools: made.tools, entries: made.entries,
+        }
+    } else {
+        ocknowledge.Knowledge {
+            scope: owner.clone(), agent: target.agent.clone(), agent_is_json: target.agent_is_json,
+            tools: .Available, entries: tools,
+        }
     }
     let held = ocknowledge.Current { scope: owner.clone(), entries }
     let writes = hook.writes(owner, intended, .Some(move held)) ?? return false

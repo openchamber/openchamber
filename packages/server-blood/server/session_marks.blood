@@ -163,6 +163,313 @@ priv fn marks_link(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     marks_answer(metadata)
 }
 
+priv fn marks_panel_id(id: str) -> bool {
+    if id.is_empty() || id.byte(0) < 'a' || id.byte(0) > 'z' { return false }
+    for c in id.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn marks_uuid(value: str) -> bool {
+    if value.len() != 36 { return false }
+    let lower = std.text.ascii_lower_str(value)
+    for i in 0..36 {
+        let c = lower.byte(i)
+        let dash = i == 8 || i == 13 || i == 18 || i == 23
+        if dash {
+            if c != '-' { return false }
+        } else if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    if lower == "00000000-0000-0000-0000-000000000000" || lower == "ffffffff-ffff-ffff-ffff-ffffffffffff" { return true }
+    let version = lower.byte(14)
+    let variant = lower.byte(19)
+    version >= '1' && version <= '8' && (variant == '8' || variant == '9' || variant == 'a' || variant == 'b')
+}
+
+priv fn marks_extension_store(config: Access) -> std.json.Value needs { std.sys.Fs } fails { ServiceStop } {
+    let path = "${config.profile.path}/extensions.json"
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return std.json.object().finish() }
+            fail ServiceStop { status: 500, message: "Invalid extensions store" }
+        },
+        _ => fail ServiceStop { status: 500, message: "Invalid extensions store" },
+    }
+    let doc = std.json.Value.parse(raw) ?? fail ServiceStop { status: 500, message: "Invalid extensions store" }
+    if !doc.is_object() { fail ServiceStop { status: 500, message: "Invalid extensions store" } }
+    let paths = field(doc, "paths")
+    if !paths.is_array() { fail ServiceStop { status: 500, message: "Invalid extensions store" } }
+    for i in 0..paths.len() {
+        let item = paths.at(i) ?? .Null
+        let value = item.as_str() ?? fail ServiceStop { status: 500, message: "Invalid extensions store" }
+        if value.is_empty() || value.contains("\0") { fail ServiceStop { status: 500, message: "Invalid extensions store" } }
+    }
+    for name in ["installedIds", "disabledGuests", "capabilityGrants", "storageIds"] {
+        if doc.get_view(name) is .Some(value) {
+            if !value.is_object() { fail ServiceStop { status: 500, message: "Invalid extensions store" } }
+        }
+    }
+    if doc.get_view("installedIds") is .Some(ids) {
+        let .Object { keys, values } = ids else { fail ServiceStop { status: 500, message: "Invalid extensions store" } }
+        for i in 0..keys.len() {
+            let value = values.get(i).as_str() ?? fail ServiceStop { status: 500, message: "Invalid extensions store" }
+            if value.is_empty() { fail ServiceStop { status: 500, message: "Invalid extensions store" } }
+        }
+    }
+    if doc.get_view("disabledGuests") is .Some(disabled) {
+        let .Object { keys, values } = disabled else { fail ServiceStop { status: 500, message: "Invalid extensions store" } }
+        for i in 0..keys.len() {
+            if (values.get(i).as_bool() ?? false) != true { fail ServiceStop { status: 500, message: "Invalid extensions store" } }
+        }
+    }
+    if doc.get_view("capabilityGrants") is .Some(grants) {
+        let .Object { keys, values } = grants else { fail ServiceStop { status: 500, message: "Invalid extensions store" } }
+        for i in 0..keys.len() {
+            let list = values.get(i)
+            if !list.is_array() { fail ServiceStop { status: 500, message: "Invalid extensions store" } }
+            for j in 0..list.len() {
+                if (list.at(j) ?? .Null).as_str().is_none() { fail ServiceStop { status: 500, message: "Invalid extensions store" } }
+            }
+        }
+    }
+    doc
+}
+
+priv fn marks_extension_manifest(config: Access, raw_path: str) -> Option<ocsession.ExtManifest> needs { std.sys.Fs } {
+    if raw_path.is_empty() || raw_path.contains("\0") || !ocdirlock.absolute(raw_path) { return .None }
+    let root = std.sys.Fs.resolve(raw_path) ?? return .None
+    let info = std.sys.Fs.stat(root) catch { _ => return .None }
+    if !(info.kind is .Dir) { return .None }
+    let raw = std.sys.Fs.read_text("$root/package.json") catch { _ => return .None }
+    let document = std.json.Value.parse(raw) ?? return .None
+    let manifest = ocsession.ext_manifest(document)?
+    if !marks_panel_id(manifest.id) { return .None }
+    .Some(move manifest)
+}
+
+priv fn marks_extension_entry(store: std.json.Value, key: str, id: str) -> Option<std.json.Value> {
+    let table = store.get_view(key) ?? return .None
+    let value = table.get_view(id) ?? return .None
+    .Some(value.to_owned())
+}
+
+priv fn marks_extension_allowed(config: Access, guest_id: str, storage_id: str) -> bool needs { std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    if !marks_panel_id(guest_id) { return false }
+    let store = marks_extension_store(config)?
+    let paths_value = field(store, "paths")
+    let paths: Vec<str> = []
+    for i in 0..paths_value.len() {
+        if (paths_value.at(i) ?? .Null).as_str() is .Some(path) { paths.push(path) }
+    }
+    let owners: Vec<str> = []
+    let manifests: Vec<Option<ocsession.ExtManifest>> = []
+    let installed = field(store, "installedIds")
+    let portable = field(store, "portableSources")
+    for path in paths.clone() {
+        let manifest = marks_extension_manifest(config, path)
+        manifests.push(manifest)
+        let pinned = if installed.is_object() { field(installed, path).as_str() ?? "" } else { "" }
+        if !pinned.is_empty() { owners.push(pinned); continue }
+        let portable_entry = if portable.is_object() { field(portable, path) } else { .Null }
+        let registered = if portable_entry.is_object() { field(portable_entry, "id").as_str() ?? "" } else { "" }
+        owners.push(registered)
+    }
+    let reserved = Set.new<str>()
+    for i in 0..owners.len() {
+        if !owners.get(i).is_empty() { let _ = reserved.insert(owners.get(i).clone()) }
+    }
+    let counts = Map.new<str, u64>()
+    let singles = Map.new<str, str>()
+    for i in 0..paths.len() {
+        if !owners.get(i).is_empty() { continue }
+        let .Some(manifest) = manifests.get(i) else { continue }
+        let id = manifest.id
+        let count = counts.lookup(id) ?? 0
+        counts.insert(id.clone(), count + 1)
+        singles.insert(id.clone(), paths.get(i).clone())
+    }
+    for i in 0..paths.len() {
+        if !owners.get(i).is_empty() { continue }
+        let .Some(manifest) = manifests.get(i) else { continue }
+        let id = manifest.id
+        if (counts.lookup(id) ?? 0) == 1 && !reserved.contains(id) {
+            if singles.lookup(id) == .Some(paths.get(i)) { owners[i] = id.clone() }
+        }
+    }
+    for i in 0..paths.len() {
+        if owners.get(i) != guest_id { continue }
+        let .Some(manifest) = manifests.get(i) else { continue }
+        if manifest.id != guest_id || !manifest.frame { continue }
+        if marks_extension_entry(store, "disabledGuests", guest_id).is_some() { return false }
+        let grants_value = marks_extension_entry(store, "capabilityGrants", guest_id) ?? .Null
+        let grants: Vec<str> = []
+        if grants_value.is_array() {
+            for j in 0..grants_value.len() {
+                if (grants_value.at(j) ?? .Null).as_str() is .Some(cap) { grants.push(cap) }
+            }
+        }
+        for cap in manifest.requested {
+            if !grants.contains(cap) { return false }
+        }
+        let stored = marks_extension_entry(store, "storageIds", guest_id) ?? .Null
+        let identity = stored.as_str() ?? ""
+        if !marks_uuid(identity) || identity != storage_id { return false }
+        return true
+    }
+    false
+}
+
+priv fn marks_path_key(value: str) -> str {
+    let text = value.replace("\\", "/")
+    let end = text.len()
+    while end > 0 && text.byte(end - 1) == 47 { end -= 1 }
+    text[0..end].clone()
+}
+
+priv fn marks_holds(outer: str, inner: str) -> bool {
+    inner == outer || inner.starts_with("$outer/")
+}
+
+priv fn marks_is_chat(config: Access, candidate: str) -> bool {
+    let root = marks_path_key(chats_root(config))
+    let key = marks_path_key(candidate)
+    marks_holds(root, key)
+}
+
+priv fn marks_extension_folder(config: Access, path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let trimmed = context_trim(path)
+    if trimmed.is_empty() { return .None }
+    let folder = service_folder(config, move trimmed) catch {
+        ServiceStop { .. } => return .None,
+    }
+    .Some(move folder)
+}
+
+priv fn marks_extension_projects(config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let doc = service_settings(config)
+    let rows = field(doc, "projects")
+    let out: Vec<str> = []
+    if rows.is_array() {
+        for i in 0..rows.len() {
+            let path = field_text(rows.at(i) ?? .Null, "path")
+            if !path.is_empty() { out.push(path) }
+        }
+    }
+    out
+}
+
+priv fn marks_worktree_root(directory: str) -> (str, str) needs { std.sys.Fs } {
+    let current = directory.clone()
+    let directory_key = marks_path_key(directory)
+    loop {
+        if !worktree_primary(current).is_empty() {
+            let root_key = marks_path_key(current)
+            let folder = if directory_key.len() > root_key.len() && directory_key.starts_with("$root_key/") {
+                directory_key[root_key.len() + 1..directory_key.len()].clone()
+            } else { "" }
+            return (current, folder)
+        }
+        let up = std.path.parent(current) ?? return ("", "")
+        if up == current || up.is_empty() { return ("", "") }
+        current = up
+    }
+}
+
+priv fn marks_primary_project(primary: str, folder: str, projects: Vec<str>) -> Option<str> {
+    let primary_key = marks_path_key(primary)
+    let best = ""
+    let best_len: u64 = 0
+    let found = false
+    for path in projects {
+        let project_key = marks_path_key(path)
+        if project_key.is_empty() || !marks_holds(primary_key, project_key) { continue }
+        let project_folder = if project_key == primary_key { "" } else { project_key[primary_key.len() + 1..project_key.len()].clone() }
+        if !project_folder.is_empty() && !marks_holds(project_folder, folder) { continue }
+        if !found || project_folder.len() > best_len {
+            best = path.clone()
+            best_len = project_folder.len()
+            found = true
+        }
+    }
+    if !found { return .None }
+    .Some(move best)
+}
+
+priv fn marks_registered_project(directory: str, projects: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    let key = marks_path_key(directory)
+    let best = ""
+    let best_len: u64 = 0
+    for path in projects.clone() {
+        let project_key = marks_path_key(path)
+        if project_key.is_empty() || !marks_holds(project_key, key) { continue }
+        if best.is_empty() || project_key.len() > best_len {
+            best = path.clone()
+            best_len = project_key.len()
+        }
+    }
+    if !best.is_empty() { return .Some(move best) }
+    let (root, folder) = marks_worktree_root(directory)
+    if root.is_empty() { return .None }
+    let primary = worktree_primary(root)
+    if primary.is_empty() { return .None }
+    marks_primary_project(primary, folder, projects)
+}
+
+priv fn marks_extension_outside() -> ServiceStop {
+    ServiceStop { status: 404, message: "Session is not in this project." }
+}
+
+priv fn marks_pending_move(config: Access, id: str) -> bool needs { http.Client } fails { ServiceStop } {
+    let doc = service_call(config, "/api/session/${service_part(id)}/inbox")?
+    let items = service_data(doc)
+    if !items.is_array() { fail ServiceStop { status: 500, message: "Invalid session inbox" } }
+    for i in 0..items.len() {
+        if field_text(items.at(i) ?? .Null, "type") == "move" { return true }
+    }
+    false
+}
+
+priv fn marks_extension(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, given: str, body: std.json.Value) -> std.json.Value
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let id = context_trim(given)
+    if id.is_empty() { fail ServiceStop { status: 400, message: "a session id is required" } }
+    let operation = ocsession.ext_link_operation(body) ?? fail ServiceStop { status: 400, message: "Invalid extension link operation." }
+    if config.profile.path.is_empty() { fail ServiceStop { status: 503, message: "Extension links are unavailable." } }
+    if !marks_extension_allowed(config, operation.guest_id, operation.storage_id) {
+        fail ServiceStop { status: 403, message: "Extension is unavailable." }
+    }
+    if operation.frame_directory is .Some(frame_value) {
+        let frame_directory = frame_value.clone()
+        let target = marks_row(config, id)?
+        let .Some(row) = target else { fail marks_extension_outside() }
+        let target_directory = field(field(row, "location"), "directory").as_str() ?? ""
+        if target_directory.is_empty() { fail marks_extension_outside() }
+        let projects = marks_extension_projects(config)
+        let frame = marks_extension_folder(config, frame_directory) ?? fail marks_extension_outside()
+        let canonical_target = marks_extension_folder(config, target_directory) ?? fail marks_extension_outside()
+        if marks_is_chat(config, frame) || marks_is_chat(config, target_directory) { fail marks_extension_outside() }
+        let frame_project = marks_registered_project(frame, projects.clone()) ?? fail marks_extension_outside()
+        let target_project = marks_registered_project(canonical_target, projects) ?? fail marks_extension_outside()
+        if target_project != frame_project { fail marks_extension_outside() }
+        if marks_pending_move(config, id)? { fail marks_extension_outside() }
+        let latest = marks_row(config, id)?
+        let .Some(fresh) = latest else { fail marks_extension_outside() }
+        if field(field(fresh, "location"), "directory").as_str() != .Some(target_directory) { fail marks_extension_outside() }
+    }
+    let missing = false
+    let storage_id = operation.storage_id.clone()
+    let (metadata, _) = marks_change(config, pages, id, service_text(body, "directory"), false, { current =>
+        match ocsession.ext_link_patch(current, operation, id, storage_id) {
+            .Patch(value) => value,
+            .Unchanged => .Null,
+            .NoMatch => { missing = true; .Null },
+        }
+    })?
+    if missing { fail ServiceStop { status: 404, message: "No link from this extension matches that URL." } }
+    marks_answer(metadata)
+}
+
 priv fn archive_ids(body: std.json.Value) -> Vec<str> fails { ServiceStop } {
     let given = body.get("ids") ?? .Null
     if !given.is_array() || given.len() == 0 { fail ServiceStop { status: 400, message: "ids must be a non-empty array of session ids" } }
@@ -311,8 +618,8 @@ priv fn service_run(meta: http.RequestMeta, config: Access, pages: std.sync.Shar
         302 => archive_remove(config, id, body)?,
         303 => service_existing(config, meta, pages, id, body, true)?,
         304 => {
-            if body.get_view("extension").is_some() { fail ServiceStop { status: 400, message: "Invalid extension link operation." } }
-            marks_link(config, pages, id, body)?
+            if body.get_view("extension").is_some() { marks_extension(config, pages, id, body)? }
+            else { marks_link(config, pages, id, body)? }
         },
         306 => service_existing(config, meta, pages, id, body, false)?,
         307 => archive_batch(config, pages, body, true)?,

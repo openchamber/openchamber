@@ -710,10 +710,13 @@ priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.syn
     if prompt.is_empty() && !choice.model.id.is_empty() {
         input.push("model", control_model(ControlSelection { provider: choice.model.provider.clone(), model: choice.model.id.clone(), agent: "", variant: choice.variant.clone() }))
     }
+    // Only an agent or the command line starts a lead. The app's own form has no such field.
+    let lead = !by_user && queue_value(body, "lead") == .Bool(true)
     if !title.is_empty() {
         input.push("title", .Str(title.clone()))
         if by_user { input.push("metadata", std.json.Value.parse("{\"openchamber\":{\"workTitle\":{\"title\":${std.json.encode(title)},\"by\":\"user\"}}}") ?? .Null) }
     }
+    if lead { input.push("metadata", std.json.Value.parse("{\"openchamber\":{\"lead\":{\"at\":${machine_time()}}}}") ?? .Null) }
     id = service_text(service_data(service_call(scope, "/api/session", .Some(input.finish().encode()))?), "id")
     if id.is_empty() { fail ServiceStop { status: 500, message: "failed to create session" } }
     let sent = ServiceSent { choice: choice.clone(), error: "-" }
@@ -730,9 +733,11 @@ priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.syn
         sent.choice.agent = ""
         sent.error = ""
         service_receipt(mut out, sent, goal)
+        if lead { out.push("lead", .Bool(true)) }
         return fork_replace(out.finish(), "promptDispatched", .Bool(false))
     }
     service_receipt(mut out, sent, goal)
+    if lead { out.push("lead", .Bool(true)) }
     out.finish()
 }
 
