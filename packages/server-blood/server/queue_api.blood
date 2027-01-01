@@ -1860,3 +1860,9 @@ priv fn queue_outcome(mut q: QueueOwner, id: str, decision: ocqueue.Decision) {
         _ => {},
     }
 }
+
+priv fn queue_has_results(q: QueueOwner) -> bool {
+    if !q.task_results.is_empty() { return true }
+    for child in q.projects { if !child.task_results.is_empty() { return true } }
+    false
+}

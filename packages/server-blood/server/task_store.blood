@@ -41,9 +41,17 @@ priv fn task_path(config: Access, project: str) -> str fails { ServiceStop } {
     "${config.profile.path}/projects/$stem.json"
 }
 
-priv fn own_pid() -> u64 { provide { ocsquad.Files } { ocsquad.Files.pid().to_u64() } }
+priv fn own_pid() -> u64 { std.os.current_pid().to_u64() }
 
 priv fn task_alive(pid: u64) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("/proc/$pid") ?? true }
+
+// Nothing when the lock is taken, otherwise whether it was written.
+priv fn task_lock_new(lock: str, text: str) -> Option<bool> needs { std.os.Libc } {
+    let fd = std.os.open(lock, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 0o666) ?? return .None
+    let wrote = try std.os.write_all(fd, std.bytes.of_str(text))
+    std.os.close_quiet(move fd)
+    .Some(wrote.is_ok())
+}
 
 // Keeps everybody else, here or in another server, from changing the file
 // until `task_unlock`.
@@ -58,21 +66,16 @@ priv fn task_lock(file: str)
             let parts = file.split("/")
             fail task_fault("timeout acquiring project config lock for ${parts[parts.len() - 1]}")
         }
-        let opened = try std.os.open(lock, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 0o666)
-        if opened is .Ok(fd) {
-            let wrote = try std.os.write_all(fd, "{\"pid\":$own,\"at\":${machine_time()}}")
-            std.os.close_quiet(move fd)
-            if wrote.is_err() {
-                std.sys.Fs.remove(lock) ?? ()
-                fail task_fault("Failed to write project configuration")
-            }
-            break
+        if task_lock_new(lock, "{\"pid\":$own,\"at\":${machine_time()}}") is .Some(wrote) {
+            if wrote { break }
+            std.sys.Fs.remove(lock) ?? ()
+            fail task_fault("Failed to write project configuration")
         }
         if (std.sys.Fs.exists(lock) ?? false) {
             let doc = std.json.Value.parse(std.sys.Fs.read_text(lock) ?? "") ?? .Null
             if doc.is_null() {
                 // Somebody is writing it right now, or died while doing so.
-                if (try std.sys.Fs.lstat(lock)) is .Ok(st) && std.sys.Clock.wall().ns - st.mtime.ns > 60000000000 { std.sys.Fs.remove(lock) ?? () }
+                if (try std.sys.Fs.lstat(lock)) is .Ok(st) && std.sys.Clock.wall().ns - st.modified.ns > 60000000000 { std.sys.Fs.remove(lock) ?? () }
             } else {
                 let pid = queue_value(doc, "pid").as_u64() ?? 0
                 let at = queue_value(doc, "at").as_u64() ?? machine_time()
@@ -292,8 +295,8 @@ priv fn task_delete(config: Access, project: str, id: str, guard: std.json.Value
 /// Changes the state of a task if `may` still holds. `patch` and `consume`
 /// see the stored task. The answer is the task after it, or null when it is
 /// gone, and whether anything was written.
-priv fn task_update(config: Access, project: str, id: str, may: std.json.Value -> bool, patch: std.json.Value -> std.json.Value,
-    consume: std.json.Value -> bool = { _task: std.json.Value => false }) -> (std.json.Value, bool)
+priv fn task_change(config: Access, project: str, id: str, may: std.json.Value -> bool, patch: std.json.Value -> std.json.Value,
+    consume: std.json.Value -> bool) -> (std.json.Value, bool)
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let held = task_path(config, project)?
     task_lock(held)?
@@ -316,6 +319,11 @@ priv fn task_update(config: Access, project: str, id: str, may: std.json.Value -
     for row in file.tasks { next.push(if octasks.text(row, "id") == id { task.clone() } else { row.clone() }) }
     task_write(config, project, file, next, [], id, used)?
     (task, true)
+}
+
+priv fn task_update(config: Access, project: str, id: str, may: std.json.Value -> bool, patch: std.json.Value -> std.json.Value) -> (std.json.Value, bool)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    task_change(config, project, id, { old => may(old) }, { old => patch(old) }, { _old => false })?
 }
 
 priv fn task_any(_task: std.json.Value) -> bool { true }

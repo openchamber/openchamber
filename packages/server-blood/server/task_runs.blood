@@ -387,7 +387,7 @@ priv fn task_claim(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let id = octasks.text(task, "id")
     let next = octasks.next_run(task, std.num.max(started, due + 1))
-    let patch = octasks.fields([("lastScheduledFor", .from_u64(due)), ("lastRunAt", .from_u64(started)), ("lastStatus", .Str("running")), ("runningOwner", owner),
+    let patch = octasks.fields([("lastScheduledFor", .from_u64(due)), ("lastRunAt", .from_u64(started)), ("lastStatus", .Str("running")), ("runningOwner", owner.clone()),
         ("waitingForFolder", .Null), ("lastError", .Null), ("lastSessionId", .Null), ("nextRunAt", octasks.time(next))])
     let (stored, written) = task_update(config, project, id, { old =>
         octasks.yes(old, "enabled") && octasks.text(old, "targetSessionId").is_empty() && octasks.same_schedule(old, task) &&
@@ -426,7 +426,7 @@ priv fn task_claim(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 priv fn task_claim_manual(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value, started: u64, owner: std.json.Value) -> Option<TaskRun>
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let loop_file = octasks.text(task, "loopFile")
-    let patch = octasks.fields([("lastRunAt", .from_u64(started)), ("lastStatus", .Str("running")), ("runningOwner", owner), ("lastError", .Null), ("lastSessionId", .Null)])
+    let patch = octasks.fields([("lastRunAt", .from_u64(started)), ("lastStatus", .Str("running")), ("runningOwner", owner.clone()), ("lastError", .Null), ("lastSessionId", .Null)])
     let (stored, written) = task_update(config, project, octasks.text(task, "id"), { old => loop_file.is_empty() || octasks.text(old, "loopFile") == loop_file },
         { _old => patch.clone() }) catch { stop => return .Some(TaskRun { error: task_message(stop) }) }
     if !loop_file.is_empty() && !written { return .Some(TaskRun { skipped: true }) }
@@ -608,7 +608,7 @@ priv fn task_clean(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
     while !queue.with_mutex({ mut q => q.stopped }) {
         let record = queue.with_mutex { mut q =>
             if q.tasks.cleanups.is_empty() { return std.json.Value.Null }
-            let next = q.tasks.cleanups.remove(0)
+            let next = q.tasks.cleanups.remove(0) ?? return std.json.Value.Null
             let session = field_text(next, "sessionID")
             if q.tasks.cleaning.contains(session) { return std.json.Value.Null }
             q.tasks.cleaning.insert(session)

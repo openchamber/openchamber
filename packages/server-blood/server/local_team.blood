@@ -182,7 +182,7 @@ priv layer LocalLead(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
 priv fn local_team_action(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, quota:std.sync.Mutex<ocquota.Registry>,
     transfer:std.sync.Mutex<Option<AgentTransfer>>) -> occaller.Reply
-    needs { DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, DispatchGate, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, DispatchGate, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     let denied = occaller.finish(call,.Error(occaller.Failure { status:403,message:"This session cannot perform this action." }))
     let report = call.action == "report.send"
     if !config.managed || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() ||

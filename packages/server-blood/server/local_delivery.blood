@@ -638,32 +638,15 @@ priv fn local_wait_pass(config:Access,project:str,pages:std.sync.Shared<std.sync
     }
 }
 
-// `away` holds the folders that the last pass could not work on. Recurring slots
-// that passed meanwhile are skipped once the folder is back.
 priv fn local_timer_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
-    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,boot:u64,mut away:Vec<str>)
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>)
     needs { IndexProcess,std.sys.Process,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,ocorchestrator.Native,
         ocrepo.Native,FetchNative } {
-    let scopes = timer_scopes(config)
-    let folders:Vec<str> = [config.root.clone()]
-    for pin in config.timer_roots { folders.push(pin.path.clone()) }
-    for folder in folders {
-        let open = false
-        for scoped in scopes { if scoped.root == folder { open = true } }
-        if !open && !away.contains(folder) { away.push(folder.clone()) }
-    }
-    for scoped in scopes {
+    for scoped in timer_scopes(config) {
         if queue.with_mutex({ mut q => q.stopped }) { return }
-        let back = away.contains(scoped.root)
-        if !back { away.push(scoped.root.clone()) }
+        // The wait journal belongs to the launch project alone.
+        if !scoped.queue_root.is_empty() { continue }
         let project = timer_project(scoped) ?? continue
-        let done = false
-        provide { TimerGate(scoped,pages) } {
-            // The wait journal belongs to the launch project alone.
-            if scoped.queue_root.is_empty() { local_wait_pass(scoped,project,pages,queue) }
-            done = local_schedule_pass(scoped,project,queue,boot,back)
-        }
-        // A folder stays here until a pass got through it.
-        if done { away.retain { path => path != scoped.root } }
+        provide { TimerGate(scoped,pages) } { local_wait_pass(scoped,project,pages,queue) }
     }
 }

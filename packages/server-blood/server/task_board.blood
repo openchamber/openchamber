@@ -57,7 +57,7 @@ priv const TASK_LEASE: u64 = 120000
 
 priv fn task_key(project: str, id: str) -> str { "$project:$id" }
 
-priv fn task_clock() -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1000000).to_u64() }
+priv fn task_clock() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
 
 pub fn TaskBoard.task(b: TaskBoard, project: str, id: str) -> std.json.Value {
     for task in b.lists.lookup(project) ?? [] { if octasks.text(task, "id") == id { return task.clone() } }
@@ -97,7 +97,7 @@ pub fn TaskBoard.arm(mut b: TaskBoard, project: str, id: str, due: Option<u64>, 
 
 pub fn TaskBoard.wait(mut b: TaskBoard, project: str, id: str, wait: TaskWait, due: u64, at: u64) {
     if !b.started { return }
-    b.timers.insert(task_key(project, id), TaskTimer { project: project.clone(), id: id.clone(), wait, due, at, task: .Null })
+    b.timers.insert(task_key(project, id), TaskTimer { project: project.clone(), id: id.clone(), wait: wait.clone(), due, at, task: .Null })
 }
 
 pub fn TaskBoard.armed(b: TaskBoard, project: str, task: std.json.Value) -> bool {

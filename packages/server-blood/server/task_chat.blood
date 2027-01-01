@@ -329,7 +329,7 @@ priv fn task_admit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let triggered = machine_time()
     let entered = queue.with_mutex { mut q =>
         if q.tasks.admissions.contains(key) { return false }
-        q.tasks.admissions.insert(key, false)
+        q.tasks.admissions.insert(key.clone(), false)
         true
     }
     if !entered {
@@ -366,7 +366,7 @@ priv fn task_dispatch_chat(config: Access, pages: std.sync.Shared<std.sync.Mutex
     let key = task_key(project, id)
     if !manual && octasks.kind(task) == "once" && due is .Some(moment) {
         let attempts = octasks.retry_attempts(task, moment) + 1
-        queue.with_mutex { mut q => q.tasks.admitting.insert(key) }
+        queue.with_mutex { mut q => q.tasks.admitting.insert(key.clone()) }
         let claim = TaskClaim { retry: octasks.fields([("due", .from_u64(moment)), ("attempts", .from_u64(attempts))]), next: .Some(machine_time() + TASK_LEASE) }
         let run = task_admit(config, pages, queue, project, task, false, due, claim, restore, may)
         queue.with_mutex { mut q => q.tasks.admitting.remove(key) }

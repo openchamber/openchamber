@@ -1,0 +1,579 @@
+namespace server
+
+// Everything the app and agents ask of scheduled tasks. See
+// scheduled-tasks/service.ts and routes.ts of the old server.
+
+// Who changes a task. A paired hub is checked again right before each write.
+priv struct TaskCaller {
+    user: bool = false
+    hub: bool = false
+}
+
+priv fn task_standing(caller: TaskCaller, task: std.json.Value, devices: octasks.Devices) -> Option<ServiceStop> needs { DispatchGate } {
+    if !caller.hub { return .None }
+    if !DispatchGate.current() { return .Some(task_refused(403, "Hub access was revoked on this computer")) }
+    if !task.is_null() && !devices.owns(task) { return .Some(task_refused(409, "This task belongs to another machine")) }
+    .None
+}
+
+priv fn task_project(config: Access, given: str) -> (str, str) needs { std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    let asked = octasks.trim(given)
+    if asked.is_empty() { fail task_refused(400, "projectId is required") }
+    if asked == "openchamber:chats" { asked = task_chats(config) }
+    for (id, path) in task_scopes(config) { if id == asked { return (id.clone(), path.clone()) } }
+    fail task_refused(404, "Project not found")
+}
+
+priv fn task_same_path(a: str, b: str) -> bool { !a.is_empty() && !b.is_empty() && std.path.normalize(a) == std.path.normalize(b) }
+
+/// The project of an agent's or hub's call.
+priv fn task_scope(config: Access, input: std.json.Value, context: str) -> str
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let id = octasks.text(input, "taskId")
+    let project = octasks.text(input, "projectId")
+    let folder = octasks.text(input, "directory")
+    if !id.is_empty() && project.is_empty() && folder.is_empty() {
+        let found: Vec<str> = []
+        for (scope, _) in task_scopes(config) { if !task_find(task_list(config, scope)?, id).is_null() { found.push(scope.clone()) } }
+        if found.len() > 1 { fail task_refused(409, "Several projects have this taskId. Choose projectId.") }
+        if found.is_empty() { fail ServiceStop { status: 404, message: "Scheduled task not found: $id", code: "task_not_found" } }
+        return found[0].clone()
+    }
+    if !project.is_empty() && !folder.is_empty() { fail task_refused(400, "Provide only one of projectId or directory") }
+    if !project.is_empty() {
+        let (found, _) = task_project(config, project)?
+        return found
+    }
+    if folder.is_empty() { folder = octasks.trim(context) }
+    if folder.is_empty() { fail task_refused(400, "projectId or directory is required") }
+    let place = std.path.normalize(if folder.starts_with("/") { folder } else { std.path.join(config.root, folder) })
+    let scopes = saved_projects(config)
+    for (scope, path) in scopes { if task_same_path(path, place) { return scope.clone() } }
+    if task_under(chats_root(config), place) || task_under(tree_real(chats_root(config)), place) { return task_chats(config) }
+    let common = tree_common(place) ?? ""
+    if !common.is_empty() {
+        let root = std.path.parent(common) ?? ""
+        for (scope, path) in scopes { if task_same_path(path, root) || task_same_path(tree_real(path), root) { return scope.clone() } }
+    }
+    fail task_refused(404, "Project not found for directory: $place")
+}
+
+priv fn task_reachable(folder: str) needs { std.sys.Fs } fails { ServiceStop } {
+    if task_away(folder) {
+        fail ServiceStop { status: 503, message: "The folder does not answer: $folder. Its drive or network share may be offline.", code: "DIRECTORY_UNREACHABLE" }
+    }
+}
+
+priv fn task_peer_fits(config: Access, project: str, input: std.json.Value)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let (id, path) = task_project(config, project)?
+    if !task_trusts(config, path) { fail task_refused(403, "Trust this project on the selected machine before using its scheduler") }
+    let named = octasks.text(input, "taskId")
+    let task = if named.is_empty() { std.json.Value.Null } else { task_find(task_list(config, id)?, named) }
+    if !task.is_null() && !task_devices(config).owns(task) { fail task_refused(409, "This task belongs to another machine") }
+    let session = octasks.get(if input.get_view("targetSessionId").is_some() { input } else { task }, "targetSessionId").as_str() ?? ""
+    if session.is_empty() { return }
+    if !task_trusts(config, task_target(config, id, session, false)?.folder) { fail task_refused(403, "Trust the scheduled session folder on the selected machine") }
+}
+
+/// A task may not name a model its folder does not have. A model it already had is not asked about again.
+priv fn task_model_known(config: Access, execution: std.json.Value, old: std.json.Value, folder: str)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let provider = octasks.text(execution, "providerID")
+    let model = octasks.text(execution, "modelID")
+    if provider.is_empty() || model.is_empty() || octasks.yes(execution, "useDefaults") || folder.is_empty() { return }
+    let stored = octasks.get(old, "execution")
+    if octasks.get(stored, "providerID") == .Str(provider.clone()) && octasks.get(stored, "modelID") == .Str(model.clone()) && !octasks.yes(stored, "useDefaults") { return }
+    let models = task_catalog(service_scope(config, folder))
+    if models.len() == 0 { return }
+    for row in models {
+        if field_text(row, "providerID") == provider && (field_text(row, "id") == model || field_text(row, "modelID") == model) { return }
+    }
+    fail task_refused(400, "unknown model: $provider/$model")
+}
+
+priv fn task_catalog(scope: Access) -> Vec<std.json.Value> needs { http.Client } {
+    octasks.rows(service_data(service_call(scope, "/api/model") catch { ServiceStop { .. } => .Null }))
+}
+
+priv fn task_folder_for_model(config: Access, project: str, path: str, session: str) -> str needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if session.is_empty() { return path.clone() }
+    let target = task_target(config, project, session, false) catch { ServiceStop { .. } => return "" }
+    target.folder
+}
+
+priv fn task_list_now(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, given: str) -> Vec<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let (id, _) = task_project(config, given)?
+    task_sync(config, queue, id)?
+}
+
+priv fn task_settings(task: std.json.Value) -> std.json.Value {
+    let out = task.clone()
+    octasks.set(mut out, "state", .Null)
+    octasks.set(mut out, "loopApproval", .Null)
+    out
+}
+
+// The same fields with the same values, in any order.
+priv fn task_equal(a: std.json.Value, b: std.json.Value) -> bool {
+    if a is .Object { keys, .. } {
+        let other = match b { .Object { keys, .. } => keys.len(), _ => return false }
+        if keys.len() != other { return false }
+        for i in 0..keys.len() {
+            let key = keys[i].clone()
+            let one = a.get(key) ?? return false
+            let two = b.get(key) ?? return false
+            if !task_equal(one, two) { return false }
+        }
+        return true
+    }
+    if a.is_array() {
+        if !b.is_array() || a.len() != b.len() { return false }
+        for i in 0..a.len() { if !task_equal(a.at(i) ?? .Null, b.at(i) ?? .Null) { return false } }
+        return true
+    }
+    a == b
+}
+
+/// Saves a task. `based` is the task a change was worked out from, or null.
+priv fn task_save(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, given: str, input: std.json.Value, based: std.json.Value, caller: TaskCaller)
+    -> (Vec<std.json.Value>, std.json.Value, bool)
+    needs { DispatchGate, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let (project, path) = task_project(config, given)?
+    if !input.is_object() && !input.is_array() { fail task_refused(400, "task payload is required") }
+    octasks.within_limits(input) catch { octasks.Invalid { message } => fail task_refused(400, message) }
+    let id = octasks.get(input, "id").as_str() ?? ""
+    let old = if id.is_empty() { std.json.Value.Null } else { task_find(task_list(config, project)?, id) }
+    let asked = octasks.get(input, "targetSessionId")
+    let named = !asked.is_null() && asked != .Str("") && asked != .Bool(false)
+    let session = asked.as_str() ?? ""
+    let folder = ""
+    if named && (octasks.get(input, "enabled") != .Bool(false) || octasks.get(old, "targetSessionId") != asked) {
+        folder = task_target(config, project, session, false)?.folder
+    } else { folder = task_folder_for_model(config, project, path, session) }
+    task_model_known(config, octasks.get(input, "execution"), old, folder)?
+    let devices = task_devices(config)
+    let saved = task_upsert(config, project, input, TaskWrite { from_user: caller.user }, { stored: std.json.Value =>
+        if task_standing(caller, stored, devices) is .Some(stop) { return .Some(stop.clone()) }
+        if based.is_null() { return .None }
+        if stored.is_null() { return .Some(task_refused(404, "Scheduled task not found: ${octasks.text(based, "id")}")) }
+        if !task_equal(task_settings(stored), task_settings(based)) {
+            return .Some(task_refused(409, "\"${octasks.get(based, "name").as_str() ?? ""}\" changed while this save was checked. Read the task again and retry."))
+        }
+        .None
+    }) catch { ServiceStop { status, message, code } => {
+        if status != 0 { fail ServiceStop { status, message, code } }
+        let plain = std.text.ascii_lower_str(message)
+        fail task_refused(if plain.contains("required") || plain.contains("invalid") { 400 } else { 500 }, message)
+    } }
+    let was = octasks.text(old, "targetSessionId")
+    if !was.is_empty() && (octasks.yes(old, "enabled") && !octasks.yes(saved.task, "enabled") || was != octasks.text(saved.task, "targetSessionId")) {
+        task_cancel_queued(config, queue, project, id)
+    }
+    let _ = task_sync(config, queue, project)?
+    let tasks = task_list(config, project)?
+    let now = task_find(tasks, octasks.text(saved.task, "id"))
+    (tasks, if now.is_null() { saved.task } else { now }, saved.created)
+}
+
+priv fn task_loop_managed(task: std.json.Value) -> Option<ServiceStop> needs { std.sys.Fs } {
+    let file = octasks.text(task, "loopFile")
+    if file.is_empty() { return .None }
+    if (try task_reachable(std.path.parent(file) ?? "/")) is .Err(stop) { return .Some(stop.clone()) }
+    if !(std.sys.Fs.exists(file) ?? false) { return .None }
+    .Some(task_refused(400, "Loop task is managed by its .agents/loops markdown file; delete the file to remove the task"))
+}
+
+priv fn task_remove(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, given: str, asked: str, caller: TaskCaller) -> Vec<std.json.Value>
+    needs { DispatchGate, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let (project, _) = task_project(config, given)?
+    let id = octasks.trim(asked)
+    if id.is_empty() { fail task_refused(400, "taskId is required") }
+    if task_loop_managed(task_find(task_list(config, project)?, id)) is .Some(stop) { fail stop.clone() }
+    let devices = task_devices(config)
+    let gone = task_delete(config, project, id, { stored: std.json.Value =>
+        if task_standing(caller, stored, devices) is .Some(stop) { return .Some(stop.clone()) }
+        task_loop_managed(stored)
+    })?
+    if !gone { fail task_refused(404, "Task not found") }
+    task_cancel_queued(config, queue, project, id)
+    let _ = task_sync(config, queue, project)?
+    task_list(config, project)?
+}
+
+// Loop files.
+
+priv fn task_loop_task(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, asked: str) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let id = octasks.trim(asked)
+    if id.is_empty() { fail task_refused(400, "taskId is required") }
+    let task = task_find(task_sync(config, queue, project)?, id)
+    if task.is_null() { fail task_refused(404, "Task not found") }
+    let file = octasks.text(task, "loopFile")
+    if file.is_empty() { fail task_refused(400, "Task is not managed by a loop file") }
+    task_reachable(std.path.parent(file) ?? "/")?
+    if !(std.sys.Fs.exists(file) ?? false) { fail task_refused(404, "Loop file not found") }
+    task
+}
+
+priv fn task_loop_print(file: str) -> (std.json.Value, str) needs { std.sys.Fs } {
+    let definition = octasks.loop_definition(std.sys.Fs.read_text(file) ?? "")
+    let print = if definition.is_null() { "" } else { octasks.loop_fingerprint(definition) }
+    (definition, print)
+}
+
+// A loop that came with the account waits for this machine's approval.
+priv fn task_loop_approve(config: Access, file: str) needs { std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    if !file.starts_with("${task_loop_root(config)}/") { return }
+    let (imported, _) = task_loop_held(file)
+    let parts = file.split("/")
+    if imported && !occonfig.write_atomic("${std.path.parent(file) ?? "/"}/.account-sync/${parts[parts.len() - 1]}", "approved", false) {
+        fail task_refused(500, "Failed to update loop file")
+    }
+}
+
+/// `careful` refuses what only the person at this machine may approve.
+priv fn task_loop_set(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, given: str, asked: str, enabled: bool, careful: bool, caller: TaskCaller) -> std.json.Value
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let (project, path) = task_project(config, given)?
+    let task = task_loop_task(config, queue, project, asked)?
+    let name = octasks.text(task, "name")
+    let file = octasks.text(task, "loopFile")
+    let checked = ""
+    if enabled {
+        let (definition, print) = task_loop_print(file)
+        task_model_known(config, octasks.get(definition, "execution"), .Null, path)?
+        checked = print
+    }
+    task_loop_write(config, project, path, file, name, checked, enabled, careful, caller)?
+    task_find(task_sync(config, queue, project)?, octasks.trim(asked))
+}
+
+priv fn task_loop_write(config: Access, project: str, path: str, file: str, name: str, checked: str, enabled: bool, careful: bool, caller: TaskCaller)
+    needs { DispatchGate, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    task_lock(file)?
+    defer { task_unlock(file) }
+    if careful { task_loop_may(config, path, file, name, enabled, caller)? }
+    if enabled {
+        let (_, print) = task_loop_print(file)
+        if print != checked { fail task_refused(409, "\"$name\" changed while it was being turned on. Try again.") }
+    }
+    let text = std.sys.Fs.read_text(file) ?? ""
+    let next = octasks.loop_enabled(text, enabled) ?? fail task_refused(400, "Loop file must be valid before changing its enabled state")
+    std.sys.Fs.write(file, std.bytes.of_str(next)) catch { std.sys.IoError { .. } => fail task_refused(500, "Failed to update loop file") }
+    if enabled { task_loop_approve(config, file)? }
+    task_approve_loop(config, project, file, checked)?
+}
+
+priv fn task_loop_may(config: Access, path: str, file: str, name: str, enabled: bool, caller: TaskCaller) needs { DispatchGate, std.sys.Fs } fails { ServiceStop } {
+    if task_standing(caller, .Null, octasks.Devices {}) is .Some(stop) { fail stop.clone() }
+    if !enabled { return }
+    for found in task_loop_files(config, path) ?? [] {
+        if found.path == file && !found.personal { fail task_refused(409, "\"$name\" comes from this repository. Enable it in Scheduled tasks.") }
+    }
+    let (_, held) = task_loop_held(file)
+    if caller.hub && held {
+        fail ServiceStop { status: 409, message: "\"$name\" came from another device and needs this machine's approval. Enable it in Scheduled tasks on this machine.", code: "approve_on_machine" }
+    }
+}
+
+priv fn task_loop_remove(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, given: str, asked: str) -> Vec<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let (project, _) = task_project(config, given)?
+    task_loop_unlink(octasks.text(task_loop_task(config, queue, project, asked)?, "loopFile"))?
+    task_sync(config, queue, project)?
+}
+
+priv fn task_loop_unlink(file: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    task_lock(file) catch { ServiceStop { message, .. } => fail task_refused(500, message) }
+    defer { task_unlock(file) }
+    std.sys.Fs.remove(file) catch { std.sys.IoError { kind, .. } => {
+        let why = if kind is .NotFound { "ENOENT: no such file or directory" } else if kind is .Denied { "EACCES: permission denied" } else { "EIO: i/o error" }
+        fail task_refused(500, "$why, unlink '$file'")
+    } }
+}
+
+priv fn task_enable(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, given: str, asked: str, enabled: bool, caller: TaskCaller) -> std.json.Value
+    needs { DispatchGate, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let (project, path) = task_project(config, given)?
+    let task = task_find(task_sync(config, queue, project)?, asked)
+    if task.is_null() { fail task_refused(404, "Task not found") }
+    let file = octasks.text(task, "loopFile")
+    if file.is_empty() {
+        let next = task.clone()
+        octasks.set(mut next, "state", .Null)
+        octasks.set(mut next, "enabled", .Bool(enabled))
+        let (_, saved, _) = task_save(config, queue, project, next, task, caller)?
+        return saved
+    }
+    if enabled == octasks.yes(task, "enabled") { return task }
+    task_reachable(std.path.parent(file) ?? "/")?
+    if enabled { task_reachable(path)? }
+    task_loop_may(config, path, file, octasks.text(task, "name"), enabled, caller)?
+    task_loop_set(config, queue, project, asked, enabled, true, caller)?
+}
+
+// Runs.
+
+priv fn task_hub_may(config: Access, project: str, id: str, caller: TaskCaller) needs { DispatchGate, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    if !caller.hub { return }
+    if task_standing(caller, .Null, octasks.Devices {}) is .Some(stop) { fail stop.clone() }
+    let task = task_find(task_list(config, project)?, id)
+    if task.is_null() { fail task_refused(404, "Task not found or disabled") }
+    if !task_devices(config).owns(task) { fail task_refused(409, "This task belongs to another machine") }
+}
+
+/// The answer of a run, or the refusal with what the app shows about it.
+priv fn task_start_now(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    given: str, asked: str, restore: bool, caller: TaskCaller) -> (std.json.Value, Option<(ServiceStop, std.json.Value)>)
+    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    fails { ServiceStop } {
+    let (project, _) = task_project(config, given)?
+    let id = octasks.trim(asked)
+    if id.is_empty() { fail task_refused(400, "taskId is required") }
+    task_hub_may(config, project, id, caller)?
+    let run = task_run_now(config, meta, pages, queue, project, id, restore, { => (try task_hub_may(config, project, id, caller)).is_ok() })?
+    if !run.ok { task_hub_may(config, project, id, caller)? }
+    if run.running || run.queued {
+        return (std.json.Value.Null, .Some((task_refused(409, if run.error.is_empty() { "Task already running" } else { run.error }),
+            octasks.fields([("busy", .Str(if run.queued { "queued" } else { "running" }))]))))
+    }
+    if run.skipped { fail task_refused(404, "Task not found or disabled") }
+    if run.status == "skipped" {
+        return (octasks.fields([("task", run.task.clone()), ("skipped", .Str(if run.error.is_empty() { "The check found nothing to do" } else { run.error }))]), .None)
+    }
+    if !run.ok {
+        let about = if run.task.is_null() { std.json.object().finish() } else { octasks.fields([("task", run.task.clone())]) }
+        return (std.json.Value.Null, .Some((task_refused(if run.code == 0 { 500 } else { run.code }, if run.error.is_empty() { "Task run failed" } else { run.error }), about)))
+    }
+    let pairs: Vec<(str, std.json.Value)> = [("task", run.task.clone()), ("sessionId", .Str(run.session.clone()))]
+    if !run.persist.trim().is_empty() { pairs.push(("persistError", .Str(run.persist.trim()))) }
+    if !run.folder.is_empty() { pairs.push(("directory", .Str(run.folder.clone()))) }
+    (octasks.fields(pairs), .None)
+}
+
+priv fn task_counts(config: Access) -> std.json.Value needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let out = std.json.object()
+    let chats = task_chats(config)
+    for (id, _) in task_scopes(config) {
+        let tasks = task_list(config, id) catch { ServiceStop { .. } => continue }
+        out.push(if id == chats { "openchamber:chats" } else { id.clone() }, .from_u64(tasks.len()))
+    }
+    out.finish()
+}
+
+// The routes.
+
+priv fn task_answer(status: u16, body: std.json.Value) -> http.Response { json(status, body.encode()) }
+
+priv fn task_problem(stop: ServiceStop, fallback: str) -> http.Response { if stop.status == 0 { problem(500, fallback) } else { problem(stop.status, stop.message) } }
+
+priv fn task_param(req: http.Request, at: u64) -> Option<str> {
+    let out = ""
+    std.enc.push_percent_decode(mut out, req.param(at) ?? "") ?? return .None
+    .Some(octasks.trim(out))
+}
+
+priv fn task_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
+    let route = req.route_id
+    if route == 408 { return task_answer(200, octasks.fields([("counts", task_counts(config))])) }
+    if route == 409 { return task_answer(200, queue.with_mutex { mut q => q.tasks.status() }) }
+    let project = task_param(req, 0) ?? return web_broken(400)
+    if project.is_empty() { return problem(400, "projectId is required") }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    provide { MarksGate() } {
+        let user = TaskCaller { user: true }
+        if route == 411 {
+            let tasks = task_list_now(config, queue, project) catch { stop => return task_problem(stop, "Failed to load scheduled tasks") }
+            return task_answer(200, octasks.fields([("tasks", octasks.list(tasks))]))
+        }
+        if route == 415 {
+            let task = octasks.get(body, "task")
+            if !task.is_object() && !task.is_array() { return problem(400, "task payload is required") }
+            let (tasks, saved, created) = task_save(config, queue, project, task, .Null, user) catch { stop => return task_problem(stop, stop.message) }
+            return task_answer(200, octasks.fields([("tasks", octasks.list(tasks)), ("task", saved), ("created", .Bool(created))]))
+        }
+        if route == 414 {
+            let candidates = octasks.get(body, "candidates")
+            if !candidates.is_array() || candidates.len() > 500 { return problem(400, "candidates must be an array of at most 500 entries") }
+            let id = if project == "openchamber:chats" { task_chats(config) } else { project.clone() }
+            return task_answer(200, octasks.fields([("eligible", octasks.list(task_eligible(config, id, octasks.rows(candidates))))]))
+        }
+        let id = task_param(req, 1) ?? return web_broken(400)
+        if id.is_empty() { return problem(400, "taskId is required") }
+        if route == 405 {
+            let tasks = task_remove(config, queue, project, id, user) catch { stop => return task_problem(stop, "Failed to delete scheduled task") }
+            return task_answer(200, octasks.fields([("tasks", octasks.list(tasks))]))
+        }
+        if route == 406 {
+            let tasks = task_loop_remove(config, queue, project, id) catch { stop => return task_problem(stop, "Failed to delete loop file") }
+            return task_answer(200, octasks.fields([("tasks", octasks.list(tasks))]))
+        }
+        if route == 412 {
+            let enabled = octasks.get(body, "enabled").as_bool() ?? return problem(400, "enabled must be a boolean")
+            let task = task_loop_set(config, queue, project, id, enabled, false, user) catch { stop => return task_problem(stop, "Failed to update loop file") }
+            return task_answer(200, octasks.fields([("task", task)]))
+        }
+        let (run, failed) = task_start_now(config, meta, pages, queue, project, id, true, user) catch { stop => return task_problem(stop, "Failed to run scheduled task") }
+        if failed is .Some((stop, about)) {
+            let out = octasks.fields([("error", .Str(stop.message.clone()))])
+            for key in ["task", "busy"] { octasks.set(mut out, key, octasks.get(about, key)) }
+            return task_answer(stop.status, out)
+        }
+        task_answer(200, octasks.patch(octasks.fields([("ok", .Bool(true))]), run))
+    }
+}
+
+// Agents and hubs.
+
+priv fn task_action(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    action: str, input: std.json.Value, context: str, hub: bool) -> std.json.Value
+    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    fails { ServiceStop } {
+    if action == "schedule.status" { return queue.with_mutex { mut q => q.tasks.status() } }
+    let id = octasks.text(input, "taskId")
+    if id.is_empty() && (action == "schedule.update" || action == "schedule.run" || action == "schedule.delete" || action == "schedule.toggle") {
+        fail task_refused(400, "taskId is required")
+    }
+    let project = task_scope(config, input, context)?
+    if hub { task_peer_fits(config, project, input)? }
+    let caller = TaskCaller { hub }
+    match action {
+        "schedule.list" => {
+            if !id.is_empty() && hub { return octasks.fields([("projectId", .Str(project)), ("taskId", .Str(id))]) }
+            let status = queue.with_mutex { mut q => q.tasks.status() }
+            octasks.fields([("scheduler", status), ("tasks", octasks.list(task_list_now(config, queue, project)?))])
+        },
+        "schedule.create" => {
+            let task = octasks.task_from(input) catch { octasks.Invalid { message } => fail task_refused(400, message) }
+            let (_, saved, created) = task_save(config, queue, project, task, .Null, caller)?
+            octasks.fields([("task", saved), ("created", .Bool(created))])
+        },
+        "schedule.update" => {
+            let old = task_find(task_list_now(config, queue, project)?, id)
+            if old.is_null() { fail task_refused(404, "Scheduled task not found: $id") }
+            let file = octasks.text(old, "loopFile")
+            if !file.is_empty() { fail task_refused(409, "This task comes from $file; change that file instead") }
+            let task = octasks.task_changed(old, input) catch { octasks.Invalid { message } => fail task_refused(400, message) }
+            let (_, saved, _) = task_save(config, queue, project, task, old, caller)?
+            octasks.fields([("task", saved), ("updated", .Bool(true))])
+        },
+        "schedule.run" => {
+            let (run, failed) = task_start_now(config, meta, pages, queue, project, id, false, caller)?
+            if failed is .Some((stop, _)) { fail stop.clone() }
+            run
+        },
+        "schedule.delete" => octasks.fields([("deleted", .Bool(true)), ("tasks", octasks.list(task_remove(config, queue, project, id, caller)?))]),
+        "schedule.toggle" => {
+            let disabled = octasks.get(input, "disabled").as_bool() ?? fail task_refused(400, "disabled is required for schedule.toggle")
+            let task = task_enable(config, queue, project, id, !disabled, caller)?
+            octasks.fields([("task", task.clone()), ("enabled", .Bool(octasks.yes(task, "enabled")))])
+        },
+        _ => fail task_refused(400, "Unknown action: $action"),
+    }
+}
+
+/// An action the way the channels of agents and hubs answer it.
+priv fn task_act(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    action: str, input: std.json.Value, context: str, hub: bool) -> ocdispatch.Reply
+    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
+    match try task_action(config, meta, pages, queue, action, input, context, hub) {
+        .Ok(data) => ocdispatch.Reply { status: 200, json: data.encode() },
+        .Err(stop) => timer_failure(occaller.Failure { status: if stop.status == 0 { 500 } else { stop.status }, message: task_message(stop), code: stop.code.clone() }),
+    }
+}
+
+// The call of a paired computer stays good while its connection and grant do.
+priv layer TaskPeerGate(config: Access, req: http.Request, call: occaller.Call, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, reader: std.sync.Mutex<ocsettings.Reader>): DispatchGate
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn current() -> bool { call_live(pages, meta) && peer_gate(req, call, config, reader).is_none() }
+}
+
+priv fn task_control(req: http.Request, call: occaller.Call, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reader: std.sync.Mutex<ocsettings.Reader>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { ocpairing.Native, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
+    let hub = call.caller is .Hub(_)
+    provide { TaskPeerGate(config, req, call, meta, pages, reader) } {
+        call_reply(dispatch_finish(call, task_act(config, meta, pages, queue, call.action, call.input, call.directory, hub)))
+    }
+}
+
+priv fn task_meta() -> http.RequestMeta { http.RequestMeta { request_id: OWN_WORK, conn_id: http.ConnId { slot: 1, gen: 1 }, route_id: 413 } }
+
+priv fn task_agent_turn(config: Access, call: occaller.Call, env: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, repo: std.sync.Mutex<RepoOwner>, context: str) -> ocdispatch.Reply
+    needs { DispatchGate, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random,
+        http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna } {
+    provide { LiveTrees(config, config.options.home, env.clone(), task_meta(), pages, repo) } {
+        task_act(config, task_meta(), pages, queue, call.action, call.input, context, false)
+    }
+}
+
+priv fn task_lane_turn(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, repo: std.sync.Mutex<RepoOwner>, clean: bool)
+    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random,
+        http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna } {
+    provide { LiveTrees(config, config.options.home, env.clone(), task_meta(), pages, repo) } {
+        if clean { task_clean(config, queue) } else { task_work(config, task_meta(), pages, queue) }
+    }
+}
+
+// An agent of this machine asks through the private channel of OpenCode.
+priv fn task_agent(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> ocdispatch.Reply
+    needs { ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, std.sys.Env, DispatchGate, FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna } {
+    let repo: std.sync.Mutex<RepoOwner> = std.sync.Mutex.new(RepoOwner {})
+    defer { let _ = std.sync.Mutex.into_inner(move repo) }
+    let row = service_session(config, call.session) catch { ServiceStop { .. } => .Null }
+    let context = field_text(queue_value(row, "location"), "directory")
+    let env = tree_host_env()
+    task_agent_turn(config, call, env, pages, queue, repo, context)
+}
+
+/// Whether this server runs the schedule of its profile.
+priv fn task_runs_here(config: Access) -> bool {
+    config.writer_pin.path == "schedule.lock" && schedule_core(config) && config.supervised.is_none() && config.satellite.is_empty() && config.move_session.is_empty()
+}
+
+/// One of the workers that run due tasks. `clean` removes worktrees instead.
+priv fn task_lane(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    ready: std.sync.Channel<u8>, clean: bool)
+    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna } {
+    let repo: std.sync.Mutex<RepoOwner> = std.sync.Mutex.new(RepoOwner {})
+    defer { let _ = std.sync.Mutex.into_inner(move repo) }
+    loop {
+        let _ = ready.recv() ?? break
+        if queue.with_mutex({ mut q => q.stopped }) { break }
+        task_lane_turn(config, env, pages, queue, repo, clean)
+    }
+}
+
+priv fn task_tick(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>, sweep: std.sync.Channel<u8>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if !task_runs_here(config) { return }
+    task_start(config, queue)
+    let wall = machine_time()
+    let clock = task_clock()
+    let (busy, dirty) = queue.with_mutex { mut q => (q.tasks.tick(wall, clock) || queue_has_results(q), !q.tasks.cleanups.is_empty()) }
+    if busy { for _ in 0..TASK_LANES { let _ = ready.try_send(1) } }
+    if dirty { for _ in 0..TASK_SWEEPS { let _ = sweep.try_send(1) } }
+}
+
+priv const TASK_LANES: u64 = 8
+priv const TASK_SWEEPS: u64 = 3
+
+priv fn task_lanes(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    ready: std.sync.Channel<u8>, sweep: std.sync.Channel<u8>)
+    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, occlassify.Resolver, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna, std.tasks.Tasks } {
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..TASK_LANES { tasks.push_linear(fork { task_lane(config, env, pages, queue, ready, false) }) }
+        for _ in 0..TASK_SWEEPS { tasks.push_linear(fork { task_lane(config, env, pages, queue, sweep, true) }) }
+        tasks.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
+    }
+}

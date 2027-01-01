@@ -20,10 +20,11 @@ priv fn local_agent_watch(config:Access,call:occaller.Call,db:std.sync.Mutex<Vec
 
 priv fn local_agent_timer(config:Access,call:occaller.Call,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,usage:std.json.Value) -> ocdispatch.Reply
-    needs { std.sys.Env, ModelCollation,GuestWait,IndexProcess,std.sys.Process,ocrepo.Native,FetchNative,DispatchGate,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,ocorchestrator.Native,
+    needs { ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, std.sys.Env, ModelCollation,GuestWait,IndexProcess,std.sys.Process,ocrepo.Native,FetchNative,DispatchGate,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,ocorchestrator.Native,
         DesktopChannel,PushDisk,ocsatellite.Native,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots } {
     let denied = dispatch_failure(403,"Local project access required")
     if config.writer_pin.path != "schedule.lock" || !dispatch_allowed(config) { return denied }
+    if call.action.starts_with("schedule.") { return agent_schedule(config, call, pages, queue) }
     let project = timer_project(config) ?? return denied
     if call.action.starts_with("watch.") {
         let db = orchestrator(config)
@@ -39,33 +40,30 @@ priv fn local_agent_timer(config:Access,call:occaller.Call,pages:std.sync.Shared
     if call.action.starts_with("wait.") {
         return provide { LivePullForge } { local_agent_wait(config,project,call,pages,queue) }
     }
-    let id = field_text(call.input,"taskId").trim()
-    if id.is_empty() && call.action != "schedule.create" && call.action != "schedule.list" {
-        return dispatch_failure(400,"taskId is required")
-    }
-    let target = queue_value(call.input,"target")
+    denied
+}
+
+priv fn agent_schedule(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> ocdispatch.Reply
+    needs { ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, std.sys.Env, ModelCollation, ocorchestrator.Native, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna,
+        DesktopChannel, PushDisk, ocsatellite.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     match occaller.target(call.input) {
-        .Err(reason) => return dispatch_failure(400,reason.clone()),
-        .Ok(.Node(node)) => return match agent_machine_action(config,call,node) {
-            .Ok(data) => ocdispatch.Reply { status:200,json:data.encode() },
+        .Err(reason) => return dispatch_failure(400, reason.clone()),
+        .Ok(.Node(node)) => return match agent_machine_action(config, call, node) {
+            .Ok(data) => ocdispatch.Reply { status: 200, json: data.encode() },
             .Err(reason) => timer_failure(reason),
         },
         _ => {},
     }
-    let selected = match timer_identity(config,call.input) {
-        .Ok(value) => value,
-        .Err(reason) => {
-            if reason.code != "task_not_found" || !target.is_null() { return timer_failure(reason) }
-            return timer_remote(config,call,timer_failure(reason))
-        },
-    }
     let local = call.clone()
     if call.action == "schedule.create" && timer_default_candidate(call.input) {
-        let session = dispatch_session(config,call.session,call.action) ?? return denied
-        let owner = timer_check_owner(config,session,call.session) ?? return dispatch_failure(503,"Session ownership unavailable")
-        if owner { local.input = lead_merge(call.input,squad_fields([("targetSessionId",.Str(call.session.clone()))])) }
+        let session = dispatch_session(config, call.session, call.action) ?? return dispatch_failure(403, "Local project access required")
+        let owner = timer_check_owner(config, session, call.session) ?? return dispatch_failure(503, "Session ownership unavailable")
+        if owner { local.input = lead_merge(call.input, squad_fields([("targetSessionId", .Str(call.session.clone()))])) }
     }
-    timer_agent_action(selected,local,queue)
+    let reply = task_agent(config, local, pages, queue)
+    let unknown = field_text(std.json.Value.parse(reply.json) ?? .Null, "code") == "task_not_found"
+    if unknown && queue_value(call.input, "target").is_null() { return timer_remote(config, call, reply) }
+    reply
 }
 
 priv fn local_agent_wait(config:Access,project:str,call:occaller.Call,pages:std.sync.Shared<std.sync.Mutex<Pages>>,

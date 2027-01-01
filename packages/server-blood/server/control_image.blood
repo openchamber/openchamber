@@ -27,14 +27,13 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
         }
         return control_service(call, launch, meta, pages, writes, queue, hub_id, label)
     }
+    if call.action.starts_with("schedule.") { return task_control(req, call, launch, meta, pages, reader, queue) }
     let config = control_scoped(launch, call)
     if meta.route_id == 182 && call.action == "machines.list" && !(call.input.get("target") ?? .Null).is_null() {
         return call_error(call, 400, "machines.list does not take target")
     }
     let dir = field_text(call.input, "directory").trim()
     let project = field_text(call.input, "projectId").trim()
-    let timed = (meta.route_id == 182 || meta.route_id == 183) && (call.action == "schedule.list" || call.action == "schedule.run" || timer_edit(call.action))
-    let local_timer = timed && meta.route_id == 182 && field_text(queue_value(call.input,"target"),"kind") == "local"
     if meta.route_id == 182 && call.action.starts_with("knowledge.") && !dir.is_empty() && !project.is_empty() {
         return call_error(call, 400, "Provide only one of projectId or directory")
     }
@@ -43,8 +42,8 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
     }
     // A browser works for any folder, and a capture may name where its picture goes.
     let anywhere = meta.route_id == 182 && call.action.starts_with("browser.") && !folder_fixed(config)
-    if !anywhere && (!dir.is_empty() && dir != config.root && !(timed && timer_directory(config,dir))) || !anywhere && (!call.directory.is_empty() && call.directory != config.root) ||
-        (!local_timer && !(call.input.get("target") ?? .Null).is_null()) { return call_error(call, 403, "Directory not authorized") }
+    if !anywhere && (!dir.is_empty() && dir != config.root) || !anywhere && (!call.directory.is_empty() && call.directory != config.root) ||
+        !(call.input.get("target") ?? .Null).is_null() { return call_error(call, 403, "Directory not authorized") }
     if !dir.is_empty() && !project.is_empty() { return call_error(call, 400, "Provide only one of projectId or directory") }
     if call.caller is .Hub(_) && call.action == "lead.board" {
         return call_error(call, 400, "lead.board shows the work of the session that calls it, so it needs a calling session")
@@ -97,14 +96,6 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
     if meta.route_id == 182 && call.action == "machines.list" {
         return control_machines(call, meta, config, pages, reader)
     }
-    let schedule = timed || meta.route_id == 182 && call.action == "schedule.status"
-    let paired_timer = meta.route_id == 183 && call.caller is .Hub(_)
-    // The timer routes require a browser session or desktop origin. Control
-    // does not accept desktop origin, so a bearer alone is insufficient.
-    if schedule && ((!paired_timer && (!(call.caller is .Human(_)) || !config.web_session)) ||
-        !(config.managed || (schedule_core(config) && !paired_timer)) || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty()) {
-        return call_error(call, 403, "Local owner required")
-    }
     if meta.route_id == 182 && call.action.starts_with("knowledge.") {
         return writes.with { mut _guard =>
             reader.with { mut _settings => control_knowledge(call,config,meta,pages) }
@@ -125,7 +116,7 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
     let usage = meta.route_id == 182 && call.action == "usage.read"
     let browser = call.action.starts_with("browser.") && meta.route_id == 182
     let image = call.action == "image.generate" && meta.route_id == 182
-    if !usage && !schedule && !image && !browser && !reads.contains(call.action) {
+    if !usage && !image && !browser && !reads.contains(call.action) {
         return call_error(call, 501, "Action unavailable on this server: ${call.action}")
     }
     if !valid_profile(config) { return call_error(call, 503, "Private profile unavailable") }
@@ -152,7 +143,6 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
         listing.push("projects", project_rows(doc, config.root, chats_root(config)))
         return call_data(call, listing.finish())
     }
-    if schedule { return timer_control(req,call,meta,config,pages,reader,queue) }
     let projects = call_projects(doc, config.root)
     if !project.is_empty() {
         let .Some(entry) = projects.at_view(0) else { return call_error(call, 404, "Project not found: $project") }

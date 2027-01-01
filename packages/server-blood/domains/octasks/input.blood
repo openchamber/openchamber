@@ -1,0 +1,226 @@
+namespace octasks
+
+// What an agent or a hub says about a task, turned into the form the task
+// store takes. See openchamber-control/schedule-input.ts of the old server.
+
+priv fn named(v: std.json.Value, key: str) -> bool { v.get_view(key).is_some() }
+
+priv fn refuse(message: str) -> Invalid { Invalid { message: message.clone() } }
+
+priv fn whole_model(given: std.json.Value, mut execution: std.json.Value) fails { Invalid } {
+    let model = text(given, "model")
+    if model.is_empty() { fail refuse("model is required") }
+    let cut = std.text.find(model, "/") ?? 0
+    if cut == 0 || cut == model.len() - 1 { fail refuse("model must be in provider/model format") }
+    set(mut execution, "providerID", .Str(model[0..cut].clone()))
+    set(mut execution, "modelID", .Str(model[cut + 1..model.len()].clone()))
+}
+
+// Number.parseInt of one weekday.
+priv fn weekday(raw: str) -> Option<u64> {
+    let s = trim(raw)
+    let at: u64 = if s.starts_with("+") { 1 } else { 0 }
+    let n: u64 = 0
+    let from = at
+    while at < s.len() && s.byte(at) >= 48 && s.byte(at) <= 57 {
+        n = n * 10 + (s.byte(at) - 48).to_u64()
+        if n > 6 { return .None }
+        at += 1
+    }
+    if at == from { .None } else { .Some(n) }
+}
+
+priv fn weekdays(raw: str) -> std.json.Value fails { Invalid } {
+    let days: Vec<u64> = []
+    for part in raw.split(",") {
+        let day = weekday(part) ?? fail refuse("weekly must contain weekdays from 0 to 6")
+        if !days.contains(day) { days.push(day) }
+    }
+    days.sort()
+    let out: Vec<std.json.Value> = []
+    for day in days { out.push(.from_u64(day)) }
+    list(out)
+}
+
+priv fn plan(daily: str, weekly: str, once: str, cron: str, zone: str, time: str) -> std.json.Value fails { Invalid } {
+    let count: u64 = 0
+    if !daily.is_empty() { count += 1 }
+    if !weekly.is_empty() { count += 1 }
+    if !once.is_empty() { count += 1 }
+    if !cron.is_empty() { count += 1 }
+    if count != 1 { fail refuse("Provide exactly one of daily, weekly, once, or cron") }
+    let pairs: Vec<(str, std.json.Value)> = []
+    if !daily.is_empty() {
+        pairs.push(("kind", .Str("daily")))
+        pairs.push(("times", list([.Str(daily.clone())])))
+    } else if !weekly.is_empty() {
+        if time.is_empty() { fail refuse("time is required with weekly") }
+        pairs.push(("kind", .Str("weekly")))
+        pairs.push(("weekdays", weekdays(weekly)?))
+        pairs.push(("times", list([.Str(time.clone())])))
+    } else if !once.is_empty() {
+        if time.is_empty() { fail refuse("time is required with once") }
+        pairs.push(("kind", .Str("once")))
+        pairs.push(("date", .Str(once.clone())))
+        pairs.push(("time", .Str(time.clone())))
+    } else {
+        pairs.push(("kind", .Str("cron")))
+        pairs.push(("cron", .Str(cron.clone())))
+    }
+    if !zone.is_empty() { pairs.push(("timezone", .Str(zone.clone()))) }
+    fields(pairs)
+}
+
+priv fn permission_fits(given: std.json.Value, target: str) fails { Invalid } {
+    if named(given, "check") && !get(given, "check").is_null() && !get(given, "check").is_str() { fail refuse("check must be a string") }
+    if named(given, "checkOnChange") && !get(given, "checkOnChange").is_bool() { fail refuse("checkOnChange must be a boolean") }
+    if named(given, "permissionAutoAccept") && !get(given, "permissionAutoAccept").is_bool() { fail refuse("permissionAutoAccept must be a boolean") }
+    if yes(given, "permissionAutoAccept") && !target.is_empty() {
+        fail refuse("permissionAutoAccept applies to new task sessions; an existing-session target keeps its own permission mode")
+    }
+}
+
+priv fn worktree_fits(given: std.json.Value, target: str) fails { Invalid } {
+    for key in ["runInWorktree", "cleanupWorktree"] {
+        if named(given, key) && !get(given, key).is_bool() { fail refuse("$key must be a boolean") }
+    }
+    let branch = get(given, "baseBranch")
+    if !branch.is_null() && branch != .Str("") && text(given, "baseBranch").is_empty() {
+        fail refuse("baseBranch must be a branch name, or empty to clear it")
+    }
+    if (yes(given, "runInWorktree") || get(given, "cleanupWorktree") == .Bool(false) || !text(given, "baseBranch").is_empty()) && !target.is_empty() {
+        fail refuse("runInWorktree, baseBranch and cleanupWorktree are not compatible with an existing session")
+    }
+}
+
+priv fn budget_fits(given: std.json.Value) fails { Invalid } {
+    let n = get(given, "goalTokenBudget").as_f64() ?? 0.0
+    if n < 1000.0 || n > 100000000.0 || n.to_u64().to_f64() != n { fail refuse("goalTokenBudget must be from 1000 to 100000000") }
+}
+
+pub fn task_from(given: std.json.Value) -> std.json.Value fails { Invalid } {
+    let name = text(given, "name")
+    let prompt = text(given, "prompt")
+    if name.is_empty() { fail refuse("name is required") }
+    if prompt.is_empty() { fail refuse("prompt is required") }
+    let target = text(given, "targetSessionId")
+    let agent = text(given, "agent")
+    let execution = fields([("prompt", .Str(prompt))])
+    if !target.is_empty() && !named(given, "model") { set(mut execution, "useDefaults", .Bool(agent.is_empty())) }
+    else { whole_model(given, mut execution)? }
+    if named(given, "goalTokenBudget") {
+        if !yes(given, "goal") { fail refuse("goalTokenBudget requires goal") }
+        budget_fits(given)?
+    }
+    worktree_fits(given, target)?
+    let schedule = plan(text(given, "daily"), text(given, "weekly"), text(given, "once"), text(given, "cron"), text(given, "timezone"), text(given, "time"))?
+    let check = text(given, "check")
+    if !agent.is_empty() { set(mut execution, "agent", .Str(agent)) }
+    if !check.is_empty() { set(mut execution, "check", .Str(check.clone())) }
+    if yes(given, "checkOnChange") || !check.is_empty() && !named(given, "checkOnChange") {
+        if check.is_empty() { fail refuse("checkOnChange requires check") }
+        set(mut execution, "checkOnChange", .Bool(true))
+    }
+    let variant = text(given, "variant")
+    if !variant.is_empty() { set(mut execution, "variant", .Str(variant)) }
+    if yes(given, "goal") { set(mut execution, "goalEnabled", .Bool(true)) }
+    if named(given, "goalTokenBudget") { set(mut execution, "goalTokenBudget", get(given, "goalTokenBudget")) }
+    permission_fits(given, target)?
+    if yes(given, "permissionAutoAccept") { set(mut execution, "permissionAutoAccept", .Bool(true)) }
+    let out = fields([("name", .Str(name)), ("enabled", .Bool(!yes(given, "disabled"))), ("schedule", schedule), ("execution", execution)])
+    if named(given, "targetSessionId") { set_null(mut out, "targetSessionId", if target.is_empty() { get(given, "targetSessionId") } else { .Str(target) }) }
+    if yes(given, "runInWorktree") { set(mut out, "runInWorktree", .Bool(true)) }
+    if get(given, "cleanupWorktree") == .Bool(false) { set(mut out, "cleanupWorktree", .Bool(false)) }
+    let branch = text(given, "baseBranch")
+    if !branch.is_empty() { set(mut out, "baseBranch", .Str(branch)) }
+    out
+}
+
+/// `Invalid` carries a refusal. A task that a loop file manages is refused
+/// before this.
+pub fn task_changed(old: std.json.Value, given: std.json.Value) -> std.json.Value fails { Invalid } {
+    let execution = get(old, "execution")
+    let target = if named(given, "targetSessionId") { get(given, "targetSessionId") } else { get(old, "targetSessionId") }
+    let into = !target.is_null() && target != .Str("") && target != .Bool(false)
+    if named(given, "prompt") {
+        if text(given, "prompt").is_empty() { fail refuse("prompt cannot be empty") }
+        set(mut execution, "prompt", .Str(text(given, "prompt")))
+    }
+    if named(given, "model") {
+        set(mut execution, "variant", .Null)
+        if get(given, "model") == .Str("") && into {
+            set(mut execution, "providerID", .Null)
+            set(mut execution, "modelID", .Null)
+            set(mut execution, "useDefaults", .Bool(text(execution, "agent").is_empty()))
+        } else {
+            whole_model(given, mut execution)?
+            set(mut execution, "useDefaults", .Null)
+        }
+    }
+    for key in ["variant", "agent", "check"] {
+        if !named(given, key) { continue }
+        let value = text(given, key)
+        set(mut execution, key, if value.is_empty() { .Null } else { .Str(value.clone()) })
+        if key == "agent" && !value.is_empty() && (!text(given, "targetSessionId").is_empty() || !text(old, "targetSessionId").is_empty()) {
+            set(mut execution, "useDefaults", .Null)
+        }
+    }
+    if get(given, "goal").is_bool() {
+        if yes(given, "goal") { set(mut execution, "goalEnabled", .Bool(true)) } else {
+            set(mut execution, "goalEnabled", .Null)
+            set(mut execution, "goalTokenBudget", .Null)
+        }
+    }
+    let chat = trim(target.as_str() ?? "")
+    permission_fits(given, chat)?
+    let check = text(execution, "check")
+    if yes(given, "checkOnChange") && check.is_empty() { fail refuse("checkOnChange requires check") }
+    if yes(given, "checkOnChange") || !check.is_empty() && text(get(old, "execution"), "check").is_empty() && !named(given, "checkOnChange") {
+        set(mut execution, "checkOnChange", .Bool(true))
+    } else if get(given, "checkOnChange") == .Bool(false) || check.is_empty() { set(mut execution, "checkOnChange", .Null) }
+    if get(given, "permissionAutoAccept").is_bool() {
+        set(mut execution, "permissionAutoAccept", if yes(given, "permissionAutoAccept") { .Bool(true) } else { .Null })
+    }
+    if named(given, "goalTokenBudget") {
+        if !yes(execution, "goalEnabled") { fail refuse("goalTokenBudget requires goal") }
+        budget_fits(given)?
+        set(mut execution, "goalTokenBudget", get(given, "goalTokenBudget"))
+    }
+    let name = text(old, "name")
+    if named(given, "name") {
+        name = text(given, "name")
+        if name.is_empty() { fail refuse("name cannot be empty") }
+    }
+    let chosen: Vec<str> = []
+    for key in ["daily", "weekly", "once", "cron"] { if named(given, key) { chosen.push(key.clone()) } }
+    if chosen.len() > 1 || chosen.len() == 1 && text(given, chosen[0]).is_empty() {
+        fail refuse("Provide exactly one nonempty daily, weekly, once, or cron selector")
+    }
+    let schedule = get(old, "schedule")
+    let times = rows(get(schedule, "times"))
+    if chosen.len() == 1 {
+        let zone = text(if get(given, "timezone").is_null() { schedule } else { given }, "timezone")
+        let time = if !get(given, "time").is_null() { text(given, "time") } else if kind(old) == "once" { text(schedule, "time") }
+            else if kind(old) != "cron" && times.len() == 1 { trim(times[0].as_str() ?? "") } else { "" }
+        schedule = plan(text(given, "daily"), text(given, "weekly"), text(given, "once"), text(given, "cron"), zone, time)?
+    } else if !text(given, "timezone").is_empty() { set(mut schedule, "timezone", .Str(text(given, "timezone"))) }
+    if named(given, "time") {
+        let time = text(given, "time")
+        if !clock(time) || time.len() != 5 { fail refuse("time must be HH:mm") }
+        let sort = text(schedule, "kind")
+        if sort == "once" { set(mut schedule, "time", .Str(time)) }
+        else if sort == "weekly" && rows(get(schedule, "times")).len() == 1 { set(mut schedule, "times", list([.Str(time)])) }
+        else { fail refuse("time requires a once or single-time weekly schedule; provide an explicit schedule to replace other schedules") }
+    }
+    worktree_fits(given, chat)?
+    let out = fields([("id", get(old, "id")), ("name", .Str(name)),
+        ("enabled", if get(given, "disabled").is_bool() { .Bool(!yes(given, "disabled")) } else { get(old, "enabled") }),
+        ("schedule", schedule), ("execution", execution)])
+    if named(given, "targetSessionId") || !target.is_null() { set_null(mut out, "targetSessionId", target) }
+    for key in ["runInWorktree", "cleanupWorktree"] { if named(given, key) { set(mut out, key, get(given, key)) } }
+    if named(given, "baseBranch") {
+        let branch = text(given, "baseBranch")
+        set_null(mut out, "baseBranch", if branch.is_empty() { .Null } else { .Str(branch) })
+    }
+    out
+}

@@ -54,6 +54,10 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     defer quota_ready.release()
     let agent_quota = std.sync.Mutex.new(ocquota.Registry.new())
     defer { let _ = agent_quota.into_inner() }
+    let task_ready = std.sync.Channel.new<u8>(16)
+    defer task_ready.release()
+    let task_sweep = std.sync.Channel.new<u8>(4)
+    defer task_sweep.release()
     let machines_ready = std.sync.Channel.new<u8>(1)
     defer machines_ready.release()
     // Taken before any request can start a run. A later time would make the
@@ -289,9 +293,9 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                     local_squad_tick(config,pages,queue,mut squads)
                 }
             }
+            let scheduled = fork { task_lanes(config, tree_env, pages, queue, task_ready, task_sweep) }
             let dispatch = fork {
                 let next = boot
-                let away:Vec<str> = []
                 while !queue.with_mutex({ mut q => q.stopped }) {
                     queue_tick(config, queue,pages)
                     if config.writer_pin.path == "schedule.lock" && machine_time() >= next {
@@ -301,7 +305,8 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                         }
                         let _ = pull_ready.try_send(1)
                         if config.local_guests { let _ = guest_ready.try_send(1) }
-                        local_timer_pass(config,pages,queue,boot,mut away)
+                        local_timer_pass(config,pages,queue)
+                        task_tick(config, queue, task_ready, task_sweep)
                         if queue.with_mutex({ mut q => q.team_due <= machine_time() }) {
                             let _ = quota_ready.try_send(1)
                         }
@@ -343,6 +348,8 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 links.with_mutex { mut owner => children_stop(mut owner) }
                 queue.with_mutex { mut q => queue_stop(mut q) }
                 cron_ready.close()
+                task_ready.close()
+                task_sweep.close()
                 pull_ready.close()
                 guest_ready.close()
                 squad_ready.close()
@@ -412,6 +419,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 std.tasks.Task.join_ok<()>(move trees)
                 std.tasks.Task.join_ok<()>(move inside)
                 std.tasks.Task.join_ok<()>(move renames)
+                std.tasks.Task.join_ok<()>(move scheduled)
                 std.tasks.Task.join_ok<()>(move workers)
                 std.tasks.Task.join_ok<()>(move downloads)
                 std.tasks.Task.join_ok<()>(move running)

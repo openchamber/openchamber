@@ -279,7 +279,9 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             (meta.route_id >= 630 && meta.route_id <= 646) || (meta.route_id >= 2660 && meta.route_id <= 2665) {
             if image_request(req, meta, config, pages, account_turn, reader) is .Some(answer) { return answer }
         }
-        if meta.route_id == 413 { return .Reply(local_manual(req,meta,config,pages,queue)) }
+        if task_route(meta.route_id) {
+            provide { LiveTrees(config, home, scm_env.clone(), meta, pages, repo) } { return .Reply(task_request(req, meta, config, pages, queue)) }
+        }
         if meta.route_id == NODE_PREVIEW { return .Reply(node_preview_request(req,meta,config,pages)) }
         if node_preview_away(req) { return .Reply(node_preview_servers(req,config)) }
         if meta.route_id == 831 { return .Reply(preview_http(pages,config,meta)) }

@@ -1,8 +1,11 @@
 namespace server
 
 priv fn local_timer_route(route:u32) -> bool {
-    (route >= 310 && route <= 313) || (route >= 405 && route <= 415 && route != 407)
+    (route >= 310 && route <= 313) || route == 410
 }
+
+// The addresses of scheduled tasks. A paired device or computer may use them like the rest of the chats.
+priv fn task_route(route: u32) -> bool { route == 405 || route == 406 || route == 408 || route == 409 || (route >= 411 && route <= 415) }
 
 // A connected OpenCode runs tasks and waits like one this server started.
 // Only the profile's writer lock decides which server owns them.

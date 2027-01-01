@@ -175,7 +175,7 @@ priv fn duplex_dispatch(config:Access, child:ocinvocation.Child, frame:ocinvocat
     registry:std.sync.Shared<std.sync.Mutex<Executions>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,quota:std.sync.Mutex<ocquota.Registry>,answers:std.sync.Mutex<AnswerOwner>,
     transfer:std.sync.Mutex<Option<AgentTransfer>>,children:std.sync.Mutex<Vec<ocprocess.Child>>,reg:octerminal.Registry) -> str
-    needs { std.sys.Env, LaunchImage, GuestWait, ocpairing.Native, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, DuplexIO, AutomationVM, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna,
+    needs { ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, std.sys.Env, LaunchImage, GuestWait, ocpairing.Native, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, DuplexIO, AutomationVM, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna,
         DesktopChannel, PushDisk, ocsatellite.Native, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     let scoped = config.clone()
     let workflow = frame.tool == "openchamber_workflow" && field_text(frame.input,"action") == "workflow.run"
@@ -214,7 +214,7 @@ priv fn duplex_invoke(config:Access, child:ocinvocation.Child, frame:ocinvocatio
     registry:std.sync.Shared<std.sync.Mutex<Executions>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,quota:std.sync.Mutex<ocquota.Registry>,answers:std.sync.Mutex<AnswerOwner>,
     transfer:std.sync.Mutex<Option<AgentTransfer>>,reg:octerminal.Registry) -> str
-    needs { std.sys.Env, LaunchImage, GuestWait, ocpairing.Native, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, ExecuteSource, AutomationVM, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna,
+    needs { ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, std.sys.Env, LaunchImage, GuestWait, ocpairing.Native, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, ExecuteSource, AutomationVM, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna,
         DesktopChannel, PushDisk, ocsatellite.Native, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     let denied = r#"{"schemaVersion":1,"ok":false,"error":{"message":"This session cannot perform this action."}}"#
     let token = duplex_token(registry,child)
@@ -270,7 +270,7 @@ priv fn duplex_reply(epoch:u64,reply:str) -> bool needs { DuplexIO,std.sys.Clock
 priv fn duplex_serve(config:Access,children:std.sync.Mutex<Vec<ocprocess.Child>>,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,quota:std.sync.Mutex<ocquota.Registry>,answers:std.sync.Mutex<AnswerOwner>,reg:octerminal.Registry,
     jobs:std.sync.Channel<SecretJob>,runs:std.sync.Mutex<SecretRuns>)
-    needs { std.sys.Env, LaunchImage,GuestWait,ocpairing.Native,IndexProcess,std.sys.Process,ocrepo.Native,FetchNative,DuplexIO,AutomationVM,ModelCollation,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,
+    needs { ocgitrefs.Locks, occlassify.Resolver, ProjectFiles, std.sys.Env, LaunchImage,GuestWait,ocpairing.Native,IndexProcess,std.sys.Process,ocrepo.Native,FetchNative,DuplexIO,AutomationVM,ModelCollation,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,
         DesktopChannel,PushDisk,ocsatellite.Native,ocorchestrator.Native,ocsquad.Files,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots } {
     if !config.managed || !managed_tool_host(config) { return }
     defer pages.with_mutex { mut p => p.pull_channel = PullChannel {} }

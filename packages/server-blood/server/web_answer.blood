@@ -414,12 +414,12 @@ priv fn web_json(route: u32) -> bool {
 // Queue, drafts, folders, goals, notes, control and the actions on chats.
 priv fn chat_json(id: u32) -> bool {
     (id >= 52 && id <= 53) || id == 55 || id == 61 || (id >= 111 && id <= 113) || id == 115 || id == 172 || id == 179 ||
-        id == 182 || id == 183 || (id >= 292 && id <= 294) || id == 296 || (id >= 301 && id <= 308) || id == 1743 || id == 1744
+        (id >= 412 && id <= 415) || id == 182 || id == 183 || (id >= 292 && id <= 294) || id == 296 || (id >= 301 && id <= 308) || id == 1743 || id == 1744
 }
 
 // The same group with its reads. A paired computer may use all of it.
 priv fn chat_group(id: u32) -> bool {
-    chat_json(id) || event_socket(id) || (id >= 51 && id <= 57) || (id >= 70 && id <= 73) || id == 100 || (id >= 110 && id <= 117) ||
+    chat_json(id) || task_route(id) || event_socket(id) || (id >= 51 && id <= 57) || (id >= 70 && id <= 73) || id == 100 || (id >= 110 && id <= 117) ||
         id == 130 || id == 148 || id == 171 || (id >= 178 && id <= 180) || (id >= 290 && id <= 298) || id == 300
 }
 

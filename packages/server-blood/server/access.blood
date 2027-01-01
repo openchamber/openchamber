@@ -283,7 +283,7 @@ priv fn encoded_absolute(header: str) -> bool {
 priv fn desktop_request(route: u32) -> bool {
     if route == 1740 || route == 1797 { return true }
     if route == 831 || route == 832 { return true }
-    route == 1 || route == 3 || route == 14 || (SETTINGS_SAVE && route == 851) || route == 48 || route == 149 || local_timer_route(route) || (route >= 441 && route <= 447) || voice_download_route(route)
+    route == 1 || route == 3 || route == 14 || (SETTINGS_SAVE && route == 851) || route == 48 || route == 149 || local_timer_route(route) || task_route(route) || (route >= 441 && route <= 447) || voice_download_route(route)
 }
 
 priv fn authorized(fields: http.ClientHeaders, token: str) -> bool {

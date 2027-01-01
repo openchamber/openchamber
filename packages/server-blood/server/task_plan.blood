@@ -25,8 +25,8 @@ priv fn task_process(pid: u64) -> TaskOwner needs { std.sys.Fs } {
     let end = line.len()
     while end > 0 && line.byte(end - 1) != 41 { end -= 1 }
     let parts: Vec<str> = []
-    for part in line[end..line.len()].trim().split(" ") { if !part.is_empty() { parts.push(part) } }
-    if boot.len() != 36 || parts.len() < 20 || std.num.parse_u64(parts[19]).is_err() { return .Unknown }
+    for part in line[end..line.len()].trim().split(" ") { if !part.is_empty() { parts.push(part.clone()) } }
+    if boot.len() != 36 || parts.len() < 20 || (std.num.parse_u64(parts[19]) ?? 0) == 0 { return .Unknown }
     .Alive("linux:$boot:${parts[19]}")
 }
 
@@ -42,7 +42,7 @@ priv fn task_own_process() -> std.json.Value needs { std.sys.Fs } {
 priv fn task_away(folder: str) -> bool needs { std.sys.Fs } {
     if folder.is_empty() { return false }
     let _ = std.sys.Fs.stat(folder) catch {
-        std.sys.IoError { kind, .. } => return !(kind is .NotFound || kind is .NotDir || kind is .PermissionDenied || kind is .InvalidInput),
+        std.sys.IoError { kind, .. } => return !(kind is .NotFound || kind is .NotDir || kind is .Denied),
     }
     false
 }
@@ -109,7 +109,7 @@ priv fn task_loop_files(config: Access, project: str) -> Option<Vec<octasks.Loop
         if up == at { break }
         at = up
     }
-    if !seen.contains(tree_real(personal)) { roots.insert(0, (personal.clone(), true)) }
+    if !seen.contains(tree_real(personal)) { let _ = try roots.insert(0, (personal.clone(), true)) }
     let out: Vec<octasks.LoopFile> = []
     for (root, own) in roots {
         if task_away(root) { return .None }
@@ -123,7 +123,7 @@ priv fn task_loop_files(config: Access, project: str) -> Option<Vec<octasks.Loop
             let file = "$root/$name"
             // A project inside the home can hold the personal folder too.
             let (imported, held) = if root == personal { task_loop_held(file) } else { (false, false) }
-            let text: Option<str> = if std.sys.Fs.read_text(file) is .Ok(raw) { .Some(raw) } else { .None }
+            let text: Option<str> = try std.sys.Fs.read_text(file)
             out.push(octasks.LoopFile { path: file, personal: own, markdown: text, imported, held })
         }
     }
@@ -134,7 +134,7 @@ priv fn task_loop_approved(config: Access, project: str, file: str, check: str) 
     if file.starts_with("${task_loop_root(config)}/") {
         let (_, held) = task_loop_held(file)
         if held { return false }
-        if std.path.parent(file) == .Some(task_loop_root(config)) { return true }
+        if (std.path.parent(file) ?? "") == task_loop_root(config) { return true }
     }
     let definition = octasks.loop_definition(std.sys.Fs.read_text(file) ?? return false)
     if definition.is_null() || octasks.text(octasks.get(definition, "execution"), "check") != check { return false }
@@ -271,7 +271,7 @@ priv fn task_recover(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
         }
     } else if ran.is_none() || now <= (ran ?? 0) + 1800000 { return task.clone() }
     let patch = octasks.fields([("lastStatus", .Str("error")), ("lastError", .Str("Scheduled task run was interrupted before completion"))])
-    let (stored, _) = task_update(config, project, id, { old =>
+    let (stored, _) = task_change(config, project, id, { old =>
         (!owner.is_null() || octasks.text(old, "targetSessionId").is_empty()) && octasks.status(old) == "running" &&
             octasks.stated(old, "lastRunAt") == ran && octasks.stated(old, "lastScheduledFor") == claimed &&
             octasks.get(octasks.get(old, "state"), "runningOwner").encode() == owner.encode()
@@ -359,7 +359,7 @@ priv fn task_start(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
         if pid > 0 && pid != own_pid() && !name.is_empty() {
             match task_process(pid) { .Alive(now) => { if now == name { continue } }, .Unknown => continue, .Gone => {} }
         }
-        kept.push(record)
+        kept.push(record.clone())
     }
     queue.with_mutex { mut q => for record in kept { q.tasks.cleanups.push(record.clone()) } }
 }
