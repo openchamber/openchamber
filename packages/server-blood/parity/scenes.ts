@@ -48,7 +48,9 @@ export type Difference = { scene: string; place: string; old: string; now: strin
 const settle = (scene: Scene, old: Seen, now: Seen): Seen => {
   if (!scene.loose || !Array.isArray(old.asked) || !Array.isArray(now.asked)) return now;
   const odd = (a: Json[], b: Json[]) => { const left = b.map(ordered); return a.filter((item) => { const at = left.indexOf(ordered(item)); if (at >= 0) left.splice(at, 1); return at < 0; }); };
-  const reads = (list: Json[]) => list.every((item) => (item as { request: string }).request.startsWith('GET '));
+  // A GraphQL question is a POST that changes nothing.
+  const asks = ({ request, body }: { request: string; body?: Json }) => request.startsWith('GET ') || /^POST \S+\/graphql$/.test(request) && !/\bmutation\b/.test(JSON.stringify(body ?? 'mutation'));
+  const reads = (list: Json[]) => list.every((item) => asks(item as { request: string; body?: Json }));
   return reads(odd(now.asked, old.asked)) && reads(odd(old.asked, now.asked)) ? { ...now, asked: old.asked } : now;
 };
 
