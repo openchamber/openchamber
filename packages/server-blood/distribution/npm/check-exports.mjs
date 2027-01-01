@@ -59,9 +59,13 @@ assert.equal(typeof discoverSkills, 'function');
 const base = new URL('./build/server/', import.meta.resolve('@openchamber/web/package.json'));
 const files = globSync(['lib/**/*.js', 'vendor/account-core/**/*.js'], { cwd: fileURLToPath(base) })
   .filter(path => !/(^|[\\/])chunk-[^/]+\.js$/.test(path));
+// These four take vitest from the program that imports them, and an installation alone has none.
+const vitest = (() => { try { return !!import.meta.resolve('vitest'); } catch { return false; } })();
+const withVitest = /\/(?:code-in-bait|contract-suite|docker-live-support|escape-suite)\.js$/;
 for (const file of files) {
   const subpath = `@openchamber/web/server/${file.replaceAll('\\', '/')}`;
   if (file.replaceAll('\\', '/') === 'lib/message-search/store-worker.js') await assert.rejects(import(subpath), /must run inside a worker thread/);
+  else if (!vitest && withVitest.test(subpath)) await assert.rejects(import(subpath), /Cannot find package 'vitest'/);
   else await import(subpath);
   const types = new URL(import.meta.resolve(subpath.replace(/\.js$/, '.d.ts')));
   assert(statSync(types).size, `Empty declarations for ${subpath}`);
