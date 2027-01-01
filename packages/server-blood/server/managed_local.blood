@@ -42,9 +42,10 @@ priv fn managed_local_routes(mut b: http.RouterBuilder) fails { http.RouteConfli
     b.add_with_plan(http.Method.Get, "/api/config/skills/{name}/files/*file", 170, read)?
     b.add_with_plan(http.Method.Get, "/api/agent-memory", 196, read)?
     b.add_with_plan(http.Method.Get, "/api/agent-memory/all", 197, read)?
-    b.add_with_plan(http.Method.Patch, "/api/agent-memory/{id}", 198, write)?
-    b.add_with_plan(http.Method.Delete, "/api/agent-memory/{id}", 199, read)?
-    b.add_with_plan(http.Method.Post, "/api/agent-memory/dream/undo", 200, write)?
+    b.add(http.Method.Patch, "/api/agent-memory/{id}", 198, named_body(WEB_WIRE))?
+    b.add(http.Method.Delete, "/api/agent-memory/{id}", 199, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/agent-memory/dream/undo", 200, named_body(WEB_WIRE))?
+    for id in 196u32..201 { b.take_any_tail(id) }
     b.add_with_plan(http.Method.Get, "/api/session-folders", 51, read)?
     b.add_with_plan(http.Method.Patch, "/api/session-folders", 53, folders)?
     b.add_with_plan(http.Method.Get, "/api/session-drafts", 54, read)?

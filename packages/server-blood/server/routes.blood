@@ -414,9 +414,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Put, "/api/routing", 1601, .Worker { max_bytes: .Some(1048576) })?
         b.add_with_plan(http.Method.Get, "/api/agent-memory", 196, read)?
         b.add_with_plan(http.Method.Get, "/api/agent-memory/all", 197, read)?
-        b.add_with_plan(http.Method.Patch, "/api/agent-memory/{id}", 198, write)?
-        b.add_with_plan(http.Method.Delete, "/api/agent-memory/{id}", 199, read)?
-        b.add_with_plan(http.Method.Post, "/api/agent-memory/dream/undo", 200, write)?
+        b.add(http.Method.Patch, "/api/agent-memory/{id}", 198, named_body(WEB_WIRE))?
+        b.add(http.Method.Delete, "/api/agent-memory/{id}", 199, named_body(WEB_WIRE))?
+        b.add(http.Method.Post, "/api/agent-memory/dream/undo", 200, named_body(WEB_WIRE))?
+        for id in 196u32..201 { b.take_any_tail(id) }
         b.add_with_plan(http.Method.Post, "/api/git/diffs", 82, write)?
         b.add_with_plan(http.Method.Post, "/api/session/{id}/model", 27, write)?
         b.add(http.Method.Post, "/api/session/{id}/prompt", 28, large_body(ocproxy.PROMPT_BODY))?

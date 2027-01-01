@@ -43,8 +43,9 @@ priv struct Target {
     priv now: f64
 }
 
+// The names `.` and `..` pass, as they always did: the folder they lead to is
+// still inside the profile.
 priv fn check_id(id: str) fails { Fault } {
-    if id.is_empty() || id == "." || id == ".." { fail .Invalid("projectId contains unsupported characters") }
     for i in 0..id.len() {
         let b = id.byte(i)
         if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
@@ -61,28 +62,70 @@ priv fn project(ctx: Context) -> Target fails { Fault } {
     if key.is_empty() { fail .Unavailable }
     check_id(key)?
     let stem = if key.len() <= 200 { key.clone() } else { "path_sha256_${std.enc.hex_32(std.crypto.sha256(key))}" }
-    Target { dir: "${ctx.profile}/projects/$stem", limit: 200, now: ctx.now_ms.to_f64() }
+    Target { dir: std.path.normalize("${ctx.profile}/projects/$stem"), limit: 200, now: ctx.now_ms.to_f64() }
 }
 
 priv fn memory_path(t: Target) -> str {
     "${t.dir}/memory.json"
 }
 
-// The private profile and its ancestors are fixed for the duration of a call.
-priv fn load(path: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { Fault } {
-    let prefix = ""
-    for part in path.split("/") {
-        if part.is_empty() { continue }
-        prefix.push("/$part")
-        let stat = std.sys.Fs.lstat(prefix) catch {
-            std.sys.IoError { kind: .NotFound, .. } => return .None,
+priv fn link(path: str) -> bool needs { std.sys.Fs } {
+    let stat = std.sys.Fs.lstat(path) ?? return false
+    stat.kind is .Symlink
+}
+
+// Where a save of this file lands. People link memory files between machines, so
+// a link is followed even to a file that does not exist yet.
+priv fn landing(path: str) -> str needs { std.sys.Fs } fails { Fault } {
+    let found = std.sys.Fs.resolve(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => "",
+        std.sys.IoError { .. } => fail .Unavailable,
+    }
+    if !found.is_empty() { return found }
+    let at = ""
+    let pending: Vec<str> = []
+    for part in path.split("/") { pending.push(part.clone()) }
+    let hops: u64 = 0
+    while !pending.is_empty() {
+        let part = pending[0].clone()
+        pending = pending.slice(1, pending.len())
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            at = std.path.parent(at) ?? ""
+            if at == "/" { at = "" }
+            continue
+        }
+        let next = "$at/$part"
+        let stat = std.sys.Fs.lstat(next) catch {
+            std.sys.IoError { kind: .NotFound, .. } => {
+                for rest in pending { if rest == "." || rest == ".." { fail .Unavailable } }
+                return if pending.is_empty() { next } else { "$next/${std.text.join(pending, "/")}" }
+            },
             std.sys.IoError { .. } => fail .Unavailable,
         }
-        if stat.kind is .Symlink { fail .Unavailable }
+        if !(stat.kind is .Symlink) {
+            if !pending.is_empty() && !(stat.kind is .Dir) { fail .Unavailable }
+            at = next
+            continue
+        }
+        hops += 1
+        if hops > 40 { fail .Unavailable }
+        let to = std.sys.Fs.read_link(next) ?? fail .Unavailable
+        if to.starts_with("/") { at = "" }
+        let joined: Vec<str> = []
+        for item in to.split("/") { joined.push(item.clone()) }
+        for item in pending { joined.push(item.clone()) }
+        pending = joined
     }
-    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 16777216) ?? fail .Unavailable
-    let raw = data.to_str() ?? fail .Malformed
-    let doc = std.json.Doc.parse_with(raw, std.json.ParseOptions { max_depth: 1024 }) ?? fail .Malformed
+    at
+}
+
+priv fn load(path: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { Fault } {
+    let data = std.sys.Fs.read_regular_bounded(path, 16777216) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        std.sys.IoError { .. } => fail .Unavailable,
+    }
+    let doc = std.json.Doc.parse_with(std.text.from_utf8_lossy(data.view_of()), std.json.ParseOptions { max_depth: 1024 }) ?? return .Some(.Null)
     .Some(doc.to_value())
 }
 
@@ -101,10 +144,12 @@ priv fn document(rows: str) -> str {
 priv fn save(path: str, json: str) needs { std.sys.Fs } fails { Fault } {
     let formatted = std.json.format_pretty(json) ?? fail .Unavailable
     if formatted.len() > 16777216 { fail .Unavailable }
-    std.sys.write_text(path, formatted) ?? fail .Unavailable
+    let target = landing(path)?
+    std.sys.Fs.make_dir_all(std.path.parent(target) ?? "/") ?? fail .Unavailable
+    std.sys.write_text(target, formatted) ?? fail .Unavailable
 }
 
-priv fn edit(body: str) -> std.json.Value fails { Fault } {
+priv fn edit(raw: str, body: str) -> std.json.Value fails { Fault } {
     let patch = std.json.decode<std.json.Value>(body) ?? fail .Invalid("Body must be an object")
     if !patch.is_object() { fail .Invalid("Body must be an object") }
     for key in ["title", "body"] {
@@ -113,6 +158,7 @@ priv fn edit(body: str) -> std.json.Value fails { Fault } {
     if patch.get_view("type").is_some() && !valid(text(patch, "type")) {
         fail .Invalid("type must be fact, preference, or reference")
     }
+    if clean(raw).is_empty() { fail .Invalid("memoryId is required") }
     if patch.get_view("title").is_none() && patch.get_view("body").is_none() && patch.get_view("type").is_none() {
         fail .Invalid("title, body or type is required")
     }
@@ -184,7 +230,7 @@ priv fn run(ctx: Context, op: Operation) -> Reply needs { std.sys.Fs } fails { F
     match op {
         .All => fail .Unavailable,
         .Read => Reply { status: 200, body: document(render(read_entries(target, false)?, matcher)) },
-        .Edit(id, body) => mutate(target, id, .Some(edit(body)?), matcher)?,
+        .Edit(id, body) => mutate(target, id, .Some(edit(id, body)?), matcher)?,
         .Delete(id) => mutate(target, id, .None, matcher)?,
         .Undo => undo(target, matcher)?,
     }

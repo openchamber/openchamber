@@ -479,6 +479,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             return .Reply(routing_request(req, meta, config, pages, writes))
         }
         if memory_route(meta.route_id) {
+            if memory_body(mut req, config) is .Some(answer) { return .Reply(answer) }
             return reader.with { mut _state => http.Outcome.Reply(memory_request(req, meta, config, pages)) }
         }
         if meta.route_id == 1299 { return .Reply(usage_sync(reports, meta, config, pages)) }
