@@ -175,7 +175,7 @@ priv fn ext_owner(session_id: str, storage_id: str) -> std.json.Value {
 
 // guestProviderId from session-linked-issues.ts.
 priv fn ext_provider(extension_id: str, requested: Option<str>) -> str {
-    let value = requested ?? return extension_id.clone()
+    let value = (requested ?? return extension_id.clone()).clone()
     if value == extension_id { return extension_id.clone() }
     let prefix = "node:"
     if value.len() != prefix.len() + 12 + 1 + extension_id.len() { return extension_id.clone() }
@@ -189,9 +189,10 @@ priv fn ext_provider(extension_id: str, requested: Option<str>) -> str {
     value
 }
 
-priv fn ext_linked_at(stored: std.json.Value, entry: std.json.Value) -> std.json.Value {
-    if stored.get_view("linkedAt") is .Some(value) && !value.is_null() { return value.to_owned() }
-    field(entry, "linkedAt")
+priv fn ext_linked_at(stored: std.json.Value, entry: std.json.Value) -> Option<std.json.Value> {
+    if stored.get_view("linkedAt") is .Some(value) && !value.is_null() { return .Some(value.to_owned()) }
+    if entry.get_view("linkedAt").is_some() { return .Some(field(entry, "linkedAt")) }
+    .None
 }
 
 priv fn ext_entry_with(entry: std.json.Value, id: str, provider: str, session_id: str, storage_id: str,
@@ -232,10 +233,10 @@ priv fn ext_manual_patch(metadata: std.json.Value, entry: std.json.Value) -> Opt
         let keep = !ext_stored_ok(item) || !ext_same_linked(item, entry)
         if keep { next.push(item.clone()) }
     }
-    next.push(entry)
+    next.push(entry.clone())
     let encoded = std.json.encode(next)
     if encoded == std.json.encode(current) { return .None }
-    .Some(ext_patch(move next))
+    .Some(ext_patch(next))
 }
 
 /// buildExtensionLinksPatch: the metadata patch, none when nothing changes, or
@@ -252,9 +253,9 @@ pub fn ext_link_patch(metadata: std.json.Value, operation: ExtLinkOperation, ses
             if entry_address != address || !ext_owned(item, session_id, storage_id) { next.push(item.clone()) }
         }
         if next.len() == current.len() { return .NoMatch }
-        return .Patch(ext_patch(move next))
+        return .Patch(ext_patch(next))
     }
-    let entry = operation.entry
+    let entry = operation.entry.clone()
     let identifier = text(entry, "identifier")
     let extension_id = operation.guest_id
     let requested: Option<str> = if entry.get_view("providerId") is .Some(value) { value.as_str() } else { .None }
@@ -264,7 +265,7 @@ pub fn ext_link_patch(metadata: std.json.Value, operation: ExtLinkOperation, ses
     let address = ext_link_address(operation.url) ?? ""
     let matches: Vec<u64> = []
     for i in 0..current.len() {
-        let item = current.at(i) ?? .Null
+        let item = current.get_cloned(i) ?? .Null
         if !ext_stored_ok(item) { continue }
         let entry_address = ext_link_address(field(item, "url").as_str() ?? "") ?? ""
         if field(item, "id").as_str() == .Some(id.clone()) || entry_address == address { matches.push(i) }
@@ -272,23 +273,23 @@ pub fn ext_link_patch(metadata: std.json.Value, operation: ExtLinkOperation, ses
     if matches.len() == 0 {
         let added = ext_entry_with(entry, id, provider, session_id, storage_id, .None)
         let next: Vec<std.json.Value> = []
-        for item in current { next.push(item) }
+        for item in current { next.push(item.clone()) }
         next.push(added)
-        return .Patch(ext_patch(move next))
+        return .Patch(ext_patch(next))
     }
-    let at = matches.at(0) ?? 0
-    let existing = current.at(at) ?? .Null
+    let at = matches.get_cloned(0) ?? 0
+    let existing = current.get_cloned(at) ?? .Null
     if matches.len() != 1 || !ext_stored_ok(existing) { return .Unchanged }
     let existing_id = field(existing, "id").as_str() ?? ""
     if existing_id == legacy && id != legacy && ext_owned(existing, session_id, storage_id) {
         let linked = ext_linked_at(existing, entry)
-        let refreshed = ext_entry_with(entry, id, provider, session_id, storage_id, .Some(move linked))
+        let refreshed = ext_entry_with(entry, id, provider, session_id, storage_id, linked)
         if equal(existing, refreshed) { return .Unchanged }
         let next: Vec<std.json.Value> = []
         for i in 0..current.len() {
-            if i == at { next.push(refreshed.clone()) } else { next.push((current.at(i) ?? .Null).clone()) }
+            if i == at { next.push(refreshed.clone()) } else { next.push((current.get_cloned(i) ?? .Null).clone()) }
         }
-        return .Patch(ext_patch(move next))
+        return .Patch(ext_patch(next))
     }
     if existing_id != id { return .Unchanged }
     if existing.get_view("extensionLinkOwner").is_none() {
@@ -301,13 +302,13 @@ pub fn ext_link_patch(metadata: std.json.Value, operation: ExtLinkOperation, ses
     }
     if !ext_owned(existing, session_id, storage_id) { return .Unchanged }
     let linked = ext_linked_at(existing, entry)
-    let refreshed = ext_entry_with(entry, id, provider, session_id, storage_id, .Some(move linked))
+    let refreshed = ext_entry_with(entry, id, provider, session_id, storage_id, linked)
     if equal(existing, refreshed) { return .Unchanged }
     let next: Vec<std.json.Value> = []
     for i in 0..current.len() {
-        if i == at { next.push(refreshed.clone()) } else { next.push((current.at(i) ?? .Null).clone()) }
+        if i == at { next.push(refreshed.clone()) } else { next.push((current.get_cloned(i) ?? .Null).clone()) }
     }
-    .Patch(ext_patch(move next))
+    .Patch(ext_patch(next))
 }
 
 // ---- minimal manifest projection for extension links availability ----
@@ -364,7 +365,7 @@ priv fn ext_any_payload_messages(actions: std.json.Value) -> bool {
 // requestedGuestCapabilities(contributes) in capabilities.ts.
 pub fn ext_requested_capabilities(contributes: std.json.Value) -> Vec<str> {
     let wanted = Set.new<str>()
-    for cap in ext_strings(contributes, "capabilities") { let _ = wanted.insert(cap) }
+    for cap in ext_strings(contributes, "capabilities") { let _ = wanted.insert(cap.clone()) }
     if ext_any_payload_messages(field(contributes, "actions")) { let _ = wanted.insert("conversation") }
     let service = field(contributes, "service")
     if ext_truthy(service) {
@@ -411,8 +412,8 @@ pub fn ext_manifest(document: std.json.Value) -> Option<ExtManifest> {
     if !contributes.is_object() { return .None }
     let panel = field(contributes, "panel")
     if !panel.is_object() { return .None }
-    let lifted = field(block, "id")
-    let id = if lifted.is_str() && !lifted.as_str().is_empty() { lifted.as_str() ?? "" } else { ext_text(panel, "id") }
+    let lifted = field(block, "id").as_str() ?? ""
+    let id = if lifted.is_empty() { ext_text(panel, "id") } else { lifted }
     if id.is_empty() { return .None }
     let panel_entry = ext_text(panel, "entry")
     let background = ext_text(field(contributes, "background"), "entry")

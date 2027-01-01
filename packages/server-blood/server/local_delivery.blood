@@ -46,7 +46,7 @@ priv fn timer_permitted(config:Access,row:std.json.Value,folder:str = "") -> boo
 }
 
 priv fn timer_history(config:Access,session:str,message:str,kind:str,body:std.json.Value) -> bool
-    needs { http.Client,std.sys.Fs,std.os.Libc } {
+    needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc } {
     let found = queue_read(config,"/api/session/$session/message/$message") ?? return false
     timer_same(found,message,kind,body)
 }
@@ -61,7 +61,7 @@ priv fn timer_same(found:std.json.Value,message:str,kind:str,body:std.json.Value
 priv const LOCAL_WAIT_JOURNAL:str = "local-timer-journal-v1.json"
 
 priv fn local_wake_inbox(config:Access,post:ocwait.Post,private_tree:bool) -> Option<std.json.Value>
-    needs { http.Client,std.sys.Fs,std.os.Libc } {
+    needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc } {
     if !private_tree { return queue_read(config,"/api/session/${post.session}/inbox") }
     let reply = local_pull_request(config,post,"inbox")?
     if reply.status != 200 { return .None }
@@ -74,7 +74,7 @@ priv fn local_wake_inbox(config:Access,post:ocwait.Post,private_tree:bool) -> Op
 // Core moves a pending input from inbox to history. Check in that order.
 // Neither a failed read nor another message with the same ID allows a retry.
 priv fn local_wake_seen(config:Access,post:ocwait.Post,body:std.json.Value,private_tree:bool = false) -> LocalSeen
-    needs { http.Client,std.sys.Fs,std.os.Libc } {
+    needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc } {
     let path = "/api/session/${post.session}"
     if post.local_reservation {
         let rows = local_wake_inbox(config,post,private_tree) ?? return .Unknown
@@ -308,7 +308,7 @@ priv fn local_pull_consume(mut channel:PullChannel,epoch:u64,project:str,token:s
 }
 
 priv fn local_pull_send(child:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,project:str,post:ocwait.Post,
-    stamp:CardStamp,private_tree:bool) -> Option<http.ClientResponse> needs { http.Client,std.sys.Fs,std.os.Libc } {
+    stamp:CardStamp,private_tree:bool) -> Option<http.ClientResponse> needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc } {
     let active = pages.with_mutex { mut p =>
         p.local_wait_busy && !p.admission.closed && !p.opencode.stopped &&
             p.opencode.port == child.upstream && p.opencode.auth == child.upstream_auth &&

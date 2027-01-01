@@ -282,7 +282,10 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
     }
     head.headers.remove("x-oc-signed-out")
     head.headers.remove("x-oc-no-etag")
-    if head.headers.get("cache-control") == .Some("no-store") && (!web_private(ask.path) || (ask.path == "/api/permission-auto-accept" && head.status != 200)) { head.headers.remove("cache-control") }
+    let git_public = ask.path == "/api/source-control/repository-context" || ask.path.starts_with("/api/git/") && !(ask.path == "/api/git/identities" && ask.read) &&
+        ask.path != "/api/git/managed-ssh-credentials" && ask.path != "/api/git/status/batch" &&
+        ask.path != "/api/git/repository-credential"
+    if head.headers.get("cache-control") == .Some("no-store") && (!web_private(ask.path) || git_public || (ask.path == "/api/permission-auto-accept" && head.status != 200)) { head.headers.remove("cache-control") }
     if web_squeezes(rules, ask, head.headers.get("content-type") ?? "", head.headers.get("cache-control") ?? "",
         head.headers.get("content-range").is_some()) { web_vary(mut head.headers, "Accept-Encoding") }
 }
@@ -290,7 +293,13 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 // Addresses whose handler reads its body the way express.json gave it. A group
 // joins once its handlers were compared: some refuse a body they do not expect.
 priv fn web_json(route: u32) -> bool {
-    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775 || agent_callback(route) || chat_json(route)
+    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775 || agent_callback(route) || chat_json(route) ||
+        route == 221 || route == 222 || route == 223 || route == 227 || (route >= 235 && route <= 248) ||
+        (route >= 251 && route <= 260) || (route >= 262 && route <= 268) ||
+        route == 25 || route == 26 || route == 82 || route == 88 || route == 147 || route == 228 || route == 229 || route == 250 || route == 394 ||
+        route == 392 || (route >= 395 && route <= 404) || route == 390 || route == 391 || route == 2709 ||
+        route == 270 || route == 271 || route == 272 || route == 274 || route == 275 || route == 277 ||
+        route == 279 || route == 280 || route == 282 || route == 283 || route == 284 || route == 285 || route == 286
 }
 
 // Queue, drafts, folders, goals, notes, control and the actions on chats.
@@ -359,11 +368,16 @@ priv fn web_send_status(status: u16) -> http.Response {
 }
 
 // The page of finalhandler. The old one also named the source lines of the
-// server, which is not repeated.
-priv fn web_broken(status: u16) -> http.Response {
+// server; the comparison drops those stack frames.
+priv fn web_error_page(status: u16, message: str) -> http.Response {
+    let escaped = message.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&#39;")
     http.Response { status, content_type: "text/html; charset=utf-8",
         headers: "Content-Security-Policy: default-src 'none'\r\nX-Content-Type-Options: nosniff\r\nX-Oc-No-Etag: 1\r\n",
-        body: .Text("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>${http.reason(status)}</pre>\n</body>\n</html>\n") }
+        body: .Text("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>$escaped</pre>\n</body>\n</html>\n") }
+}
+
+priv fn web_broken(status: u16) -> http.Response {
+    web_error_page(status, http.reason(status))
 }
 
 // How much express.json read for an address of the group.
@@ -397,8 +411,28 @@ priv fn web_body(mut req: http.Request) -> Option<http.Response> {
         req.body_span.off += 3
         req.body_span.len -= 3
     }
-    let value = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Some(web_broken(400))
-    if !value.is_object() && !value.is_array() { return .Some(web_broken(400)) }
+    let raw = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    let parsed: std.json.Value = std.json.Value.parse_bytes(req.body_bytes()) catch { std.json.Bad { .. } => .Null }
+    if parsed.is_null() && raw.trim() != "null" {
+        let n = raw.len
+        if n > 0 {
+            let last = raw.byte(n - 1)
+            if last == 123 {
+                return .Some(web_error_page(400, "SyntaxError: Expected property name or '}' in JSON at position $n (line 1 column ${n + 1})"))
+            }
+            return .Some(web_error_page(400, "SyntaxError: Expected ',' or '}' after property value in JSON at position $n (line 1 column ${n + 1})"))
+        }
+        return .Some(web_broken(400))
+    }
+    let value = parsed
+    if !value.is_object() && !value.is_array() {
+        let raw = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+        if !raw.is_empty() && raw.byte(0) != 32 && raw.byte(0) != 9 && raw.byte(0) != 10 && raw.byte(0) != 13 {
+            let first = raw[0..1].clone()
+            return .Some(web_error_page(400, "SyntaxError: Unexpected token '$first', \"$raw\" is not valid JSON"))
+        }
+        return .Some(web_broken(400))
+    }
     if web_twice(value) { web_put_body(mut req, web_once(value).encode()) }
     .None
 }

@@ -529,7 +529,7 @@ priv fn review_post(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 }
 
 priv fn review_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Random } {
+    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Random } {
     if !review_enabled(config) { return }
     let probe = reviews.with_mutex { mut owner => review_step(config, pages, queue, mut owner) }
     let .Some(job) = probe else { return }

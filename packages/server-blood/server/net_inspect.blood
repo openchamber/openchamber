@@ -1,0 +1,384 @@
+namespace server
+
+// What a checkout still lacks: submodules its commit names and files whose
+// content is kept by Git LFS. Reads the commit and Git's own settings only.
+
+priv struct NetAddress { ssh: bool, short: bool = false, user: str = "", host: str, port: str = "", path: str }
+
+priv struct NetLink { name: str, path: str, url: str, oid: str }
+
+priv struct NetFiles { marked: bool = false, pointers: bool = false }
+
+priv struct NetLarge { url: str, own: bool, missing: bool, clean: bool }
+
+@derive(std.Eq)
+priv struct NetNeed { kind: str, path: str, display: str, finger: str, url: str, ready: bool = true, parent: str = "" }
+
+@derive(std.Eq)
+priv struct NetScan { head: str = "", needs: Vec<NetNeed> = [], sourceless: bool = false }
+
+priv const NET_LISTING: u64 = 268435456
+priv const NET_MODULES: u64 = 256
+priv const NET_POINTER: str = "version https://git-lfs.github.com/spec/"
+
+priv fn net_controls(text: str, space: bool = false) -> bool {
+    for c in text.chars() { if c < 32 || c == 127 || !space && c == 32 { return true } }
+    false
+}
+
+priv fn net_unsafe_discovery(text: str) -> NetStop { net_stop("INVALID_GIT_DISCOVERY_ENDPOINT", "Git discovery endpoint $text") }
+
+priv fn net_discovery_path(raw: str, rooted: bool, space: bool) fails { NetStop } {
+    let path = ""
+    std.enc.push_percent_decode(mut path, raw) catch { _ => fail net_unsafe_discovery("path is malformed") }
+    let bad = net_unsafe_discovery("path is unsafe")
+    if net_controls(path, space) || path.contains("\\") { fail bad }
+    let parts = path.split("/")
+    for i in 0..parts.len() {
+        if rooted && i == 0 { continue }
+        if parts[i].is_empty() || parts[i] == "." || parts[i] == ".." { fail bad }
+    }
+}
+
+// Submodules and Git LFS are fetched over https and ssh alone.
+priv fn net_discovery(raw: str, own: bool = false, slash: bool = false) -> NetAddress fails { NetStop } {
+    if raw.is_empty() || raw.starts_with("-") || net_controls(raw) || raw.contains("::") { fail net_unsafe_discovery("is invalid") }
+    let .Some(cut) = net_at(raw, "://") else {
+        let colon = raw.find(":") ?? fail net_unsafe_discovery("is invalid")
+        let login = raw[0..colon].clone().split("@")
+        let host = std.text.ascii_lower_str(login[login.len() - 1])
+        let path = raw[colon + 1..].clone()
+        if login.len() > 2 || login.len() == 2 && login[0].is_empty() || login[0].contains("/") || path.is_empty() || path.contains("\\") || !net_host_plain(host) {
+            fail net_unsafe_discovery("is invalid")
+        }
+        if raw.contains("?") || raw.contains("#") { fail net_unsafe_discovery("is unsafe") }
+        net_discovery_path(path, false, false)?
+        return NetAddress { ssh: true, short: true, user: if login.len() == 2 { login[0].clone() } else { "" }, host, path }
+    }
+    let scheme = std.text.ascii_lower_str(raw[0..cut].clone())
+    let rest = raw[cut + 3..].clone()
+    let bad = net_unsafe_discovery("is unsafe")
+    if scheme != "https" && scheme != "ssh" || rest.contains("?") || rest.contains("#") || rest.contains("\\") { fail bad }
+    let end = rest.find("/") ?? rest.len()
+    let login = rest[0..end].clone().split("@")
+    let host = std.text.ascii_lower_str(login[login.len() - 1])
+    let user = if login.len() == 2 { login[0].clone() } else { "" }
+    if login.len() > 2 || user.contains(":") || scheme == "https" && !user.is_empty() && !own { fail bad }
+    let port = ""
+    let tail = if net_at(host, "]") is .Some(at) { at } else { 0 }
+    if net_at(host[tail..].clone(), ":") is .Some(at) {
+        port = host[tail + at + 1..].clone()
+        host = host[0..tail + at].clone()
+        if !port.is_empty() {
+            let number = std.num.parse_u64(port) catch { _ => fail net_unsafe_discovery("is invalid") }
+            if number > 65535 { fail net_unsafe_discovery("is invalid") }
+        }
+    }
+    if host.is_empty() { fail bad }
+    if scheme == "https" && port == "443" { port = "" }
+    let path = if end < rest.len() { rest[end..].clone() } else if scheme == "https" { "/" } else { "" }
+    if slash && path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    net_discovery_path(path, true, true)?
+    if path.is_empty() || path == "/" { fail net_unsafe_discovery("path is unsafe") }
+    NetAddress { ssh: scheme == "ssh", user: if scheme == "https" { "" } else { user }, host, port, path }
+}
+
+priv fn net_host_plain(host: str) -> bool {
+    if host.is_empty() || ".-_".contains(host[0..1]) || ".-_".contains(host[host.len() - 1..]) { return false }
+    for c in host.chars() { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_') { return false } }
+    true
+}
+
+priv fn net_address_text(at: NetAddress) -> str {
+    let user = if at.user.is_empty() { "" } else { "${at.user}@" }
+    if at.short { return "$user${at.host}:${at.path}" }
+    "${if at.ssh { "ssh" } else { "https" }}://$user${at.host}${if at.port.is_empty() { "" } else { ":${at.port}" }}${at.path}"
+}
+
+priv fn net_relative(raw: str) -> bool { raw.starts_with("./") || raw.starts_with("../") }
+
+priv fn net_resolved_address(raw: str, parent: str, slash: bool) -> str fails { NetStop } {
+    let base = net_discovery(parent, true, slash)?
+    if !net_relative(raw) { return net_address_text(net_discovery(raw, false, slash)?) }
+    let bad = net_stop("INVALID_GIT_DISCOVERY_ENDPOINT", "Relative Git discovery endpoint is invalid")
+    if net_controls(raw) || raw.contains("\\") || raw.contains("?") || raw.contains("#") { fail bad }
+    let stack: Vec<str> = []
+    for part in base.path.split("/") { if !part.is_empty() { stack.push(part.clone()) } }
+    for part in raw.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { let _ = stack.pop() ?? fail bad } else { stack.push(part.clone()) }
+    }
+    if stack.is_empty() { fail bad }
+    let found = base.clone()
+    found.path = "${if base.path.starts_with("/") { "/" } else { "" }}${std.text.join(stack, "/")}"
+    net_address_text(net_discovery(net_address_text(found))?)
+}
+
+// ---- Submodules
+
+priv fn net_scoped(path: str, prefix: str) -> str { if prefix.is_empty() { path.clone() } else { "$prefix/$path" } }
+
+priv fn net_manifest(text: str) -> NetStop { net_stop("INVALID_SUBMODULE_MANIFEST", text) }
+
+priv fn net_module_path(path: str) fails { NetStop } {
+    let bad = net_manifest("Submodule path is unsafe")
+    if path.is_empty() || path.starts_with("/") || path.contains("\\") || net_controls(path, true) { fail bad }
+    if path.len() > 2 && path[1..2] == ":" && path[2..3] == "/" { fail bad }
+    let parts = path.split("/")
+    if parts.len() > 16 { fail net_stop("SUBMODULE_DISCOVERY_LIMIT_EXCEEDED", "Submodule path exceeds its depth limit") }
+    for part in parts { if part.is_empty() || part == "." || part == ".." || part.eq_ignore_ascii_case(".git") { fail bad } }
+}
+
+priv fn net_module_address(link: NetLink, parent: str, prefix: str) -> str fails { NetStop } {
+    let _ = net_discovery(parent, true, true)?
+    net_resolved_address(link.url, parent, true) catch { err => {
+        let bad = err.clone()
+        bad.code = "INVALID_SUBMODULE_MANIFEST"
+        bad.path = net_scoped(link.path, prefix)
+        fail bad
+    } }
+}
+
+priv fn net_links(turn: NetTurn, dir: str, prefix: str) -> Vec<NetLink> needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { NetStop } {
+    let config = net_local(turn, dir, ["config", "--blob", "HEAD:.gitmodules", "--null", "--get-regexp", "^submodule\\..*\\.(path|url|update)$"], [0, 1, 128])?
+    let tree = net_local(turn, dir, ["ls-tree", "-rz", "--full-tree", "HEAD"])?
+    let links = Map.new<str, str>()
+    for row in tree.out.split("\0") {
+        if !row.starts_with("160000 commit ") { continue }
+        let tab = row.find("\t") ?? continue
+        let path = row[tab + 1..].clone()
+        net_module_path(path)?
+        links.insert(path, std.text.ascii_lower_str(row[14..tab].trim()))
+        if links.len() > NET_MODULES { fail net_stop("SUBMODULE_DISCOVERY_LIMIT_EXCEEDED", "Gitlink output exceeds its record limit") }
+    }
+    let names: Vec<str> = []
+    let fields = Map.new<str, str>()
+    for row in (if config.code == 0 { config.out.clone() } else { "" }).split("\0") {
+        if row.is_empty() { continue }
+        let bad = net_manifest(".gitmodules config record is malformed")
+        let cut = row.find("\n") ?? fail bad
+        let key = row[0..cut].clone()
+        let dot = key.rfind(".") ?? fail bad
+        if dot < 11 { fail bad }
+        let name = key[10..dot].clone()
+        let field = std.text.ascii_lower_str(key[dot + 1..].clone())
+        if net_controls(name, true) { fail bad }
+        if fields.contains("$field\0$name") { fail net_manifest("Submodule $name has duplicate $field") }
+        fields.insert("$field\0$name", row[cut + 1..].clone())
+        if !names.contains(name) { names.push(name) }
+        if names.len() > NET_MODULES { fail net_stop("SUBMODULE_DISCOVERY_LIMIT_EXCEEDED", "Submodule manifest exceeds its record limit") }
+    }
+    let out: Vec<NetLink> = []
+    for name in names {
+        let path = fields.lookup("path\0$name") ?? continue
+        let .Some(oid) = links.lookup(path) else { continue }
+        let url = fields.lookup("url\0$name") ?? fail net_manifest("Submodule $name is incomplete")
+        for item in out { if item.path == path { fail net_manifest("Submodule path $path is duplicated") } }
+        if fields.lookup("update\0$name") is .Some(mode) {
+            if !net_in(["checkout", "merge", "rebase", "none"], std.text.ascii_lower_str(mode)) { fail net_manifest("Submodule $name has an unsafe update mode") }
+        }
+        let bad = net_manifest("Submodule URL is unsafe")
+        bad.path = net_scoped(path, prefix)
+        if net_relative(url) {
+            if net_controls(url, true) || url.contains("\\") || url.contains("?") || url.contains("#") { fail bad }
+        } else { url = net_address_text(net_discovery(url, false, true) catch { _ => fail bad }) }
+        out.push(NetLink { name: name.clone(), path, url, oid })
+    }
+    if out.len() != links.len() { fail net_manifest("Gitlink output contains an undeclared submodule") }
+    out
+}
+
+// Whether a submodule's folder is there and is a repository of its own.
+priv fn net_module_place(dir: str, path: str) -> (bool, bool) needs { std.sys.Fs, std.os.Libc } fails { NetStop } {
+    let bad = net_stop("INVALID_SUBMODULE_GITLINK", "Submodule checkout path is not a real directory")
+    let at = dir.clone()
+    for part in path.split("/") {
+        at = "$at/$part"
+        if repo_missing(at) { return (false, false) }
+        let info = std.os.lstat(at) ?? fail bad
+        if std.sys.stat_mode(info) & 0o170000 != 0o040000 { fail bad }
+    }
+    (true, !repo_missing("$at/.git"))
+}
+
+// ---- Git LFS
+
+priv fn net_large_bad(text: str) -> NetStop { net_stop("INVALID_LFS_DISCOVERY_INPUT", text) }
+
+priv fn net_files(turn: NetTurn, dir: str) -> NetFiles needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { NetStop } {
+    let found = NetFiles {}
+    let listed = net_local(turn, dir, ["ls-files", "-z", "--stage"])?
+    let batch: Vec<str> = []
+    let size: u64 = 0
+    let rows = listed.out.split("\0")
+    for i in 0..rows.len() {
+        let row = rows[i]
+        if !row.is_empty() && !row.starts_with("160000 ") {
+            let tab = row.find("\t") ?? fail net_large_bad("Tracked-file listing is invalid")
+            if !row[0..tab].ends_with(" 0") { continue }
+            let path = row[tab + 1..].clone()
+            if path.contains("\\") || net_controls(path, true) { fail net_large_bad("LFS discovery path is unsafe") }
+            size += path.len() + 8
+            batch.push(path)
+        }
+        if batch.is_empty() || batch.len() < 1024 && size < 100000 && i + 1 < rows.len() { continue }
+        let args: Vec<str> = ["check-attr", "-z", "filter", "--"]
+        for path in batch { args.push(path.clone()) }
+        let fields = net_local(turn, dir, args)?.out.split("\0")
+        if fields.len() != batch.len() * 3 + 1 { fail net_large_bad("Effective attributes output does not cover the requested files") }
+        for j in 0..batch.len() { if fields[j * 3 + 2] == "lfs" { found.marked = true } }
+        batch = []
+        size = 0
+    }
+    let named = net_local(turn, dir, ["grep", "--cached", "-l", "-z", "-a", "--no-textconv", "--no-recurse-submodules", "-F", "-e", NET_POINTER], [0, 1])?
+    let count: u64 = 0
+    for path in named.out.split("\0") {
+        if path.is_empty() || count >= NET_MODULES { continue }
+        let bytes = std.num.parse_u64(net_local(turn, dir, ["cat-file", "-s", ":./$path"])?.out.trim()) ?? continue
+        if bytes > 1024 { continue }
+        let text = net_local(turn, dir, ["cat-file", "blob", ":./$path"])?.out
+        if !text.starts_with(NET_POINTER) { continue }
+        net_pointer(text)?
+        found.pointers = true
+        count += 1
+    }
+    found
+}
+
+priv fn net_pointer(text: str) fails { NetStop } {
+    let bad = net_large_bad("LFS pointer is malformed")
+    let body = if text.ends_with("\n") { text[0..text.len() - 1].clone() } else { text.clone() }
+    let lines = body.split("\n")
+    if text.contains("\r") || lines.len() < 3 || lines[0] != "${NET_POINTER}v1" { fail bad }
+    let (oid, size) = (lines[lines.len() - 2].clone(), lines[lines.len() - 1].clone())
+    if !oid.starts_with("oid sha256:") || !ph_hex(oid[11..], 64) || !size.starts_with("size ") { fail bad }
+    let bytes = std.num.parse_u64(size[5..]) catch { _ => fail bad }
+    if "$bytes" != size[5..] || bytes > 9007199254740991 { fail bad }
+    for line in lines.slice(1, lines.len() - 2) { if !line.starts_with("ext-") || line.split(" ").len() != 2 { fail bad } }
+}
+
+priv fn net_settings(text: str, label: str, filters: bool) -> Map<str, str> fails { NetStop } {
+    let out = Map.new<str, str>()
+    for row in text.split("\0") {
+        if row.is_empty() { continue }
+        let bad = net_large_bad("$label record is malformed")
+        let cut = row.find("\n") ?? fail bad
+        let key = std.text.ascii_lower_str(row[0..cut].clone())
+        let value = row[cut + 1..].clone()
+        if value.is_empty() { fail bad }
+        if out.lookup(key) is .Some(old) {
+            let same = filters && old == value && (net_filter(key) == value && !value.is_empty() || key == "filter.lfs.required" && value == "true")
+            if !same { fail net_large_bad("$label contains duplicate $key") }
+        }
+        out.insert(key, value)
+    }
+    out
+}
+
+priv fn net_filter(key: str) -> str {
+    match key {
+        "filter.lfs.clean" => "git-lfs clean -- %f",
+        "filter.lfs.smudge" => "git-lfs smudge -- %f",
+        "filter.lfs.process" => "git-lfs filter-process",
+        _ => "",
+    }
+}
+
+priv fn net_large_address(raw: str, parent: str) -> str fails { NetStop } {
+    let url = net_resolved_address(raw, parent, false) catch { _ => fail net_large_bad("LFS endpoint is malformed") }
+    if !url.starts_with("https://") { fail net_large_bad("LFS endpoint must use HTTPS") }
+    url
+}
+
+priv fn net_large(turn: NetTurn, dir: str, files: NetFiles, remote: str, parent: str) -> NetLarge
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { NetStop } {
+    let committed = net_local(turn, dir, ["config", "--blob", "HEAD:.lfsconfig", "--null", "--get-regexp", "^(lfs\\.url|remote\\..*\\.lfsurl)$"], [0, 1, 128])?
+    let active = net_local(turn, dir, ["config", "--includes", "--null", "--get-regexp", "^(lfs\\.|filter\\.lfs\\.|remote\\..*\\.lfsurl$)"], [0, 1])?
+    let client = !net_local(turn, dir, ["lfs", "version"], [0, 1, 128])?.out.trim().is_empty()
+    let own = net_discovery(parent, true)?
+    let saved = net_settings(if committed.code == 0 { committed.out.clone() } else { "" }, ".lfsconfig output", false)?
+    let now = net_settings(active.out, "Effective LFS config output", true)?
+    for key in now.keys() {
+        let value = now.lookup(key) ?? ""
+        if key.starts_with("lfs.customtransfer.") || key == "lfs.standalonetransferagent" || !net_filter(key).is_empty() && net_filter(key) != value {
+            fail net_stop("UNSAFE_LFS_EXECUTABLE_CONFIG", "Custom LFS configuration is unsafe")
+        }
+    }
+    let named = "remote.${std.text.ascii_lower_str(remote)}.lfsurl"
+    for key in saved.keys() { if key != "lfs.url" && key != named { fail net_large_bad("Unsupported .lfsconfig key $key") } }
+    for key in now.keys() { if key.starts_with("remote.") && key.ends_with(".lfsurl") { let _ = net_large_address(now.lookup(key) ?? "", parent)? } }
+    let chosen = now.lookup("lfs.url") ?? saved.lookup("lfs.url") ?? now.lookup(named) ?? saved.lookup(named) ?? ""
+    let extended = false
+    for key in now.keys() { if key.starts_with("lfs.extension.") { extended = true } }
+    let clean = now.lookup("filter.lfs.clean") ?? ""
+    let url = if !chosen.is_empty() { net_large_address(chosen, parent)? } else {
+        let base = own.clone()
+        base.ssh = false
+        base.short = false
+        base.user = ""
+        if own.ssh { base.port = "" }
+        if !base.path.starts_with("/") { base.path = "/${base.path}" }
+        if !base.path.ends_with(".git") { base.path = "${base.path}.git" }
+        base.path = "${base.path}/info/lfs"
+        net_large_address(net_address_text(base), parent)?
+    }
+    NetLarge { url, own: chosen.is_empty(), missing: !(client && (!clean.is_empty() || !files.pointers)), clean: clean == net_filter("filter.lfs.clean") && !extended }
+}
+
+// ---- Everything a checkout needs, before anything is fetched
+
+priv fn net_head(turn: NetTurn, dir: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { NetStop } {
+    std.text.ascii_lower_str(net_local(turn, dir, ["rev-parse", "--verify", "HEAD"])?.out.trim())
+}
+
+priv fn net_inspect(turn: NetTurn, dir: str, parent: str, remote: str) -> NetScan
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } fails { NetStop } {
+    let scan = NetScan {}
+    scan.head = net_inspect_one(turn, dir, parent, remote, "", 0, mut scan)?
+    scan
+}
+
+priv fn net_need(kind: str, path: str, url: str) -> NetNeed {
+    let point = net_point(url)
+    NetNeed { kind: kind.clone(), path: path.clone(), display: field_text(point, "displayUrl"), finger: field_text(point, "fingerprint"), url: url.clone() }
+}
+
+priv fn net_inspect_one(turn: NetTurn, dir: str, parent: str, remote: str, prefix: str, depth: u64, mut scan: NetScan) -> str
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } fails { NetStop } {
+    if depth > 8 { fail net_stop("INVALID_REQUEST", "Submodule recursion exceeds its depth limit") }
+    let sourced = !parent.is_empty() && !remote.is_empty()
+    let head = net_head(turn, dir)?
+    if !ph_hex(head, 40) && !ph_hex(head, 64) { fail net_stop("STALE_CONFIG", "Checkout HEAD is invalid") }
+    let links = net_links(turn, dir, prefix)?
+    let files = net_files(turn, dir)?
+    let urls: Vec<str> = []
+    for link in links { urls.push(if sourced { net_module_address(link, parent, prefix)? } else { "" }) }
+    if !sourced && !links.is_empty() { scan.sourceless = true }
+    if files.marked || files.pointers {
+        if !sourced { scan.sourceless = true } else {
+            let large = net_large(turn, dir, files, remote, parent)?
+            let need = net_need("lfs", if prefix.is_empty() { "." } else { prefix.clone() }, large.url)
+            need.ready = !large.missing
+            if large.own { need.parent = parent.clone() }
+            scan.needs.push(need)
+        }
+    }
+    if net_head(turn, dir)? != head { fail net_stop("STALE_CONFIG", "Checkout changed during hydration inspection") }
+    for i in 0..links.len() {
+        let link = links[i]
+        let path = net_scoped(link.path, prefix)
+        let (_, owns) = net_module_place(dir, link.path) catch { _ => continue }
+        if !owns {
+            if !urls[i].is_empty() { scan.needs.push(net_need("submodule", path, urls[i])) }
+        } else {
+            let child = "$dir/${link.path}"
+            let now = net_head(turn, child) catch { err => {
+                if err.cancelled || err.timed { fail err }
+                continue
+            } }
+            if now == link.oid && !urls[i].is_empty() { let _ = net_inspect_one(turn, child, urls[i], "origin", path, depth + 1, mut scan)? }
+        }
+        if scan.needs.len() > NET_MODULES { fail net_stop("INVALID_REQUEST", "Checkout hydration requirement limit exceeded") }
+    }
+    head
+}

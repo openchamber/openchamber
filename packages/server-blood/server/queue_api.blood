@@ -313,13 +313,13 @@ priv fn queue_project(scope: Access) -> Access {
     config
 }
 
-priv fn queue_folder(launch: Access, folder: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+priv fn queue_folder(launch: Access, folder: str) -> bool needs { ocrepo.Native, std.sys.Fs, std.os.Libc } {
     folder_open(launch, folder)
 }
 
 // The queue of another folder without a request that names it. A worktree lies inside the profile,
 // so its queue keeps the pin that lets it use the profile.
-priv fn queue_scoped(launch: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc } {
+priv fn queue_scoped(launch: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
     let scope = project_scoped(launch, folder)
     if checkout_open(launch, folder, "", false, true) {
         scope.checkout_pin = folder_pin(folder)
@@ -328,7 +328,7 @@ priv fn queue_scoped(launch: Access, folder: str) -> Access needs { std.sys.Fs, 
     queue_project(scope)
 }
 
-priv fn queue_authorized(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+priv fn queue_authorized(config: Access) -> bool needs { ocrepo.Native, std.sys.Fs, std.os.Libc } {
     if config.queue_launch.is_empty() { return true }
     if config.durable.home.is_empty() { return false }
     let launch = config.clone()
@@ -341,7 +341,7 @@ priv fn queue_authorized(config: Access) -> bool needs { std.sys.Fs, std.os.Libc
     queue_folder(launch, config.root)
 }
 
-priv fn queue_init(config: Access) -> QueueOwner needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn queue_init(config: Access) -> QueueOwner needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let owner = queue_load(config)
     if !config.durable.home.is_empty() {
         let .Object { keys: _, values } = queue_value(shared_queue(config.profile.path) ?? .Null, "sessions") else { return owner }
@@ -356,7 +356,7 @@ priv fn queue_init(config: Access) -> QueueOwner needs { std.sys.Fs, std.os.Libc
 
 // Managed Chats and worktrees are not registered projects. Recover pending deliveries before
 // the first browser connects, but never treat a checkpoint as a folder grant.
-priv fn queue_restore_chats(mut owner: QueueOwner, config: Access) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn queue_restore_chats(mut owner: QueueOwner, config: Access) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
     if !valid_profile(config) { return }
     let profile = config.profile.path
     for entry in std.sys.Fs.list(profile) ?? [] {
@@ -546,7 +546,7 @@ priv fn queue_needs_feed(q: QueueOwner) -> bool {
     false
 }
 
-priv fn queue_drain(mut q: QueueOwner, config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+priv fn queue_drain(mut q: QueueOwner, config: Access) -> Vec<str> needs { ocrepo.Native, std.sys.Fs, std.os.Libc } {
     let out = std.mem.replace(mut q.events, [])
     for child in mut q.projects {
         if child.events.is_empty() { continue }
@@ -866,7 +866,7 @@ priv fn queue_recover_run(mut q: QueueOwner, config: Access, run: QueueRun, evid
 }
 
 priv fn queue_event(mut q: QueueOwner, config: Access, payload: std.json.Value, source: str)
-    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    needs { ocrepo.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let event = field_text(payload,"type")
     if event == "session.idle" || event == "session.execution.succeeded" || event == "session.execution.failed" ||
         event == "session.execution.interrupted" || event == "session.deleted" {
@@ -1152,7 +1152,7 @@ priv fn queue_joined(first: std.json.Value, second: std.json.Value) -> std.json.
 
 // One entry for every chat with waiting messages, whatever its folder.
 priv fn queue_snapshot(mut q: QueueOwner, config: Access) -> str
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let sessions: Vec<std.json.Value> = []
     for id in q.queue.sessions() { sessions.push(q.session(id)) }
     for child in q.projects {
@@ -1194,7 +1194,7 @@ priv fn queue_place(q: QueueOwner, id: str) -> Option<str> {
 
 // A chat that works in another folder now takes its waiting messages along.
 priv fn queue_move(mut root: QueueOwner, launch: Access, id: str, to: str) -> bool
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Some(from) = queue_place(root, id) else { return true }
     if from == to { return true }
     let target = if to == launch.root { queue_project(launch) } else { queue_scoped(launch, to) }
@@ -1229,7 +1229,7 @@ priv fn queue_move(mut root: QueueOwner, launch: Access, id: str, to: str) -> bo
 }
 
 priv fn queue_api(req: http.Request, scope: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Outcome
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let launch = queue_launch(scope)
     if !valid_profile(launch) { return .Reply(problem(503, "Private profile unavailable")) }
     if req.route_id == 110 {
@@ -1262,7 +1262,7 @@ priv fn queue_api(req: http.Request, scope: Access, owner: std.sync.Shared<std.s
 }
 
 priv fn queue_fetch(config: Access, path: str, body: Option<str>, ms: u64 = 15000) -> Option<http.ClientResponse>
-    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     if config.upstream == 0 || !queue_authorized(config) { return .None }
     if !config.session_tree_root.path.is_empty() && config.session_tree_root.path != config.root {
         if !loop_tree_request(config,path,body) { return .None }
@@ -1274,7 +1274,7 @@ priv fn queue_fetch(config: Access, path: str, body: Option<str>, ms: u64 = 1500
     }))
 }
 
-priv fn queue_read(config: Access, path: str, ms: u64 = 15000) -> Option<std.json.Value> needs { http.Client, std.sys.Fs, std.os.Libc } {
+priv fn queue_read(config: Access, path: str, ms: u64 = 15000) -> Option<std.json.Value> needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     let .Some(reply) = queue_fetch(config, path, .None, ms) else { return .None }
     if reply.status != 200 { return .None }
     let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
@@ -1286,7 +1286,7 @@ priv fn queue_read(config: Access, path: str, ms: u64 = 15000) -> Option<std.jso
     .Some(move doc)
 }
 
-priv fn queue_target(config: Access, id: str, ms: u64 = 15000) -> Option<std.json.Value> needs { http.Client, std.sys.Fs, std.os.Libc } {
+priv fn queue_target(config: Access, id: str, ms: u64 = 15000) -> Option<std.json.Value> needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     let .Some(session) = queue_read(config, "/api/session/$id", ms) else { return .None }
     let location = field_text(queue_value(session, "location"), "directory")
     let direct = field_text(session, "directory")
@@ -1296,7 +1296,7 @@ priv fn queue_target(config: Access, id: str, ms: u64 = 15000) -> Option<std.jso
     .Some(move session)
 }
 
-priv fn queue_idle(config: Access, id: str) -> ocqueue.Activity needs { http.Client, std.sys.Fs, std.os.Libc } {
+priv fn queue_idle(config: Access, id: str) -> ocqueue.Activity needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     let .Some(active) = queue_read(config, "/api/session/active") else { return .Unknown }
     if !active.is_object() { return .Unknown }
     if active.get_view(id) is .Some(entry) {
@@ -1320,7 +1320,7 @@ priv fn queue_idle(config: Access, id: str) -> ocqueue.Activity needs { http.Cli
 }
 
 priv fn queue_evidence(config: Access, t: ocqueue.Ticket, history: bool, compact: bool) -> ocqueue.Evidence
-    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     let kind = if compact { "compaction" } else { "user" }
     let path = "/api/session/${t.session}"
     if !history {
@@ -1407,7 +1407,7 @@ priv fn QueueOwner.claim(mut q: QueueOwner, config: Access, p: ocqueue.Probe, ac
 }
 
 priv fn queue_can_send(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, t: ocqueue.Ticket)
-    -> bool needs { std.sys.Fs, std.os.Libc } {
+    -> bool needs { ocrepo.Native, std.sys.Fs, std.os.Libc } {
     let allowed = owner.with_mutex { mut root => queue_in(mut root, config) { mut q =>
         q.online && !q.dirty && q.available(config) && !q.holds.contains(t.session) && q.queue.permitted(t)
             && queue_authorized(config)
@@ -1423,7 +1423,7 @@ priv fn queue_scope(config: Access) -> str {
 }
 
 priv fn queue_post(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, t: ocqueue.Ticket,
-    action: str, body: str) -> ocqueue.Completion needs { http.Client, std.sys.Fs, std.os.Libc } {
+    action: str, body: str) -> ocqueue.Completion needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     queue_attempt(config, owner, t, action, body) ?? .Rejected
 }
 
@@ -1431,7 +1431,7 @@ priv fn queue_post(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOw
 priv enum QueueRefusal { SkillMissing }
 
 priv fn queue_attempt(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, t: ocqueue.Ticket,
-    action: str, body: str) -> ocqueue.Completion needs { http.Client, std.sys.Fs, std.os.Libc } fails { QueueRefusal } {
+    action: str, body: str) -> ocqueue.Completion needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } fails { QueueRefusal } {
     if !queue_can_send(config, owner, t) { return .Rejected }
     let .Some(reply) = queue_fetch(config, "/api/session/${t.session}/$action?directory=${queue_scope(config)}", .Some(body.clone())) else { return .Ambiguous }
     if reply.status < 200 || reply.status >= 300 {
@@ -1457,7 +1457,7 @@ priv fn queue_attempt(config: Access, owner: std.sync.Shared<std.sync.Mutex<Queu
 
 // A cold location can return a successful but empty catalog during activation.
 priv fn queue_catalog(config: Access, kind: str) -> Option<std.json.Value>
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let scope = "location%5Bdirectory%5D=${encoded_root(config)}"
     let start = std.sys.Clock.now()
     loop {
@@ -1470,7 +1470,7 @@ priv fn queue_catalog(config: Access, kind: str) -> Option<std.json.Value>
     queue_read(config, "/api/$kind?$scope")
 }
 
-priv fn queue_command(config: Access, text: str) -> Option<str> needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn queue_command(config: Access, text: str) -> Option<str> needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !text.starts_with("/") { return .Some("") }
     let end = text.find(" ") ?? text.len()
     if end <= 1 { return .Some("") }
@@ -1516,7 +1516,7 @@ priv fn queue_hint(mentions: Vec<str>, id: str) -> str {
 }
 
 priv fn queue_skills(config: Access, names: std.json.Value, command: bool, mut synthetic: Vec<str>, prefix: str, mut resolved: Vec<str>)
-    -> Vec<std.json.Value> needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    -> Vec<std.json.Value> needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let attached: Vec<std.json.Value> = []
     if !names.is_array() || names.len() == 0 { return attached }
     let list = if command { std.json.Value.Null } else { queue_catalog(config, "skill") ?? .Null }
@@ -1547,13 +1547,13 @@ priv fn queue_skills(config: Access, names: std.json.Value, command: bool, mut s
 }
 
 priv fn queue_commit_revert(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, t: ocqueue.Ticket)
-    -> bool needs { http.Client, std.sys.Fs, std.os.Libc } {
+    -> bool needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     let .Some(record) = queue_target(config, t.session) else { return false }
     queue_value(record, "revert").is_null() || queue_post(config, owner, t, "revert/commit", "{}") is .Accepted
 }
 
 priv fn queue_select(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,t: ocqueue.Ticket,
-    item: std.json.Value, compact: bool, prompt: str) -> bool needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    item: std.json.Value, compact: bool, prompt: str) -> bool needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     if compact && field_text(item, "actionSelection") != "captured" { return true }
     let selection = queue_value(item, "sendConfig")
     let model = std.json.object()
@@ -1580,7 +1580,7 @@ priv fn queue_select(config: Access, owner: std.sync.Shared<std.sync.Mutex<Queue
 }
 
 priv fn queue_submit(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,t: ocqueue.Ticket,
-    item: ocqueue.Item) -> ocqueue.Completion needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    item: ocqueue.Item) -> ocqueue.Completion needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     if item.task.is_some() { return .TargetRefused }
     let raw = std.json.Value.parse(item.payload) ?? return .Rejected
     let goal = queue_value(raw, "goal")
@@ -1662,7 +1662,7 @@ priv fn queue_submit(config: Access, owner: std.sync.Shared<std.sync.Mutex<Queue
 }
 
 priv fn queue_dispatch(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,t: ocqueue.Ticket)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     let compact = owner.with_mutex({ mut root => queue_in(mut root, config) { mut q =>
         field_text(q.public_items.lookup(t.id) ?? .Null, "action") == "compact"
     } }) ?? return
@@ -1696,7 +1696,7 @@ priv fn queue_dispatch(config: Access, owner: std.sync.Shared<std.sync.Mutex<Que
 }
 
 priv fn queue_probe(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,p: ocqueue.Probe)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     defer { let _ = owner.with_mutex { mut root => queue_in(mut root, config) { mut q => q.running = false } } }
     let activity = queue_idle(config, p.session)
     let ticket = owner.with_mutex({ mut root => queue_in(mut root, config) { mut q =>
@@ -1709,7 +1709,7 @@ priv fn queue_probe(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueO
 }
 
 priv fn queue_tick(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>,pages:std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ocrepo.Native, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     let primary = owner.with_mutex { mut q => queue_next_ordinary(mut q, config, queue_now()) }
     let other: Option<ocqueue.Probe> = owner.with_mutex { mut q =>
         for child in mut q.projects {

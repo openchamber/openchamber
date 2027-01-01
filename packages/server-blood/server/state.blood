@@ -15,10 +15,6 @@ priv fn folders(req: http.Request, dir: str, now: u64, mut events: Vec<str>) -> 
 
 priv const DRAFT_BODY: u64 = 41943040
 
-priv fn plain_json(code: u16, move body: str) -> http.Response {
-    http.Response { status: code, content_type: "application/json; charset=utf-8", headers: "", body: .Text(move body) }
-}
-
 priv fn project_path_from_id(id: str) -> str {
     if !id.starts_with("path_") { return "" }
     let encoded = id[5..id.len()].clone()

@@ -26,7 +26,7 @@ priv fn hunk(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix: st
         fail .Reject(400, "action must be stage, unstage, or discard")
     }
     if !patch.contains("\n@@ ") { fail .Reject(500, "patch does not contain a hunk header") }
-    let path = resolve(repo, run, prefix, raw, false)?
+    let path = resolve(repo, run, prefix, raw, false, false)?
     let names: Vec<str> = [path.clone()]
     if !checked(execute(repo, run, specs(["ls-files", "--unmerged"], names))?)?.is_empty() {
         fail .Reject(500, "Resolve the merge conflict in this file before staging, unstaging or reverting its hunks.")

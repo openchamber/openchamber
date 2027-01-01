@@ -32,7 +32,7 @@ priv fn squad_rules(read_only:bool, agent:std.json.Value, earlier:bool = false) 
 }
 
 priv fn squad_start(config:Access, data:std.json.Value) -> oclead.Reply
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,ocrepo.Native } {
     let id = field_text(data,"id")
     let denied = lead_error(403)
     if !lead_id(id) || field_text(data,"directory") != config.root { return denied }
@@ -137,7 +137,7 @@ priv fn squad_live_rules(current:std.json.Value) -> std.json.Value {
 }
 
 priv fn squad_follow(config:Access, row:std.json.Value, data:std.json.Value) -> oclead.Reply
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,ocrepo.Native } {
     let id = field_text(row,"id")
     if field_text(data,"poolId") != field_text(squad_link(row),"poolId") || !(queue_idle(config,id) is .Idle) {
         return lead_error(409)
@@ -161,7 +161,7 @@ priv fn squad_follow(config:Access, row:std.json.Value, data:std.json.Value) -> 
 }
 
 priv fn squad_core(config:Access, req:oclead.Request) -> oclead.Reply
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
     let denied = lead_error(403)
     let failed = lead_error(503)
     let id = req.session.clone()
@@ -255,7 +255,7 @@ priv fn squad_core(config:Access, req:oclead.Request) -> oclead.Reply
 }
 
 priv layer LocalSquad(config:Access): LeadAux
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native,ocrepo.Native } {
     fn request(req:oclead.Request) -> oclead.Reply {
         if req.op == "mailFiles" { return lead_ok(.Bool(mail_files(config))) }
         if req.op == "peerSupport" { return squad_peer_support(config,req.session,field_text(req.data,"node")) }

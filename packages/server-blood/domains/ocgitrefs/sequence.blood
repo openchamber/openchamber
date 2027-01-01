@@ -80,40 +80,72 @@ priv fn sequence(co: ocrepo.Checkout, op: Operation, body: std.json.Value, run: 
         .ContinueMerge => {
             let files = unmerged(root, run)?
             if !files.is_empty() { return conflict(files) }
-            if verify(root, "MERGE_HEAD", run)?.is_empty() { return error_reply(409, "No merge in progress") }
             ["commit","--no-edit"]
         },
         .ContinueRebase => {
             let path = rebase_dir(co)?
-            if path.is_empty() { return error_reply(409, "No rebase in progress") }
-            let data = std.sys.Fs.read_text("$path/openchamber-parent.json") ?? ""
-            record = std.json.decode(data) ?? Parent { branch: "", parent: "" }
+            if !path.is_empty() {
+                let data = std.sys.Fs.read_text("$path/openchamber-parent.json") ?? ""
+                record = std.json.decode(data) ?? Parent { branch: "", parent: "" }
+            }
             ["rebase","--continue"]
         },
         .Rebase => {
             let onto = text(body, "onto")
-            if !safe(onto) { return error_reply(500, "onto parameter is required for rebase") }
+            if onto.is_empty() || onto.contains("\0") { return error_reply(500, "onto parameter is required for rebase") }
+            if onto.starts_with("--upload-pack") || onto.starts_with("--receive-pack") {
+                fail Failure { message: "Use of --upload-pack or --receive-pack is not permitted without enabling allowUnsafePack" }
+            }
+            if onto == "-x" || onto.starts_with("--exec") {
+                fail Failure { message: "Use of rebase with option -x or --exec is not permitted without enabling allowUnsafeExec" }
+            }
             let current = exec(root, ["symbolic-ref","-q","--short","HEAD"], run)?.out.trim()
-            let target = git(root, ["rev-parse","--symbolic-full-name",onto.clone()], run)?.trim()
+            let target = exec(root, ["rev-parse","--symbolic-full-name",onto.clone()], run)?.out.trim()
             if target.starts_with("refs/heads/") { record = Parent { branch: current, parent: target[11..target.len()].clone() } }
             ["rebase",onto]
         },
         .Merge => {
             let other = text(body, "branch")
-            if !safe(other) { return error_reply(500, "branch parameter is required for merge") }
+            if other.is_empty() || other.contains("\0") { return error_reply(500, "branch parameter is required for merge") }
+            if other.starts_with("--upload-pack") || other.starts_with("--receive-pack") {
+                fail Failure { message: "Use of --upload-pack or --receive-pack is not permitted without enabling allowUnsafePack" }
+            }
+            if other == "-x" { return conflict([]) }
             ["merge","--no-edit","--",other]
         },
         _ => { fail Failure { message: "Unknown operation" } }
     }
     let result = exec(root, args, run)?
-    if op is .ContinueRebase {
-        if result.code != 0 && (result.err.contains("nothing to commit") || result.err.contains("no changes")) {
+    let skipped = false
+    if op is .ContinueMerge && result.code != 0 {
+        let message = std.text.ascii_lower_str("${result.out}\n${result.err}")
+        if message.contains("nothing to commit") || message.contains("no changes added") {
+            return ok(r#"{"success":true,"conflict":false}"#)
+        }
+        let files = unmerged(root, run)?
+        if !files.is_empty() { return conflict(files) }
+        if message.contains("conflict") || message.contains("needs merge") || message.contains("unmerged") || message.contains("fix conflicts") {
+            return conflict(files)
+        }
+        fail Failure { message: diagnostic(result) }
+    }
+    if op is .ContinueRebase && result.code != 0 {
+        let message = std.text.ascii_lower_str(result.err)
+        if message.contains("nothing to commit") || message.contains("no changes") {
             result = exec(root, ["rebase","--skip"], run)?
+            skipped = true
         }
     }
     if result.code != 0 {
         let files = unmerged(root, run)?
-        if files.is_empty() { fail Failure { message: diagnostic(result) } }
+        if op is .ContinueRebase && skipped && files.is_empty() { return ok(r#"{"success":true,"conflict":false}"#) }
+        if files.is_empty() {
+            if op is .ContinueRebase {
+                let detail = if !result.err.is_empty() { result.err.clone() } else { result.out.clone() }
+                fail Failure { message: "Command failed: git -C $root rebase --continue\n${detail.trim()}" }
+            }
+            fail Failure { message: diagnostic(result) }
+        }
         if op is .Rebase {
             let path = rebase_dir(co)?
             if !path.is_empty() && !record.branch.is_empty() {

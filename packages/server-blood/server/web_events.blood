@@ -61,9 +61,85 @@ priv fn request_notices(req: http.Request, config: Access, pages: std.sync.Share
                 if roots.contains(path) { tree_notice(config,pages,path,false) }
             }
         },
-        // Branch rename, integration, worktree create, title, pin, restore and removal, move.
-        242 | 266 | 267 | 268 | 272 | 274 | 275 | 282 | 285 | 286 | 288 => tree_notice(config,pages,request_folder(req),true),
+        242 => {
+            let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return
+            let name = field_text(doc,"newName")
+            let place = if request_folder(req).is_empty() { config.root.clone() } else { request_folder(req) }
+            let common = tree_common(place) ?? return
+            let count: u64 = if tree_worktree_on(common,name) { 1 } else { 0 }
+            tree_push(config,pages,place,count)
+        },
+        266 | 267 | 268 => {
+            let reqdoc = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+            let doc = std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null
+            let count = integrate_notices(id,reqdoc,doc)
+            let holder = if id == 266 { reqdoc.get("plan") ?? .Null } else { reqdoc.get("state") ?? .Null }
+            let place = if holder.is_object() { field_text(holder,"repoRoot").trim() } else { "" }
+            tree_push(config,pages,if place.is_empty() { config.root.clone() } else { place },count)
+        },
+        // A new worktree belongs to the main checkout, whichever folder asked.
+        272 => {
+            let place = if request_folder(req).is_empty() { config.root.clone() } else { request_folder(req) }
+            let common = tree_common(place) ?? return
+            tree_push(config,pages,if common.ends_with("/.git") { common[0..common.len() - 5].clone() } else { place },1)
+        },
+        // Move. Title, pin, archive, restore and removal tell it themselves, and only when they changed something.
+        288 => tree_notice(config,pages,request_folder(req),true),
         _ => {},
+    }
+}
+
+priv fn tree_worktree_on(common: str, branch: str) -> bool needs { std.sys.Fs } {
+    let name = if branch.starts_with("refs/heads/") { branch[11..branch.len()].clone() } else { branch.clone() }
+    if name.is_empty() { return false }
+    let want = "ref: refs/heads/$name"
+    let main = std.sys.Fs.read_text("$common/HEAD") ?? ""
+    if main.trim() == want { return true }
+    let folder = std.path.join(common,"worktrees")
+    let rows = std.sys.Fs.list(folder) ?? return false
+    for row in rows {
+        let head = std.sys.Fs.read_text("$folder/${row.name}/HEAD") ?? ""
+        if head.trim() == want { return true }
+    }
+    false
+}
+
+priv fn integrate_notices(id: u32, request: std.json.Value, doc: std.json.Value) -> u64 {
+    let kind = field_text(doc,"kind")
+    let reason = field_text(doc,"reason")
+    if kind == "conflict" {
+        if reason == "alreadyOpen" || reason == "changed" { return 0 }
+        if id == 266 { return 1 }
+        let before = (((request.get("state") ?? .Null).get("revision") ?? .Null).as_f64()) ?? 0.0
+        let after = (((doc.get("state") ?? .Null).get("revision") ?? .Null).as_f64()) ?? before
+        if after > before { return (after - before).to_u64() }
+        return 0
+    }
+    if kind == "success" {
+        if id == 266 { return 1 }
+        if id == 267 { return 2 }
+        if id == 268 { return 3 }
+    }
+    0
+}
+
+priv fn tree_push(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, folder: str, count: u64)
+    needs { std.sys.Fs, std.sys.Clock } {
+    let place = if folder.is_empty() { config.root.clone() } else { folder.clone() }
+    let common = tree_common(place) ?? return
+    let print = tree_print(common)
+    pages.with_mutex { mut p =>
+        let known = p.shared_events.trees.remove(common) ?? TreeWatch {}
+        if !known.directories.contains(place) && known.directories.len() < TREE_DIRECTORIES { known.directories.push(place.clone()) }
+        known.print = print.clone()
+        for _ in 0..count {
+            p.routing_events.push("{\"type\":\"openchamber:worktree-changed\",\"properties\":{\"directories\":${std.json.encode(known.directories)},\"at\":${machine_time()}}}")
+        }
+        if p.shared_events.trees.len() >= TREE_REPOSITORIES {
+            let oldest = p.shared_events.trees.keys_view()[0].clone()
+            let _ = p.shared_events.trees.remove(oldest)
+        }
+        p.shared_events.trees.insert(common.clone(),move known)
     }
 }
 

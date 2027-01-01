@@ -12,8 +12,8 @@ priv struct CloneRequest {
 }
 
 priv fn clone_id() -> Option<str> needs { std.sys.Random } {
-    let seed = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)
-    .Some("git_network_local_clone_$seed")
+    let stamp = std.Uuid.v4() ?? return .None
+    .Some("git_${stamp.text()}")
 }
 
 priv fn clone_scope(root: ocfiles.Root) -> str {
@@ -58,7 +58,7 @@ priv fn clone_journal(config: Access, root: ocfiles.Root) -> Option<str> needs {
     .Some(journal)
 }
 
-priv fn clone_operation(root: ocfiles.Root, plan: CloneRequest, id: str) -> Option<ocgitnet.Operation> needs { std.sys.Clock } {
+priv fn clone_operation(config: Access, root: ocfiles.Root, plan: CloneRequest, id: str) -> Option<ocgitnet.Operation> needs { std.sys.Clock } {
     let point = clone_point(plan.source)?
     let parts = plan.destination.split("/")
     let name = parts[parts.len()-1].clone()
@@ -66,13 +66,13 @@ priv fn clone_operation(root: ocfiles.Root, plan: CloneRequest, id: str) -> Opti
     let target = ocgitnet.Target { operation: "clone", repository: clone_scope(root), binding: 0,
         config: fetch_digest(plan.identity), remote: "origin", display: field_text(point,"displayUrl"),
         fingerprint: field_text(point,"fingerprint"), source: fetch_digest(plan.destination), destination: name,
-        runtime: "local", platform: "web", mode: plan.mode.clone() }
+        runtime: tree_runtime_id(config), platform: "web", mode: plan.mode.clone() }
     ocgitnet.clone_plan(id,target,machine_time())
 }
 
 priv fn clone_retained(config: Access, root: ocfiles.Root, plan: CloneRequest, key: str, items: Vec<ocgitnet.Hydrated>)
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let op = clone_operation(root,plan,key) ?? return
+    let op = clone_operation(config,root,plan,key) ?? return
     let journal = clone_journal(config,root) ?? return
     op.save(journal) ?? return
     if !op.begin_clone(machine_time()) || !op.mark("transferred") || !op.mark("checked-out") { return }
@@ -88,7 +88,7 @@ priv fn clone_network(mut owner: GitNetOwner, config: Access, route: u32, id: st
     let invalid = r#"{"error":"Invalid clone request","code":"INVALID_REQUEST"}"#
     if route == 398 {
         let raw = field_text(body,"remoteUrl").trim()
-        if !clone_endpoint(raw) { return .Some(json(400,invalid)) }
+        if !clone_endpoint(raw) { return .Some(plain_json(400,invalid)) }
         let source = clone_source(raw,body)
         let destination = field_text(body,"destinationPath").trim()
         let identity = field_text(body,"gitIdentityId").trim()
@@ -96,41 +96,42 @@ priv fn clone_network(mut owner: GitNetOwner, config: Access, route: u32, id: st
         let fields: u64 = if mode == "anonymous" { 4 } else { 5 }
         if !identity.is_empty() { fields += 1 }
         if body.get_view("providerAccount") is .Some(account) {
-            let point = clone_point(source) ?? return .Some(json(400,invalid))
+            let point = clone_point(source) ?? return .Some(plain_json(400,invalid))
             let provider = service_replace(account,"primaryRemote",.Some(.Str("origin")))
-            if account.len() != 3 || sb_provider(provider,point).is_none() { return .Some(json(400,invalid)) }
+            if account.len() != 3 || sb_provider(provider,point).is_none() { return .Some(plain_json(400,invalid)) }
             fields += 1
         }
         if mode.is_empty() || !clone_endpoint(source) || !clone_location(root.path,destination) ||
-            clone_author(config,identity).is_none() || body.len() != fields { return .Some(json(400,invalid)) }
-        let auth = clone_credentials(config,body,source) ?? return .Some(json(400,invalid))
+            clone_author(config,identity).is_none() || body.len() != fields { return .Some(plain_json(400,invalid)) }
+        let auth = clone_credentials(config,body,source) ?? return .Some(plain_json(400,invalid))
         if !repo_missing(destination) {
-            return .Some(json(409,r#"{"error":"Clone destination already exists","code":"CONFLICT"}"#))
+            return .Some(plain_json(409,r#"{"error":"Clone destination already exists","code":"CONFLICT"}"#))
         }
         let plan = CloneRequest { source, destination, identity, root: .Some(root.clone()), mode,
             selection: body.clone(), reference: auth.reference.clone() }
         let key = clone_id()?
-        let op = clone_operation(root,plan,key) ?? return .Some(json(400,invalid))
+        let op = clone_operation(config,root,plan,key) ?? return .Some(plain_json(400,invalid))
         let journal = clone_journal(config,root)?
         if (std.sys.Fs.list(journal) ?? return .None).len() >= 128 { return .Some(problem(503,"Clone journal full")) }
         op.save(journal) ?? return .None
+        git_net_record(config, op, plan.reference.clone())
         let snapshot = op.snapshot()
         owner.clones.insert(key.clone(),move plan)
         owner.plans.insert(key,move op)
-        return .Some(json(201,move snapshot.body))
+        return .Some(plain_json(201,move snapshot.body))
     }
-    if !ocgitnet.valid_id(id) || body.len() != 0 { return .Some(json(400,invalid)) }
+    if !ocgitnet.valid_id(id) || body.len() != 0 { return .Some(plain_json(400,invalid)) }
     let journal = clone_journal(config,root)?
     let slot = owner.plans.lookup(id)
     if slot.is_none() {
         if repo_missing("$journal/$id.json") {
-            return .Some(json(404,r#"{"error":"Clone operation not found","code":"NOT_FOUND"}"#))
+            return .Some(plain_json(404,r#"{"error":"Clone operation not found","code":"NOT_FOUND"}"#))
         }
         let saved = ocgitnet.restart(journal,"local",id,clone_scope(root)) ?? return .None
-        return .Some(repo_result(saved.snapshot()))
+        return .Some(net_reply(saved.snapshot()))
     }
     let op = slot ?? return .None
-    if route == 393 { return .Some(repo_result(op.snapshot())) }
+    if route == 393 { return .Some(net_reply(op.snapshot())) }
     let plan = owner.clones.lookup(id)?
     if plan.root != .Some(root.clone()) { return .Some(problem(409,"Clone destination changed")) }
     if route == 399 {
@@ -153,7 +154,6 @@ priv fn clone_network(mut owner: GitNetOwner, config: Access, route: u32, id: st
         } else { op.settle(.Rejected) }
     }
     op.save(journal) ?? return .None
-    let _ = owner.plans.remove(id)
-    let _ = owner.clones.remove(id)
-    .Some(repo_result(op.snapshot()))
+    git_net_record(config, op, plan.reference.clone())
+    .Some(net_reply(op.snapshot()))
 }

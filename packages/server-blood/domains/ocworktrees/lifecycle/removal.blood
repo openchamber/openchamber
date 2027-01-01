@@ -98,7 +98,7 @@ priv fn remove_branch(root: str, branch: str, run: (Command) -> Option<Output>) 
 }
 
 priv fn remove(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: (Command) -> Option<Output>) -> ocrepo.Reply
-    needs { std.sys.Fs, std.sys.Env, ocrepo.Native } fails { Failure } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, ocrepo.Native } fails { Failure } {
     let path = value(b,"directory")
     if path.is_empty() { fail bad("worktree directory is required") }
     let .Some(target) = ctx.target else {

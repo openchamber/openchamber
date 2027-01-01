@@ -117,7 +117,7 @@ test "a refused machine lets the script finish and its one report survives a res
             let lost = core.clone()
             lost.push(http.StubRoute.text(.Get,.Prefix { prefix:"/api/session/ses_owner/message/" },404,r#"{"_tag":"MessageNotFoundError"}"#))
             let sent = ""
-            provide { http.Client.Stub(http.ClientStubConfig { routes:move lost }) } {
+            provide { ocrepo.Native, http.Client.Stub(http.ClientStubConfig { routes:move lost }) } {
                 // No interpreter sits beside a test binary, so the pass stops
                 // after it saved the refusal. The next pass starts from disk.
                 workflow_resume(config,pages,id)
@@ -149,7 +149,7 @@ test "a refused machine lets the script finish and its one report survives a res
             let post = std.json.Value.parse(sent)?
             assert field_text(post,"text").contains("Agents: 1 failed.") && field_text(post,"id") == field_text(ended,"message")
             core.push(http.StubRoute.text(.Get,.Prefix { prefix:"/api/session/ses_owner/message/" },200,push_change(post,"type",.Str("synthetic")).encode()))
-            provide { http.Client.Stub(http.ClientStubConfig { routes:move core }) } {
+            provide { ocrepo.Native, http.Client.Stub(http.ClientStubConfig { routes:move core }) } {
                 workflow_resume(config,pages,id)
                 for request in http.ClientStubCtrl.requests() { assert request.method != .Post }
             }

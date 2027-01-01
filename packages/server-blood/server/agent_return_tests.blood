@@ -112,7 +112,7 @@ priv layer ReturnNode(node: Access, lost: bool): ReturnPeer needs { std.sys.Fs,s
 }
 
 priv fn return_collect(hub: Access, node: Access, lost: bool) -> bool
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native } {
     // Each collection opens its own database handle, as after a restart.
     let db = orchestrator(hub)
     let timer = std.sync.Mutex.new(WatchTimer {})
@@ -143,7 +143,7 @@ priv fn return_held(node: Access, hub: str) -> Vec<str> needs { std.sys.Fs,std.o
 }
 
 test "a result reaches its parent under one ID after a lost acknowledgement and a restart of both sides" {
-    provide { std.sys.Host,std.os.Libc,ocorchestrator.Native,ReturnGate } {
+    provide { ocrepo.Native,std.sys.Host,std.os.Libc,ocorchestrator.Native,ReturnGate } {
         return_pair() { hub,node =>
             let empty: Vec<str> = []
             let posts = std.sync.Shared.new_mutex(move empty)
@@ -173,7 +173,7 @@ test "a result reaches its parent under one ID after a lost acknowledgement and 
 }
 
 test "a lead gets a remote report on its board once, and a repeated delivery changes no row" {
-    provide { std.sys.Host,std.os.Libc,ocorchestrator.Native,ReturnGate } {
+    provide { ocrepo.Native,std.sys.Host,std.os.Libc,ocorchestrator.Native,ReturnGate } {
         return_pair() { hub,node =>
             let empty: Vec<str> = []
             let posts = std.sync.Shared.new_mutex(move empty)
@@ -200,7 +200,7 @@ test "a lead gets a remote report on its board once, and a repeated delivery cha
 }
 
 test "a result is held back until the record of its own parent exists, and never blocks another" {
-    provide { std.sys.Host,std.os.Libc,ocorchestrator.Native,ReturnGate } {
+    provide { ocrepo.Native,std.sys.Host,std.os.Libc,ocorchestrator.Native,ReturnGate } {
         return_pair() { hub,node =>
             let empty: Vec<str> = []
             let posts = std.sync.Shared.new_mutex(move empty)
@@ -230,7 +230,7 @@ test "a result is held back until the record of its own parent exists, and never
 }
 
 test "one conflict is retried under the same ID and a lasting one leaves the result on the machine" {
-    provide { std.sys.Host,std.os.Libc,ocorchestrator.Native,ReturnGate } {
+    provide { ocrepo.Native,std.sys.Host,std.os.Libc,ocorchestrator.Native,ReturnGate } {
         return_pair() { hub,node =>
             let empty: Vec<str> = []
             let posts = std.sync.Shared.new_mutex(move empty)

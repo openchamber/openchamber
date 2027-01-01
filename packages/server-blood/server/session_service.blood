@@ -528,7 +528,7 @@ priv fn service_goal_record(goal: ocgoals.Goal) -> std.json.Value {
 // Chooses, saves the goal, sets the chat's model and agent, then sends.
 priv fn service_dispatch(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, place: ServicePlace,
     id: str, prompt: str, goal: ServiceGoal, asked: ServiceChoice, existing: bool, restyle: bool, sender: str, mut marked: bool) -> ServiceSent
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let choice = service_select(config, place, asked, if existing { id.clone() } else { "" })?
     let text = service_expand(config, prompt)
@@ -652,7 +652,7 @@ priv fn service_chat_folder(config: Access) -> str needs { std.sys.Fs, std.sys.R
 }
 
 priv fn service_create(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, by_user: bool) -> std.json.Value
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let project = service_text(body, "projectId")
     if project.is_empty() { project = service_text(body, "projectID") }
@@ -665,7 +665,7 @@ priv fn service_create(config: Access, meta: http.RequestMeta, pages: std.sync.S
 }
 
 priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, by_user: bool, chat: str) -> std.json.Value
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let id = ""
     // A chat folder nothing was created in goes away again.
@@ -944,7 +944,7 @@ priv fn service_restore(config: Access, id: str) needs { http.Client } {
 }
 
 priv fn service_existing(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, source: str, body: std.json.Value, fork: bool) -> std.json.Value
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let prompt = service_text(body, "prompt")
     if context_trim(source).is_empty() { fail ServiceStop { status: 400, message: "sessionId is required" } }

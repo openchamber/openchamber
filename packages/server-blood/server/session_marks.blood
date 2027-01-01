@@ -198,7 +198,7 @@ priv fn marks_extension_store(config: Access) -> std.json.Value needs { std.sys.
     }
     let doc = std.json.Value.parse(raw) ?? fail ServiceStop { status: 500, message: "Invalid extensions store" }
     if !doc.is_object() { fail ServiceStop { status: 500, message: "Invalid extensions store" } }
-    let paths = field(doc, "paths")
+    let paths = queue_value(doc, "paths")
     if !paths.is_array() { fail ServiceStop { status: 500, message: "Invalid extensions store" } }
     for i in 0..paths.len() {
         let item = paths.at(i) ?? .Null
@@ -257,49 +257,50 @@ priv fn marks_extension_entry(store: std.json.Value, key: str, id: str) -> Optio
 priv fn marks_extension_allowed(config: Access, guest_id: str, storage_id: str) -> bool needs { std.sys.Fs, std.os.Libc } fails { ServiceStop } {
     if !marks_panel_id(guest_id) { return false }
     let store = marks_extension_store(config)?
-    let paths_value = field(store, "paths")
+    let paths_value = queue_value(store, "paths")
     let paths: Vec<str> = []
     for i in 0..paths_value.len() {
         if (paths_value.at(i) ?? .Null).as_str() is .Some(path) { paths.push(path) }
     }
     let owners: Vec<str> = []
     let manifests: Vec<Option<ocsession.ExtManifest>> = []
-    let installed = field(store, "installedIds")
-    let portable = field(store, "portableSources")
+    let installed = queue_value(store, "installedIds")
+    let portable = queue_value(store, "portableSources")
     for path in paths.clone() {
         let manifest = marks_extension_manifest(config, path)
         manifests.push(manifest)
-        let pinned = if installed.is_object() { field(installed, path).as_str() ?? "" } else { "" }
+        let pinned = if installed.is_object() { queue_value(installed, path).as_str() ?? "" } else { "" }
         if !pinned.is_empty() { owners.push(pinned); continue }
-        let portable_entry = if portable.is_object() { field(portable, path) } else { .Null }
-        let registered = if portable_entry.is_object() { field(portable_entry, "id").as_str() ?? "" } else { "" }
+        let portable_entry = if portable.is_object() { queue_value(portable, path) } else { std.json.Value.Null }
+        let registered = if portable_entry.is_object() { queue_value(portable_entry, "id").as_str() ?? "" } else { "" }
         owners.push(registered)
     }
     let reserved = Set.new<str>()
     for i in 0..owners.len() {
-        if !owners.get(i).is_empty() { let _ = reserved.insert(owners.get(i).clone()) }
+        let owner = owners.get_cloned(i) ?? ""
+        if !owner.is_empty() { let _ = reserved.insert(owner.clone()) }
     }
     let counts = Map.new<str, u64>()
     let singles = Map.new<str, str>()
     for i in 0..paths.len() {
-        if !owners.get(i).is_empty() { continue }
-        let .Some(manifest) = manifests.get(i) else { continue }
+        if !(owners.get_cloned(i) ?? "").is_empty() { continue }
+        let .Some(manifest) = (manifests.get_cloned(i) ?? .None) else { continue }
         let id = manifest.id
         let count = counts.lookup(id) ?? 0
         counts.insert(id.clone(), count + 1)
-        singles.insert(id.clone(), paths.get(i).clone())
+        singles.insert(id.clone(), paths.get_cloned(i) ?? "")
     }
     for i in 0..paths.len() {
-        if !owners.get(i).is_empty() { continue }
-        let .Some(manifest) = manifests.get(i) else { continue }
+        if !(owners.get_cloned(i) ?? "").is_empty() { continue }
+        let .Some(manifest) = (manifests.get_cloned(i) ?? .None) else { continue }
         let id = manifest.id
         if (counts.lookup(id) ?? 0) == 1 && !reserved.contains(id) {
-            if singles.lookup(id) == .Some(paths.get(i)) { owners[i] = id.clone() }
+            if singles.lookup(id) == .Some(paths.get_cloned(i) ?? "") { owners[i] = id.clone() }
         }
     }
     for i in 0..paths.len() {
-        if owners.get(i) != guest_id { continue }
-        let .Some(manifest) = manifests.get(i) else { continue }
+        if (owners.get_cloned(i) ?? "") != guest_id { continue }
+        let .Some(manifest) = (manifests.get_cloned(i) ?? .None) else { continue }
         if manifest.id != guest_id || !manifest.frame { continue }
         if marks_extension_entry(store, "disabledGuests", guest_id).is_some() { return false }
         let grants_value = marks_extension_entry(store, "capabilityGrants", guest_id) ?? .Null
@@ -340,7 +341,7 @@ priv fn marks_is_chat(config: Access, candidate: str) -> bool {
 priv fn marks_extension_folder(config: Access, path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
     let trimmed = context_trim(path)
     if trimmed.is_empty() { return .None }
-    let folder = service_folder(config, move trimmed) catch {
+    let folder = service_folder(config, trimmed) catch {
         ServiceStop { .. } => return .None,
     }
     .Some(move folder)
@@ -348,7 +349,7 @@ priv fn marks_extension_folder(config: Access, path: str) -> Option<str> needs {
 
 priv fn marks_extension_projects(config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
     let doc = service_settings(config)
-    let rows = field(doc, "projects")
+    let rows = queue_value(doc, "projects")
     let out: Vec<str> = []
     if rows.is_array() {
         for i in 0..rows.len() {
@@ -436,14 +437,13 @@ priv fn marks_extension(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     if id.is_empty() { fail ServiceStop { status: 400, message: "a session id is required" } }
     let operation = ocsession.ext_link_operation(body) ?? fail ServiceStop { status: 400, message: "Invalid extension link operation." }
     if config.profile.path.is_empty() { fail ServiceStop { status: 503, message: "Extension links are unavailable." } }
-    if !marks_extension_allowed(config, operation.guest_id, operation.storage_id) {
-        fail ServiceStop { status: 403, message: "Extension is unavailable." }
-    }
+    let allowed = marks_extension_allowed(config, operation.guest_id, operation.storage_id)?
+    if !allowed { fail ServiceStop { status: 403, message: "Extension is unavailable." } }
     if operation.frame_directory is .Some(frame_value) {
         let frame_directory = frame_value.clone()
         let target = marks_row(config, id)?
         let .Some(row) = target else { fail marks_extension_outside() }
-        let target_directory = field(field(row, "location"), "directory").as_str() ?? ""
+        let target_directory = queue_value(queue_value(row, "location"), "directory").as_str() ?? ""
         if target_directory.is_empty() { fail marks_extension_outside() }
         let projects = marks_extension_projects(config)
         let frame = marks_extension_folder(config, frame_directory) ?? fail marks_extension_outside()
@@ -455,7 +455,7 @@ priv fn marks_extension(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         if marks_pending_move(config, id)? { fail marks_extension_outside() }
         let latest = marks_row(config, id)?
         let .Some(fresh) = latest else { fail marks_extension_outside() }
-        if field(field(fresh, "location"), "directory").as_str() != .Some(target_directory) { fail marks_extension_outside() }
+        if queue_value(queue_value(fresh, "location"), "directory").as_str() != .Some(target_directory) { fail marks_extension_outside() }
     }
     let missing = false
     let storage_id = operation.storage_id.clone()
@@ -583,7 +583,7 @@ priv fn archive_migrate(config: Access) needs { http.Client, std.sys.Fs, std.sys
 }
 
 priv fn marks_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
     let parsed = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     let body = if parsed.is_object() { parsed } else { std.json.object().finish() }
     let id = req.param(0) ?? ""
@@ -610,7 +610,7 @@ priv fn marks_request(req: http.Request, meta: http.RequestMeta, config: Access,
 }
 
 priv fn service_run(meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, body: std.json.Value) -> std.json.Value
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     match meta.route_id {
         300 => marks_read(config, id)?,

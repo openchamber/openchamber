@@ -1,0 +1,609 @@
+namespace server
+
+// Plans Git network operations the way the old server planned them. What runs
+// with the person's own Git is in net_run.blood. Managed credentials go on to
+// git_net_api.blood once the request passed the same checks.
+
+priv struct NetFault { status: u16, code: str, text: str = "" }
+
+priv struct NetRemote { name: str, fetch: str, push: str }
+
+priv struct NetRepo {
+    root: str
+    common: str
+    id: str
+    config: str
+    revision: u64 = 0
+    binding: std.json.Value = .Null
+    view: std.json.Value = .Null
+    remotes: Vec<NetRemote> = []
+    transport: str = ""
+}
+
+priv struct NetAuth { endpoint: str, display: str, finger: str, mode: str, credential: str = "", review: bool = false }
+
+// One side of an operation: a remote, its refs and the address as it was.
+priv struct NetPart {
+    remote: str = ""
+    display: str = ""
+    finger: str = ""
+    endpoint: str = ""
+    transport: str = ""
+    source: str = ""
+    dest: str = ""
+    lease: str = ""
+    push: bool = false
+}
+
+priv struct NetStep { step: str, status: str, code: str = "", text: str = "" }
+
+priv struct NetOp {
+    id: str
+    config: Access
+    root: str
+    action: str
+    repository: str
+    binding: u64
+    revision: str
+    runtime: str
+    part: NetPart
+    // The push of a sync and the branch it pulls into.
+    publish: Option<NetPart> = .None
+    pull: str = ""
+    // Fetching a whole remote follows its configured mapping.
+    scope: str = ""
+    mapping: str = ""
+    force: bool = false
+    upstream: bool = false
+    review: str = ""
+    sha: str = ""
+    head: str = ""
+    created: u64 = 0
+    finished: u64 = 0
+    state: str = "planned"
+    steps: Vec<str> = []
+    code: str = ""
+    text: str = ""
+    results: Vec<NetStep> = []
+    hydration: Option<Vec<ocgitnet.Hydrated>> = .None
+    // Clones and checkouts: how to sign in, what is missing, and the folder
+    // a clone is made in. `bare` is the checkout of a new worktree.
+    mode: str = "system"
+    credential: str = ""
+    scan: NetScan = NetScan {}
+    aux: Vec<NetAux> = []
+    broken: Option<ocgitnet.Hydrated> = .None
+    bare: bool = false
+    stage: str = ""
+    body: std.json.Value = .Null
+    grants: std.json.Value = .Null
+    started: bool = false
+    stopping: bool = false
+    published: bool = false
+    integrating: bool = false
+}
+
+priv const NET_SHA_ENV: [str; 3] = ["GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1"]
+
+priv fn net_bad(text: str) -> NetFault { NetFault { status: 400, code: "INVALID_REQUEST", text: text.clone() } }
+priv fn net_changed(code: str) -> NetFault { NetFault { status: 409, code: code.clone() } }
+
+priv fn net_message(code: str) -> str {
+    match code {
+        "STALE_REPOSITORY" => "Git repository authority changed",
+        "STALE_BINDING" => "Source control binding changed",
+        "STALE_CONFIG" => "Git repository configuration changed",
+        "REMOTE_CHANGED" => "Git remote or transport binding changed",
+        "REMOTE_URL_USERINFO" => "Remove the name before @ from remote URL",
+        "AUTHENTICATION_REQUIRED" => "Git authentication is required",
+        "DESTINATION_SELECTION_REQUIRED" => "Contributor push destination selection is required",
+        "CONTRIBUTOR_MANAGED_TRANSPORT_REQUIRED" => "Contributor transfers require managed credentials",
+        "TIMEOUT" => "Git network operation timed out",
+        "RUNTIME_UNSUPPORTED" => "Git network operations are unavailable",
+        "NOT_FOUND" => "Git network operation was not found",
+        "INVALID_REQUEST" => "Invalid Git network operation request",
+        _ => "Git network operation request failed"
+    }
+}
+
+priv fn net_refused(fault: NetFault) -> http.Response {
+    let text = if fault.code == "INVALID_REQUEST" && !fault.text.is_empty() { fault.text.clone() } else { net_message(fault.code) }
+    gn_error_text(fault.status, text, fault.code)
+}
+
+// What a remote address is shown as, and what its fingerprint covers.
+priv fn net_address(raw: str, whole: bool) -> str {
+    let url = raw.trim()
+    let .Some(cut) = net_at(url, "://") else {
+        let shown = url.clone()
+        if !whole { for mark in ["?", "#"] { if net_at(shown, mark) is .Some(at) { shown = shown[0..at].clone() } } }
+        let at = shown.find("@") ?? return shown
+        let colon = shown.find(":") ?? return shown
+        if at == 0 || colon < at + 2 || colon + 1 >= shown.len() || shown[0..at].contains("/") || shown[at + 1..colon].contains("/") { return shown }
+        return "${shown[0..at]}@${std.text.ascii_lower_str(shown[at + 1..colon].clone())}${shown[colon..]}"
+    }
+    let scheme = std.text.ascii_lower_str(url[0..cut].clone())
+    let rest = url[cut + 3..].clone()
+    let end = rest.len()
+    for mark in ["/", "?", "#"] { if net_at(rest, mark) is .Some(at) { if at < end { end = at } } }
+    let login = rest[0..end].clone().split("@")
+    let host = std.text.ascii_lower_str(login[login.len() - 1])
+    if scheme == "https" && host.ends_with(":443") { host = host[0..host.len() - 4].clone() }
+    if scheme == "http" && host.ends_with(":80") { host = host[0..host.len() - 3].clone() }
+    let tail = rest[end..].clone()
+    let stop = tail.len()
+    for mark in ["?", "#"] { if net_at(tail, mark) is .Some(at) { if at < stop { stop = at } } }
+    let path = tail[0..stop].clone()
+    if path.is_empty() && (scheme == "http" || scheme == "https") { path = "/" }
+    let out = "$scheme://$host$path${if whole { tail[stop..].clone() } else { "" }}"
+    if out.ends_with("/") { out[0..out.len() - 1].clone() } else { out }
+}
+
+priv fn net_point(raw: str) -> std.json.Value {
+    let point = std.json.object()
+    point.push("displayUrl", .Str(net_address(raw, false)))
+    point.push("fingerprint", .Str(fetch_digest(net_address(raw, true))))
+    point.finish()
+}
+
+// A folder on this disk is not a remote of a source host.
+priv fn net_disk(url: str) -> bool {
+    if url.is_empty() { return false }
+    if std.text.ascii_lower_str(url).starts_with("file://") { return true }
+    let .Some(colon) = net_at(url, ":") else { return true }
+    let .Some(slash) = net_at(url, "/") else { return false }
+    slash < colon
+}
+
+priv fn net_remotes(root: str) -> Vec<NetRemote> needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let out: Vec<NetRemote> = []
+    let named = tree_call(root, ["remote"])
+    if named.code != 0 { return out }
+    let names: Vec<str> = []
+    for line in named.out.lines() { if !line.trim().is_empty() { names.push(line.trim()) } }
+    names.sort()
+    let listed = tree_call(root, ["remote", "-v"])
+    for name in names {
+        let fetch: Option<str> = .None
+        let push: Option<str> = .None
+        for line in listed.out.lines() {
+            if !line.starts_with("$name\t") { continue }
+            let rest = line[name.len() + 1..].clone()
+            if net_at(rest, " (fetch)") is .Some(at) { if fetch.is_none() { fetch = .Some(rest[0..at].clone()) } }
+            else if net_at(rest, " (push)") is .Some(at) { if push.is_none() { push = .Some(rest[0..at].clone()) } }
+        }
+        let .Some(from) = fetch else { continue }
+        let to = push ?? from.clone()
+        if to.is_empty() { to = from.clone() }
+        if !net_disk(from) && !net_disk(to) { out.push(NetRemote { name: name.clone(), fetch: from.clone(), push: to }) }
+    }
+    out
+}
+
+// Everything in the configuration that decides where a transfer goes.
+priv fn net_transport(root: str) -> Option<str> needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let pattern = "^(credential(\\..*)?\\.(helper|usehttppath|username)|core\\.(sshcommand|askpass)|url\\..*\\.(insteadof|pushinsteadof)|http(\\..*)?\\..+|remote\\..*\\.proxy|remote\\..*\\.lfsurl|lfs\\.(url|standalonetransferagent)|lfs\\.customtransfer\\..*|filter\\.lfs\\.(clean|smudge|process|required)|submodule\\..*\\.(url|update))$"
+    let found = tree_call(root, ["config", "--includes", "--show-origin", "--show-scope", "--null", "--get-regexp", pattern])
+    if found.code != 0 && found.code != 1 { return .None }
+    let files = tree_call(root, ["ls-tree", "-z", "HEAD", "--", ".gitmodules", ".lfsconfig", ".gitattributes"])
+    if files.code != 0 && !files.err.contains("ot a valid object name HEAD") && !files.err.contains("bad revision 'HEAD'") { return .None }
+    .Some(fetch_digest("${found.out}\0${if files.code == 0 { files.out.clone() } else { "" }}"))
+}
+
+priv fn net_repository(config: Access, folder: str, keep: bool = true) -> NetRepo
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative } fails { NetFault } {
+    let gone = NetFault { status: 500, code: "STALE_REPOSITORY" }
+    let paths = tree_call(folder, ["rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir", "--is-bare-repository"])
+    if paths.code != 0 { fail gone }
+    let rows = paths.out.trim().split("\n")
+    if rows.len() < 3 { fail gone }
+    let common = std.sys.Fs.resolve(rows[1].trim()) catch { _ => fail gone }
+    let id = contributor_repository(common, config.profile.path, keep) ?? fail NetFault { status: 500, code: "UNKNOWN" }
+    let remotes = net_remotes(folder)
+    let hashes: Vec<str> = []
+    let views: Vec<std.json.Value> = []
+    for remote in remotes {
+        let (fetch, push) = (net_point(remote.fetch), net_point(remote.push))
+        let name = std.json.encode(remote.name)
+        hashes.push("{\"name\":$name,\"fetch\":\"${field_text(fetch, "fingerprint")}\",\"push\":\"${field_text(push, "fingerprint")}\"}")
+        let view = std.json.object()
+        view.push("name", .Str(remote.name.clone()))
+        view.push("fetch", fetch)
+        view.push("push", push)
+        views.push(view.finish())
+    }
+    let revision = fetch_digest("repository-config-v2\0$id\0[${std.text.join(hashes, ",")}]")
+    let view = std.json.object()
+    view.push("supported", .Bool(true))
+    view.push("bare", .Bool(rows[2].trim() == "true"))
+    view.push("repositoryId", .Str(id.clone()))
+    view.push("configRevision", .Str(revision.clone()))
+    view.push("remotes", .List { items: views.items })
+    NetRepo { root: folder.clone(), common, id, config: revision, view: view.finish(), remotes }
+}
+
+// The saved binding of a repository, as it stands for its remotes now.
+priv fn net_bound(config: Access, mut repo: NetRepo) needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env } fails { NetFault } {
+    repo.transport = net_transport(repo.root) ?? fail net_changed("STALE_CONFIG")
+    let path = "${config.profile.path}/source-control-bindings.json"
+    let broken = NetFault { status: 500, code: "UNKNOWN" }
+    let raw = if repo_missing(path) { "" } else { repo_text(path) ?? fail broken }
+    let doc = sb_store(raw) ?? fail broken
+    let record = (doc.get("repositories") ?? .Null).get(repo.id) ?? .Null
+    let list = repo.view.get("remotes") ?? .Null
+    for i in 0..list.len() {
+        let item = list.at(i) ?? .Null
+        if !stored_git_endpoint(item.get("fetch") ?? .Null) || !stored_git_endpoint(item.get("push") ?? .Null) {
+            fail net_bad("repository endpoint metadata is invalid")
+        }
+    }
+    repo.revision = fetch_revision(record) ?? 0
+    repo.binding = sb_ready(record.get("binding") ?? .Null, repo.view)
+}
+
+// Which credential may reach a remote, given what the request saw.
+priv fn net_authorize(repo: NetRepo, id: str, binding: u64, revision: str, remote: str, push: bool) -> NetAuth fails { NetFault } {
+    let stale = net_changed("STALE_BINDING")
+    if repo.id != id || repo.revision != binding || repo.config != revision { fail stale }
+    let raw = ""
+    for item in repo.remotes { if item.name == remote { raw = if push { item.push.clone() } else { item.fetch.clone() } } }
+    if raw.is_empty() { fail stale }
+    let point = net_point(raw)
+    let finger = field_text(point, "fingerprint")
+    let out = NetAuth { endpoint: raw, display: field_text(point, "displayUrl"), finger: finger.clone(), mode: "system" }
+    if repo.binding.is_null() { return out }
+    let grant = std.json.Value.Null
+    for item in sb_inherit(repo.binding, repo.view) { if grant.is_null() && field_text(item, "name") == remote { grant = item.clone() } }
+    if grant.is_null() { fail stale }
+    if field_text(grant, "readiness") != "ready" { fail net_changed("AUTHENTICATION_REQUIRED") }
+    if field_text(grant.get(if push { "push" } else { "fetch" }) ?? .Null, "fingerprint") != finger { fail stale }
+    out.mode = field_text(grant, "mode")
+    out.credential = field_text(grant, "credentialId")
+    if out.mode == "managed" && out.credential.is_empty() { fail stale }
+    if out.mode == "anonymous" {
+        if push { fail net_bad("Anonymous Git transport is read-only") }
+        if !std.text.ascii_lower_str(out.endpoint).starts_with("https://") { fail NetFault { status: 501, code: "RUNTIME_UNSUPPORTED" } }
+    }
+    let providers = repo.binding.get("providers") ?? .Null
+    for i in 0..providers.len() {
+        let item = providers.at(i) ?? .Null
+        if field_text(item, "primaryRemote") == remote && field_text(item, "readiness") == "ready" && field_text(item, "provider") == "gerrit" { out.review = true }
+    }
+    out
+}
+
+priv fn net_parts_safe(path: str) -> bool {
+    let decoded = ""
+    std.enc.push_percent_decode(mut decoded, path) ?? return false
+    for part in decoded.split("/") { if part.is_empty() || part == "." || part == ".." || part.contains("\\") { return false } }
+    true
+}
+
+priv fn net_loopback(host: str) -> bool {
+    if host == "localhost" || host == "[::1]" { return true }
+    let parts = host.split(".")
+    if parts.len() != 4 || parts[0] != "127" { return false }
+    for part in parts { if (std.num.parse_u64(part) ?? return false) > 255 { return false } }
+    true
+}
+
+priv fn net_endpoint_safe(url: str, mode: str, confirmed: Vec<str>) -> bool {
+    if url.len() > 4096 { return false }
+    for c in url.chars() { if c <= 32 || c == 127 { return false } }
+    let .Some(cut) = net_at(url, "://") else {
+        let colon = url.find(":") ?? return false
+        return stored_git_scp(url) && !url.contains("?") && !url.contains("#") && net_parts_safe(url[colon + 1..])
+    }
+    let scheme = std.text.ascii_lower_str(url[0..cut].clone())
+    let rest = url[cut + 3..].clone()
+    let slash = rest.find("/") ?? return false
+    let login = rest[0..slash].clone().split("@")
+    let host = std.text.ascii_lower_str(login[login.len() - 1])
+    if login.len() > 2 || host.is_empty() || rest.contains("?") || rest.contains("#") { return false }
+    if login.len() == 2 {
+        if scheme != "ssh" && mode != "system" || login[0].is_empty() || login[0].starts_with("-") { return false }
+        for c in login[0].chars() {
+            if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') { return false }
+        }
+    }
+    if scheme == "http" {
+        let name = if host.starts_with("[") { host[0..(host.find("]") ?? return false) + 1].clone() } else { host.split(":")[0].clone() }
+        if !net_loopback(name) && !confirmed.contains("http://$host") { return false }
+    } else if scheme != "https" && scheme != "ssh" { return false }
+    net_parts_safe(rest[slash + 1..])
+}
+
+priv fn net_checked_endpoint(url: str, mode: str, confirmed: Vec<str>) fails { NetFault } {
+    if net_endpoint_safe(url, mode, confirmed) { return }
+    if net_at(url, "://") is .Some(cut) {
+        let rest = url[cut + 3..].clone()
+        let end = rest.find("/") ?? rest.len()
+        if !std.text.ascii_lower_str(url).starts_with("ssh://") && rest[0..end].contains("@") {
+            let login = rest[0..end].clone().split("@")
+            if net_endpoint_safe("${url[0..cut]}://${login[login.len() - 1]}${rest[end..]}", "", confirmed) {
+                fail NetFault { status: 400, code: "REMOTE_URL_USERINFO" }
+            }
+        }
+    }
+    fail net_bad("Git endpoint is invalid")
+}
+
+priv fn net_keys(value: std.json.Value, required: Vec<str>, optional: Vec<str> = []) -> bool {
+    let .Object { keys, .. } = value else { return false }
+    for key in required { if value.get_view(key).is_none() { return false } }
+    for i in 0..keys.len() { if !required.contains(keys.get(i)) && !optional.contains(keys.get(i)) { return false } }
+    true
+}
+
+priv fn net_word(body: std.json.Value, key: str, name: str, dash: bool = false) -> str fails { NetFault } {
+    let raw = (body.get(key) ?? .Null).as_str() ?? fail net_bad("$name is required")
+    let text = raw.trim()
+    if text.is_empty() { fail net_bad("$name is required") }
+    if !dash && text.starts_with("-") || text.contains("\0") || text.contains("\r") || text.contains("\n") { fail net_bad("$name is invalid") }
+    text
+}
+
+priv fn net_ref(body: std.json.Value, key: str, name: str, spaces: Vec<str>) -> str fails { NetFault } {
+    let ref = net_word(body, key, name)?
+    let bad = net_bad("$name is invalid")
+    if ref.starts_with("+") || ref.starts_with(".") || ref.ends_with(".") || ref.ends_with("/") || ref == "@" || ref.contains("@{") ||
+        ref.contains("..") || ref.contains("/.") || ref.contains("//") || ref.contains(".lock/") || ref.ends_with(".lock") { fail bad }
+    for c in ref.chars() {
+        if c <= 32 || c == 127 || c == '~' || c == '^' || c == ':' || c == '?' || c == '*' || c == '[' || c == '\\' { fail bad }
+    }
+    for space in spaces { if ref.starts_with(space) && ref.len() > space.len() { return ref } }
+    fail bad
+}
+
+priv fn net_named_remote(body: std.json.Value) -> GnRemote fails { NetFault } {
+    let value = body.get("remote") ?? .Null
+    let point = value.get("endpoint") ?? .Null
+    if !net_keys(value, ["name", "endpoint"]) || !net_keys(point, ["displayUrl", "fingerprint"]) { fail net_bad("remote is invalid") }
+    GnRemote { name: net_word(value, "name", "remote name")?, display: net_word(point, "displayUrl", "remote displayUrl")?,
+        fingerprint: net_word(point, "fingerprint", "remote fingerprint", true)? }
+}
+
+priv fn net_mode(body: std.json.Value) -> str fails { NetFault } {
+    let mode = field_text(body, "transportMode")
+    if mode != "managed" && mode != "system" && mode != "anonymous" { fail net_bad("transportMode is invalid") }
+    mode
+}
+
+priv fn net_revision(body: std.json.Value) -> u64 fails { NetFault } {
+    let value = (body.get("bindingRevision") ?? .Null).as_u64() ?? fail net_bad("bindingRevision is required")
+    if value > 9007199254740991 { fail net_bad("bindingRevision is required") }
+    value
+}
+
+priv fn net_lease(body: std.json.Value, allowed: bool) -> str fails { NetFault } {
+    let .Some(lease) = net_get(body, "forceWithLease") else { return "" }
+    if !allowed || !net_keys(lease, ["expectedRemoteSha"]) { fail net_bad("forceWithLease is invalid") }
+    let sha = net_word(lease, "expectedRemoteSha", "expectedRemoteSha")?
+    if !git_net_sha_valid(sha) { fail net_bad("expectedRemoteSha is invalid") }
+    std.text.ascii_lower_str(sha)
+}
+
+priv fn net_local_env() -> Vec<str> {
+    let env: Vec<str> = []
+    for item in NET_SHA_ENV { env.push(item.clone()) }
+    env
+}
+
+priv fn net_commit(root: str, ref: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { NetFault } {
+    let ran = tree_call(root, ["rev-parse", "--verify", "--end-of-options", "$ref^{commit}"], net_local_env())
+    if ran.code != 0 {
+        let text = net_redacted(ran.err, "")
+        fail NetFault { status: 409, code: "STALE_CONFIG", text: if text.is_empty() { "Git repository state is unavailable" } else { text } }
+    }
+    std.text.ascii_lower_str(ran.out.trim())
+}
+
+priv fn net_branch(root: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { NetFault } {
+    let ran = tree_call(root, ["symbolic-ref", "-q", "HEAD"], net_local_env())
+    if ran.code != 0 { fail NetFault { status: 409, code: "STALE_CONFIG", text: "Git repository state is unavailable" } }
+    ran.out.trim()
+}
+
+priv fn net_mapping(root: str, remote: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { NetFault } {
+    let ran = tree_call(root, ["config", "--includes", "--null", "--get-all", "remote.$remote.fetch"])
+    if ran.code != 0 && ran.code != 1 { fail net_changed("STALE_CONFIG") }
+    ran.out.clone()
+}
+
+priv fn net_review(body: std.json.Value) -> (str, str) fails { NetFault } {
+    let value = body.get("review") ?? .Null
+    if !net_keys(value, ["target"], ["topic", "wip", "private", "hashtags"]) { fail net_bad("review is invalid") }
+    let target = net_word(value, "target", "review target")?
+    if target != field_text(value, "target") || target.contains("%") || target.contains(",") { fail net_bad("review target is invalid") }
+    let probe = std.json.object()
+    probe.push("ref", .Str("refs/for/$target"))
+    let _ = net_ref(probe.finish(), "ref", "review target", ["refs/for/"])?
+    let options: Vec<str> = []
+    if net_get(value, "topic") is .Some(topic) {
+        let text = topic.as_str() ?? fail net_bad("review topic is invalid")
+        if !net_option(text) { fail net_bad("review topic is invalid") }
+        options.push("topic=$text")
+    }
+    for flag in ["wip", "private"] {
+        if net_get(value, flag) is .Some(item) {
+            let .Bool(on) = item else { fail net_bad("review $flag is invalid") }
+            if on { options.push(flag.clone()) }
+        }
+    }
+    if net_get(value, "hashtags") is .Some(tags) {
+        if !(tags is .List { .. }) || tags.len() > 16 { fail net_bad("review hashtags are invalid") }
+        for i in 0..tags.len() {
+            let tag = (tags.at(i) ?? .Null).as_str() ?? fail net_bad("review hashtags are invalid")
+            if !net_option(tag) { fail net_bad("review hashtags are invalid") }
+            if !options.contains("t=$tag") { options.push("t=$tag") }
+        }
+    }
+    (target.clone(), "refs/for/$target${if options.is_empty() { "" } else { "%${std.text.join(options, ",")}" }}")
+}
+
+priv fn net_option(text: str) -> bool {
+    if text.is_empty() || text.len() > 128 { return false }
+    for c in text.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+// refs/changes/<last two digits>/<change>/<patch set>
+priv fn net_change(ref: str) -> bool {
+    let parts = ref.split("/")
+    if parts.len() != 5 || parts[2].len() != 2 { return false }
+    for part in [parts[3].clone(), parts[4].clone()] {
+        if part.is_empty() || part.len() > 10 || part.starts_with("0") { return false }
+        for c in part.chars() { if c < '0' || c > '9' { return false } }
+    }
+    if parts[4].len() > 6 { return false }
+    let padded = if parts[3].len() == 1 { "0${parts[3]}" } else { parts[3].clone() }
+    padded[padded.len() - 2..] == parts[2]
+}
+
+priv fn net_admitted(config: Access, auth: NetAuth, asked: GnRemote, mode: str) needs { std.sys.Fs, std.os.Libc } fails { NetFault } {
+    net_checked_endpoint(auth.endpoint, auth.mode, net_confirmed(config))?
+    if mode == "anonymous" && (!auth.credential.is_empty() || !auth.display.starts_with("https://")) {
+        fail NetFault { status: 501, code: "RUNTIME_UNSUPPORTED" }
+    }
+    if auth.finger != asked.fingerprint || auth.display != asked.display || auth.mode != mode { fail net_changed("REMOTE_CHANGED") }
+}
+
+// None: the request is sound, but its credential belongs to git_net_api.blood.
+priv fn net_plan_one(config: Access, body: std.json.Value) -> Option<NetOp>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, FetchNative, ocrepo.Native } fails { NetFault } {
+    let action = field_text(body, "operation")
+    let whole = action == "fetch" && field_text(body, "fetchScope") == "remote"
+    let reviewed = action == "push" && body.get_view("review").is_some()
+    let pushing = action == "push" || action == "delete-remote-branch"
+    let required: Vec<str> = ["operation", "directory", "repositoryId", "bindingRevision", "configRevision", "remote", "transportMode"]
+    let optional: Vec<str> = []
+    if action == "push" { optional = if reviewed { ["destinationRef"] } else { ["forceWithLease", "configureUpstream", "destinationSelectionId"] } }
+    if action == "fetch" { optional.push("fetchScope") }
+    if reviewed { required.push("review") } else if !whole { required.push("destinationRef") }
+    if !whole && action != "delete-remote-branch" { required.push("sourceRef") }
+    if !net_keys(body, required, optional) { fail net_bad("Git network operation input is invalid") }
+    let scope = field_text(body, "fetchScope")
+    if action == "fetch" && body.get_view("fetchScope").is_some() && scope != "ref" && scope != "remote" { fail net_bad("fetchScope is invalid") }
+    let folder = net_word(body, "directory", "directory")?
+    let contributor = net_contributor(config, folder)?
+    let id = net_word(body, "repositoryId", "repositoryId")?
+    let revision = net_word(body, "configRevision", "configRevision", true)?
+    let remote = net_named_remote(body)?
+    let heads: Vec<str> = ["refs/heads/", "refs/tags/"]
+    let source = if whole || action == "delete-remote-branch" { "" } else {
+        net_ref(body, "sourceRef", "sourceRef", if action == "fetch" { ["refs/heads/", "refs/tags/", "refs/changes/"] } else { heads.clone() })?
+    }
+    let change = action == "fetch" && source.starts_with("refs/changes/")
+    if change && !net_change(source) { fail net_bad("sourceRef is invalid") }
+    let (target, refspec) = if reviewed { net_review(body)? } else { ("", "") }
+    if reviewed && !source.starts_with("refs/heads/") { fail net_bad("A push for review sends a branch") }
+    if reviewed && body.get_view("destinationRef").is_some() && field_text(body, "destinationRef") != "refs/for/$target" { fail net_bad("destinationRef is invalid") }
+    let dest = if whole { "" } else if reviewed { "refs/for/$target" } else {
+        net_ref(body, "destinationRef", "destinationRef", if action == "fetch" { ["refs/remotes/", "refs/heads/", "refs/tags/"] }
+            else if action == "push" { heads.clone() } else { ["refs/heads/"] })?
+    }
+    let mode = net_mode(body)?
+    if pushing && mode == "anonymous" { fail net_bad("Anonymous Git transport is read-only") }
+    if contributor && action == "delete-remote-branch" { fail net_changed("DESTINATION_SELECTION_REQUIRED") }
+    if contributor && mode == "system" { fail net_changed("CONTRIBUTOR_MANAGED_TRANSPORT_REQUIRED") }
+    let upstream = false
+    if net_get(body, "configureUpstream") is .Some(wanted) {
+        let .Bool(on) = wanted else { fail net_bad("configureUpstream is invalid") }
+        upstream = on
+    }
+    if upstream && (action != "push" || !source.starts_with("refs/heads/") || !dest.starts_with("refs/heads/")) { fail net_bad("configureUpstream requires branch refs") }
+    let binding = net_revision(body)?
+    let lease = net_lease(body, action == "push")?
+
+    let repo = net_repository(config, folder)?
+    net_bound(config, mut repo)?
+    let auth = net_authorize(repo, id, binding, revision, remote.name, pushing)?
+    net_admitted(config, auth, remote, mode)?
+    if (reviewed || change) && !auth.review { fail net_bad("Review refs are only available on the primary remote of a change host") }
+    if reviewed && tree_probe(folder, ["check-ref-format", "--branch", target.clone()]) != target { fail net_bad("review target is invalid") }
+    if mode != "system" || contributor { return .None }
+    let mapping = ""
+    if whole {
+        let output = net_mapping(folder, remote.name)?
+        let plain = "refs/heads/*:refs/remotes/${remote.name}/*"
+        if output != "$plain\0" && output != "+$plain\0" { fail net_bad("Remote Fetch requires one configured heads-to-remote-tracking mapping") }
+        mapping = output[0..output.len() - 1].clone()
+    }
+    let sha = if action == "push" { net_commit(folder, source)? } else { "" }
+    let head = ""
+    if action == "pull" {
+        if net_branch(folder)? != dest { fail net_changed("REMOTE_CHANGED") }
+        head = net_commit(folder, dest)?
+    }
+    .Some(NetOp { id: "git_${net_uuid()}", config: config.clone(), root: folder, action, repository: id, binding, revision, runtime: tree_runtime_id(config),
+        part: NetPart { remote: remote.name.clone(), display: auth.display.clone(), finger: auth.finger.clone(), endpoint: auth.endpoint.clone(),
+            transport: repo.transport.clone(), source, dest, lease, push: pushing },
+        scope, mapping: mapping.clone(), force: mapping.starts_with("+"), upstream, review: refspec, sha, head, created: machine_time() })
+}
+
+priv fn net_plan_sync(config: Access, body: std.json.Value) -> Option<NetOp>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, FetchNative, ocrepo.Native } fails { NetFault } {
+    if !net_keys(body, ["operation", "directory", "repositoryId", "bindingRevision", "configRevision", "fetch", "pull", "push"]) { fail net_bad("Git sync operation input is invalid") }
+    let folder = net_word(body, "directory", "directory")?
+    let (fetch, pull, push) = (body.get("fetch") ?? .Null, body.get("pull") ?? .Null, body.get("push") ?? .Null)
+    if net_contributor(config, folder)? {
+        fail net_changed(if field_text(fetch, "transportMode") == "system" || field_text(push, "transportMode") == "system" { "CONTRIBUTOR_MANAGED_TRANSPORT_REQUIRED" } else { "DESTINATION_SELECTION_REQUIRED" })
+    }
+    let id = net_word(body, "repositoryId", "repositoryId")?
+    let revision = net_word(body, "configRevision", "configRevision", true)?
+    let binding = net_revision(body)?
+    let side: Vec<str> = ["remote", "sourceRef", "destinationRef", "transportMode"]
+    if !net_keys(fetch, side) || !net_keys(pull, ["destinationRef"]) || !net_keys(push, side, ["forceWithLease"]) { fail net_bad("Git sync targets are invalid") }
+    let from = net_named_remote(fetch)?
+    let to = net_named_remote(push)?
+    let source = net_ref(fetch, "sourceRef", "fetch sourceRef", ["refs/heads/", "refs/tags/"])?
+    let dest = net_ref(fetch, "destinationRef", "fetch destinationRef", ["refs/remotes/"])?
+    let branch = net_ref(pull, "destinationRef", "pull destinationRef", ["refs/heads/"])?
+    let sent = net_ref(push, "sourceRef", "push sourceRef", ["refs/heads/"])?
+    let landed = net_ref(push, "destinationRef", "push destinationRef", ["refs/heads/", "refs/tags/"])?
+    if branch != sent { fail net_bad("Sync pull destination and push source must match") }
+    let fetch_mode = net_mode(fetch)?
+    let push_mode = net_mode(push)?
+    if push_mode == "anonymous" { fail net_bad("Anonymous Git transport is read-only") }
+    let lease = net_lease(push, true)?
+    let repo = net_repository(config, folder)?
+    net_bound(config, mut repo)?
+    let first = net_authorize(repo, id, binding, revision, from.name, false)?
+    let second = net_authorize(repo, id, binding, revision, to.name, true)?
+    net_admitted(config, first, from, fetch_mode)?
+    net_admitted(config, second, to, push_mode)?
+    if net_branch(folder)? != branch { fail net_changed("REMOTE_CHANGED") }
+    let head = net_commit(folder, branch)?
+    if fetch_mode != "system" || push_mode != "system" { return .None }
+    .Some(NetOp { id: "git_${net_uuid()}", config: config.clone(), root: folder, action: "sync", repository: id, binding, revision, runtime: tree_runtime_id(config),
+        part: NetPart { remote: from.name.clone(), display: first.display.clone(), finger: first.finger.clone(), endpoint: first.endpoint.clone(), transport: repo.transport.clone(), source, dest },
+        publish: .Some(NetPart { remote: to.name.clone(), display: second.display.clone(), finger: second.finger.clone(), endpoint: second.endpoint.clone(), transport: repo.transport.clone(), source: sent, dest: landed, lease, push: true }),
+        pull: branch, head, created: machine_time() })
+}
+
+priv fn net_uuid() -> str needs { std.sys.Random } {
+    let id = std.Uuid.v4() ?? return ""
+    id.text()
+}
+
+priv fn net_contributor(config: Access, folder: str) -> bool needs { std.sys.Fs, std.os.Libc, FetchNative, ocrepo.Native } fails { NetFault } {
+    match git_net_contributor_for(folder, config) {
+        .Ok(found) => found.is_some(),
+        .Err(_) => fail NetFault { status: 500, code: "UNKNOWN" }
+    }
+}
+
+// Instances the person added by hand over plain http on a private network.
+priv fn net_confirmed(config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<str> = []
+    let raw = repo_text("${config.profile.path}/source-control-auth.json") ?? return out
+    let providers = (std.json.Value.parse(raw) ?? return out).get("providers") ?? return out
+    for name in ["gitlab", "gerrit", "forgejo", "gitea"] {
+        if ((providers.get(name) ?? .Null).get("instances") ?? .Null) is .Object { keys, .. } {
+            for i in 0..keys.len() { if keys[i].starts_with("http://") { out.push(keys[i].clone()) } }
+        }
+    }
+    out
+}

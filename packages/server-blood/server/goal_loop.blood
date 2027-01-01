@@ -156,7 +156,7 @@ priv layer GoalGate(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 }
 
 // The folder a session lives in, with the rights its own metadata requests have.
-priv fn goal_scope(launch: Access, folder: str, id: str) -> Option<Access> needs { std.sys.Fs, std.os.Libc } {
+priv fn goal_scope(launch: Access, folder: str, id: str) -> Option<Access> needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
     let scope = chat_work_scope(launch,folder,id)?
     if scope.root != launch.root {
         scope.automation_root = fork_root(scope.root)
@@ -205,7 +205,7 @@ priv struct GoalJob { priv shell: bool, priv started: u64 }
 
 // An outer .None is a failed read. An inner one is an OpenCode without the job list.
 priv fn goal_jobs(config: Access, id: str) -> Option<Option<Vec<GoalJob>>>
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let reply = queue_fetch(config,"/api/experimental/job?sessionID=$id&descendants=true&status=running",.None,10000)?
     let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
     if reply.status == 404 && doc.get_view("_tag").is_none() { return .Some(.None) }
@@ -233,7 +233,7 @@ priv fn goal_jobs(config: Access, id: str) -> Option<Option<Vec<GoalJob>>>
 }
 
 // The command list of an OpenCode without jobs.
-priv fn goal_shells(config: Access, id: str) -> Option<Vec<GoalJob>> needs { http.Client, std.sys.Fs, std.os.Libc } {
+priv fn goal_shells(config: Access, id: str) -> Option<Vec<GoalJob>> needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     let rows = queue_read(config,"/api/shell",10000)?
     if !rows.is_array() { return .None }
     let out: Vec<GoalJob> = []
@@ -247,7 +247,7 @@ priv fn goal_shells(config: Access, id: str) -> Option<Vec<GoalJob>> needs { htt
 
 // None when an ancestor could not be read, which is not the same as no children.
 priv fn goal_children(launch: Access, id: str, active: std.json.Value) -> Option<bool>
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Object { keys, .. } = active else { return .None }
     let until = std.sys.Clock.now() + 10000000000
     let parents: Map<str,(str,bool)> = Map.new()
@@ -339,7 +339,7 @@ priv fn goal_line(row: std.json.Value) -> Option<GoalLine> {
 }
 
 // The newest 40 messages, oldest first.
-priv fn goal_lines(config: Access, id: str) -> Option<Vec<GoalLine>> needs { http.Client, std.sys.Fs, std.os.Libc } {
+priv fn goal_lines(config: Access, id: str) -> Option<Vec<GoalLine>> needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     let reply = queue_fetch(config,"/api/session/$id/message?limit=40&order=desc",.None,10000)?
     if reply.status != 200 { return .None }
     let rows = queue_value(std.json.Value.parse_bytes(reply.body) ?? .Null,"data")
@@ -378,7 +378,7 @@ priv fn goal_tail(lines: Vec<GoalLine>, last: GoalLine, created: u64) -> ocgoals
 // What the conversation says before a progress check. .Evaluated still carries
 // no verdict.
 priv fn goal_read(launch: Access, config: Access, id: str, goal: ocgoals.Goal, limit: u64) -> (ocgoals.Observation,Vec<GoalLine>)
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let active = queue_read(config,"/api/session/active",10000) ?? return (.ActivityUnknown,[])
     if !active.is_object() { return (.ActivityUnknown,[]) }
     if active.get_view(id).is_some() { return (.Working,[]) }
@@ -509,7 +509,7 @@ priv fn goal_unspend(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
 // applies because the body names none.
 priv fn goal_continue(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Shared<std.sync.Mutex<GoalOwner>>,
     ticket: ocgoals.Ticket, written: ocgoals.Goal, objective: str, tail: str)
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let id = ticket.id.clone()
     let lines = goal_lines(config,id) ?? []
     let same = !lines.is_empty() && lines[lines.len() - 1].id == tail
@@ -533,7 +533,7 @@ priv fn goal_continue(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
 
 priv fn goal_tick(launch: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     owner: std.sync.Shared<std.sync.Mutex<GoalOwner>>, ticket: ocgoals.Ticket)
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     let id = ticket.id.clone()
     let pausing = owner.with_mutex { mut o =>
         let pause = o.scheduler.pausing(ticket)
@@ -586,7 +586,7 @@ priv fn goal_tick(launch: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
 }
 
 priv fn goal_recover(launch: Access, owner: std.sync.Shared<std.sync.Mutex<GoalOwner>>)
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let request = owner.with_mutex({ mut o => o.scheduler.begin_recovery(machine_time()) }) ?? return
     let page = queue_read(launch,"/api/session?parentID=null&archived=false&order=desc&limit=50",10000) ?? .Null
     owner.with_mutex { mut o =>
@@ -603,7 +603,7 @@ priv fn goal_recover(launch: Access, owner: std.sync.Shared<std.sync.Mutex<GoalO
 
 priv fn goal_worker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     owner: std.sync.Shared<std.sync.Mutex<GoalOwner>>, ready: std.sync.Channel<ocgoals.Ticket>, bells: std.sync.Shared<Bells>)
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     loop {
         let ticket = ready.recv() ?? break
         while !owner.with_mutex({ mut o => o.sessions.insert(ticket.id.clone()) }) {
@@ -620,7 +620,7 @@ priv fn goal_worker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 
 priv fn goal_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     bells: std.sync.Shared<Bells>)
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     if !goal_enabled(config) { return }
     let owner = std.sync.Shared.new_mutex(GoalOwner { scheduler: ocgoals.Scheduler.new() })
     defer owner.release_mutex()

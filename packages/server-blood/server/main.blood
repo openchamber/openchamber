@@ -149,6 +149,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
             let relays = fork { relay_loop(config,share_stop) }
             // A wait can read a pull request with the account gh or glab is signed in to.
             let agent_env = so_cli_env()
+            let tree_env = tree_host_env()
             let duplex = fork {
                 provide { std.sys.Env.Fixed(agent_env.clone()) } { duplex_loop(config,children,pages,queue,agent_quota,answers,reg) }
             }
@@ -321,6 +322,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
             }
             let shells = fork { shell_loop(config, pages, queue, bells) }
             let folders = fork { chat_places_loop(config, pages, queue, bells) }
+            let trees = fork { provide { std.sys.Env.Fixed(tree_env.clone()) } { tree_setup_lanes(config, pages, queue, bells) } }
             let inside = fork { space_inside_loop(config, pages, queue, handle, bells) }
             defer {
                 DuplexIO.close(0)
@@ -396,6 +398,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 std.tasks.Task.join_ok<()>(move switches)
                 std.tasks.Task.join_ok<()>(move shells)
                 std.tasks.Task.join_ok<()>(move folders)
+                std.tasks.Task.join_ok<()>(move trees)
                 std.tasks.Task.join_ok<()>(move inside)
                 std.tasks.Task.join_ok<()>(move workers)
                 std.tasks.Task.join_ok<()>(move downloads)
@@ -868,7 +871,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
     defer checks.release()
     let refreshes = std.sync.Channel.new<u8>(1)
     defer refreshes.release()
-    provide { tls.Unaudited, WatchDatabase(db, timer), ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), so_cli_env()) } {
+    provide { tls.Unaudited, WatchDatabase(db, timer), ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), worker_env()) } {
         scope {
             let chooser = fork { draft_loop(config,pages,drafts,checks) }
             let preferred = fork { draft_checks(config,pages,checks) }

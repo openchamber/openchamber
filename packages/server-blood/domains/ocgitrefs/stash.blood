@@ -88,6 +88,18 @@ priv fn remove_stash(root: str, hash: str, pop: bool, run: (Command) -> Option<O
     }
 }
 
+// JS String(ref || '') for the kinds an array of references can carry.
+priv fn stash_ref_text(value: std.json.Value) -> str {
+    if value.is_null() { return "" }
+    if value.as_str() is .Some(text) { return text.clone() }
+    if value.as_bool() is .Some(flag) { return if flag { "true" } else { "" } }
+    if value.as_f64() is .Some(number) {
+        if number == 0.0 { return "" }
+        return value.encode()
+    }
+    value.encode()
+}
+
 priv fn stash(ctx: Context, op: Operation, body: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply needs { Locks } fails { Failure } {
     let root = ctx.checkout.root.clone()
     if op is .Stashes {
@@ -99,7 +111,7 @@ priv fn stash(ctx: Context, op: Operation, body: std.json.Value, run: (Command) 
         let counts: Map<str,u64> = Map.new()
         if field(body,"refs") is .List(values) {
             for i in 0..values.len() {
-                let name = (values[i].as_str() ?? "").trim()
+                let name = stash_ref_text(values[i]).trim()
                 if name.is_empty() || counts.contains(name) { continue }
                 let count: u64 = 0
                 if safe(name) {
@@ -117,17 +129,26 @@ priv fn stash(ctx: Context, op: Operation, body: std.json.Value, run: (Command) 
             if ctx.now_iso.is_empty() { fail Failure { message: "Missing stash timestamp" } }
             message = "OpenChamber stash ${ctx.now_iso}"
         }
-        let args: Vec<str> = ["--literal-pathspecs","stash","push","--include-untracked","-m",message.clone()]
-        if field(body,"paths") is .List(paths) {
-            if paths.len() > 0 { args.push("--") }
+        if message.starts_with("--upload-pack") || message.starts_with("--receive-pack") {
+            fail Failure { message: "Use of --upload-pack or --receive-pack is not permitted without enabling allowUnsafePack" }
+        }
+        let extra: Vec<str> = []
+        let paths_body = field(body,"paths")
+        if paths_body is .List(paths) {
             for i in 0..paths.len() {
                 let path = paths[i].as_str() ?? ""
-                if path.is_empty() || path.starts_with("/") || path.split("/").contains("..") { return error_reply(400, "Invalid stash path") }
-                args.push(path.clone())
+                extra.push(path)
             }
         }
+        let args: Vec<str> = if extra.len() > 0 {
+            let out: Vec<str> = ["--literal-pathspecs","stash","push","--include-untracked","-m",message.clone(),"--"]
+            for path in extra { out.push(path.clone()) }
+            out
+        } else {
+            ["stash","push","--include-untracked","-m",message.clone()]
+        }
         let output = git(root, args, run)?.trim()
-        let created = !output.contains("No local changes")
+        let created = !std.text.ascii_lower_str(output.clone()).contains("no local changes")
         return ok("{\"success\":true,\"created\":$created,\"message\":${q(message)},\"output\":${q(output)}}")
     }
     let name = text(body,"ref").trim()

@@ -88,7 +88,7 @@ priv fn context_available(config: Access, id: str) -> bool needs { std.sys.Fs, s
 }
 
 priv layer SessionContext(config: Access, session: str):
-    ContextStore needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    ContextStore needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native } {
     fn read(path: str) -> Option<std.json.Value> {
         if !dispatch_allowed(config) { return .None }
         if path == "/api/session/$session" {
@@ -164,7 +164,7 @@ priv fn context_enqueue(mut q: QueueOwner, payload: std.json.Value, hint: str) {
 }
 
 priv fn context_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     if config.session_work_root.path.is_empty() { return }
     let pending: Map<str, std.json.Value> = Map.new()
     provide { ContextGate(config, queue) } {

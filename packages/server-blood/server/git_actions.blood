@@ -156,7 +156,17 @@ priv fn action_binding(base: GitNetBinding, operation: str, scope: str, source: 
             b.authority.target.force = true
             b.authority.target.source = ""
             b.authority.target.destination = ""
+            return .Some(b)
         }
+        if source.is_empty() || destination.is_empty() { return .Some(b) }
+        if !tracking_branch(source) && !source.starts_with("refs/tags/") { return .None }
+        let allowed = destination.starts_with("refs/remotes/${b.authority.target.remote}/") ||
+            destination.starts_with("refs/heads/") || destination.starts_with("refs/tags/")
+        if !allowed || destination.contains("..") || destination.contains("@{") || destination.ends_with("/") ||
+            destination.ends_with(".lock") { return .None }
+        b.authority.target.scope = "ref"
+        b.authority.target.source = source.clone()
+        b.authority.target.destination = destination.clone()
         return .Some(b)
     }
     if operation != "pull" && operation != "push" && operation != "delete-remote-branch" { return .None }

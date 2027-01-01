@@ -12,6 +12,7 @@ const answers: Record<string, unknown> = {
   '/api/info': { version: '2.7.0', healthy: true, pid: 1 },
   '/api/health': { healthy: true, version: '2.7.0', pid: 1 },
   '/api/location': location,
+  '/api/debug/location': [{ directory: '/p/project' }],
   '/api/config': [{ type: 'directory', path: '/p/project' },
     { type: 'document', path: '/p/project/opencode.json', info: { model: 'stub/alpha', default_agent: 'build', providers: { stub: { name: 'Stub', key: 'not-a-key' } },
       policies: [{ action: 'provider.use', resource: 'stub', effect: 'allow' }] } }],

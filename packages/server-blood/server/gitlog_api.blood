@@ -100,7 +100,7 @@ priv fn gitlog_missing(root: str, revision: str) -> bool needs { ocgitlog.Native
 // A linked checkout has a .git file, a bare repository has HEAD at its root.
 priv fn gitlog_nonrepo(root: str) -> Option<http.Response> needs { std.sys.Fs } {
     if !(std.sys.Fs.exists("$root/.git") ?? true) && !(std.sys.Fs.exists("$root/HEAD") ?? true) {
-        return .Some(problem(500, "fatal: not a git repository (or any of the parent directories): .git\n"))
+        return .Some(problem(500, "fatal: not a git repository (or any parent up to mount point /)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n"))
     }
     .None
 }

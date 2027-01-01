@@ -133,7 +133,7 @@ priv fn automation_run(config: Access, id: str) -> Option<std.json.Value> needs 
 // Only the live session mutation that committed this message may send it.
 // Direct deliveries have no parent; a journal read is never a send grant.
 priv fn automation_report(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
-    scope: ocflow.Scope, id: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, http.Client } {
+    scope: ocflow.Scope, id: str) needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, http.Client } {
     if scope.trusted || scope.worker || scope.lead || scope.directory != config.root || !work_id(scope.session) ||
         scope.saved_name == "" || scope.source == "" || !scope.message.starts_with("msg_") { return }
     let host = scope.clone()
@@ -157,7 +157,7 @@ priv fn automation_report(config: Access, pages: std.sync.Shared<std.sync.Mutex<
 }
 
 priv layer OwnerFlows(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta): FlowHost
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, http.Client, AutomationVM } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, http.Client, AutomationVM, ocrepo.Native } {
     fn resolve(action: str, run: str, session: str, name: str) -> Option<ocflow.Scope> {
         let stopping = action == "stop"
         if action == "webhook" || !automation_live(config,pages,meta,stopping) { return .None }
@@ -252,7 +252,7 @@ priv fn workflow_card_tree(project:Access,req:http.Request) -> Option<Access>
 
 priv fn automation_http(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, flows: std.sync.Mutex<FlowOwner>, mut channel: HookOwner, zone: str)
-    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client, AutomationVM } {
+    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client, AutomationVM, ocrepo.Native } {
     if config.supervised.is_some() { return problem(404,"Not found") }
     let denied = problem(403,"Workflow access denied")
     let stopping = flow_action(req) == "stop"

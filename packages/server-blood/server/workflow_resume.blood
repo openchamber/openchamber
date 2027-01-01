@@ -3,7 +3,7 @@ namespace server
 // Resume only locally admitted runs. A terminal run retains its pending
 // marker until Core confirms the exact synthetic message in this session.
 priv fn workflow_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { DesktopChannel,PushDisk,ocsatellite.Native,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,AutomationVM } {
+    needs { ocrepo.Native, DesktopChannel,PushDisk,ocsatellite.Native,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,AutomationVM } {
     if !managed_tool_host(config) || !automation_owner(config) || !valid_profile(config) { return }
     let path = "${config.profile.path}/workflow-runs-native"
     if !(std.sys.Fs.exists(path) ?? return) || private_directory(path).path == "" { return }
@@ -56,7 +56,7 @@ priv fn workflow_wake_modes(delivery:str) -> Vec<str> {
 }
 
 priv fn workflow_steer(config:Access,parent:str,body:std.json.Value) -> bool
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
     let owner = queue_target(config,parent) ?? return false
     if !queue_value(owner,"revert").is_null() { return false }
     let items = queue_read(config,"/api/session/$parent/inbox") ?? return false
@@ -84,7 +84,7 @@ priv fn workflow_steer(config:Access,parent:str,body:std.json.Value) -> bool
 }
 
 priv fn workflow_resume(project:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,id:str)
-    needs { DesktopChannel,PushDisk,ocsatellite.Native,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,AutomationVM } {
+    needs { ocrepo.Native, DesktopChannel,PushDisk,ocsatellite.Native,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,AutomationVM } {
     let pinned = ocdirlock.pin(project.profile.path) ?? return
     let held = ocdirlock.hold(move pinned,false) ?? return
     defer held.close_quiet()

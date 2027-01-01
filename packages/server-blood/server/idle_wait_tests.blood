@@ -56,7 +56,7 @@ test "a loop with work keeps the reactor quick, the search index does not" {
 }
 
 test "a notice waits for its question to age, a finished turn does not" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { ocrepo.Native, std.sys.Host, std.os.Libc } {
         let q = queue_init(Access { port: 4321, token: "", root: "", upstream: 0 })
         assert !notice_calls(q,5000)
         q.agent.asks.insert("a",NoticeEvent { kind: "question", event: "", session: "ses_a", at: 5000, seq: 1, directory: "" })
@@ -70,7 +70,7 @@ test "a notice waits for its question to age, a finished turn does not" {
 }
 
 test "a kept limit notice does not call a loop that has ended" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { ocrepo.Native, std.sys.Host, std.os.Libc } {
         let config = Access { port: 4321, token: "", root: "", upstream: 0 }
         let q = queue_init(config)
         q.notices.push(.Null)

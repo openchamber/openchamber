@@ -24,10 +24,10 @@ priv fn entries_shown(entries: Vec<Entry>) -> str {
     std.text.join(out, "|")
 }
 
-priv fn entries_writes_for(tools: Tools, entries: Vec<Entry>, held: Vec<Entry>) -> Vec<Write> fails { Error } {
+priv fn entries_writes_for(move tools: Tools, move entries: Vec<Entry>, move held: Vec<Entry>) -> Vec<Write> fails { Error } {
     let s = begin("s", "/a", .Some(r#"{"agent":"plan"}"#))?
     let scope = entries_owner()
-    s.writes(scope, Knowledge { scope: entries_owner(), agent: "plan", tools, entries }, .Some(Current { scope: entries_owner(), entries: held }))
+    s.writes(scope, Knowledge { scope: entries_owner(), agent: "plan", tools, entries }, .Some(Current { scope: entries_owner(), entries: held }))?
 }
 
 priv fn entries_remaining(held: Vec<Entry>, writes: Vec<Write>) -> str {
@@ -48,10 +48,10 @@ priv fn entries_remaining(held: Vec<Entry>, writes: Vec<Write>) -> str {
 priv fn ordinary() fails { Error } {
     let built = build(Input { linking: true, lead: LeadState { active: false }, entries: [] })
     assert(built.tools is .Available)
-    assert(entries_shown(built.entries) == "openchamber.lead=|openchamber.lead-brief=|openchamber.lead-decisions=")
-    let held = [Entry { key: "openchamber.lead", value: "lead" }, Entry { key: "openchamber.lead-brief", value: "brief" },
+    assert(entries_shown(built.entries) == "lead=|lead-brief=|lead-decisions=")
+    let held: Vec<Entry> = [Entry { key: "openchamber.lead", value: "lead" }, Entry { key: "openchamber.lead-brief", value: "brief" },
         Entry { key: "openchamber.lead-decisions", value: "decisions" }, Entry { key: "external", value: "keep" }]
-    let writes = entries_writes_for(built.tools, built.entries, held)
+    let writes = entries_writes_for(move built.tools, move built.entries, held.clone())?
     assert(writes.len() == 3)
     assert(entries_remaining(held, writes) == "external=keep")
 }
@@ -91,7 +91,7 @@ priv fn worker() fails { Error } {
         _ => "",
     }
     assert(guidance == WORKER_GUIDANCE)
-    let held = [
+    let held: Vec<Entry> = [
         Entry { key: "openchamber.render", value: "old" }, Entry { key: "openchamber.secrets", value: "old" },
         Entry { key: "openchamber.cards", value: "old" }, Entry { key: "openchamber.guidance", value: "old" },
         Entry { key: "openchamber.naming", value: "old" }, Entry { key: "openchamber.memory", value: "keep memory" },
@@ -99,7 +99,7 @@ priv fn worker() fails { Error } {
         Entry { key: "openchamber.lead", value: "old" }, Entry { key: "openchamber.lead-brief", value: "old" },
         Entry { key: "openchamber.lead-decisions", value: "old" }, Entry { key: "external", value: "keep" },
     ]
-    let writes = entries_writes_for(built.tools, built.entries, held)
+    let writes = entries_writes_for(move built.tools, move built.entries, held.clone())?
     let expected = "external=keep|openchamber.actions=keep actions|openchamber.checkout=keep checkout|"
     expected.push("openchamber.guidance=$WORKER_GUIDANCE|openchamber.memory=keep memory")
     assert(entries_remaining(held, writes) == expected)

@@ -108,6 +108,9 @@ priv fn repo_display(base: str, path: str) -> Option<str> {
 
 priv fn repo_live(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if config.git_group_access {
+        return call_live(pages, meta) && valid_profile(config) && refusal(config, config.root, false).is_none()
+    }
     call_live(pages, meta) && valid_profile(config) && !directory(config.root).is_empty() &&
         refusal(config, config.root, false).is_none()
 }
@@ -172,41 +175,72 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
     if !repo_live(config, meta, pages) { return denied }
     let .Some(query) = parameters(req, true) else { return problem(400, "Invalid query") }
     let root = ""
-    for (name, value) in query {
-        if name != "directory" { return problem(400, "Invalid query") }
-        if !root.is_empty() || value != config.root { return denied }
-        root = value.clone()
+    if id >= 225 && id < 228 {
+        let dir_seen: u32 = 0
+        for (name, value) in query {
+            if name != "directory" { continue }
+            dir_seen += 1
+            if dir_seen == 1 { root = value.clone() }
+        }
+        if dir_seen != 1 || root.is_empty() { return problem(400, "directory parameter is required") }
     }
     let body = ""
     let validate = ""
+    let is_repo = false
     if req.method() == http.Method.Post || req.method() == http.Method.Put {
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return problem(415, "Expected application/json")
-        }
         body = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-        let data = request_body(std.json.Value.parse(body) ?? return problem(400, "Invalid JSON"))
+        let data = if id < 228 { request_body(std.json.Value.parse(body) ?? std.json.object().finish()) }
+            else { request_body(std.json.Value.parse(body) ?? return problem(400, "Invalid JSON")) }
         if id >= 228 {
             root = field_text(data, "directory")
             if root.is_empty() { return problem(400, "directory is required") }
-            if root != config.root { return denied }
             if id == 228 {
                 validate = field_text(data, "worktreeRoot")
                 if validate.is_empty() { return problem(400, "worktreeRoot is required") }
-                if directory(validate).is_empty() { return denied }
+                let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
+                let probe = provide { std.sys.Env.Fixed(move env) } { ocgit.check(root) }
+                is_repo = probe.code == 200 && probe.body == r#"{"isGitRepository":true}"#
             }
         }
     }
-    if id >= 225 && root.is_empty() { return problem(400, "directory parameter is required") }
+    if id == 225 || id == 226 {
+        if root.trim().is_empty() {
+            return problem(500, if id == 225 { "Failed to get current git identity" } else { "Failed to check local git identity" })
+        }
+        let target = write_dir_target(root)
+        if repo_bind(target) is .None {
+            if id == 225 { return json(200, r#"{"userName":null,"userEmail":null}"#) }
+            return json(200, r#"{"hasLocalIdentity":false}"#)
+        }
+        root = target
+    }
+    if id == 227 {
+        body = std.text.from_utf8_slice(req.body_bytes()) ?? body
+        let parsed = std.json.Value.parse_bytes(req.body_bytes()) catch { std.json.Bad { .. } => std.json.Value.Null }
+        let profile = if parsed.is_object() && parsed.len() == 1 { ocknowledge.clean(field_text(parsed, "profileId")) } else { "" }
+        if profile.is_empty() { return problem(400, "profileId is required") }
+        if root.trim().is_empty() {
+            if profile == "global" { return problem(500, "fatal: --local can only be used inside a git repository") }
+        } else {
+            let target = write_dir_target(root)
+            if repo_bind(target) is .None {
+                if profile == "global" {
+                    let message = if directory(target).is_empty() { write_dir_error(target).trim() } else { "fatal: --local can only be used inside a git repository" }
+                    return problem(500, message)
+                }
+            } else { root = target }
+        }
+    }
     let op: ocrepo.Operation = match id {
         220 => .List, 221 => .Create(body.clone()), 222 => .Update(req.param(0) ?? "", body.clone()),
         223 => .Delete(req.param(0) ?? ""), 224 => .Global, 225 => .Current, 226 => .HasLocal,
-        227 => .Set(body.clone()), 228 => .Validate(validate.clone()), _ => .Canonicalize,
+        227 => .Set(body.clone()), 228 => .Validate(validate.clone(), is_repo), _ => .Canonicalize,
     }
     let context = ocrepo.Context { data_dir: config.profile.path.clone(), directory: root.clone(),
         global_config: "$home/.gitconfig", worktree_root: "", checkout: .None }
     if id >= 225 {
         context.checkout = repo_bind(root)
-        if context.checkout.is_none() && (id < 228 || !repo_missing("$root/.git")) { return problem(409, "Checkout unavailable") }
+        if id < 228 && context.checkout.is_none() { return problem(409, "Checkout unavailable") }
     }
     owner.with { mut state =>
         repo_select(mut state, config.root)
@@ -222,11 +256,10 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
             }
             if state.checkout != context.checkout || !ocrepo.current(checkout) { return problem(409, "Checkout changed") }
             if id == 229 {
-                let .Some(root_path) = repo_worktree(checkout, home, config) else {
-                    return problem(500, "Failed to canonicalize worktree state")
+                if repo_worktree(checkout, home, config) is .Some(root_path) {
+                    resolved.worktree_root = root_path.clone()
                 }
                 if !repo_live(config, meta, pages) || !ocrepo.current(checkout) { return problem(409, "Checkout changed") }
-                resolved.worktree_root = root_path.clone()
             }
             if id == 227 {
                 // Every change to a repository there needs the launcher's grant.

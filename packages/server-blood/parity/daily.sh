@@ -12,7 +12,9 @@ group=${1:-settings}
 if [[ $group == sessions ]]; then shift; exec ./chat.sh check "$@"; fi
 [[ -s cases/$group.jsonl ]] || { echo "No recorded requests for $group" >&2; exit 2; }
 log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+gitroot=
+gitwrap=
+trap 'rm -f "$log"; [[ -z ${gitroot:-} ]] || rm -rf "$gitroot"; [[ -z ${gitwrap:-} ]] || rm -rf "$gitwrap"' EXIT
 rc=0
 # The test leaves a copy of its program, and it runs again as long as no source
 # changed. The requests are data and are read each time. Runs on the same code
@@ -20,6 +22,18 @@ rc=0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}
 kept=$cache/openchamber-parity
 mkdir -p "$kept"; chmod 700 "$kept"
+target=server/parity_tests.blood
+run=()
+if [[ $group == git ]]; then
+  target=server/parity_git_tests.blood
+  gitroot=$(mktemp -d "$kept/.git-root.XXXXXX"); gitwrap=$(mktemp -d "$kept/.git-wrap.XXXXXX"); server=$(cd .. && pwd -P)
+  printf '%s\n' '#!/bin/sh' '[ -n "${GIT_AUTHOR_DATE:-}" ] || export GIT_AUTHOR_DATE=2026-01-02T03:04:05Z' \
+    '[ -n "${GIT_COMMITTER_DATE:-}" ] || export GIT_COMMITTER_DATE=2026-01-02T03:04:05Z' 'exec /usr/lib/git-core/git "$@"' > "$gitwrap/git"
+  chmod 755 "$gitwrap/git"
+  run=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind "$gitwrap/git" /usr/bin/git --ro-bind /etc /etc
+    --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp
+    --bind "$HOME" "$HOME" --bind "$gitroot" /p --chdir "$server" --setenv PARITY_GIT_ROOT /p)
+fi
 source ../nosync.sh
 code() { (cd .. && find server domains integration distribution dev.sh package.lock workspace.blood -type f ! -path '*/.blood/*' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16); }
 # An edit by someone else in the same checkout ends the wait: the build we wait
@@ -32,7 +46,7 @@ while :; do
 done
 if [[ ! -s $program.args ]]; then
   new=$program.$$
-  OC_PARITY_KEEP=$new bash ../dev.sh test --show-output server/parity_tests.blood -k "parity $group" > "$log" 2>&1 9>&- || rc=$?
+  (cd .. && "${run[@]}" env OC_PARITY_KEEP="$new" bash dev.sh test --show-output "$target" -k "parity $group") > "$log" 2>&1 9>&- || rc=$?
   # Someone else may have edited a source meanwhile. Then this program belongs to neither version.
   if [[ -s $new.args && $(code) == "$code" ]]; then mv -f "$new" "$program"; mv -f "$new.args" "$program.args"; fi
   rm -f "$new" "$new.args"
@@ -45,7 +59,7 @@ else
   mapfile -d '' -t args < "$program.args"
   chmod 700 "$program"
   touch "$program.args"
-  (oc_nosync; cd .. && env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$log" 2>&1 || rc=$?
+  (oc_nosync; cd .. && "${run[@]}" env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$log" 2>&1 || rc=$?
 fi
 grep -vE '^ok: |^ *DIFFERENT' "$log" | tail -12 || :
 # One line per difference, the most frequent first.

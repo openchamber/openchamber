@@ -175,7 +175,7 @@ test "a paired start waits for a warming Core, leaves the unnamed agent to it an
         let input = push_change(std.json.Value.parse(r#"{"runId":"wf_run","agentKey":"key","requestId":"one","title":"Work","text":"go","model":"test/fixture","requireSlot":true}"#)?,"directory",.Str(root.clone()))
         let fork = push_change(push_change(input,"requestId",.Str("fork")),"forkFromSessionId",.Str("ses_source"))
         provide { http.Client.Stub(http.ClientStubConfig { routes }) } {
-            provide { WarmingCore(log) } {
+            provide { ocrepo.Native, WarmingCore(log) } {
                 for request in [input.clone(),input.clone(),fork.clone(),fork.clone()] {
                     let cold = machine_turn_execute(config,"hub","workflow-agent.start",request,false,pages,"hub")
                     assert cold.status == 503

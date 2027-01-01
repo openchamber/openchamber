@@ -16,6 +16,14 @@ priv fn git_write_route(id: u32) -> bool { (id >= 235 && id <= 268) || tree_rout
 // Both Control adapters share the isolated worktree Git environment.
 priv fn git_move_route(id: u32) -> bool { id == 288 || id == 182 }
 
+priv fn tree_pin_list_valid(value: str) -> bool {
+    if value.is_empty() || value.len() > 64 { return false }
+    for c in value.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
 priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitindex.Operation, body: std.json.Value, tree: Option<TreeScope>,
     config: Access, home: str, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, naming: bool = false,
     creating: bool = false) -> http.Response
@@ -71,6 +79,124 @@ priv fn git_write(req: http.Request, meta: http.RequestMeta, config: Access, hom
     git_write_pinned(req,meta,config,home,pages,owner,mut pin,control_move,name_root,creating)
 }
 
+priv fn integrate_body_path(id: u32, data: std.json.Value) -> str {
+    let raw = match id {
+        262 => (data.get("repoRoot") ?? .Null).as_str() ?? "",
+        263 => (data.get("directory") ?? .Null).as_str() ?? "",
+        264 | 265 => (data.get("tempWorktreePath") ?? .Null).as_str() ?? "",
+        266 => ((data.get("plan") ?? .Null).get("repoRoot") ?? .Null).as_str() ?? "",
+        267 | 268 => ((data.get("state") ?? .Null).get("repoRoot") ?? .Null).as_str() ?? "",
+        _ => "",
+    }
+    raw.trim()
+}
+
+priv fn integrate_body_required(id: u32) -> str {
+    if id == 263 { "directory is required" }
+    else if id == 264 || id == 265 { "tempWorktreePath is required" }
+    else { "repoRoot is required" }
+}
+
+priv fn integrate_js_text(value: std.json.Value) -> str {
+    if value.is_null() { return "" }
+    if value.as_str() is .Some(text) { return text.clone() }
+    if value.as_bool() is .Some(flag) { return if flag { "true" } else { "" } }
+    if value.as_f64() is .Some(number) { return if number == 0.0 { "" } else { value.encode() } }
+    if value.is_array() {
+        let .List { items } = value else { return "" }
+        let out = ""
+        for i in 0..items.len() {
+            if i > 0 { out.push(",") }
+            out.push(integrate_js_text(items[i].clone()))
+        }
+        return out
+    }
+    "[object Object]"
+}
+
+priv fn write_branch_safe(value: str) -> bool {
+    !value.is_empty() && !value.starts_with("-") && !value.contains("\0")
+}
+
+priv fn write_sha_ok(value: str) -> bool {
+    if value.len() < 4 || value.len() > 64 { return false }
+    for c in value.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'F' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn write_git_capture(target: str, args: Vec<str>) -> (str, str)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.cwd = "/"
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "LC_ALL=C", "LANG=C.UTF-8", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0",
+        "GIT_CONFIG_NOSYSTEM=1", "GIT_NO_REPLACE_OBJECTS=1", "HOME=${std.sys.Env.var("HOME") ?? "/p/home"}"])
+    let all: Vec<str> = ["-C", target.clone()]
+    for arg in args { all.push(arg.clone()) }
+    cmd.args = all
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    let child = std.sys.spawn_io(cmd, options) ?? return ("", "")
+    defer std.sys.IoChild.abort(move child)
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    while true {
+        let n = child.read_stdout_within(mut out, 5000000000) ?? break
+        if n == 0 { break }
+    }
+    while true {
+        let n = child.read_stderr_within(mut err, 5000000000) ?? break
+        if n == 0 { break }
+    }
+    let _ = child.wait_within(5000000000) ?? return ("", "")
+    (std.text.from_utf8_lossy(out.view_of()), std.text.from_utf8_lossy(err.view_of()))
+}
+
+priv fn integrate_external_details(target: str) -> http.Response
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let (status_porcelain, _) = write_git_capture(target.clone(), ["status","--porcelain"])
+    let (unmerged_raw, _) = write_git_capture(target.clone(), ["diff","--name-only","-z","--diff-filter=U"])
+    let (diff_out, diff_err) = write_git_capture(target.clone(), ["diff","--no-ext-diff","--src-prefix=a/","--dst-prefix=b/"])
+    let (meta_out, meta_err) = write_git_capture(target.clone(), ["show","--no-patch","--pretty=fuller","CHERRY_PICK_HEAD"])
+    let (patch_out, patch_err) = write_git_capture(target.clone(), ["show","--no-ext-diff","--src-prefix=a/","--dst-prefix=b/","CHERRY_PICK_HEAD"])
+    let diff = if !diff_out.is_empty() { diff_out } else { diff_err }
+    let meta = if !meta_out.is_empty() { meta_out } else { meta_err }
+    let patch = if !patch_out.is_empty() { patch_out } else { patch_err }
+    let unmerged: Vec<str> = []
+    for item in unmerged_raw.split("\0") {
+        if !item.is_empty() { unmerged.push(item.clone()) }
+    }
+    let body = "{\"statusPorcelain\":${std.json.encode(status_porcelain)},\"unmergedFiles\":${std.json.encode(unmerged)},\"diff\":${std.json.encode(diff)},\"currentPatchMeta\":${std.json.encode(meta)},\"currentPatch\":${std.json.encode(patch)}}"
+    json(200, body)
+}
+
+priv fn integrate_git_failed(path: str, args: str, detail: str) -> str {
+    "Command failed: git -C $path $args\n${detail.trim()}"
+}
+
+priv fn write_dir_target(raw: str) -> str needs { std.sys.Fs } {
+    let trimmed = raw.trim()
+    if trimmed.starts_with("/") { return std.path.normalize(trimmed.clone()) }
+    let cwd = std.sys.Fs.resolve("/proc/self/cwd") ?? "/"
+    std.path.normalize(std.path.join(cwd, trimmed.clone()))
+}
+
+priv fn write_dir_error(target: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    if directory(target).is_empty() {
+        let st = std.os.lstat(target) catch { _ => return "fatal: cannot change to '$target': No such file or directory\n" }
+        if std.sys.stat_meta(st).kind != .Dir { return "fatal: cannot change to '$target': Not a directory\n" }
+    }
+    "fatal: not a git repository (or any parent up to mount point /)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n"
+}
+
+priv fn legacy_git_error(route: u32, message: str) -> http.Response {
+    if route == 253 {
+        return json(500, "{\"error\":${std.json.encode(message)},\"applied\":false}")
+    }
+    problem(500, message)
+}
+
 priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Access, home: str,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>, mut pin: str,
     control_move: Option<std.json.Value> = .None, name_root: str = "", creating: bool = false) -> http.Response
@@ -78,12 +204,42 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     let config = original.clone()
     if !pin.is_empty() { config.git_live.pin = pin.clone() }
-    if !config.git_writes || !repo_live(config, meta, pages) { return problem(403, "Git writes not authorized") }
+    let integrate = meta.route_id >= 262 && meta.route_id <= 268
+    let lifecycle = tree_route(meta.route_id)
+    let legacy_write = (meta.route_id >= 235 && meta.route_id <= 261) || meta.route_id == 391
+    let .Some(query) = parameters(req, true) else { return problem(400, "Invalid query") }
+    let query_dirs: u32 = 0
+    let query_dir: str = ""
+    for (key, value) in query { if key == "directory" { query_dirs += 1; if query_dirs == 1 { query_dir = value.clone() } } }
+    if meta.route_id == 276 || meta.route_id == 277 {
+        if !config.git_writes { return problem(403, "Git writes not authorized") }
+        let sent = std.json.Value.Null
+        if meta.route_id == 277 && !req.body_bytes().is_empty() {
+            sent = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+        }
+        return tree_trust(meta.route_id, query_dir, sent, config)
+    }
+    let target_dir = config.root.clone()
+    if legacy_write {
+        if query_dirs != 1 || query_dir.is_empty() { return problem(400, "directory parameter is required") }
+        if meta.route_id != 391 {
+            let trimmed = query_dir.trim()
+            if meta.route_id == 248 {
+                if trimmed.is_empty() { return problem(400, "directory parameter is required") }
+            } else if trimmed.is_empty() {
+                return legacy_git_error(meta.route_id, "Git directory is required")
+            }
+            target_dir = write_dir_target(query_dir)
+            if repo_bind(target_dir) is .None {
+                if meta.route_id == 248 { return json(409, r#"{"error":"HEAD is not on a branch","code":"DETACHED_HEAD"}"#) }
+                return legacy_git_error(meta.route_id, write_dir_error(target_dir))
+            }
+        }
+    }
+    if !config.git_writes || (!integrate && !legacy_write && !repo_live(config, meta, pages)) { return problem(403, "Git writes not authorized") }
     if creating && (meta.route_id != 182 || !name_root.is_empty() || !session_tree_live(config,meta,pages)) {
         return problem(403,"Worktree not authorized")
     }
-    let .Some(query) = parameters(req, true) else { return problem(400, "Invalid query") }
-    let lifecycle = tree_route(req.route_id)
     if (meta.route_id == 182) != control_move.is_some() { return problem(403, "Move not authorized") }
     if query.is_empty() && ((req.route_id < 262 && control_move.is_none()) || lifecycle) { return problem(400, "directory parameter is required") }
     // Naming a worktree shares route 182 and stays available.
@@ -95,48 +251,142 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         if meta.route_id != 182 || !query.is_empty() { return problem(403,"Worktree not authorized") }
         selected = name_root.clone()
     }
-    for (key, value) in query {
-        if key != "directory" || query.len() != 1 || (!lifecycle && value != config.root) { return problem(403, "Directory not authorized") }
-        selected = value.clone()
+    if lifecycle {
+        let seen: u32 = 0
+        let dir: str = ""
+        for (key, value) in query { if key == "directory" { seen += 1; dir = value.clone() } }
+        if seen != 1 || dir.is_empty() { return problem(400, "directory parameter is required") }
+        selected = dir.clone()
+    } else if !integrate && !legacy_write {
+        for (key, value) in query {
+            if key != "directory" || query.len() != 1 || (!lifecycle && value != config.root) { return problem(403, "Directory not authorized") }
+            selected = value.clone()
+        }
     }
     let data = std.json.object().finish()
     let optional: Vec<u32> = [256, 257, 259, 260]
     if control_move is .Some(input) {
         data = input.clone()
-    } else if req.method() != http.Method.Get && !(req.body_bytes().is_empty() && optional.contains(req.route_id)) {
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return problem(415, "Expected application/json")
-        }
-        data = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON"))
-        if !data.is_object() { return problem(400, "Invalid JSON") }
+    } else if req.method() != http.Method.Get && !(req.body_bytes().is_empty() && (optional.contains(req.route_id) || integrate)) {
+        let parsed = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+        if parsed.is_object() { data = request_body(parsed) }
+        else if meta.route_id == 239 && parsed.is_null() { data = .Null }
+        else { data = std.json.object().finish() }
     }
+    let integrate_target = ""
+    if integrate {
+        let path = integrate_body_path(meta.route_id, data)
+        if path.is_empty() { return problem(400, integrate_body_required(meta.route_id)) }
+        integrate_target = write_dir_target(path)
+        if meta.route_id == 267 || meta.route_id == 268 {
+            let tmp = ((data.get("state") ?? .Null).get("tempWorktreePath") ?? .Null).as_str() ?? ""
+            if tmp.trim().is_empty() { return problem(400, "tempWorktreePath is required") }
+        }
+    }
+    if meta.route_id == 391 {
+        let remote = refs_js_string(data.get("remote") ?? .Null).trim()
+        if remote.is_empty() { return problem(400, "remote is required") }
+        if remote == "origin" { return problem(500, "Cannot remove origin remote") }
+        if query_dir.trim().is_empty() { return problem(500, "Git directory is required") }
+        target_dir = write_dir_target(query_dir)
+        if repo_bind(target_dir) is .None { return problem(500, write_dir_error(target_dir)) }
+    }
+    if worktree_git_route(meta.route_id) { return worktree_git(meta.route_id, selected, data, config, pages) }
     let op: ocgitindex.Operation = match req.route_id {
         235 => .Stage, 236 => .Unstage, 237 => .ApplyHunk, 238 => .Revert, _ => .Commit,
     }
-    let .Some(bound) = repo_bind(config.root) else { return problem(409, "Checkout unavailable") }
+    if meta.route_id == 249 || meta.route_id == 250 {
+        let probe = ocgit.check(config.root)
+        if probe.body == r#"{"isGitRepository":false}"# {
+            return problem(500, "fatal: not a git repository (or any parent up to mount point /)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n")
+        }
+        if repo_bind(config.root) is .None { return problem(500, "fatal: this operation must be run in a work tree\n") }
+    }
+    let bound_result = repo_bind(config.root)
+    if bound_result is .None && integrate {
+        if meta.route_id == 265 { return json(200, "{\"inProgress\":false}") }
+        if meta.route_id == 264 { return integrate_external_details(integrate_target) }
+        if meta.route_id == 263 {
+            return problem(400, integrate_git_failed(integrate_target, "rev-parse --git-common-dir", write_dir_error(integrate_target)))
+        }
+        if meta.route_id == 262 || meta.route_id == 266 {
+            let input = if meta.route_id == 262 { data.clone() } else { data.get("plan") ?? .Null }
+            let source = integrate_js_text(input.get("sourceBranch") ?? .Null).trim()
+            let target = integrate_js_text(input.get("targetBranch") ?? .Null).trim()
+            if source.is_empty() { return problem(400, "sourceBranch is required") }
+            if !write_branch_safe(source) { return problem(400, "Invalid sourceBranch") }
+            if target.is_empty() { return problem(400, "targetBranch is required") }
+            if !write_branch_safe(target) { return problem(400, "Invalid targetBranch") }
+            if meta.route_id == 262 {
+                return problem(400, integrate_git_failed(integrate_target, "cherry $target $source", write_dir_error(integrate_target)))
+            }
+            let commits: Vec<str> = []
+            let listed = input.get("commits") ?? .Null
+            if listed is .List(values) {
+                for i in 0..values.len() {
+                    let sha = integrate_js_text(values[i].clone()).trim()
+                    if !write_sha_ok(sha.clone()) { return problem(400, "Invalid commit SHA") }
+                    commits.push(sha)
+                }
+            }
+            if commits.is_empty() { return json(200, r#"{"kind":"noop","reason":"No commits to move"}"#) }
+            return problem(400, integrate_git_failed(integrate_target, "rev-parse --git-common-dir", write_dir_error(integrate_target)))
+        }
+        return problem(400, integrate_git_failed(integrate_target, "rev-parse --git-common-dir", write_dir_error(integrate_target)))
+    }
+    if req.route_id == 274 {
+        if !(data.get("title") ?? .Null).is_str() ||
+            (data.get_view("by").is_some() && !((data.get("by") ?? .Null) is .Str("user") || (data.get("by") ?? .Null) is .Str("agent"))) ||
+            (data.get_view("session").is_some() && !((data.get("session") ?? .Null) is .Str(_))) {
+            return problem(400, "title must be a string")
+        }
+    }
+    if req.route_id == 275 {
+        if !((data.get("pinned") ?? .Null) is .Bool(_)) ||
+            (data.get_view("list").is_some() && !(((data.get("list") ?? .Null) is .Null) || ((data.get("list") ?? .Null) is .Str(_)))) {
+            return problem(400, "pinned must be a boolean")
+        }
+        if (data.get("list") ?? .Null) is .Str(list_value) && !tree_pin_list_valid(list_value) {
+            return problem(400, "The pin list id is not valid")
+        }
+    }
+    if (req.route_id == 274 || req.route_id == 275) && !(std.sys.Fs.exists(config.root) ?? true) {
+        return problem(404, "The worktree folder does not exist")
+    }
+    if bound_result is .None {
+        if req.route_id == 274 { return problem(409, "The worktree is not on a branch, so it has no task title") }
+        if req.route_id == 275 { return problem(409, "The worktree is not on a branch, so it cannot be pinned") }
+    }
+    if meta.route_id == 273 { return tree_saved_status(config, write_dir_target(selected), pages) }
+    let .Some(bound) = bound_result else { return problem(409, "Checkout unavailable") }
     if config.git_origin != .Some(bound.clone()) { return problem(409, "Checkout changed") }
     let tree: Option<TreeScope> = .None
     if lifecycle || git_move_route(meta.route_id) {
         if meta.route_id == 270 || meta.route_id == 272 {
-            let remote = !field_text(data,"ensureRemoteName").trim().is_empty() || (data.get("setUpstream") ?? .Null) == .Bool(true)
             let pull = !(data.get("changeRequestSource") ?? .Null).is_null()
-            if remote || pull {
+            if pull {
                 if !answer_unique(data) || selected != config.root { return problem(403, "Worktree not authorized") }
                 // Only contributor_create derives the remote from a verified PR.
-                let browser = pull && !remote && config.git_store && scm_browser_reader(req,meta,config,pages)
-                if !browser && !owner_request(req,config) { return problem(403, "Worktree not authorized") }
+                let browser = config.git_store && scm_browser_reader(req,meta,config,pages)
+                if !browser { return problem(403, "Worktree not authorized") }
             }
         }
         if config.managed && (meta.route_id == 285 || meta.route_id == 286) &&
-            (!owner_request(req,config) || !answer_unique(data)) { return problem(403, "Worktree not authorized") }
-        if ((meta.route_id == 272 && !field_text(data,"startCommand").trim().is_empty()) ||
-            (meta.route_id >= 284 && meta.route_id <= 286 && !field_text(data,"teardownCommand").trim().is_empty())) &&
-            !owner_request(req,config) { return problem(403, "Owner access required") }
+            !answer_unique(data) { return problem(403, "Worktree not authorized") }
         if git_move_route(meta.route_id) && (data.get_view("directory").is_some() || !owner_request(req, config)) {
             return problem(403, "Move not authorized")
         }
         tree = tree_scope(config, bound, selected, data, meta.route_id)
-        if tree.is_none() { return problem(403, "Worktree not authorized") }
+        if tree.is_none() {
+            // A repository without commits has no identity yet.
+            if lifecycle && ocrepo.project_id(bound).is_none() {
+                let unnamed = "Failed to derive OpenCode project ID"
+                if meta.route_id == 270 { return json(200, "{\"ok\":false,\"errors\":[{\"code\":\"validation_failed\",\"message\":\"$unnamed\"}]}") }
+                if meta.route_id == 272 { let _ = contributor_repository(bound.common_dir, config.profile.path) }
+                return problem(500, unnamed)
+            }
+            return problem(403, "Worktree not authorized")
+        }
         if control_move.is_some() && tree is .Some(scope) && scope.source_pin.revision > 0 {
             return problem(403, "Move not authorized")
         }
@@ -150,7 +400,10 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         if state.checkout != .Some(bound.clone()) { return problem(409, "Checkout changed") }
         let .Some(queue) = state.queue else { return problem(409, "Checkout unavailable") }
         let q = queue.clone()
+        let marked = meta.route_id == 274 || meta.route_id == 275
+        let before = if marked { std.sys.Fs.read_text("${bound.common_dir}/config") ?? "" } else { "" }
         let result = git_apply(mut q, bound, op, data, tree, config, home, meta, pages, mut pin, !name_root.is_empty(), creating)
+        if marked && (std.sys.Fs.read_text("${bound.common_dir}/config") ?? "") != before { tree_push(config, pages, config.root, 1) }
         state.queue = .Some(move q)
         move result
     }

@@ -64,7 +64,7 @@ priv fn lead_model_approval(config: Access) -> bool needs { std.sys.Fs, std.os.L
 priv fn lead_brief_entry(config: Access, id: str) -> Option<str> needs { std.os.Libc } {
     let reply = local_brief(config.profile.path, id)
     if reply.status != 200 { return .None }
-    let doc = std.json.Value.parse(reply.body) ?? return .None
+    let doc = reply.body
     let file = field_text(doc, "file")
     if file.is_empty() { return .None }
     let body = queue_value(doc, "body")
@@ -74,7 +74,7 @@ priv fn lead_brief_entry(config: Access, id: str) -> Option<str> needs { std.os.
 
 priv fn sync_instructions(config: Access, mut hook: ocknowledge.Switch, target: ocknowledge.Target,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>,live:() -> bool) -> bool
-    needs { http.Client, std.sys.Fs, std.os.Libc,std.sys.Clock } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc,std.sys.Clock } {
     let row = queue_target(config,target.session) ?? return false
     let standing = team_sync(config,row)
     let permissions: Option<std.json.Value> = if target.agent_is_json { .None } else { render_rules(config,row,target.agent) }
@@ -82,8 +82,12 @@ priv fn sync_instructions(config: Access, mut hook: ocknowledge.Switch, target: 
     let tools:Vec<ocknowledge.Entry> = if target.agent_is_json { [] } else { render_guidance(config,row,target.agent,pages) }
     tools.push(ocknowledge.Entry { key:"openchamber.extensions",value:"" })
     let worker = ocknowledge.worker_link(row)
+    let agent_rules: std.json.Value = match permissions {
+        .Some(value) => value.clone(),
+        .None => .Null,
+    }
     let linking = if known && config.managed && managed_tool_host(config) && duplex_settings(config).is_some() {
-        tool_reachable(permissions ?? .Null, queue_value(row,"permissions") ?? queue_list([]), "openchamber") == .Some(true)
+        tool_reachable(agent_rules, row.get("permissions") ?? queue_list([]), "openchamber") == .Some(true)
     } else { false }
     let active = ocknowledge.lead_mark(row)
     let brief: Option<str> = if known && linking && active { lead_brief_entry(config,target.session) } else { .None }
@@ -130,7 +134,7 @@ priv fn sync_instructions(config: Access, mut hook: ocknowledge.Switch, target: 
     standing
 }
 
-priv fn knowledge(id: str, config: Access, body: str, header: str,pages:std.sync.Shared<std.sync.Mutex<Pages>>,live:() -> bool) -> bool needs { http.Client, std.sys.Fs, std.os.Libc,std.sys.Clock } {
+priv fn knowledge(id: str, config: Access, body: str, header: str,pages:std.sync.Shared<std.sync.Mutex<Pages>>,live:() -> bool) -> bool needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc,std.sys.Clock } {
     let hook = ocknowledge.begin(id, header, .Some(body.clone())) ?? return false
     if hook.target() is .Some(target) {
         if target.directory != config.root || target.session != id { return false }

@@ -125,7 +125,7 @@ priv fn answer_readable(root: str) -> bool needs { std.sys.Fs } {
 
 priv fn answer_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: AnswerOwner) -> http.Response
-    needs { AnswerSink, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
+    needs { ocrepo.Native, AnswerSink, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
     let response = answer_run(req,meta,config,pages,mut owner,false) { effect => AnswerSink.accept(effect) }
     if !owner.runtimes.is_empty() && owner.runtimes[0].needs_reload() {
         AnswerSink.reset()
@@ -137,7 +137,7 @@ priv fn answer_request(req: http.Request, meta: http.RequestMeta, config: Access
 priv fn answer_run(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: AnswerOwner, foreground: bool,
     receive: ocanswers.Effect -> ocanswers.ResultCode) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
+    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
     let op: ocanswers.Op = match meta.route_id {
         290 => .Later, 291 => .Fields, 292 => .Answer, 293 => .Secret, 294 => .Forget,
         _ => return problem(404, "Not found"),

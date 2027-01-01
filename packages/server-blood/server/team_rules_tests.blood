@@ -245,7 +245,7 @@ test "a computer applies rules only to work of the hub that sent them" {
 
 test "a placed squad worker has its instructions before the prompt, and a repeated request stays one turn" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, HandlerTicket, occapabilities.Idna } {
+    provide { ocrepo.Native, std.sys.Host, std.os.Libc, HandlerTicket, occapabilities.Idna } {
         team_home() { config,log => provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { TeamCore(log) } {
             let pages = std.sync.Shared.new_mutex(pages_new())
             defer pages.release_mutex()
@@ -269,7 +269,7 @@ test "a placed squad worker has its instructions before the prompt, and a repeat
 }
 
 priv layer TeamSquad(config: Access, asked: std.sync.Shared<std.sync.Mutex<Vec<str>>>): LeadAux
-    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     fn request(req: oclead.Request) -> oclead.Reply {
         asked.with_mutex { mut all => all.push(req.op.clone()) }
         squad_core(config,req)
