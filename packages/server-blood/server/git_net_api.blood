@@ -584,7 +584,7 @@ priv fn git_net_issue_destination(body: std.json.Value, config: Access, pages: s
     let directory = match gn_required(.Some(named.clone()), "directory") {
         .Ok(value) => value,
         // The old server hides the named folder in its answer, even when that is a space.
-        .Err(error) => return if named.is_empty() { error } else { net_refused(net_bad("directory is required".replace(named, "[redacted]"))) },
+        .Err(error) => return if named.is_empty() { error } else { net_refused(net_bad("directory is ${if named.trim().is_empty() { "required" } else { "invalid" }}".replace(named, "[redacted]"))) },
     }
     let chosen = match git_net_contributor_for(directory, config) {
         .Ok(value) => value,
