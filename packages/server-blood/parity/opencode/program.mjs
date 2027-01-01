@@ -40,7 +40,7 @@ const server = createServer((request, response) => {
   if (chat && read().chatty) return send(200, { data: { id: chat, title: 'Lab', projectID: 'project', location: { directory: '/p/project' }, time: { created: 1700000000000, updated: 1700000000000 }, cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } } });
   if (path === '/api/session/active' && read().chatty) return send(200, { data: {} });
   if (path === '/api/session' && read().chatty) return send(200, { data: [], cursor: {} });
-  if (path.endsWith('/synthetic')) {
+  if (path.endsWith('/synthetic') && !plan.forward) {
     let text = ''; request.on('data', (part) => { text += part; });
     request.on('end', () => { appendFileSync('/p/asked.log', `${JSON.stringify({ at: Date.now(), path, body: JSON.parse(text) })}\n`); const status = (read().synthetic ?? [])[asked++] ?? 200; send(status, status === 200 ? { data: {} } : { _tag: 'ConflictError' }); });
     return undefined;
@@ -122,11 +122,12 @@ if (args.includes('--stdio')) {
   process.stdin.on('end', () => process.exit(0)).resume();
 }
 const host = service ? '127.0.0.1' : args[args.indexOf('--hostname') + 1];
-server.listen(service ? Number(process.env.STUB_PORT || 0) : Number(args[at + 1]), host, () => {
+// A computer where OpenCode takes its time to start.
+setTimeout(() => server.listen(service ? Number(process.env.STUB_PORT || 0) : Number(args[at + 1]), host, () => {
   if (service) {
     const dir = `${process.env.XDG_STATE_HOME}/opencode`;
     mkdirSync(dir, { recursive: true });
     writeFileSync(`${dir}/service.json`, JSON.stringify({ id: randomBytes(8).toString('hex'), version, url: `http://${host}:${server.address().port}`, pid: process.pid, password }));
   }
   if (args.includes('--stdio')) console.log(JSON.stringify({ url: `http://${host}:${server.address().port}` }));
-  else if (!plan.silent) console.log(`opencode server listening on http://${host}:${server.address().port}`); });
+  else if (!plan.silent) console.log(`opencode server listening on http://${host}:${server.address().port}`); }), plan.late ?? 0);

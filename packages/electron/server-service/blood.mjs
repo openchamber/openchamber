@@ -33,31 +33,75 @@ export function checkBloodConfig({ bindHost, uiPassword, lanActive }) {
   }
 }
 
-export function desktopShellEnvironment(source, platform = process.platform) {
+// Names the launch decides itself. A value inherited from a terminal of another OpenChamber must not reach the server.
+const LAUNCH_NAME = /^(OPENCHAMBER_(LOCAL|EMBEDDED|SERVICE|DESKTOP|HANDOFF|UPDATE_OWNER|UI_PASSWORD|TERMINAL_PATH|RUNTIME|VERSION|DATA_DIR|INJECTED_ENV|DOCKER|FOREGROUND_BIND|GLOBAL_NPM)(_|$)|(ELECTRON_RUN_AS_NODE|NODE_CHANNEL_FD|ARGV0)$)/i;
+
+// As stripAppImageLauncherEnv in host-shared, which the packaged smoke check cannot import: it runs this file unbundled.
+const APPIMAGE_ENTRIES = {
+  PATH: ['', '/usr/sbin'], LD_LIBRARY_PATH: ['/usr/lib'],
+  GSETTINGS_SCHEMA_DIR: ['/usr/share/glib-2.0/schemas'], XDG_DATA_DIRS: ['/usr/share'],
+};
+
+function stripAppImage(env) {
+  if (!env.APPDIR) return;
+  const appDir = path.posix.resolve(env.APPDIR);
+  for (const [name, folders] of Object.entries(APPIMAGE_ENTRIES)) {
+    if (env[name] === undefined) continue;
+    const added = folders.map((folder) => appDir + folder);
+    const kept = env[name].split(':').filter((entry) => entry && entry !== './share' && !added.includes(path.posix.resolve(entry)));
+    if (kept.length) env[name] = kept.join(':');
+    else delete env[name];
+  }
+}
+
+// The Blood server refuses LAN access with a session secret from outside and starts only its own OpenCode in the app.
+// Until it can do both, these would stop the app or put its OpenCode on a port that is already taken.
+const UNSUPPORTED = /^(OPENCODE_(JWT_SECRET|HOST|PORT|SKIP_START)|OPENCHAMBER_(OPENCODE_PORT|INTERNAL_PORT|SKIP_OPENCODE_START))$/i;
+const SHELL_OWN = new Set(['PWD', 'OLDPWD', 'SHLVL', '_']);
+
+// What the user's own programs get: the environment of the app, then what only the login shell knows, with the folders
+// of both paths. The app alone leaves out the shell's path when its own already looks like the user's.
+export function desktopShellEnvironment(source, platform = process.platform, loginShell = null) {
   const windows = platform === 'win32';
   const paths = windows ? path.win32 : path.posix;
-  const appDir = platform === 'linux' && source.APPDIR ? paths.resolve(source.APPDIR) : null;
-  const entries = (source.PATH || '').split(paths.delimiter).filter(entry => {
-    if (!paths.isAbsolute(entry)) return false;
-    if (!appDir) return true;
-    const dir = paths.resolve(entry);
-    return dir !== appDir && dir !== `${appDir}/usr/sbin`;
-  });
   const env = {};
-  if (entries.length) env.OPENCHAMBER_TERMINAL_PATH = entries.join(paths.delimiter);
-  const names = windows
-    ? ['SystemDrive', 'windir', 'PATHEXT', 'USERNAME', 'HOMEDRIVE', 'HOMEPATH', 'ProgramFiles', 'ProgramFiles(x86)', 'PSModulePath']
-    : ['USER', 'LOGNAME', 'LC_CTYPE', 'TMPDIR'];
-  for (const key of [...names, 'LANG', 'SHELL', 'OPENCHAMBER_TERMINAL_SHELL']) {
-    if (source[key]) env[key] = source[key];
-  }
+  const spelled = new Map();
+  const add = (name, value) => {
+    // Windows reads names without letter case, and two spellings of one name would reach the server.
+    const key = windows ? name.toUpperCase() : name;
+    if (!value && spelled.has(key)) return;
+    if (!spelled.has(key)) spelled.set(key, key === 'PATH' ? 'PATH' : name);
+    env[spelled.get(key)] ||= value;
+  };
+  const refused = (name) => LAUNCH_NAME.test(name) || UNSUPPORTED.test(name);
+  // What another launch of OpenChamber set for itself is not a choice of the person.
+  const injected = new Set((source.OPENCHAMBER_INJECTED_ENV ?? '').split(','));
+  for (const [name, value] of Object.entries(source)) if (value !== undefined && !refused(name) && !injected.has(name)) add(name, value);
+  const shell = Object.entries(loginShell ?? {}).filter(([name]) => !refused(name) && !SHELL_OWN.has(name));
+  for (const [name, value] of shell) if (name.toUpperCase() !== 'PATH') add(name, value);
+  const shellPath = shell.find(([name]) => name === 'PATH' || (windows && name.toUpperCase() === 'PATH'))?.[1];
+  if (shellPath) env.PATH = [...new Set(`${shellPath}${paths.delimiter}${env.PATH ?? ''}`.split(paths.delimiter))].join(paths.delimiter);
+  if (platform === 'linux') stripAppImage(env);
+  const entries = (env.PATH || '').split(paths.delimiter).filter((entry) => paths.isAbsolute(entry));
+  if (entries.length) {
+    env.PATH = entries.join(paths.delimiter);
+    env.OPENCHAMBER_TERMINAL_PATH = env.PATH;
+  } else delete env.PATH;
   return env;
 }
 
-export function desktopEnvironment({ directory, root, profile, version, windowChannel, bundled }, { desktopClientToken, uiPassword, onDesktopNotification, desktopUpdater, desktopSshForward, lanActive, lanBlockedReason }) {
-  const env = {
-    ...desktopShellEnvironment(process.env),
-    HOME: os.homedir(), PATH: '/usr/bin:/bin',
+export function desktopEnvironment({ directory, root, profile, version, windowChannel, bundled, loginShellEnv }, { desktopClientToken, uiPassword, onDesktopNotification, desktopUpdater, desktopSshForward, lanActive, lanBlockedReason }, source = process.env, platform = process.platform) {
+  const windows = platform === 'win32';
+  const env = desktopShellEnvironment(source, platform, loginShellEnv);
+  const set = (values) => {
+    for (const [name, value] of Object.entries(values)) {
+      if (windows) for (const key of Object.keys(env)) if (key.toUpperCase() === name.toUpperCase()) delete env[key];
+      env[name] = value;
+    }
+  };
+  set({
+    HOME: os.homedir(),
+    OPENCHAMBER_RUNTIME: 'desktop',
     OPENCHAMBER_VERSION: version,
     OPENCHAMBER_LOCAL_PERSISTENT: '1',
     OPENCHAMBER_LOCAL_DICTATION: 'native',
@@ -74,26 +118,23 @@ export function desktopEnvironment({ directory, root, profile, version, windowCh
     OPENCHAMBER_LOCAL_UI_PASSWORD: uiPassword || '',
     ...(lanActive && { OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE: 'true' }),
     ...(lanBlockedReason && { OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON: lanBlockedReason }),
-  };
-  if (process.platform === 'win32') {
-    const system = process.env.SystemRoot;
-    if (!system || !path.isAbsolute(system)) throw new Error('Missing Windows system directory');
-    env.PATH = `${path.join(system, 'System32')};${system}`;
-    env.SystemRoot = system;
-    env.USERPROFILE = env.HOME;
-    env.ComSpec = path.join(system, 'System32', 'cmd.exe');
-    for (const key of ['TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA', 'ProgramData']) {
-      if (process.env[key]) env[key] = process.env[key];
-    }
-  }
-  for (const key of ['XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME',
-    'OPENCHAMBER_ENTERPRISE_MODE', 'OPENCHAMBER_ALLOW_NETWORK_ACCESS',
-    'OPENCHAMBER_ACCOUNT_API_URL', 'OPENCHAMBER_ACCOUNT_RELAY_URL']) {
-    if (process.env[key]) env[key] = process.env[key];
-  }
-  if (version === 'verify' && process.env.OPENCHAMBER_VERIFY_GUARD_LOG && process.env.NODE_OPTIONS) {
-    env.VERIFY_GUARD_LOG = process.env.OPENCHAMBER_VERIFY_GUARD_LOG;
-    env.NODE_OPTIONS = process.env.NODE_OPTIONS;
+  });
+  if (windows) {
+    const system = Object.entries(source).find(([name]) => name.toUpperCase() === 'SYSTEMROOT')?.[1];
+    if (!system || !path.win32.isAbsolute(system)) throw new Error('Missing Windows system directory');
+    set({
+      SystemRoot: system,
+      USERPROFILE: env.HOME,
+      ComSpec: path.win32.join(system, 'System32', 'cmd.exe'),
+    });
+    env.PATH ??= `${path.win32.join(system, 'System32')};${system}`;
+  } else env.PATH ??= '/usr/bin:/bin';
+  const noProxy = 'localhost,127.0.0.1';
+  if (windows) {
+    if (!Object.keys(env).some((name) => name.toUpperCase() === 'NO_PROXY' && env[name])) set({ NO_PROXY: noProxy });
+  } else for (const name of ['NO_PROXY', 'no_proxy']) env[name] ||= noProxy;
+  if (version === 'verify' && source.OPENCHAMBER_VERIFY_GUARD_LOG && source.NODE_OPTIONS) {
+    env.VERIFY_GUARD_LOG = source.OPENCHAMBER_VERIFY_GUARD_LOG;
   }
   return env;
 }
@@ -221,7 +262,7 @@ export async function startDesktopBlood(launch, options) {
   }
   const config = {
     binary, root, bundled, directory: fs.realpathSync(directory), profile: path.dirname(settingsPath),
-    version: appVersion, ipc: {}, startTimeoutMs: 25000, nativeVoice: true,
+    version: appVersion, ipc: {}, loginShellEnv: launch.loginShellEnv, startTimeoutMs: 25000, nativeVoice: true,
     windowChannel: options.service || options.onDesktopNotification ? (socket) => windowChannel(socket, options) : undefined,
   };
   if (config.windowChannel) config.hostCalls = desktopHostCalls(options);

@@ -4,13 +4,7 @@ namespace server
 // place when everything is there, as the old server did.
 
 priv fn net_clone_folder(raw: str) -> str needs { std.os.Libc, std.sys.Fs } {
-    let path = if raw.starts_with("/") { raw.clone() } else { "${std.sys.Fs.resolve(".") ?? ""}/$raw" }
-    let out: Vec<str> = []
-    for part in path.split("/") {
-        if part.is_empty() || part == "." { continue }
-        if part == ".." { let _ = out.pop() ?? "" } else { out.push(part.clone()) }
-    }
-    "/${std.text.join(out, "/")}"
+    ocdirlock.asked(raw)
 }
 
 priv fn net_clone_grants(body: std.json.Value) -> std.json.Value fails { NetFault } {

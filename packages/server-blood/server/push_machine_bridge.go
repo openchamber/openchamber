@@ -581,6 +581,7 @@ func (s *shortText) Write(p []byte) (int, error) {
 func openCommandConn(args []string) (net.Conn, error) {
 	cmd := exec.Command("ssh", args...)
 	hideMachineCommand(cmd)
+	cmd.Env = machineEnvironment(os.Environ())
 	c := &commandConn{cmd: cmd, said: &shortText{}, ended: make(chan struct{})}
 	cmd.Stderr = c.said
 	var err error

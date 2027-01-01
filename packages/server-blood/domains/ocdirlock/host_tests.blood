@@ -1,0 +1,31 @@
+namespace ocdirlock
+
+test "a named folder on Windows is what Node's path.resolve makes of it" {
+    let base = "C:/start here"
+    let cases: Vec<(str, str)> = [
+        ("C:/Users/me/Test Київ", "C:/Users/me/Test Київ"), ("C:\\Users\\me\\Test Київ", "C:/Users/me/Test Київ"),
+        ("c:\\work", "C:/work"), ("C:\\work\\", "C:/work"), ("C:/a/./b/../c", "C:/a/c"), ("C:/", "C:/"), ("C:/../..", "C:/"),
+        ("repo", "C:/start here/repo"), ("..\\repo", "C:/repo"), (".", "C:/start here"), ("/repo", "C:/repo"), ("\\repo", "C:/repo"),
+        ("C:repo", "C:/start here/repo"), ("d:repo", "D:/repo"),
+        ("\\\\server\\share\\my repo", "//server/share/my repo"), ("//server/share/a/../b", "//server/share/b"),
+        ("\\\\wsl$\\Ubuntu\\home\\me", "//wsl$/Ubuntu/home/me"),
+    ]
+    for (raw, wanted) in cases {
+        let got = windows_asked(base, raw)
+        if got != wanted { std.test.fail_msg("$raw gave $got instead of $wanted") }
+        assert windows_asked(base, got) == got
+    }
+}
+
+test "a named folder is absolute here and ~ needs a home" {
+    provide { std.sys.Host } {
+        let here = working()
+        assert rooted(here)
+        assert asked("here") == asked("./x/../here")
+        assert asked("here").ends_with("/here") && rooted(asked("here"))
+        let home = if std.os.target() is .Windows { "C:/Users/me" } else { "/home/me" }
+        assert asked("~", home) == home && asked(" ~/a b ", home) == "$home/a b" && asked("~\\x", home) == "$home/x"
+        assert asked("~/x") == asked("./~/x") && asked("~me", home).ends_with("/~me")
+        assert asked("$home/a//b/../c/") == "$home/a/c"
+    }
+}

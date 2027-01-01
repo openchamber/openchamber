@@ -21,6 +21,7 @@ pub fn Ticket.reads(t: Ticket) -> Vec<Read> {
     if scope == "working" { return [.Working,.Untracked] }
     if scope == "staged" { return [.Staged] }
     let request = "{\"context\":${t.context},\"number\":${number(src,"number")},\"sourceRepo\":${get(src,"sourceRepo").encode()}"
+    if get(src,"linked") == .Bool(true) { request.push(",\"linked\":true") }
     if src.get_view("revision").is_some() { request.push(",\"revision\":${q(raw(src,"revision"))}") }
     if t.operation == "pr-file" {
         request.push(",${t.options[1..t.options.len()]}")

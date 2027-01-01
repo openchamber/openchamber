@@ -12,20 +12,41 @@ priv fn imported(row: std.json.Value) -> Option<Entry> {
         parent = found.key()
         remote = .Some(move found)
     }
-    if child == "" || parent == "" || parent == child || flag(row,"closing") || flag(row,"lastMessage") { return .None }
+    if child == "" || parent == "" || parent == child { return .None }
+    // Its last message is ready, and after it nobody follows the session.
+    let last = flag(row,"closing") || flag(row,"lastMessage")
     let after = row.get("afterIdleId") ?? .Null
     let cursor = after.as_str() ?? ""
     // Without a known last turn only the time of the prompt tells old answers from new ones.
     if row.get_view("afterIdleId").is_none() { cursor = "@lead-by-time:${(row.get("dispatchedAt") ?? .Null).as_u64() ?? 0}" }
-    let follow = flag(row,"follow")
+    let follow = flag(row,"follow") && !last
     let standing = new_standing()
     standing.watching = flag(row,"watching")
     standing.unreported = flag(row,"unreported")
-    let out = Entry { parent,child:child.clone(),cursor:cursor.clone(),follow,standing:.Some(standing),remote }
+    standing.passed = texts(row.get("passed") ?? .Null)
+    standing.waiting = imported_wait(row.get("waiting") ?? .Null)
+    standing.episode = imported_wait(row.get("episode") ?? .Null)
+    if flag(row,"reminded") { standing.reminded = cursor.clone() }
+    let held = row.get("held") ?? .Null
+    if (held.get("since") ?? .Null).as_u64() is .Some(since) {
+        standing.held = .Some(since)
+        standing.kept = texts(held.get("bodies") ?? .Null)
+        // The old server read past the answers it held. The cursor goes back before them.
+        if !standing.kept.is_empty() && after.as_str().is_some() { cursor = "${held_prefix()}${standing.kept.len()}:$cursor" }
+    }
+    let ask = row.get("checkIn") ?? .Null
+    if text(ask,"messageId") != "" {
+        standing.reminder = text(ask,"messageId")
+        standing.reason = if text(ask,"reason") == "no-status" { "" } else { text(ask,"reason") }
+        standing.question = if standing.reason == "" { "" } else { text(ask,"text") }
+    }
+    let out = Entry { parent,child:child.clone(),cursor:cursor.clone(),follow,standing:.Some(standing),remote,due:flag(row,"awaitingTurn") }
     if flag(row,"deliveryProblem") { out.delivery_problem_at = (row.get("dispatchedAt") ?? .Null).as_u64() }
     let message = text(row,"messageId")
     let sent = row.get("outgoing") ?? .Null
     let idle = text(row,"targetIdleId")
+    if last { idle = "@end" }
+    if last && (message == "" || !sent.is_object()) { return .None }
     if message != "" && idle != "" && sent.is_object() && (idle != cursor || follow) {
         let body = std.json.object()
         body.push("id",.Str(message.clone()))
@@ -45,6 +66,67 @@ priv fn imported(row: std.json.Value) -> Option<Entry> {
             progress:(provider.get("progress") ?? .Null).as_u64() ?? 0,attempt:std.num.min((provider.get("attempt") ?? .Null).as_u64() ?? 0,2) })
     }
     .Some(move out)
+}
+
+priv fn held_prefix() -> str { "@held:" }
+
+priv fn texts(list: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..list.len() { if (list.at(i) ?? .Null).as_str() is .Some(body) { out.push(body) } }
+    out
+}
+
+priv fn imported_items(on: std.json.Value) -> Option<Vec<Watched>> {
+    let items: Vec<Watched> = std.json.decode(on.encode()) ?? return .None
+    .Some(items)
+}
+
+priv fn minutes_of(row: std.json.Value, key: str) -> Option<u64> {
+    .Some(std.num.min(std.num.max((row.get(key) ?? .Null).as_f64()?.to_u64(),1),1440))
+}
+
+priv fn imported_wait(row: std.json.Value) -> Option<Measure> {
+    let at = (row.get("at") ?? .Null).as_u64()?
+    let wait = Measure { since:(row.get("since") ?? .Null).as_u64() ?? at,at,minutes:minutes_of(row,"minutes"),first:minutes_of(row,"first"),
+        reports:(row.get("reports") ?? .Null).as_u64() ?? 1,reason:text(row,"waitingFor"),blocked:flag(row,"blocked"),
+        open:row.get_view("openTurn").is_some(),on:imported_items(row.get("on") ?? .Null),
+        checked:((row.get("checkIns") ?? .Null).as_u64() ?? 0) > 0 }
+    if wait.valid() { .Some(wait) } else { .None }
+}
+
+/// How many answers before its cursor an imported entry still holds.
+pub fn Pending.rewinds(entry: Pending) -> bool { entry.cursor.starts_with(held_prefix()) }
+
+/// Puts the cursor before the held answers, so they are read from the chat again. When the page
+/// does not show them, the copies of the old file go out with the next message.
+pub fn Journal.rewind(mut journal: Journal, parent: str, child: str, rows: std.json.Value, whole: bool) {
+    for row in mut journal.entries {
+        if row.parent != parent || row.child != child || !row.cursor.starts_with(held_prefix()) { continue }
+        let left = row.cursor[held_prefix().len()..row.cursor.len()].clone()
+        let split = left.find(":") ?? continue
+        let back = left[0..split].parse_u64() ?? 1
+        let after = left[split+1..left.len()].clone()
+        let found: Option<str> = .None
+        let seen = false
+        for i in 0..rows.len() {
+            let record = rows.at(i) ?? continue
+            if text(record,"type") != "idle" { continue }
+            if text(record,"id") == after { seen = true }
+            else if seen && back > 1 { back -= 1 }
+            else if seen { found = .Some(text(record,"id")); break }
+        }
+        if found.is_none() && seen && whole && back == 1 { found = .Some("") }
+        let state = (row.standing ?? new_standing()).clone()
+        if found is .Some(id) { row.cursor = id }
+        else {
+            row.cursor = after
+            for body in state.kept { state.passed.push(body.clone()) }
+            state.kept = []
+            state.held = .None
+        }
+        row.standing = .Some(move state)
+    }
+    journal.advance()
 }
 
 /// Adds entries of the old file. Rows nobody can read are left out, as the old server did.

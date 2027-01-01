@@ -32,7 +32,7 @@ priv shareable service WatchStore {
     fn advance(ctx: ocwatch.Context, ticket: ocwatch.Due) -> bool;
     fn deliveries(ctx: ocwatch.Context) -> Option<Vec<std.json.Value>>;
     fn ready_alarm(ctx: ocwatch.Context) -> Option<std.json.Value>;
-    fn stopped(ctx: ocwatch.Context) -> bool;
+    fn stopped(ctx: ocwatch.Context, work: ocwatch.WorkState) -> bool;
     fn ack(owner: str, id: str, status: u16) -> bool;
     fn arm(deadline: Option<u64>) -> Option<u64>;
 }
@@ -89,10 +89,10 @@ priv layer WatchDatabase(db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: st
             result.is_some()
         }
     }
-    fn stopped(ctx: ocwatch.Context) -> bool {
+    fn stopped(ctx: ocwatch.Context, work: ocwatch.WorkState) -> bool {
         db.with { mut slots =>
             if slots.is_empty() { return false }
-            let result = slots[0].access(.Watch,.Existing) { conn => try ocsquad.settle_wakes(conn,ctx) } ?? return false
+            let result = slots[0].access(.Watch,.Existing) { conn => try ocsquad.settle_wakes(conn,ctx,work) } ?? return false
             result.is_some()
         }
     }

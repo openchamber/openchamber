@@ -1,0 +1,71 @@
+namespace ocdirlock
+
+// Where this process runs and what a person's path means here. Code that needs
+// its own program, its own folder or an absolute path asks here, because /proc
+// exists on Linux alone and "/" starts an absolute path only on POSIX.
+
+// Node's path.resolve, which the old server applied to every named folder. The
+// answer has forward slashes, so joining and comparing stay the same everywhere.
+priv fn windows_asked(base: str, path: str) -> str {
+    let named = path.clone()
+    if path.len() >= 2 && path.byte(1) == ':' && !drive(path) {
+        // "D:name" starts at that drive's own folder, known here only for the base.
+        let letter = std.text.ascii_upper_str(path[0..2].clone())
+        let rest = path[2..path.len()].clone()
+        named = if base.starts_with(letter) { rest } else { "$letter/$rest" }
+    }
+    let full = std.path.normalize_in(.Windows, std.path.join_in(.Windows, base, named)).replace("\\", "/")
+    if !drive(full) { return full }
+    "${std.text.ascii_upper_str(full[0..1].clone())}${full[1..full.len()]}"
+}
+
+// The folder this process was started in, with forward slashes.
+pub fn working() -> str needs { std.sys.Fs } {
+    let here = std.sys.Fs.resolve(".") ?? ""
+    if std.os.target() is .Windows { return wire(here) }
+    here
+}
+
+// A path a person wrote, as one absolute path: "~" is `home` when that is given,
+// and a relative name starts at the folder this process was started in.
+pub fn asked(raw: str, home: str = "") -> str needs { std.sys.Fs } {
+    let path = raw.trim()
+    if !home.is_empty() && (path == "~" || path.starts_with("~/") || path.starts_with("~\\")) {
+        path = if path.len() > 2 { "$home/${path[2..path.len()]}" } else { home.clone() }
+    }
+    if std.os.target() is .Windows {
+        return windows_asked(if drive(path) { "" } else { working() }, path)
+    }
+    if path.starts_with("/") { return std.path.normalize(path) }
+    let here = working()
+    std.path.normalize(std.path.join(if here.is_empty() { "/" } else { here }, path))
+}
+
+// The file of the running program without links, "" when it cannot be named.
+pub fn program() -> str needs { std.sys.Fs, std.os.Libc } {
+    if std.os.target() is .Linux { return std.sys.Fs.resolve("/proc/self/exe") ?? "" }
+    let path = std.os.self_path() ?? return ""
+    if std.os.target() is .Windows {
+        let stored = windows_path(path)
+        if !stored.is_empty() { return stored }
+        return wire(std.sys.Fs.resolve(path) ?? "")
+    }
+    // Darwin's loader may return the spelling used at launch, including links.
+    std.sys.Fs.resolve(path) ?? ""
+}
+
+// The environment this process was started with, read without a service because
+// every launch of a program on Windows needs some of it. Empty elsewhere.
+pub fn windows_variables() -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if !(std.os.target() is .Windows) { return out }
+    let bytes = std.bytes.Bytes.zeroed(262144)
+    let size = native_variables(mut bytes.slice_mut(0, 262144))
+    if size <= 0 { return out }
+    for item in std.text.from_utf8_lossy(bytes.view_of()[0..size.to_u64()]).split("\0") {
+        let at = item.find("=") ?? continue
+        // cmd.exe keeps the current folder of each drive under "=C:".
+        if at > 0 { out.push((item[0..at].clone(), item[at + 1..item.len()].clone())) }
+    }
+    out
+}

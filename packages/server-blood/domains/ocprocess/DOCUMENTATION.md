@@ -39,8 +39,9 @@ fills the blank names among `GOOGLE_GENERATIVE_AI_API_KEY`, `GOOGLE_API_KEY` and
 `GEMINI_API_KEY`, and `ARGV0` and the search paths under `APPDIR` are removed.
 
 Only the packaged Linux, macOS and Windows Node entries use `RetryPlugin.preload`. Node imports
-it before Core and sees its source in argv. Never include a credential.
-Windows compresses the source to fit the CreateProcess command line.
+it before Core. The compressed source comes in `OPENCHAMBER_PRELOAD_<n>` variables of at most
+30000 characters, because Windows limits the command line to 32767. A small loader in argv joins
+them and removes them before Core can start children. Never include a credential.
 The [managed execution channel](../ocinvocation/DOCUMENTATION.md) checks
 the connecting process against the live child handle.
 

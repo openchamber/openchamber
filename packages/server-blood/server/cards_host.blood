@@ -33,14 +33,16 @@ priv fn cards_save(mut c: Cards, config: Access, now: u64) needs { std.sys.Fs, s
 }
 
 priv fn cards_tick(mut c: Cards, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64)
-    needs { http.SseHub, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { http.SseHub, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     if !c.followed {
         c.followed = true
-        let kept = follow_read(config)
+        let kept = (try follow_read(config)).ok() ?? []
         if !kept.is_empty() && cards_open(mut c,config,now) { c.service.hold(follow_items(kept)); c.next = 0 }
     }
-    let (touched,follows) = pages.with_mutex { mut p => (std.mem.replace(mut p.forge.touched,[]),std.mem.replace(mut p.forge.follows,.None)) }
+    let (touched,follows,watching) = pages.with_mutex { mut p => (std.mem.replace(mut p.forge.touched,[]),std.mem.replace(mut p.forge.follows,.None),std.mem.replace(mut p.forge.watching,.None)) }
     if follows is .Some(items) && cards_open(mut c,config,now) { c.service.hold(items); c.next = 0 }
+    // Nothing is opened for the sake of an empty list.
+    if watching is .Some(items) && (c.opened || !items.is_empty()) && cards_open(mut c,config,now) { c.service.hold(items,true); c.next = 0 }
     if c.opened {
         for one in touched {
             let provider = field_text(one,"provider")
@@ -68,8 +70,12 @@ priv fn cards_tick(mut c: Cards, config: Access, pages: std.sync.Shared<std.sync
                 c.service.disconnect(event.connection)
             }
         }
-        let heard = c.service.hear()
-        if !heard.is_empty() { follow_heard(config,pages,heard) }
+        let held: Vec<octracked.Heard> = []
+        for one in c.service.hear() {
+            if one.watched { pages.with_mutex { mut p => p.forge.seen.push(one.clone()) } }
+            if one.held { held.push(one.clone()) }
+        }
+        if !held.is_empty() { follow_heard(config,pages,held) }
     }
     if c.service.connections().is_empty() && !busy && !c.service.waiting() {
         c.next = std.u64.MAX

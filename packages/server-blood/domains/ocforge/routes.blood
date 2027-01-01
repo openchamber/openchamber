@@ -212,6 +212,35 @@ pub fn change_source(input: std.json.Value) -> std.json.Value needs { Host } fai
         },
     }
 }
+// A walkthrough of a change request. First whether this account may read it here, and what its provider keeps.
+pub fn change_context(input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let asked = g(input, "bindingRevision")
+    let context = read_context(with(input, "bindingRevision", if is_text(asked) { revision_number(asked) } else if asked.is_null() { n(0) } else { asked }))?
+    let one = describe(context.provider)
+    let noun = match t(g(one, "terminology"), "changeRequest") { "pullRequest" => "Pull request", "mergeRequest" => "Merge request", _ => "Change request" }
+    let prefix = g(g(one, "referencePrefix"), "changeRequest")
+    obj([("context", context.json()), ("patch", b(truthy(cap(context.provider, "changeRequestPatch")))), ("revisions", b(truthy(cap(context.provider, "revisions")))),
+        ("topLevel", b(t(one, "repositoryPath") == "path")), ("label", s("$noun ${if gone(prefix) { "#" } else { text(prefix) }}"))])
+}
+// Then its text, or one file of it before and after.
+pub fn change_read(input: std.json.Value, file: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let named = g(input, "context")
+    let context = read_context(if flag(input, "linked") { with(named, "linked", b(true)) } else { named })?
+    let session = session_of(context.provider, context.instance, context.account)?
+    let asked = g(input, "sourceRepo")
+    let project = if truthy(asked) { with(asked, "name", g(asked, "repo")) } else { nul(asked) }
+    let (number, revision) = (loose_number(g(input, "number")), t(input, "revision"))
+    let got = if file {
+        try read_file(session, context, FileAsk { number, project, path: t(input, "path"), previous: t(input, "previousPath"), status: t(input, "status"), binary: flag(input, "binary"), revision })
+    } else { try read_patch(session, context, number, project, revision) }
+    match got {
+        .Ok(x) => x.clone(),
+        .Err(why) => {
+            let _ = drop_refused(.Some(session.clone()), why)?
+            fail Fail { ..why }
+        },
+    }
+}
 priv fn branch_tip(directory: str, branch: str) -> str needs { Host } {
     if branch.starts_with("-") || branch.contains("\0") { return "" }
     let ran = Host.git(directory, ["rev-parse", "-q", "--verify", "--end-of-options", "refs/heads/$branch^{commit}"], "", [])

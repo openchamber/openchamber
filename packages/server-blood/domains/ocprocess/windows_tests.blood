@@ -67,6 +67,24 @@ test "persistent Windows Core keeps the approved home and a single protected lau
     for line in env { assert !line.ends_with("=other") && !line.ends_with("=invalid") }
 }
 
+test "plugin sources of any size reach the Windows child in parts that one variable holds" {
+    let source = ""
+    let word: u64 = 7
+    while source.len() < 300000 { word = (word * 1103515245 + 12345) % 2147483648; source.push("$word,") }
+    let lines = preload_lines(source)
+    assert lines.len() > 2
+    let data = ""
+    for i in 0..lines.len() {
+        let name = "OPENCHAMBER_PRELOAD_$i="
+        assert lines[i].starts_with(name) && lines[i].len() < 32767
+        data.push(lines[i][name.len()..lines[i].len()])
+    }
+    let compressed: Vec<u8> = []
+    let _ = std.compress.gzip.compress_into(source, mut compressed)
+    assert data == std.enc.base64_str(compressed, .Standard)
+    assert windows_line("C:/Program Files/OpenChamber/opencode-server", RetryPlugin { preload: source }).len() < 2000
+}
+
 test "the Windows command line quotes the program and leases stdin" {
     let cmd = std.sys.command(r"C:\Program Files\OpenChamber\opencode.exe")
     cmd.args = serve_args(true)
@@ -89,4 +107,9 @@ test "closing the lease lets the child leave and reports one that stays" {
             assert left == script.starts_with("cat")
         }
     }
+}
+
+test "the errors of an OpenCode on Windows go to the file the server reads them from" {
+    assert error_stream(true, "mark", "C:/home/opencode") == .File { path: "C:/home/opencode/$ERRORS" }
+    assert error_stream(true, "", "C:/home/opencode") == .Null && error_stream(false, "mark", "/home/opencode") == .Null
 }

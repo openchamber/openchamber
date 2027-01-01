@@ -17,6 +17,8 @@ pub struct Batch {
     pub issues: Vec<Thread> = [],
     pub discussions: Vec<Thread> = [],
     pub identifiers: Vec<str> = [],
+    // Names of failed checks and of those who last wrote, too.
+    pub details: bool = false,
 }
 
 pub struct Summaries {
@@ -47,6 +49,7 @@ priv fn batch_for(s: Service, keys: Vec<str>) -> Option<Batch> {
         account: text(first.item.value,"accountId") }
     let removals: Set<str> = Set.new()
     s.waits.for_each { _, key => let _ = removals.insert(key.clone()) }
+    for key in s.pulls { let _ = removals.insert(key.clone()) }
     for key in keys {
         let .Some(e) = s.entries.get_view(key) else { return .None }
         let v = e.item.value
@@ -124,7 +127,8 @@ pub fn Service.settle(mut s: Service, done: Vec<Work>, now: u64) -> Vec<Event> {
                         e.requested = w.asked
                         let state = rows.lookup("${e.item.kind}:${e.item.ref_key}") ?? .Null
                         if !state.is_null() { e.fetched = now }
-                        if s.held.contains(key) && !state.is_null() { s.heard.push(Heard { item: e.item.value.clone(), state: state.clone(), asked: w.asked }) }
+                        let (held,watched) = (s.held.contains(key),s.pulls.contains(key))
+                        if (held || watched) && !state.is_null() { s.heard.push(Heard { item: e.item.value.clone(), state: state.clone(), asked: w.asked, held, watched }) }
                         if e.state.encode() != state.encode() {
                             e.state = move state
                             changed.push(key.clone())
