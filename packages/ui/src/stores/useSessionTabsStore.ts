@@ -13,6 +13,7 @@ interface SessionTabsStore {
 
   ensureTab: (sessionId: string, slotIds?: readonly string[]) => void;
   pinTab: (sessionId: string) => void;
+  placeTabBeside: (sessionId: string, besideId: string, side: 'before' | 'after') => void;
   closeTab: (sessionId: string) => void;
   closeOtherTabs: (sessionId: string) => void;
   reorderTabs: (activeId: string, overId: string) => void;
@@ -98,6 +99,19 @@ export const useSessionTabsStore = create<SessionTabsStore>()(
           }
           if (pinOnOpenIds.includes(sessionId)) return;
           set({ pinOnOpenIds: [...pinOnOpenIds, sessionId] });
+        },
+
+        placeTabBeside: (sessionId, besideId, side) => {
+          if (!sessionId || sessionId === besideId) return;
+          const { tabIds, previewTabId, sets } = get();
+          const place = (tabSet: SessionTabSet): SessionTabSet => (tabSet.tabIds.includes(besideId) ? {
+            tabIds: tabSet.tabIds.filter((id) => id !== sessionId).flatMap((id) => (id !== besideId ? [id] : side === 'before' ? [sessionId, id] : [id, sessionId])),
+            previewTabId: side === 'before' && tabSet.previewTabId === besideId ? sessionId : tabSet.previewTabId,
+          } : tabSet);
+          set({
+            ...place({ tabIds, previewTabId }),
+            sets: Object.fromEntries(Object.entries(sets).map(([scope, tabSet]) => [scope, place(tabSet)])),
+          });
         },
 
         closeTab: (sessionId) => {

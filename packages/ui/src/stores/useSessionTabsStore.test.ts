@@ -56,6 +56,27 @@ describe('useSessionTabsStore', () => {
     expect(state().pinOnOpenIds).toEqual([]);
   });
 
+  test('a tab placed before another takes its place and preview state in every set that holds it', () => {
+    useSessionTabsStore.setState({
+      tabIds: ['a', 'old', 'b'], previewTabId: 'old',
+      sets: { 'rt|/two': { tabIds: ['old', 'c'], previewTabId: 'c' }, 'rt|/three': { tabIds: ['d'], previewTabId: null } },
+    });
+    state().placeTabBeside('new', 'old', 'before');
+    expect(state().tabIds).toEqual(['a', 'new', 'old', 'b']);
+    expect(state().previewTabId).toBe('new');
+    expect(state().sets).toEqual({
+      'rt|/two': { tabIds: ['new', 'old', 'c'], previewTabId: 'c' },
+      'rt|/three': { tabIds: ['d'], previewTabId: null },
+    });
+  });
+
+  test('a tab placed after another is a kept one and leaves the preview as it is', () => {
+    useSessionTabsStore.setState({ tabIds: ['a', 'old', 'b'], previewTabId: 'old', sets: {} });
+    state().placeTabBeside('new', 'old', 'after');
+    expect(state().tabIds).toEqual(['a', 'old', 'new', 'b']);
+    expect(state().previewTabId).toBe('old');
+  });
+
   test('dragging the preview tab pins it', () => {
     useSessionTabsStore.setState({ tabIds: ['a', 'b'], previewTabId: 'b' });
     state().reorderTabs('b', 'a');

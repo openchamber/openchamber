@@ -581,6 +581,27 @@ Hand to a lead's own trigger, the digest track waiting on its lead.
 - Turning a lead back into an ordinary session drops `lead` whole, so making
   it a lead again starts from a new mark time and a new face.
 
+New lead and New session in a session's menu (desktop, header tab, phone;
+`sessions/newFromSession.ts`) start an empty one beside the session, which stays
+and may be running. A lead started beside another gets a name and face of its
+own. "in same tab" (without tabs, as on the phone, "Replace with") starts it in
+the session's place and then archives the session through
+`runSessionSubtreeAction`, so its toasts and Undo are the archive's own. The new
+lead takes the folder, agent, model and variant, and from a lead also the name
+and the face it shows; brief, digest and work stay behind. The shown face is
+stored even when it was only derived, since the new mark's time would derive
+another. A session on another machine that was never prompted holds no model, so
+the new lead gets none either: this computer's default may not exist there. The
+old rows are hidden as soon as the new lead exists, so the tabs beside it do not
+move while both are there. The same-tab items are disabled with their reason
+while the session or anything under it works, waits on a pull request or an
+extension wait included, as for Move to. The live state is read from the server
+before the lead is created and again right before the archive; a state that
+cannot be read counts as running. Only when a worker sits on another machine
+that does not answer does the last state the app holds decide. An unsent draft
+stays with the archived session. The items are not offered for subagents,
+workers and archived sessions, nor in VS Code.
+
 Appearance in a lead's session menu (desktop, header tab, phone) opens the
 picker (`components/session/LeadAppearance.tsx`): the project Appearance color
 field with the theme colors as its presets (none, the five swatches, a custom
