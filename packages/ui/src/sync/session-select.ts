@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react"
 import { captureRuntimeInstance } from "@/lib/runtime-switch"
+import { isMobileSurfaceRuntime } from "@/lib/runtimeSurface"
 import { onNextPaint } from "@/lib/timing/onNextPaint"
 import { CONTEXT_ZONES, isZoneShown, resolveZoneActiveTab, sideZoneWidth } from "@/lib/workspace/zones"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
@@ -131,8 +132,8 @@ const panelLayout = (directory: string): string => {
   }).join()
 }
 
-const movesPanels = (from: string | null, to: string | null): boolean => (
-  from !== null && to !== null && !useUIStore.getState().sharedContextPanels && panelLayout(from) !== panelLayout(to)
+export const switchMovesPanels = (from: string | null, to: string | null): boolean => (
+  from !== null && to !== null && from !== to && !isMobileSurfaceRuntime() && !useUIStore.getState().sharedContextPanels && panelLayout(from) !== panelLayout(to)
 )
 
 export const selectSession = (id: string, directoryHint: string | null): void => {
@@ -146,7 +147,7 @@ export const selectSession = (id: string, directoryHint: string | null): void =>
   }
   const isCurrentRuntime = captureRuntimeInstance()
   const showsAsIs = canShowAsIs(id)
-  const withPanels = movesPanels(origin.currentSessionDirectory, directoryHint)
+  const withPanels = switchMovesPanels(origin.currentSessionDirectory, directoryHint)
   previewId = showsAsIs && !withPanels ? id : null
   catchesUp = false
   setPress({ id, openedFrom: origin.currentSessionId })

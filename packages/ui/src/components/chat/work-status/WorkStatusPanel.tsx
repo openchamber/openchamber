@@ -38,9 +38,8 @@ const WORK_STATUS_SPRING = springCss({ duration: panelSpringDuration(WORK_STATUS
 export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible: fitsSession, reserved = false, besidePanel = false, repositoryEnabled = true, overlay = false }) => {
   const { t, direction } = useI18n();
   const baseTransitionMs = useLayoutAnimationMs();
-  const givesWay = useGivesWayToPanel(sessionId, !overlay && !besidePanel);
-  const visible = fitsSession && !givesWay;
-  const panelTransitionMs = baseTransitionMs > 0 && !givesWay ? (overlay ? baseTransitionMs : WORK_STATUS_SPRING.durationMs) : 0;
+  const { visible, leavesAtOnce } = useGivesWayToPanel(sessionId, !overlay && !besidePanel, fitsSession);
+  const panelTransitionMs = baseTransitionMs > 0 && !leavesAtOnce ? (overlay ? baseTransitionMs : WORK_STATUS_SPRING.durationMs) : 0;
   const panelTransitionEasing = overlay ? PANEL_TRANSITION_EASING : WORK_STATUS_SPRING.easing;
   const setScrollTop = useUIStore((state) => state.setWorkStatusScrollTop);
   const setOverlayOpen = useUIStore((state) => state.setWorkStatusOverlayOpen);
