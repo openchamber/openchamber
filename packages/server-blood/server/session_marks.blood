@@ -600,7 +600,7 @@ priv fn archive_migrate(config: Access) needs { http.Client, std.sys.Fs, std.sys
 }
 
 priv fn marks_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
     let parsed = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     let body = if parsed.is_object() { parsed } else { std.json.object().finish() }
     let id = req.param(0) ?? ""
@@ -627,7 +627,7 @@ priv fn marks_request(req: http.Request, meta: http.RequestMeta, config: Access,
 }
 
 priv fn service_run(meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, body: std.json.Value) -> std.json.Value
-    needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     match meta.route_id {
         300 => marks_read(config, id)?,

@@ -54,7 +54,7 @@ priv fn write_folder(call: occaller.Call, meta: http.RequestMeta, config: Access
     }
 }
 
-priv fn folder_commit(call: occaller.Call, profile: str, root: str, session: str, mut q: QueueOwner, tree: str = "") -> http.Response
+priv fn folder_commit(call: occaller.Call, profile: str, root: str, session: str, mut q: QueueOwner, tree: str = "", gone: str = "") -> http.Response
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ModelCollation } {
     let creating = call.action == "folder.create"
     let failure = if creating { "Failed to create sidebar folder" } else { "Failed to update sidebar folders" }
@@ -134,6 +134,13 @@ priv fn folder_commit(call: occaller.Call, profile: str, root: str, session: str
         if tree.is_empty() { target.push("sessionId", .Str(session.clone())) }
         else { target.push("directory", .Str(tree.clone())) }
         result.push("target", target.finish())
+        if !gone.is_empty() && gone != session {
+            let left = std.json.object()
+            left.push("type", .Str("unassign"))
+            left.push("scopeKey", .Str(root.clone()))
+            left.push("sessionIds", queue_list([.Str(gone.clone())]))
+            changes.push(left.finish())
+        }
         let change = std.json.object()
         change.push("type", .Str(if remove { "unassign" } else { "assign" }))
         change.push("scopeKey", .Str(root.clone()))

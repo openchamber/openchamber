@@ -4,7 +4,7 @@ pub fn kept_note() -> str {
     "Only a placeholder branch OpenChamber generated is renamed here; this one stays as it is."
 }
 
-priv fn item_key(requested: str, prefix: str) -> str {
+pub fn item_key(requested: str, prefix: str) -> str {
     let key = if prefix.starts_with("issue-") { prefix[6..prefix.len()].clone() } else { prefix.clone() }
     while key.ends_with("-") { key = key[0..key.len()-1].clone() }
     key = std.text.ascii_lower_str(key)

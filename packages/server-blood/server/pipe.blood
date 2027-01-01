@@ -34,6 +34,8 @@ priv struct Pages {
     // New worktrees still waiting for their files, and the folders being set up.
     priv tree_jobs: Vec<TreeJob> = [],
     priv tree_busy: Vec<str> = [],
+    // Worktrees a chat waits to move into while their setup commands run, by what was asked.
+    priv trees_waiting: Map<str,str> = Map.new(),
     // Network operations that run with the person's own Git, see net_run.blood.
     priv net_ops: Map<str,NetOp> = Map.new(),
     priv net_fresh: Map<str,NetFresh> = Map.new(),

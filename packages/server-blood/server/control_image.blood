@@ -15,7 +15,7 @@ priv fn control_scoped(launch: Access, call: occaller.Call) -> Access needs { st
 priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestMeta, launch: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     reader: std.sync.Mutex<ocsettings.Reader>, writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     metadata: std.sync.Mutex<u64>, session_work: std.sync.Mutex<SessionWorkOwner>, quota: std.sync.Mutex<ocquota.Registry>,
-    home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response needs { occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
+    home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response needs { SessionTrees, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
     if call.caller is .Hub(_) && meta.route_id != 183 && call.action != "models.search" { return call_error(call, 403, "Owner access required") }
     if (meta.route_id == 183 || !(call.caller is .Hub(_))) && control_serves(call.action) {
         return control_service(call, launch, meta, pages, writes, queue)
@@ -206,7 +206,7 @@ priv fn control_request(req: http.Request, meta: http.RequestMeta, config: Acces
     reader: std.sync.Mutex<ocsettings.Reader>, writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     metadata: std.sync.Mutex<u64>, session_work: std.sync.Mutex<SessionWorkOwner>, quota: std.sync.Mutex<ocquota.Registry>,
     home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response
-    needs { occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
+    needs { SessionTrees, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     let route = match meta.route_id { 182 => occaller.Route.Control, _ => occaller.Route.Node }
     let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid request body")

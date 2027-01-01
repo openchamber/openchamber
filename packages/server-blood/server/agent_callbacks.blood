@@ -35,7 +35,7 @@ priv fn agent_signed(req: http.Request, meta: http.RequestMeta, config: Access, 
 
 priv fn agent_callback_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, quota: std.sync.Mutex<ocquota.Registry>) -> http.Response
-    needs { ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     if !agent_signed(req, meta, config, pages) {
         return if meta.route_id == AGENT_REVIEW { web_send_status(401) } else { json(401, r#"{"error":"Unauthorized"}"#) }
     }
@@ -57,7 +57,7 @@ priv fn agent_callback_request(req: http.Request, meta: http.RequestMeta, config
 
 priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, quota: std.sync.Mutex<ocquota.Registry>) -> http.Response
-    needs { ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     let call = match occaller.callback(body) { .Ok(value) => value, .Err(reason) => return call_reply(reason.clone()) }
     if call.directory.is_empty() && !call.session.is_empty() { call.directory = control_home(config, call.session) }
     // Work of the calling chat itself needs the records of its team.

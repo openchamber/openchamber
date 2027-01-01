@@ -652,7 +652,7 @@ priv fn service_chat_folder(config: Access) -> str needs { std.sys.Fs, std.sys.R
 }
 
 priv fn service_create(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, by_user: bool) -> std.json.Value
-    needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let project = service_text(body, "projectId")
     if project.is_empty() { project = service_text(body, "projectID") }
@@ -665,7 +665,7 @@ priv fn service_create(config: Access, meta: http.RequestMeta, pages: std.sync.S
 }
 
 priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, by_user: bool, chat: str) -> std.json.Value
-    needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let id = ""
     // A chat folder nothing was created in goes away again.
@@ -687,22 +687,46 @@ priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.syn
     }
     let place = if chat.is_empty() { service_place(config, body)? } else { ServicePlace { folder: service_folder(config, chat)?, chats: true } }
     service_tree_check(body)?
+    let asks = trees_input(body)
     let scope = service_scope(config, place.folder)
     if refusal(scope, place.folder, false) is .Some(answer) { fail service_refused(answer) }
     let exact = !prompt.is_empty() && !asked.model.id.is_empty() && !service_auto(asked.model)
     let choice = ServiceChoice { model: if prompt.is_empty() { ServiceModel {} } else { asked.model.clone() }, agent: asked.agent.clone(), variant: asked.variant.clone() }
-    if !exact && (!prompt.is_empty() || !asked.model.id.is_empty()) {
+    if (!prompt.is_empty() || !asked.model.id.is_empty()) && (!exact || asks.is_some()) {
         let checked = service_validate(scope, asked.model, if prompt.is_empty() { "" } else { asked.agent.clone() }, asked.variant, prompt.is_empty())?
         if prompt.is_empty() { choice.model = checked }
     }
-    if exact { choice.model = service_validate(scope, asked.model, asked.agent, asked.variant, true, true)? }
-    if !prompt.is_empty() || (!asked.variant.is_empty() && asked.model.id.is_empty()) {
-        choice = service_select(scope, place, ServiceChoice { model: if exact { choice.model.clone() } else { asked.model.clone() }, agent: asked.agent.clone(), variant: asked.variant.clone() })?
+    if body.get_view("pullRequest").is_some() { fail ServiceStop { status: 501, message: "Worktrees from pull requests are not available here" } }
+    let made = std.json.Value.Null
+    let setup = TreesSetup { skipped: .Null }
+    if asks is .Some(tree) {
+        setup = trees_setup(config, place.folder)
+        let existing = service_text(tree, "existingBranch")
+        if !existing.is_empty() { trees_branch_here(place.folder, existing)? }
+        made = trees_create(place.folder, tree, setup)?
     }
-    if prompt.is_empty() && service_auto(choice.model) { fail ServiceStop { status: 400, message: EMPTY_AUTO.clone() } }
-    if prompt.is_empty() && !choice.model.id.is_empty() && asked.model.id.is_empty() {
-        choice.model = service_validate(scope, choice.model, "", asked.variant, true)?
-    }
+    let moved = ""
+    let fallback = ""
+    try {
+        let root = if made.is_null() { trees_top(place.folder) } else { field_text(made, "path") }
+        if !made.is_null() { moved = root.clone() }
+        let running = trees_ready(pages, root)?
+        if !made.is_null() {
+            let (folder, why) = trees_start(config, if place.path.is_empty() { place.folder.clone() } else { place.path.clone() }, root)
+            moved = folder
+            fallback = why
+        }
+        if running { fail ServiceStop { status: 503, message: "The project's setup commands are still running in $root, so no session started there. Retry in that folder once they finish" } }
+        if !moved.is_empty() {
+            place.folder = moved.clone()
+            scope = service_scope(config, moved)
+            if refusal(scope, moved, false) is .Some(answer) { fail service_refused(answer) }
+        }
+        choice = service_choose(scope, place, asked, choice, exact, !made.is_null(), prompt.is_empty())?
+    } catch { ServiceStop { status, message, code, .. } => {
+        if made.is_null() { fail ServiceStop { status, message, code } }
+        fail ServiceStop { status, message: if message.is_empty() { "Session creation prerequisites failed" } else { message }, code, partial: "worktree-created", folder: moved.clone() }
+    } }
     let input = std.json.object()
     let location = std.json.object()
     location.push("directory", .Str(place.folder.clone()))
@@ -729,6 +753,9 @@ priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.syn
     out.push("directory", .Str(place.folder.clone()))
     if !place.project.is_empty() { out.push("projectId", .Str(place.project.clone())) }
     if !title.is_empty() { out.push("title", .Str(title)) }
+    if !made.is_null() { out.push("worktree", made) }
+    if !fallback.is_empty() { out.push("startDirectoryFallback", .Str(fallback)) }
+    if setup.skipped.len() > 0 { out.push("untrustedSetupCommandsSkipped", setup.skipped) }
     if prompt.is_empty() {
         sent.choice.agent = ""
         sent.error = ""
@@ -741,12 +768,27 @@ priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.syn
     out.finish()
 }
 
+// The model, agent and variant a new chat starts with, checked in the folder it starts in.
+priv fn service_choose(scope: Access, place: ServicePlace, asked: ServiceChoice, first: ServiceChoice, exact: bool, tree: bool, empty: bool) -> ServiceChoice
+    needs { occapabilities.Idna, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let choice = first.clone()
+    if exact { choice.model = service_validate(scope, asked.model, if tree { "" } else { asked.agent.clone() }, asked.variant, true, true)? }
+    if !empty || (!asked.variant.is_empty() && asked.model.id.is_empty()) {
+        choice = service_select(scope, place, ServiceChoice { model: if exact { choice.model.clone() } else { asked.model.clone() }, agent: asked.agent.clone(), variant: asked.variant.clone() })?
+    }
+    if empty && service_auto(choice.model) { fail ServiceStop { status: 400, message: EMPTY_AUTO.clone() } }
+    if empty && !choice.model.id.is_empty() && (tree || asked.model.id.is_empty()) {
+        choice.model = service_validate(scope, if asked.model.id.is_empty() { choice.model.clone() } else { asked.model.clone() }, "", asked.variant, true)?
+    }
+    choice
+}
+
 priv fn service_refused(answer: http.Response) -> ServiceStop {
     let doc = std.json.Value.parse_bytes(answer.body.as_bytes()) ?? .Null
     ServiceStop { status: answer.status, message: field_text(doc, "error"), code: field_text(doc, "code") }
 }
 
-// What the fields of a new worktree may say. Making one is the Git group's work.
+// What the fields of a new worktree may say.
 priv fn service_tree_check(body: std.json.Value) fails { ServiceStop } {
     let tree = body.get("worktree") ?? .Null
     if body.get_view("pullRequest") is .Some(number) {
@@ -1001,7 +1043,7 @@ priv fn service_error(stop: ServiceStop, control: bool = false) -> http.Response
     if !stop.partial.is_empty() {
         out.push("partial", .Bool(true))
         out.push("partialAction", .Str(stop.partial.clone()))
-        out.push("sessionId", .Str(stop.session.clone()))
+        if !stop.session.is_empty() { out.push("sessionId", .Str(stop.session.clone())) }
         out.push("directory", if stop.folder.is_empty() { .Null } else { .Str(stop.folder.clone()) })
     }
     service_json(stop.status, out.finish())
