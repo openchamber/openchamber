@@ -259,6 +259,14 @@ const keys: Chain = {
     store(play, 'draft', play.a);
     await play.ask('thrown away', play.a, 'DELETE', `${ACCOUNT}/keys/draft`);
     await play.ask('thrown away twice', play.a, 'DELETE', `${ACCOUNT}/keys/draft`);
+    // The open channel makes both servers look again, and without keys a look asks for the
+    // devices too. It belongs to this step however late the channel opens.
+    await play.wait(() => {
+      const asked = play.service.log.slice(play.seen).map((item) => `${item.method} ${item.path}`);
+      const channel = asked.indexOf('WS /v1/account/channel');
+      const look = channel < 0 ? -1 : asked.indexOf('GET /v1/keys', channel);
+      return look >= 0 && asked.indexOf('GET /v1/devices', look) >= 0 && asked.filter((item) => item === 'GET /v1/devices').length > 1;
+    }, 15);
     await play.told('draft', play.a);
     play.passed('draft');
     const second = await play.ask('a new draft', play.a, 'POST', `${ACCOUNT}/keys/setup`);
