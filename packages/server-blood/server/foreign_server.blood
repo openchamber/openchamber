@@ -71,6 +71,12 @@ priv fn foreign_folder(req: http.Request, config: Access) -> bool needs { std.sy
     foreign_unknown(config, texts, [])
 }
 
+// Whether this address can only be used by someone who signed in.
+priv fn foreign_signed(req: http.Request) -> bool {
+    let path = std.text.ascii_lower_str(std.text.from_utf8_slice(req.path()) ?? "")
+    req.method() != http.Method.Options && path.starts_with("/api/") && req.route_id != 140 && req.route_id != 1348
+}
+
 priv fn foreign_answer() -> http.Response { problem(400, "Path is on a network server outside your projects") }
 
 // The body of a preview names its page too.

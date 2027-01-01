@@ -103,13 +103,11 @@ priv fn tree_failed(job: TreeJob, code: str, hydration: str = "") needs { std.sy
 
 // Runs a command of the person in the new checkout until it ends or the server stops.
 // What a command a person wrote for a checkout runs with: the server's own environment,
-// then the variables of the project.
+// then the variables of the project. Requests see only a few names, so it comes from the configuration.
 priv fn tree_environment(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, path: str) -> Vec<str>
-    needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.os.Libc } {
-    let host: Vec<occapabilities.Variable> = []
-    for (name, value) in octerminal.host_env() { host.push(occapabilities.Variable { name: name.clone(), value: value.clone() }) }
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0"]
-    for (name, value) in environment_pairs(environment_sealed(occapabilities.overlay(host, environment_variables(config, pages, path)))) {
+    for (name, value) in environment_pairs(environment_sealed(occapabilities.overlay(config.shell_env, environment_variables(config, pages, path)))) {
         if name != "GIT_TERMINAL_PROMPT" { env.push("$name=$value") }
     }
     env

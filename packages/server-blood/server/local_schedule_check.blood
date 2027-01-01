@@ -84,34 +84,40 @@ priv fn check_command(task:std.json.Value,root:str,base:Vec<occapabilities.Varia
     cmd.cwd = root.clone()
     let opts = std.sys.SpawnOptions.piped()
     opts.stdin = .Null
-    // What the check started ends with it.
     opts.own_group = true
     let expired = ScheduleCheck { failed:true,reason:"The check did not finish" }
     let until = std.sys.Clock.now()+60000000000
     let child = std.sys.spawn_io(host_ready(cmd),opts) ?? return ScheduleCheck { failed:true,reason:"The check did not start" }
-    defer std.sys.IoChild.abort(move child)
+    let found = check_collect(mut child,until)
+    // What a finished check left running stays, as in the old server. One that did not finish ends with all it started.
+    if found.is_some() { reveal_leave(move child) } else { std.sys.IoChild.abort(move child) }
+    let (code,out,err) = found ?? return expired
+    check_result(task,code,out,err)
+}
+
+priv fn check_collect(mut child:std.sys.IoChild,until:u64) -> Option<(u64,str,str)> needs { std.sys.Process,std.sys.Clock } {
     let out = std.bytes.Bytes.new()
     let err = std.bytes.Bytes.new()
     let stdout_done = false
     let stderr_done = false
     while !stdout_done || !stderr_done {
-        if std.sys.Clock.now() >= until { return expired }
+        if std.sys.Clock.now() >= until { return .None }
         if !stdout_done {
             stdout_done = check_read(mut child,mut out,false) catch {
-                std.sys.IoError { kind,.. } => if kind is .TimedOut { false } else { return expired },
+                std.sys.IoError { kind,.. } => if kind is .TimedOut { false } else { return .None },
             }
         }
         if !stderr_done {
             stderr_done = check_read(mut child,mut err,true) catch {
-                std.sys.IoError { kind,.. } => if kind is .TimedOut { false } else { return expired },
+                std.sys.IoError { kind,.. } => if kind is .TimedOut { false } else { return .None },
             }
         }
     }
     let now = std.sys.Clock.now()
-    if now >= until { return expired }
-    let .Some(exit) = child.wait_within(until-now) ?? return expired else { return expired }
+    if now >= until { return .None }
+    let .Some(exit) = child.wait_within(until-now) ?? return .None else { return .None }
     let code:u64 = if exit is .Code { code } { code.to_u64() } else { 256 }
-    check_result(task,code,std.text.from_utf8_lossy(out.view_of()),std.text.from_utf8_lossy(err.view_of()))
+    .Some((code,std.text.from_utf8_lossy(out.view_of()),std.text.from_utf8_lossy(err.view_of())))
 }
 
 priv fn schedule_checked_payload(payload:str,claim:std.json.Value) -> str {

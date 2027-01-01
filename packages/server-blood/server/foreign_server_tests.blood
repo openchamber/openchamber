@@ -23,3 +23,12 @@ test "only servers of the person's own folders are asked for a file" {
     app.set("accept", "image/png") ?? { assert false }
     assert !foreign_page(app)
 }
+
+test "addresses that answer without a sign-in never get the folder they name" {
+    let folder = "directory=//evil/share"
+    assert !foreign_signed(forward_test_req("GET", "/health?$folder")?)
+    assert !foreign_signed(forward_test_req("GET", "/?$folder")?)
+    assert !foreign_signed(forward_test_req("OPTIONS", "/api/git/status?$folder")?)
+    assert !foreign_signed(forward_test_req("GET", "/api/version?$folder", "", "", 140)?)
+    assert foreign_signed(forward_test_req("GET", "/API/git/status?$folder")?)
+}

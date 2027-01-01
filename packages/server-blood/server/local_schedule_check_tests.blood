@@ -66,3 +66,18 @@ test "a scheduled command skips on unchanged output only for the same task desti
         assert check_result(task,0,"```","").context.ends_with("````\n```\n````")
     }
 }
+
+test "what a finished check left running stays" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("oc-check-left")?
+        defer dir.close_quiet()
+        // The child writes only after the check has answered and its handle is gone.
+        let task = std.json.Value.parse(r#"{"execution":{"check":"(while [ ! -e go ]; do sleep 0.05; done; echo alive > late.part; mv late.part late) >/dev/null 2>&1 & printf found"}}"#)?
+        assert check_command(task,dir.path()).context.contains("found")
+        std.sys.write_text("${dir.path()}/go","")?
+        let until = std.sys.Clock.now()+10000000000
+        while !(std.sys.Fs.exists("${dir.path()}/late") ?? false) && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.Duration { ns: 20000000 }) }
+        assert (std.sys.Fs.exists("${dir.path()}/late") ?? false)
+    }
+}

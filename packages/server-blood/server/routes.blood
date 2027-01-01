@@ -1009,7 +1009,11 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
                 let token = file_query(req, "outsideFileGrant")
                 let granted = !token.is_empty() && pages.with_mutex { mut p => occhatassets.allows(p.chat_grants, token, file, machine_time()) }
                 if foreign_refusal(req, config, if granted { .Some(file) } else { .None }) is .Some(refusal) { return .Reply(refusal) }
-                if away {
+                // Some addresses answer without a sign-in, and none of those needs the folder.
+                let signed = away && request_headers(req) is .Some(sent) && foreign_signed(req) &&
+                    (config.open_ui || key.is_some() || scope_state.tunnel_session || authorized(sent, config.token) || hub(req, scope).is_some() ||
+                        session.with({ mut current => browser_grant(sent, current, event_socket(_meta.route_id), started).is_some() }))
+                if signed {
                     scope = project_access(req, config)
                     desktop_refresh(mut scope,pages)
                 }
