@@ -91,7 +91,6 @@ Results of child sessions that an old server still held when it stopped stay in 
 |---|---|
 | A new session from a pull request answers 501. It needs the connected accounts of the code hosting group | `session.create` with `pullRequest` |
 | The lead panel does not open to another computer, `lead.overview` answers 403 | Group of leads and squads |
-| The built-in OpenCode is not given the tools `web`, `memory`, `knowledge`, `notify`, `image` and `actions`. An OpenCode the person installed gets all of them, and the server answers all of them | The launch of OpenCode, `server/managed_config.blood` and `server/local_plugin.blood` |
 | Actions over the agent address: claims of render, secret, workflow and squad, and a lead review | They go through the private channel of the built-in OpenCode |
 | A method other than POST to `/api/openchamber/node/agent-action` is forwarded even when the owner turned agents off | The old server answers 403, no client sends it |
 
