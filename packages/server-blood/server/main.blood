@@ -163,7 +163,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let decoder = fork {
                 if config.native_voice { dictation_lanes(config, pages, voice, bells) }
             }
-            let voices_kept = fork { if config.native_voice { voice_lanes(config, pages) } }
+            let voices_kept = fork { if config.native_voice { voice_lanes(config, pages, bells) } }
             let forward_workers = fork { jobs.with { budget => forwards.run_within(budget, KEPT_JOBS) } }
             let call_workers = fork { jobs.with { budget => calls.run_within(budget, KEPT_JOBS) } }
             let helper_workers = fork { jobs.with { budget => helpers.run_within(budget, KEPT_JOBS) } }
@@ -406,7 +406,6 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 guest_ready.close()
                 squad_ready.close()
                 quota_ready.close()
-                std.tasks.Task.cancel(move voices_kept)
                 event_stop.close()
                 machines_ready.close()
                 status_stop.close()
@@ -434,6 +433,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     p.opencode.stopped = true
                 }
                 bells_close(bells)
+                std.tasks.Task.cancel(move voices_kept)
                 callers.close()
                 std.tasks.Task.join_ok<()>(move asked)
                 std.tasks.Task.join_ok<()>(move duties)
@@ -1087,7 +1087,8 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                             }
                         }
                         if active {
-                            match move review_wake.recv_timeout(250000000) {
+                            let rest = reviews.with_mutex { mut owner => if owner.store is .Some(store) { store.rest(machine_time(),250) } else { 250 } }
+                            match move review_wake.recv_timeout(std.num.max(rest,10) * 1000000) {
                                 .Err(.Timeout) => (),
                                 .Ok(_) => (),
                                 _ => break,

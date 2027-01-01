@@ -105,7 +105,7 @@ priv fn speech_sha256(path: str, bytes: u64) -> str needs { std.sys.Fs } fails {
     let stat = std.sys.Fs.stat_fd(fd) catch { e => fail .Io(io_fault("stat of $name", e)) }
     if stat.kind != std.sys.FileKind.File || stat.len != bytes { fail .Changed(path.clone()) }
     let hash = std.crypto.Sha256.new()
-    let chunk = std.bytes.Bytes.with_capacity(1048576)
+    let chunk = std.bytes.Bytes.with_capacity(std.num.min(bytes + 1, 1048576))
     let at: u64 = 0
     loop {
         chunk.clear()
@@ -121,41 +121,58 @@ priv fn speech_sha256(path: str, bytes: u64) -> str needs { std.sys.Fs } fails {
 
 priv struct SpeechEntry { path: str, kind: std.sys.FileKind, bytes: u64, mode: str, target: str }
 
+// An engine is thousands of small files. Windows checks each one when it is
+// opened, so one after another they take longer than starting Python. They are
+// listed and read on all processors.
+
 /// Every entry below `root`, never through a symlink.
-priv fn speech_entries(root: str, windows: bool) -> Vec<SpeechEntry> needs { std.sys.Fs } fails { SpeechTreeError } {
+priv fn speech_entries(root: str, windows: bool) -> Vec<SpeechEntry> needs { std.sys.Fs, std.tasks.Tasks } fails { SpeechTreeError } {
     // The engine folder itself may have been swapped for a link.
     let base = std.sys.Fs.lstat(root) catch { e => fail .Io(io_fault("lstat", e)) }
     if base.kind != std.sys.FileKind.Dir { fail .Changed(".") }
     let out: Vec<SpeechEntry> = []
     let folders: Vec<str> = [""]
     while !folders.is_empty() {
-        let folder = folders.pop() ?? break
-        let listing = std.sys.Fs.list_lossless("$root/$folder") catch { e => fail .Io(io_fault("listing of $folder", e)) }
-        if !listing.invalid.is_empty() { fail .Changed(folder) }
-        for item in listing.entries {
-            let path = if folder.is_empty() { item.name.clone() } else { "$folder/${item.name}" }
-            if out.len() >= SPEECH_ENTRIES || path.contains("\n") || path.contains("\0") { fail .Changed(path) }
-            let stat = std.sys.Fs.lstat("$root/$path") catch { e => fail .Io(io_fault("lstat of $path", e)) }
-            let mode = stat.mode.to_u64() & 0xfff
-            let entry = SpeechEntry { path: path.clone(), kind: stat.kind, bytes: 0, mode: "-", target: "" }
-            match stat.kind {
-                .Dir => folders.push(path.clone()),
-                .File => {
-                    entry.bytes = stat.len
-                    // A private umask narrows the installed bits, so only
-                    // whether the owner may execute the file is compared.
-                    if !windows { entry.mode = if (mode & 0x40) != 0 { "x" } else { "r" } }
-                    if !windows && (mode & 0xe00) != 0 { fail .Changed(path) }
-                }
-                .Symlink => {
-                    entry.target = std.sys.Fs.read_link("$root/$path") catch { e => fail .Io(io_fault("readlink of $path", e)) }
-                    if !speech_link(path, entry.target) { fail .Changed(path) }
-                }
-                .Other => fail .Changed(path),
+        let level = std.mem.take(mut folders)
+        for one in std.tasks.par_map_dynamic(level, 1, { folder => try speech_listing(root, folder, windows) }) {
+            let list = match one { .Ok(list) => list, .Err(e) => fail e.clone() }
+            for entry in list {
+                if out.len() >= SPEECH_ENTRIES { fail .Changed(entry.path.clone()) }
+                if entry.kind == std.sys.FileKind.Dir { folders.push(entry.path.clone()) }
+                out.push(entry.clone())
             }
-            if !windows && stat.kind != std.sys.FileKind.Symlink && (mode & 0x12) != 0 { fail .Changed(path) }
-            out.push(move entry)
         }
+    }
+    out
+}
+
+priv fn speech_listing(root: str, folder: str, windows: bool) -> Vec<SpeechEntry> needs { std.sys.Fs } fails { SpeechTreeError } {
+    let out: Vec<SpeechEntry> = []
+    let listing = std.sys.Fs.list_lossless("$root/$folder") catch { e => fail .Io(io_fault("listing of $folder", e)) }
+    if !listing.invalid.is_empty() { fail .Changed(folder.clone()) }
+    for item in listing.entries {
+        let path = if folder.is_empty() { item.name.clone() } else { "$folder/${item.name}" }
+        if out.len() >= SPEECH_ENTRIES || path.contains("\n") || path.contains("\0") { fail .Changed(path) }
+        let stat = std.sys.Fs.lstat("$root/$path") catch { e => fail .Io(io_fault("lstat of $path", e)) }
+        let mode = stat.mode.to_u64() & 0xfff
+        let entry = SpeechEntry { path: path.clone(), kind: stat.kind, bytes: 0, mode: "-", target: "" }
+        match stat.kind {
+            .Dir => (),
+            .File => {
+                entry.bytes = stat.len
+                // A private umask narrows the installed bits, so only
+                // whether the owner may execute the file is compared.
+                if !windows { entry.mode = if (mode & 0x40) != 0 { "x" } else { "r" } }
+                if !windows && (mode & 0xe00) != 0 { fail .Changed(path) }
+            }
+            .Symlink => {
+                entry.target = std.sys.Fs.read_link("$root/$path") catch { e => fail .Io(io_fault("readlink of $path", e)) }
+                if !speech_link(path, entry.target) { fail .Changed(path) }
+            }
+            .Other => fail .Changed(path),
+        }
+        if !windows && stat.kind != std.sys.FileKind.Symlink && (mode & 0x12) != 0 { fail .Changed(path) }
+        out.push(move entry)
     }
     out
 }
@@ -170,21 +187,26 @@ priv fn speech_link(path: str, target: str) -> bool {
 
 /// SHA-256 over the sorted code entries: path, then the mode, size and
 /// SHA-256 of a file or the target of a link. Folders count too.
-priv fn speech_code_digest(root: str, entries: Vec<SpeechEntry>) -> str needs { std.sys.Fs } fails { SpeechTreeError } {
+priv fn speech_code_digest(root: str, entries: Vec<SpeechEntry>) -> str needs { std.sys.Fs, std.tasks.Tasks } fails { SpeechTreeError } {
+    let code: Vec<SpeechEntry> = []
+    for entry in entries { if speech_code(entry.path) { code.push(entry.clone()) } }
     let lines: Vec<str> = []
-    for entry in entries {
-        if !speech_code(entry.path) { continue }
-        let detail = match entry.kind {
-            .File => "f ${entry.mode} ${entry.bytes} ${speech_sha256("$root/${entry.path}", entry.bytes)?}",
-            .Symlink => "l ${entry.target}",
-            _ => "d",
-        }
-        lines.push("${entry.path}\0$detail\n")
+    for one in std.tasks.par_map_dynamic(code, 8, { entry => try speech_code_line(root, entry) }) {
+        lines.push(match one { .Ok(line) => line.clone(), .Err(e) => fail e.clone() })
     }
     lines.sort()
     let hash = std.crypto.Sha256.new()
     for line in lines { hash.update(std.bytes.of_str(line).view_of()) }
     std.enc.hex_32(hash.finish())
+}
+
+priv fn speech_code_line(root: str, entry: SpeechEntry) -> str needs { std.sys.Fs } fails { SpeechTreeError } {
+    let detail = match entry.kind {
+        .File => "f ${entry.mode} ${entry.bytes} ${speech_sha256("$root/${entry.path}", entry.bytes)?}",
+        .Symlink => "l ${entry.target}",
+        _ => "d",
+    }
+    "${entry.path}\0$detail\n"
 }
 
 /// Python also searches the engine folder itself, so a stray module there
@@ -212,7 +234,7 @@ priv fn speech_data_check(tree: SpeechTree, root: str, entries: Vec<SpeechEntry>
 
 /// Run before every start of the engine. Reads the whole runtime, so call it
 /// off the request loop.
-priv fn speech_tree_verify(tree: SpeechTree, dir: str) needs { std.sys.Fs } fails { SpeechTreeError } {
+priv fn speech_tree_verify(tree: SpeechTree, dir: str) needs { std.sys.Fs, std.tasks.Tasks } fails { SpeechTreeError } {
     // A trailing slash would make lstat follow a link in place of the folder.
     let root = std.path.normalize(dir)
     let entries = speech_entries(root, tree.python.ends_with(".exe"))?
@@ -301,16 +323,38 @@ priv fn speech_spread(path: str) -> str {
     path[parts[0].len() + parts[1].len() + 2..].clone()
 }
 
-/// Moves what an earlier version left in those folders. The caller checks the
-/// whole tree again before anything runs.
-priv fn speech_tree_repair(root: str) needs { std.sys.Fs } {
-    for entry in speech_entries(root, std.os.target() is .Windows) ?? [] {
-        if entry.kind != std.sys.FileKind.File || !entry.path.starts_with("runtime/") { continue }
-        let inner = entry.path[8..].clone()
-        let place = "$root/runtime/${speech_spread(inner)}"
-        if speech_spread(inner) == inner || (std.sys.Fs.exists(place) ?? true) { continue }
-        std.sys.Fs.make_dir_all(std.path.parent(place) ?? root) ?? ()
-        std.sys.Fs.rename("$root/${entry.path}", place) ?? ()
+/// Makes the folders of `path` below `root`. False when something else, such as
+/// a link that leads out of the engine, already stands in their place.
+priv fn speech_folders(root: str, path: str) -> bool needs { std.sys.Fs } {
+    let at = root.clone()
+    for name in path.split("/") {
+        if name.is_empty() || name == "." { continue }
+        at = "$at/$name"
+        if (try std.sys.Fs.create_dir_mode(at, 0x1ed)).is_ok() { continue }
+        let stat = std.sys.Fs.lstat(at) ?? return false
+        if stat.kind != std.sys.FileKind.Dir { return false }
+    }
+    true
+}
+
+/// Moves what an earlier version left in those folders. Looks only at them, so it
+/// costs nothing before the check of the whole tree, which must follow.
+priv fn speech_tree_repair(root: str) needs { std.sys.Fs, std.tasks.Tasks } {
+    for path in [root.clone(), "$root/runtime"] {
+        let stat = std.sys.Fs.lstat(path) ?? return
+        if stat.kind != std.sys.FileKind.Dir { return }
+    }
+    let windows = std.os.target() is .Windows
+    for item in std.sys.Fs.list("$root/runtime") ?? [] {
+        let name = item.name.clone()
+        if !name.ends_with(".data") { continue }
+        for entry in speech_entries("$root/runtime/$name", windows) ?? [] {
+            let inner = "$name/${entry.path}"
+            let place = "$root/runtime/${speech_spread(inner)}"
+            if entry.kind != std.sys.FileKind.File || speech_spread(inner) == inner || (std.sys.Fs.exists(place) ?? true) { continue }
+            if !speech_folders("$root/runtime", std.path.parent(speech_spread(inner)) ?? "") { continue }
+            std.sys.Fs.rename("$root/runtime/$inner", place) ?? ()
+        }
     }
 }
 
@@ -376,7 +420,7 @@ priv fn speech_unpack(tree: SpeechTree, downloads: str, root: str) needs { std.s
 /// Installs the engine from `downloads`, which holds every asset under its
 /// name on the same filesystem as `target`. Weights are moved, not copied.
 /// A previous `target` is replaced only by a tree that passed every check.
-priv fn speech_tree_install(tree: SpeechTree, downloads: str, target: str) needs { std.sys.Fs } fails { SpeechTreeError } {
+priv fn speech_tree_install(tree: SpeechTree, downloads: str, target: str) needs { std.sys.Fs, std.tasks.Tasks } fails { SpeechTreeError } {
     let place = std.path.normalize(target)
     let parent = std.path.parent(place) ?? fail .Io("the folder of the voice is not a full path")
     let (pid, nonce) = std.sys.Fs.temp_seed(place)

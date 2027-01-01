@@ -205,6 +205,7 @@ priv layer OwnedRoutes(config: Access,
         .None
     }
     fn on_tick(_now: u64) -> http.TickAction {
+        if pages.with_mutex({ mut p => voices_called(p) }) { bells_ring(bells,.Voices) }
         if !sockets.with({ mut list => list.is_empty() }) || voice.with_mutex({ mut h => !h.streams.is_empty() }) {
             if owned_live(gate) && managed_voice_current(config) {
                 voice_tick(voice,sockets,std.sys.Clock.now(),config,pages)
@@ -232,7 +233,7 @@ priv layer OwnedRoutes(config: Access,
 priv layer OwnedWorker(config: Access,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>, changed:std.sync.Shared<std.sync.Mutex<bool>>, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>,book:std.sync.Shared<std.sync.Mutex<PromptBook>>, line: std.sync.Shared<std.sync.Mutex<WaitLine>>): http.WorkerHandler
-    needs { occrypt.Crypto, Sherpa, KokoroPcm, VoiceProcs, std.sys.Process, FetchNative, ManagedZip, PushDisk, PushWire, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { occrypt.Crypto, Sherpa, KokoroPcm, VoiceProcs, std.sys.Process, FetchNative, ManagedZip, PushDisk, PushWire, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, std.tasks.Tasks } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if meta.cancelled || !wait_live(line, meta) { return .Abort }
         if !owned_live(gate) || !gate.with_mutex({ mut g => host_enter(mut g) }) {
@@ -443,7 +444,7 @@ priv fn owned_run(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmis
         http.WorkerLane.FromPool(pool) } {
         scope {
             let decoder = fork { if ACCOUNT_IMAGE { dictation_lanes(config,pages,voice,bells) } }
-            let voices_kept = fork { if ACCOUNT_IMAGE { voice_lanes(config,pages) } }
+            let voices_kept = fork { if ACCOUNT_IMAGE { voice_lanes(config,pages,bells) } }
             let workers = fork { pool.run() }
             let timer = fork { owned_timer(pages,book,config, gate, writer, line, server, sends) }
             let senders = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()

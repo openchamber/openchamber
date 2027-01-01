@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-// A unit saved by 2.12.1 runs `<runtime> …/@openchamber/web/build/bin/cli.js serve --foreground …`.
+// A unit saved by 2.12.1 runs `<runtime> …/@openchamber/web/build/bin/cli.js serve --foreground …`, an older one …/bin/cli.js.
 test('a startup service saved by an older version reaches the native command', { skip: process.platform === 'win32' }, async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'oc-legacy-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -19,8 +19,10 @@ test('a startup service saved by an older version reaches the native command', {
     exports: { './package.json': './package.json' }, optionalDependencies: { [name]: '1.2.3' } }));
   writeFileSync(join(native, 'package.json'), JSON.stringify({ name, version: '1.2.3' }));
   copyFileSync(new URL('select.mjs', import.meta.url), join(web, 'select.mjs'));
-  const cli = join(web, 'build/bin/cli.js');
-  copyFileSync(new URL('legacy-cli.js', import.meta.url), cli);
+  copyFileSync(new URL('legacy-cli.js', import.meta.url), join(web, 'build/bin/cli.js'));
+  mkdirSync(join(web, 'bin'));
+  writeFileSync(join(web, 'bin/package.json'), '{ "type": "commonjs" }\n');
+  copyFileSync(new URL('legacy-bin.cjs', import.meta.url), join(web, 'bin/cli.js'));
   const command = join(native, 'bin/openchamber');
   writeFileSync(command, `#!/bin/sh
 [ "$1" = wait ] || { printf '%s|' "$@"; exit 7; }
@@ -31,7 +33,7 @@ while :; do sleep 0.1; done
   chmodSync(command, 0o755);
 
   const runtimes = [process.execPath, ...(spawnSync('bun', ['--version']).status === 0 ? ['bun'] : [])];
-  for (const runtime of runtimes) {
+  for (const [runtime, cli] of runtimes.flatMap(name => [[name, join(web, 'build/bin/cli.js')], [name, join(web, 'bin/cli.js')]])) {
     const once7 = spawnSync(runtime, [cli, 'serve', '--host', '0.0.0.0', 'a b'], { encoding: 'utf8' });
     assert.equal(once7.stdout, 'serve|--host|0.0.0.0|a b|', runtime);
     assert.equal(once7.status, 7, runtime);

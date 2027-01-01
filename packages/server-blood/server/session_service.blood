@@ -564,8 +564,6 @@ priv fn service_dispatch(config: Access, meta: http.RequestMeta, pages: std.sync
     }
     let base = "/api/session/${service_part(id)}"
     if !routed {
-        // A chat that is gone is told apart before anything is written to it.
-        let _ = service_session(config, id)?
         let model = ControlSelection { provider: choice.model.provider.clone(), model: choice.model.id.clone(), agent: "", variant: choice.variant.clone() }
         let _ = service_call(config, "$base/model", .Some("{\"model\":${control_model(model).encode()}}"))?
         if !choice.agent.is_empty() { let _ = service_call(config, "$base/agent", .Some("{\"agent\":${std.json.encode(choice.agent)}}"))? }

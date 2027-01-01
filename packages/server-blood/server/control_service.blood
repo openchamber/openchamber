@@ -232,13 +232,23 @@ priv fn control_payload(input: std.json.Value, folder: str) -> std.json.Value {
     out.finish()
 }
 
+// An agent that did not ask for the result may still own the chat. The old server read the chat
+// to learn that, so for an agent a chat that is gone ends there, before anything is written to it.
+priv fn control_asks_owner(call: occaller.Call, input: std.json.Value) -> bool {
+    let id = service_text(input, "sessionId")
+    call.action == "session.send" && !call.session.is_empty() && !id.is_empty() && id != call.session &&
+        queue_value(input, "wait") != .Bool(true) && !service_text(input, "prompt").is_empty() &&
+        (input.get_view("returnResult").is_none() || queue_value(input, "returnResult") == .Bool(false))
+}
+
 priv fn control_submit(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     remote: Option<RemoteWork> = .None, returned: bool = false) -> std.json.Value
     needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, ModelCollation, ocorchestrator.Native }
     fails { ServiceStop } {
-    control_flags(call.action, input, call.session)?
     let id = service_text(input, "sessionId")
+    if !returned && control_asks_owner(call, input) { let _ = service_session(config, id)? }
+    control_flags(call.action, input, call.session)?
     let create = call.action == "session.create"
     let folder = service_text(input, "directory")
     let scoped = !folder.is_empty() || !queue_value(input, "projectId").is_null()

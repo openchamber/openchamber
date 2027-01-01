@@ -59,7 +59,7 @@ priv fn dictation_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 priv fn voice_failed(message: str) -> VoiceResult { .Failed { message: message.clone(), retryable: true, reason: "" } }
 
 priv fn local_text(job: DictationJob, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> VoiceResult
-    needs { VoiceProcs, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { VoiceProcs, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks } {
     let .Some(model) = speech_model(job.plan.model) else { return voice_failed("Unknown local speech model id: ${job.plan.model}") }
     let opening = job.work is .Open
     let dir = job.plan.dir.clone()
