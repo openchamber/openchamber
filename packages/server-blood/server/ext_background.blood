@@ -390,8 +390,8 @@ priv fn ext_task_scheduled_said(pages: std.sync.Shared<std.sync.Mutex<Pages>>, i
     }
 }
 
-priv fn ext_task(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>, task: ExtTask)
-    needs { occrypt.Crypto, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+priv fn ext_task(config: Access, rules: WebRules, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>, task: ExtTask)
+    needs { occrypt.Crypto, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna, ocsqueeze.Native } {
     provide { ExtHost(config, pages, env) } {
         match task {
             .Panel(work) => if work.pump { ext_surface_pump(config, pages, work) } else { ext_surface_drain(config, pages, work) },
@@ -411,7 +411,8 @@ priv fn ext_task(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
                 .Scheduled { id, entry } => ext_task_scheduled_said(pages, id, entry, said),
                 .Frame { work, after } => ext_surface_seen(config, pages, work, after, said),
                 .Job { work, job } => { ext_surface_answered(pages, work, job, said); ext_surface_drain(config, pages, work) },
-                .Reply { .. } => (),
+                .Reply { conn, ask, frame } => { ext_replied(pages, rules, conn, ask, frame, said); bells_wake(bells) },
+                .Page { .. } => (),
             },
         }
     }

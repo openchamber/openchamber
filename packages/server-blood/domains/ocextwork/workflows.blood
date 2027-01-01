@@ -12,7 +12,8 @@ pub shareable service WorkflowWorld {
     fn guest(id: str) -> std.json.Value;
     fn session_directory(session_id: str) -> Option<str>;
     fn project_id(directory: str) -> Option<str>;
-    fn runs(session_id: str) -> Vec<std.json.Value>;
+    // .None when the list cannot be read.
+    fn runs(session_id: str) -> Option<Vec<std.json.Value>>;
     fn enabled() -> bool;
 }
 
@@ -224,7 +225,9 @@ priv fn run_workflow(guest_id: str, req: WorkflowRequest) -> Result<std.json.Val
         return .Err(Refusal { status: 404, code: "NOT_FOUND".clone(), message: "That session is not available.".clone() })
     }
     match require_local(directory.clone()) { .Ok(_) => {}, .Err(r) => return .Err(r) }
-    let all_runs = WorkflowWorld.runs(req.session_id.clone())
+    let .Some(all_runs) = WorkflowWorld.runs(req.session_id.clone()) else {
+        return .Err(Refusal { status: 500, code: "HOST_UNAVAILABLE".clone(), message: "Could not read workflow runs.".clone() })
+    }
     let runs: Vec<std.json.Value> = []
     for run in all_runs {
         if occonfig.field(run.clone(), "parentSessionId").as_str() == .Some(req.session_id.clone())

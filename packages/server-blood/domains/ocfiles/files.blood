@@ -47,7 +47,7 @@ priv fn relative(root: str, absolute: str) -> str fails { Error } {
 }
 
 priv fn request(root: str, path: str) -> str fails { Error } {
-    if !ocdirlock.absolute(root) || path.is_empty() || path.contains("\0") { fail .InvalidPath }
+    if !ocdirlock.opens(root) || path.is_empty() || path.contains("\0") { fail .InvalidPath }
     let full = ocdirlock.joined(root, path)
     if full.is_empty() { fail .InvalidPath }
     let _ = relative(root, full)?

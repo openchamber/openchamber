@@ -134,7 +134,7 @@ priv fn repo_text(path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
 }
 
 priv fn old_store_key(path: str) -> str needs { std.sys.Fs } {
-    let real = std.sys.Fs.resolve(path) ?? std.path.normalize(path)
+    let real = std.sys.Fs.resolve(path) ?? ocdirlock.clean(path)
     std.enc.base64_str(std.crypto.sha256(real), .UrlNoPad)
 }
 

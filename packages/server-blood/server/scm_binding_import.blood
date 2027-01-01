@@ -74,7 +74,7 @@ priv fn sb_discover(profile: str, mut candidates: Map<str,SbCandidate>, phrase: 
 }
 
 priv fn sb_import(config: Access, body: std.json.Value, mut candidates: Map<str,SbCandidate>) -> Option<str>
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.Client } {
     let id = field_text(body,"candidateId")
     let expired = r#"{"status":"rejected","reason":"candidate-expired"}"#
     let changed = r#"{"status":"rejected","reason":"candidate-changed"}"#
@@ -140,9 +140,17 @@ priv fn sb_import(config: Access, body: std.json.Value, mut candidates: Map<str,
         if protected && !keep { sb_phrase_rollback(config,credential,phrase) }
     }
     if protected {
-        if !sb_phrase_save(config,credential,phrase) { return .None }
+        let why = sb_phrase_save(config,credential,phrase)
+        if !why.is_empty() {
+            std.sys.Stdio.eprintln("[git-ssh] Key import: the passphrase was not saved, $why")
+            return .None
+        }
         item = service_replace(item,"passphraseCredentialId",.Some(.Str(credential.clone())))
-        if !sb_key_check(profile,item,.Some(config.clone()))?.is_empty() { return .None }
+        let state = sb_key_check(profile,item,.Some(config.clone())) ?? "no answer"
+        if !state.is_empty() {
+            std.sys.Stdio.eprintln("[git-ssh] Key import: the saved passphrase did not open the key again, $state")
+            return .None
+        }
     }
     let entries: Vec<std.json.Value> = []
     for i in 0..keys.len() { entries.push(keys.at(i) ?? return .None) }
@@ -150,6 +158,7 @@ priv fn sb_import(config: Access, body: std.json.Value, mut candidates: Map<str,
     let list = std.json.Value.List { items: entries.items }
     let next = "{\"version\":1,\"keys\":${list.encode()}}"
     if !sa_commit(dir,config,file,original,next) {
+        std.sys.Stdio.eprintln("[git-ssh] Key import: $file could not be written")
         keep = (result_raw(dir,file) ?? next).contains(record)
         return .None
     }

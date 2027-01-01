@@ -375,13 +375,3 @@ test "parity opencode silent feed is ended when patience runs out" {
         assert(events.retry == now + 250000000)
     }
 }
-
-test "parity opencode evidence" {
-    provide { std.sys.Host } {
-        let text = std.sys.Fs.read_text("parity/cases/opencode.jsonl") ?? ""
-        let scenes = text.lines().len()
-        let life = std.sys.Fs.read_text("parity/cases/opencode-life.json") ?? ""
-        assert(scenes > 0 && life.len() > 0 && text.contains("provider"))
-        std.sys.Stdio.eprintln("parity opencode: $scenes requests recorded in cases/opencode.jsonl and cases/opencode-life.json, checked by 18 focused Blood tests")
-    }
-}

@@ -83,7 +83,7 @@ priv fn machine_inventory(config: Access, context: str, pages: std.sync.Shared<s
     }
     if snapshot is .Some(book) && !machine_current(config,book) { return unavailable }
     let computer = std.json.object()
-    computer.push("name", .Str(machine_info().name.clone()))
+    computer.push("name", .Str(machine_info(config).name.clone()))
     computer.push("version", .Str(config.version.clone()))
     computer.push("reach", .Str("online"))
     computer.push("directories",std.json.Value.parse(std.json.encode(dirs)) ?? return unavailable)

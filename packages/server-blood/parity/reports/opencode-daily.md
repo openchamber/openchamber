@@ -1,11 +1,11 @@
-# opencode: daily check after the TypeScript player
+# opencode: additional focused Blood tests
 
-`packages/server-blood/parity/daily.sh opencode` now builds and runs `server/parity_opencode_tests.blood -k "parity opencode"` with Blood only: no Bun, Node, TypeScript or old server.
-Recorded old answers: `parity/cases/opencode.jsonl` and `parity/cases/opencode-life.json`. The new Blood file has one focused check for every deliberate fault of this group in `parity/mutants.tsv` and reads the recorded cases as evidence.
+`packages/server-blood/parity/daily.sh opencode` still plays the recorded scenes of `parity/cases/opencode.jsonl` and `parity/cases/opencode-life.json` with the TypeScript player and its OpenCode stand-ins, as before.
+`server/parity_opencode_tests.blood` is an additional focused set of Blood tests: one named check for each deliberate fault of this group in `parity/mutants.tsv`. It does not replay the scenes and does not replace the player.
 
 ## Deliberate faults
 
-| Fault | New Blood check |
+| Fault | Additional Blood check |
 |---|---|
 | `config_backup_lost` | `parity opencode config backup keeps a copy before writing` |
 | `plugin_conflict_code` | `parity opencode plugin file conflict uses the 409 code` |
@@ -28,9 +28,9 @@ Recorded old answers: `parity/cases/opencode.jsonl` and `parity/cases/opencode-l
 
 ## Scene map
 
-Scenes that start a real OpenCode program or wait on its files, sockets and restarts are not replayed in the in-memory front; their behavior is covered by the focused lifecycle checks and the existing OpenCode Blood tests named below.
+All recorded scenes stay in `cases/opencode.jsonl` and `cases/opencode-life.json` and are still played by `daily.sh opencode` with its OpenCode stand-ins. The table lists additional focused and existing Blood tests that exercise the same behavior beside the scenes.
 
-| Scene | Where checked now |
+| Scene | Additional Blood checks |
 |---|---|
 | `folder spellings` | server/parity_opencode_tests.blood: chat listing and tag checks; server/event_move_tests.blood; server/node_view_tests.blood |
 | `folder spellings of a required folder` | server/parity_opencode_tests.blood: chat listing and tag checks; server/event_move_tests.blood; server/node_view_tests.blood |

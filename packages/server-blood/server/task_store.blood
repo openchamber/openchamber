@@ -62,7 +62,9 @@ priv fn task_path(config: Access, project: str) -> str fails { ServiceStop } {
 priv fn own_pid() -> u64 { std.os.current_pid().to_u64() }
 
 priv fn task_alive(pid: u64) -> bool needs { std.sys.Fs, std.sys.Process } {
-    if std.os.target() is .Linux { std.sys.Fs.exists("/proc/$pid") ?? true } else { (try std.sys.Process.kill(pid, 0)).is_ok() }
+    if std.os.target() is .Linux { return std.sys.Fs.exists("/proc/$pid") ?? true }
+    std.sys.Process.kill(pid, 0) catch { std.os.Errno { code } => return code != std.os.ESRCH }
+    true
 }
 
 // Removes a lock its owner left behind. Two that find it at once take turns,

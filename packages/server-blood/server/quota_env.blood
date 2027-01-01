@@ -10,7 +10,7 @@ priv fn quota_variable(config: Access, name: str) -> str {
 // A relative path counts from the folder the server was started in.
 priv fn quota_path(config: Access, path: str) -> str {
     if path.is_empty() || path.starts_with("/") || (std.os.target() is .Windows) { return path.clone() }
-    std.path.normalize("${occapabilities.found(config.launch_env, "PWD") ?? config.root}/$path")
+    ocdirlock.clean("${occapabilities.found(config.launch_env, "PWD") ?? config.root}/$path")
 }
 
 priv fn quota_login_file(path: str) -> std.json.Value needs { std.sys.Fs } {

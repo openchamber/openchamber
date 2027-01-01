@@ -51,21 +51,30 @@ priv fn wt_ask_json(guest: std.json.Value, ask: Ask) -> std.json.Value {
 
 priv layer FakeWidgetService(base: str): Service needs { std.sys.Fs } {
     fn ask(guest: std.json.Value, request: Ask) -> Result<Got, (str, str)> {
-        let asks = ocext.items(wt_read_json("$base/asks.json"))
-        asks.push(wt_ask_json(guest.clone(), request))
-        wt_write_json("$base/asks.json", ocext.list(asks))
-        let responses = ocext.items(wt_read_json("$base/responses.json"))
-        if responses.is_empty() { return .Err(("NO_SERVICE".clone(), "empty".clone())) }
-        let first = responses[0].clone()
-        let rest: Vec<std.json.Value> = []
-        for i in 1..responses.len() { rest.push(responses[i].clone()) }
-        wt_write_json("$base/responses.json", ocext.list(rest))
-        if occonfig.field(first.clone(), "error").as_str() is .Some(code) {
-            return .Err((code.clone(), "failed".clone()))
-        }
-        let status = (occonfig.field(first.clone(), "status").as_u64() ?? 0).to_u16()
-        .Ok(Got { status, body: occonfig.text(first, "body") })
+        fake_widget(base, guest, request)
     }
+    fn ask_all(rows: Vec<(std.json.Value, Ask)>) -> Vec<Result<Got, (str, str)>> {
+        let out: Vec<Result<Got, (str, str)>> = []
+        for (guest, request) in rows { out.push(fake_widget(base, guest, request)) }
+        out
+    }
+}
+
+priv fn fake_widget(base: str, guest: std.json.Value, request: Ask) -> Result<Got, (str, str)> needs { std.sys.Fs } {
+    let asks = ocext.items(wt_read_json("$base/asks.json"))
+    asks.push(wt_ask_json(guest.clone(), request))
+    wt_write_json("$base/asks.json", ocext.list(asks))
+    let responses = ocext.items(wt_read_json("$base/responses.json"))
+    if responses.is_empty() { return .Err(("NO_SERVICE".clone(), "empty".clone())) }
+    let first = responses[0].clone()
+    let rest: Vec<std.json.Value> = []
+    for i in 1..responses.len() { rest.push(responses[i].clone()) }
+    wt_write_json("$base/responses.json", ocext.list(rest))
+    if occonfig.field(first.clone(), "error").as_str() is .Some(code) {
+        return .Err((code.clone(), "failed".clone()))
+    }
+    let status = (occonfig.field(first.clone(), "status").as_u64() ?? 0).to_u16()
+    .Ok(Got { status, body: occonfig.text(first, "body") })
 }
 
 priv fn wt_asks(base: str) -> Vec<std.json.Value> needs { std.sys.Fs } {

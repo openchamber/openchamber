@@ -503,9 +503,22 @@ int64_t ocwf_readlinkat(int dir, const char *name, char *out, size_t size) {
 }
 
 // C:/a/b with the case on disk, the form Blood uses for canonical paths.
+extern int64_t ocdl_target(const uint8_t *path, uint64_t length, uint8_t *out, uint64_t capacity);
+
 char *ocwf_realpath(const char *path, char *out) {
     WCHAR text[OCWF_PATH];
     char full[OCWF_PATH];
+    // Seen from the drive the person wrote, as ocdirlock.resolve answers. The folder
+    // behind a network or substituted drive would not be the opened one.
+    if (((path[0] | 32) >= 'a' && (path[0] | 32) <= 'z') && path[1] == ':' && (path[2] == '/' || path[2] == '\\')) {
+        int64_t size = ocdl_target((const uint8_t *)path, strlen(path), (uint8_t *)full, sizeof full - 1);
+        if (size > 0) {
+            if (!out && !(out = malloc((size_t)size + 1))) return NULL;
+            memcpy(out, full, (size_t)size);
+            out[size] = 0;
+            return out;
+        }
+    }
     HANDLE h = existing(OCWF_CWD, path, FILE_READ_ATTRIBUTES, SHARE_ALL, 0);
     if (!h) return NULL;
     DWORD n = GetFinalPathNameByHandleW(h, text, OCWF_PATH, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);

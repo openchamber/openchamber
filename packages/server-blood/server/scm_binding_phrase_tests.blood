@@ -1,0 +1,14 @@
+namespace server
+
+test "the first passphrase of a key is saved although OpenCode makes it active" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let id = "cred_0123456789abcdef0123456789abcdef"
+        let row = "{\"data\":{\"id\":\"$id\",\"integrationID\":\"openchamber-git-ssh\",\"label\":\"Git SSH key\",\"active\":true,\"value\":{\"type\":\"key\",\"key\":\"invented\"}}}"
+        http.ClientStubCtrl.add_route(http.StubRoute.text(http.Method.Post,.Exact { path: "/api/credential" },200,row))
+        let config = Access { root: "/tmp", profile: Profile { path: "/tmp" }, port: 4321, token: "", upstream: 1, upstream_auth: "Basic fixture" }
+        assert sb_phrase_save(config,id,"invented") == ""
+        assert sb_phrase_save(config,id,"another") == "OpenCode returned another credential"
+        config.upstream = 0
+        assert sb_phrase_save(config,id,"invented") == "this server has no OpenCode"
+    }
+}

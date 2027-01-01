@@ -22,7 +22,7 @@ priv fn walk_authority(config: Access, folder: str) -> ocwalkthrough.Authority
     }
     let ran = tree_call(folder,["rev-parse","--show-toplevel"])
     if ran.code != 0 { auth.unreadable = .Some(walk_failed(500,if ran.err.is_empty() { ran.message } else { ran.err })) }
-    else { auth.root = std.path.normalize(ran.out.trim()) }
+    else { auth.root = ocdirlock.clean(ran.out.trim()) }
     auth
 }
 

@@ -3,18 +3,54 @@ namespace server
 // What a page of an extension asks for besides its service: files, a text of the Small Model, a notice, mentions, marks,
 // its cards in a chat and the workflow runs of a session. The rules are in domains/ocextwork.
 
-priv layer ExtWork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap): ocextwork.Service
+priv layer ExtWork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, locale: str, conn: http.ConnId, request_id: u64): ocextwork.Service
     needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
     fn ask(guest: std.json.Value, request: ocextwork.Ask) -> Result<ocextwork.Got, (str, str)> {
-        let query = std.json.object().finish()
-        for (name, value) in request.query { query = ocext.assign(query, name, .Str(value.clone())) }
-        let sent: Option<Vec<u8>> = if request.body is .Some(text) { .Some(ext_bytes(text)) } else { .None }
-        let ask = ExtAsk { method: request.method.clone(), path: request.path.clone(), query, body: sent, accept: request.accept.clone(),
-            timeout_ms: request.timeout_ms, idle_ms: request.idle_ms, max: request.max_bytes }
-        match ext_service(config, pages, env, guest, ask, || false) {
-            .Ok(got) => .Ok(ocextwork.Got { status: got.status, body: std.text.from_utf8_lossy(got.body.view_of()) }),
-            .Err((code, message)) => .Err((code.clone(), message.clone())),
+        ext_work_got(ext_service(config, pages, env, guest, ext_work_ask(request, locale), || false))
+    }
+    // All at once, as the old server did: a slow extension costs only its own time.
+    fn ask_all(rows: Vec<(std.json.Value, ocextwork.Ask)>) -> Vec<Result<ocextwork.Got, (str, str)>> {
+        let out: Vec<Result<ocextwork.Got, (str, str)>> = []
+        let turns: Vec<(u64, ExtTurn)> = []
+        for (guest, request) in rows {
+            let ask = ext_work_ask(request, locale)
+            match ext_ask_open(config, pages, guest, ask) {
+                .Ok(open) => turns.push((out.len(), ExtTurn { guest: guest.clone(), ask, open: open.clone(), then: .Page { conn, request: request_id } })),
+                .Err(_) => (),
+            }
+            out.push(.Err(("NO_SERVICE", "")))
         }
+        while !turns.is_empty() {
+            let at: u64 = 0
+            while at < turns.len() {
+                let (place, turn) = turns[at].clone()
+                let said = ext_turn_look(pages, mut turn)
+                if said is .Some(done) {
+                    out[place] = ext_work_got(done)
+                    let _ = turns.swap_remove(at) ?? break
+                } else {
+                    turns[at] = (place, turn)
+                    at += 1
+                }
+            }
+            if !turns.is_empty() { std.sys.Clock.sleep(NATIVE_WAIT) }
+        }
+        out
+    }
+}
+
+priv fn ext_work_ask(request: ocextwork.Ask, locale: str) -> ExtAsk {
+    let query = std.json.object().finish()
+    for (name, value) in request.query { query = ocext.assign(query, name, .Str(value.clone())) }
+    let sent: Option<Vec<u8>> = if request.body is .Some(text) { .Some(ext_bytes(text)) } else { .None }
+    ExtAsk { method: request.method.clone(), path: request.path.clone(), query, body: sent, accept: request.accept.clone(), locale: locale.clone(),
+        timeout_ms: request.timeout_ms, idle_ms: request.idle_ms, max: request.max_bytes }
+}
+
+priv fn ext_work_got(said: Result<ocextauth.Got, (str, str)>) -> Result<ocextwork.Got, (str, str)> {
+    match said {
+        .Ok(got) => .Ok(ocextwork.Got { status: got.status, body: std.text.from_utf8_lossy(got.body.view_of()) }),
+        .Err((code, message)) => .Err((code.clone(), message.clone())),
     }
 }
 
@@ -29,10 +65,10 @@ priv layer ExtRuns(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         let path = secret_project(config, directory)
         if path.is_empty() { .None } else { .Some(ocknowledge.project_id(path)) }
     }
-    fn runs(session_id: str) -> Vec<std.json.Value> {
-        let .Some((status, said)) = ext_own(config, "GET", "/api/openchamber/workflows?sessionId=${service_part(session_id)}") else { return [] }
-        if status != 200 { return [] }
-        ocext.items(if said.is_array() { said } else { ocext.field(said, "runs") })
+    fn runs(session_id: str) -> Option<Vec<std.json.Value>> {
+        let .Some((status, said)) = ext_own(config, "GET", "/api/openchamber/workflows?sessionId=${service_part(session_id)}") else { return .None }
+        if status != 200 { return .None }
+        .Some(ocext.items(if said.is_array() { said } else { ocext.field(said, "runs") }))
     }
     fn enabled() -> bool { ocext.is_true(limit_settings(config), "agentWorkflowToolEnabled") }
 }
@@ -101,9 +137,12 @@ priv fn ext_notice_route(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     answer
 }
 
-priv fn ext_work_route(req: http.Request, route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, id: str, body: std.json.Value) -> http.Response
+priv fn ext_work_route(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, id: str, body: std.json.Value) -> http.Response
     needs { occrypt.Crypto, ocext.Host, http.SseHub, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
-    provide { ExtWork(config, pages, env), ExtRuns(config, pages) } {
+    let route = meta.route_id
+    // Only the cards of a chat speak the language of the page that asks.
+    let locale = if route == 383 || route == 384 { ext_query(req, "locale") } else { "" }
+    provide { ExtWork(config, pages, env, locale, meta.conn_id, meta.request_id), ExtRuns(config, pages) } {
         if route == 361 || route == 377 {
             let .Some(guests) = ext_list(config, pages) else { return ext_failed(if route == 361 { "Failed to list extension marks" } else { "Failed to search extension mentions" }) }
             let done = if route == 377 { ocextwork.mention_groups(guests, body) } else {

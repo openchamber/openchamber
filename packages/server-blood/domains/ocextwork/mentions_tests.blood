@@ -54,21 +54,30 @@ priv fn mt_ask_json(guest: std.json.Value, ask: Ask) -> std.json.Value {
 
 priv layer FakeMentionsService(base: str): Service needs { std.sys.Fs } {
     fn ask(guest: std.json.Value, request: Ask) -> Result<Got, (str, str)> {
-        let asks = ocext.items(mt_read_json("$base/asks.json"))
-        asks.push(mt_ask_json(guest.clone(), request))
-        mt_write_json("$base/asks.json", ocext.list(asks))
-        let responses = ocext.items(mt_read_json("$base/responses.json"))
-        if responses.is_empty() { return .Err(("NO_SERVICE".clone(), "no response".clone())) }
-        let first = responses[0].clone()
-        let rest: Vec<std.json.Value> = []
-        for i in 1..responses.len() { rest.push(responses[i].clone()) }
-        mt_write_json("$base/responses.json", ocext.list(rest))
-        if occonfig.field(first.clone(), "error").as_str() is .Some(code) {
-            return .Err((code.clone(), occonfig.text(first, "message")))
-        }
-        let status = (occonfig.field(first.clone(), "status").as_u64() ?? 0).to_u16()
-        .Ok(Got { status, body: occonfig.text(first, "body") })
+        fake_mentions(base, guest, request)
     }
+    fn ask_all(rows: Vec<(std.json.Value, Ask)>) -> Vec<Result<Got, (str, str)>> {
+        let out: Vec<Result<Got, (str, str)>> = []
+        for (guest, request) in rows { out.push(fake_mentions(base, guest, request)) }
+        out
+    }
+}
+
+priv fn fake_mentions(base: str, guest: std.json.Value, request: Ask) -> Result<Got, (str, str)> needs { std.sys.Fs } {
+    let asks = ocext.items(mt_read_json("$base/asks.json"))
+    asks.push(mt_ask_json(guest.clone(), request))
+    mt_write_json("$base/asks.json", ocext.list(asks))
+    let responses = ocext.items(mt_read_json("$base/responses.json"))
+    if responses.is_empty() { return .Err(("NO_SERVICE".clone(), "no response".clone())) }
+    let first = responses[0].clone()
+    let rest: Vec<std.json.Value> = []
+    for i in 1..responses.len() { rest.push(responses[i].clone()) }
+    mt_write_json("$base/responses.json", ocext.list(rest))
+    if occonfig.field(first.clone(), "error").as_str() is .Some(code) {
+        return .Err((code.clone(), occonfig.text(first, "message")))
+    }
+    let status = (occonfig.field(first.clone(), "status").as_u64() ?? 0).to_u16()
+    .Ok(Got { status, body: occonfig.text(first, "body") })
 }
 
 priv fn mt_guest(id: str, more: str = "") -> std.json.Value {
@@ -179,7 +188,7 @@ test "extension mention search and resolve with a fake service" {
             }
             payload2.push("items", ocext.list(many))
             mt_set_responses(base.clone(), [mt_response(200, payload2.finish().encode())])
-            let direct = mention_ask(running_guest.clone(), "".clone(), .None)
+            let direct = mention_read(running_guest.clone(), Service.ask(running_guest.clone(), mention_request(running_guest.clone(), "", .None)))
             let .Some(group) = direct else { assert(false); return }
             assert group.items.len() == 20
             let asks4 = mt_asks(base.clone())

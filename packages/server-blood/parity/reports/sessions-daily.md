@@ -1,11 +1,11 @@
-# sessions: daily check after the TypeScript player
+# sessions: additional focused Blood tests
 
-`packages/server-blood/parity/daily.sh sessions` now builds and runs `server/parity_sessions_tests.blood -k "parity sessions"` with Blood only: no Bun, Node, TypeScript or old server.
-Recorded old answers: `parity/cases/sessions.jsonl` (292 scenes). The new Blood file has one focused check for every deliberate fault of this group in `parity/mutants.tsv`, plus recorded-answer evidence from the cases file.
+`packages/server-blood/parity/daily.sh sessions` still plays the recorded scenes of `parity/cases/sessions.jsonl` (292 scenes) with the TypeScript player, as before.
+`server/parity_sessions_tests.blood` is an additional focused set of Blood tests: one named check for each deliberate fault of this group in `parity/mutants.tsv`. It does not replay the scenes and does not replace the player.
 
 ## Deliberate faults
 
-| Fault | New Blood check |
+| Fault | Additional Blood check |
 |---|---|
 | `queue_stop_ignored` | `parity sessions queue stop holds two seconds` |
 | `draft_time_lost` | `parity sessions draft keeps its update time` |
@@ -29,9 +29,9 @@ Recorded old answers: `parity/cases/sessions.jsonl` (292 scenes). The new Blood 
 
 ## Scene map
 
-Every recorded scene is kept; the table says which Blood test family now covers the same behavior. Scenes whose OpenCode stand-in runs a real program, socket or PTY cannot be replayed in the in-memory front; their behavior is covered by the focused checks and the listed existing Blood tests.
+All recorded scenes stay in `cases/sessions.jsonl` and are still played by `daily.sh sessions`. The table lists additional focused and existing Blood tests that exercise the same behavior beside the scenes.
 
-| Scene | Area | Where checked now |
+| Scene | Area | Additional Blood checks |
 |---|---|---|
 | `actions-chat-archived` | sessions actions/agent/control | server/parity_sessions_tests.blood: squad worker/tool checks; server/local_actions_tests.blood; server/control_*_tests.blood |
 | `actions-chat-deleted` | sessions actions/agent/control | server/parity_sessions_tests.blood: squad worker/tool checks; server/local_actions_tests.blood; server/control_*_tests.blood |

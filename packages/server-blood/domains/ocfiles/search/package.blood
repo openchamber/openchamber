@@ -2,6 +2,7 @@ Package {
     name: "ocfilesearch"
     ffi: Ffi { symbols: [] }
     deps: [
+        Dep { name: "ocdirlock", allow_ffi: true }
         Dep { name: "ocfiles", caps: [.Clock], allow_ffi: true }
         Dep { name: "walk", source: .Blood, caps: [.Fs, .Env], allow_ffi: true }
         Dep { name: "git", source: .Blood, caps: [.Fs, .Env], allow_ffi: true }

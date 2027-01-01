@@ -366,7 +366,7 @@ priv fn move_run(work: MoveWork, source: MovePlace, target: MovePlace, session: 
         let prepare = move_stringify(squad_fields([("identity", snapshot.get("identity") ?? .Null), ("checkout", squad_fields(carry))]))
         let prepared = field_text(move_call(work, target, move_step("prepare", operation, copy, [("sealed", .Str(move_seal(work.config, proof, server, "prepare", operation, prepare)?))]))?, "directory")
         if prepared.is_empty() { fail project_refusal("machine_refused", "The machine did not confirm the move step", 502) }
-        let directory = std.path.normalize("$prepared/${field_text(snapshot, "relative")}")
+        let directory = ocdirlock.clean("$prepared/${field_text(snapshot, "relative")}")
         let top = field_text(state, "checkout")
         let moves: Vec<(str, str)> = [(top.clone(), prepared.clone())]
         let primary = field_text(state, "projectRoot")
@@ -398,7 +398,7 @@ priv fn move_run(work: MoveWork, source: MovePlace, target: MovePlace, session: 
         if !MoveWriters.save(.Job(operation.clone(), squad_fields(commit))) { fail move_lost() }
         job = squad_fields(commit)
         let result = move_settle(work, operation, job)?
-        if !target.id.is_empty() && std.path.normalize(prepared) != std.path.normalize(project.replace("\\", "/")) { work.pages.with_mutex { mut p => node_reread(mut p, target.id) } }
+        if !target.id.is_empty() && ocdirlock.clean(prepared) != ocdirlock.clean(project.replace("\\", "/")) { work.pages.with_mutex { mut p => node_reread(mut p, target.id) } }
         result
     }
     match done {
@@ -434,7 +434,7 @@ priv fn move_redirect(config: Access, session: str) -> http.Response needs { occ
 }
 
 priv fn move_place_of(config: Access, id: str) -> MovePlace needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
-    if id.is_empty() || id == "local" { return MovePlace { id: "", name: server_label() } }
+    if id.is_empty() || id == "local" { return MovePlace { id: "", name: server_label(config) } }
     let nowhere = project_refusal("node_not_found", "There is no such machine", 404)
     let book = machine_book(config) ?? fail nowhere
     MovePlace { id: id.clone(), name: field_text(machine_named(book.rows, id) ?? fail nowhere, "name") }

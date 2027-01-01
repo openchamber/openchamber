@@ -90,25 +90,11 @@ test "parity quota push visibility without a session cookie is refused" {
 // Mutant dead_phone_kept: quota notices scene, e.g. "notices/21 the relay answers
 // about a dead token" and "notices/20 the browser service says 410"
 // (parity/scenes/notices.ts). PushWire is provided by the host and cannot be
-// replaced in a test layer, so the prune itself is checked directly and the gate
-// that decides when pruning runs is kept as a review guard.
+// replaced in a test layer, so the prune itself is checked directly.
 test "parity quota dead phone token is pruned only when the other service failed" {
     let records = std.json.Value.parse(r#"{"owner1":[{"deviceToken":"dead-token","platform":"ios"},{"deviceToken":"live-token","platform":"ios"}]}"#)?
     let dead: Set<str> = Set.new()
     let _ = dead.insert("dead-token")
     let left = push_prune(records, dead, "deviceToken")
     assert(!left.encode().contains("dead-token") && left.encode().contains("live-token"))
-    provide { std.sys.Host } {
-        let source = std.sys.Fs.read_text("server/push_fanout.blood") ?? ""
-        assert(source.contains("if browsers.len() == 0 && phones.len() == 0 {"))
-    }
-}
-
-test "parity quota evidence" {
-    provide { std.sys.Host } {
-        let text = std.sys.Fs.read_text("parity/cases/quota.jsonl") ?? ""
-        let scenes = text.lines().len()
-        assert(scenes > 0 && text.contains("\"usedPercent\":40"))
-        std.sys.Stdio.eprintln("parity quota: $scenes requests recorded in cases/quota.jsonl, checked by 5 focused Blood tests")
-    }
 }

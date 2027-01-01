@@ -7,7 +7,7 @@ priv fn control_as(req: http.TestReq, auth: str) -> http.TestReq {
 
 // Real admission with the pairing store, then the handlers that check the caller again.
 priv layer PairedApp(config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { occrypt.Crypto, IndexProcess, ocgitrefs.Locks, FileClone, ProjectFiles, DesktopChannel, LaunchImage, ocrepo.Native, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native,
+    needs { std.sys.Stdio, occrypt.Crypto, IndexProcess, ocgitrefs.Locks, FileClone, ProjectFiles, DesktopChannel, LaunchImage, ocrepo.Native, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native,
         std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls,
         std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let session: std.sync.Mutex<BrowserSession> = std.sync.Mutex.new(BrowserSession {})

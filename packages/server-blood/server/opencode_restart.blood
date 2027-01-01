@@ -351,6 +351,7 @@ priv fn opencode_launch(config: Access, plugin: ocprocess.RetryPlugin, switches:
         if halted() { return .Err(stopped) }
         let next = plugin.clone()
         old_chats_bring(config, next, halted)
+        start_mark(config, "old chats looked at")
         if halted() { return .Err(stopped) }
         if !duplex_prepare(mut next) { return .Err(OpencodeFault { why: "OpenCode launch failed: the channel for agent tools could not be opened" }) }
         let (file, text) = match launch_config(config, next.config, switches) { .Ok(pair) => pair, .Err(why) => return .Err(OpencodeFault { why }) }
@@ -362,6 +363,7 @@ priv fn opencode_launch(config: Access, plugin: ocprocess.RetryPlugin, switches:
         }
         if move ready is .Some(child) {
             let pid = child.pid()
+            start_mark(config, "OpenCode process created")
             let why = opencode_begun(config, mut child, halted)
             if why.is_empty() { return .Ok(move child) }
             fault = if why.starts_with("OpenCode ") && why.ends_with(" or newer.") { OpencodeFault { why, again: false, pid } } else { OpencodeFault { why, pid } }
@@ -430,13 +432,14 @@ priv fn opencode_ended(config: Access, mut child: ocprocess.Child) -> str needs 
 
 // Waits for the announced port, then for the first answer. Returns what went wrong.
 priv fn opencode_begun(config: Access, mut child: ocprocess.Child, halted: () -> bool) -> str
-    needs { occrypt.Crypto, ExternalCore, std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client } {
+    needs { std.sys.Stdio, occrypt.Crypto, ExternalCore, std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client } {
     let until = std.sys.Clock.now() + OPENCODE_START_NS
     loop {
         if child.listening(100000000) ?? return opencode_ended(config, mut child) { break }
         if halted() { return "OpenCode startup cancelled during shutdown" }
         if std.sys.Clock.now() >= until { return "Timeout waiting for OpenCode to start after ${OPENCODE_START_NS / 1000000}ms" }
     }
+    start_mark(config, "OpenCode listens")
     if !managed_connect(config, mut child) { return "OpenCode could not be connected" }
     let probe = config.clone()
     probe.upstream = child.port()
@@ -530,6 +533,7 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
     let shortage = watch_launch(mut plugin)
     pages.with_mutex { mut p => p.opencode.shortage = shortage.clone() }
     let mark = opencode_mark(config, config.opencode_binary, plugin, switches)
+    start_mark(config, "runs the OpenCode program")
     let child = match move opencode_launch(config, plugin, switches, mark, { => opencode_halted(pages, server) }) {
         .Ok(started) => move started,
         .Err(fault) => {
@@ -680,6 +684,7 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         std.sys.Clock.sleep(std.time.Duration { ns: 2000000 })
     }
     let first = pages.with_mutex { mut p => p.opencode.port == 0 && p.opencode.again }
+    start_mark(config, "answers requests")
     if first { due = std.sys.Clock.now() }
     loop {
         if opencode_pulse(config, pages, mut pulse) { pages.with_mutex { mut p => p.opencode.wanted = true } }
@@ -690,7 +695,9 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         }
         if stopped { return }
         if wanted {
+            if first { start_mark(config, "starts OpenCode") }
             let answer = opencode_restart(config, pages, children, server)
+            if first { start_mark(config, "OpenCode answered or gave up") }
             let why = std.text.from_utf8_lossy(answer.body.as_bytes())
             let down = pages.with_mutex { mut p =>
                 p.opencode.restarting = false

@@ -107,14 +107,18 @@ const specifiers = {
 
 const TYPESCRIPT_EXTENSIONS = new Set(['.ts', '.mts']);
 
-const TYPESCRIPT_MODE = (() => {
+// Asked with the first TypeScript plugin: loading Node's TypeScript parser takes a tenth of a second of every start.
+let typescriptMode;
+const readTypescriptMode = () => {
+  if (typescriptMode) return typescriptMode;
   try {
     stripTypeScriptTypes('enum Marker {}', { mode: 'transform' });
-    return 'transform';
+    typescriptMode = 'transform';
   } catch {
-    return 'strip';
+    typescriptMode = 'strip';
   }
-})();
+  return typescriptMode;
+};
 
 const typescriptFile = (url) => {
   if (!url?.startsWith('file:')) return null;
@@ -204,7 +208,7 @@ registerHooks({
     if (installed) {
       return {
         format: 'module',
-        source: stripTypeScriptTypes(readFileSync(installed, 'utf8'), { mode: TYPESCRIPT_MODE }),
+        source: stripTypeScriptTypes(readFileSync(installed, 'utf8'), { mode: readTypescriptMode() }),
         shortCircuit: true,
       };
     }
