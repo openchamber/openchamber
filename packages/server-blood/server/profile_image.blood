@@ -32,6 +32,7 @@ priv fn checked_settings(req: http.Request, meta: http.RequestMeta, config: Acce
         update = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
         if update.is_array() { return problem(500, "Failed to save settings") }
         if !update.is_object() { return problem(400, "Expected a settings object") }
+        if ocsettings.save_failure(update, options) { return problem(500, "Failed to save settings") }
         update = ocsettings.usable_update(update, occomposer.profile_key)
         if !owned && ocsettings.project_change(update) && project_confirms(config) {
             update = project_resolved(update)
