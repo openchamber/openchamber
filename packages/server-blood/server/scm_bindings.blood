@@ -147,10 +147,9 @@ priv fn sb_read_repository(config: Access) -> Option<std.json.Value>
 }
 
 // The folder a signed-in caller names. Any repository answers, confirmed here or not.
-priv fn sb_named_repository(config: Access) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } {
-    let checkout = repo_bind(config.root)?
-    let id = contributor_repository(checkout.common_dir,config.profile.path,false)?
-    sb_context(id,repo_text("${checkout.common_dir}/config")?)
+priv fn sb_named_repository(config: Access) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative } {
+    let repo = net_repository(config,config.root) catch { _ => return .None }
+    .Some(repo.view)
 }
 
 priv fn sb_request(req: http.Request, meta: http.RequestMeta, original: Access,

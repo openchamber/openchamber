@@ -98,7 +98,7 @@ priv fn sb_import(config: Access, body: std.json.Value, mut candidates: Map<str,
     if private_directory(store).path.is_empty() { return .None }
     let owned = std.os.DirFd.open_dir(store) ?? return .None
     defer owned.close_quiet()
-    let record = "ssh_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}"
+    let record = "ssh_${net_uuid().replace("-","_")}"
     let name = "$record.key"
     let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
     let fd = owned.open_at_bytes(std.bytes.of_str(name),flags,0o600) ?? return .None

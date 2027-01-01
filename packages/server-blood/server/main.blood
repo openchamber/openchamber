@@ -864,7 +864,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
     defer checks.release()
     let refreshes = std.sync.Channel.new<u8>(1)
     defer refreshes.release()
-    provide { tls.Unaudited, WatchDatabase(db, timer), ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), so_cli_env()) } {
+    provide { tls.Unaudited, WatchDatabase(db, timer), ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), worker_env()) } {
         scope {
             let chooser = fork { draft_loop(config,pages,drafts,checks) }
             let preferred = fork { draft_checks(config,pages,checks) }

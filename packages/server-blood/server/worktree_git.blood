@@ -38,6 +38,9 @@ priv fn tree_call(dir: str, args: Vec<str>, extra: Vec<str> = [], input: str = "
         cmd.args.push(arg.clone())
     }
     let env: Vec<str> = ["PATH=/usr/local/bin:/usr/bin:/bin", "HOME=${tree_home()}", "GIT_TERMINAL_PROMPT=0"]
+    for name in ["XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"] {
+        if std.sys.Env.var(name) is .Some(value) { env.push("$name=$value") }
+    }
     for item in extra { env.push(item.clone()) }
     cmd.env = .Some(env)
     let options = std.sys.SpawnOptions.piped()

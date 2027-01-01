@@ -40,10 +40,10 @@ priv struct GitNetOwner {
     fenced: bool = false
 }
 
-priv fn git_net_route(id: u32) -> bool { id >= 390 && id <= 404 || id == 2701 }
+priv fn git_net_route(id: u32) -> bool { id >= 390 && id <= 404 || id == 2709 }
 
 // Express matches both /api/git/network-operations and its trailing-slash spelling.
-priv fn git_net_route_id(id: u32) -> u32 { if id == 2701 { 398 } else { id } }
+priv fn git_net_route_id(id: u32) -> u32 { if id == 2709 { 398 } else { id } }
 
 // What the app sends from a paired device. Credentials and the older one-step routes stay with the owner.
 priv fn git_net_device(id: u32) -> bool { (id >= 391 && id <= 393) || id == 395 || (id >= 398 && id <= 400) || id == 403 }
@@ -486,13 +486,7 @@ priv fn git_net_audit_transport(snapshot: std.json.Value, target: std.json.Value
 
 priv fn git_net_record(config: Access, op: ocgitnet.Operation, credential: str, strip_scope: bool = false)
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Process } {
-    let profile = config.profile.path
-    if profile.is_empty() { return }
-    let snapshot_text = op.snapshot().body
-    let snapshot = std.json.Value.parse(snapshot_text) ?? return
-    let opid = field_text(snapshot,"operationId")
-    if opid.is_empty() { return }
-    let state = field_text(snapshot,"state")
+    let snapshot = std.json.Value.parse(op.snapshot().body) ?? return
     let target = snapshot.get("target") ?? .Null
     if strip_scope && field_text(target,"fetchScope") == "ref" {
         if target is .Object { keys, values } {
@@ -503,6 +497,43 @@ priv fn git_net_record(config: Access, op: ocgitnet.Operation, credential: str, 
             snapshot = service_replace(snapshot, "target", .Some(trimmed.finish()))
         }
     }
+    let _ = git_net_record_value(config, snapshot, credential)
+}
+
+// The file keeps general messages. What Git said, and the expected remote
+// commit, belong to the answer alone.
+priv fn git_net_scrubbed(value: std.json.Value) -> std.json.Value {
+    if value is .List { .. } {
+        let items = std.buf.new<std.json.Value>()
+        for i in 0..value.len() { items.push(git_net_scrubbed(value.at(i) ?? .Null)) }
+        return .List { items }
+    }
+    let .Object { keys, values } = value else { return value.clone() }
+    let out = std.json.object()
+    let code = field_text(value, "code")
+    for i in 0..keys.len() {
+        if keys[i] == "actor" || keys[i] == "forceWithLease" { continue }
+        if keys[i] == "message" && !code.is_empty() { out.push("message", .Str(tree_network_message(code))) }
+        else if keys[i] == "displayUrl" {
+            let shown = field_text(value, "displayUrl")
+            if !shown.contains("://") { if net_at(shown, "@") is .Some(at) { shown = shown[at + 1..].clone() } }
+            out.push("displayUrl", .Str(shown))
+        } else { out.push(keys[i], git_net_scrubbed(values[i])) }
+    }
+    out.finish()
+}
+
+// Answers whether both records were written. `marks` says what the operation
+// itself knows of a started publication and integration.
+priv fn git_net_record_value(config: Access, full: std.json.Value, credential: str, marks: Option<(bool, bool)> = .None) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Process } {
+    let profile = config.profile.path
+    if profile.is_empty() { return true }
+    let snapshot = git_net_scrubbed(full)
+    let opid = field_text(snapshot,"operationId")
+    if opid.is_empty() { return false }
+    let state = field_text(snapshot,"state")
+    let target = snapshot.get("target") ?? .Null
     let operation = field_text(target,"operation")
     let now = machine_time()
     let planned = state == "planned"
@@ -533,6 +564,7 @@ priv fn git_net_record(config: Access, op: ocgitnet.Operation, credential: str, 
     let remote_started = was_remote || !planned && validated &&
         (operation == "push" || operation == "delete-remote-branch" || operation == "sync")
     let local_started = was_local || !planned && transferred && (operation == "pull" || operation == "sync")
+    if marks is .Some((published, integrating)) { remote_started = was_remote || published; local_started = was_local || integrating }
 
     let repository_id = field_text(target,"repositoryId")
     let remote = target.get("remote") ?? .Null
@@ -571,7 +603,7 @@ priv fn git_net_record(config: Access, op: ocgitnet.Operation, credential: str, 
     record.push("remotePublicationStarted", .Bool(remote_started))
     record.push("localIntegrationStarted", .Bool(local_started))
     record.push("owner", owner.finish())
-    let _ = tree_store_merge(op_file, opid.clone(), record.finish())
+    if !tree_store_merge(op_file, opid.clone(), record.finish()) { return false }
 
     let audit_file = "$profile/source-control-audit.json"
     let audit_key = "git:$opid"
@@ -622,7 +654,7 @@ priv fn git_net_record(config: Access, op: ocgitnet.Operation, credential: str, 
         audit.push("result", result.finish())
     }
     audit.push("expiresAt", if audit_expires is .Some(value) { std.json.Value.from_u64(value) } else { .Null })
-    let _ = tree_store_merge(audit_file, audit_key, audit.finish())
+    tree_store_merge(audit_file, audit_key, audit.finish())
 }
 
 priv fn refresh_cached(owner: GitNetOwner, key: str, now: u64) -> Option<str> {
@@ -1198,47 +1230,11 @@ priv fn git_net_legacy(req: http.Request, config: Access) -> http.Response
     plain_json(409, r#"{"error":"Git network operations require the planned operation API","code":"GIT_NETWORK_OPERATION_REQUIRED"}"#)
 }
 
-priv fn git_net_credential(req: http.Request, config: Access) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
-    let empty = http.Response { status: 403, content_type: "", headers: "Cache-Control: no-store\r\n", body: .Empty }
-    let path = "${config.profile.path}/git-credential-endpoint.json"
-    let raw = repo_text(path) ?? return empty
-    let doc = std.json.Value.parse(raw) ?? return empty
-    let secret = field_text(doc,"secret")
-    if secret.is_empty() || std.crypto.ct_eq(req.header("authorization") ?? "", "Bearer $secret") == false { return empty }
-    let body = git_net_body(req)
-    let cwd = field_text(body,"cwd")
-    let rawQuery = field_text(body,"query")
-    let none = r#"{"mode":"none"}"#
-    if cwd.is_empty() || rawQuery.is_empty() || rawQuery.len() > 65536 { return private_json(200, none) }
-    if repo_bind(cwd).is_none() { return private_json(200, none) }
-    let protocol = ""
-    let host = ""
-    let pathPart = ""
-    let valid = true
-    let lines = rawQuery.split("\n")
-    for line in lines {
-        if line.is_empty() { continue }
-        if line.starts_with("protocol=") && protocol.is_empty() { protocol = line[9..].clone() }
-        else if line.starts_with("host=") && host.is_empty() { host = std.text.ascii_lower_str(line[5..].clone()) }
-        else if line.starts_with("path=") && pathPart.is_empty() { pathPart = line[5..].clone() }
-        else if !line.starts_with("username=") { valid = false }
-    }
-    if !valid || (protocol != "https" && protocol != "http") || host.is_empty() || host.contains("/") || host.contains("@") || pathPart.is_empty() {
-        return private_json(200, none)
-    }
-    if protocol == "http" && host != "127.0.0.1" && host != "localhost" && host != "[::1]" && !host.starts_with("127.0.0.1:") && !host.starts_with("localhost:") {
-        return private_json(200, none)
-    }
-    private_json(200, r#"{"mode":"system"}"#)
-}
-
 priv fn git_net_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, home: str, repo: std.sync.Mutex<RepoOwner>,
     mut owner: GitNetOwner) -> http.Response
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, FileClone, FetchNative, ocrepo.Native, GitNetHost, http.Client } {
     let route = git_net_route_id(meta.route_id)
-    if route == 404 { return git_net_credential(req, config) }
     let body = git_net_body(req)
     let id = req.param(0) ?? ""
     if legacy_transfer(route) { return git_net_legacy(req, config) }
@@ -1253,14 +1249,14 @@ priv fn git_net_request(req: http.Request, meta: http.RequestMeta, config: Acces
         if route == 393 {
             if !validId { return plain_json(400, r#"{"error":"Invalid Git network operation ID","code":"INVALID_REQUEST"}"#) }
             if owner.plans.lookup(id) is .Some(saved) { return net_reply(saved.snapshot()) }
-            return plain_json(404, r#"{"error":"Git network operation was not found","code":"NOT_FOUND"}"#)
+            return net_stored(config, id, false) ?? plain_json(404, r#"{"error":"Git network operation was not found","code":"NOT_FOUND"}"#)
         }
         let operationRequest = route == 399 || route == 400
         if !validId || (operationRequest && !git_net_empty(body)) {
             return plain_json(400, r#"{"error":"Invalid Git network operation request","code":"INVALID_REQUEST"}"#)
         }
         if owner.plans.lookup(id) is .None {
-            return plain_json(404, r#"{"error":"Git network operation was not found","code":"NOT_FOUND"}"#)
+            return net_stored(config, id, route == 400) ?? plain_json(404, r#"{"error":"Git network operation was not found","code":"NOT_FOUND"}"#)
         }
         let .Some(savedOp) = owner.plans.lookup(id) else { return plain_json(404, r#"{"error":"Git network operation was not found","code":"NOT_FOUND"}"#) }
         let actionBody = if body.is_null() { std.json.object().finish() } else { body }
@@ -1340,6 +1336,7 @@ priv fn git_net_request(req: http.Request, meta: http.RequestMeta, config: Acces
         let .Some(checkout) = repo_bind(directory) else {
             return plain_json(500, r#"{"error":"Git repository authority changed","code":"STALE_REPOSITORY"}"#)
         }
+        let _ = contributor_repository(checkout.common_dir, config.profile.path)
         let scope = git_group_scope(config, directory)
         return git_net_dispatch(mut owner, checkout, id, body, false, scope, meta, pages)
     }

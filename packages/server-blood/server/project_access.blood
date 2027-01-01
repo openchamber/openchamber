@@ -94,7 +94,7 @@ priv fn terminal_project_route(id: u32) -> bool {
 priv fn git_group_route(id: u32) -> bool {
     id == 4 || id == 13 || (id >= 23 && id <= 26) || (id >= 80 && id <= 93) || (id >= 143 && id <= 147) ||
         (id >= 220 && id <= 229) || (id >= 235 && id <= 268) || (id >= 270 && id <= 286) ||
-        (id >= 390 && id <= 404) || id == 2701 ||
+        (id >= 390 && id <= 404) || id == 2709 ||
         // The repository and its binding, which a network operation has to name.
         id == 682 || id == 683
 }
@@ -111,7 +111,7 @@ priv fn git_group_folder(req: http.Request) -> str {
         264 | 265 => field_text(doc, "tempWorktreePath"),
         266 => field_text(doc.get("plan") ?? .Null, "repoRoot"),
         267 | 268 => field_text(doc.get("state") ?? .Null, "repoRoot"),
-        395 | 398 | 2701 => field_text(doc, "directory"),
+        395 | 398 | 2709 => field_text(doc, "directory"),
         _ => {
             let query = std.text.from_utf8_slice(req.query()) ?? return ""
             for (name, value) in request_query(query) ?? return "" {
