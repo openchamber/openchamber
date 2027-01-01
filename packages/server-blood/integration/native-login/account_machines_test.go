@@ -201,8 +201,32 @@ func TestAccountMachinesVerify(t *testing.T) {
 			t.Fatalf("%s: %v", name, v)
 		}
 	}
+	account := f.host.row.Account
+	key := browserKey(account, machineOther)
+	settled := func(live map[string]bool) {
+		browserMu.Lock()
+		defer browserMu.Unlock()
+		h := &browserHost
+		h.verdicts, h.settled = map[string]browserVerdict{}, map[string]browserSettled{account: {seq: 1, revision: 1, digest: "one", live: live}}
+	}
+	known := func() bool {
+		browserMu.Lock()
+		defer browserMu.Unlock()
+		return browserHost.verdicts[key].live
+	}
+	settled(map[string]bool{machineOther: true})
 	prove("instance-here", "one", time.Now())
 	check("proven", "ok", "")
+	if !known() {
+		t.Fatal("the device that was just let in has to be asked about again")
+	}
+	settled(map[string]bool{})
+	prove("instance-here", "one more", time.Now())
+	check("proven once more", "ok", "")
+	if known() {
+		t.Fatal("a device the last list does not hold counts as known")
+	}
+	settled(map[string]bool{machineOther: true})
 	check("the same proof again", "refused", "bad_proof")
 	prove("instance-else", "two", time.Now())
 	check("proof for another machine", "refused", "bad_proof")
@@ -211,6 +235,9 @@ func TestAccountMachinesVerify(t *testing.T) {
 	prove("instance-here", "four", time.Now())
 	f.asks = machineSelf
 	check("grant of another device", "refused", "bad_proof")
+	if known() {
+		t.Fatal("a refused device counts as known")
+	}
 	f.asks, f.owner = machineOther, "somebody"
 	check("another account", "rejected", "")
 	f.owner = "owner"

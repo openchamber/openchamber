@@ -349,6 +349,7 @@ func (a *machineAccount) verify(ctx context.Context, q machineAsk) map[string]an
 	if !registryProof(accountBinding{Keyspace: a.keyspace, Incarnation: a.incarnat, Device: a.device}, req, key, a.instance) {
 		return refused("bad_proof")
 	}
+	browserVouched(a.account, v.Device.ID)
 	answer := map[string]any{"status": "ok", "account": v.Account.ID, "device": v.Device.ID, "kind": v.Device.Kind, "access": v.Access, "name": "", "platform": ""}
 	if v.Device.Name != nil {
 		answer["name"] = *v.Device.Name

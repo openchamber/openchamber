@@ -144,7 +144,7 @@ export function startService(port = PORT) {
       if (made?.instance !== device.id) return json(404, { error: 'unknown_grant' });
       const from = live(account).find((item) => item.id === made.device);
       if (!from) return json(404, { error: 'unknown_grant' });
-      return json(200, { account: { id: account, email: accounts[account]?.email, name: accounts[account]?.name }, access: 'owner', device: { id: from.id, name: from.name, kind: from.kind, platform: from.platform } });
+      return json(200, { account: { id: account, email: accounts[account]?.email, name: 'First Person' }, access: 'owner', device: { id: from.id, name: from.name, kind: from.kind, platform: from.platform } });
     }
     const wake = /^\/v1\/instances\/([^/]+)\/wake$/.exec(pathname);
     if (wake && method === 'POST') {

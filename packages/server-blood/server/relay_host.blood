@@ -162,10 +162,11 @@ priv fn relay_candidate(config: Access, _turn: RelayTurn) -> Option<str>
 // Invitations first: a redeemed one leaves the list only after its device is
 // stored, so reading in this order never misses both. No answer means unknown.
 priv fn relay_demand(config: Access) -> Option<bool>
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let store = device_store(config)?
     let pending = store.pending() ?? return .None
     for invite in pending { if invite.usesRelay { return .Some(true) } }
+    if queue_flag(relay_call(-1,"host-awake",.Null),"awake") { return .Some(true) }
     let rows = store.clients() ?? return .None
     for row in rows {
         if (row.get("usable") ?? .Null) != .Bool(true) { continue }

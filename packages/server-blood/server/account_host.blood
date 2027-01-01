@@ -131,7 +131,7 @@ priv fn local_account_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex
 }
 
 priv fn account_asks(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, jobs: std.sync.Channel<str>, turns: std.sync.Channel<u64>, freed: std.sync.Channel<u64>, stop: std.sync.Channel<u8>)
-    needs { ocrepo.Native, std.sys.Stdio, LoginIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    needs { occrypt.Crypto, PushDisk, ocrepo.Native, std.sys.Stdio, LoginIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     loop {
         match move stop.recv_timeout(1000000) {
             .Err(.Timeout) => (),
@@ -216,7 +216,7 @@ priv fn account_extensions(config: Access, pages: std.sync.Shared<std.sync.Mutex
 }
 
 priv fn account_asked(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ask: std.json.Value)
-    needs { ocrepo.Native, std.sys.Stdio, LoginIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    needs { occrypt.Crypto, PushDisk, ocrepo.Native, std.sys.Stdio, LoginIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     let kind = field_text(ask, "call")
     if kind == "ask" {
         let value = ask.get("value") ?? .Null
@@ -275,6 +275,13 @@ priv fn account_asked(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         return
     }
     if kind == "sweep" { pages.with_mutex { mut p => p.provision.sweep.wanted = true }; return }
+    // A device of the account waits at the relay for this computer.
+    if kind == "connect" {
+        let _ = relay_call(-1, "host-wake", .Null)
+        relay_reconcile(config, config.port)
+        return
+    }
+    if kind == "hook" { hooks_soon(queue); return }
     if (kind != "access" && kind != "members") || !valid_profile(config) { return }
     let live = std.json.decode<Vec<str>>((ask.get("live") ?? .Null).encode()) ?? []
     let account = field_text(ask, "account")
@@ -286,6 +293,7 @@ priv fn account_asked(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         }
     }
     if !ended.is_empty() { pages.with_mutex { mut p => for id in ended { p.ended_clients.push(id.clone()) } } }
+    if kind == "access" && field_text(ask, "kind") == "gone" { relay_reconcile(config, config.port) }
 }
 
 // Writes a file of this server for the sync, unless it changed since it was read.
