@@ -7,3 +7,52 @@ test "an extension page may only load its own files and allowed origins" {
     assert ext_host_name("127.0.0.1:3000") && ext_host_name("[::1]:80") && !ext_host_name("a b") && !ext_host_name("a:123456") && !ext_host_name("a:")
     assert ext_doctype_end(" \n<!DOCTYPE html><p>") == 17 && ext_doctype_end("<p><!doctype html>") == 0
 }
+
+test "what an extension hears of a turn" {
+    assert ext_t_hear(r#"{"type":"session.execution.started","data":{"sessionID":"ses_a"}}"#) == "session.status"
+    assert ext_t_hear(r#"{"type":"session.execution.succeeded","data":{"sessionID":"ses_a"}}"#) == "session.status session.idle"
+    assert ext_t_hear(r#"{"type":"session.execution.failed","data":{"sessionID":"ses_a"}}"#) == "session.status session.error"
+    assert ext_t_hear(r#"{"type":"session.execution.interrupted","data":{"sessionID":"ses_a","reason":"user"}}"#) == "session.status session.idle"
+    // The server goes down with the turn: the chat goes on later, so nobody is told it ended.
+    assert ext_t_hear(r#"{"type":"session.execution.interrupted","data":{"sessionID":"ses_a","reason":"shutdown"}}"#) == ""
+    assert ext_t_hear(r#"{"type":"session.execution.started","data":{}}"#) == "" && ext_t_hear(r#"{"type":"permission.asked","data":{"sessionID":"ses_a"}}"#) == ""
+    assert ext_wire("session.execution.started") && !ext_wire("message.part.updated")
+}
+
+test "a service reads listed addresses of OpenCode only" {
+    assert ext_listed_read("/api/session") && ext_listed_read("/api/session/ses_a") && ext_listed_read("/api/session/ses_a/message/msg_1") && ext_listed_read("/api/event")
+    for path in ["/api/config", "/api/session/ses_", "/api/session/abc", "/api/session/ses_a/prompt", "/api/session/ses_a/message/../x", "/api/session/ses_a%2f", "/api/session/", "/api/session/ses_a/message/msg_1/part"] { assert !ext_listed_read(path) }
+}
+
+test "a limited call waits for its window" {
+    let state = ExtState {}
+    assert state.spend("a", 2, 1000, 5000) && state.spend("a", 2, 1000, 5500) && !state.spend("a", 2, 1000, 5999)
+    assert state.spend("b", 2, 1000, 5999) && state.spend("a", 2, 1000, 6000) && !state.spend("a", 2, 1000, 6400)
+}
+
+test "only a deliberate move takes a panel from the agent" {
+    assert !ext_t_taken(r#"[{"type":"pointer","action":"move","buttons":0}]"#) && ext_t_taken(r#"[{"type":"pointer","action":"move","buttons":1}]"#)
+    assert ext_t_taken(r#"[{"type":"pointer","action":"down","buttons":0}]"#) && ext_t_taken(r#"[{"type":"wheel"}]"#)
+    assert ext_surface_message(r#"{"type":"resize","width":0,"height":5}"#).is_none() && ext_surface_message(r#"{"type":"input","events":[]}"#).is_none()
+}
+
+test "the name of a process does not move its fields" { assert ext_after_name("12 (a) b) S 1 2") == " S 1 2" }
+
+test "the text of a skill starts after its heading" {
+    assert ext_t_skill("---\nname: Draw\ndescription: Draws\n---\nbody") == "Draw|Draws|body"
+    assert ext_t_skill("---\r\nname: Draw\r\n---\r\nbody") == "Draw||body"
+    assert ext_t_skill("No heading\n---\nmore") == "own||No heading\n---\nmore"
+}
+
+priv fn ext_t_hear(text: str) -> str {
+    let out: Vec<str> = []
+    for row in ext_translate(std.json.Value.parse(text) ?? .Null) { out.push(ocext.text(row, "type")) }
+    std.text.join(out, " ")
+}
+
+priv fn ext_t_taken(text: str) -> bool { ext_deliberate(std.json.Value.parse(text) ?? .Null) }
+
+priv fn ext_t_skill(text: str) -> str {
+    let row = bridge_skill("own", "/s/own/SKILL.md", text)
+    "${field_text(row, "name")}|${field_text(row, "description")}|${field_text(row, "content")}"
+}

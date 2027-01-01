@@ -628,7 +628,7 @@ priv fn project_clone_there(work: ProjectSend, pages: std.sync.Shared<std.sync.M
     if home.is_empty() { return .Err(project_refusal("machine_refused", "The machine did not name its home folder")) }
     let name = project_repo_name(origin.identity)
     for attempt in 1..6 {
-        let leaf = if attempt == 1 { name.clone() } else { "$name-$attempt" }
+        let leaf = if attempt == 1 { "$name" } else { "$name-$attempt" }
         let destination = std.path.normalize("${home.replace("\\", "/")}/projects/$leaf")
         let request = project_clone_request(origin, profiles, field_text(settings, "defaultGitIdentityId"), destination)
         let planned = match project_ask(work, pages, "POST", "/api/git/network-operations", request) { .Ok(found) => found, .Err(fault) => return .Err(project_lost(work, fault)) }

@@ -71,7 +71,7 @@ priv fn local_text(job: DictationJob, config: Access, pages: std.sync.Shared<std
         out.push("files", .List { items: files.items })
         if job.plan.vocabulary is .Some(words) { out.push("vocabulary", .Str(words.clone())) }
         out.push("pcm", .Str(std.enc.base64_str(job.pcm, .Standard)))
-        let message = match speech_work(config, out.finish(), pages, 600000000000) {
+        let message = match speech_work(config, out.finish(), pages, 600000000000, || true) {
             .Ok(answer) => return .Text(field_text(answer, "result")),
             .Err(error) => error,
         }

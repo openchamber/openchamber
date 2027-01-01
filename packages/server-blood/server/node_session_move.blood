@@ -487,7 +487,7 @@ priv fn node_session_move(req: http.Request, meta: http.RequestMeta, config: Acc
     let .Some(store) = node_store(config) else { return problem(503, "Machine configuration unavailable") }
     if !store.hubs_allowed { return node_failure(403, "enterprise_mode", NODE_MACHINES_BLOCKED) }
     if access.authority is .Hub(_) && meta.route_id != 1942 { return node_failure(403, "no_transit", "Start a move from the window that sees both computers") }
-    let work = MoveWork { config: config.clone(), meta: meta.clone(), pages: pages.share(), queue: queue.share() }
+    let work = MoveWork { config: config.clone(), meta: meta, pages: pages.share(), queue: queue.share() }
     defer move_end(move work)
     let done: Result<http.Response, ProjectRefusal> = try move_answer(req, work)
     match done { .Ok(answer) => answer, .Err(reason) => move_refused(reason) }

@@ -80,8 +80,7 @@ priv fn move_set(doc: std.json.Value, key: str, value: std.json.Value) -> std.js
     let out = std.json.object()
     let found = false
     for name in occonfig.names(doc) {
-        if name == key { found = true }
-        out.push(name.clone(), if name == key { value.clone() } else { doc.get(name) ?? .Null })
+        if name == key { found = true; out.push(key, value) } else { out.push(name.clone(), doc.get(name) ?? .Null) }
     }
     if !found { out.push(key.clone(), value.clone()) }
     out.finish()
@@ -493,7 +492,7 @@ priv fn move_take_step(work: MoveWork, owner: str, input: std.json.Value, hub: s
             let same = false
             if known { same = match project_origin(carry.directory) { .Ok(origin) => origin.identity == identity, .Err(reason) => if reason.code == "no_remote" { false } else { fail reason } } }
             if !same { fail project_refusal("not_a_project", "Choose a registered checkout of this repository", 404) }
-            let seat = MoveSeat { config: work.config.clone(), meta: work.meta.clone(), pages: work.pages.share(), operation: operation.clone(), session: session.clone(), owner: owner.clone(), digest: digest.clone() }
+            let seat = MoveSeat { config: work.config.clone(), meta: work.meta, pages: work.pages.share(), operation: operation.clone(), session: session.clone(), owner: owner.clone(), digest: digest.clone() }
             defer move_unseat(move seat)
             if entry.is_null() { move_phase(operation, session, owner, entry, "preparing", digest)? }
             if !back.is_null() { move_restore(work.config, work.pages, back)? }

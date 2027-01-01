@@ -34,7 +34,7 @@ priv fn space_command_run(cmd: std.sys.Command, timeout_ms: u64, input: [u8], li
     let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { kind, .. } => { fail space_spawn_fault(cmd.program, kind) } }
     defer std.sys.IoChild.abort(move child)
     // A program that leaves before it read its input still has an answer to give.
-    if input.len > 0 { child.write_all(input) catch { _ => () } }
+    if input.len > 0 { let _ = try child.write_all(input) }
     child.close_stdin()
     let out = std.bytes.Bytes.new()
     let err = std.bytes.Bytes.new()

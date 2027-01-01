@@ -16,7 +16,6 @@ priv struct ExtChannels {
     turns: Map<str, u64> = Map.new()
     active: Vec<str> = []
     // Extensions that are gone for good. Their accounts go with them.
-    removed: Vec<str> = []
 }
 
 priv fn ext_channel_guest(guest: std.json.Value) -> Option<ocnotify.Guest> {
@@ -39,9 +38,7 @@ priv fn ext_channel_rows(guests: Vec<std.json.Value>) -> Vec<ocnotify.Guest> {
 }
 
 priv fn ext_channels_settle(pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, guests: Vec<std.json.Value>) needs { std.sys.Fs } {
-    let gone = pages.with_mutex { mut p => std.mem.replace(mut p.extensions.channels.removed, []) }
     let active = reports.with_mutex { mut state =>
-        for id in gone { let _ = state.channels.deactivate(id, true) }
         state.ready = state.channels.reconcile(ext_channel_rows(guests)).status == 200
         state.channels.providers()
     }
@@ -108,7 +105,7 @@ priv fn ext_channels_pass(pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: 
 priv fn ext_channel_warn(pages: std.sync.Shared<std.sync.Mutex<Pages>>, provider: str, detail: str) needs { std.sys.Clock } {
     let now = machine_time()
     let fresh = pages.with_mutex { mut p =>
-        if now - (p.extensions.channels.warned.lookup(provider) ?? 0) < 60000 { return false }
+        if std.u64.saturating_sub(now, p.extensions.channels.warned.lookup(provider) ?? 0) < 60000 { return false }
         p.extensions.channels.warned.insert(provider.clone(), now)
         true
     }
@@ -334,6 +331,8 @@ priv fn ext_outbound(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bearer: str,
     if ext_outbound_refusal(pages, bearer) is .Some(reply) { return reply }
     let now = machine_time()
     let .Some(grant) = pages.with_mutex({ mut p => p.extensions.channels.handles.lookup(bearer) }) else { return ext_call_text(403, ext_call_error(403, "HANDLE_UNKNOWN", "This handle is not valid; it ends with the call it was given for")) }
+    let left = std.u64.saturating_sub(grant.until, now)
+    if left == 0 { return ext_call_text(403, ext_call_error(403, "HANDLE_EXPIRED", "The call this handle was given for has ended"), true) }
     if !ext_outbound_request(body) { return ext_call_text(400, ext_call_error(400, "BAD_REQUEST", "The forge request is malformed")) }
     let method = ocext.text(body, "method")
     let .Some(url) = ocextauth.join_guest_request_url(grant.origin, ocext.text(body, "path"), ocext.field(body, "query")) else { return ext_call_text(403, ext_call_error(403, "OFF_ORIGIN", "Forge requests must stay on the instance")) }
@@ -341,7 +340,7 @@ priv fn ext_outbound(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bearer: str,
     for name in occonfig.names(ocext.field(body, "headers")) { if !name.eq_ignore_ascii_case(grant.header) { headers.push((name.clone(), ocext.text(ocext.field(body, "headers"), name))) } }
     if !grant.header.is_empty() { headers.push((grant.header.clone(), grant.value.clone())) }
     let sent: Option<Vec<u8>> = if method == "GET" || !occonfig.has(body, "body") { .None } else { .Some(ext_bytes(ocext.text(body, "body"))) }
-    let said = ext_fetch(ExtFetch { url, method, headers, body: sent, timeout_ms: std.num.min(20000, grant.until - now), limit: 8000000 }, || false)
+    let said = ext_fetch(ExtFetch { url, method, headers, body: sent, timeout_ms: std.num.min(20000, left), limit: 8000000 }, || false)
     let status: u16 = match said { .Ok(got) => got.status, .Err(_) => 0 }
     pages.with_mutex { mut p => if p.extensions.channels.handles.lookup(bearer) is .Some(row) {
         row.answered.push(status)
