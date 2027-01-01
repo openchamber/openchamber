@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 	"unsafe"
@@ -396,6 +397,13 @@ func (i installation) loadLive(clean bool) ([]liveLocator, error) {
 	return live, nil
 }
 
+func ownerAddress(host string) string {
+	if host == "" || host == "127.0.0.1" {
+		return ""
+	}
+	return legacyDialHost(host)
+}
+
 func owners(ctx context.Context, port int) ([]owner, error) {
 	i, err := locate()
 	if err != nil {
@@ -411,7 +419,9 @@ func owners(ctx context.Context, port int) ([]owner, error) {
 		}
 	}()
 	var out []owner
+	native := map[int]bool{}
 	for _, entry := range live {
+		native[entry.Port] = true
 		if port != 0 && entry.Port != port {
 			continue
 		}
@@ -421,9 +431,65 @@ func owners(ctx context.Context, port int) ([]owner, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		out = append(out, owner{Port: entry.Port, PID: entry.PID, Identity: entry.Identity, Protected: entry.Protected})
+		out = append(out, owner{Port: entry.Port, PID: entry.PID, Address: ownerAddress(entry.Host),
+			Identity: entry.Identity, Protected: entry.Protected})
 	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	for _, entry := range loadLegacy(i, native) {
+		if port != 0 && entry.Port != port {
+			continue
+		}
+		out = append(out, owner{Port: entry.Port, PID: entry.PID, Address: ownerAddress(entry.Host),
+			Identity: entry.Identity, Protected: entry.Protected})
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Port < out[b].Port })
 	return out, nil
+}
+
+func discoveredPassword(port int) (string, bool, bool) {
+	i, err := locate()
+	if err != nil {
+		return "", false, false
+	}
+	live, err := i.loadLive(false)
+	if err == nil {
+		defer func() {
+			for _, entry := range live {
+				entry.Close()
+			}
+		}()
+		for _, entry := range live {
+			if entry.Port != port {
+				continue
+			}
+			s, err := entry.locator.recover(entry.handle, i.profile)
+			if err != nil {
+				break
+			}
+			password := s.Password
+			if password == "" && s.File != "" {
+				if raw, err := readPasswordFile(s.File); err == nil {
+					password = raw
+				}
+			}
+			return password, entry.Protected, true
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(i.profile, "run", fmt.Sprintf("openchamber-%d.json", port)))
+	if err != nil {
+		return "", false, false
+	}
+	var rec struct {
+		UiPassword    string `json:"uiPassword"`
+		HasUiPassword bool   `json:"hasUiPassword"`
+	}
+	if json.Unmarshal(raw, &rec) != nil {
+		return "", false, false
+	}
+	protected := rec.HasUiPassword || strings.TrimSpace(rec.UiPassword) != ""
+	return rec.UiPassword, protected, true
 }
 
 func (i installation) waitExit(l locator, h windows.Handle, timeout time.Duration) bool {

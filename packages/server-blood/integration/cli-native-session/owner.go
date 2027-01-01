@@ -17,21 +17,7 @@ import (
 	"unicode/utf8"
 )
 
-func projectsPassword(explicit string) (string, error) {
-	if explicit == "" && os.Getenv("OPENCHAMBER_LOCAL_TOKEN") != "" {
-		return "", nil
-	}
-	path, configured := os.LookupEnv("OPENCHAMBER_UI_PASSWORD_FILE")
-	if !configured {
-		if explicit != "" {
-			return explicit, nil
-		}
-		if password := os.Getenv("OPENCHAMBER_UI_PASSWORD"); password != "" {
-			return password, nil
-		}
-		return os.Getenv("OPENCHAMBER_LOCAL_UI_PASSWORD"), nil
-	}
-
+func readPasswordFile(path string) (string, error) {
 	// Match prepare_password without forwarding the file contents through exec.
 	unreadable := errors.New("OPENCHAMBER_UI_PASSWORD_FILE must name a readable password file.")
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
@@ -55,19 +41,74 @@ func projectsPassword(explicit string) (string, error) {
 	return password, nil
 }
 
+func environmentPassword() string {
+	if password := os.Getenv("OPENCHAMBER_UI_PASSWORD"); strings.TrimSpace(password) != "" {
+		return password
+	}
+	if password := os.Getenv("OPENCHAMBER_LOCAL_UI_PASSWORD"); strings.TrimSpace(password) != "" {
+		return password
+	}
+	return ""
+}
+
+func (c *command) resolveTarget() owner {
+	if c.port == 0 {
+		return c.managedTarget()
+	}
+	live, err := owners(context.Background(), c.port)
+	if err != nil || len(live) != 1 || live[0].Port != c.port {
+		c.fail(1, "Cannot verify the local daemon for this port.")
+	}
+	return live[0]
+}
+
+// Connect to the running server as its owner. A password the launch saved
+// wins over OPENCHAMBER_UI_PASSWORD, as the old command read its run file.
+func (c *command) connectAuto() {
+	target := c.resolveTarget()
+	password := ""
+	if target.Protected {
+		if saved, protected, found := discoveredPassword(target.Port); found && protected && saved != "" {
+			password = saved
+		} else {
+			password = environmentPassword()
+		}
+	}
+	c.port, c.client, c.password, c.token = target.Port, target.client(), password, ""
+}
+
 func (c *command) connectSchedule() {
-	password, supplied := os.LookupEnv("OPENCHAMBER_LOCAL_UI_PASSWORD")
-	if !supplied {
+	if os.Getenv("OPENCHAMBER_LOCAL_TOKEN") != "" {
 		c.connect()
 		return
 	}
-	c.connectOwner(password)
+	c.connectAuto()
+}
+
+func (c *command) connectProjects(explicit string) {
+	if explicit == "" && os.Getenv("OPENCHAMBER_LOCAL_TOKEN") != "" {
+		c.connect()
+		return
+	}
+	if _, configured := os.LookupEnv("OPENCHAMBER_UI_PASSWORD_FILE"); configured {
+		password, err := readPasswordFile(os.Getenv("OPENCHAMBER_UI_PASSWORD_FILE"))
+		if err != nil {
+			c.fail(1, err.Error())
+		}
+		c.connectOwner(password)
+		return
+	}
+	if explicit != "" {
+		c.connectOwner(explicit)
+		return
+	}
+	c.connectAuto()
 }
 
 // Unlike an explicit bearer target, the password must never go to an
 // unregistered listener. Pin the same daemon for login, control and logout.
 func (c *command) connectOwner(password string) {
-	if len(password) < 32 || !utf8.ValidString(password) {
+	if password == "" || !utf8.ValidString(password) || strings.ContainsRune(password, 0) {
 		c.fail(1, "Invalid local UI password.")
 	}
 	var target owner
@@ -83,7 +124,7 @@ func (c *command) connectOwner(password string) {
 	if !target.Protected {
 		c.fail(1, "Start the local daemon with a UI password.")
 	}
-	c.port, c.client, c.password = target.Port, target.client(), password
+	c.port, c.client, c.password, c.token = target.Port, target.client(), password, ""
 }
 
 func ownerHeaders(req *http.Request, session *http.Cookie) {
