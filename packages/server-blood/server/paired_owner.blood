@@ -15,7 +15,7 @@ priv fn managed_account_request(config: Access, gate: std.sync.Shared<std.sync.M
             // Nothing else changes pages while the writer is held.
             let own = std.sync.Shared.new(std.sync.Mutex.new(pages_new()))
             let reply = page_http(mut req,req.route_id + 130,config,own)
-            for told in own.with_mutex({ mut p => std.mem.take(mut p.routing_events) }) { event.push(told) }
+            for told in own.with_mutex({ mut p => std.mem.take(mut p.routing_events) }) { event.push("$told\n") }
             std.sync.Shared.release_mutex(move own)
             move reply
         } else if path.starts_with("/api/openchamber-account/sync/") || path == "/api/openchamber-account/sign-ins" ||

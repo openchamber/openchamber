@@ -358,7 +358,7 @@ pub fn PageJob.upload(mut job: PageJob, input: std.json.Value, statuses: Vec<str
     for i in pending {
         let row = job.row(i)
         let next = if page_by_account(row) {
-            page_all(row, [("status", .Str("failed")), ("error", .Str("Could not send: ${if job.side.enterprise { ACCOUNT_OFF } else { ACCOUNT_LATER }}"))])
+            page_all(row, [("status", .Str("failed")), ("error", .Str("This server cannot send pages to people's accounts"))])
         } else {
             let want = queue_flag(job.group, "expectAnswer")
             let reply = page_relay(job.config, job.side, field_text(job.group, "relayBase"), squad_fields([("action", .Str("create")), ("access", .Str("pin")),

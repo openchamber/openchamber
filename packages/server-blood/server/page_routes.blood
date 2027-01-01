@@ -17,7 +17,10 @@ priv fn local_page_routes(mut b: http.RouterBuilder, first: u32 = 601) fails { h
     for step in ["cancel", "dismiss", "resend", "contact"] {
         b.add(http.Method.Post, "$group/recipients/{recipient}/$step", first + 6, named_body(WEB_WIRE))?
     }
-    for id in first..first + 7 { b.take_any_tail(id) }
+    for id in first..first + 7 {
+        b.take_any_tail(id)
+        b.share_id(id)
+    }
     if first != 601 { return }
     b.add(http.Method.Post, "/api/openchamber/share-pages/walkthrough", 608, named_body(WEB_WIRE))?
     b.take_any_tail(608)

@@ -311,7 +311,7 @@ priv fn page_archived(req: http.Request) -> Option<bool> {
 }
 
 priv fn page_told(pages: std.sync.Shared<std.sync.Mutex<Pages>>, row: std.json.Value, received: bool) {
-    local_page_events(pages, [page_changed(row, received)])
+    local_page_events(pages, [page_changed(row, received).trim()])
 }
 
 priv fn page_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, received: bool, row: std.json.Value) -> bool
@@ -342,7 +342,7 @@ priv fn page_http(mut req: http.Request, route: u32, config: Access, pages: std.
     if page_native(req, route, config) {
         let event = ""
         let reply = native_account_pages(req, config, mut event)
-        if !event.is_empty() { local_page_events(pages, [event]) }
+        if !event.is_empty() { local_page_events(pages, event.trim().lines()) }
         return reply
     }
     let input = page_parse(std.text.from_utf8_slice(req.body_bytes()) ?? "")
@@ -355,7 +355,7 @@ priv fn page_native_list(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     if !ACCOUNT_IMAGE || !page_online(config) { return [] }
     let event = ""
     let rows = native_page_index(config, mode, mut event)
-    if !event.is_empty() { local_page_events(pages, [event]) }
+    if !event.is_empty() { local_page_events(pages, event.trim().lines()) }
     rows
 }
 
