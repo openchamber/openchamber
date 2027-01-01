@@ -54,7 +54,7 @@ test "a queued goal is saved before its message, sent once and then carried on w
             defer writer_close(move lock)
             let queue = goal_queued(held,r#"{"tokenBudget":300}"#)
             defer queue.release_mutex()
-            assert(goal_deliver(held,core,pages,queue,1000) == ["model","goal","synthetic","prompt"])
+            assert goal_deliver(held,core,pages,queue,1000) == ["model","goal","synthetic","prompt"]
             assert(goal_waiting(queue) == 0 && goal_redeliver(held,core,pages,queue).is_empty())
             let goal = goal_now(core)
             assert(goal.id != "g" && goal.status == "active" && goal.turns == 0 && goal.used == 0 && goal.streak == 0 && goal.budget == .Some(300))
@@ -81,7 +81,7 @@ test "a repeated delivery keeps the goal it saved, also when it was paused since
             let queue = goal_queued(held,r#"{"objective":"Ship the plan","tokenBudget":null}"#)
             defer queue.release_mutex()
             core.with { mut s => s.prompt_status = 400 }
-            assert(goal_deliver(held,core,pages,queue,1000) == ["model","goal","synthetic","prompt"])
+            assert goal_deliver(held,core,pages,queue,1000) == ["model","goal","synthetic","prompt"]
             let first = goal_now(core)
             assert(goal_waiting(queue) == 1 && ocgoals.Store.new(config.profile.path).resolve(GOAL_ID,first) == "Ship the plan")
             core.with { mut s =>
@@ -110,7 +110,7 @@ test "a goal that cannot be carried on or saved leaves its message in the queue"
             let queue = goal_queued(held,r#"{"tokenBudget":null}"#)
             defer queue.release_mutex()
             core.with { mut s => s.patch_status = 500 }
-            assert(goal_deliver(held,core,pages,queue,1000) == ["model","goal"])
+            assert goal_deliver(held,core,pages,queue,1000) == ["model","goal"]
             assert(goal_waiting(queue) == 1 && goal_now(core).id.is_empty() && goal_sent(core).0 == 0)
         }?
     }

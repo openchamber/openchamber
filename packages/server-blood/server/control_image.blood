@@ -43,12 +43,7 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
     }
     if (!dir.is_empty() && dir != config.root && !(timed && timer_directory(config,dir))) || (!call.directory.is_empty() && call.directory != config.root) ||
         (!local_timer && !(call.input.get("target") ?? .Null).is_null()) { return call_error(call, 403, "Directory not authorized") }
-    let folder_write = meta.route_id == 182 && (call.action == "folder.create" || call.action == "folder.move")
-    if folder_write {
-        if folder_validation(call, dir, project) is .Some(error) { return error }
-    } else if !dir.is_empty() && !project.is_empty() {
-        return call_error(call, 400, if call.action == "folder.list" { "Provide either projectId or directory, not both" } else { "Provide only one of projectId or directory" })
-    }
+    if !dir.is_empty() && !project.is_empty() { return call_error(call, 400, "Provide only one of projectId or directory") }
     if call.caller is .Hub(_) && call.action == "lead.board" {
         return call_error(call, 400, "lead.board shows the work of the session that calls it, so it needs a calling session")
     }
@@ -65,11 +60,6 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
             if reply.status != 200 { return call_error(call,reply.status,reply.body.as_str() ?? "Lead unavailable") }
             return call_data(call,reply.body.clone())
         }
-    }
-    if meta.route_id == 182 && call.action == "session.archive" {
-        let step = ocsession.start(ocsession.Input { op: .OwnArchive, directory: config.root.clone(), body: call.input.encode(), now: machine_time() })
-        let .Done(reply) = step else { return call_error(call, 403, "Session unavailable.") }
-        return json(reply.status, reply.body.clone())
     }
     if meta.route_id == 182 && call.action.starts_with("workflow.") {
         return call_error(call, 400, "Workflow actions need the calling session")
@@ -128,17 +118,12 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
         if refusal(config, config.root, false) is .Some(answer) { return answer }
         return chat_viewer(call, pages, meta)
     }
-    let reads: Vec<str> = ["projects.list", "models.list", "folder.list", "session.status", "session.list"]
+    let reads: Vec<str> = ["projects.list", "models.list"]
     if meta.route_id == 182 { reads.push("models.search") }
     let usage = meta.route_id == 182 && call.action == "usage.read"
     let browser = call.action.starts_with("browser.") && meta.route_id == 182
     let image = call.action == "image.generate" && meta.route_id == 182
-    if meta.route_id == 182 { reads.push("session.messages") }
-    let session_meta = meta.route_id == 182 && (call.action == "session.track" || call.action == "session.markDone" ||
-        call.action == "session.link" || call.action == "session.unlink")
-    let session_write = meta.route_id == 182 && (call.action == "work.name" || call.action == "session.create" || call.action == "session.send" ||
-        call.action == "session.fork" || call.action == "session.moveToWorktree")
-    if !session_write && !usage && !session_meta && !schedule && !folder_write && !image && !browser && !reads.contains(call.action) {
+    if !usage && !schedule && !image && !browser && !reads.contains(call.action) {
         return call_error(call, 501, "Action unavailable on this server: ${call.action}")
     }
     if !valid_profile(config) { return call_error(call, 503, "Private profile unavailable") }
@@ -173,42 +158,10 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
     }
     if usage { return control_usage(call, config, pages, meta, quota, reader) }
     let result = std.json.object()
-    if session_write {
-        let raw = std.json.Value.parse_bytes(req.body_bytes()) ?? return call_error(call,400,"Invalid request body")
-        if !answer_unique(raw) || req.query().len != 0 { return call_error(call,400,"Invalid request body") }
-        if call.action == "session.fork" {
-            return control_fork_request(req,call,config,meta,pages,doc,metadata,session_work)
-        }
-        return metadata.with { mut _guard =>
-            session_work.with { mut owner =>
-                match call.action {
-                    "work.name" => control_work_name(req,call,config,meta,pages,mut owner,home,repo),
-                    "session.moveToWorktree" => control_session_move(req,call,config,meta,pages,doc,mut owner,home,repo),
-                    "session.create" if ACCOUNT_IMAGE && session_tree_request(call.input) =>
-                        session_tree_create(req,call,config,meta,pages,doc,mut owner,home,repo),
-                    _ => control_session_submit(req,call,config,meta,pages,doc,mut owner),
-                }
-            }
-        }
-    }
-    if session_meta {
-        return metadata.with { mut _guard =>
-            session_work.with { mut owner => control_session_meta(req, call, config, meta, pages, doc, mut owner) }
-        }
-    }
-    if folder_write { return write_folder(call, meta, config, pages, writes, queue) }
     if image { return model_image(call,config,doc,meta,pages,reader) }
-    if call.action == "projects.list" { result.push("projects", projects) }
-    else if call.action == "models.list" { return call_data(call, model_preferences(doc)) }
-    else if call.action == "models.search" { return search_catalog(call, config, doc, pages, meta) }
-    else if call.action == "folder.list" {
-        if dir.is_empty() && project.is_empty() && call.directory.is_empty() { return call_error(call, 400, "directory or projectId is required") }
-        return call_folders(call, config)
-    } else if call.action == "session.list" {
-        return call_sessions(req, call, meta, config, pages, doc, reader)
-    } else if call.action == "session.messages" {
-        return call_messages(call, meta, config, pages)
-    } else { return call_status(call, meta, config, pages) }
+    if call.action == "models.list" { return call_data(call, model_preferences(doc)) }
+    if call.action == "models.search" { return search_catalog(call, config, doc, pages, meta) }
+    result.push("projects", projects)
     call_data(call, result.finish())
 }
 

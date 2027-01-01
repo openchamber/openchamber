@@ -138,6 +138,13 @@ pub fn Reviews.pending(s: Reviews) -> bool {
     false
 }
 
+/// The chats whose queue waits for the end of a review.
+pub fn Reviews.held(s: Reviews) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for slot in s.slots { if slot.run.status == "running" { let _ = out.insert(slot.run.originalSessionID.clone()) } }
+    out
+}
+
 // A queued turn can be read after its review has already ended.
 pub fn Reviews.notice_coverage(s: Reviews) -> Map<str,u64> {
     let coverage: Map<str,u64> = Map.new()

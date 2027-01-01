@@ -142,6 +142,15 @@ priv fn dispatch_replay(config: Access) -> bool
     replay_results(config, Map.new(), { _owner, _old, _next => false }) { _post, _target => .Some(false) }
 }
 
+priv fn status_reminder(entry: ocdispatch.Pending, id: str) -> str {
+    let parent = if entry.remote is .Some(remote) { remote.session.clone() } else { entry.parent.clone() }
+    squad_fields([("id",.Str(id.clone())),
+        ("text",.Str("You ended your turn without a status. Call openchamber_report with state done, waiting, needs-decision or failed, then end your turn. Without a status your owner will see that you stopped without a result.")),
+        ("description",.Str("Status check")),
+        ("metadata",squad_fields([("source",.Str("openchamber-check-in")),("reason",.Str("no-status")),("parentSessionID",.Str(parent))])),
+        ("delivery",.Str("steer")),("resume",.Bool(true))]).encode()
+}
+
 priv fn dispatch_owner(config: Access, entry: ocdispatch.Pending) -> Option<DispatchSession>
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
     if entry.remote.is_none() { return dispatch_session(config, entry.parent) }
@@ -322,6 +331,13 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
         let post = owner.file.journal.tick(live)
         // tick can fold several baselines even without a new idle record.
         if !save_results(mut owner, config) { return false }
+        if owner.file.journal.reminder(entry.parent,entry.child) is .Some(id) && dispatch_allowed(config) {
+            let asked = execute(config,"/api/session/${entry.child}/synthetic",.Some(status_reminder(entry,id)))
+            if asked is .Some(reply) && (reply.status == 404 || reply.status == 409 || (reply.status >= 200 && reply.status < 300)) {
+                owner.file.journal.reminder_sent(entry.parent,entry.child,id)
+                if !save_results(mut owner, config) { return false }
+            }
+        }
         let .Some(outgoing) = post else { continue }
         let end_notice = (entry.watch_end || live.at_cursor) && outgoing.turn == entry.cursor
         if (!end_notice && (!found || outgoing.turn != live.turn)) || outgoing.parent != entry.parent || outgoing.child != entry.child { continue }

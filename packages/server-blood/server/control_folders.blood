@@ -27,33 +27,6 @@ priv fn folder_validation(call: occaller.Call, dir: str, project: str) -> Option
     .None
 }
 
-priv fn write_folder(call: occaller.Call, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ModelCollation } {
-    // Control has no caller session. Only an explicit, visible session in the authorized root can be filed.
-    let id = if call.action == "folder.move" { context_trim(field_text(call.input, "sessionId")) } else { "" }
-    if call.action == "folder.move" {
-        if id.is_empty() {
-            return call_error(call, 400, "sessionId is required to move a session in the project root; pass a worktree directory to move a worktree")
-        }
-        if !safe_id(id) || pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) {
-            return call_error(call, 404, "Session not found: $id")
-        }
-        let session = history_session(config, id)
-        if session.status == 404 { return call_error(call, 404, "Session not found: $id") }
-        if session.status != 200 { return call_error(call, 503, "Session unavailable") }
-    }
-    // Serialize lookup and apply together with /api/session-folders, after the upstream read.
-    writes.with { mut _guard =>
-        if !call_live(pages, meta) { return problem(401, "Unauthorized") }
-        if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-        if refusal(config, config.root, false) is .Some(answer) { return answer }
-        if !id.is_empty() && pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) {
-            return call_error(call, 404, "Session not found: $id")
-        }
-        queue.with_mutex { mut q => folder_commit(call, config.profile.path, config.root, id, mut q) }
-    }
-}
-
 priv fn folder_commit(call: occaller.Call, profile: str, root: str, session: str, mut q: QueueOwner, tree: str = "", gone: str = "") -> http.Response
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ModelCollation } {
     let creating = call.action == "folder.create"

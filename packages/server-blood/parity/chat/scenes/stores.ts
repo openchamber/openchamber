@@ -79,6 +79,12 @@ const goalMeta = (id: string, status: string, objective = 'Ship it'): Json => ({
   openchamber: { goal: { id, status, objective } },
 });
 
+const worked: Json = { id: 'msg_scene00000001', type: 'assistant', model: { providerID: 'stub', id: 'alpha' }, content: [{ type: 'text', text: 'I began.' }],
+  tokens: { input: 500, output: 20, reasoning: 0, cache: { read: 0, write: 0 } }, finish: 'stop', time: { created: 1700000001000, completed: 1700000002000 } };
+const setGoal = (more: Record<string, Json> = {}): Ask => send('POST', `/api/openchamber/sessions/${S}/metadata`,
+  { patch: { openchamber: { goal: { id: 'goal-run-1', status: 'active', objective: 'Ship it', createdAt: 1700000000000, updatedAt: 1700000000000, turnsUsed: 0, tokensUsed: 0, ...more } } } });
+const goalNow: Ask = get(`/api/openchamber/sessions/${S}/metadata`);
+
 const syncPath = '/api/session-knowledge/sync';
 const pinPath = '/api/session-knowledge/pin';
 const summaryPath = (query = ''): string => `/api/session-knowledge/summary${query}`;
@@ -465,7 +471,7 @@ const todoScenes: Scene[] = [
   { id: 'todos-event-list-and-updates', chats: [chat(S)], steps: [
     ...toolSteps('call-1', [todo('A'), todo('B', 'in_progress')]),
     { sleep: 1100 }, get(todosPath()), get(todosPath()),
-    ...toolSteps('call-2', [{ content: '', status: 'completed' }, todo('C', 'weird'), todo('D', 'completed')]),
+    ...toolSteps('call-2', [{ content: '', status: 'completed' }, todo('C', 'weird'), todo('D', 'completed'), todo('E', 'cancelled'), todo('F', 'in_progress')]),
     { sleep: 1100 }, get(todosPath()),
     emit('session.tool.input.started', { sessionID: S, id: 'call-3', name: 'todowrite' }),
     emit('session.tool.failed', { sessionID: S, id: 'call-3' }),
@@ -615,6 +621,18 @@ const goalScenes: Scene[] = [
     get(goalPath()), get(goalPath()),
     goalPut({ content: 'Small' }),
     get(goalPath()), del(goalPath()), get(goalPath()),
+  ] },
+  // The goal runs on its own after every turn until somebody stops it. No model checks the answer here.
+  ...[dir, '/p/other'].map((folder): Scene => ({ id: folder === dir ? 'goals-run-and-stop' : 'goals-run-elsewhere', chats: [chat(S, { directory: folder }, [worked])], steps: [
+    setGoal(), { sleep: 4200 }, goalNow,
+    { opencode: { do: 'end', id: S, outcome: 'interrupted', reason: 'user' } }, { sleep: 4200 }, goalNow,
+    setGoal({ status: 'active', statusReason: 'resumed' }), { sleep: 1500 }, goalNow,
+    { opencode: { do: 'end', id: S, text: 'One part is done.' } }, { sleep: 4200 }, goalNow,
+  ] })),
+  { id: 'goals-budget-runs-out', chats: [chat(S, {}, [worked])], steps: [setGoal({ tokenBudget: 100 }), { sleep: 4200 }, goalNow] },
+  { id: 'goals-pause-and-archive', chats: [chat(S, {}, [worked])], steps: [
+    setGoal(), { sleep: 1000 }, setGoal({ status: 'paused' }), { sleep: 4200 }, goalNow,
+    setGoal({ status: 'active' }), { sleep: 1000 }, send('POST', '/api/openchamber/sessions/archive', { ids: [S] }), { sleep: 4200 }, goalNow,
   ] },
   { id: 'goals-concurrent', steps: [
     goalPut({ content: 'Start' }), get(goalPath()),

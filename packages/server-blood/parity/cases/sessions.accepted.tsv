@@ -1,0 +1,18 @@
+# Deliberate differences of the sessions group: <scene> <tab> <difference>, as chat/run.ts prints them.
+# drafts-bad-store: a damaged drafts file gets a fixed message; the old one repeats the parser text of V8
+drafts-bad-store	1 GET /api/session-drafts answer.error: Expected property name or '}' in JSON at position 1 (line 1 column 2) -> Session drafts unavailable
+drafts-bad-store	2 PUT /api/session-drafts/d1 answer.error: Expected property name or '}' in JSON at position 1 (line 1 column 2) -> Session drafts unavailable
+drafts-bad-store	3 DELETE /api/session-drafts/d1 answer.error: Expected property name or '}' in JSON at position 1 (line 1 column 2) -> Session drafts unavailable
+drafts-bad-store	4 GET /api/session-drafts/d1/attachments/a1 answer.error: Expected property name or '}' in JSON at position 1 (line 1 column 2) -> Session drafts unavailable
+# queue-callers: a broken body without sign-in is refused before it is read
+queue-callers	13 POST /api/message-queue/sessions/ses_scene0001/items as wrong cookie status: 400 <!DOCTYPE html>⏎<html lang="en">⏎<head>⏎<meta charset="utf-8">⏎<title>Error</title>⏎</head>⏎<body>⏎<pre>Bad Request</pre>⏎</body>⏎</html>⏎ -> 401 Authentication required
+queue-callers	43 POST /api/message-queue/sessions/ses_scene0001/items as revoked status: 400 <!DOCTYPE html>⏎<html lang="en">⏎<head>⏎<meta charset="utf-8">⏎<title>Error</title>⏎</head>⏎<body>⏎<pre>Bad Request</pre>⏎</body>⏎</html>⏎ -> 401 Authentication required
+queue-callers	7 POST /api/message-queue/sessions/ses_scene0001/items as none status: 400 <!DOCTYPE html>⏎<html lang="en">⏎<head>⏎<meta charset="utf-8">⏎<title>Error</title>⏎</head>⏎<body>⏎<pre>Bad Request</pre>⏎</body>⏎</html>⏎ -> 401 Authentication required
+# queue-refused-by-opencode: the same
+queue-refused-by-opencode	3 wait for /agent file message-queue.json: nothing -> {"revision":"<now>","sessions":{"ses_scene0001":{"directory":"/p/project","items":[{"attachments":[],"content":"Try me","context":[],"createdAt":"<now>","id":"<queued 1>","sendConfig":{"agent":"build","modelID":"alpha","providerID":"stub"},"text":"Try me"}]}},"version":1}
+# queue-retries-after-a-failure: a prompt on its way is taken out of the shared queue file, so an old server after a crash does not send it twice
+queue-retries-after-a-failure	3 wait for /prompt file message-queue.json: nothing -> {"revision":"<now>","sessions":{},"version":1}
+# queue-sends-everything-it-holds: the same
+queue-sends-everything-it-holds	21 OpenCode: end file message-queue.json: nothing -> {"revision":"<now>","sessions":{},"version":1}
+# queue-slow-send: the same
+queue-slow-send	4 wait for /prompt file message-queue.json: nothing -> {"revision":"<now>","sessions":{},"version":1}

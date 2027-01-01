@@ -72,7 +72,7 @@ export function compare(a: Transcript, b: Transcript): string[] {
   lines('aside', a.aside, b.aside, found);
   // Blood names queued messages itself, so a crash does not send one twice. A name only the old server gave is lost.
   const named = / ((?:\{|.*,))"id":"<msg \d+>",?/;
-  const bare = (line: string) => (/\/prompt(\?\S*)? /.test(line) ? line.replace(named, ' $1') : line);
+  const bare = (line: string) => (/\/(?:prompt|synthetic)(\?\S*)? /.test(line) ? line.replace(named, ' $1') : line);
   const count = (list: string[]) => list.filter((line) => bare(line) !== line).length;
   if (count(a.sent) > count(b.sent)) found.push(`sent: ${count(a.sent)} prompts with an id -> ${count(b.sent)}`);
   lines('sent', a.sent.map(bare), b.sent.map(bare), found);

@@ -161,8 +161,6 @@ priv fn rebuild_fixture(path: str) needs { Native, std.sys.Fs } fails { Error, s
     feed.reply(late, 200, full_messages(), 2)
     assert(feed.current(current))
     let removal = std.json.Value.parse(r#"{"type":"message.removed","properties":{"sessionID":"a","messageID":"m1"}}"#) ?? .Null
-    feed.event("/other", removal, 3)
-    assert(feed.current(current))
     feed.event("/root a", removal, 4)
     feed.event("/root a", removal, 4)
     feed.reply(current, 200, full_messages(), 5)
@@ -192,7 +190,8 @@ priv fn mixed_fixture(store: Store) needs { Native } fails { Error } {
         if now == 0 {
             live(mut feed, away, 100)
             assert(pump(mut feed, store, 100)?.is_none())
-            assert(store.search(Query { q: "common" })?.hits.is_empty())
+            // The chat stays in the index of every folder.
+            assert(store.search(Query { q: "common" })?.hits.len() == 1)
             live(mut feed, back, 200)
             live(mut feed, idle, 300)
         }

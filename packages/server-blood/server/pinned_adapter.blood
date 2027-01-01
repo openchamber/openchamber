@@ -87,7 +87,7 @@ priv fn context_available(config: Access, id: str) -> bool needs { std.sys.Fs, s
     !lock.file.fork_pending && !lock.file.quarantined.contains(id)
 }
 
-priv layer SessionContext(config: Access, session: str):
+priv layer SessionContext(config: Access, session: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>):
     ContextStore needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native } {
     fn read(path: str) -> Option<std.json.Value> {
         if !dispatch_allowed(config) { return .None }
@@ -146,14 +146,12 @@ priv layer SessionContext(config: Access, session: str):
         let .Some(message) = context_reserve(config, session, summary, text) else { return ContextReceipt {} }
         if !dispatch_allowed(config) { return ContextReceipt {} }
         let send = "{\"id\":\"$message\",\"text\":${std.json.encode(text)},\"resume\":false}"
-        let .Some(reply) = queue_fetch(config, path, .Some(move send)) else { return ContextReceipt {} }
+        let .Some(reply) = queue_fetch(config, "$path?directory=${encoded_root(config)}", .Some(move send)) else { return ContextReceipt {} }
         ContextReceipt { status: reply.status, mime: reply.headers.get("content-type") ?? "" }
     }
     fn merge(id: str, patch: std.json.Value) -> bool {
         if session != id || !dispatch_allowed(config) { return false }
-        let input = ocsession.Input { op: .SetMetadata, id: id.clone(), directory: config.root.clone(),
-            body: "{\"patch\":${patch.encode()}}", now: machine_time() }
-        work_apply(config, input, .Null).status == 200
+        (try marks_change(config, pages, id, config.root, false, { _old => patch.clone() })).is_ok()
     }
 }
 
@@ -175,7 +173,7 @@ priv fn context_enqueue(mut q: QueueOwner, payload: std.json.Value) {
     if work_id(id) { context_add(mut q.context_jobs, id) }
 }
 
-priv fn context_loop(launch: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+priv fn context_loop(launch: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
     needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let config = launch.clone()
     if config.session_work_root.path.is_empty() { config.session_work_root = launch.automation_root.clone() }
@@ -192,7 +190,7 @@ priv fn context_loop(launch: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
                 if !dispatch_allowed(config) { break }
                 let scope = context_scope(config, row.session)
                 if scope.root != row.root { continue }
-                provide { SessionContext(scope, row.session) } { context_restore(row.session, mut pending, true) }
+                provide { SessionContext(scope, row.session, pages) } { context_restore(row.session, mut pending, true) }
             }
         }
         while !queue.with_mutex({ mut q => q.stopped }) {
@@ -212,7 +210,7 @@ priv fn context_loop(launch: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
             let job = queue.with_mutex { mut q => context_take(mut q.context_jobs) }
             if job is .Some(id) {
                 let scope = context_scope(config, id)
-                provide { SessionContext(scope, id) } { context_restore(id, mut pending) }
+                provide { SessionContext(scope, id, pages) } { context_restore(id, mut pending) }
                 queue.with_mutex { mut q => context_finish(mut q.context_jobs, id) }
             } else {
                 bells_rest(bells,.Context,!queue.with_mutex({ mut q => context_calls(config,q) }),50000000)

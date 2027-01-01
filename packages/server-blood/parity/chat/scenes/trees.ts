@@ -54,6 +54,8 @@ export const scenes: Scene[] = [
     create({ directory: '{{tree}}', prompt: 'Hello' }, { keep: { id: 'sessionId' } }), ctl('work.name', { sessionId: '{{id}}', title: 'Login timeout' }), ctl('work.name', { sessionId: '{{id}}', title: 'Login timeout', branch: 'bad..name' }), ctl('work.name', { sessionId: '{{id}}', title: 'Login timeout', branch: 'main' }),
     ctl('work.name', { sessionId: '{{id}}', title: 'Login timeout', branch: 'fix/login-timeout' }), ctl('work.name', { sessionId: '{{id}}', title: 'Login again', branch: 'fix/again' }), ...look,
   ]),
+  scene('trees-follow-a-renamed-chat', [move({ worktree: 'moved', branch: 'feature/a' }, tree), ctl('work.name', { sessionId: S, title: 'Login timeout' }), { method: 'PATCH', path: `/api/session/${S}`, body: { title: 'Renamed chat' } }, { sleep: 1500 }, ...look]),
+  scene('trees-keep-a-name-after-a-rename', [move({ worktree: 'moved', branch: 'feature/a' }, tree), ctl('work.name', { sessionId: S, title: 'Login timeout' }), { method: 'PUT', path: '/api/git/worktrees/title?directory={{tree}}', body: { title: 'Mine', by: 'user' } }, { method: 'PATCH', path: `/api/session/${S}`, body: { title: 'Renamed chat' } }, { sleep: 1500 }, ...look]),
   scene('trees-name-after-the-user', [move({ worktree: 'moved', branch: 'feature/a' }, tree), { method: 'PUT', path: '/api/git/worktrees/title?directory={{tree}}', body: { title: 'Mine', by: 'user' } }, ctl('work.name', { sessionId: S, title: 'Agent', branch: 'x' }), ...look]),
   scene('trees-name-a-lead', [ctl('work.name', { sessionId: S, title: 'New name' }), ctl('work.name', { sessionId: S, title: 'New name' })], { chats: [chat(S, { metadata: { openchamber: { lead: { at: 1700000000000 } } } })] }),
   scene('trees-name-a-lead-named-by-the-user', [ctl('work.name', { sessionId: S, title: 'New name' })], { chats: [chat(S, { metadata: { openchamber: { lead: { at: 1700000000000 }, workTitle: { title: 'Scene', by: 'user' } } } })] }),
@@ -82,6 +84,9 @@ const far = { sessionId: 'ses_remote01', chosenByAuto: true };
 const hub = (action: string, input: Json, more: Partial<Ask> = {}) => ctl(action, input, { as: 'hub', ...more });
 const mine = { keep: { id: 'sessionId' } };
 scenes.push(
+  // The owner of this computer closed it to agents of the other one.
+  scene('hub-turned-off-by-the-owner', [hub('models.list', {}), { path: '/api/client-auth/clients', keep: { hubClient: 'clients.0.id' }, aside: true },
+    { method: 'PATCH', path: '/api/client-auth/clients/{{hubClient}}', body: { agentsOff: true }, aside: true }, hub('models.list', {}), { path: '/api/openchamber/node/agent-action', body: { action: 'models.list' }, as: 'hub' }, hub('session.create', { directory: '/p/project', prompt: 'Hello' })]),
   scene('hub-acts-like-the-owner', [
     hub('projects.list', {}), hub('session.list', {}), hub('session.list', { directory: '/p/project' }), hub('session.messages', { sessionId: S }), hub('session.send', { sessionId: S, prompt: 'Hi' }), hub('session.status', { sessionId: S }),
     hub('models.search', { directory: '/p/project' }), hub('folder.list', { directory: '/p/project' }), hub('folder.create', { directory: '/p/project', name: 'Hub' }), hub('knowledge.list', { directory: '/p/project' }), hub('session.fork', { sessionId: S, prompt: 'Go' }),
@@ -89,8 +94,8 @@ scenes.push(
   ]),
   scene('hub-owned-chat', [
     hub('session.create', { directory: '/p/project', title: 'Part', prompt: 'Do a part', remoteOwner: { ...far, authority: 'You decide: all', teamRules: 'Be kind' }, requireSlot: true }, mine),
-    hub('session.status', { sessionId: '{{id}}', remoteOwner: far }), hub('session.status', { sessionId: '{{id}}' }), { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Done' } },
-    hub('session.send', { sessionId: '{{id}}', prompt: 'More', remoteOwner: far }), { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Done again' } }, { sleep: 5000 }, { path: '/api/openchamber/node/outbox', as: 'hub' },
+    hub('session.status', { sessionId: '{{id}}', remoteOwner: far }), hub('session.status', { sessionId: '{{id}}' }), { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Done' } }, { sleep: 1500 },
+    hub('session.send', { sessionId: '{{id}}', prompt: 'More', remoteOwner: far }),
     hub('session.send', { sessionId: '{{id}}', prompt: 'Quietly', remoteOwner: { ...far, returnResult: false } }), hub('session.send', { sessionId: '{{id}}', prompt: 'Not mine', remoteOwner: { sessionId: 'ses_other001' } }),
     hub('session.send', { sessionId: '{{id}}', remoteOwner: { ...far, teamRules: 'New', rulesOnly: true } }), hub('session.send', { sessionId: '{{id}}', prompt: 'Loose', remoteOwner: { sessionId: 'ses_other001', returnResult: false } }),
     hub('session.stop', { sessionId: '{{id}}' }), hub('session.stop', { sessionId: '{{id}}', remoteOwner: far }), hub('session.archive', { sessionId: '{{id}}' }), { path: `/api/openchamber/sessions/{{id}}/metadata` },

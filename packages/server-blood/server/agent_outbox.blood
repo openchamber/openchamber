@@ -108,7 +108,7 @@ priv struct RemoteWatch {
 
 // Read a child's history when its turn ends. The slow pass recovers an end
 // this server did not see, and finishes the holds that depend on time.
-priv fn remote_pass(config: Access, mut watch: RemoteWatch)
+priv fn remote_pass(config: Access, mut watch: RemoteWatch, ended: Set<str> = Set.new())
     needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
     let now = machine_time()
     let slow = now >= watch.due
@@ -124,7 +124,7 @@ priv fn remote_pass(config: Access, mut watch: RemoteWatch)
             if entry.remote.is_none() { continue }
             if active.is_null() { active = dispatch_active(scope) ?? break }
             if active.get_view(entry.child).is_some() { let _ = busy.insert(entry.child.clone()) }
-            if slow || (watch.busy.contains(entry.child) && !busy.contains(entry.child)) { let _ = keys.insert(entry.parent.clone()) }
+            if slow || ended.contains(entry.child) || (watch.busy.contains(entry.child) && !busy.contains(entry.child)) { let _ = keys.insert(entry.parent.clone()) }
         }
         for key in keys.items_view() {
             let owned = scope.clone()

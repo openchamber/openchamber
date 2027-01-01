@@ -363,6 +363,18 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
             pages.with_mutex { mut p => p.cards_changed = true }
         }
     }
+    let ended = field_text(payload,"type")
+    if ended == "session.execution.succeeded" || ended == "session.execution.failed" || ended == "session.execution.interrupted" {
+        let chat = field_text(queue_value(payload,"data"),"sessionID")
+        pages.with_mutex { mut p =>
+            if p.remote_ended.len() > 500 { p.remote_ended = Set.new() }
+            let _ = p.remote_ended.insert(chat)
+        }
+    }
+    if ended == "session.renamed" {
+        let chat = field_text(queue_value(payload,"data"),"sessionID")
+        pages.with_mutex { mut p => if p.chat_renames.len() < 512 && !p.chat_renames.contains(chat) { p.chat_renames.push(chat) } }
+    }
     if field_text(payload,"type") == "session.moved" {
         pages.with_mutex { mut p => p.usage_moves += 1 }
     }

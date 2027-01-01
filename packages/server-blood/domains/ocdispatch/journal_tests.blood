@@ -84,6 +84,7 @@ test "operator waits survive replay, acknowledgements and a question without lea
     live.now = 50
     live.running = ["session ses_nested"]
     live.work_known = true
+    reminded_before(mut restart)
     assert(restart.tick(live).is_none())
     let .Some(saved) = Journal.decode(restart.encode()) else { assert(false); return }
     let .Some(held) = saved.standing("ses_owner",members) else { assert(false); return }
@@ -120,6 +121,7 @@ test "a live background job holds the answer until a full quiet interval after r
     let live = Live { child: "ses_worker", parent: "ses_owner", owner: "ses_owner", allowed: true, idle: true,
         previous: "", turn: "a", outcome: "succeeded", answer: "answer", message: "msg_a", work_known: true, now: 50 }
     live.running = ["shell: build"]
+    reminded_before(mut journal)
     assert(journal.tick(live).is_none())
     let .Some(saved) = Journal.decode(journal.encode()) else { assert(false); return }
     live.running = []
@@ -169,6 +171,7 @@ test "adopting two pending sends retains the unacknowledged message and later tu
     let .Some(retry) = restart.tick(live) else { assert(false); return }
     assert(retry.json == first.json && restart.pending().len() == 1)
     assert(restart.ack(retry,409))
+    reminded_before(mut restart)
     let .Some(second) = restart.tick(live) else { assert(false); return }
     assert(second.turn == "b" && second.message != first.message)
     assert(restart.ack(second,200) && restart.tick(live).is_none())
@@ -212,6 +215,7 @@ test "a single requested answer is marked, a follower's turn is not" {
     for (owner,outcome,marked) in [("","succeeded",true),("","failed",false),("p","succeeded",false)] {
         let j = Journal.new()
         assert(j.register(once,receipt).status == 200)
+        reminded_before(mut j)
         let live = Live { child: "c", parent: "p", owner: owner.clone(), allowed: true, idle: true, previous: "", turn: "a",
             outcome: outcome.clone(), answer: "first", message: "msg_000000000001AAAAAAAAAAAAAA" }
         let .Some(post) = j.tick(live) else { assert(false); return }
@@ -254,4 +258,37 @@ test "a held answer goes out once with the turn its command woke, keeping recove
     let post = held.tick(next) ?? fail std.NotFound {}
     assert(post.turn == "b" && post.json.contains("Status: done") && held.ack(post,200))
     assert(held.pending()[0].provider.is_none())
+}
+
+// Its owner already got an answer without a status after one reminder.
+priv fn reminded_before(mut journal: Journal) {
+    for row in mut journal.entries {
+        let state = new_standing()
+        if row.standing is .Some(old) { state = old.clone() }
+        state.unreported = true
+        row.standing = .Some(move state)
+    }
+}
+
+test "a turn without a status gets one reminder, and its answer goes out with the next turn" {
+    let journal = Journal.new()
+    assert(journal.follow_remote(Remote { hub:"hub",label:"Desk",session:"ses_owner" },"c","",true))
+    let parent = journal.pending()[0].parent.clone()
+    let live = Live { child:"c",parent:parent.clone(),owner:parent.clone(),allowed:true,idle:true,previous:"",turn:"a",outcome:"succeeded",answer:"One",message:"msg_a",work_known:true,now:50 }
+    assert(journal.tick(live).is_none() && journal.reminder(parent,"c") == .Some("msg_a") && journal.pending()[0].held)
+    live.message = "msg_b"
+    let saved = Journal.decode(journal.encode()) ?? fail std.NotFound {}
+    assert(saved.tick(live).is_none() && saved.reminder(parent,"c") == .Some("msg_a"))
+    saved.reminder_sent(parent,"c","msg_a")
+    assert(saved.tick(live).is_none() && saved.reminder(parent,"c").is_none())
+    live.turn = "b"
+    live.folded = true
+    live.answer = "One\n\nTwo"
+    let post = saved.tick(live) ?? fail std.NotFound {}
+    assert(post.json.contains("One") && post.json.contains("Two") && saved.ack(post,200))
+    live.previous = "b"
+    live.turn = "c"
+    live.message = "msg_c"
+    live.folded = false
+    assert(saved.tick(live).is_some() && saved.reminder(parent,"c").is_none())
 }

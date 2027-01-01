@@ -451,3 +451,44 @@ priv fn trees_placeholder(folder: str) -> str needs { SessionTrees } {
     let pushed = SessionTrees.git(folder, ["for-each-ref", "--format=%(refname)", "refs/remotes/*/$branch"])
     if pushed.code != 0 || !pushed.out.trim().is_empty() { "" } else { branch }
 }
+
+// A worktree an agent named after its chat goes on carrying the name of that
+// chat. A name the person gave it, or changed since, stays.
+priv fn rename_follow(config: Access, id: str) needs { SessionTrees, http.Client, std.sys.Fs } {
+    let chat = service_session(config, id) catch { ServiceStop { .. } => return }
+    let title = service_text(chat, "title")
+    let folder = service_text(queue_value(chat, "location"), "directory")
+    if title.trim().is_empty() || folder.is_empty() { return }
+    let lines = trees_line(folder, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--abbrev-ref", "HEAD"]).split("\n")
+    if lines.len() != 3 || lines[0] == lines[1] || lines[2] == "HEAD" { return }
+    let branch = lines[2].clone()
+    let linked = trees_line(folder, ["config", "--get", "branch.$branch.openchamberTitleSession"])
+    let current = trees_line(folder, ["config", "--get", "branch.$branch.description"])
+    if current.is_empty() || linked != "$id $current" { return }
+    let body = std.json.object()
+    body.push("title", .Str(title))
+    body.push("by", .Str("agent"))
+    body.push("session", .Str(id.clone()))
+    let _ = SessionTrees.ask(274, folder, body.finish())
+}
+
+priv fn rename_one(config: Access, env: std.sys.EnvMap, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    repo: std.sync.Mutex<RepoOwner>, id: str)
+    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    provide { LiveTrees(config, config.options.home, env.clone(), meta, pages, repo) } { rename_follow(config, id) }
+}
+
+priv fn rename_loop(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    bells: std.sync.Shared<Bells>)
+    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let repo: std.sync.Mutex<RepoOwner> = std.sync.Mutex.new(RepoOwner {})
+    defer { let _ = std.sync.Mutex.into_inner(move repo) }
+    let meta = http.RequestMeta { request_id: 1, conn_id: http.ConnId { slot: 1, gen: 1 }, route_id: 274 }
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        let ids = pages.with_mutex { mut p => std.mem.replace(mut p.chat_renames, []) }
+        for id in ids { rename_one(config, env, meta, pages, repo, id) }
+        bells_rest(bells, .Renames, true, 25000000)
+    }
+}

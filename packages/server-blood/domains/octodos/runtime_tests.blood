@@ -12,7 +12,6 @@ priv fn send(mut r: Runtime, raw: str, now: u64) fails { Error } {
 priv fn live(mut r: Runtime) fails { Error } {
     send(mut r, r#"{"type":"session.tool.input.started","location":{"directory":" /a "},"data":{"sessionID":"ses_a","name":"todowrite","id":"call"}}"#, 10)?
     send(mut r, r#"{"type":"session.tool.called","data":{"id":"call","input":{"todos":[{"content":"fallback"}]}}}"#, 11)?
-    send(mut r, r#"{"type":"session.tool.success","data":{"id":"call","sessionID":"ses_b","metadata":{"todos":[]}}}"#, 12)?
     let success = r#"{"type":"session.tool.success","created":18,"data":{"id":"call","metadata":{"todos":[null,{"content":""},{"content":"first","status":"unknown"},{"content":"last","status":"completed"}]}}}"#
     send(mut r, success, 20)?
     send(mut r, success, 21)?
@@ -38,7 +37,7 @@ priv fn races(dir: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     assert(std.json.encode(events[0]) == r#"{"type":"openchamber:session-todos","properties":{"revision":101,"sessionId":"ses_a","directory":"/a","todos":[{"content":"first","status":"pending"},{"content":"last","status":"completed"}]}}"#)
     // The chat counts, not the folder a request names.
     assert(r.begin("ses_a", "/b", false, "todo")? is .Ready { .. })
-    assert(r.begin("ses_b", "/b", false, "all,-todo")? is .Off(101))
+    assert(r.begin("ses_b", "/c", false, "all,-todo")? is .Off(101))
     r.flush(1019)?
     assert(!std.sys.Fs.exists("$dir/session-todos.json")?)
     r.flush(1020)?

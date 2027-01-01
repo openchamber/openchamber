@@ -109,9 +109,21 @@ priv fn review_apply(meta: http.RequestMeta, config: Access, pages: std.sync.Sha
     json(result.status, move result.body)
 }
 
-priv fn review_restore_coverage(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, store: ocgoals.Reviews) {
+priv fn review_restore_coverage(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, store: ocgoals.Reviews) needs { std.sys.Clock } {
     let coverage = store.notice_coverage()
-    queue.with_mutex { mut q => q.agent.review_through = coverage.clone() }
+    queue.with_mutex { mut q =>
+        q.agent.review_through = coverage.clone()
+        review_hold(mut q, store)
+    }
+}
+
+// Messages queued for a chat under review wait until the review ends.
+priv fn review_hold(mut q: QueueOwner, store: ocgoals.Reviews) needs { std.sys.Clock } {
+    let held = store.held()
+    let over: Vec<str> = []
+    for id in q.holds.items_view() { if !held.contains(id) { over.push(id.clone()) } }
+    for id in over { queue_hold(mut q, id, false) }
+    for id in held.items_view() { if !q.holds.contains(id) { queue_hold(mut q, id, true) } }
 }
 
 priv fn review_publish(pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
@@ -121,6 +133,7 @@ priv fn review_publish(pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std
     let coverage = store.notice_coverage()
     queue.with_mutex { mut q =>
         q.agent.review_through = coverage.clone()
+        review_hold(mut q, store)
         for notice in notices {
             let .Some(status) = notice.ended else { continue }
             if q.stopped || q.agent.turns.len() >= 256 { break }

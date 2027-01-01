@@ -37,7 +37,7 @@ priv fn goal_core_answer(mut s: GoalCoreState, req: http.ClientRequest) -> (u16,
         s.metadata = queue_value(std.json.Value.parse(body) ?? .Null,"metadata").encode()
         return (204,"")
     }
-    if path == "/api/session/$GOAL_ID/prompt" {
+    if path == "/api/session/$GOAL_ID/prompt" || path.starts_with("/api/session/$GOAL_ID/prompt?") {
         s.prompts.push(body.clone())
         s.writes.push("prompt")
         let named = field_text(std.json.Value.parse(body) ?? .Null,"id")

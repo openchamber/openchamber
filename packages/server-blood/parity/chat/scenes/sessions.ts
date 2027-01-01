@@ -350,6 +350,17 @@ export const scenes: Scene[] = [
       post(`/api/openchamber/sessions/${A}/delete-if-archived`, { archivedBefore: 1700000000001 }),
     ],
   },
+  {
+    id: 'sessions-archive-overlay',
+    files: { 'data/sessions-archive.json': { [A]: 1700000000000, [S]: 1700000000000 } },
+    chats: [chat(A), chat(S), fail('^PATCH /api/session/', 2)],
+    steps: [
+      { sleep: 400 },
+      post('/api/openchamber/sessions/archive', archiveBody([A], 1700000000005)),
+      post('/api/openchamber/sessions/unarchive', archiveBody([S])),
+      { look: 'data/sessions-archive.json' },
+    ],
+  },
   roleScene('sessions-roles', [
     get(`/api/openchamber/sessions/${S}/metadata`),
     get(`/api/openchamber/sessions/${S}/metadata`, { as: 'none' }),
@@ -547,6 +558,17 @@ export const scenes: Scene[] = [
       post('/api/auto-review/runs', runBody(T, S)),
       { method: 'DELETE', path: `/api/auto-review/runs/${T}` },
       get('/api/auto-review'),
+    ],
+  },
+  {
+    id: 'review-holds-the-queue',
+    chats: [chat(S), chat(T)],
+    steps: [
+      post('/api/auto-review/runs', runBody(S, T, { handoff: { text: 'Handoff', instructions: 'Instr' } }), { aside: true }), { sleep: 1200 }, get('/api/auto-review'),
+      post(`/api/message-queue/sessions/${S}/items`, { item: { id: 'held-item', createdAt: 1, content: 'Wait for the review', text: 'Wait for the review', send: { kind: 'prompt' } }, directory: '/p/project' }),
+      { sleep: 2500 }, get('/api/message-queue'), get('/api/auto-review'),
+      { method: 'DELETE', path: `/api/auto-review/runs/${S}` },
+      { sleep: 2500 }, get('/api/message-queue'), get('/api/auto-review'),
     ],
   },
   {

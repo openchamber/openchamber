@@ -260,25 +260,6 @@ priv fn work_run(config: Access, input: ocsession.Input, data: std.json.Value, n
     work_error(502, "Invalid session operation")
 }
 
-priv fn check_work_owner(req: http.Request, meta: http.RequestMeta, config: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: SessionWorkOwner, browser: bool = false) -> Option<http.Response>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    // The browser app sends no directory header for a local project. This
-    // server has one project, and work_read compares every session with it.
-    // Admission checked the cookie or the device key, call_live that it still holds.
-    let allowed = if browser { !owner_request(req, config) && req.header("cookie").is_some() != req.header("authorization").is_some() }
-        else { owner_request(req, config) && req.header("cookie").is_none() && directory_present(req) }
-    if !allowed || !valid_profile(config) || !call_live(pages, meta) {
-        return .Some(work_error(403, if browser { "Browser session required" } else { "Owner and directory required" }))
-    }
-    if owner.profile.is_empty() {
-        owner.profile = config.profile.path.clone()
-        owner.upstream = config.upstream
-    }
-    if owner.profile != config.profile.path || owner.upstream != config.upstream { return .Some(work_error(403, "Profile changed")) }
-    .None
-}
-
 priv fn unread_patch(req: http.Request) -> bool {
     let data = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null)
     ((data.get("patch") ?? .Null).get("openchamber") ?? .Null).get_view("markedUnread").is_some()
@@ -317,68 +298,4 @@ priv fn chat_metadata_patch(data: std.json.Value, row: std.json.Value) -> bool {
         if !values.get(i).is_null() || !fork { return false }
     }
     true
-}
-
-priv fn session_work_request(req: http.Request, meta: http.RequestMeta, launch: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: SessionWorkOwner) -> http.Response
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let browser = (meta.route_id == 61 || browser_work_route(meta.route_id)) && browser_work(launch)
-    let config = launch.clone()
-    if browser {
-        config.session_work_root = launch.automation_root.clone()
-        config.related_work = true
-    }
-    if check_work_owner(req,meta,config,pages,mut owner,browser) is .Some(error) { return error }
-    let op: ocsession.Op = match meta.route_id {
-        61 => .SetMetadata,
-        300 => .GetMetadata,
-        301 => .Create,
-        302 => .Delete,
-        303 => .Fork,
-        304 => .Links,
-        305 => .Compare,
-        306 => .Send,
-        307 => .Archive,
-        308 => .Unarchive,
-        _ => return work_error(404, "Not found"),
-    }
-    let id = req.param(0) ?? ""
-    if op != .Create && op != .Archive && op != .Unarchive && !work_id(id) { return work_error(400, "Invalid session") }
-    let body = "{}"
-    if op == .GetMetadata || browser {
-        let .Some(params) = parameters(req) else { return work_error(400, "Invalid query") }
-        for (key, value) in params {
-            if key != "directory" || value != config.root { return work_error(403, "Directory not authorized") }
-        }
-    } else if req.query().len != 0 { return work_error(400, "Invalid query") }
-    if op != .GetMetadata {
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return work_error(415, "Expected application/json")
-        }
-        body = std.text.from_utf8_slice(req.body_bytes()) ?? return work_error(400, "Invalid JSON")
-    }
-    let data = request_body(std.json.Value.parse(body) ?? return work_error(400, "Invalid JSON"))
-    if data.get_view("directory") is .Some(dir) && dir.as_str() != .Some(config.root.clone()) {
-        return work_error(403, "Directory not authorized")
-    }
-    // This host has no takeover service. A metadata edit cannot turn an
-    // ordinary session into a trusted worker, lead or remote-owned session.
-    if op == .Compare {
-        let patch = data.get("patch") ?? .Null
-        if patch.get_view("hidden").is_some() { return work_error(403, "Session visibility is protected") }
-        if patch.get_view("openchamber") is .Some(oc) {
-            if !oc.is_object() { return work_error(403, "Session ownership is protected") }
-            for key in ["kind", "parentID", "authority", "remoteOwner", "lead", "report", "reviewFlow", "movedTo"] {
-                if oc.get_view(key).is_some() { return work_error(403, "Session ownership is protected") }
-            }
-        }
-    }
-    let input = ocsession.Input { op, id, directory: config.root.clone(), body, now: machine_time() }
-    provide { SessionWorkGate(config, meta, pages) } {
-        if !dispatch_allowed(config) { return work_error(403, "Session unavailable.") }
-        let archived: Vec<str> = []
-        let answer = work_run(config, input, data, .Null, mut archived, meta.route_id == 61)
-        for done in archived { shell_order(pages, done) }
-        answer
-    }
 }

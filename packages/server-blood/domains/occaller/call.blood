@@ -174,6 +174,10 @@ priv fn control(node: bool, access: Access, body: std.json.Value, input: std.jso
     }
     let hub = caller is .Hub(_)
     let action = if (body.get("action") ?? .Null) is .Str(name) { name } else { "" }
+    // An owner who turned agents of the other computer off still lets its person work here.
+    if hub && !access.allow_agents && (node || !listed("@user", action)) {
+        return refuse(403, "This machine's owner turned off agent tools and workflows from your computer. Do the work somewhere else, or ask the user.", "refused_by_policy")
+    }
     for tool in ["openchamber_terminal", "openchamber_actions"] {
         if listed(tool, action) { return refuse(403, "$action is available only to agents through the $tool tool", "") }
     }
@@ -202,9 +206,6 @@ priv fn control(node: bool, access: Access, body: std.json.Value, input: std.jso
             || directory == "/nodes" || directory.starts_with("/nodes/") || directory == "/spaces" || directory.starts_with("/spaces/") {
             return refuse(400, "A paired hub can act only on this machine.", "no_transit")
         }
-    }
-    if hub && (peer || action == "session.status" || action == "session.create" || action == "models.search") && action != "usage.read" && !access.allow_agents {
-        return refuse(403, "This machine's owner turned off agent tools and workflows from your computer. Do the work somewhere else, or ask the user.", "refused_by_policy")
     }
     if !listed("@control", action) {
         let name = if action.is_empty() { "missing" } else { action.clone() }

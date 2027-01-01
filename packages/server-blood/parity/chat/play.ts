@@ -17,7 +17,9 @@ export type Ask = { method?: string; path: string; body?: Json; raw?: string; ty
   // Reads of OpenCode that belong to this request. Other reads are background work.
   reads?: string[];
   // Do not wait for the answer. A later `{ answer: name }` step collects it.
-  later?: string };
+  later?: string;
+  // Only prepares the scene. Another group compares this address.
+  aside?: boolean };
 export type Step = Ask
   | { opencode: Control }
   // Waits for a write to OpenCode or an event. The text is a regular expression over `METHOD path body` or the event.
@@ -69,7 +71,7 @@ const freePort = () => new Promise<number>((done) => {
 // Headers and files that say nothing about this group.
 const quietHeaders = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'x-powered-by', 'etag']);
 const quietFiles = [/\.sqlite(-shm|-wal)?$/, /^logs\//, /^run\//, /^bin\//, /^plugins\//, /^opencode\//, /\.lock(\.\d+)?$/, /\.last-good$/, /\.sock$/, /\.tmp-|\.tmp$/, /^runtime-bridge/, /^managed-opencode/,
-  /^projects\//, /^message-queue\.blood/, /^control-uncertain\.json$/, /^dispatch-results\./, /^hub-folders\.blood\.json$/, /^openchamber-(agent-shell|limit)-port\.json$/, /^apns-tokens\.json$/, /^project-identities\.json$/, /^git-credential/, /^git-network-operations\.json$/, /^source-control-audit\.json$/, /^git-worktree-bootstrap\.json$/, /^repository-identities\//, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
+  /^projects\//, /^message-queue\.blood/, /^control-uncertain\.json$/, /^pinned-context-v1\.json$/, /^dispatch-results\./, /^hub-folders\.blood\.json$/, /^openchamber-(agent-shell|limit)-port\.json$/, /^apns-tokens\.json$/, /^project-identities\.json$/, /^git-credential/, /^git-network-operations\.json$/, /^source-control-audit\.json$/, /^git-worktree-bootstrap\.json$/, /^repository-identities\//, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
 
 export class Names {
   private seen = new Map<string, string>();
@@ -305,7 +307,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
         if (step.later) { waiting.set(step.later, ask(step)); await Bun.sleep(60); continue; }
         const one = await ask(step);
         await settle();
-        took.push({ ...one, files: filesNow() });
+        if (!step.aside) took.push({ ...one, files: filesNow() });
       } else if ('opencode' in step) {
         // The old server needs a moment to put the chat in work, and a real turn is never this short.
         if (step.opencode.do === 'end') await Bun.sleep(200);
@@ -361,7 +363,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     if (process.env.PARITY_TIME) console.error(`${scene.id}: start ${(clock[1] as number) - (clock[0] as number)} ms, scene ${Date.now() - (clock[1] as number)} ms`);
     const tidy = (line: string) => JSON.stringify(names.value(parse(line)));
     // Background writers announce themselves when they are done, so their order against the turn is chance.
-    const aside = /"type":"(openchamber:session-metadata|openchamber:session-assist|session\.metadata\.updated|openchamber:session-todos|openchamber:session-folders-changed|openchamber:render-later\.updated)"|"phase":"idle"/;
+    const aside = /"type":"(openchamber:session-metadata|openchamber:session-assist|session\.metadata\.updated|openchamber:session-todos|openchamber:session-folders-changed|openchamber:session-archived|session.archived|session.unarchived|openchamber:render-later\.updated)"|"phase":"idle"/;
     // So is the order of a queue against the events of OpenCode, but not the order of its own changes.
     const queued = /"type":"openchamber:message-queue/;
     const all = sent().map((line) => { const [method, where, ...rest] = line.split(' '); return names.text(clean(`${method} ${where} ${JSON.stringify(names.value(parse(rest.join(' '))))}`)); });

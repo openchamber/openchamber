@@ -54,10 +54,14 @@ priv fn peer_unfollow(config: Access, work: RemoteWork, id: str) needs { Dispatc
     remote_unfollow(mut owner, config, work, id)
 }
 
+priv fn peer_rules(config: Access, row: std.json.Value, rules: str) -> bool needs { http.Client, std.sys.Fs, std.os.Libc } {
+    team_write(config, field_text(row, "id"), ocknowledge.team(row).update(.Some(rules.clone()), .None))
+}
+
 // Before the first prompt, so a turn that ends at once is not missed.
 priv fn peer_prepare(config: Access, work: RemoteWork, id: str) needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
     if work.owner.session.is_empty() { return }
-    if work.own && !work.rules.is_empty() && !team_sync(config, service_session(config, id)?, work.rules) {
+    if work.own && !work.rules.is_empty() && !peer_rules(config, service_session(config, id)?, work.rules) {
         fail ServiceStop { status: 500, message: TEAM_FAILED.clone() }
     }
     if !peer_follow(config, work, id, "") { fail ServiceStop { status: 500, message: "Could not start the prompt" } }
@@ -180,7 +184,7 @@ priv fn peer_send(call: occaller.Call, input: std.json.Value, config: Access, me
         fail ServiceStop { status: 403, message: "$id is not owned by that session on this hub" }
     }
     if queue_value(request, "teamRules") is .Str(rules) {
-        if !team_sync(peer_scope(config, id), row, rules) { fail ServiceStop { status: 500, message: TEAM_FAILED.clone() } }
+        if !peer_rules(peer_scope(config, id), row, rules) { fail ServiceStop { status: 500, message: TEAM_FAILED.clone() } }
         if queue_flag(request, "rulesOnly") { return control_submit(call, input, config, meta, pages, writes, queue, .None, true)? }
     }
     let archived = (queue_value(queue_value(row, "time"), "archived").as_f64() ?? 0.0) != 0.0

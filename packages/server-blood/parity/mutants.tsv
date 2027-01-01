@@ -5,3 +5,14 @@ behavior_prompt_hidden	settings	domains/ocsettings/behavior.blood	if doc.get_vie
 switch_answer_flipped	settings	server/provider_choice.blood	out.push("enabled", .Bool(values.contains(id)))	out.push("enabled", .Bool(!values.is_empty()))
 saved_date_kept	settings	domains/ocsettings/save.blood	    row.insert("updatedAt", "$now")	    if !row.contains("updatedAt") { row.insert("updatedAt", "$now") }
 unknown_behavior_taken	settings	domains/ocsettings/behavior.blood	if !known.contains(key) || !typed { return .None }	if known.contains(key) && !typed { return .None }
+queue_stop_ignored	sessions	domains/ocqueue/dispatch.blood	let hold = remaining(gate.now_ms, start, 2000)	let hold = remaining(gate.now_ms, start, 0)
+draft_time_lost	sessions	domains/ocdrafts/save.blood	fields.insert("updatedAt", std.json.Value.from_u64(at))	fields.insert("updatedAt", std.json.Value.from_u64(0))
+quiet_compaction_heard	sessions	server/events.blood	if !admission.forward { return }	if false { return }
+hub_rules_lost	sessions	server/hub_children.blood	if work.own && !work.rules.is_empty() && !peer_rules(config, service_session(config, id)?, work.rules) {	if work.own && work.rules.is_empty() && !peer_rules(config, service_session(config, id)?, work.rules) {
+hub_reserved_action_open	sessions	server/control.blood	if req.route_id == 182 && peer_route_action(call.action) {	if req.route_id == 999 && peer_route_action(call.action) {
+goal_abort_runs_on	sessions	domains/ocgoals/evaluation.blood	if (report.tail is .Aborted) && g.reason != "resumed" {	if (report.tail is .Aborted) && g.reason == "resumed" {
+search_count_off	sessions	domains/ocsearch/search.blood	matchCount: count,	matchCount: count + 1,
+todo_cancelled_lost	sessions	domains/octodos/schema.blood	if status != "in_progress" && status != "completed" && status != "cancelled" { status = "pending" }	if status != "in_progress" && status != "completed" { status = "pending" }
+archive_event_lost	sessions	server/session_marks.blood	openchamber:session-archived	openchamber:session-stored
+create_title_lost	sessions	server/session_service.blood	if !title.is_empty() && by_user { notes.push("workTitle"	if title.is_empty() && by_user { notes.push("workTitle"
+hub_refusal_code_lost	sessions	server/control.blood	"refused_by_policy"	"refused"

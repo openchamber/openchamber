@@ -157,7 +157,7 @@ export function startOpenCode(known: string[] = ['/p/project']) {
         return answer(200, { data: { id: told, sessionID: id, type: 'user', data: payload, delivery: body.delivery ?? 'steer', timeCreated: Date.now() } });
       }
       case 'synthetic': {
-        const messageID = typeof body.id === 'string' ? body.id : next('msg');
+        const messageID = naming(body.id);
         const message = { ...body, id: messageID, type: 'synthetic', time: { created: Date.now() } } as Message;
         if (body.resume === false && !active.has(id)) listOf(id).push(message); else admit(id, message, body);
         return answer(200, { data: { id: messageID } });
