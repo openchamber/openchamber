@@ -579,3 +579,34 @@ test('a slash command name stays a command query and a spaced directory path sti
   await typeQuery('/task');
   expect(document.body.textContent).not.toContain('Retry');
 });
+
+test('a path-shaped query keeps sessions and message search alongside the path results', async () => {
+  useUIStore.setState({ messageSearchEnabled: true });
+  messageSearchRequests.length = 0;
+  respondToMessageSearch = async (url) => {
+    if (url.pathname !== '/api/openchamber/message-search') return Response.json({ status: 'ok', hits: [], next: null, index: null });
+    return Response.json({
+      status: 'ok',
+      hits: [contentHit('allowed', 'edited /allowed/src/retry.ts')],
+      next: null,
+      index: { state: 'ready', indexed: 1, total: 1 },
+    });
+  };
+  await act(async () => root.render(<RuntimeAPIProvider apis={filesystemApis}><I18nProvider><SyncProvider sdk={sdk} directory="/allowed"><CommandPalette /></SyncProvider></I18nProvider></RuntimeAPIProvider>));
+  await act(async () => {
+    await ensureHomeDirectoryResolved();
+    await updateDesktopSettings({});
+  });
+  useProjectsStore.setState({ activeProjectId: 'allowed', projects: [{ id: 'allowed', path: '/allowed' }] });
+  useGlobalSessionsStore.setState({
+    activeSessions: [session('allowed', '/allowed', 'Fix /allowed/src/retry.ts')],
+    archivedSessions: [],
+  });
+
+  await typeQuery('/allowed/src/');
+  expect(item('filesystem:/allowed/src/retry.ts')).not.toBeNull();
+  expect(groups()[0]).toBe('Files');
+  expect(document.body.textContent).toContain('Fix /allowed/src/retry.ts');
+  expect(messageSearchRequests.length).toBeGreaterThan(0);
+  expect(lastRequest().searchParams.get('q')).toBe('/allowed/src/');
+});

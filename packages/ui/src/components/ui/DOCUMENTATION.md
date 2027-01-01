@@ -26,16 +26,16 @@ This folder owns runtime-independent controls and their Base UI integration, inc
   typed flags, and nothing kept between openings. Text such as `project:foo`
   is searched as it is typed, and Tab keeps its default behavior.
 - A file query that starts with `/`, a Windows drive, `~/` or `./`/`../` lists
-  that directory instead of searching the project. Relative queries resolve
-  against the active directory; `~` resolves against the home folder. The
-  list holds the current folder's directories and files, narrowed by a
-  subsequence match on the entry name (directories first with no prefix),
-  and shows hidden and gitignored entries by the Files tree's settings. It
-  replaces the other groups while it is active and skips project and message
-  search. Picking a directory replaces the query with its path and a slash;
-  picking a file runs the same open check and opens the file in the context
-  panel. Path mode needs an active directory; with none, the query stays a
-  project search.
+  that directory in a Files group placed first, without hiding the other
+  groups. Relative queries resolve against the active directory; `~` resolves
+  against the home folder. The list holds the current folder's directories
+  and files, narrowed by a subsequence match on the entry name (directories
+  first with no prefix), and shows hidden and gitignored entries by the Files
+  tree's settings. The other groups keep searching with the same query, and
+  the list falls back to the project when no path entries match. Picking a
+  directory replaces the query with its path and a slash; picking a file runs
+  the same open check and opens the file in the context panel. Path lookup
+  needs an active directory; with none, only the project search runs.
 - With a query the list has a Sessions group (active sessions, by title,
   project, worktree or folder) and right under it an Archived group (archived
   sessions, by title only, three at most). The other name groups sort around
