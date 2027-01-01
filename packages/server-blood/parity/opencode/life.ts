@@ -37,7 +37,7 @@ const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join
 const freePort = () => new Promise<number>((done) => {
   const probe = createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); });
 });
-type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; load?: boolean; synthetic?: number[]; chatty?: boolean; helper?: boolean; deaf?: boolean; sick?: boolean; mute?: boolean; stop?: string; ahead?: boolean };
+type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; load?: boolean; synthetic?: number[]; chatty?: boolean; hush?: boolean; helper?: boolean; deaf?: boolean; sick?: boolean; mute?: boolean; stop?: string; ahead?: boolean };
 type Life = { name: string; plan?: Plan; chats?: string; settings?: Record<string, unknown>; env?: Record<string, string>; project?: Record<string, string>; shell?: string; variables?: Record<string, string>; keeper?: boolean; absent?: boolean; service?: string; fixed?: string; steps: (run: Run) => Promise<void> };
 type Row = { name: string; pid: number; args: string[]; env: Record<string, string | null>; secret: boolean; path: string; content?: string; asked?: boolean; cwd?: string; all?: Record<string, string> };
 type Run = {
@@ -176,6 +176,18 @@ const cut = async (run: Run) => {
   await restart('after a message');
   await Bun.sleep(110000);
   run.note('tried', asked());
+};
+// OpenCode keeps the event stream open and says nothing on it.
+const silent = async (run: Run) => {
+  await run.until(run.up);
+  await run.until(() => run.seen('streams.log') !== '');
+  const streams = () => run.seen('streams.log').split('\n').filter(Boolean).map(Number);
+  const next = async (from: number) => { const had = streams().length; await run.until(() => streams().length > had, 80); return streams().length > had ? Math.round(((streams()[had] ?? 0) - from) / 5000) * 5 : 'never'; };
+  await next(0);
+  run.note('asked again after', await next(streams().at(-1) ?? 0));
+  run.file('say.json', JSON.stringify(['ses_one', 'ses_two'].map((sessionID) => ['session.execution.started', { sessionID }])));
+  await run.until(() => run.seen('say.json') === '', 10);
+  run.note('with two working chats', await next(Date.now()));
 };
 // What of OpenCode still runs once the server itself stopped, died or restarted it, and what the next server does with it.
 const ends = (name: 'TERM' | 'KILL' | 'INT') => async (run: Run) => {
@@ -349,6 +361,7 @@ const lives: Life[] = [
   { name: 'plugins of a chosen program', plan: { load: true }, steps: loaded },
   { name: 'plugins of the bundled program', plan: { load: true }, settings: { opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: loaded },
   { name: 'plugins wait for minutes', plan: { load: true }, settings: { opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: patient },
+  { name: 'events fall silent', plan: { chatty: true, hush: true }, steps: silent },
   { name: 'restart cuts chats short', plan: { chatty: true }, steps: cut },
   { name: 'setting names nothing', settings: { opencodeBinary: '/p/none' }, steps: async (run) => {
     await failed(run);
