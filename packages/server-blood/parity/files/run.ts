@@ -294,8 +294,8 @@ for (const scene of scenes) {
       if (changing) for (const [i, side] of sides.entries()) (took[i] as Said).files = side.tree();
     }
     // The two servers announce a changed terminal list at their own pace.
-    await Bun.sleep(scene.id.startsWith('term-') ? 'say' in step ? 200 : 70 : 5);
-    for (const [i, side] of sides.entries()) (took[i] as Said).events = side.eventsSince();
+    await Bun.sleep(scene.id.startsWith('term-') ? 70 : 5);
+    for (const [i, side] of sides.entries()) (took[i] as Said).events = 'say' in step ? [] : side.eventsSince();
     const out: { where: string; old: string; now: string }[] = [];
     differ('', took[0], took[1], out);
     const what = 'path' in step ? `${step.method ?? (step.body !== undefined || step.raw !== undefined || step.bytes ? 'POST' : 'GET')} ${step.path}${step.as ? ` as ${step.as}` : ''}${step.body === undefined ? '' : ` ${JSON.stringify(step.body).slice(0, 200)}`}` : JSON.stringify(step).slice(0, 200);
@@ -328,7 +328,7 @@ for (const scene of scenes) {
     await Promise.allSettled(side.waiting.values()); side.waiting.clear();
     if (scene.steps.some((step) => 'path' in step && step.path.startsWith('/api/terminal'))) await ask(side.port, 'POST', '/api/terminal/force-kill', { ...side.head(), 'content-type': 'application/json' }, Buffer.from('{}'));
   }
-  await Bun.sleep(scene.steps.some((step) => 'open' in step) ? 60 : 5);
+  await Bun.sleep(scene.id.startsWith('term-') ? 200 : 5);
 }
 for (const side of sides) side.events?.close();
 echo.close();

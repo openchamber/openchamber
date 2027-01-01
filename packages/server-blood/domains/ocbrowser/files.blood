@@ -97,8 +97,9 @@ priv fn capture(p: Pending, data: std.json.Value, remote: bool) -> Outcome needs
         .Err(reason) => Outcome { status: 500, error: reason },
         .Ok(path) => {
             let result = std.json.object()
-            result.push("hint",.Str("Write ![]($path) in your reply to show this image to the user; it is rendered under your message."))
+            let hint = "Write ![]($path) in your reply to show this image to the user; it is rendered under your message."
             result.push("path",.Str(path))
+            result.push("hint",.Str(hint))
             for key in ["url","title","viewport","width","height"] { result.push(key,field(data,key)) }
             Outcome { status: 200, data: result.finish() }
         },
