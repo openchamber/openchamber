@@ -33,7 +33,7 @@ priv fn header_path(line: str) -> Option<str> {
         }
         return .None
     }
-    if names_part.len() > 5 {
+    if names_part.len() > 5 && names_part.starts_with("a/") {
         let half = (names_part.len() - 5) / 2
         let same = cut(names_part, 2, names_part.floor_char_boundary(2 + half))
         if names_part == "a/$same b/$same" { return .Some(same) }

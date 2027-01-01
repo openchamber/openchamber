@@ -412,6 +412,8 @@ priv fn pulls_cleanup(config: Access, w: ocwait.Watched, item: octracked.Item, s
 priv fn pulls_retry(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, w: ocwait.Watched, why: str) needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
     let (wall, clock) = (machine_time(), task_clock())
     let count = queue.with_mutex { mut q =>
+        // Waking starts over once the stream is back, even if it comes back before the next look.
+        if !q.online { q.pulls.joined = false }
         if q.stopped || !q.online || q.pulls.current(w.serial).is_none() { return 0 }
         let count = (q.pulls.failures.lookup(w.serial) ?? 0) + 1
         q.pulls.failures.insert(w.serial, count)

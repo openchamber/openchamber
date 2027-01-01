@@ -19,9 +19,18 @@ priv fn forge_outbound_refusal(pages: std.sync.Shared<std.sync.Mutex<Pages>>, be
     .None
 }
 // Notes what came of one request, for the rules about writes and refused sign-ins.
+priv fn forge_sending(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bearer: str, method: str) -> u64 {
+    pages.with_mutex { mut p =>
+        let .Some(row) = p.forge.grants.lookup(bearer) else { return 0 }
+        let at = row.sent.len()
+        row.sent.push((method.clone(), 0))
+        p.forge.grants.insert(bearer.clone(), row)
+        at
+    }
+}
 priv fn forge_sent(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bearer: str, at: u64, method: str, status: u16) {
     pages.with_mutex { mut p => if p.forge.grants.lookup(bearer) is .Some(row) {
-        if at < row.sent.len() { let _ = row.sent.replace(at, (method.clone(), status)) ?? ("", 0) } else { row.sent.push((method.clone(), status)) }
+        if at < row.sent.len() { let _ = row.sent.replace(at, (method.clone(), status)) ?? ("", 0) }
         p.forge.grants.insert(bearer.clone(), row)
     } }
 }
@@ -37,8 +46,7 @@ priv fn forge_outbound(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bearer: st
     for name in occonfig.names(given) { if !name.eq_ignore_ascii_case(grant.header) { headers.push((name.clone(), ocext.text(given, name))) } }
     if !grant.header.is_empty() { headers.push((grant.header.clone(), grant.value.clone())) }
     let sent: Option<Vec<u8>> = if method == "GET" || !occonfig.has(body, "body") { .None } else { .Some(ext_bytes(ocext.text(body, "body"))) }
-    let at = grant.sent.len()
-    forge_sent(pages, bearer, at, method, 0)
+    let at = forge_sending(pages, bearer, method)
     let now = machine_time()
     let left = if grant.end > now { grant.end - now } else { 1 }
     let said = ext_fetch(ExtFetch { url, method: method.clone(), headers, body: sent, timeout_ms: std.num.min(20000, left), limit: 8000000 }, || false)
