@@ -948,7 +948,8 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         // A cookie expiring just after admission must still produce a browser
         // ticket with its deadline, never a lifetime-unlimited client ticket.
         let key: Option<UrlPass> = .None
-        let scope = project_access(req, config)
+        let away = foreign_folder(req, config)
+        let scope = if away { config.clone() } else { project_access(req, config) }
         desktop_refresh(mut scope,pages)
         let scope_state = if request_headers(req) is .Some(header_set) {
             scope_state(pages, header_set, _meta.conn_id)
@@ -1008,6 +1009,10 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
                 let token = file_query(req, "outsideFileGrant")
                 let granted = !token.is_empty() && pages.with_mutex { mut p => occhatassets.allows(p.chat_grants, token, file, machine_time()) }
                 if foreign_refusal(req, config, if granted { .Some(file) } else { .None }) is .Some(refusal) { return .Reply(refusal) }
+                if away {
+                    scope = project_access(req, config)
+                    desktop_refresh(mut scope,pages)
+                }
             }
             if settings_machine(req,config) is .Some(refusal) { return .Reply(refusal) }
             if !folder_away(request_folder(req)) && !file_here(req, config) && project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }

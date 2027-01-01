@@ -20,14 +20,12 @@ priv fn foreign_page(fields: http.ClientHeaders) -> bool {
     fields.get("range").is_some() || accept.contains("text/html") || accept.contains("image/") || accept.contains("video/")
 }
 
-priv fn foreign_named(query: Vec<(str, str)>) -> Vec<str> {
+priv fn foreign_named(texts: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
-    for (_, value) in query {
+    for value in texts {
         let text = ocfilesearch.trimmed(value)
-        for mark in ["\"", "'"] {
-            while text.starts_with(mark) { text = ocfilesearch.trimmed(text[1..text.len()].clone()) }
-            while text.ends_with(mark) { text = ocfilesearch.trimmed(text[0..text.len() - 1].clone()) }
-        }
+        while text.starts_with("\"") || text.starts_with("'") { text = ocfilesearch.trimmed(text[1..text.len()].clone()) }
+        while text.ends_with("\"") || text.ends_with("'") { text = ocfilesearch.trimmed(text[0..text.len() - 1].clone()) }
         let server = ocdirlock.network_server(text)
         if !server.is_empty() && !out.contains(server) { out.push(server) }
     }
@@ -41,6 +39,48 @@ priv fn foreign_known(named: Vec<str>, folders: Vec<str>) -> bool {
     true
 }
 
+priv fn foreign_query(req: http.Request) -> Vec<str> {
+    let out: Vec<str> = []
+    for (_, value) in forward_query(std.text.from_utf8_slice(req.query()) ?? "") { out.push(value.clone()) }
+    out
+}
+
+// Whether these texts name a server besides those of the folders.
+priv fn foreign_unknown(config: Access, texts: Vec<str>, also: Vec<str>) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let named = foreign_named(texts)
+    if named.is_empty() { return false }
+    let folders = also.clone()
+    for folder in [ocdirlock.working(), config.root.clone(), config.options.home.clone(), config.profile.path.clone(), chats_root(config)] { folders.push(folder.clone()) }
+    let doc = limit_settings(config)
+    folders.push(field_text(doc, "lastDirectory").trim())
+    let rows = doc.get("projects") ?? .Null
+    for i in 0..rows.len() { folders.push(field_text(rows.at(i) ?? .Null, "path").trim()) }
+    if foreign_known(named, folders) { return false }
+    // The server behind a network drive.
+    for i in 0..folders.len() {
+        if ocdirlock.drive(folders[i]) && (try std.sys.Fs.resolve(folders[i].clone())) is .Ok(real) { folders.push(real) }
+    }
+    !foreign_known(named, folders)
+}
+
+// A folder nobody may look at before the caller has signed in: not even to tell whose it is.
+priv fn foreign_folder(req: http.Request, config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !(std.os.target() is .Windows) { return false }
+    let texts = foreign_query(req)
+    texts.push(request_folder(req))
+    foreign_unknown(config, texts, [])
+}
+
+priv fn foreign_answer() -> http.Response { problem(400, "Path is on a network server outside your projects") }
+
+// The body of a preview names its page too.
+priv fn foreign_body(req: http.Request, config: Access, path: str) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc } {
+    if !(std.os.target() is .Windows) { return .None }
+    let also: Vec<str> = []
+    if req.header("x-opencode-directory") is .Some(_) { also.push(request_folder(req)) }
+    if foreign_unknown(config, [path.clone()], also) { .Some(foreign_answer()) } else { .None }
+}
+
 priv fn foreign_refusal(req: http.Request, config: Access, granted: Option<str>) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc } {
     if !(std.os.target() is .Windows) { return .None }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
@@ -48,20 +88,8 @@ priv fn foreign_refusal(req: http.Request, config: Access, granted: Option<str>)
     let fields = request_headers(req)?
     let page = foreign_page(fields)
     if !page && !foreign_reads(path) { return .None }
-    let named = foreign_named(forward_query(std.text.from_utf8_slice(req.query()) ?? ""))
-    if named.is_empty() { return .None }
-    let folders: Vec<str> = [ocdirlock.working(), config.root.clone(), config.options.home.clone(), config.profile.path.clone(), chats_root(config)]
-    if !page && fields.get("x-opencode-directory") is .Some(folder) { folders.push(query_text(folder)); folders.push(folder) }
-    if granted is .Some(file) { folders.push(file.clone()) }
-    let doc = limit_settings(config)
-    folders.push(field_text(doc, "lastDirectory").trim())
-    let rows = doc.get("projects") ?? .Null
-    for i in 0..rows.len() { folders.push(field_text(rows.at(i) ?? .Null, "path").trim()) }
-    if foreign_known(named, folders) { return .None }
-    // The server behind a network drive.
-    for i in 0..folders.len() {
-        if ocdirlock.drive(folders[i]) && (try std.sys.Fs.resolve(folders[i].clone())) is .Ok(real) { folders.push(real) }
-    }
-    if foreign_known(named, folders) { return .None }
-    .Some(problem(400, "Path is on a network server outside your projects"))
+    let also: Vec<str> = []
+    if !page && fields.get("x-opencode-directory") is .Some(folder) { also.push(query_text(folder)); also.push(folder) }
+    if granted is .Some(file) { also.push(file.clone()) }
+    if foreign_unknown(config, foreign_query(req), also) { .Some(foreign_answer()) } else { .None }
 }

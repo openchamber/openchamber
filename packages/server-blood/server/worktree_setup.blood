@@ -102,17 +102,24 @@ priv fn tree_failed(job: TreeJob, code: str, hydration: str = "") needs { std.sy
 }
 
 // Runs a command of the person in the new checkout until it ends or the server stops.
-priv fn tree_script(path: str, command: str, halted: () -> bool) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+// What a command a person wrote for a checkout runs with: the server's own environment,
+// then the variables of the project.
+priv fn tree_environment(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, path: str) -> Vec<str>
+    needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let host: Vec<occapabilities.Variable> = []
+    for (name, value) in octerminal.host_env() { host.push(occapabilities.Variable { name: name.clone(), value: value.clone() }) }
+    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0"]
+    for (name, value) in environment_pairs(environment_sealed(occapabilities.overlay(host, environment_variables(config, pages, path)))) {
+        if name != "GIT_TERMINAL_PROMPT" { env.push("$name=$value") }
+    }
+    env
+}
+
+priv fn tree_script(path: str, command: str, env: Vec<str>, halted: () -> bool) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
     let cmd = std.sys.command(if std.os.target() is .Windows { "cmd.exe" } else { "/bin/bash" })
     cmd.cwd = path.clone()
     if std.os.target() is .Windows { cmd.args = ["/c", command.clone()] } else { cmd.args = ["-lc", command.clone()] }
-    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0"]
-    for item in std.sys.Env.vars_bytes() {
-        let name = item.key.to_str() ?? continue
-        if octerminal.private_name(name) { continue }
-        if name != "GIT_TERMINAL_PROMPT" { env.push("$name=${item.value.to_str() ?? continue}") }
-    }
-    cmd.env = .Some(env)
+    cmd.env = .Some(env.clone())
     let options = std.sys.SpawnOptions.piped()
     options.own_group = true
     let child = std.sys.spawn_io(host_ready(cmd), options) ?? return false
@@ -189,8 +196,9 @@ priv fn tree_setup_run(pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: TreeJ
     if !job.quiet {
         tree_carry_all(root, job.path)
         let first = tree_project_start(job.config, root)
-        let going = first.is_empty() || tree_script(job.path, first, halted)
-        if going && !job.command.trim().is_empty() { let _ = tree_script(job.path, job.command.trim(), halted) }
+        let env = tree_environment(job.config, pages, job.path)
+        let going = first.is_empty() || tree_script(job.path, first, env, halted)
+        if going && !job.command.trim().is_empty() { let _ = tree_script(job.path, job.command.trim(), env, halted) }
     }
     if halted() { return }
     let _ = tree_mark(job, "ready", "setup-ready")

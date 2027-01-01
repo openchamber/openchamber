@@ -74,8 +74,8 @@ priv fn tree_run_command(directory: str, mut cmd: std.sys.Command, extra: Vec<st
     needs { std.sys.Process, std.sys.Env } {
     cmd.cwd = directory.clone()
     let env: Vec<str> = []
-    for name in ["PATH", "HOME", "USER", "SHELL", "LANG", "TMPDIR"] {
-        if std.sys.Env.var(name) is .Some(text) { env.push("$name=$text") }
+    for (name, value) in octerminal.host_env() {
+        if !extra.any({ item => item.starts_with("$name=") }) { env.push("$name=$value") }
     }
     for item in extra { env.push(item.clone()) }
     cmd.env = .Some(env)

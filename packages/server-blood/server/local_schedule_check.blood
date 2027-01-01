@@ -84,6 +84,8 @@ priv fn check_command(task:std.json.Value,root:str,base:Vec<occapabilities.Varia
     cmd.cwd = root.clone()
     let opts = std.sys.SpawnOptions.piped()
     opts.stdin = .Null
+    // What the check started ends with it.
+    opts.own_group = true
     let expired = ScheduleCheck { failed:true,reason:"The check did not finish" }
     let until = std.sys.Clock.now()+60000000000
     let child = std.sys.spawn_io(host_ready(cmd),opts) ?? return ScheduleCheck { failed:true,reason:"The check did not start" }
