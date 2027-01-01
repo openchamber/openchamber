@@ -261,9 +261,9 @@ const FormDockPanel: React.FC<{
         });
     }, [currentFieldIsExternal, currentFieldKey]);
 
-    const handleSubmit = React.useCallback(async (nextValues = values) => {
+    const handleSubmit = React.useCallback(async () => {
         if (respondingRef.current || isChatActionUnavailable()) return;
-        if (nextValues === values ? !canSubmit : missingRequiredKeys(fields, nextValues).length > 0) {
+        if (!canSubmit) {
             setShowErrors(true);
             const firstMissing = shown.findIndex((field) => missing.includes(field.key));
             if (firstMissing >= 0) setStep(firstMissing);
@@ -272,7 +272,7 @@ const FormDockPanel: React.FC<{
         respondingRef.current = true;
         setResponding('submit');
         try {
-            const answer = buildFormAnswer(fields, nextValues);
+            const answer = buildFormAnswer(fields, values);
             if (recovered) {
                 await sessionActions.sendRecoveredFormAnswer(recovered, serializeFormAnswerAsMarkdown(form, answer));
             } else {
@@ -359,13 +359,6 @@ const FormDockPanel: React.FC<{
 
     const title = form.title?.trim() || t('chat.formCard.inputNeeded');
     const stepLabel = (field: FormField, index: number) => field.title?.trim() || t('chat.questionCard.questionFallback', { index: String(index + 1) });
-    const singleChoice = disclosure && !recovered && fields.length === 1 && currentField?.type === 'string' && currentField.options?.length;
-    const choose = (key: string, patch: Partial<FormValues[string]>) => {
-        updateValue(key, patch);
-        if (singleChoice && patch.selected?.length === 1 && !patch.custom) {
-            void handleSubmit({ ...values, [key]: { ...valueOf(values, key), ...patch } });
-        }
-    };
 
     return (
         <ComposerFloatingPanel
@@ -476,7 +469,7 @@ const FormDockPanel: React.FC<{
                                     missing={missing}
                                     showErrors={showErrors}
                                     isResponding={isResponding}
-                                    updateValue={choose}
+                                    updateValue={updateValue}
                                     onTextKeyDown={handleTextKeyDown}
                                 />
                             )
