@@ -295,7 +295,7 @@ func (owner *sshOwner) command(ctx context.Context, req sshRequest) (*exec.Cmd, 
 	resolve.Dir = owner.Root
 	env := []string{"LC_ALL=C", tools.path, "LD_LIBRARY_PATH=" + os.Getenv("LD_LIBRARY_PATH")}
 	if runtime.GOOS == "windows" {
-		env = []string{"LC_ALL=C", tools.path, "USERPROFILE=" + owner.Home}
+		env = append(windowsVariables(), "LC_ALL=C", tools.path, "USERPROFILE="+owner.Home)
 	}
 	resolve.Env = append(env, "HOME="+owner.Home)
 	resolve.Stdin = bytes.NewReader(data)
@@ -343,6 +343,21 @@ func openCloneSSH(endpoint, key, phrase string) C.uintptr_t {
 	return startSSHStream(ctx, cancel, cmd)
 }
 
+// What programs on Windows expect beside their own settings. Without ProgramData
+// ssh and ssh-keygen end with 255 and say nothing.
+func windowsVariables() []string {
+	out := []string{}
+	for _, name := range []string{"SystemRoot", "windir", "SystemDrive", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE",
+		"HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "ProgramData", "ALLUSERSPROFILE", "ProgramFiles",
+		"ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "USERNAME", "USERDOMAIN", "COMPUTERNAME",
+		"NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS"} {
+		if value, ok := os.LookupEnv(name); ok {
+			out = append(out, name+"="+value)
+		}
+	}
+	return out
+}
+
 func cloneSSHCommand(ctx context.Context, endpoint, key, phrase string) *exec.Cmd {
 	host, port, path, ok := sshTarget(endpoint)
 	if !ok || !filepath.IsAbs(key) || (runtime.GOOS == "windows" && len(filepath.VolumeName(key)) != 2) {
@@ -355,7 +370,7 @@ func cloneSSHCommand(ctx context.Context, endpoint, key, phrase string) *exec.Cm
 	}
 	env := []string{"LC_ALL=C", tools.path, "LD_LIBRARY_PATH=" + os.Getenv("LD_LIBRARY_PATH")}
 	if runtime.GOOS == "windows" {
-		env = []string{"LC_ALL=C", tools.path, "USERPROFILE=" + os.Getenv("USERPROFILE")}
+		env = append(windowsVariables(), "LC_ALL=C", tools.path)
 	}
 	return managedSSHCommand(ctx, tools, env, exe, host, port, path, "fetch", key, phrase)
 }

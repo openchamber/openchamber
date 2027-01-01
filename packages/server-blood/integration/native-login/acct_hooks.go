@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"syscall"
+	"time"
 )
 
 // Where the accounts meet the rest of the server. Blood owns client tokens,
@@ -19,6 +20,9 @@ func (r *acctRuntime) tell(kind string, fields map[string]any) {
 func (r *acctRuntime) access(kind, account string, live []string, epoch float64) {
 	if kind == "gone" && account == r.holder {
 		r.holder = ""
+	}
+	if kind == "gone" && r.lease() == nil {
+		relayNeeded(time.Time{})
 	}
 	if live == nil {
 		live = []string{}

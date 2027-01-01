@@ -1,0 +1,274 @@
+namespace occli
+
+// Enterprise policy reading (the parts of server/lib/enterprise-mode.ts the CLI uses).
+
+pub const DEVICES_BLOCKED_ERROR: str = "Your organization's policy keeps OpenChamber on this computer: no phone or other device can connect to it."
+pub const REMOTE_MACHINES_BLOCKED_ERROR: str = "The administrator turned off other machines for this computer: it does not connect to other OpenChamber servers and they do not connect to it as a hub."
+
+pub struct EnterprisePolicy {
+    pub enterprise_mode: bool
+    pub source: str
+    pub relay_url: Option<str>
+    pub allow_network_access: bool
+    pub remote_machines: bool
+}
+
+priv fn env_flag(name: str) -> bool needs { std.sys.Env } {
+    let value = std.text.lower((std.sys.Env.var(name) ?? "").trim())
+    value == "1" || value == "true"
+}
+
+priv fn env_string(name: str) -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(value) => {
+            let trimmed = value.trim()
+            if trimmed.is_empty() { .None } else { .Some(trimmed.clone()) }
+        }
+        .None => .None,
+    }
+}
+
+priv fn policy_path() -> str {
+    match std.os.target() {
+        .MacOs => "/Library/Application Support/OpenChamber/policy.json",
+        .Windows => "C:\\ProgramData\\OpenChamber\\policy.json",
+        _ => "/etc/openchamber/policy.json",
+    }
+}
+
+pub fn pinned_relay_url_of(value: Option<str>) -> Option<str> {
+    let raw = match value { .Some(text) => text.trim().clone(), .None => return .None }
+    if raw.is_empty() { return .None }
+    if !(raw.starts_with("ws://") || raw.starts_with("wss://")) { return .None }
+    let rest = if raw.starts_with("wss://") { raw[6..raw.len()] } else { raw[5..raw.len()] }
+    if rest.is_empty() { return .None }
+    .Some(raw)
+}
+
+pub fn read_enterprise_policy() -> EnterprisePolicy needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let file_path = policy_path()
+    let file_text = std.sys.Fs.read_text(file_path.clone()) catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { "\x01MISSING" } else { "\x01BAD" },
+        std.Malformed { .. } => "\x01BAD",
+    }
+    let parsed: std.json.Value = .Null
+    let file_ok = false
+    let file_invalid = false
+    if file_text == "\x01BAD" {
+        file_invalid = true
+        write_err_line("[enterprise] cannot read ${file_path}: permission denied; enterprise mode stays on")
+    } else if file_text != "\x01MISSING" {
+        let clean_text = file_text.clone()
+        if clean_text.len() >= 3 && clean_text.byte(0) == 0xEF && clean_text.byte(1) == 0xBB && clean_text.byte(2) == 0xBF {
+            clean_text = clean_text[3..clean_text.len()].clone()
+        }
+        parsed = std.json.Value.parse(clean_text) catch {
+            std.json.Bad { .. } => {
+                file_invalid = true
+                write_err_line("[enterprise] ${file_path}: not valid JSON; enterprise mode stays on")
+                .Null
+            }
+        }
+        if !file_invalid {
+            if !parsed.is_object() || !policy_file_valid(parsed.clone(), file_path.clone()) {
+                file_invalid = true
+                write_err_line("[enterprise] ${file_path}: invalid policy; enterprise mode stays on")
+            } else {
+                file_ok = true
+            }
+        }
+    }
+    if file_invalid {
+        return EnterprisePolicy {
+            enterprise_mode: true,
+            source: "policy-file",
+            relay_url: .None,
+            allow_network_access: false,
+            remote_machines: false,
+        }
+    }
+    let file_governs = false
+    let file_enterprise: Option<bool> = .None
+    let file_relay: Option<str> = .None
+    let file_allow_network: Option<bool> = .None
+    let file_remote_machines: Option<bool> = .None
+    if file_ok {
+        file_enterprise = json_bool(parsed.clone(), "enterpriseMode")
+        file_governs = file_enterprise == .Some(true)
+        file_relay = json_trim_text(parsed.clone(), "relayUrl")
+        file_allow_network = json_bool(parsed.clone(), "allowNetworkAccess")
+        file_remote_machines = json_bool(parsed.clone(), "remoteMachines")
+    }
+    let enterprise_mode = file_governs || env_flag("OPENCHAMBER_ENTERPRISE_MODE")
+    let relay_url: Option<str> = match file_relay {
+        .Some(value) => Option.Some(value),
+        .None => if file_governs { .None } else { env_string("OPENCHAMBER_RELAY_URL") },
+    }
+    let allow_network_access = match file_allow_network {
+        .Some(value) => value,
+        .None => if file_governs { false } else { env_flag("OPENCHAMBER_ALLOW_NETWORK_ACCESS") },
+    }
+    let remote_machines = match file_remote_machines {
+        .Some(value) => value,
+        .None => if file_governs { false } else { !enterprise_mode || env_flag("OPENCHAMBER_ALLOW_REMOTE_MACHINES") },
+    }
+    EnterprisePolicy {
+        enterprise_mode,
+        source: if file_governs { "policy-file" } else if enterprise_mode { "environment" } else { "" },
+        relay_url,
+        allow_network_access,
+        remote_machines,
+    }
+}
+
+priv fn json_field_copy(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    let field = value.get_view(key) ?? return .None
+    .Some(field.to_owned())
+}
+
+priv fn policy_file_valid(value: std.json.Value, path: str) -> bool {
+    let _ = path
+    let bool_keys = ["enterpriseMode", "allowNetworkAccess", "allowWebhooks", "remoteMachines", "remoteMachineFiles", "allowLocalExtensions", "hideBuiltinSkillCatalogs", "desktopBackgroundServer", "accountSync", "accountSyncSecrets"]
+    for key in bool_keys {
+        match json_field_copy(value.clone(), key) {
+            .Some(field) => { if !field.is_bool() { return false } },
+            .None => {}
+        }
+    }
+    let string_keys = ["organization", "relayUrl", "opencodeBinary"]
+    for key in string_keys {
+        match json_field_copy(value.clone(), key) {
+            .Some(field) => { if !field.is_str() { return false } },
+            .None => {}
+        }
+    }
+    match json_field_copy(value.clone(), "allowedExtensions") {
+        .Some(field) => {
+            if !field.is_array() || field.len() > 200 { return false }
+            for i in 0..field.len() {
+                let item = field.at(i) catch { NotFound { .. } => return false }
+                if !item.is_str() { return false }
+                let text = item.as_str() ?? ""
+                if text.trim().is_empty() { return false }
+            }
+        }
+        .None => {}
+    }
+    match json_field_copy(value.clone(), "jev") {
+        .Some(field) => {
+            if !field.is_object() { return false }
+            let jev_url = ""
+            let jev_other = false
+            let present = ["url", "model", "apiKey", "format"]
+            for key in present {
+                match json_field_copy(field.clone(), key) {
+                    .Some(item) => {
+                        if !item.is_str() { return false }
+                        let text = (item.as_str() ?? "").trim().clone()
+                        if !text.is_empty() {
+                            if key == "url" { jev_url = text } else { jev_other = true }
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            if jev_url.is_empty() && jev_other { return false }
+        }
+        .None => {}
+    }
+    let permission_modes: Option<Vec<str>> = .None
+    match json_field_copy(value.clone(), "permissionModes") {
+        .Some(field) => {
+            if !field.is_array() || field.len() == 0 { return false }
+            let modes: Vec<str> = []
+            for i in 0..field.len() {
+                let item = field.at(i) catch { NotFound { .. } => return false }
+                if !item.is_str() { return false }
+                let mode = (item.as_str() ?? "").clone()
+                if mode != "ask" && mode != "safety" && mode != "auto" { return false }
+                modes.push(mode)
+            }
+            permission_modes = .Some(modes)
+        }
+        .None => {}
+    }
+    let permission_default: Option<str> = .None
+    match json_field_copy(value.clone(), "permissionDefaultMode") {
+        .Some(field) => {
+            if !field.is_str() { return false }
+            let mode = (field.as_str() ?? "").clone()
+            if mode != "ask" && mode != "safety" && mode != "auto" { return false }
+            permission_default = .Some(mode)
+        }
+        .None => {}
+    }
+    match permission_default.clone() {
+        .Some(mode) => {
+            if mode != "ask" {
+                match permission_modes.clone() {
+                    .Some(modes) => if !modes.contains(mode.clone()) { return false },
+                    .None => {}
+                }
+            }
+        }
+        .None => {}
+    }
+    match json_field_copy(value.clone(), "workflows") {
+        .Some(field) => {
+            if !field.is_object() { return false }
+            match json_field_copy(field.clone(), "enabled") {
+                .Some(item) => { if !item.is_bool() { return false } },
+                .None => {}
+            }
+            match json_field_copy(field.clone(), "webhooksReadOnly") {
+                .Some(item) => { if !item.is_bool() { return false } },
+                .None => {}
+            }
+            match json_field_copy(field.clone(), "autoApprove") {
+                .Some(item) => {
+                    if !item.is_str() { return false }
+                    let v = item.as_str() ?? ""
+                    if v != "never" && v != "leads" && v != "always" { return false }
+                }
+                .None => {}
+            }
+        }
+        .None => {}
+    }
+    true
+}
+
+priv fn json_trim_text(value: std.json.Value, key: str) -> Option<str> {
+    let field = value.get_view(key) ?? return .None
+    let text = field.as_str() ?? return .None
+    let trimmed = text.trim()
+    if trimmed.is_empty() { .None } else { .Some(trimmed.clone()) }
+}
+
+pub fn is_enterprise_mode() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    read_enterprise_policy().enterprise_mode
+}
+
+pub fn pinned_relay_url() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let policy = read_enterprise_policy()
+    pinned_relay_url_of(policy.relay_url)
+}
+
+pub fn are_devices_blocked() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let policy = read_enterprise_policy()
+    let relay_blocked = policy.enterprise_mode && pinned_relay_url_of(policy.relay_url.clone()).is_none()
+    relay_blocked && !policy.allow_network_access
+}
+
+pub fn are_remote_machines_blocked() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    !read_enterprise_policy().remote_machines
+}
+
+pub fn is_do_not_track_set() -> bool needs { std.sys.Env } {
+    let value = std.text.lower((std.sys.Env.var("DO_NOT_TRACK") ?? "").trim())
+    !value.is_empty() && value != "0" && value != "false"
+}
+
+pub fn is_usage_reporting_allowed(requested: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    requested && !is_enterprise_mode() && !is_do_not_track_set()
+}

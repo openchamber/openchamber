@@ -70,7 +70,7 @@ priv fn trim(value: str) -> str {
 }
 
 priv fn isolated(dir: str) -> bool {
-    let path = std.path.normalize(trim(dir).replace("\\", "/"))
+    let path = ocdirlock.clean(trim(dir).replace("\\", "/"))
     path == "/spaces" || path.starts_with("/spaces/")
 }
 

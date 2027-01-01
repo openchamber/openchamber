@@ -10,6 +10,14 @@ test "preview merges proc socket rows after lsof and excludes app listeners even
     assert listed[1].port == 5174 && listed[1].pid.is_none() && listed[1].directory.is_empty()
 }
 
+test "preview lists what Windows names by process and port alone" {
+    let rows = Map.new<u64,PreviewListener>()
+    // As ocpreview_capture writes the system's table: IPv4 first, then IPv6.
+    preview_lsof(mut rows,"p4\nn0.0.0.0:445\np4242\nn0.0.0.0:5173\np9001\nn127.0.0.1:8000\np9002\nn192.168.0.5:9999\np77\nn127.0.0.1:3000\np88\nn127.0.0.1:3001\np4242\nn[::]:5173\np9003\nn[::1]:4321\np9004\nn[fe80::1]:4400\n")
+    let listed = preview_select(rows,"","",3000,3100,88)
+    assert preview_render(listed,Map.new<str,PreviewAnswer>()) == r#"{"servers":[{"port":4321,"pid":9003,"command":"","url":"http://localhost:4321/"},{"port":5173,"pid":4242,"command":"","url":"http://localhost:5173/"},{"port":8000,"pid":9001,"command":"","url":"http://localhost:8000/"}]}"#
+}
+
 test "preview does not reuse metadata after a process change or conflate pending and non-page" {
     let s = PreviewState {}
     let rows: Vec<PreviewListener> = [PreviewListener { port: 4000, pid: .Some(111) }]

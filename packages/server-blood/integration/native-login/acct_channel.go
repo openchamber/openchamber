@@ -184,6 +184,9 @@ func (c *acctChannel) deliver(v any) {
 		lease := r.lease()
 		if row := r.owner(); lease != nil && row.Token == c.token && lease.instance != nil && m["instanceId"] == *lease.instance {
 			r.notice(kind)
+			if kind == "connect" {
+				r.beat()
+			}
 		}
 	case "open", "keys", "enrolment", "revoked":
 		if kind == "open" || kind == "enrolment" {

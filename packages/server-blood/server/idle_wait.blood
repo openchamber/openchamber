@@ -281,11 +281,11 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
         if page_calls(p.page_work,now) { bells_ring(bells,.Pages); rung = true }
         if search_calls(p) { bells_ring(bells,.Search) }
         if chat_cleanup_calls(p) { bells_ring(bells,.Chat); rung = true }
+        if voices_called(p) { bells_ring(bells,.Voices); rung = true }
         if session_recovery_calls(p) { bells_ring(bells,.Recovery); rung = true }
     }
     if links.with_mutex({ mut owner => !owner.index.idle(clock / 1000000) }) { bells_ring(bells,.Children); rung = true }
     if config.native_voice && voice.with_mutex({ mut h => voice_calls(h) }) { bells_ring(bells,.Voice); rung = true }
-    if config.native_voice && pages.with_mutex({ mut p => voices_called(p) }) { bells_ring(bells,.Voices); rung = true }
     let _ = skills.try_with_mutex { mut s => if skills_asked(s) { bells_ring(bells,.Skills); rung = true } }
     rung
 }

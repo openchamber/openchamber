@@ -144,7 +144,7 @@ pub fn expand_home(value: str, home: str) -> str {
     if value == "~" { return home.clone() }
     if value.starts_with("~/") || value.starts_with("~\\") {
         let rest = value[2..value.len()].clone()
-        return std.path.normalize("$home/${if std.os.target() is .Windows { rest.replace("\\", "/") } else { rest }}")
+        return ocdirlock.clean("$home/${if std.os.target() is .Windows { rest.replace("\\", "/") } else { rest }}")
     }
     value.clone()
 }

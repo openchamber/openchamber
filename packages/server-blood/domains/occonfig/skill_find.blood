@@ -82,7 +82,7 @@ pub fn disk_skills(p: SkillPaths) -> Vec<Skill> needs { std.sys.Fs } {
     for path in skill_paths(p.files) ?? [] {
         let full = if path.starts_with("~/") { "${p.home}/${path[2..path.len()]}" } else if rooted_path(path) { wire_path(path) }
             else { "${if p.files.directory.is_empty() { p.cwd.clone() } else { p.files.directory.clone() }}/${wire_path(path)}" }
-        roots.push((std.path.normalize(wire_path(full)), "project", "opencode"))
+        roots.push((ocdirlock.clean(wire_path(full)), "project", "opencode"))
     }
     let stores: Vec<str> = if p.cache.is_empty() { [] } else { ["${p.cache}/opencode/skills"] }
     for base in [".cache", "Library/Caches"] { stores.push("${p.home}/$base/opencode/skills") }
@@ -122,7 +122,7 @@ pub fn managed_roots(p: SkillPaths) -> Vec<str> needs { std.sys.Fs } {
 
 pub fn managed_skill(path: str, roots: Vec<str>) -> bool {
     if path.is_empty() || path == BUILT_IN { return false }
-    let dir = folder_of(std.path.normalize(path))
+    let dir = folder_of(ocdirlock.clean(path))
     for root in roots { if inside(dir, root) { return true } }
     false
 }
@@ -157,7 +157,7 @@ pub fn open_code_skills(p: SkillPaths, rows: std.json.Value, machine: bool, answ
             continue
         }
         if machine && !managed_skill(given, owned) { continue }
-        let full = std.path.normalize(given)
+        let full = ocdirlock.clean(given)
         skill.source = if full.contains("/.agents/skills/") { "agents" } else if full.contains("/.claude/skills/") { "claude" } else { "opencode" }
         for folder in above {
             for leaf in [".opencode", ".claude/skills", ".agents/skills"] { if inside(full, std.path.join(folder, leaf)) { skill.scope = "project" } }

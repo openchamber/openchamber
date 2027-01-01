@@ -231,6 +231,13 @@ func statusFirstJSON(r object) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+type versionOutput struct {
+	Status  string `json:"status"`
+	Version string `json:"version"`
+}
+
+func versionResponse(version string) versionOutput { return versionOutput{"ok", version} }
+
 func (c *command) print(r object) {
 	if c.json {
 		raw, err := statusFirstJSON(r)

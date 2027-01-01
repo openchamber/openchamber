@@ -111,13 +111,22 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/widgets/run') {
     const input = JSON.parse(raw.toString('utf8') || '{}');
     if (url.searchParams.get('bad') === '1' || input.args && input.args.id === 'bad') { send(200, { nope: true }); return; }
-    send(200, { tone: 'success', parts: [{ text: 'Run ' + String(input.args && input.args.id), tone: 'info' }, { badge: 'ok', tone: 'success' }] });
+    const named = input.args && input.args.id === 'locale' ? 'in ' + req.headers['x-openchamber-locale'] : input.args && input.args.id;
+    send(200, { tone: 'success', parts: [{ text: 'Run ' + String(named), tone: 'info' }, { badge: 'ok', tone: 'success' }] });
     return;
   }
   if (url.pathname === '/rerun') { send(201, { rerun: true }); return; }
   if (url.pathname === '/drop') { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"dropped":'); return; }
   if (url.pathname === '/mentions/search') {
     const input = JSON.parse(raw.toString('utf8') || '{}');
+    if (input.query === 'meet') {
+      // Answers once every extension was asked, or alone after a while.
+      fs.writeFileSync('/p/tmp/met-' + path.basename(dataDir), '');
+      const all = () => fs.readdirSync('/p/tmp').filter((name) => name.startsWith('met-')).length >= 3;
+      for (let i = 0; i < 40 && !all(); i++) await new Promise((done) => setTimeout(done, 50));
+      send(200, { items: [{ id: 'met', title: all() ? 'together' : 'alone' }] });
+      return;
+    }
     send(200, { items: [
       { id: 'row-1', title: 'First ' + input.query, subtitle: 'Sub', url: 'https://ci.example.com/runs/1' },
       { id: 'row-bad', title: 'x'.repeat(130) },

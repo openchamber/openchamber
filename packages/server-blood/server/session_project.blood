@@ -141,7 +141,7 @@ priv fn session_directory(req: http.Request, meta: http.RequestMeta, config: Acc
     let body = if session_project_json(req) { std.json.Value.parse_bytes(req.body_bytes()) ?? .Null } else { std.json.Value.Null }
     let id = ocknowledge.clean(field_text(body, "sessionId"))
     let raw = ocknowledge.clean(field_text(body, "directory"))
-    let place = std.path.normalize(raw)
+    let place = ocdirlock.clean(raw)
     if id.is_empty() || raw.is_empty() || place == "/spaces" || place.starts_with("/spaces/") {
         return problem(400, "A host session directory is required")
     }

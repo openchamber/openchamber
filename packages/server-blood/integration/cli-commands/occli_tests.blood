@@ -1,0 +1,360 @@
+namespace occli
+
+priv fn parse_errors(args: Vec<str>) -> str {
+    let result = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { try parse_args(args) }
+    match result {
+        .Ok(parsed) => std.text.join(parsed.removed_errors, "|"),
+        .Err(error) => "ERR:${error.exit_code}:${error.message}",
+    }
+}
+
+priv fn parse_result(args: Vec<str>) -> str {
+    let result = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { try parse_args(args) }
+    match result {
+        .Ok(parsed) => parsed.command,
+        .Err(error) => "ERR:${error.exit_code}:${error.message}",
+    }
+}
+
+priv fn parse_ok(args: Vec<str>) -> Parsed {
+    let result = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { try parse_args(args) }
+    match result {
+        .Ok(parsed) => parsed,
+        .Err(error) => {
+            assert false
+            Parsed {
+                command: "serve",
+                subcommand: .None,
+                tunnel_action: .None,
+                startup_action: .None,
+                schedule_action: .None,
+                session_action: .None,
+                control_action: .None,
+                options: Options {},
+                removed_errors: [],
+                help_requested: false,
+                version_requested: false,
+            }
+        }
+    }
+}
+
+test "parser defaults and flag values" {
+    let base = parse_ok([])
+    assert base.command == "serve"
+    assert base.options.port == 3000
+    assert base.options.host.is_none()
+    assert base.options.port == DEFAULT_PORT
+    assert base.options.lines == DEFAULT_TAIL_LINES
+    assert base.options.follow && base.options.env_snapshot
+    assert !base.options.json && !base.options.quiet && !base.options.explicit_port
+    assert base.removed_errors.is_empty() && !base.help_requested && !base.version_requested
+    let parsed = parse_ok([
+        "serve", "--port", " 3002 ", "--host", " 0.0.0.0 ", "--lan", "--api-only", "--foreground",
+        "--no-daemon", "--json", "--quiet", "--plain", "--no-env-snapshot", "--ui-password", "pw",
+        "--server", " https://example.test ", "--https-port", "8443", "--limit", "12x", "--lines", "7abc",
+        "--all", "--no-follow", "--target-session", " ses_1 ", "--config", "--relay", "--qr", "--no-qr",
+    ])
+    assert parsed.options.port == 3002 && parsed.options.explicit_port
+    assert parsed.options.host == .Some("0.0.0.0")
+    assert parsed.options.api_only && parsed.options.foreground && parsed.options.json && parsed.options.quiet
+    assert parsed.options.plain && !parsed.options.env_snapshot && !parsed.options.follow
+    assert parsed.options.ui_password == .Some("pw") && parsed.options.explicit_ui_password
+    assert parsed.options.server == .Some("https://example.test")
+    assert parsed.options.https_port == .Some("8443")
+    assert parsed.options.limit == .Some(12) && parsed.options.lines == 7
+    assert parsed.options.all && parsed.options.target_session == .Some("ses_1")
+    assert parsed.options.config_present && parsed.options.config_path.is_none()
+    assert parsed.options.relay == .Some(true) && !parsed.options.qr && parsed.options.explicit_qr
+}
+
+test "parser aliases and conditional host wiring" {
+    let aliased = parse_ok(["--hostname", " localhost ", "--port=3005", "-d", "--daemon"])
+    assert aliased.command == "serve"
+    assert aliased.options.host == .Some(" localhost ")
+    assert aliased.options.port == 3005
+    let tunnel = parse_ok(["tunnel", "start", "--hostname", "tunnel.example", "--hostname"])
+    assert tunnel.options.host.is_none()
+    let lan = parse_ok(["serve", "--lan"])
+    assert lan.options.host == .Some("0.0.0.0")
+    let base_key = parse_ok(["session", "create", "--base", "main", "--start-ref", "dev", "--upstream", "--no-upstream"])
+    assert base_key.options.start_ref == .Some("dev")
+    assert base_key.options.set_upstream == .Some(false)
+    let password = parse_ok(["--ui-password", "--json"])
+    assert password.options.ui_password == .Some("")
+    assert password.options.explicit_ui_password
+    let inline = parse_ok(["--port=", "3003", "--server-url=http://a.test"])
+    assert inline.options.port == 3003
+    assert inline.options.server == .Some("http://a.test")
+}
+
+test "parser errors keep messages and usage exit code" {
+    assert parse_result(["--port"]) == "ERR:2:Missing value for --port."
+    assert parse_result(["--port", ""]) == "ERR:2:Missing value for --port."
+    assert parse_result(["--port", "abc"]) == "ERR:2:Invalid port value: abc"
+    assert parse_result(["--port", " 12x "]) == "ERR:2:Invalid port value:  12x "
+    assert parse_result(["--port", "0"]) == "ERR:2:Invalid port value: 0"
+    assert parse_result(["--port", "-5"]) == "ERR:2:Invalid port value: -5"
+    assert parse_result(["--port", "65536"]) == "ERR:2:Invalid port value: 65536"
+    assert parse_result(["--host"]) == "ERR:2:Missing value for --host."
+    assert parse_result(["--host", "   "]) == "ERR:2:Missing value for --host."
+    assert parse_result(["connect-url", "--server"]) == "ERR:2:Missing value for --server."
+    assert parse_result(["connect-url", "--server-url", "  "]) == "ERR:2:Missing value for --server."
+    assert parse_result(["tunnel", "start", "--https-port", "abc"]) == "ERR:2:Missing or invalid value for --https-port."
+    assert parse_result(["tunnel", "start", "--https-port"]) == "ERR:2:Missing or invalid value for --https-port."
+    assert parse_result(["session", "list", "--limit", "0"]) == "ERR:2:Invalid limit value. Provide a positive integer."
+    assert parse_result(["session", "list", "--limit", "abc"]) == "ERR:2:Invalid limit value. Provide a positive integer."
+    assert parse_result(["host", "--invite"]) == "ERR:2:Missing value for --invite."
+    assert parse_result(["host", "--first-sync", "nope"]) == "ERR:2:Invalid --first-sync. Use account (take what the account holds) or local (keep this machine's copy)."
+    assert parse_result(["connect-url", "--kind", "foo"]) == "ERR:2:Invalid kind. The one kind is hub: a link for another OpenChamber."
+}
+
+test "parser removed and unknown options collect in order" {
+    assert parse_errors(["serve", "--daily", "09:30"]) == "Unknown option for serve: --daily (used by: schedule)"
+    assert parse_errors(["--port", "8080", "--lines", "5"]) == "Unknown option for serve: --lines (used by: logs)"
+    assert parse_errors(["status", "--token", "x"]) == "Unknown option for status: --token (used by: tunnel)"
+    assert parse_errors(["session", "send", "--session", "s", "--message", "hi", "--wait", "--timeout", "30"]) == ""
+    assert parse_errors(["session", "list", "--token", "x"]) == "Unknown option for session: --token (used by: tunnel)"
+    assert parse_errors(["serve", "--bogus"]) == "Unknown option: --bogus"
+    assert parse_errors(["serve", "-z"]) == "Unknown option: -z"
+    assert parse_errors(["serve", "-xyz"]) == "Unknown option: --xyz"
+    assert parse_errors(["serve", "--try-cf-tunnel"]) == "`--try-cf-tunnel` was removed. Use: openchamber tunnel start --provider cloudflare --mode quick"
+    assert parse_errors(["serve", "--tunnel-qr"]) == "`--tunnel-qr` was removed. Use: openchamber tunnel start ... --qr"
+    assert parse_errors(["serve", "--tunnel-password-url"]) == "`--tunnel-password-url` was removed. Use UI password auth directly after tunnel start."
+    assert parse_errors(["serve", "--tunnel-token", "x"]) == "`--tunnel-token` was removed from top-level serve flow. Use: openchamber tunnel start ..."
+    assert parse_errors(["serve", "--daily", "09:30", "--daily", "10:00"]) == "Unknown option for serve: --daily (used by: schedule)"
+    assert parse_errors(["serve", "--try-cf-tunnel", "--bogus"]) == "`--try-cf-tunnel` was removed. Use: openchamber tunnel start --provider cloudflare --mode quick|Unknown option: --bogus"
+}
+
+test "parser schedule validation order and target-session handling" {
+    assert parse_errors(["schedule", "create", "--target-session", "--daily", "09:30"]) == "Missing value for --target-session."
+    assert parse_errors(["schedule", "update", "--target-session", ""]) == "Missing value for --target-session."
+    assert parse_errors(["schedule", "update", "--target-session"]) == "Missing value for --target-session."
+    assert parse_errors(["schedule", "--target-session=", "update", "--task", "t"]) == "Missing value for --target-session."
+    assert parse_errors(["schedule", "run", "--task", "t", "--target-session", "ses_1"]) == "Unknown option for schedule run: --target-session (used by: schedule create, schedule update)"
+    assert parse_errors(["schedule", "--target-session", "ses_1"]) == "Unknown option for schedule help: --target-session (used by: schedule create, schedule update)"
+    for action in ["run", "list", "status", "delete", "enable", "disable"] {
+        let message = parse_errors(["schedule", action.clone(), "--task", "t", "--target-session", "ses_1"])
+        assert message == "Unknown option for schedule ${action}: --target-session (used by: schedule create, schedule update)"
+    }
+    for flag in ["name", "prompt", "model", "agent", "variant", "daily", "weekly", "once", "time", "cron", "timezone", "goal-token-budget"] {
+        assert parse_errors(["schedule", "update", "--task", "t", "--${flag}", "--json"]) == "Missing value for --${flag}."
+        assert parse_errors(["schedule", "update", "--task", "t", "--${flag}"]) == "Missing value for --${flag}."
+        assert parse_errors(["schedule", "update", "--task", "t", "--${flag}="]) == "Missing value for --${flag}."
+    }
+    assert parse_errors(["schedule", "update", "--task", "t"]) == ""
+    assert parse_errors(["schedule", "create", "--prompt", "--json"]) == ""
+    assert parse_errors(["session", "send", "--prompt", "--json"]) == ""
+    let kept = parse_ok(["schedule", "update", "--task", "t", "--prompt", "hi", "--prompt"])
+    assert kept.options.prompt == .Some("hi")
+}
+
+test "parser actions and help flags" {
+    let tunnel = parse_ok(["tunnel"])
+    assert tunnel.command == "tunnel" && tunnel.subcommand == .Some("help") && tunnel.tunnel_action.is_none()
+    let tunnel_run = parse_ok(["tunnel", "completion", "zsh"])
+    assert tunnel_run.subcommand == .Some("completion") && tunnel_run.tunnel_action == .Some("zsh")
+    let startup = parse_ok(["startup"])
+    assert startup.startup_action == .Some("status")
+    let schedule = parse_ok(["schedule"])
+    assert schedule.schedule_action == .Some("help")
+    let session = parse_ok(["session"])
+    assert session.session_action == .Some("help")
+    let control = parse_ok(["control"])
+    assert control.control_action == .Some("help")
+    let helped = parse_ok(["connect-url", "--api-only", "--help"])
+    assert helped.help_requested && helped.options.api_only && helped.command == "connect-url"
+    let version = parse_ok(["-v", "--json"])
+    assert version.version_requested && version.options.json
+    let attached = parse_ok(["serve", "-port", "3010"])
+    assert attached.options.port == 3010
+}
+
+test "parser ui password ignores injected environment values" {
+    let vars = std.sys.EnvMap.empty()
+    vars = vars.set("OPENCHAMBER_UI_PASSWORD", "theirs") ?? std.sys.EnvMap.empty()
+    let theirs = provide { std.sys.Env.Fixed(move vars) } { parse_args(["serve"]) ?? Parsed {
+        command: "", subcommand: .None, tunnel_action: .None, startup_action: .None,
+        schedule_action: .None, session_action: .None, control_action: .None, options: Options {},
+        removed_errors: [], help_requested: false, version_requested: false,
+    } }
+    assert theirs.options.ui_password == .Some("theirs")
+    let injected_vars = std.sys.EnvMap.empty()
+    injected_vars = injected_vars.set("OPENCHAMBER_UI_PASSWORD", "the-desktop-apps") ?? std.sys.EnvMap.empty()
+    injected_vars = injected_vars.set("OPENCHAMBER_INJECTED_ENV", "OPENCHAMBER_UI_PASSWORD") ?? std.sys.EnvMap.empty()
+    let injected = provide { std.sys.Env.Fixed(move injected_vars) } { parse_args(["serve"]) ?? Parsed {
+        command: "", subcommand: .None, tunnel_action: .None, startup_action: .None,
+        schedule_action: .None, session_action: .None, control_action: .None, options: Options {},
+        removed_errors: [], help_requested: false, version_requested: false,
+    } }
+    assert injected.options.ui_password.is_none()
+    let chosen = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { parse_args(["serve", "--ui-password", "chosen"]) ?? Parsed {
+        command: "", subcommand: .None, tunnel_action: .None, startup_action: .None,
+        schedule_action: .None, session_action: .None, control_action: .None, options: Options {},
+        removed_errors: [], help_requested: false, version_requested: false,
+    } }
+    assert chosen.options.ui_password == .Some("chosen")
+}
+
+test "closest command suggestions" {
+    assert find_closest_match("SERV", ["stop", "serve"]) == .Some("serve")
+    assert find_closest_match("hat", ["cat", "bat"]) == .Some("cat")
+    assert find_closest_match("serv", ["serve"], 0).is_none()
+    assert find_closest_match("serv", ["serve"], 1) == .Some("serve")
+    assert find_closest_match("serve", [], 3).is_none()
+    assert find_closest_match("", ["serve"], 3).is_none()
+    assert find_closest_match("nope", ["serve", "stop", "restart", "status"], 3) == .Some("stop")
+    assert find_closest_match("zzzzzz", ["serve", "stop", "restart", "status"], 3).is_none()
+    assert find_closest_match("startp", ["startup", "status"], 3) == .Some("startup")
+}
+
+test "quoting and escaping rules" {
+    assert xml_escape("a&b<c>\"d'e") == "a&amp;b&lt;c&gt;&quot;d&apos;e"
+    assert xml_escape("plain-ü") == "plain-ü"
+    assert systemd_escape_arg("a\\b\"c") == "a\\\\b\\\"c"
+    assert systemd_unit_path("/home/a b\\c") == "/home/a\\x20b\\\\c"
+    assert systemd_env_quote("a\\b\"c`d$$e") == "\"a\\\\b\\\"c\\`d\\$$e\""
+    assert systemd_env_quote("simple") == "\"simple\""
+    assert shell_quote("it's") == "'it'\\''s'"
+    assert shell_quote("plain") == "'plain'"
+    assert startup_env_file_quote("a b'c") == "'a b'\\''c'"
+    assert json_quote("a\"b\\c\n\t\r") == "\"a\\\"b\\\\c\\n\\t\\r\""
+    assert json_quote("hello ü") == "\"hello ü\""
+    let ctl = std.bytes.Bytes.new()
+    ctl.push_byte(8)
+    ctl.push_byte(12)
+    ctl.push_byte(1)
+    let ctl_text = ctl.to_str() ?? ""
+    assert json_quote(ctl_text) == "\"\\b\\f\\u0001\""
+}
+
+test "startup environment snapshot rules" {
+    assert should_persist_startup_env("OPENAI_API_KEY", "secret", true)
+    assert should_persist_startup_env("OPENCHAMBER_LAN_URL", "http://x", true)
+    assert !should_persist_startup_env("PATH", "/usr/bin", true)
+    assert !should_persist_startup_env("path", "/usr/bin", true)
+    assert !should_persist_startup_env("KEY", "line1\nline2", true)
+    assert !should_persist_startup_env("KEY", "line1\rline2", true)
+    assert !should_persist_startup_env("1KEY", "x", true)
+    assert !should_persist_startup_env("KEY-DASH", "x", true)
+    assert !should_persist_startup_env("DISPLAY", ":7", true)
+    assert should_persist_startup_env("DISPLAY", ":7", false)
+    assert !should_persist_startup_env("XDG_SESSION_ID", "5", true)
+    assert should_persist_startup_env("XDG_SESSION_ID", "5", false)
+    assert !should_persist_startup_env("MEMORY_PRESSURE_WATCH", "/x", true)
+    assert should_persist_startup_env("SSH_AUTH_SOCK", "/run/s", false)
+    assert !should_persist_startup_env("PWD", "/tmp", true)
+    assert !should_persist_startup_env("_", "/bin/sh", false)
+    assert should_persist_startup_env("OPENCODE_HOST", "http://x", true)
+    assert parse_linger_state("Linger=yes\n") == .Some(true)
+    assert parse_linger_state("x\nLinger=NO\r\n") == .Some(false)
+    assert parse_linger_state("Linger=maybe\n") == .None
+    assert parse_linger_state("no match") == .None
+}
+
+test "generated systemd user unit text" {
+    let options = StartupOptions {
+        port: 3002,
+        host: .Some("0.0.0.0"),
+        api_only: true,
+        ui_password: .None,
+        env_snapshot: true,
+    }
+    let unit = render_systemd_unit("/opt/openchamber/bin/openchamber", options, "/home/alice", "/home/alice/.config/openchamber")
+    let expected = r#"[Unit]
+Description=OpenChamber web server
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/home/alice/.config/openchamber/startup.env
+ExecStart="/opt/openchamber/bin/openchamber" "serve" "--foreground" "--port" "3002" "--host" "0.0.0.0" "--api-only"
+WorkingDirectory=/home/alice
+Restart=always
+RestartSec=5
+# A graceful shutdown on SIGTERM exits 143; a stop is not a failure.
+SuccessExitStatus=143
+# When the kernel kills a runaway process in this unit, the server and its sessions keep running.
+OOMPolicy=continue
+
+[Install]
+WantedBy=default.target
+"#
+    assert unit == expected
+    let spaced = render_systemd_unit("/opt/oc \"bin\"/openchamber", StartupOptions { port: 3000 }, "/home/a b", "/home/a b/.config/openchamber")
+    assert spaced.contains("ExecStart=\"/opt/oc \\\"bin\\\"/openchamber\" \"serve\" \"--foreground\" \"--port\" \"3000\"\n")
+    assert spaced.contains("WorkingDirectory=/home/a\\x20b\n")
+    assert spaced.contains("EnvironmentFile=-/home/a b/.config/openchamber/startup.env\n")
+}
+
+test "generated macOS wrapper and launch agent plist text" {
+    let wrapper = render_macos_wrapper("/opt/openchamber/bin/openchamber", StartupOptions { port: 3000 })
+    assert wrapper == "#!/bin/sh\nexec '/opt/openchamber/bin/openchamber' 'serve' '--foreground' '--port' '3000'\n"
+    let quoted = render_macos_wrapper("/opt/it's/openchamber", StartupOptions { port: 3010, host: .Some("127.0.0.1"), api_only: true })
+    assert quoted == "#!/bin/sh\nexec '/opt/it'\\''s/openchamber' 'serve' '--foreground' '--port' '3010' '--host' '127.0.0.1' '--api-only'\n"
+    let env: Vec<(str, str)> = [
+        ("FOO", "a&b<c>\"d'e"),
+        ("BAR", "line"),
+    ]
+    let plist = render_launchd_plist("/home/a&b/.config/openchamber/bin/OpenChamber", "/home/a&b", "/home/a&b/Library/Logs/OpenChamber", env)
+    let expected = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.openchamber.web</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/home/a&amp;b/.config/openchamber/bin/OpenChamber</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>FOO</key>
+    <string>a&amp;b&lt;c&gt;&quot;d&apos;e</string>
+    <key>BAR</key>
+    <string>line</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>WorkingDirectory</key>
+  <string>/home/a&amp;b</string>
+  <key>StandardOutPath</key>
+  <string>/home/a&amp;b/Library/Logs/OpenChamber/startup.log</string>
+  <key>StandardErrorPath</key>
+  <string>/home/a&amp;b/Library/Logs/OpenChamber/startup.err.log</string>
+</dict>
+</plist>
+"#
+    assert plist == expected
+    let no_env: Vec<(str, str)> = []
+    let plain = render_launchd_plist("/home/u/data/bin/OpenChamber", "/home/u", "/home/u/Library/Logs/OpenChamber", no_env)
+    assert !plain.contains("EnvironmentVariables")
+    assert plain.contains("  </array>\n  <key>RunAtLoad</key>\n")
+    assert !plain.contains("ProcessType")
+    assert startup_env_file_path("/home/u/.config/openchamber") == "/home/u/.config/openchamber/startup.env"
+    assert linux_service_path("/home/u") == "/home/u/.config/systemd/user/openchamber.service"
+    assert macos_service_path("/home/u") == "/home/u/Library/LaunchAgents/dev.openchamber.web.plist"
+    assert macos_wrapper_path("/home/u/.config/openchamber") == "/home/u/.config/openchamber/bin/OpenChamber"
+}
+
+test "startup json and quiet status shapes" {
+    let linux = StartupStatus {
+        platform: "linux", supported: true, enabled: true, active: .Some(true),
+        active_state: .Some("active"), service_path: .Some("/home/u/.config/systemd/user/openchamber.service"),
+        has_linger: true, linger_enabled: .Some(false), linger_user: .Some("alice"),
+    }
+    let json = startup_json("enable", linux, .Some(("LINGER_DISABLED", "warn")))
+    assert json.starts_with("{\n  \"status\": \"warning\",\n  \"action\": \"enable\",\n")
+    assert json.contains("\"lingerUser\": \"alice\",\n  \"messages\": [\n")
+    assert json.ends_with("]\n}\n")
+    let mac = StartupStatus {
+        platform: "macos", supported: true, enabled: false, active: .None,
+        active_state: .None, service_path: .Some("/home/u/Library/LaunchAgents/dev.openchamber.web.plist"),
+        has_linger: false, linger_enabled: .None, linger_user: .None,
+    }
+    let mac_json = startup_json("status", mac, .None)
+    assert mac_json.ends_with("\"active\": null,\n  \"servicePath\": \"/home/u/Library/LaunchAgents/dev.openchamber.web.plist\"\n}\n")
+    assert !mac_json.contains("linger") && !mac_json.contains("activeState") && !mac_json.contains("messages")
+}

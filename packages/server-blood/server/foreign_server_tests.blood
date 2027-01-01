@@ -1,0 +1,21 @@
+namespace server
+
+test "only servers of the person's own folders are asked for a file" {
+    let named = foreign_named([("path", "//Evil.example/share/a.png"), ("other", " '\\\\nas\\files\\x' ")])
+    assert named == ["evil.example", "nas"]
+    assert !foreign_known(named, ["//nas/files/project", "C:/work"])
+    assert foreign_known(named, ["\\\\NAS\\files", "//evil.example/share/project"])
+    assert foreign_named([("path", "C:/a"), ("path", "/a"), ("path", "//wsl$$/Ubuntu/a"), ("path", "a//b/c"), ("q", "//x")]).is_empty()
+    // Device paths belong to nobody.
+    for path in ["//?/UNC/evil/share", "\\\\.\\UNC\\evil\\share"] {
+        assert !foreign_known(foreign_named([("path", path.clone())]), [path.clone()])
+    }
+    assert foreign_reads("/api/fs/RAW/") && foreign_reads("/api/fs/stat") && !foreign_reads("/api/fs/list")
+    let page = http.ClientHeaders.new()
+    page.set("sec-fetch-dest", "image") ?? { assert false }
+    assert foreign_page(page)
+    let app = http.ClientHeaders.new()
+    app.set("sec-fetch-dest", "empty") ?? { assert false }
+    app.set("accept", "image/png") ?? { assert false }
+    assert !foreign_page(app)
+}

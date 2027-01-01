@@ -297,7 +297,7 @@ priv fn voice_private(root: str, stage: str) -> str needs { std.os.Libc } {
     profile.mkdir_at_bytes(leaf, 0o700) ?? ()
     let models = profile.open_dir_at_nofollow_bytes(leaf) catch { e => return "$none: ${os_fault("open of $name", e)}" }
     defer models.close_quiet()
-    std.os.fchmod(models.raw_fd(), 0o700) catch { e => return "$none: ${os_fault("chmod of $name", e)}" }
+    let _ = try std.os.fchmod(models.raw_fd(), 0o700)
     models.mkdir_at_bytes(std.bytes.of_str(stage), 0o700) catch { e => return "$none: ${os_fault("mkdir in $name", e)}" }
     ""
 }

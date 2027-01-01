@@ -23,8 +23,8 @@ bash "$out/cli-src/packages/server-blood/integration/cli-native-package/build.sh
   cd "$out/canary-in"
   sed -i "s/\${OPENCHAMBER_VERSION:-$stable}/\${OPENCHAMBER_VERSION:-$canary}/" bin/openchamber-server
   for file in bin/openchamber bin/openchamber-native; do cp --remove-destination "$out/cli/openchamber-native" $file; done
-  cp --remove-destination "$out/cli/oc-session-cli" libexec/oc-session-cli
-  for file in bin/openchamber bin/openchamber-native bin/openchamber-server libexec/oc-session-cli; do
+  cp --remove-destination "$out/cli/oc-cli-commands" libexec/oc-cli-commands
+  for file in bin/openchamber bin/openchamber-native bin/openchamber-server libexec/oc-cli-commands; do
     chmod 755 $file
     sed -i -E "s#^[0-9a-f]{64}  $file\$#$(sha256sum < $file | cut -c1-64)  $file#" SHA256SUMS
   done

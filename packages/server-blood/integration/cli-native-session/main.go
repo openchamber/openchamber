@@ -34,7 +34,12 @@ type command struct {
 
 func (c *command) fail(code int, message string) {
 	if c.json {
-		json.NewEncoder(os.Stdout).Encode(object{"status": "error", "error": object{"message": message}})
+		raw, err := statusFirstJSON(object{"status": "error", "error": object{"message": message}})
+		if err == nil {
+			os.Stdout.Write(raw)
+		} else {
+			json.NewEncoder(os.Stdout).Encode(object{"status": "error", "error": object{"message": message}})
+		}
 	} else {
 		printFailure(message)
 	}
@@ -349,19 +354,6 @@ func parse() *command {
 }
 
 func (c *command) connect() {
-	c.token = os.Getenv("OPENCHAMBER_LOCAL_TOKEN")
-	if c.token != "" {
-		if len(c.token) < 32 || strings.ContainsAny(c.token, "\r\n") {
-			c.fail(1, "Local authorization required.")
-		}
-		c.client = local
-		if c.port == 0 {
-			target := c.managedTarget()
-			c.port = target.Port
-			c.client = target.client()
-		}
-		return
-	}
 	c.connectAuto()
 }
 

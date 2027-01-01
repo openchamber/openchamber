@@ -461,10 +461,10 @@ priv fn forward_move_destination(body: [u8], source: Option<str>, home: str) -> 
     let .Some(raw) = (doc.get("directory") ?? .Null).as_str() else { return .None }
     let value = raw.trim().clone()
     let expanded = if value == "~" { home.clone() }
-        else if value.starts_with("~/") { std.path.normalize("$home/${value[2..value.len()]}") }
+        else if value.starts_with("~/") { ocdirlock.clean("$home/${value[2..value.len()]}") }
         else { value.clone() }
-    if ocdirlock.rooted(expanded) { return .Some(.Some(std.path.normalize(expanded))) }
-    if source is .Some(folder) { return .Some(.Some(std.path.normalize("$folder/$expanded"))) }
+    if ocdirlock.rooted(expanded) { return .Some(.Some(ocdirlock.clean(expanded))) }
+    if source is .Some(folder) { return .Some(.Some(ocdirlock.clean("$folder/$expanded"))) }
     .Some(.None)
 }
 
@@ -563,8 +563,8 @@ priv fn forward_wait_worktrees(folders: [str], meta: http.RequestMeta, config: A
 
 priv fn forward_inside(directory: str, root: str) -> bool {
     if root.is_empty() { return false }
-    let r = std.path.normalize(root)
-    let p = std.path.normalize(directory)
+    let r = ocdirlock.clean(root)
+    let p = ocdirlock.clean(directory)
     if r == "/" { return p.starts_with("/") }
     p == r || p.starts_with("$r/")
 }

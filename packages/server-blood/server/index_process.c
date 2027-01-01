@@ -405,12 +405,24 @@ int ocindex_start(operation *op, const char *root, const char *args, uint64_t le
     if (!win_child_system(system, sizeof system)) return 0;
     snprintf(path, sizeof path, "PATH=%s\\System32;%s", system, system);
     env[1] = path;
-    snprintf(profile, sizeof profile, "USERPROFILE=%s", op->home + 5);
+    // HOME may be another folder that the person chose for Git alone.
+    memcpy(profile, "USERPROFILE=", 13);
+    if (!win_child_env(L"USERPROFILE", profile + 12, sizeof profile - 12))
+        snprintf(profile, sizeof profile, "USERPROFILE=%s", op->home + 5);
     // Hooks may leave files behind, so they get the user's ordinary folder.
     int parent = (int)(strrchr(op->folder, '/') - op->folder);
     snprintf(temp[0], sizeof temp[0], "TEMP=%.*s", parent, op->folder);
     snprintf(temp[1], sizeof temp[1], "TMP=%.*s", parent, op->folder);
     env[e++] = profile;
+    // A hook or a credential helper may start ssh, which ends at once without ProgramData.
+    static const wchar_t *const usual[] = {L"ProgramData", L"ALLUSERSPROFILE", L"APPDATA", L"LOCALAPPDATA", L"HOMEDRIVE",
+        L"HOMEPATH", L"ProgramFiles", L"ProgramFiles(x86)", L"ProgramW6432", L"CommonProgramFiles", L"USERNAME",
+        L"USERDOMAIN", L"COMPUTERNAME", L"NUMBER_OF_PROCESSORS", L"PROCESSOR_ARCHITECTURE", L"OS"};
+    char usually[sizeof usual / sizeof *usual][1100];
+    for (size_t i = 0; i < sizeof usual / sizeof *usual; ++i) {
+        int name = snprintf(usually[i], sizeof usually[i], "%ls=", usual[i]);
+        if (win_child_env(usual[i], usually[i] + name, (int)sizeof usually[i] - name)) env[e++] = usually[i];
+    }
     env[e++] = temp[0];
     env[e++] = temp[1];
 #else

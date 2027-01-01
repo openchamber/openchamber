@@ -62,7 +62,10 @@ priv fn preview_render(rows: Vec<PreviewListener>, answers: Map<str,PreviewAnswe
 
 priv fn preview_http(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, meta: http.RequestMeta) -> http.Response
     needs { std.sys.Clock, std.sys.Fs, PreviewIO } {
-    let rows = preview_list(pages,config) ?? return file_said(503,r#"{"error":"Port discovery is unavailable","reason":"no-listener-source"}"#)
+    let rows = preview_list(pages,config) ?? {
+        let reason = if std.os.target() is .Windows { "netstat-unavailable" } else { "no-listener-source" }
+        return file_said(503,"{\"error\":\"Port discovery is unavailable\",\"reason\":\"$reason\"}")
+    }
     let now = std.sys.Clock.now()
     let wanted: Vec<str> = []
     pages.with_mutex { mut p =>

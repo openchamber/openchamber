@@ -63,10 +63,6 @@ OPTIONS:
   --disabled              Create the task disabled, or disable it on update
   --json                  Output machine-readable JSON
   -q, --quiet             Print concise output
-
-LOCAL OWNER:
-  Set OPENCHAMBER_LOCAL_UI_PASSWORD for the local daemon and this command.
-  The daemon must be registered in the current local profile.
 `
 
 // Option name to control input key. An empty key marks a switch.

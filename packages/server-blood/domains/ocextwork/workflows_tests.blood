@@ -40,8 +40,9 @@ priv layer FakeWorkflowWorld(base: str): WorkflowWorld needs { std.sys.Fs } {
         }
         .None
     }
-    fn runs(_session_id: str) -> Vec<std.json.Value> {
+    fn runs(_session_id: str) -> Option<Vec<std.json.Value>> {
         let state = wf_read_state(base)
+        if occonfig.field(state.clone(), "runs").is_null() { return .None }
         let runs = ocext.items(occonfig.field(state.clone(), "runs"))
         if occonfig.field(state.clone(), "withdrawOnRuns").as_bool() == .Some(true) {
             let guests = ocext.section(state, "guests")
@@ -56,7 +57,7 @@ priv layer FakeWorkflowWorld(base: str): WorkflowWorld needs { std.sys.Fs } {
             let next = ocext.assign(ocext.assign(state, "guests", guests), "withdrawOnRuns", .Bool(false))
             if changed { wf_write_state(base, next) }
         }
-        runs
+        .Some(runs)
     }
     fn enabled() -> bool {
         let state = wf_read_state(base)
@@ -159,6 +160,12 @@ test "workflow reads validate, authorize and project runs like the old route" {
             let denied = workflow_rows("guest", wf_list())
             assert denied.status == 403 && occonfig.text(denied.clone().body, "error") == "NOT_GRANTED"
             assert occonfig.text(denied.body, "message") == "This extension is not allowed to read workflow runs."
+            // A list that cannot be read is no empty list.
+            wf_setup(base.clone(), wf_guest_json(), "/project", "{}", empty_runs)
+            wf_put_state(base.clone(), "runs", .Null)
+            let broken = workflow_rows("guest", wf_list())
+            assert broken.status == 500 && occonfig.text(broken.clone().body, "error") == "HOST_UNAVAILABLE"
+            assert occonfig.text(broken.body, "message") == "Could not read workflow runs."
         }
     }
 }

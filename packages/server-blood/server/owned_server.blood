@@ -205,11 +205,11 @@ priv layer OwnedRoutes(config: Access,
         .None
     }
     fn on_tick(_now: u64) -> http.TickAction {
+        if pages.with_mutex({ mut p => voices_called(p) }) { bells_ring(bells,.Voices) }
         if !sockets.with({ mut list => list.is_empty() }) || voice.with_mutex({ mut h => !h.streams.is_empty() }) {
             if owned_live(gate) && managed_voice_current(config) {
                 voice_tick(voice,sockets,std.sys.Clock.now(),config,pages)
                 if voice.with_mutex({ mut h => voice_calls(h) }) { bells_ring(bells,.Voice) }
-                if pages.with_mutex({ mut p => voices_called(p) }) { bells_ring(bells,.Voices) }
             } else { voice_revoke(voice,sockets,0) }
         }
         if owned_live(gate) { return .Continue }

@@ -10,6 +10,7 @@ priv fn native_access(_path: [u8], _directory: i32, _exclusive: i32) -> i32 { 0 
 priv fn native_temporary(mut _out: [u8]) -> i64 { -1 }
 priv fn native_installed(_path: [u8], mut _out: [u8]) -> i64 { -1 }
 priv fn native_program_data(mut _out: [u8]) -> i64 { -1 }
+pub fn native_look(_key: [u8], _keep: i32) -> i32 { 0 }
 pub fn native_windows_directory(mut _units: [u16]) -> u32 { 0 }
 priv fn native_private_dir(_dir: u64, _name: [u8]) -> u32 { 1 }
 priv fn native_variables(mut _out: [u8]) -> i64 { -1 }
