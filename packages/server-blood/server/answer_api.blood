@@ -9,7 +9,7 @@ priv struct AnswerOwner {
 }
 
 priv fn answer_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool)
-    -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    -> http.ExchangeHeadVerdict needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
         return .Reply(problem(400, "Ambiguous credentials"))
     }
@@ -28,13 +28,13 @@ priv fn answer_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
 
 // The supervised listener binds to loopback only, so its peer is this computer.
 // The standalone one may listen on the network and decides in check_head.
-priv fn answer_channel(req: http.Request, config: Access) -> bool {
+priv fn answer_channel(req: http.Request, config: Access) -> bool needs { occrypt.Crypto } {
     if config.supervised.is_none() { return false }
     let .Some(fields) = request_headers(req) else { return false }
     secret_channel(fields, config, .Some(http.LOOPBACK))
 }
 
-priv fn answer_connection(req: http.Request, config: Access) -> http.Response {
+priv fn answer_connection(req: http.Request, config: Access) -> http.Response needs { occrypt.Crypto } {
     answer_connection_reply(answer_channel(req, config))
 }
 
@@ -57,7 +57,7 @@ priv fn answer_carries_values(input: std.json.Value) -> bool {
     !values.is_object() || values.len() != 0
 }
 
-priv fn answer_blocked(req: http.Request, config: Access, input: std.json.Value) -> Option<http.Response> {
+priv fn answer_blocked(req: http.Request, config: Access, input: std.json.Value) -> Option<http.Response> needs { occrypt.Crypto } {
     answer_refused(input, answer_channel(req, config))
 }
 
@@ -125,7 +125,7 @@ priv fn answer_readable(root: str) -> bool needs { std.sys.Fs } {
 
 priv fn answer_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: AnswerOwner) -> http.Response
-    needs { ocrepo.Native, AnswerSink, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
+    needs { occrypt.Crypto, ocrepo.Native, AnswerSink, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
     let response = answer_run(req,meta,config,pages,mut owner,false) { effect => AnswerSink.accept(effect) }
     if !owner.runtimes.is_empty() && owner.runtimes[0].needs_reload() {
         AnswerSink.reset()
@@ -137,7 +137,7 @@ priv fn answer_request(req: http.Request, meta: http.RequestMeta, config: Access
 priv fn answer_run(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: AnswerOwner, foreground: bool,
     receive: ocanswers.Effect -> ocanswers.ResultCode) -> http.Response
-    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
+    needs { occrypt.Crypto, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
     let op: ocanswers.Op = match meta.route_id {
         290 => .Later, 291 => .Fields, 292 => .Answer, 293 => .Secret, 294 => .Forget,
         _ => return problem(404, "Not found"),

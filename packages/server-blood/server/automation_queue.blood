@@ -144,7 +144,7 @@ priv fn webhook_queue(config: Access, dir: std.os.DirFd, approvals: str, entry: 
 // The seal and the continuation receipt precede the run. A crash can leave
 // them without a run, but never a run without its original limits.
 priv fn webhook_start(config: Access, dir: std.os.DirFd, hooks: str, approvals: str, grant: ocflow.Scope, input: std.json.Value)
-    -> Option<ocflow.Reply> needs { AutomationLease, ClockScript, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    -> Option<ocflow.Reply> needs { occrypt.Crypto, AutomationLease, ClockScript, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     let file = AutomationFile { directory: config.root.clone(), name: grant.saved_name.clone(), fingerprint: "", catalog: .Null }
     let hook = automation_row(hooks,"hooks",file)?
     let entry = automation_row(approvals,"workflows",file)?
@@ -197,7 +197,7 @@ priv fn held_finish(config: Access, dir: std.os.DirFd, approvals: str, entry: st
 }
 
 priv fn automation_queue_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { AutomationLease, ClockScript, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, occapabilities.Idna } {
+    needs { occrypt.Crypto, AutomationLease, ClockScript, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, occapabilities.Idna } {
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
     defer dir.close_quiet()
     let rows = automation_store(result_raw(dir,"workflow-triggers.json") ?? return,"workflows") ?? return
@@ -219,7 +219,7 @@ priv fn automation_queue_pass(config: Access, pages: std.sync.Shared<std.sync.Mu
 
 // Moves the first waiting event. False means it stays where it is.
 priv fn held_step(config: Access, dir: std.os.DirFd, pages: std.sync.Shared<std.sync.Mutex<Pages>>, name: str) -> bool
-    needs { AutomationLease, ClockScript, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, occapabilities.Idna } {
+    needs { occrypt.Crypto, AutomationLease, ClockScript, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, occapabilities.Idna } {
     if !AutomationLease.current() || !writer_dir(config,dir) ||
         pages.with_mutex({ mut p => p.admission.closed }) { return false }
     let approvals = result_raw(dir,"workflow-triggers.json") ?? return false
@@ -292,7 +292,7 @@ priv fn held_step(config: Access, dir: std.os.DirFd, pages: std.sync.Shared<std.
 
 priv fn held_webhook(config: Access, dir: std.os.DirFd, pages: std.sync.Shared<std.sync.Mutex<Pages>>, approvals: str,
     entry: std.json.Value, item: std.json.Value, rule: std.json.Value, source: str) -> bool
-    needs { AutomationLease, ClockScript, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, occapabilities.Idna } {
+    needs { occrypt.Crypto, AutomationLease, ClockScript, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, occapabilities.Idna } {
     let name = field_text(entry,"name")
     let index = queue_value(item,"index").as_u64() ?? return false
     let hooks = result_raw(dir,"workflow-webhooks.json") ?? return false

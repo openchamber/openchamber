@@ -32,7 +32,7 @@ priv layer ClosedHookHost: HookHost {
 priv fn hook_route(id: u32) -> bool { id >= 330 && id <= 335 }
 
 priv fn hook_admit(req: http.Request, fields: http.ClientHeaders, config: Access, direct: bool = false)
-    -> http.ExchangeHeadVerdict {
+    -> http.ExchangeHeadVerdict needs { occrypt.Crypto } {
     if req.route_id == 331 {
         if !direct { return .Reply(problem(404, "Not found")) }
         for key in ["authorization", "cookie", "proxy-authorization", "x-opencode-directory"] {

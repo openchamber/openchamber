@@ -125,7 +125,7 @@ priv fn remember_machine_icon(mut rows: Vec<std.json.Value>, seen: ocnodes.Obser
 }
 
 priv fn machine_icon_write(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native } {
     let bad = json(400,r#"{"error":"Unknown machine icon","code":"invalid_request"}"#)
     let input = std.json.Value.parse_bytes(req.body_bytes()) ?? return bad
     if !input.is_object() || !answer_unique(input) { return bad }

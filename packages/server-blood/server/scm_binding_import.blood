@@ -14,7 +14,7 @@ priv fn sb_candidate_identity(path: str) -> Option<str> needs { std.os.Libc } {
 }
 
 priv fn sb_discover(profile: str, mut candidates: Map<str,SbCandidate>, phrase: str = "", home: str = "") -> Option<str>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random } {
     let root = if home.is_empty() { "$profile/.ssh" } else { "$home/.ssh" }
     if repo_missing(root) { return .Some(r#"{"status":"discovered","candidates":[],"truncated":false}"#) }
     if directory(root).is_empty() || (std.sys.Fs.resolve(root) ?? return .None) != root { return .None }
@@ -69,7 +69,7 @@ priv fn sb_discover(profile: str, mut candidates: Map<str,SbCandidate>, phrase: 
 }
 
 priv fn sb_import(config: Access, body: std.json.Value, mut candidates: Map<str,SbCandidate>) -> Option<str>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, http.Client } {
     let id = field_text(body,"candidateId")
     let expired = r#"{"status":"rejected","reason":"candidate-expired"}"#
     let changed = r#"{"status":"rejected","reason":"candidate-changed"}"#

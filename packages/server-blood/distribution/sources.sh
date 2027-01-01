@@ -3,6 +3,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(realpath -e "$1")
+# Blood's own TLS and ciphers are not audited. TLS and everything about a secret goes
+# through AWS-LC in domains/octls and domains/occrypt. Digests that only name a file,
+# a cache entry or a revision may stay.
+unaudited=$(grep -rnoE --include='*.blood' --exclude-dir=.blood '(tls|crypto)\.Unaudited|std\.crypto\.[A-Za-z0-9_]+|std\.hash\.blake3_(keyed|derive)[a-z_]*' \
+  server domains integration distribution/{standalone,windows,macos,npm} |
+  grep -vE ':std\.crypto\.(sha256|sha1|Sha256|Sha1|Wipe|SipKey)$|^domains/http/form' || true)
+if [[ -n $unaudited ]]; then
+  printf 'Use domains/octls or domains/occrypt here:\n%s\n' "$unaudited" >&2
+  exit 1
+fi
 [[ ! -e $work/server && ! -e $work/domains && ! -e $work/integration ]]
 inputs=(server domains integration/{darwin-channel/local.h,darwin-process/process.h,isolation-source,profile-handoff/ochandoff,trackers/octrackers,trackers/octrackerhost,linear/oclinear})
 exclude=(--exclude=.blood --exclude=node_modules --exclude=__pycache__)

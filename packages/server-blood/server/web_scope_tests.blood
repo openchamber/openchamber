@@ -110,7 +110,7 @@ test "forwarded headers make a request secure only through a trusted proxy" {
 }
 
 test "secret channel follows the old secure or local connection rule" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let config = Access { root: "", port: 4321, token: "owner", upstream: 0, trusted_proxies: "10.0.0.5" }
         let near_peer: Option<u32> = .Some(2130706433u32)
         assert(sc_text_units("abc") == 3 && sc_text_units("a😀") == 3)

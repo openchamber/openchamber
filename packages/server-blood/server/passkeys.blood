@@ -10,7 +10,7 @@ priv fn passkey_context(config: Access, host: str, scope: ocpasskey.Scope, sessi
 }
 
 priv fn passkey_admit(req: http.Request, fields: http.ClientHeaders, config: Access, current: BrowserSession)
-    -> http.ExchangeHeadVerdict needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    -> http.ExchangeHeadVerdict needs { occrypt.Crypto, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let id = req.route_id
     let auth = id == 204 || id == 205
     if id == 209 {
@@ -49,7 +49,7 @@ priv fn passkey_answer(move response: http.Response, limited: bool, decision: Ra
 }
 
 priv fn passkey_request(req: http.Request, config: Access, mut current: BrowserSession, peer: str = "") -> http.Response
-    needs { std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, ocpasskey.Native, ocuisecret.Native } {
+    needs { occrypt.Crypto, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, ocpasskey.Native, ocuisecret.Native } {
     let fields = request_headers(req) ?? return problem(400, "Invalid headers")
     if passkey_admit(req, fields, config, current) is .Reply(reply) { return reply }
     let id = req.route_id

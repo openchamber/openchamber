@@ -1,8 +1,8 @@
 namespace server
 
 priv layer ScmListApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.App
-    needs { std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client, std.sys.Env, std.sys.Process,
-        ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { occrypt.Crypto, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client, std.sys.Env, std.sys.Process,
+        ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         standalone_routes(mut b)?
     }

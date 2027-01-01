@@ -1,7 +1,7 @@
 namespace server
 
 priv layer SettingsClient(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native } {
     fn routes(mut b:http.RouterBuilder) fails { http.RouteConflict } {
         managed_local_routes(mut b)?
     }
@@ -26,7 +26,7 @@ priv layer SettingsClient(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pag
 // Keep the SSE request open while the second client saves. End the test
 // stream after the next pull so a missing notice fails without a timeout.
 priv layer LocalEventClient(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocpairing.Native } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocpairing.Native } {
     fn routes(mut b:http.RouterBuilder) fails { http.RouteConflict } { owned_routes(mut b)? }
     fn check_head(_meta:http.RequestMeta,req:http.Request) -> http.ExchangeHeadVerdict {
         admission(req,config,BrowserSession { blocked:true },true)

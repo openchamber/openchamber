@@ -5,7 +5,7 @@ namespace server
 priv const RELAY_AT: str = "ws://127.0.0.1:1/ws"
 
 priv layer RelayDesk(config: Access): http.Exchange
-    needs { AccountGate, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, AccountGate, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let rate: std.sync.Mutex<Rate> = std.sync.Mutex.new(Rate {})
     let reader: std.sync.Mutex<ocsettings.Reader> = settings_reader(config)
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -61,7 +61,7 @@ priv fn relay_bench(name: str, pin: str, enterprise: bool, work: (Access) -> () 
 
 priv fn relay_ask(path: str, body: str) -> http.TestReq { http.TestReq.post(path).host("localhost:4321").bearer("owner").body_json(body) }
 
-priv fn relay_known(config: Access) -> str needs { std.sys.Fs } {
+priv fn relay_known(config: Access) -> str needs { occrypt.Crypto, std.sys.Fs } {
     let .Ok(id) = relay_identity(config,.Null) else { return "" }
     id
 }
@@ -71,7 +71,7 @@ priv fn relay_doc(answer: http.TestRes) -> std.json.Value {
 }
 
 // Whether settings and the running host agree that Relay is on, or off.
-priv fn relay_is(config: Access, on: bool) -> bool needs { PushDisk, std.sys.Fs, occapabilities.Idna } {
+priv fn relay_is(config: Access, on: bool) -> bool needs { occrypt.Crypto, PushDisk, std.sys.Fs, occapabilities.Idna } {
     let state = ocsettings.Reader.new(config.profile.path)
     let .Some(saved) = relay_load(config,mut state) else { return false }
     let .Ok(id) = relay_identity(config,saved.key) else { return false }
@@ -92,7 +92,7 @@ priv const RELAY_INVITE: str = r#"{"includeRelay":true,"allowedClientKinds":["mo
 
 test "an invitation through Relay switches it on, also after its last device was revoked" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
         relay_bench("relay-on","",false) { config => provide { RelayDesk(config) } {
             let app = http.TestServer.new()?
             assert relay_is(config,false)
@@ -125,7 +125,7 @@ test "an invitation through Relay switches it on, also after its last device was
 
 test "Relay follows its invitations and an owner's choice is checked against them" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
         relay_bench("relay-need","",false) { config => provide { RelayDesk(config) } {
             let app = http.TestServer.new()?
             let doc = relay_doc(app.call(relay_ask("/api/client-auth/pairing/sessions",RELAY_INVITE)))
@@ -157,7 +157,7 @@ test "Relay follows its invitations and an owner's choice is checked against the
 
 test "a refused invitation leaves Relay off, and only the administrator's relay runs under policy" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
         relay_bench("relay-policy","",true) { config => provide { RelayDesk(config) } {
             let app = http.TestServer.new()?
             told(app.call(relay_ask("/api/client-auth/pairing/sessions",RELAY_INVITE)),403,"enterprise_mode")
@@ -226,7 +226,7 @@ test "settings and the host take the same relay addresses" {
 
 test "inviting, revoking, switching off and a new identity at once agree in the end" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
         relay_bench("relay-race","",false) { config => provide { RelayDesk(config) } {
             let app = http.TestServer.new()?
             let store = device_store(config) ?? fail std.NotFound {}

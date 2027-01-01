@@ -111,7 +111,7 @@ priv fn via_prompt(req: http.Request) -> bool { req.method() == http.Method.Post
 
 // Before a message goes to OpenCode.
 priv fn via_open(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !via_prompt(req) || !push_enabled(config) { return }
     let .Some(peer) = hub(req,config) else { return }
     if peer.server_id.is_empty() { return }

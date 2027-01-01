@@ -8,14 +8,14 @@ priv fn oauth_integration(id: str) -> bool {
     id != "." && id != ".." && safe_id(id.replace(".", "_"))
 }
 
-priv fn oauth_scope(req: http.Request) -> ocoauth.Scope {
-    let key = std.enc.hex_32(std.crypto.sha256(req.header("authorization") ?? ""))
+priv fn oauth_scope(req: http.Request) -> ocoauth.Scope needs { occrypt.Crypto } {
+    let key = std.enc.hex_32(occrypt.sha256(req.header("authorization") ?? ""))
     let named = query_values(req, "directory")
     ocoauth.Scope { auth: key, directory: req.header("x-opencode-directory") ?? (if named.is_empty() { "" } else { named[0].clone() }),
         integration: req.param(0) ?? "", local: true, hub: true }
 }
 
-priv fn oauth_forget(req: http.Request, mut registry: ocoauth.Registry) {
+priv fn oauth_forget(req: http.Request, mut registry: ocoauth.Registry) needs { occrypt.Crypto } {
     let attempt = req.param(1) ?? ""
     if !attempt.is_empty() { registry.cancel(oauth_scope(req), attempt) }
 }
@@ -41,7 +41,7 @@ priv fn oauth_gone() -> http.Outcome { .Reply(web_send_status(410)) }
 
 // None when OpenCode answers the request itself.
 priv fn oauth(req: http.Request, config: Access, mut registry: ocoauth.Registry, writes: std.sync.Mutex<u64>) -> Option<http.Outcome>
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, http.Client, std.os.Libc, std.sys.Clock, std.sys.Net } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, http.Client, std.os.Libc, std.sys.Clock, std.sys.Net } {
     let integration = req.param(0) ?? ""
     let attempt = req.param(1) ?? ""
     let remote = hub(req, config).is_some()

@@ -46,7 +46,7 @@ priv fn call_data(call: occaller.Call, move data: std.json.Value) -> http.Respon
 }
 
 priv fn call_access(req: http.Request, config: Access) -> occaller.Access
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let denied = occaller.Access { authority: .Denied }
     let .Some(fields) = request_headers(req) else { return denied }
     if authorized(fields, config.token) { return occaller.Access { authority: .Cli("local") } }
@@ -68,7 +68,7 @@ priv fn call_access(req: http.Request, config: Access) -> occaller.Access
 }
 
 priv fn peer_gate(req: http.Request, call: occaller.Call, config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> Option<http.Response>
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Hub(id) = call.caller else { return .None }
     if req.route_id != 183 && req.route_id != 182 { return .Some(problem(403, "Owner access required")) }
     let access = call_access(req, config)

@@ -19,22 +19,22 @@ priv fn relay_proof_new() -> str needs { std.sys.Random } {
 /// Never log, store or answer with it.
 priv fn relay_proof(config: Access) -> str { config.relay_proof.clone() }
 
-priv fn relay_matches(value: str, config: Access) -> bool {
-    config.relay_proof.len() == 43 && std.crypto.ct_eq(value,config.relay_proof)
+priv fn relay_matches(value: str, config: Access) -> bool needs { occrypt.Crypto } {
+    config.relay_proof.len() == 43 && occrypt.same(value,config.relay_proof)
 }
 
-priv fn relay_proved(fields: http.ClientHeaders, config: Access) -> bool {
+priv fn relay_proved(fields: http.ClientHeaders, config: Access) -> bool needs { occrypt.Crypto } {
     fields.get_all(RELAY_PROOF).len() == 1 && relay_matches(fields.get(RELAY_PROOF) ?? "",config)
 }
 
 /// Whether this request came through this server's own Relay host.
-priv fn relayed(req: http.Request, config: Access) -> bool {
+priv fn relayed(req: http.Request, config: Access) -> bool needs { occrypt.Crypto } {
     if req.match_status != 405 && req.allow == RELAY_SEEN { return true }
     relay_matches(req.header(RELAY_PROOF) ?? "",config)
 }
 
 // Runs before any handler, so none can log the proof or pass it on.
-priv fn relay_strip(mut req: http.Request, config: Access) {
+priv fn relay_strip(mut req: http.Request, config: Access) needs { occrypt.Crypto } {
     if req.header(RELAY_PROOF).is_none() && req.header(RELAY_MARKER).is_none() { return }
     let seen = relayed(req,config)
     header_strip(mut req,[RELAY_PROOF,RELAY_MARKER])
@@ -81,7 +81,7 @@ priv fn header_named(line: [u8], names: Vec<str>) -> bool {
 // "this server has no password". A direct request is never refused by this.
 // `keyed` says the address carries a live URL token, or that the caller checks it next.
 priv fn relay_refused(req: http.Request, fields: http.ClientHeaders, config: Access, keyed: bool) -> Option<http.Response>
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !relayed(req,config) { return .None }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     // The old server registered these routes outside the /api auth gate: they
