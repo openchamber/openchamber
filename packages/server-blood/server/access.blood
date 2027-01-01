@@ -11,7 +11,14 @@ priv fn resolved_path(path: str) -> str needs { std.sys.Fs } {
 priv fn directory(path: str) -> str needs { std.sys.Fs } {
     if !ocdirlock.rooted(path) || path.contains("\0") { return "" }
     if std.os.target() is .Windows {
-        if !ocdirlock.absolute(path) || path.len() == 3 { return "" }
+        // Windows paths from a shell can use backslashes, a junction or a drive
+        // root. Keep the stored spelling so later comparisons are exact.
+        let plain = ocdirlock.wire(path)
+        if !ocdirlock.absolute(plain) { return "" }
+        let resolved = ocdirlock.windows_path(resolved_path(plain))
+        if resolved.is_empty() { return "" }
+        let stat = std.sys.Fs.stat(resolved) catch { std.sys.IoError { .. } => return "" }
+        return if stat.kind == std.sys.FileKind.Dir { resolved } else { "" }
     }
     let resolved = resolved_path(path)
     if resolved != path || resolved == "/" { return "" }

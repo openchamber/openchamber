@@ -135,7 +135,8 @@ export const background = (): Scene[] => [
   {
     id: 'a panel speaks with its service',
     ownOnly: true,
-    files: seedFiles('onlysvc', { name: 'Only service', service: true, surface: true }),
+    // Other scenes leave sockets and a still picture there.
+    files: { ...seedFiles('onlysvc', { name: 'Only service', service: true, surface: true }), 'tmp/still': null, 'tmp/linux.sock': null, 'tmp/acme.sock': null },
     steps: [
       send('WS', '/api/guests/onlysvc/surface/ws?viewer=a', { listen: 300, say: [] }),
       on('onlysvc', ['service'], { settle: 200 }),

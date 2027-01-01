@@ -204,8 +204,9 @@ priv fn relay_parity(part: u32)
                         } else if !relay_old_difference(id,target,direct,tunnel) && !relay_same(target,direct,tunnel) {
                             // A plain request names no local address here, and the channel itself is encrypted.
                             let secret = id == 298 && direct.contains("false") && tunnel.contains("true")
-                            // A preview opens on this computer alone.
-                            let preview = id == NODE_PREVIEW && tunnel.contains("preview_not_local")
+                            // A preview asks where its caller sits, and a test request has no address to
+                            // sit at. parity/machines plays both ways against the old server.
+                            let preview = id == NODE_PREVIEW && (direct.contains("preview_not_local") || tunnel.contains("preview_not_local"))
                             if !secret && !preview { differs.push("$id $method $target: $direct | $tunnel") }
                         }
                     }
