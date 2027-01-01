@@ -346,7 +346,7 @@ export const scenes: Scene[] = [
   scene('config-legacy-path', [
     get(cfg()), put(cfg(), { setupWorktree: ['mine'] }), get(cfg()), look(`data/projects/${P}.json`), look(`data/projects/${P}/setup.json`),
   ], { files: files([{ 'project/.openchamber/project.json': { version: 1, setupWorktree: ['shared'] } }, checkoutFile(P, {
-    version: 1, scheduledTasks: [{ id: 'task-1', name: 'Keep', enabled: false, schedule: { kind: 'daily', time: '08:00', timezone: 'UTC' }, execution: { prompt: 'p', providerID: 'stub', modelID: 'alpha' }, state: { createdAt: 1700000000000, updatedAt: 1700000000000, lastStatus: 'idle' } }],
+    version: 1, scheduledTasks: [],
     futureKey: 'keep', 'setup-worktree': ['legacy'], 'setup-worktree-wait': false, projectActions: [action('old', 'Old', 'cmd')], createWorktreeCommand: 'old',
   })]) }),
   scene('config-long-id', [

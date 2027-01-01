@@ -91,6 +91,9 @@ const quietHeaders = new Set(['date', 'connection', 'keep-alive', 'transfer-enco
 const quietFiles = [/\.sqlite(-shm|-wal)?$/, /^logs\//, /^run\//, /^bin\//, /^plugins\//, /^opencode\//, /\.lock(\.\d+)?$/, /\.last-good$/, /\.sock$/, /\.tmp-|\.tmp$/, /^runtime-bridge/, /^managed-opencode/,
   /^projects\//, /^message-queue\.blood/, /^control-uncertain\.json$/, /^pinned-context-v1\.json$/, /^dispatch-results\./, /^hub-folders\.blood\.json$/, /^openchamber-(agent-shell|limit)-port\.json$/, /^apns-tokens\.json$/, /^project-identities\.json$/, /^git-credential/, /^git-network-operations\.json$/, /^source-control-audit\.json$/, /^git-worktree-bootstrap\.json$/, /^repository-identities\//, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
 
+// Who of several at once got which ID is chance.
+const unnamed = <T>(value: T): T => JSON.parse(JSON.stringify(value).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '<some uuid>')) as T;
+
 export class Names {
   private seen = new Map<string, string>();
   private counts = new Map<string, number>();
@@ -365,7 +368,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: filesNow() });
       } else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
-      else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })).sort((a, b) => `${a.at} ${a.status}`.localeCompare(`${b.at} ${b.status}`)) : all), { at: 'after all', files: filesNow() }); }
+      else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })).sort((a, b) => `${a.at} ${a.status}`.localeCompare(`${b.at} ${b.status}`)) : all), { at: 'after all', files: scene.racing ? unnamed(filesNow()) : filesNow() }); }
       else if ('socket' in step) {
         if (step.close) { open.get(step.socket)?.close(); continue; }
         const list = (gather.sockets[step.socket] ??= []);

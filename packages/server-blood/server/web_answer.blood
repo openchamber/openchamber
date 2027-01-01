@@ -383,7 +383,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 // Addresses whose handler reads its body the way express.json gave it. A group
 // joins once its handlers were compared: some refuse a body they do not expect.
 priv fn web_json(route: u32) -> bool {
-    route == 851 || knowledge_body(route) || tracked_route(route) || route == 1741 || (route >= 610 && route <= 615) || route == 1673 || route == 1653 || route == 1673 || route == 1674 || route == 1677 || route == 151 || route == 1773 || route == 1775 || trust_route(route) ||
+    route == 851 || knowledge_body(route) || tracked_route(route) || route == 1741 || route == 2624 || (route >= 610 && route <= 615) || route == 1673 || route == 1653 || route == 1673 || route == 1674 || route == 1677 || route == 151 || route == 1773 || route == 1775 || trust_route(route) ||
         route == 1601 || classification_body(route) ||
         entity_route(route) || skill_write_route(route) || config_switch_route(route) || plugin_config_route(route) || provider_body_route(route) || agent_callback(route) || chat_json(route) ||
         (route >= 1541 && route <= 1546) || (route >= 1761 && route <= 1764) || route == 1298 || route == CREDENTIAL_SAVE || route == GIFT_USE ||

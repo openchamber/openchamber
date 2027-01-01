@@ -46,7 +46,7 @@ priv fn control_knowledge(call:occaller.Call, launch:Access, meta:http.RequestMe
     if !call_live(pages,meta) { return problem(401,"Unauthorized") }
     let answer = project_context(config, ProjectCall { route:182, profile:"", id:id.clone(), session:call.session.clone(),
         item:call.action.clone(), body:std.json.encode(call.input) })
-    if answer.changed { project_context_told(pages, config.profile.path, id) }
+    for _ in 0..answer.changed { project_context_told(pages, config.profile.path, id) }
     let raw = answer.body.clone()
     if answer.code >= 400 { return json(answer.code,move raw) }
     let response = std.json.Value.parse(raw) ?? return call_error(call,503,"Invalid response")

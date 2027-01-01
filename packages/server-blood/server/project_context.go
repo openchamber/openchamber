@@ -926,6 +926,8 @@ type pcStore struct {
 	file    string // notes and todos of this request, empty for the personal ones
 	raw     any    // personal entries as the disk had them, for a store in the repository
 	changed bool
+	// Both files of a list changed, and each change is told.
+	again bool
 	bad     error // what is wrong with the project's id
 }
 
@@ -2094,6 +2096,7 @@ func (s *pcStore) dropPlan() (pcObject, error) {
 		if err = s.write(next); err != nil {
 			return nil, err
 		}
+		s.again = true
 	}
 	if err = s.write(pcSession(pcWith(next, "plans", pcWithout(rows, i)), id, nil)); err != nil {
 		return nil, err
@@ -3194,7 +3197,7 @@ func (s *pcStore) serve(route int, body any) (int, pcObject, error) {
 	return status, out, err
 }
 
-func pcExecute(c pcCall) (int, []byte, bool) {
+func pcExecute(c pcCall) (int, []byte, int) {
 	pcLock.Lock()
 	defer pcLock.Unlock()
 	s := pcStore{call: c, dir: filepath.Join(c.Profile, "projects")}
@@ -3261,7 +3264,14 @@ func pcExecute(c pcCall) (int, []byte, bool) {
 			out["code"] = fault.code
 		}
 	}
-	return status, pcCompact(out), s.changed
+	changes := 0
+	if s.changed {
+		changes++
+	}
+	if s.again {
+		changes++
+	}
+	return status, pcCompact(out), changes
 }
 
 // A project that gets a new identity takes along what it has saved. Item names
@@ -3758,14 +3768,11 @@ func oc_project_context(p *C.char, n C.uint64_t, out *C.char, capacity C.uint64_
 	if n > 80<<20 || capacity > 1<<30 || json.Unmarshal(C.GoBytes(unsafe.Pointer(p), C.int(n)), &c) != nil {
 		return 0
 	}
-	status, body, changed := pcExecute(c)
+	status, body, changes := pcExecute(c)
 	if len(body) > int(capacity) {
 		return 0
 	}
 	copy(unsafe.Slice((*byte)(unsafe.Pointer(out)), int(capacity)), body)
 	result := C.uint64_t(status*100000000 + len(body))
-	if changed {
-		result += 1000000000000
-	}
-	return result
+	return result + C.uint64_t(changes)*1000000000000
 }

@@ -18,7 +18,7 @@ priv struct ProjectCall {
     pub body: str = "",
 }
 
-priv struct ProjectAnswer { code: u16 = 503, body: str = "", changed: bool = false }
+priv struct ProjectAnswer { code: u16 = 503, body: str = "", changed: u64 = 0 }
 
 priv fn project_context_route(id: u32) -> bool { id >= 1250 && id <= 1268 }
 
@@ -71,7 +71,7 @@ priv fn project_store(config: Access, move call: ProjectCall) -> ProjectAnswer n
     let count = result % 100000000
     let code = result % 1000000000000 / 100000000
     if count == 0 || count > size || code < 200 || code > 599 { return ProjectAnswer { body: r#"{"error":"Project storage unavailable"}"# } }
-    ProjectAnswer { code: code.to_u16(), body: std.text.from_utf8_lossy(out.slice_mut(0,count)), changed: result >= 1000000000000 }
+    ProjectAnswer { code: code.to_u16(), body: std.text.from_utf8_lossy(out.slice_mut(0,count)), changed: result / 1000000000000 }
 }
 
 // Every checkout that shows the same notes hears of a change.
@@ -90,6 +90,6 @@ priv fn project_context_request(req: http.Request, meta: http.RequestMeta, launc
     let reads = id == 1250 || id == 1254 || id == 1257 || id == 1259 || id == 1262 || id == 1263 || id == 1264 || id == 1266
     let body = if reads { "" } else { std.text.from_utf8_lossy(req.body_bytes()) }
     let answer = project_context(launch, ProjectCall { route: id, profile: "", id: project.clone(), item, body })
-    if answer.changed { project_context_told(pages, launch.profile.path, ocknowledge.clean(project)) }
+    for _ in 0..answer.changed { project_context_told(pages, launch.profile.path, ocknowledge.clean(project)) }
     json(answer.code, answer.body.clone())
 }
