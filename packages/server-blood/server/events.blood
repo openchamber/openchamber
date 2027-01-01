@@ -48,6 +48,8 @@ priv struct Events {
     pub retry: u64 = 0,
     // Failures in a row, for the pause before the next attempt.
     pub failures: u64 = 0,
+    // When a stream that brings nothing is given up.
+    pub silent: u64 = 0,
     // How often the managed OpenCode was restarted when the feed last looked.
     pub starts: u64 = 0,
     // When the event stream opened. Zero while it is down.

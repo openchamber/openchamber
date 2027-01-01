@@ -25,6 +25,11 @@ priv fn feed_working(block: str) -> bool {
     payload.is_object() && field_text(payload, "type") != "server.connected"
 }
 
+// How long a stream may bring nothing, not even a heartbeat. Several working chats get more time.
+priv fn feed_patience(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> u64 {
+    if pages.with_mutex({ mut p => p.activity.busy() }) > 1 { 60000000000 } else { 20000000000 }
+}
+
 priv fn feed_failed(mut e: Events, now: u64) {
     if e.since != 0 && now - e.since >= FEED_STEADY { e.failures = 0 }
     e.since = 0
@@ -47,7 +52,7 @@ priv fn Events.start(mut e: Events, config: Access, pages: std.sync.Shared<std.s
     req = req.with_header("accept", accept) ?? return false
     req = req.with_header("accept-encoding", "identity") ?? return false
     req = req.with_timeout(http.ClientTimeout { connect_ms: 1000, headers_ms: 5000,
-        idle_ms: 45000, total_ms: if e.seeded { 0 } else { 10000 } })
+        idle_ms: 90000, total_ms: if e.seeded { 0 } else { 10000 } })
         .with_max_response_bytes(if e.seeded { 1073741824 } else { 16777216 })
     req = opencode_send(config, pages, move req) ?? return false
     let prep = e.core.config().prepare_request(move req, .None, ["127.0.0.1"]) ?? return false
@@ -80,6 +85,7 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
                 let blind = !ok && !e.seeded
                 if ok && e.seeded {
                     e.since = now
+                    e.silent = now + feed_patience(pages)
                     e.connected_once = true
                     for peer in mut e.sockets { event_ready(mut peer, e.hub) }
                     desktop_connected(mut e.desk,true)
@@ -115,6 +121,7 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
             }
             .ReadDone { chunk, .. } => {
                 e.fed = true
+                e.silent = now + feed_patience(pages)
                 ok = consume_events(mut e, config, pages, todos, queue, links, chunk, now)
                 if chunk.done { Events.end_read(mut e, now) }
                 else if ok {
@@ -169,12 +176,17 @@ priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sy
     // A restarted OpenCode is up. The pause counted the time it was down.
     let starts = pages.with_mutex { mut p => p.opencode.starts }
     if starts != e.starts {
+        if config.managed && !space_here(config) {
+            let frames = pages.with_mutex { mut p => if p.opencode.shared { [] } else { resume_begin(mut p, machine_time()) } }
+            show_notices(mut e, frames)
+        }
         e.starts = starts
         e.failures = 0
         e.retry = now
     }
     if now >= e.retry {
         let ok = Events.advance(mut e, config, pages, todos, queue, links, now)
+        if ok && e.since != 0 && now >= e.silent { ok = false }
         if ok && !e.opening && e.handles.is_empty() { ok = Events.start(mut e, config, pages, now) }
         if !ok {
             desktop_connected(mut e.desk,false)
