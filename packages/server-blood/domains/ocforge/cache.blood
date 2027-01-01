@@ -39,10 +39,11 @@ pub fn status_store(provider: str, key: str, row: std.json.Value, status: std.js
 }
 // What Git over HTTPS needs from a saved account. Revision 0 takes the current one.
 pub fn transport_credential(provider: str, instance: str, account: str, revision: u64) -> std.json.Value needs { Host } fails { Fail } {
+    if provider == "github" && cli_id(account).is_some() { return hub_credential(instance, account, revision)? }
     let row = credential_in(auth_instance(provider, instance)?, account)
     if is_undef(row) || revision > 0 && count(row, "revision") != revision { return undef() }
     obj([("credentialId", g(row, "credentialId")), ("credentialRevision", g(row, "revision")), ("providerUserId", g(row, "providerUserId")), ("status", g(row, "status")),
-        ("source", g(row, "source")), ("secret", g(row, "token")), ("user", g(row, "user"))])
+        ("source", g(row, "source")), ("secret", or(g(row, "token"), g(row, "accessToken"))), ("user", g(row, "user"))])
 }
 
 // Device sign-ins waiting for the person, as oauth-flow-registry.ts keeps them.

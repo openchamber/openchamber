@@ -1,0 +1,411 @@
+namespace ocforge
+
+// Accounts on GitHub, as github/accounts.ts and github/auth.ts keep them.
+priv const GH: str = "github"
+priv const COM: str = "github.com"
+priv const SETTINGS: str = "settings.json"
+pub struct GhFlags {
+    pub disabled: bool = false
+    pub active: bool = false
+    pub login: str = ""
+}
+// The gh switch of github.com lives in the settings, the others beside their accounts.
+pub fn gh_flags(host: str) -> GhFlags needs { Host } fails { Fail } {
+    let one = if host == COM { Host.settings() } else { auth_instance(GH, host)? }
+    let (off, on, name) = if host == COM { ("ghCliDisabled", "ghCliActive", "ghCliLogin") } else { ("cliDisabled", "cliActive", "cliLogin") }
+    let disabled = truthy(g(one, off))
+    let active = truthy(g(one, on)) && !(host == COM && disabled)
+    GhFlags { disabled, active, login: if active { trim(t(one, name)) } else { "" } }
+}
+priv fn gh_settings(op: (std.json.Value) -> std.json.Value) needs { Host } fails { Fail } {
+    Host.lock(SETTINGS)?
+    defer Host.unlock(SETTINGS)
+    let raw = Host.load(SETTINGS)? ?? "{}"
+    let held = std.json.Value.parse(if raw.starts_with("\u{feff}") { tail(raw, 3) } else { raw }) ?? fail err(json_fault(raw))
+    if !held.is_object() { fail err("Settings file is invalid") }
+    Host.save(SETTINGS, pretty(op(held)))?
+}
+// An undefined login keeps the one chosen before.
+pub fn gh_switch(host: str, active: bool, login: std.json.Value) needs { Host } fails { Fail } {
+    if host != COM { auth_cli_active(GH, host, active, login)?; return }
+    gh_settings() { held =>
+        let on = active && !truthy(g(held, "ghCliDisabled"))
+        let before = text_or_null(trim(t(held, "ghCliLogin")))
+        with(with(held, "ghCliActive", b(on)), "ghCliLogin", if !on { std.json.Value.Null } else if is_undef(login) { before } else { text_or_null(trim(text(login))) })
+    }?
+}
+priv fn gh_disable(host: str, disabled: bool) needs { Host } fails { Fail } {
+    if host != COM { auth_cli_disabled(GH, host, disabled)?; return }
+    gh_settings() { held =>
+        let out = with(held, "ghCliDisabled", b(disabled))
+        if disabled { with(with(out, "ghCliActive", b(false)), "ghCliLogin", .Null) } else { out }
+    }?
+}
+priv fn gh_off_for_account(host: str) needs { Host } fails { Fail } {
+    if host == COM && truthy(g(Host.settings(), "ghCliActive")) { gh_switch(host, false, undef())? }
+}
+
+pub fn hub_place(host: str) -> std.json.Value { obj([("provider", s(GH)), ("instance", s(host))]) }
+pub fn web_url(v: std.json.Value) -> std.json.Value {
+    if text(v).is_empty() { return undef() }
+    if parse_url(text(v)) is .Some(u) && (u.protocol == "https:" || u.protocol == "http:") { v.clone() } else { undef() }
+}
+pub fn hub_user(v: std.json.Value, place: std.json.Value) -> std.json.Value {
+    spread(place, obj([("id", s(show(or(g(v, "id"), g(v, "login"))))), ("username", g(v, "login")), ("avatarUrl", web_url(or(g(v, "avatarUrl"), g(v, "avatar_url")))),
+        ("name", text_or_undef(t(v, "name"))), ("email", text_or_undef(t(v, "email")))]))
+}
+// Who a token belongs to, with an address when GitHub shows one.
+priv fn hub_summary(h: Hub) -> std.json.Value needs { Host } fails { Fail } {
+    let me = hub_get(h, "/user")?
+    let email = nul(g(me, "email"))
+    if !truthy(email) {
+        let key = "hub:no-email:${h.mark()}"
+        if Host.now() >= (std.num.parse_u64(Host.recall(key) ?? "") ?? 0) {
+            match try hub_get(h, "/user/emails", [("per_page", "100")]) {
+                .Ok(rows) => {
+                    email = .Null
+                    for x in arr(rows) { if flag(x, "verified") && !t(x, "email").is_empty() && (email.is_null() || flag(x, "primary")) { email = g(x, "email"); if flag(x, "primary") { break } } }
+                },
+                .Err(why) => if (why.status == 403 || why.status == 404) && !why.rest_limited() { remember("hub:no-email", key, "${Host.now() + 900000}", 64) },
+            }
+        }
+    }
+    obj([("login", g(me, "login")), ("id", g(me, "id")), ("avatarUrl", g(me, "avatar_url")), ("name", if is_text(g(me, "name")) { g(me, "name") } else { .Null }), ("email", email)])
+}
+priv fn unsettled(why: Fail) -> bool { why.status == 0 || why.status >= 500 || why.rest_limited() }
+priv fn waiting(message: str) -> Fail { Fail { message: message.clone(), kind: "temporarily-unavailable" } }
+
+priv fn hub_account(row: std.json.Value, host: str) -> std.json.Value {
+    let source = t(row, "source")
+    let user = if gone(g(row, "user")) { obj([("login", s(show(g(row, "id"))))]) } else { g(row, "user") }
+    obj([("id", g(row, "id")), ("credentialId", or(g(row, "credentialId"), g(row, "id"))), ("credentialRevision", g(row, "credentialRevision")), ("providerUserId", g(row, "providerUserId")),
+        ("providerUserStatus", s(if t(row, "providerUserStatus") == "unavailable" { "unavailable" } else { "available" })), ("user", hub_user(user, hub_place(host))), ("scope", g(row, "scope")),
+        ("current", b(truthy(g(row, "current")))), ("source", s(if source == "cli" || source == "pat" { source } else { "oauth" })), ("status", s(if t(row, "status") == "invalid" { "invalid" } else { "valid" })),
+        ("usable", b(g(row, "usable").as_bool() != .Some(false)))])
+}
+priv fn stored_rows(host: str) -> Vec<std.json.Value> needs { Host } fails { Fail } {
+    let one = auth_instance(GH, host)?
+    let rows = arr(g(one, "credentials"))
+    let out: Vec<std.json.Value> = []
+    for row in rows {
+        let works = (rows.find { x => t(x, "providerUserId") == t(row, "providerUserId") && t(x, "status") == "valid" }).is_some()
+        out.push(obj([("id", g(row, "credentialId")), ("credentialId", g(row, "credentialId")), ("credentialRevision", g(row, "revision")), ("providerUserId", g(row, "providerUserId")),
+            ("providerUserStatus", s(if works { "available" } else { "unavailable" })), ("user", g(row, "user")), ("scope", g(row, "scope")),
+            ("current", b(t(one, "activeCredentialId") == t(row, "credentialId"))), ("source", g(row, "source")), ("status", g(row, "status"))]))
+    }
+    out
+}
+// The account in use, or undefined.
+priv fn stored_active(host: str) -> std.json.Value needs { Host } fails { Fail } {
+    let one = auth_instance(GH, host)?
+    let row = credential_in(one, t(one, "activeCredentialId"))
+    if t(row, "status") == "valid" { row } else { undef() }
+}
+priv fn cli_row(host: str, user: std.json.Value, current: bool, usable: bool) -> std.json.Value {
+    let id = show(g(user, "id"))
+    obj([("id", s("$host#cli:$id")), ("credentialId", s("$host#cli:$id")), ("credentialRevision", n(1)), ("providerUserId", s("$host#$id")), ("providerUserStatus", s("available")),
+        ("user", user.clone()), ("current", b(current)), ("source", s("cli")), ("status", s("valid")), ("usable", b(usable))])
+}
+priv fn status_body(host: str, user: std.json.Value, scope: str, accounts: Vec<std.json.Value>, cli: std.json.Value) -> std.json.Value {
+    let on = !gone(user)
+    obj([("provider", s(GH)), ("instance", s(host)), ("status", s(if on { "connected" } else { "disconnected" })), ("connected", b(on)), ("accounts", list([hub_account(x, host) for x in accounts])),
+        ("user", if on { hub_user(user, hub_place(host)) } else { undef() }), ("scope", if on { text_or_undef(scope) } else { undef() }),
+        ("cli", if gone(cli) { undef() } else { obj([("available", g(cli, "available")), ("disabled", g(cli, "disabled")), ("active", g(cli, "active")),
+            ("user", if truthy(g(cli, "user")) { hub_user(g(cli, "user"), hub_place(host)) } else { undef() })]) })])
+}
+priv fn cli_block(available: bool, disabled: bool, active: bool, user: std.json.Value) -> std.json.Value { obj([("available", b(available)), ("disabled", b(disabled)), ("active", b(active)), ("user", user.clone())]) }
+priv fn marked(rows: Vec<std.json.Value>, keep: bool) -> Vec<std.json.Value> { [with(x, "current", b(keep && truthy(g(x, "current")))) for x in rows] }
+priv fn with_logins(host: str, rows: Vec<std.json.Value>, logins: Vec<std.json.Value>, now: std.json.Value, guess: std.json.Value) -> Vec<std.json.Value> {
+    let out = rows.clone()
+    if logins.is_empty() {
+        if !gone(guess) { out.push(cli_row(host, guess, !gone(now), false)) }
+        return out
+    }
+    for x in logins {
+        let current = !gone(now) && lower(t(x, "login")) == lower(t(now, "login"))
+        out.push(cli_row(host, if current { now.clone() } else { g(x, "user") }, current, true))
+    }
+    out
+}
+
+priv fn com_status() -> std.json.Value needs { Host } fails { Fail } {
+    let auth = stored_active(COM)?
+    let accounts = stored_rows(COM)?
+    let flags = gh_flags(COM)?
+    let gh = if flags.disabled { GhToken {} } else { gh_token(COM, flags.login) }
+    if flags.active && !gh.answered && !gh.missing { fail waiting("GitHub CLI did not answer") }
+    let own = !t(auth, "accessToken").is_empty()
+    let selected = (accounts.find { x => flag(x, "current") }).is_some()
+    let found = undef()
+    let rejected = false
+    if !gh.token.is_empty() {
+        match try hub_summary(Hub { host: COM, token: gh.token.clone() }) {
+            .Ok(x) => { found = x.clone() },
+            .Err(why) => { rejected = why.status == 401; if flags.active && unsettled(why) { fail waiting("GitHub host did not answer") } },
+        }
+    }
+    if flags.active && (gh.token.is_empty() || rejected) { gh_switch(COM, false, undef())? }
+    let now = if flags.active && !gh.token.is_empty() { found.clone() } else { undef() }
+    let current = !gone(now)
+    let logins: Vec<std.json.Value> = if flags.active { gh_logins(COM).rows } else { [] }
+    if !logins.is_empty() || !gone(found) { accounts = with_logins(COM, marked(accounts, !current), logins, now, found) }
+    let available = if flags.disabled { gh_stored(COM) || !trim(Host.env("GH_TOKEN")).is_empty() || !trim(Host.env("GITHUB_TOKEN")).is_empty() } else { !gh.token.is_empty() }
+    let cli = cli_block(available, flags.disabled, current, if flags.disabled { .Null } else { nul(found) })
+    let token = if current { gh.token.clone() } else { t(auth, "accessToken") }
+    if selected && !own && !current || token.is_empty() { return status_body(COM, .Null, "", accounts, cli) }
+    let user = undef()
+    match try hub_summary(Hub { host: COM, token, account: if current { "" } else { t(auth, "credentialId") } }) {
+        .Ok(x) => { user = x.clone() },
+        .Err(why) => {
+            if why.status == 401 {
+                if !current { invalidate_account(GH, COM, t(auth, "credentialId"), true)? }
+                return status_body(COM, .Null, "", stored_rows(COM)?, cli)
+            }
+            if (current || gone(g(auth, "user"))) && unsettled(why) { fail waiting("GitHub host did not answer") }
+        },
+    }
+    let merged = if !gone(user) { user } else if own { g(auth, "user") } else { undef() }
+    status_body(COM, merged, if current { "" } else { t(auth, "scope") }, accounts, if current && !gone(merged) { with(cli, "user", merged) } else { cli })
+}
+priv fn own_status(host: str) -> std.json.Value needs { Host } fails { Fail } {
+    if !hub_trusts(host) { return status_body(host, .Null, "", [], cli_block(gh_stored(host), false, false, .Null)) }
+    let flags = gh_flags(host)?
+    let available = !flags.disabled && gh_stored(host)
+    let found = undef()
+    let logins: Vec<std.json.Value> = []
+    let active = flags.active
+    if active && !flags.disabled {
+        let gh = gh_token(host, flags.login)
+        if !gh.answered && !gh.missing { fail waiting("GitHub CLI did not answer") }
+        let rejected = false
+        if !gh.token.is_empty() {
+            match try hub_summary(Hub { host: host.clone(), token: gh.token.clone() }) {
+                .Ok(x) => { found = x.clone() },
+                .Err(why) => { rejected = why.status == 401; if !rejected && unsettled(why) { fail waiting("GitHub host did not answer") } },
+            }
+        }
+        if gone(found) && (gh.token.is_empty() || rejected) { gh_switch(host, false, undef())?; active = false } else { logins = gh_logins(host).rows }
+    }
+    if !active && gone(found) && available && gh_names(host).len() > 0 { found = obj([("id", n(0)), ("login", s(gh_names(host)[0]))]) }
+    let auth = if active { undef() } else { stored_active(host)? }
+    let now = if active { found.clone() } else { undef() }
+    let current = !gone(now)
+    let cli = cli_block(current || available, flags.disabled, current, nul(found))
+    let plain = with_logins(host, marked(stored_rows(host)?, false), logins, now, found)
+    if current { return status_body(host, found, "", plain, cli) }
+    if gone(auth) { return status_body(host, .Null, "", plain, cli) }
+    match try hub_summary(Hub { host: host.clone(), token: t(auth, "accessToken"), account: t(auth, "credentialId") }) {
+        .Ok(user) => {
+            let rows = [with(x, "current", b(t(x, "id") == t(auth, "credentialId") || flag(x, "current"))) for x in plain]
+            status_body(host, user, t(auth, "scope"), rows, cli)
+        },
+        .Err(why) => {
+            if why.status != 401 { if unsettled(why) { fail waiting("GitHub host did not answer") }; return status_body(host, .Null, "", plain, cli) }
+            invalidate_account(GH, host, t(auth, "credentialId"), true)?
+            status_body(host, .Null, "", with_logins(host, marked(stored_rows(host)?, false), logins, now, found), cli)
+        },
+    }
+}
+// A broken file of accounts answers in its own words.
+priv fn guarded(got: Result<std.json.Value, Fail>) -> std.json.Value fails { Fail } {
+    match got { .Ok(x) => x.clone(), .Err(why) => fail if why.code == "INVALID_GITHUB_AUTH" { says(500, obj([("error", s(why.message)), ("code", s(why.code))])) } else { why.clone() } }
+}
+pub fn hub_auth_status(provider: str, instance: str) -> std.json.Value needs { Host } fails { Fail } { guarded(if instance == COM { try com_status() } else { try own_status(instance) })? }
+priv fn status_after(instance: str) -> std.json.Value needs { Host } fails { Fail } {
+    let got = if instance == COM { try com_status() } else { try own_status(instance) }
+    if got is .Err(why) && why.kind == "temporarily-unavailable" {
+        return obj([("provider", s(GH)), ("instance", s(instance)), ("status", s(why.kind)), ("connected", b(false)), ("accounts", list([])), ("message", s(why.message))])
+    }
+    got?
+}
+priv fn account_rows(instance: str) -> std.json.Value needs { Host } fails { Fail } { list([hub_account(x, instance) for x in stored_rows(instance)?]) }
+pub fn hub_accounts(provider: str, instance: str) -> std.json.Value needs { Host } fails { Fail } { guarded(try account_rows(instance))? }
+pub fn hub_capabilities(provider: str, instance: str, no_device: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let own = instance != COM
+    let yes = obj([("available", b(true))])
+    let no = obj([("available", b(false)), ("reason", s(if own { "invalid-client" } else { "unsupported" }))])
+    obj([("authentication", b(true)), ("authenticationMethods", obj([("device", if own { no.clone() } else { yes.clone() }), ("pat", if own { yes } else { no }), ("cli", obj([("available", b(!own || gh_stored(instance)))]))]))])
+}
+
+priv fn keep_account(instance: str, login: Login) needs { Host } fails { Fail } {
+    let row = auth_add(GH, instance, login)?
+    gh_off_for_account(instance)?
+    announce(GH, instance, row, login.user)
+}
+priv fn connect_steps(instance: str, token: str) -> std.json.Value needs { Host } fails { Fail } {
+    if instance == COM { fail says(400, obj([("error", s("Personal access tokens are only accepted for a GitHub Enterprise instance"))])) }
+    let user = hub_summary(Hub { host: instance.clone(), token: token.clone() }) catch { Fail { message, code, status, upstream, kind, extra, .. } => {
+        let said = trim(t(g(extra, "data"), "message"))
+        if status == 401 { fail Fail { message: if said.is_empty() { if message.is_empty() { "GitHub token is invalid" } else { message } } else { t(g(extra, "data"), "message") }, kind: "invalid-token" } }
+        fail Fail { message, code, status, upstream, kind, extra }
+    } }
+    keep_account(instance, Login { token: token.clone(), user: user.clone(), source: "pat" })?
+    obj([("connected", b(true)), ("user", hub_user(user, hub_place(instance)))])
+}
+pub fn hub_connect(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } { guarded(try connect_steps(instance, token))? }
+
+priv fn hub_form(url: str, rows: Vec<(str, str)>) -> std.json.Value needs { Host } fails { Fail } {
+    let heard = Host.send(Ask { url: url.clone(), method: "POST", headers: [("content-type", "application/x-www-form-urlencoded"), ("accept", "application/json")], body: .Some(std.bytes.of_str(query(rows))), ms: 10000, redirect: "error" })
+    if !heard.error.is_empty() {
+        fail if heard.error == "timeout" { Fail { message: "The operation was aborted due to timeout", kind: "temporarily-unavailable" } } else { err("fetch failed") }
+    }
+    let data = heard.json() ?? std.json.Value.Null
+    if heard.ok() { return data }
+    let said = either(g(data, "error_description"), either(g(data, "error"), s(status_words(heard.status))))
+    fail Fail { message: if truthy(said) { show(said) } else { "GitHub request failed" }, status: heard.status, kind: if heard.status == 401 { "invalid-token" } else { "" } }
+}
+priv fn status_words(status: u16) -> str {
+    match status { 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 409 => "Conflict", 410 => "Gone", 422 => "Unprocessable Entity", 429 => "Too Many Requests",
+        500 => "Internal Server Error", 501 => "Not Implemented", 502 => "Bad Gateway", 503 => "Service Unavailable", 504 => "Gateway Timeout", _ => "" }
+}
+priv fn hub_option(env: str, key: str, other: str) -> str needs { Host } {
+    let own = trim(Host.env(env))
+    if !own.is_empty() { return own }
+    let saved = trim(t(Host.settings(), key))
+    if saved.is_empty() { other.clone() } else { saved }
+}
+pub fn hub_device_start(provider: str, instance: str) -> Device needs { Host } fails { Fail } {
+    if instance != COM { fail says(400, obj([("error", s("GitHub device flow is only available for github.com")), ("status", s("invalid-client"))])) }
+    let client = hub_option("OPENCHAMBER_GITHUB_CLIENT_ID", "githubClientId", "Ov23lizomPOC3eFYo56r")
+    let scope = hub_option("OPENCHAMBER_GITHUB_SCOPES", "githubScopes", "repo read:org workflow read:user user:email")
+    let got = hub_form("https://github.com/login/device/code", [("client_id", client.clone()), ("scope", scope.clone())])?
+    let sound = g(got, "expires_in").as_f64().is_some() && g(got, "interval").as_f64().is_some()
+    for key in ["device_code", "user_code", "verification_uri"] { if t(got, key).is_empty() { sound = false } }
+    if !sound { fail err("Invalid GitHub device flow response") }
+    Device { device: t(got, "device_code"), client, expires: g(got, "expires_in"), result: obj([("userCode", g(got, "user_code")), ("verificationUri", g(got, "verification_uri")), ("expiresIn", g(got, "expires_in")),
+        ("interval", g(got, "interval")), ("scope", s(scope)), ("verificationUriComplete", if is_text(g(got, "verification_uri_complete")) { g(got, "verification_uri_complete") } else { undef() })]) }
+}
+priv fn device_steps(instance: str, flow: std.json.Value, id: str) -> std.json.Value needs { Host } fails { Fail } {
+    let got = hub_form("https://github.com/login/oauth/access_token", [("client_id", t(flow, "clientId")), ("device_code", t(flow, "deviceCode")), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code")])?
+    let wrong = g(got, "error")
+    if truthy(wrong) {
+        let pending = one_of(text(wrong), ["authorization_pending", "slow_down"])
+        if !pending { flow_consume(id) }
+        return obj([("pending", b(pending)), ("body", obj([("connected", b(false)), ("status", wrong.clone()), ("error", either(g(got, "error_description"), wrong))]))])
+    }
+    flow_consume(id)
+    let token = t(got, "access_token")
+    if token.is_empty() { fail says(500, obj([("error", s("Missing access_token from GitHub"))])) }
+    let user = hub_summary(Hub { host: COM, token: token.clone() })?
+    let scope = t(got, "scope")
+    keep_account(instance, Login { token, user: user.clone(), source: "oauth", scope: scope.clone(), token_type: if is_text(g(got, "token_type")) { t(got, "token_type") } else { "bearer" } })?
+    obj([("pending", b(false)), ("body", obj([("connected", b(true)), ("user", hub_user(user, hub_place(instance))), ("scope", s(scope))]))])
+}
+pub fn hub_device_complete(provider: str, instance: str, flow: std.json.Value, id: str) -> Signed needs { Host } fails { Fail } {
+    let got = guarded(try device_steps(instance, flow, id))?
+    Signed { pending: flag(got, "pending"), body: g(got, "body") }
+}
+
+priv fn refuse(status: u16, message: str) -> Fail { says(status, obj([("error", s(message))])) }
+priv fn activate_steps(instance: str, account: str) -> std.json.Value needs { Host } fails { Fail } {
+    if account.is_empty() { fail refuse(400, "accountId is required") }
+    if account == "gh-cli" { gh_switch(COM, true, undef())?; return status_after(COM)? }
+    if cli_id(account) is .Some(pair) {
+        let (host, id) = pair
+        if host != COM && !hub_trusts(host) { fail refuse(400, "Unsupported GitHub instance") }
+        if (std.num.parse_u64(id) ?? 0) == 0 { gh_switch(host, true, undef())?; return status_after(host)? }
+        let login = gh_find(account)?
+        if is_undef(login) { fail refuse(404, "GitHub CLI account not found") }
+        gh_switch(host, true, nul(g(login, "selector")))?
+        return status_after(host)?
+    }
+    if !auth_activate(GH, instance, account)? { fail refuse(404, "GitHub account not found") }
+    gh_off_for_account(instance)?
+    status_after(instance)?
+}
+pub fn hub_activate(provider: str, instance: str, account: str) -> std.json.Value needs { Host } fails { Fail } { guarded(try activate_steps(instance, account))? }
+priv fn disable_steps(instance: str, disabled: bool) -> std.json.Value needs { Host } fails { Fail } {
+    if instance != COM && !hub_trusts(instance) { fail refuse(400, "Unsupported GitHub instance") }
+    gh_disable(instance, disabled)?
+    let next = gh_flags(instance)?.disabled
+    obj([("available", b(!next && gh_stored(instance))), ("disabled", b(next))])
+}
+pub fn hub_cli_switch(provider: str, instance: str, disabled: bool) -> std.json.Value needs { Host } fails { Fail } { guarded(try disable_steps(instance, disabled))? }
+// The host an account is saved under, or empty.
+priv fn home_of_account(account: str) -> (str, std.json.Value) needs { Host } fails { Fail } {
+    let hosts = auth_instances(GH)?
+    for host in names(hosts) { let row = credential_in(g(hosts, host), account); if t(row, "status") == "valid" { return (host.clone(), row) } }
+    let row = credential_in(auth_instance(GH, COM)?, account)
+    if t(row, "status") == "valid" { (COM, row) } else { ("", undef()) }
+}
+priv fn remove_steps(instance: str, account: str) -> std.json.Value needs { Host } fails { Fail } {
+    let kept_it = obj([("removed", b(false))])
+    if cli_id(account) is .Some(pair) {
+        let (host, id) = pair
+        if host != COM && !hub_trusts(host) { fail refuse(400, "Unsupported GitHub instance") }
+        let zero = (std.num.parse_u64(id) ?? 0) == 0
+        let login = if zero { undef() } else { gh_find(account)? }
+        if !zero && is_undef(login) { return kept_it }
+        let flags = gh_flags(host)?
+        if !flags.active { return kept_it }
+        if !is_undef(login) && !flags.login.is_empty() && lower(flags.login) != lower(text(or(g(login, "selector"), g(login, "login")))) { return kept_it }
+        account_gone(GH, host, account, false)?
+        gh_switch(host, false, undef())?
+        return obj([("removed", b(true))])
+    }
+    let (found, _) = home_of_account(account)?
+    let host = if found.is_empty() { instance.clone() } else { found.clone() }
+    if found.is_empty() && is_undef(credential_in(auth_instance(GH, instance)?, account)) { return kept_it }
+    account_gone(GH, host, account, false)?
+    obj([("removed", b(auth_remove(GH, host, account)?))])
+}
+pub fn hub_remove(provider: str, instance: str, account: str) -> std.json.Value needs { Host } fails { Fail } { guarded(try remove_steps(instance, account))? }
+
+pub fn hub_current(provider: str, instance: str) -> str needs { Host } fails { Fail } {
+    let flags = gh_flags(instance)?
+    if flags.active && !flags.disabled {
+        let token = gh_token(instance, flags.login).token
+        if !token.is_empty() {
+            let me = hub_get(Hub { host: instance.clone(), token }, "/user") catch { Fail { message, code, status, upstream, kind, extra, .. } => {
+                if status == 401 { return "" }
+                fail Fail { message, code, status, upstream, kind, extra }
+            } }
+            return "$instance#cli:${show(g(me, "id"))}"
+        }
+    }
+    t(stored_active(instance)?, "credentialId")
+}
+priv fn hub_lost(instance: str, account: str) -> Fail { Fail { message: "GitHub account is unavailable", status: 401, kind: "account-unavailable", extra: if account.is_empty() { .Null } else { identity(GH, instance, account) } } }
+// The token gh gives for a sign-in of this machine, when its switch is on.
+priv fn cli_login(account: str) -> Option<(std.json.Value, str)> needs { Host } fails { Fail } {
+    let (host, _) = cli_id(account) ?? return .None
+    if host != COM && !hub_trusts(host) { return .None }
+    let flags = gh_flags(host)?
+    if !flags.active || flags.disabled { return .None }
+    let login = gh_find(account)?
+    if is_undef(login) { return .None }
+    let token = gh_token(host, text(g(login, "selector"))).token
+    if token.is_empty() { .None } else { .Some((login, token)) }
+}
+pub fn hub_session(provider: str, instance: str, account: str) -> Session needs { Host } fails { Fail } {
+    let (host, row) = home_of_account(account)?
+    if !host.is_empty() {
+        if host != instance { fail hub_lost(instance, account) }
+        return Session { provider: GH, instance: instance.clone(), account: account.clone(), revision: count(row, "revision"), user_id: t(row, "providerUserId"), kind: if t(row, "source") == "pat" { "pat" } else { "oauth" },
+            token: t(row, "accessToken"), login: t(g(row, "user"), "login"), user: g(row, "user") }
+    }
+    let .Some(pair) = cli_login(account)? else { fail hub_lost(instance, account) }
+    let (login, token) = pair
+    if (cli_id(account) ?? ("", "")).0 != instance { fail hub_lost(instance, account) }
+    Session { provider: GH, instance: instance.clone(), account: account.clone(), user_id: "$instance#${show(g(login, "id"))}", kind: "cli", persisted: false, token, login: t(login, "login"), user: g(login, "profile") }
+}
+// The account a host is used with when nobody names one.
+pub fn hub_plain(host: str) -> Option<Hub> needs { Host } fails { Fail } {
+    let name = if host.is_empty() { COM } else { lower(trim(host)) }
+    if name != COM && !hub_trusts(name) { return .None }
+    let auth = stored_active(name)?
+    let flags = gh_flags(name)?
+    let token = if flags.active && !flags.disabled { gh_token(name, flags.login).token } else { "" }
+    if !token.is_empty() && token != t(auth, "accessToken") { return .Some(Hub { host: name, token }) }
+    if is_undef(auth) { return .None }
+    .Some(Hub { host: name, token: t(auth, "accessToken"), account: t(auth, "credentialId"), revision: count(auth, "revision") })
+}
+// What Git over HTTPS needs from an account of gh.
+pub fn hub_credential(instance: str, account: str, revision: u64) -> std.json.Value needs { Host } fails { Fail } {
+    if (cli_id(account) ?? return undef()).0 != instance || revision > 1 { return undef() }
+    let (login, token) = cli_login(account)? ?? return undef()
+    obj([("credentialId", s(account)), ("credentialRevision", n(1)), ("providerUserId", s("$instance#${show(g(login, "id"))}")), ("status", s("valid")), ("source", s("cli")), ("secret", s(token)), ("user", g(login, "profile"))])
+}
+pub fn hub_verify(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } { hub_summary(Hub { host: instance.clone(), token: token.clone() })? }
+pub fn hub_probe(provider: str, instance: str, token: str, username: str) -> Probe needs { Host } fails { Fail } { Probe {} }
+pub fn hub_cli_token(provider: str, instance: str) -> CliToken needs { Host } { CliToken { token: gh_token(instance, "").token } }

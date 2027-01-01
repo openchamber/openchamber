@@ -1,0 +1,294 @@
+namespace ocforge
+
+// Requests to GitHub, as octokit.ts makes them: entity tags kept, 8 seconds each, no redirects outside github.com.
+pub struct Hub {
+    pub host: str
+    pub token: str
+    pub account: str = ""
+    pub revision: u64 = 0
+    pub login: str = ""
+}
+pub struct Want {
+    pub path: str
+    pub query: Vec<(str, str)> = []
+    pub method: str = "GET"
+    // An object sends JSON.
+    pub body: std.json.Value = .Null
+    pub accept: str = "application/vnd.github.v3+json"
+}
+pub struct Reply {
+    pub status: u16
+    pub data: std.json.Value
+    pub link: str = ""
+}
+
+priv const HUB_AGENT: str = "octokit-rest.js/22.0.1 octokit-core.js/7.0.8 Node.js/24"
+pub fn hub_of(session: Session) -> Hub { Hub { host: session.instance.clone(), token: session.token.clone(), account: session.account.clone(), revision: session.revision, login: t(session.user, "login") } }
+pub fn hub_cloud(host: str) -> str {
+    let name = if host.ends_with(".ghe.com") { cut(host, 0, host.len() - 8) } else { "" }
+    if name.is_empty() || name.contains(".") { "" } else { name }
+}
+pub fn hub_api(host: str) -> str {
+    if host.is_empty() || host == "github.com" { "https://api.github.com" } else if !hub_cloud(host).is_empty() { "https://api.$host" } else { "https://$host/api/v3" }
+}
+// Which account a kept answer belongs to.
+pub fn Hub.mark(h: Hub) -> str needs { Host } { "github:${std.enc.base64_str(Host.sha256("${h.account}\0${h.token}"), .UrlNoPad)}" }
+// A name inside a path.
+pub fn seg(x: str) -> str { component(x).replace("!", "%21").replace("'", "%27").replace("(", "%28").replace(")", "%29").replace("*", "%2A") }
+pub fn repo_at(repo: std.json.Value) -> str { "/repos/${seg(t(repo, "owner"))}/${seg(t(repo, "repo"))}" }
+
+priv fn hub_ask(h: Hub, want: Want) -> Ask needs { Host } {
+    let rows: Vec<str> = []
+    for (key, value) in want.query { rows.push("$key=${if key == "q" { std.text.join([component(x) for x in value.split("+")], "+") } else { component(value) }}") }
+    let url = "${hub_api(h.host)}${want.path}${if rows.is_empty() { "" } else { "?${std.text.join(rows, "&")}" }}"
+    if want.path == "/graphql" && url.ends_with("/api/v3/graphql") { url = "${cut(url, 0, url.len() - 11)}graphql" }
+    let headers: Vec<(str, str)> = [("accept", want.accept.clone()), ("user-agent", HUB_AGENT), ("authorization", "${if h.token.split(".").len() == 3 { "bearer" } else { "token" }} ${h.token}")]
+    let body: Option<Vec<u8>> = .None
+    if want.body.is_object() { body = .Some(std.bytes.of_str(dump(want.body))); headers.push(("content-type", "application/json; charset=utf-8")) }
+    else if want.method == "PUT" || want.method == "PATCH" { body = .Some([]); headers.push(("content-type", "application/json; charset=utf-8")) }
+    Ask { url, method: want.method.clone(), headers, body, ms: 8000, redirect: if h.host.is_empty() || h.host == "github.com" { "follow" } else { "error" } }
+}
+priv fn hub_data(body: str, kind: str) -> std.json.Value {
+    let name = lower(trim(kind.split(";")[0]))
+    if name.is_empty() || name.starts_with("text/") { return s(body) }
+    if one_of(name, ["application/json", "application/graphql-response+json", "application/scim+json"]) { return std.json.Value.parse(body) ?? s(body) }
+    if name != "application/octet-stream" && lower(kind).contains("charset=utf-8") { s(body) } else { undef() }
+}
+priv fn hub_says(data: std.json.Value) -> str {
+    if is_undef(data) { return "Unknown error" }
+    if data.is_str() { return text(data) }
+    if !has(data, "message") { return "Unknown error: ${dump(data)}" }
+    let more = if has(data, "documentation_url") { " - ${show(g(data, "documentation_url"))}" } else { "" }
+    let first = show(g(data, "message"))
+    if g(data, "errors").is_array() { "$first: ${std.text.join([dump(x) for x in arr(g(data, "errors"))], ", ")}$more" } else { "$first$more" }
+}
+priv fn hub_network(heard: Heard) -> Fail {
+    err(match heard.error { "timeout" => "The operation was aborted due to timeout", "redirect" => "unexpected redirect", "blocked" => "bad port", _ => "other side closed" }, "", 500)
+}
+priv fn hub_judged(h: Hub, want: Want, heard: Heard, held: std.json.Value, name: str) -> Reply needs { Host } fails { Fail } {
+    if !heard.error.is_empty() { fail hub_network(heard) }
+    if heard.status == 304 && !is_undef(held) {
+        remember("hub:etag", name, dump(held), 300)
+        return Reply { status: 200, data: hub_data(t(held, "body"), t(held, "type")), link: t(held, "link") }
+    }
+    let body = heard.text()
+    let kind = heard.header("content-type")
+    let tag = heard.header("etag")
+    if want.method == "GET" && heard.ok() && !tag.is_empty() { remember("hub:etag", name, dump(obj([("etag", s(tag)), ("type", s(kind)), ("link", s(heard.header("link"))), ("body", s(body))])), 300) }
+    let data = if heard.status == 204 || heard.status == 205 { s("") } else { hub_data(body, kind) }
+    if heard.status == 304 || heard.status >= 400 {
+        if heard.status == 401 { gh_forget(h.host, h.token) }
+        let limits: Vec<(str, std.json.Value)> = []
+        for key in ["retry-after", "x-ratelimit-reset", "x-ratelimit-remaining"] { let value = heard.header(key); if !value.is_empty() { limits.push((key.clone(), s(value))) } }
+        let headers = obj(limits)
+        fail Fail { message: if heard.status == 304 { "Not modified" } else { hub_says(data) }, status: heard.status, kind: if heard.status == 401 { "invalid-token" } else { "" },
+            extra: obj([("response", b(true)), ("data", data), ("headers", headers)]) }
+    }
+    Reply { status: heard.status, data, link: heard.header("link") }
+}
+// Requests sent together; each keeps its own failure.
+pub fn hub_many(h: Hub, wants: Vec<Want>) -> Vec<Result<Reply, Fail>> needs { Host } {
+    let asks: Vec<Ask> = []
+    let kept: Vec<std.json.Value> = []
+    let keys: Vec<str> = []
+    let mark = h.mark()
+    for want in wants {
+        let ask = hub_ask(h, want)
+        let key = "hub:etag:$mark\n${want.accept}\n${ask.url}"
+        let held = if want.method == "GET" { std.json.Value.parse(Host.recall(key) ?? "") ?? undef() } else { undef() }
+        if !t(held, "etag").is_empty() { ask.headers.push(("if-none-match", t(held, "etag"))) }
+        asks.push(ask)
+        kept.push(held)
+        keys.push(key)
+    }
+    let heard = Host.send_all(asks)
+    let out: Vec<Result<Reply, Fail>> = []
+    for i in 0..wants.len() { out.push(try hub_judged(h, wants[i], heard[i], kept[i], keys[i])) }
+    out
+}
+pub fn hub_send(h: Hub, want: Want) -> Reply needs { Host } fails { Fail } {
+    let rows = hub_many(h, [want.clone()])
+    match rows[0] { .Ok(x) => x.clone(), .Err(why) => fail why.clone() }
+}
+pub fn hub_get(h: Hub, path: str, query: Vec<(str, str)> = []) -> std.json.Value needs { Host } fails { Fail } { hub_send(h, Want { path: path.clone(), query: query.clone() })?.data }
+pub fn hub_post(h: Hub, method: str, path: str, body: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { hub_send(h, Want { path: path.clone(), method: method.clone(), body: body.clone() })?.data }
+
+// GraphQL. Errors in the answer fail with what came along in `extra`.
+pub fn hub_query(query: str, variables: std.json.Value) -> Want {
+    Want { path: "/graphql", method: "POST", body: if variables.len() == 0 { obj([("query", s(query))]) } else { obj([("query", s(query)), ("variables", variables.clone())]) } }
+}
+pub fn hub_graph(got: Result<Reply, Fail>) -> std.json.Value fails { Fail } {
+    let data = match got { .Ok(x) => x.data.clone(), .Err(why) => fail why.clone() }
+    let errors = g(data, "errors")
+    if truthy(errors) {
+        let lines = [" - ${show(g(x, "message"))}" for x in arr(errors)]
+        fail Fail { message: "Request failed due to following response errors:\n${std.text.join(lines, "\n")}", extra: obj([("errors", errors), ("data", g(data, "data"))]) }
+    }
+    g(data, "data")
+}
+pub fn hub_graphql(h: Hub, query: str, variables: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { hub_graph(try hub_send(h, hub_query(query, variables)))? }
+pub fn Fail.answered_by_hub(f: Fail) -> bool { flag(f.extra, "response") }
+pub fn Fail.graph(f: Fail) -> bool { g(f.extra, "errors").is_array() }
+
+// Hosts that asked for a pause.
+pub fn Fail.limited(f: Fail) -> bool {
+    for x in arr(g(f.extra, "errors")) { if t(x, "type") == "RATE_LIMITED" { return true } }
+    f.rest_limited()
+}
+pub fn Fail.rest_limited(f: Fail) -> bool {
+    if f.status == 429 { return true }
+    if f.status != 403 { return false }
+    let headers = g(f.extra, "headers")
+    t(headers, "x-ratelimit-remaining") == "0" || has(headers, "retry-after") || lower(f.message).contains("rate limit")
+}
+priv fn pause_key(host: str) -> str { "hub:pause:${if host.is_empty() { "github.com" } else { lower(host) }}" }
+pub fn hub_pause(host: str, why: Fail) needs { Host } {
+    let now = Host.now()
+    let headers = g(why.extra, "headers")
+    let wait = 60000.0
+    let asked = std.num.parse_f64(trim(t(headers, "retry-after"))) ?? 0.0
+    let until = (std.num.parse_f64(trim(t(headers, "x-ratelimit-reset"))) ?? 0.0) * 1000.0 - now.to_f64()
+    if asked > 0.0 { wait = asked * 1000.0 } else if until > 0.0 { wait = until }
+    let end = now + (if wait > 900000.0 { 900000.0 } else { wait }).to_u64()
+    if end <= (std.num.parse_u64(Host.recall(pause_key(host)) ?? "") ?? 0) { return }
+    Host.keep(pause_key(host), .Some("$end"))
+    Host.log("[github] rate limited on ${if host.is_empty() { "github.com" } else { host.clone() }} — pausing GitHub PR status calls")
+}
+pub fn hub_note(host: str, why: Fail) -> bool needs { Host } { if why.rest_limited() { hub_pause(host, why); true } else { false } }
+pub fn hub_paused(host: str) -> bool needs { Host } { Host.now() < (std.num.parse_u64(Host.recall(pause_key(host)) ?? "") ?? 0) }
+
+// gh, the GitHub command-line tool, and the hosts it knows.
+priv fn gh_file() -> str needs { Host } {
+    let dir = Host.env("GH_CONFIG_DIR")
+    if !dir.is_empty() { return "$dir/hosts.yml" }
+    let xdg = Host.env("XDG_CONFIG_HOME")
+    if xdg.is_empty() { "${Host.home()}/.config/gh/hosts.yml" } else { "$xdg/gh/hosts.yml" }
+}
+priv fn gh_stamp() -> str needs { Host } {
+    let file = gh_file()
+    if Host.read(file) is .Some(raw) { "$file|${hex(Host.sha256(raw))}" } else { "$file|missing" }
+}
+priv fn gh_hosts() -> std.json.Value needs { Host } {
+    let doc = occonfig.read_yaml(Host.read(gh_file()) ?? return obj([])) ?? return obj([])
+    if !doc.is_object() { return obj([]) }
+    obj([(lower(trim(name)), g(doc, name)) for name in names(doc)])
+}
+priv fn gh_entry(row: std.json.Value) -> bool {
+    if !row.is_object() { return false }
+    for key in ["oauth_token", "user"] { if !is_undef(g(row, key)) && !is_text(g(row, key)) { return false } }
+    let users = g(row, "users")
+    if !is_undef(users) && !users.is_object() { return false }
+    !t(row, "oauth_token").is_empty() || !t(row, "user").is_empty() || users.len() > 0
+}
+pub fn gh_stored(host: str) -> bool needs { Host } { gh_entry(g(gh_hosts(), lower(trim(host)))) }
+pub fn gh_names(host: str) -> Vec<str> needs { Host } {
+    let row = g(gh_hosts(), lower(trim(host)))
+    let out: Vec<str> = []
+    if !gh_entry(row) { return out }
+    let all: Vec<str> = [t(row, "user")]
+    for x in names(g(row, "users")) { all.push(x.clone()) }
+    for x in all { if !trim(x).is_empty() && (out.find { y => lower(y) == lower(trim(x)) }).is_none() { out.push(trim(x)) } }
+    out
+}
+pub fn hub_trusts(host: str) -> bool needs { Host } {
+    let name = lower(trim(host))
+    if name.is_empty() || name == "github.com" || name == lower(trim(Host.env("GH_HOST"))) || gh_stored(name) { return true }
+    g(auth_instance("github", name) ?? .Null, "credentials").len() > 0
+}
+pub fn hub_hosts() -> Vec<str> needs { Host } {
+    let out: Vec<str> = []
+    let hosts = gh_hosts()
+    for name in names(hosts) { if name != "github.com" && gh_entry(g(hosts, name)) { out.push(name.clone()) } }
+    let own = lower(trim(Host.env("GH_HOST")))
+    if !own.is_empty() && own != "github.com" && !out.contains(own) { out.push(own) }
+    out.sort()
+    out
+}
+pub struct GhToken {
+    pub token: str = ""
+    pub answered: bool = true
+    pub missing: bool = false
+}
+priv fn gh_kept() -> std.json.Value needs { Host } { std.json.Value.parse(Host.recall("gh:tokens") ?? "{}") ?? obj([]) }
+pub fn gh_token(host: str, login: str) -> GhToken needs { Host } {
+    let name = if host.is_empty() { "github.com" } else { lower(trim(host)) }
+    let key = "$name\n${lower(trim(login))}"
+    Host.enter("gh:$key")
+    defer Host.leave("gh:$key")
+    let stamp = gh_stamp()
+    let held = g(gh_kept(), key)
+    let now = Host.now()
+    if t(held, "stamp") == stamp && now < count(held, "at") + (if t(held, "token").is_empty() { 30000 } else { 300000 }) { return GhToken { token: t(held, "token") } }
+    let args: Vec<str> = ["auth", "token"]
+    if !trim(login).is_empty() { args.push("--user"); args.push(trim(login)) }
+    let ran = Host.cli("gh", args, [("GH_HOST", name)], 5000)
+    let token = if ran.code == 0 { trim(ran.out) } else { "" }
+    Host.enter("gh:tokens")
+    Host.keep("gh:tokens", .Some(dump(with(gh_kept(), key, if ran.code < 0 { undef() } else { obj([("stamp", s(stamp)), ("at", n(now)), ("token", s(token))]) }))))
+    Host.leave("gh:tokens")
+    GhToken { token, answered: ran.code >= 0, missing: ran.err.ends_with("ENOENT") }
+}
+priv fn gh_forget(host: str, token: str) needs { Host } {
+    let name = if host.is_empty() { "github.com" } else { host.clone() }
+    Host.enter("gh:tokens")
+    defer Host.leave("gh:tokens")
+    let held = gh_kept()
+    for key in names(held) { if key.starts_with("$name\n") && t(g(held, key), "token") == token { held = without(held, key) } }
+    Host.keep("gh:tokens", .Some(dump(held)))
+}
+priv fn gh_who(h: Hub, login: str) -> std.json.Value needs { Host } fails { Fail } {
+    let raw = hub_get(h, "/user")?
+    if !is_int(g(raw, "id")) || t(raw, "login").is_empty() { return undef() }
+    obj([("id", g(raw, "id")), ("login", g(raw, "login")), ("selector", text_or_null(login)),
+        ("user", obj([("id", g(raw, "id")), ("login", g(raw, "login")), ("avatarUrl", text_or_null(t(raw, "avatar_url"))), ("name", text_or_null(t(raw, "name")))])), ("profile", raw)])
+}
+pub struct GhLogins {
+    pub rows: Vec<std.json.Value> = []
+    pub error: Option<Fail> = .None
+}
+// Every sign-in of gh on a host, the one it uses by itself first.
+pub fn gh_logins(host: str) -> GhLogins needs { Host } {
+    let key = "gh:logins:$host"
+    Host.enter(key)
+    defer Host.leave(key)
+    let stamp = gh_stamp()
+    let held = std.json.Value.parse(Host.recall(key) ?? "") ?? .Null
+    let now = Host.now()
+    if t(held, "stamp") == stamp && now < count(held, "at") + (if flag(held, "complete") { 300000 } else { 30000 }) { return GhLogins { rows: arr(g(held, "rows")) } }
+    let out = GhLogins {}
+    let complete = true
+    let asked: Vec<str> = [""]
+    for x in gh_names(host) { asked.push(x.clone()) }
+    let first = ""
+    for login in asked {
+        if !login.is_empty() && lower(login) == first { continue }
+        let token = gh_token(host, login).token
+        if token.is_empty() { complete = false; continue }
+        let who = gh_who(Hub { host: host.clone(), token }, login) catch { Fail { message, code, status, upstream, kind, extra, .. } => {
+            complete = false
+            if status != 401 && out.error.is_none() { out.error = .Some(Fail { message, code, status, upstream, kind, extra }) }
+            continue
+        } }
+        if is_undef(who) { complete = false; continue }
+        if login.is_empty() { first = lower(t(who, "login")) }
+        if (out.rows.find { x => same(g(x, "id"), g(who, "id")) }).is_none() { out.rows.push(who) }
+    }
+    Host.keep(key, if out.error.is_some() { .None } else { .Some(dump(obj([("stamp", s(stamp)), ("at", n(now)), ("complete", b(complete)), ("rows", list(out.rows))]))) })
+    out
+}
+// Host and number of `host#cli:7`.
+pub fn cli_id(account: str) -> Option<(str, str)> {
+    let i = spot(account, "#cli:") ?? return .None
+    let id = tail(account, i + 5)
+    if i == 0 || cut(account, 0, i).contains("#") || !all_digits(id) { return .None }
+    .Some((lower(cut(account, 0, i)), id))
+}
+pub fn gh_find(account: str) -> std.json.Value needs { Host } fails { Fail } {
+    let (host, id) = cli_id(account) ?? return undef()
+    let number = std.num.parse_u64(id) ?? 0
+    if number == 0 { return undef() }
+    let found = gh_logins(host)
+    for x in found.rows { if count(x, "id") == number { return x.clone() } }
+    if found.error is .Some(why) { fail why.clone() }
+    undef()
+}

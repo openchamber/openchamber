@@ -1,0 +1,95 @@
+namespace ocforge
+
+// Checks an answer the way zod does and words a mismatch as it does.
+// A shape is JSON: "string", "string+" (not empty), "int", "count" (an int from 0), "number", "bool", "any",
+// "A|B" (one of these words), "=A" (this word), ["shape"], ["~", "shape"] (null allowed), { name: shape } and
+// { "$by": field, word: { name: shape } }. A name may end with "?" (may be missing) and "~" (may be null).
+pub fn shaped(shape: str, v: std.json.Value) -> std.json.Value fails { Fail } {
+    let issues: Vec<std.json.Value> = []
+    let out = fitted(std.json.Value.parse(shape) ?? .Null, v, [], mut issues)
+    if !issues.is_empty() { fail err(pretty(list(issues))) }
+    out
+}
+pub fn fits(shape: str, v: std.json.Value) -> Option<std.json.Value> { (try shaped(shape, v)).ok() }
+
+priv fn kind_word(v: std.json.Value) -> str {
+    if is_undef(v) { "undefined" } else if v.is_null() { "null" } else if v.is_array() { "array" } else if v.is_object() { "object" } else if v.is_str() { "string" }
+    else if v.as_bool().is_some() { "boolean" } else { "number" }
+}
+priv fn wrong(expected: str, v: std.json.Value, path: Vec<std.json.Value>, mut issues: Vec<std.json.Value>) -> std.json.Value {
+    let more = if expected == "int" && kind_word(v) == "number" { s("safeint") } else { undef() }
+    let word = if expected == "int" && is_undef(more) { "number" } else { expected.clone() }
+    issues.push(obj([("expected", s(word)), ("format", more), ("code", s("invalid_type")), ("path", list(path)), ("message", s("Invalid input: expected $word, received ${kind_word(v)}"))]))
+    undef()
+}
+priv fn step_in(path: Vec<std.json.Value>, next: std.json.Value) -> Vec<std.json.Value> {
+    let out = path.clone()
+    out.push(next.clone())
+    out
+}
+priv fn fields_fitted(shape: std.json.Value, v: std.json.Value, path: Vec<std.json.Value>, mut issues: Vec<std.json.Value>) -> std.json.Value {
+    let out: Vec<(str, std.json.Value)> = []
+    for raw in names(shape) {
+        if raw.starts_with("$$") { continue }
+        let name = raw.clone()
+        let missing = false
+        let empty = false
+        loop {
+            if name.ends_with("?") { missing = true } else if name.ends_with("~") { empty = true } else { break }
+            name = cut(name, 0, name.len() - 1)
+        }
+        let value = g(v, name)
+        if missing && is_undef(value) { continue }
+        out.push((name.clone(), if empty && value.is_null() { std.json.Value.Null } else { fitted(g(shape, raw), value, step_in(path, s(name)), mut issues) }))
+    }
+    obj(out)
+}
+priv fn fitted(shape: std.json.Value, v: std.json.Value, path: Vec<std.json.Value>, mut issues: Vec<std.json.Value>) -> std.json.Value {
+    if shape.is_array() {
+        if !v.is_array() { return wrong("array", v, path, mut issues) }
+        let empty = text(at(shape, 0)) == "~"
+        let inner = at(shape, shape.len() - 1)
+        let out: Vec<std.json.Value> = []
+        let rows = arr(v)
+        for i in 0..rows.len() { out.push(if empty && rows[i].is_null() { std.json.Value.Null } else { fitted(inner, rows[i], step_in(path, n(i)), mut issues) }) }
+        return list(out)
+    }
+    if shape.is_object() {
+        if !v.is_object() { return wrong("object", v, path, mut issues) }
+        let by = t(shape, "$$by")
+        if by.is_empty() { return fields_fitted(shape, v, path, mut issues) }
+        let one = g(shape, t(v, by))
+        if t(v, by).is_empty() || is_undef(one) {
+            issues.push(obj([("code", s("invalid_union")), ("errors", list([])), ("note", s("No matching discriminator")), ("discriminator", s(by)), ("path", list(step_in(path, s(by)))), ("message", s("Invalid input"))]))
+            return undef()
+        }
+        return spread(obj([(by, g(v, by))]), fields_fitted(one, v, path, mut issues))
+    }
+    let want = text(shape)
+    match want {
+        "any" => v.clone(),
+        "string" => if is_text(v) { v.clone() } else { wrong("string", v, path, mut issues) },
+        "string+" => {
+            if !is_text(v) { return wrong("string", v, path, mut issues) }
+            if text(v).is_empty() {
+                issues.push(obj([("origin", s("string")), ("code", s("too_small")), ("minimum", n(1)), ("inclusive", b(true)), ("path", list(path)), ("message", s("Too small: expected string to have >=1 characters"))]))
+            }
+            v.clone()
+        },
+        "int" => if safe_int(v, -9007199254740991) { v.clone() } else { wrong("int", v, path, mut issues) },
+        "count" => {
+            if !safe_int(v, -9007199254740991) { return wrong("int", v, path, mut issues) }
+            if !safe_int(v, 0) { issues.push(obj([("origin", s("number")), ("code", s("too_small")), ("minimum", n(0)), ("inclusive", b(true)), ("path", list(path)), ("message", s("Too small: expected number to be >=0"))])) }
+            v.clone()
+        },
+        "number" => if v.as_f64().is_some() { v.clone() } else { wrong("number", v, path, mut issues) },
+        "bool" => if v.as_bool().is_some() { v.clone() } else { wrong("boolean", v, path, mut issues) },
+        _ => {
+            let options: Vec<str> = if want.starts_with("=") { [tail(want, 1)] } else { [x.clone() for x in want.split("|")] }
+            if is_text(v) && options.contains(text(v)) { return v.clone() }
+            let quoted = std.text.join(["\"$x\"" for x in options], "|")
+            issues.push(obj([("code", s("invalid_value")), ("values", texts(options)), ("path", list(path)), ("message", s(if options.len() == 1 { "Invalid input: expected $quoted" } else { "Invalid option: expected one of $quoted" }))]))
+            undef()
+        },
+    }
+}

@@ -277,7 +277,8 @@ pub fn cli_token(provider: str, instance: str) -> CliToken needs { Host } {
     match provider { "gitlab" => lab_cli_token(provider, instance), "gerrit" => gerrit_cli_token(provider, instance), "github" => hub_cli_token(provider, instance), _ => if provider == "gitea" { gt_token(instance) } else { CliToken {} } }
 }
 pub fn instances_of(provider: str) -> Vec<str> needs { Host } fails { Fail } {
-    let out = names(auth_instances(provider)?)
+    let out = if provider == "github" { hub_hosts() } else { [] }
+    for x in names(auth_instances(provider)?) { if !out.contains(x) { out.push(x.clone()) } }
     if provider == "gitea" { for x in gt_instances() { if !out.contains(x) { out.push(x.clone()) } } }
     out
 }
