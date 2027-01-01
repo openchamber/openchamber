@@ -1113,6 +1113,7 @@ type quotaReply struct {
 	Body       []byte `json:"body,omitempty"`
 	RetryAfter string `json:"retry_after,omitempty"`
 	GRPCStatus string `json:"grpc_status,omitempty"`
+	Location   string `json:"location,omitempty"`
 	Timeout    bool   `json:"timeout,omitempty"`
 	Failed     bool   `json:"failed,omitempty"`
 }
@@ -1189,7 +1190,7 @@ func quotaFetch(q quotaRequest) quotaReply {
 	if len(raw) > 1<<20 {
 		return failed
 	}
-	return quotaReply{Status: res.StatusCode, Body: raw, RetryAfter: res.Header.Get("Retry-After"), GRPCStatus: res.Header.Get("Grpc-Status")}
+	return quotaReply{Status: res.StatusCode, Body: raw, RetryAfter: res.Header.Get("Retry-After"), GRPCStatus: res.Header.Get("Grpc-Status"), Location: res.Header.Get("Location")}
 }
 
 //export ocfetch_quota

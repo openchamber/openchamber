@@ -44,8 +44,8 @@ test "Android relay separates sealed alerts and only accepts a named delivery re
         assert push_text(push_get(sealed,"data"),"enc") == "v1.fixture"
         assert !sealed.encode().contains("private reply") && !sealed.encode().contains("sample")
         let plain = packets[1].body
-        assert push_list(plain,"tokens") == ["z","A"]
-        assert push_text(plain,"sig") == "42.A,z.Agent response is ready"
+        assert push_list(plain,"tokens") == ["z","A","ios"]
+        assert push_text(plain,"sig") == "42.A,ios,z.Agent response is ready"
         assert push_text(plain,"collapseId") == "ready-1" && push_text(plain,"body") == "sample"
         assert push_text(push_get(plain,"data"),"clear") == "t@1,b@2"
         assert push_text(push_get(plain,"data"),"serverId") == "id"

@@ -72,7 +72,7 @@ priv fn owned_push_tick(config: Access, mut host: OwnedHost)
 
 // Compact retired handles before another mutation can reuse the same key.
 priv fn owned_push_compact(dir: i32, active: Vec<OwnedPush>, parked: Vec<ParkedPush>) -> bool needs { PushDisk } {
-    let .Some(doc) = push_load(dir,true) else { return false }
+    let doc = push_load(dir)
     let keep = Set.new<str>()
     for row in active { let _ = keep.insert(row.identity.clone()) }
     for item in parked { let _ = keep.insert(item.row.identity.clone()) }
@@ -90,11 +90,11 @@ priv fn owned_push_compact(dir: i32, active: Vec<OwnedPush>, parked: Vec<ParkedP
             if filtered.len() != records.len() { updated = push_change(updated,channel,move filtered) }
         }
     }
-    updated == doc || push_put(dir,updated)
+    push_put(dir,doc,updated)
 }
 
 priv fn owned_push_http(config: Access, mut host: OwnedHost, meta: http.RequestMeta, req: http.Request) -> http.Response
-    needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
+    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
         ocruntimebinding.Wire, ocunlockedsource.Wire, ochandoff.Channel, ocsessionmembership.Wire } {
     let .Some(fields) = request_headers(req) else { return problem(400,"Invalid headers") }
     let route = req.route_id
@@ -143,9 +143,13 @@ priv fn owned_push_http(config: Access, mut host: OwnedHost, meta: http.RequestM
         if !owned_push_compact(dir,host.pushes,host.parked) { return problem(503,"Push storage unavailable") }
     }
     if !owned_push_live(config,row) { return problem(403,"Access denied") }
-    let response = push_register_guarded(config,dir,route,body,identity,.Null,host.queue,.Some(row.grant.machine.clone())) {
-        => owned_push_live(config,row)
+    if route == 1543 && !push_yes(relay_call(dir,"mode",.Null),"direct") && relay_server(dir) != row.grant.machine {
+        return problem(503,"Push service unavailable")
     }
+    let tell: Vec<PushMessage> = []
+    let response = push_register(config,dir,route,body,identity,req.header("user-agent") ?? "",host.queue,mut tell)
+    // The relay may be silent, and the profile and this host are still held here.
+    if !push_later(host.queue,PushSend { messages: tell.clone() }) { let _ = push_wire(config,tell) }
     if response.status != 200 || route == 1540 { return response }
     let remaining: Vec<OwnedPush> = []
     for current in host.pushes {
@@ -158,7 +162,7 @@ priv fn owned_push_http(config: Access, mut host: OwnedHost, meta: http.RequestM
     }
     host.parked = move parked
     host.queue.with_mutex { mut q => q.push_wanted = !host.pushes.is_empty() }
-    let .Some(doc) = push_load(dir,false) else { return problem(503,"Push storage unavailable") }
+    let doc = push_load(dir)
     if !owned_push_live(config,row) { return problem(403,"Access denied") }
     if push_get(doc,"subscriptionsBySession").get_view(identity).is_some() ||
         push_get(doc,"tokensBySession").get_view(identity).is_some() {

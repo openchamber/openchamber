@@ -283,7 +283,7 @@ priv fn review_observe(mut p: Pages, payload: std.json.Value) {
 
 priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
-    block: str, now: u64) needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    block: str, now: u64) needs { ocrepo.Native, http.SseHub, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let pass = if config.managed { pages.with_mutex { mut p => event_pass(mut p.places, mut e.held, config, block, now) } } else { EventPass.Now }
     if pass == .Later { return }
     // The next look at the folders is too late for session.moved itself.
@@ -323,6 +323,14 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
         }
     }
     pages.with_mutex { mut p => node_event_publish(mut p,payload) }
+    let happened = field_text(payload, "type")
+    if happened.starts_with("session.execution.") || happened == "session.deleted" || happened == "session.moved" {
+        pages.with_mutex { mut p =>
+            // Nobody may be reading them. Then one full look later stands for all of them.
+            if p.usage_events.len() >= 4096 { p.usage_events = [("", "")] }
+            p.usage_events.push((happened.clone(), field_text(queue_value(payload, "data"), "sessionID")))
+        }
+    }
     let admission = pages.with_mutex { mut p => p.quiet.admit(payload, now / 1000000) }
     // Core can send a session delta or completion with no location. Bind
     // just the directory delivery to the same placement checked at admission.
@@ -371,9 +379,6 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
             pages.with_mutex { mut p => p.cards_changed = true }
         }
     }
-    if field_text(payload,"type") == "session.moved" {
-        pages.with_mutex { mut p => p.usage_moves += 1 }
-    }
     links.with_mutex { mut owner => children_event(mut owner, payload) }
     todos.with_mutex { mut owner => todos_event(mut owner, payload) }
     queue.with_mutex { mut owner => queue_event(mut owner, config, payload, accepted.directory) }
@@ -382,7 +387,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
         if !folder.is_empty() {
             queue.with_mutex { mut owner =>
                 notice_observe(mut owner,payload,machine_time(),folder)
-                if owner.push_wanted { push_enqueue(mut owner,payload) }
+                push_enqueue(mut owner,payload)
             }
         }
     }
@@ -399,13 +404,13 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
 
 // Events that waited for the folder of their chat.
 priv fn events_late(mut e: Events, blocks: Vec<str>, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
-    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, now: u64) needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, now: u64) needs { ocrepo.Native, http.SseHub, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     for block in blocks { e.deliver(config, pages, todos, queue, links, block, now) }
 }
 
 priv fn consume_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
-    chunk: http.ClientBodyChunk, now: u64) -> bool needs { std.sys.Fs, std.sys.Clock, std.os.Libc, ocrepo.Native } {
+    chunk: http.ClientBodyChunk, now: u64) -> bool needs { ocrepo.Native, http.SseHub, std.sys.Fs, std.sys.Clock, std.os.Libc } {
     if !e.seeded {
         if e.input.len() + chunk.data.len() > 16777216 { return false }
         e.input.push_bytes(chunk.data)

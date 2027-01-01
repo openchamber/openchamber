@@ -163,7 +163,7 @@ priv fn node_watch(id: u32) -> bool { id == 2261 || id == 2262 }
 // Only these public views bypass the local owner's route handler at admission.
 // The worker still uses the receiving server's own readers and grants.
 priv fn node_background(id: u32) -> bool {
-    node_watch(id) || node_quota(id) || match id {
+    node_watch(id) || match id {
         13 | 81 | 110 | 154 | 155 | 186 | 230 | 683 | 1780 => true,
         _ => false,
     }
@@ -179,9 +179,9 @@ priv fn node_background_allowed(req: http.Request, config: Access) -> bool
     let path = std.text.from_utf8_slice(req.path()) ?? return false
     peer.guard(path,[config.root.clone()]) ?? return false
     if !directory_present(req) {
-        return (route == 110 || node_quota(route)) && req.method() == .Get && req.query().len == 0
+        return route == 110 && req.method() == .Get && req.query().len == 0
     }
-    if node_quota(route) || config.root.is_empty() || request_folder(req) != config.root || directory(config.root).is_empty() { return false }
+    if config.root.is_empty() || request_folder(req) != config.root || directory(config.root).is_empty() { return false }
     if (node_watch(route) || route == 81 || route == 1780) && !node_save_allowed(config) { return false }
     if node_watch(route) { return req.query().len == 0 && session_project_json(req) }
     if req.method() != .Get { return false }

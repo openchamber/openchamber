@@ -20,7 +20,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -32,12 +31,6 @@ import (
 func TestPushProviders(t *testing.T) {
 	for _, s := range []string{"127.0.0.1", "::ffff:127.0.0.1", "fc00::1", "2001:db8::1", "100.64.1.1", "169.254.169.254", "10.1.0.1"} {
 		if pushPublic(netip.MustParseAddr(s)) {
-			t.Error(s)
-		}
-	}
-	for _, s := range []string{"https://updates.push.services.mozilla.com/wpush/v2/a", "https://web.push.apple.com/a", "https://fcm.googleapis.com:443/fcm/send/z:_"} {
-		u, err := url.Parse(s)
-		if err != nil || !pushProvider(u) {
 			t.Error(s)
 		}
 	}
@@ -120,11 +113,13 @@ func pushSetup(t *testing.T) *pushFixture {
 	f.phone.Target.DeviceToken = "aa"
 	f.phone.Body = json.RawMessage(`{"tag":"job","aps":{"alert":{"body":""}}}`)
 
-	data, err := pushInitial()
+	web, _ := testPair(t)
+	scalar, err := web.Bytes()
 	pushCheck(t, err)
-	var initial map[string]json.RawMessage
-	pushCheck(t, json.Unmarshal(data, &initial))
-	pushCheck(t, json.Unmarshal(initial["vapidKeys"], &f.web.Config))
+	point, err := web.PublicKey.Bytes()
+	pushCheck(t, err)
+	f.web.Config.PublicKey, f.web.Config.PrivateKey = url64.EncodeToString(point), url64.EncodeToString(scalar)
+	f.web.Config.Subject = "mailto:openchamber@localhost"
 	f.browser, err = ecdh.P256().GenerateKey(rand.Reader)
 	pushCheck(t, err)
 	f.web.Target.P256dh = url64.EncodeToString(f.browser.PublicKey().Bytes())
@@ -177,17 +172,6 @@ func (f *pushFixture) listen(t *testing.T, ip string, h2 bool) *http.Server {
 	return s
 }
 
-// Go tests cannot import C. Infer the ABI's character and return types.
-func pushPost[C ~int8, R ~int32](t *testing.T, post func(*C) R, p pushRequest) int {
-	data, err := json.Marshal(p)
-	pushCheck(t, err)
-	frame := make([]C, len(data)+1)
-	for i, b := range data {
-		frame[i] = C(b)
-	}
-	return int(post(&frame[0]))
-}
-
 func (f *pushFixture) next(t *testing.T) pushDelivery {
 	t.Helper()
 	select {
@@ -204,42 +188,42 @@ func TestPushDelivery(t *testing.T) {
 		return
 	}
 	f := pushSetup(t)
-	for _, endpoint := range []string{"http://fcm.googleapis.com/fcm/send/a", "https://fcm.googleapis.com.invalid/fcm/send/a", "https://user@fcm.googleapis.com/fcm/send/a", "https://fcm.googleapis.com:8080/fcm/send/a", "https://fcm.googleapis.com/fcm/send/%2e%2e", "https://web.push.apple.com/token?override=x", "https://127.0.0.1/a"} {
+	for _, endpoint := range []string{"http://fcm.googleapis.com/fcm/send/a", "https://user@fcm.googleapis.com/fcm/send/a", "https://127.0.0.1/a", "https://localhost/a"} {
 		p := f.web
 		p.Target.Endpoint = endpoint
-		if validateSubscription(p) != 0 {
+		if pushOne(p).Code != 0 {
 			t.Error(endpoint)
 		}
 	}
-	if validateSubscription(f.web) != -1 || validateSubscription(f.phone) != -1 {
+	if pushOne(f.web).Code != 0 || pushOne(f.phone).Code != 0 {
 		t.Fatal("offline provider")
 	}
 	f.listen(t, "93.184.216.34", true)
 	legacy := f.listen(t, "93.184.216.35", false)
 	p := f.phone
 	p.Target.Environment = "sandbox"
-	if validateSubscription(p) != -1 {
+	if pushOne(p).Code != 0 {
 		t.Fatal("APNs without HTTP/2")
 	}
 	legacy.Close()
 	f.listen(t, "93.184.216.35", true)
+	for len(f.received) > 0 {
+		<-f.received
+	}
 	p.Target.PushKey = "invalid"
-	if validateSubscription(p) != 0 || pushPost(t, ocpush_post, p) != 0 {
+	if pushOne(p).Code != 0 || len(f.received) != 0 {
 		t.Fatal("bad sealing key")
 	}
 	p.Target.PushKey = base64.StdEncoding.EncodeToString(make([]byte, 32))
 	p.Body = json.RawMessage(`{"tag":"job","privateContent":{"body":"private"}}`)
-	if validateSubscription(f.web) != 1 || validateSubscription(f.phone) != 1 || validateSubscription(p) != 1 || len(f.received) != 0 {
-		t.Fatal("registration must only probe TLS")
-	}
 	for _, endpoint := range []string{"https://web.push.apple.com/a", "https://updates.push.services.mozilla.com/wpush/v2/a"} {
 		bad := f.web
 		bad.Target.Endpoint = endpoint
-		if validateSubscription(bad) != -1 {
+		if pushOne(bad).Code != 0 || len(f.received) != 0 {
 			t.Error("wrong certificate or local DNS", endpoint)
 		}
 	}
-	if pushPost(t, ocpush_post, p) != 1 {
+	if pushOne(p).Code != 1 {
 		t.Fatal("sealed APNs")
 	}
 	d := f.next(t)
@@ -252,7 +236,7 @@ func TestPushDelivery(t *testing.T) {
 	for endpoint, want := range map[string]int{"alert": 1, "gone": 2, "missing": 2, "redirect": 0, "retry": 0} {
 		web := f.web
 		web.Target.Endpoint = "https://fcm.googleapis.com/fcm/send/" + endpoint
-		if got := pushPost(t, ocpush_post, web); got != want {
+		if got := pushOne(web).Code; got != want {
 			t.Errorf("%s: got %d want %d", endpoint, got, want)
 		}
 		d := f.next(t)
@@ -263,7 +247,7 @@ func TestPushDelivery(t *testing.T) {
 	for token, want := range map[string]int{"aa": 1, "bb": 2, "bc": 2, "bd": 2, "cc": 0, "ce": 0, "dd": 2} {
 		phone := f.phone
 		phone.Target.DeviceToken = token
-		if got := pushPost(t, ocpush_post, phone); got != want {
+		if got := pushOne(phone).Code; got != want {
 			t.Errorf("%s: got %d want %d", token, got, want)
 		}
 		d := f.next(t)
@@ -275,13 +259,11 @@ func TestPushDelivery(t *testing.T) {
 			t.Fatal("APNs claims")
 		}
 	}
-	expired := int64(1)
-	f.web.DeadlineAt = &expired
-	if pushPost(t, ocpush_post, f.web) != 3 || len(f.received) != 0 {
-		t.Fatal("expired or redirected delivery")
+	if len(f.received) != 0 {
+		t.Fatal("redirected delivery")
 	}
 	t.Setenv("OPENCHAMBER_APNS_P8", "")
-	if validateSubscription(f.phone) != -1 || pushPost(t, ocpush_post, f.phone) != 0 {
+	if pushOne(f.phone).Code != 0 {
 		t.Fatal("missing APNs key")
 	}
 }

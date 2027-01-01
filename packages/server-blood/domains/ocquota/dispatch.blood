@@ -28,6 +28,9 @@ pub struct Sample {
     pub plan: str = "",
     pub account: str = "",
     pub source: str = "",
+    pub budgets: Option<std.json.Value> = .None,
+    // An error shown beside the usage.
+    pub note: str = "",
 }
 
 @derive(Copy)
@@ -66,6 +69,8 @@ priv fn result(a: Adapter, at: u64, selection: str, configured: bool, error: str
         let usage = std.json.object()
         usage.push("windows", s.windows)
         if s.models is .Some(models) { usage.push("models", models) }
+        if s.budgets is .Some(rows) { usage.push("consoleBudgets", rows) }
+        if !s.note.is_empty() { obj.push("error", .Str(s.note.clone())) }
         obj.push("usage", usage.finish())
         if !s.name.is_empty() && a.guest.is_none() { name = s.name.clone() }
         if !s.plan.is_empty() { obj.push("planLabel", .Str(s.plan.clone())) }

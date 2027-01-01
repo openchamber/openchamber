@@ -69,6 +69,50 @@ priv fn Report.value(report: Report, start: Option<u64>) -> std.json.Value {
     row.finish()
 }
 
+priv fn reported(entry: Entry) -> str {
+    let .Some(report) = entry.report else { return "" }
+    report.label.clone()
+}
+
+priv fn announce_phase(mut owner: Directory, id: str, before: Phase, entry: Entry) {
+    if entry.phase == before || entry.phase is .Absent || (before is .Absent && entry.phase is .Idle) { return }
+    if entry.phase is .Cooldown { owner.cooling.push(id.clone()) }
+    let name = match entry.phase { .Busy => "busy", .Cooldown => "cooldown", _ => "idle" }
+    owner.news.push("{\"type\":\"openchamber:session-activity\",\"properties\":{\"sessionId\":${std.json.encode(id)},\"phase\":\"$name\"}}")
+}
+
+priv fn announce_status(mut owner: Directory, id: str, before: str, entry: Entry) {
+    let .Some(report) = entry.report else { return }
+    if report.label == before { return }
+    let row = std.json.object()
+    row.push("sessionID", .Str(id.clone()))
+    row.push("status", .Str(report.label.clone()))
+    row.push("timestamp", std.json.Value.from_u64(report.at))
+    row.push("metadata", Report.value(report, .None).get("metadata") ?? .Null)
+    if entry.status is .Idle {} else if entry.started is .Some(at) { row.push("turnStartedAt", std.json.Value.from_u64(at)) }
+    owner.news.push("{\"type\":\"openchamber:session-status\",\"properties\":${row.finish().encode()}}")
+}
+
+/// What windows should hear now. A chat counts as idle two seconds after its turn.
+pub fn Directory.take_news(mut owner: Directory, now_ms: u64) -> Vec<str> {
+    let waiting: Vec<str> = []
+    for id in std.mem.take(mut owner.cooling) {
+        let .Some(entry) = owner.entries.lookup(id) else { continue }
+        if !(entry.phase is .Cooldown) { continue }
+        Entry.expire_cooldown(mut entry, now_ms)
+        if entry.phase is .Cooldown {
+            if !waiting.contains(id) { waiting.push(id.clone()) }
+            continue
+        }
+        announce_phase(mut owner, id, .Cooldown, entry)
+        owner.entries.insert(id.clone(), move entry)
+    }
+    owner.cooling = move waiting
+    std.mem.take(mut owner.news)
+}
+
+pub fn Directory.cooling(owner: Directory) -> bool { !owner.cooling.is_empty() }
+
 /// Run at startup and on the server's hourly cleanup tick.
 pub fn Directory.cleanup(mut owner: Directory, now_ms: u64) {
     let ids: Vec<str> = []

@@ -1,0 +1,39 @@
+namespace server
+
+// Notices to the phones of this server's OpenChamber account, as
+// account-push-delivery.ts. The native module seals and sends them.
+priv fn account_phones(config: Access, dir: i32) -> bool needs { PushDisk, std.sys.Fs, occapabilities.Idna } {
+    !account_blocked(config) && push_get(push_file(dir,"openchamber-account.json"),"accounts").len() > 0
+}
+
+// The account devices that have the notice now.
+priv fn account_push(config: Access, payload: std.json.Value, plan: PushPlan) -> std.json.Value
+    needs { AccountOffers, std.sys.Fs, occapabilities.Idna } {
+    let content = push_get(push_content(payload,plan,true,true),"privateContent")
+    let session = push_get(push_get(payload,"data"),"sessionId")
+    if !session.is_null() { content = push_change(content,"sessionId",session) }
+    let push = std.json.object()
+    push.push("content",content)
+    push.push("tag",push_get(payload,"tag"))
+    push.push("badge",push_get(payload,"badge"))
+    push_get(account_service(config,"push",[("push",push.finish())]),"delivered")
+}
+
+priv fn account_push_clear(config: Access, payload: std.json.Value) needs { AccountOffers, std.sys.Fs, occapabilities.Idna } {
+    let push = std.json.object()
+    push.push("tags",push_get(payload,"clear"))
+    push.push("badge",push_get(payload,"badge"))
+    let _ = account_service(config,"push-clear",[("push",push.finish())])
+}
+
+// Which account device each signed-in device is.
+priv fn account_by_session(config: Access) -> std.json.Value needs { std.sys.Fs, std.os.Libc, ocpairing.Native, occapabilities.Idna, std.sys.Clock } {
+    let out = std.json.object()
+    if device_store(config) is .Some(store) {
+        for client in store.clients() ?? [] {
+            let device = client_text(client,"accountDeviceId")
+            if !device.is_empty() && (client.get_view("usable") ?? .Null) == .Bool(true) { out.push(push_device_identity(client_text(client,"id")),.Str(device)) }
+        }
+    }
+    out.finish()
+}

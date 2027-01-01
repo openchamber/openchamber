@@ -1,21 +1,23 @@
 namespace server
 
+// What the web server keeps about phones and browsers stays in its own files,
+// so a profile can go from one server to the other and back:
+//   push-subscriptions.json  browsers by sign-in
+//   apns-tokens.json         phones by sign-in
+//   push-open-tags.json      notices on screens, and the recently removed
+//   settings.json            vapidKeys, the key browsers subscribe with
 priv shareable extern service PushDisk {
     fn relay(dir: i32, frame: std.ffi.CStr, mut bytes: [u8]) -> i32 = "ocpush_relay"
-    fn validate(frame: std.ffi.CStr) -> i32 = "ocpush_validate"
     fn lock(root: std.ffi.CStr, dev: u64, ino: u64) -> i32 = "ocpush_lock"
     fn unlock(dir: i32) = "ocpush_unlock"
-    fn load(dir: i32, create: i32, mut bytes: [u8]) -> i32 = "ocpush_load"
-    fn save(dir: i32, body: std.ffi.CStr) -> i32 = "ocpush_save"
+    fn load(dir: i32, name: std.ffi.CStr, mut bytes: [u8]) -> i32 = "ocpush_load"
+    fn save(dir: i32, name: std.ffi.CStr, body: std.ffi.CStr) -> i32 = "ocpush_save"
     // The Windows transport predates the publication operation.
     fn walk_sign(key:[u8],digest:[u8],mut signature:[u8]) -> i32 = "ocpush_walk_sign"
     fn walk_seal(key:[u8],salt:[u8],doc:[u8],mut blob:[u8],mut hash:[u8]) -> i32 = "ocpush_walk_seal"
 }
 
-priv fn push_lock(config: Access) -> i32 needs { PushDisk, std.sys.Fs, std.os.Libc } {
-    if !push_enabled(config) || !valid_profile(config) { return -1 }
-    push_profile_lock(config)
-}
+priv const PUSH_TAGS: str = "push-open-tags.json"
 
 priv fn push_profile_lock(config: Access) -> i32 needs { PushDisk } {
     provide { std.mem.Arena } {
@@ -24,22 +26,80 @@ priv fn push_profile_lock(config: Access) -> i32 needs { PushDisk } {
     }
 }
 
-priv fn push_load(dir: i32, create: bool) -> Option<std.json.Value> needs { PushDisk } {
-    let data = std.bytes.Bytes.zeroed(262144)
-    let n = PushDisk.load(dir,if create { 1 } else { 0 },mut data.slice_mut(0,262144))
-    if n <= 0 { return .None }
-    let doc = std.json.Value.parse_bytes(data.view_of()[0..n.to_u64()]) ?? return .None
-    if push_get(doc,"version").as_u64() != .Some(1) || !push_get(doc,"subscriptionsBySession").is_object() ||
-        !push_get(doc,"tokensBySession").is_object() || !push_get(doc,"claims").is_array() ||
-        push_text(push_get(doc,"vapidKeys"),"privateKey").is_empty() || push_text(push_get(doc,"vapidKeys"),"publicKey").is_empty() { return .None }
-    .Some(doc)
+// Null for a file that is missing or broken. The web server starts afresh then.
+priv fn push_file(dir: i32, name: str) -> std.json.Value needs { PushDisk } {
+    let size: u64 = 65536
+    for _ in 0..2 {
+        let data = std.bytes.Bytes.zeroed(size)
+        let count = provide { std.mem.Arena } {
+            let path = std.ffi.CStr.from_str(name) ?? return .Null
+            PushDisk.load(dir,path,mut data.slice_mut(0,size))
+        }
+        if count <= 0 { return .Null }
+        if count.to_u64() <= size { return std.json.Value.parse_bytes(data.view_of()[0..count.to_u64()]) ?? .Null }
+        size = count.to_u64()
+    }
+    .Null
 }
 
-priv fn push_put(dir: i32, doc: std.json.Value) -> bool needs { PushDisk } {
+priv fn push_store_file(dir: i32, name: str, doc: std.json.Value) -> bool needs { PushDisk } {
     provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(name) ?? return false
         let frame = std.ffi.CStr.from_str(doc.encode()) ?? return false
-        PushDisk.save(dir,frame) == 1
+        PushDisk.save(dir,path,frame) == 1
     }
+}
+
+priv fn push_key(raw: str) -> str { "sha256:${std.enc.hex_32(std.crypto.sha256(raw))}" }
+
+// Before keys were hashed a file held them as they are.
+priv fn push_records(file: std.json.Value, channel: str) -> std.json.Value {
+    let out = std.json.object().finish()
+    if push_get(file,"version").as_f64() != .Some(1.0) { return out }
+    if push_get(file,channel) is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            let rows = push_get(push_get(file,channel),key)
+            let hashed = if key.starts_with("sha256:") || key.starts_with("owned:") { key.clone() } else { push_key(key) }
+            let known = push_get(out,hashed)
+            if known.is_array() && rows.is_array() {
+                let both: Vec<std.json.Value> = []
+                for j in 0..known.len() { both.push(known.at(j) ?? continue) }
+                for j in 0..rows.len() { both.push(rows.at(j) ?? continue) }
+                rows = queue_list(both)
+            }
+            out = push_change(out,hashed,rows)
+        }
+    }
+    out
+}
+
+priv fn push_load(dir: i32) -> std.json.Value needs { PushDisk } {
+    let doc = std.json.object()
+    for (channel,name) in PUSH_CHANNELS() { doc.push(channel,push_records(push_file(dir,name),channel)) }
+    doc.push("vapidKeys",push_get(push_file(dir,"settings.json"),"vapidKeys"))
+    doc.push("tags",push_file(dir,PUSH_TAGS))
+    doc.finish()
+}
+
+priv fn PUSH_CHANNELS() -> Vec<(str,str)> {
+    [("subscriptionsBySession","push-subscriptions.json"),("tokensBySession","apns-tokens.json")]
+}
+
+// Writes the files whose part changed, and `always` in any case.
+priv fn push_put(dir: i32, was: std.json.Value, doc: std.json.Value, always: str = "") -> bool needs { PushDisk } {
+    let done = true
+    for (channel,name) in PUSH_CHANNELS() {
+        if channel != always && push_get(doc,channel) == push_get(was,channel) { continue }
+        let file = std.json.object()
+        file.push("version",std.json.Value.from_u64(1))
+        file.push(channel,push_get(doc,channel))
+        done = push_store_file(dir,name,file.finish()) && done
+    }
+    if push_get(doc,"tags") == push_get(was,"tags") { return done }
+    let tags = push_get(doc,"tags")
+    if push_get(was,"tags").is_null() && push_get(tags,"open").len() == 0 && push_get(tags,"cleared").len() == 0 { return done }
+    push_store_file(dir,PUSH_TAGS,push_get(doc,"tags")) && done
 }
 
 priv fn push_change(doc: std.json.Value, key: str, move value: std.json.Value) -> std.json.Value {
@@ -59,10 +119,19 @@ priv fn push_visibility(mut q: QueueOwner, now: u64, body: std.json.Value, updat
     if id.len() > 128 { id = "" }
     let entries: Vec<std.json.Value> = []
     let visible = false
+    let platform = push_text(body,"platform")
+    let own: u64 = 0
     for row in q.push_clients {
         let at = push_get(row,"updatedAt").as_u64() ?? 0
-        if at > now || now - at > 30000 || (update && push_text(row,"clientId") == id && push_text(row,"session") == identity) { continue }
-        if push_text(row,"session") == identity && push_yes(row,"visible") { visible = true }
+        if at > now || now - at > 30000 { continue }
+        if update && push_text(row,"clientId") == id && push_text(row,"session") == identity {
+            if platform.is_empty() { platform = push_text(row,"platform") }
+            continue
+        }
+        if push_text(row,"session") == identity {
+            own += 1
+            if push_yes(row,"visible") { visible = true }
+        }
         entries.push(row.clone())
     }
     if update {
@@ -70,11 +139,18 @@ priv fn push_visibility(mut q: QueueOwner, now: u64, body: std.json.Value, updat
         row.push("updatedAt",std.json.Value.from_u64(now))
         row.push("session",.Str(identity.clone()))
         row.push("clientId",.Str(id))
-        row.push("platform",.Str(push_text(body,"platform")))
+        row.push("platform",.Str(platform))
         row.push("visible",.Bool(push_yes(body,"visible")))
         row.push("desktopActive",.Bool(push_yes(body,"desktopActive")))
         entries.push(row.finish())
-        if entries.len() > 32 { entries = entries.slice(1,entries.len()) }
+        // The newest 32 windows of each sign-in count.
+        for i in 0..entries.len() {
+            if own < 32 { break }
+            if push_text(entries[i],"session") == identity {
+                let _ = entries.remove(i) ?? .Null
+                break
+            }
+        }
     }
     q.push_clients = move entries
     visible

@@ -11,7 +11,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/json/jsontext"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"reflect"
@@ -102,6 +104,14 @@ func relaySigningKey(dir int, in relayFrame) (*ecdsa.PrivateKey, error) {
 	// changes with web and native writers as well.
 	const lockName = "settings.json.lock"
 	lock, err := root.OpenFile(lockName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	// Settings are saved in a moment. Without the identity the relay never hears of this phone.
+	for range 80 {
+		if !os.IsExist(err) {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+		lock, err = root.OpenFile(lockName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -255,32 +265,54 @@ type relayFrame struct {
 	// Secret of this process. Never log, return or store it.
 	RelayProof string
 	Body       json.RawMessage
-	DeadlineAt int64
 }
 
-func relayPost(in relayFrame) ([]byte, error) {
-	switch in.Path {
-	case "/v1/push/register-token", "/v1/push/unregister-token", "/v1/push/send", "/v1/push/clear":
-	default:
+// The address the notifications go to. The other three end differently.
+func relayURL(path string) string {
+	base := strings.TrimSpace(os.Getenv("OPENCHAMBER_PUSH_RELAY_URL"))
+	if base == "" {
+		return pushRelayOrigin + path
+	}
+	if kept, ok := strings.CutSuffix(base, "/send"); ok {
+		return kept + strings.TrimPrefix(path, "/v1/push")
+	}
+	return base
+}
+
+func relayPost(path, proxy string, body []byte) ([]byte, error) {
+	client := pushClient(false, true)
+	if os.Getenv("OPENCHAMBER_PUSH_RELAY_URL") != "" {
+		// The operator named this relay. It may well stand in the same network.
+		client = &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	}
+	// The proxy the owner saved resolves and reaches the relay itself.
+	if via, ok := outboundProxyURL(proxy); !ok {
 		return nil, badPush
+	} else if via != nil {
+		client = &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, Proxy: http.ProxyURL(via)}}
 	}
-	req, err := http.NewRequest(http.MethodPost, pushRelayOrigin+in.Path, bytes.NewReader(in.Body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := pushHTTPS(req.URL.Hostname())
-	client.Timeout = 15 * time.Second
-	if in.DeadlineAt > 0 {
-		left := time.Until(time.UnixMilli(in.DeadlineAt))
-		if left <= 0 {
-			return nil, badPush
+	ctx := pushContext()
+	post := func() (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, relayURL(path), bytes.NewReader(body))
+		if err != nil {
+			return nil, err
 		}
-		if left < client.Timeout {
-			client.Timeout = left
-		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "*/*")
+		req.Header.Set("User-Agent", "node")
+		return client.Do(req)
 	}
-	res, err := client.Do(req)
+	res, err := post()
+	var dial *net.OpError
+	var name *net.DNSError
+	if errors.As(err, &name) || errors.As(err, &dial) && dial.Op == "dial" {
+		// Nothing was sent: the laptop just woke up, or the network is changing.
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+		}
+		res, err = post()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -291,16 +323,6 @@ func relayPost(in relayFrame) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(res.Body, 65537))
 	if err != nil || len(data) > 65536 || !json.Valid(data) {
 		return nil, badPush
-	}
-	if in.Path == "/v1/push/register-token" || in.Path == "/v1/push/unregister-token" {
-		var ack struct {
-			OK    bool
-			Error json.RawMessage
-		}
-		if json.Unmarshal(data, &ack) != nil || !ack.OK || ack.Error != nil {
-			return nil, badPush
-		}
-		return []byte(`{"bound":true}`), nil
 	}
 	return data, nil
 }
@@ -339,18 +361,14 @@ func relayCall(dir int, in relayFrame) ([]byte, error) {
 	if strings.HasPrefix(in.Op, "host-") {
 		return controlChange(dir, in)
 	}
-	if strings.TrimSpace(os.Getenv("OPENCHAMBER_PUSH_RELAY_DISABLED")) == "true" {
-		if in.Op == "mode" {
-			return []byte(`{"direct":true}`), nil
-		}
-		return nil, badPush
-	}
-	if target := strings.TrimSpace(os.Getenv("OPENCHAMBER_PUSH_RELAY_URL")); target != "" && target != pushRelayOrigin+"/v1/push/send" {
-		return nil, badPush
-	}
 	switch in.Op {
 	case "mode":
+		if strings.TrimSpace(os.Getenv("OPENCHAMBER_PUSH_RELAY_DISABLED")) == "true" {
+			return []byte(`{"direct":true}`), nil
+		}
 		return json.Marshal(map[string]string{"env": strings.ToLower(strings.TrimSpace(os.Getenv("OPENCHAMBER_APNS_ENVIRONMENT")))})
+	case "vapid":
+		return vapidKeys()
 	case "seal":
 		key, err := base64.StdEncoding.Strict().DecodeString(in.Key)
 		if err != nil || len(key) != 32 {
@@ -377,13 +395,26 @@ func relayCall(dir int, in relayFrame) ([]byte, error) {
 	if id != in.ServerID {
 		return nil, badPush
 	}
-	if in.Op == "post" {
-		return relayPost(in)
-	}
 	if in.Op != "sign" {
 		return nil, badPush
 	}
 	return relaySignature(key, in.Message)
+}
+
+func vapidKeys() ([]byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	private, err := key.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	public, err := key.PublicKey.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]string{"publicKey": url64.EncodeToString(public), "privateKey": url64.EncodeToString(private)})
 }
 
 func relaySignature(key *ecdsa.PrivateKey, message string) ([]byte, error) {

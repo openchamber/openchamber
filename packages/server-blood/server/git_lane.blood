@@ -23,11 +23,12 @@ priv enum GitPart {
 }
 
 priv fn git_part(id: u32) -> Option<GitPart> {
-    if forward_slow(id) { return .Some(.Forward) }
+    if forward_slow(id) || id == 1299 { return .Some(.Forward) }
     if hub_route(id) { return .Some(.GitHub) }
     if id != 394 && git_net_route(id) && git_net_route_id(id) != 400 && id != 403 { return .Some(.Cancel) }
-    if voice_speech_slow(id) || id == 1714 || id == 443 { return .Some(.Speech) }
-    if quota_slow(id) || quota_credential_slow(id) || id == 1299 || id == 1872 { return .Some(.Usage) }
+    // A phone's sign-up waits for the push relay.
+    if id == 1543 || id == 1544 || voice_speech_slow(id) || id == 1714 || id == 443 { return .Some(.Speech) }
+    if quota_slow(id) || quota_credential_slow(id) || id == 1872 { return .Some(.Usage) }
     if id != 394 && git_net_route(id) || sb_route(id) { return .Some(.Network) }
     if id == 4 || id == 394 || id == 1709 || repo_route(id) || forge_route(id) || (id >= 450 && id <= 452) || (id >= 500 && id <= 505) ||
         (id >= 530 && id <= 549) || (id >= 680 && id <= 699) || (id >= 710 && id <= 718) || (id >= 740 && id <= 763) {

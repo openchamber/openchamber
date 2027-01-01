@@ -113,6 +113,7 @@ func loginUnavailable(status int) bool {
 }
 func loginLoad(q loginWire) *loginOwner {
 	setLoginProxy(q.Proxy)
+	setLoginVersion(q.Version)
 	files := loginFiles{path: q.Path, dev: q.Dev, ino: q.Inode}
 	d := files.directory()
 	if d == nil {
@@ -627,6 +628,7 @@ func (o *loginOwner) refreshForRotation(candidate *loginKeys, prior *loginSpace,
 
 func loginExchange(q loginWire) any {
 	setLoginProxy(q.Proxy)
+	setLoginVersion(q.Version)
 	o := loginHost
 	if q.Op == "public" {
 		if o != nil && (q.API != o.api || q.Relay != o.relay || q.Path != o.files.path || q.Dev != o.files.dev || q.Inode != o.files.ino || !o.files.current()) {
