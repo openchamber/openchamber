@@ -468,7 +468,8 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const took: Took[] = [];
   const waiting = new Map<string, Promise<Took>>();
   // The new server names its prompts and the chats of squad workers itself, so that a repeated request cannot arrive twice.
-  const plain = (item: { path: string; body?: unknown }) => { const { id: _id, ...rest } = item.body as Record<string, Json>; return rest; };
+  // An id the scene gave has to arrive.
+  const plain = (item: { path: string; body?: unknown }) => { const { id, ...rest } = item.body as Record<string, Json>; return typeof id === 'string' && id.startsWith('ses_scene') ? item.body as Json : rest; };
   const sent = () => writes().filter((item) => !(timeline && /\/generate\/text$/.test(item.path))).map((item) => `${item.method} ${item.path} ${JSON.stringify(/\/prompt(\?|$)|^\/api\/session$/.test(item.path) && item.body && typeof item.body === 'object' && !Array.isArray(item.body) ? plain(item) : item.body)}`);
   try {
     await start();
