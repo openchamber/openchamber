@@ -383,9 +383,26 @@ priv fn push_deliver(config: Access, job: PushJob, clients: std.json.Value, queu
     if native { payload.push("badge",std.json.Value.from_u64(queue.with_mutex({ mut q => push_badge(mut q,tag) }))) }
     payload.push("clear",std.json.Value.parse(std.json.encode(push_except(push_trim(ledger.recent),tag))) ?? .Null)
     payload.push("data",data.finish())
-    let messages = push_messages(config,dir,updated,about,payload.finish(),current)
+    let content = payload.finish()
+    if !native || !account_phones(config,dir) {
+        let messages = push_messages(config,dir,updated,about,content,current)
+        PushDisk.unlock(dir)
+        push_send(config,messages,queue)
+        return
+    }
+    // The account's phones come first: one that has the notice gets no second
+    // copy by its token. The browsers do not wait for that.
+    let browsers = push_messages(config,dir,updated,push_change(about,"part",.Str("browsers")),content,current)
     PushDisk.unlock(dir)
-    push_send(config,messages,queue)
+    push_send(config,browsers,queue)
+    let delivered = account_push(config,content,push_plan(about))
+    dir = push_profile_lock(config)
+    if dir < 0 { return }
+    about = push_change(push_change(about,"part",.Str("phones")),"accountDelivered",delivered)
+    if delivered.len() > 0 { about = push_change(about,"accountBySession",account_by_session(config)) }
+    let phones = push_messages(config,dir,push_load(dir),about,content,current)
+    PushDisk.unlock(dir)
+    push_send(config,phones,queue)
 }
 
 priv fn push_badge(mut q: QueueOwner, tag: str) -> u64 {
@@ -411,7 +428,7 @@ priv fn push_restore(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
     let dir = push_profile_lock(config)
     if dir < 0 { return }
     defer PushDisk.unlock(dir)
-    let wanted = push_wanted(push_load(dir))
+    let wanted = push_wanted(push_load(dir)) || account_phones(config,dir)
     queue.with_mutex { mut q => q.push_wanted = wanted }
 }
 
@@ -422,6 +439,7 @@ priv fn push_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     scope {
         // Its own task: a slow push service must not delay the open windows.
         let notices = fork { notice_loop(config,queue,bells) }
+        let checked = machine_time()
         while !queue.with_mutex({ mut q => q.stopped }) {
             let next = queue.with_mutex { mut q =>
                 let first = q.push_jobs.get_cloned(0)
@@ -432,6 +450,11 @@ priv fn push_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
                 let clients = queue.with_mutex { mut q => queue_list(q.push_clients) }
                 push_job(config,job,clients,queue)
                 continue
+            }
+            // A new account has phones too.
+            if machine_time() - checked > 30000 {
+                checked = machine_time()
+                push_restore(config,queue)
             }
             bells_rest(bells,.Push,queue.with_mutex({ mut q => q.push_jobs.is_empty() }),50000000)
         }

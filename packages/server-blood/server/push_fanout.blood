@@ -170,7 +170,8 @@ priv fn push_messages(config: Access, dir: i32, doc: std.json.Value, about: std.
     let clearing = push_yes(owner,"background")
     let seen = Set.new<str>()
     let records = push_get(doc,"subscriptionsBySession")
-    if !clearing && records is .Object { keys, .. } {
+    let part = push_text(owner,"part")
+    if !clearing && part != "phones" && records is .Object { keys, .. } {
         let vapid = push_keys(config,doc)
         let body = push_content(payload,plan,false,false)
         for i in 0..keys.len() {
@@ -192,7 +193,7 @@ priv fn push_messages(config: Access, dir: i32, doc: std.json.Value, about: std.
             }
         }
     }
-    if !clearing && plan.interactive { return out }
+    if part == "browsers" || (!clearing && plan.interactive) { return out }
     let phones = push_current(push_get(doc,"tokensBySession"),current)
     if phones.len() == 0 { return out }
     let mode = relay_call(dir,"mode",.Null)

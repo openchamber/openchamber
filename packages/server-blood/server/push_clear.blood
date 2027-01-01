@@ -123,13 +123,16 @@ priv fn push_clear(config: Access, wanted: Vec<PushTag>, queue: std.sync.Shared<
     let invalid = push_invalid(config)
     let dir = push_profile_lock(config)
     if dir < 0 { return }
-    let messages = push_clear_open(config,dir,wanted,queue,turn) { id,_phone => !invalid.contains(id) }
+    let cleared: std.json.Value = .Null
+    let messages = push_clear_open(config,dir,wanted,queue,turn,mut cleared) { id,_phone => !invalid.contains(id) }
+    let phones = !cleared.is_null() && account_phones(config,dir)
     PushDisk.unlock(dir)
     push_send(config,messages,queue)
+    if phones { account_push_clear(config,cleared) }
 }
 
 priv fn push_clear_open(config: Access, dir: i32, wanted: Vec<PushTag>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
-    turn: bool, current: (str,bool) -> bool) -> Vec<PushMessage> needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    turn: bool, mut cleared: std.json.Value, current: (str,bool) -> bool) -> Vec<PushMessage> needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let doc = push_load(dir)
     let ledger = push_ledger(doc)
     let keep: Vec<PushTag> = []
@@ -177,10 +180,11 @@ priv fn push_clear_open(config: Access, dir: i32, wanted: Vec<PushTag>, queue: s
     let payload = std.json.object()
     payload.push("clear",std.json.Value.parse(std.json.encode(tags)) ?? .Null)
     payload.push("badge",std.json.Value.from_u64(badge))
+    cleared = payload.finish()
     let owner = std.json.object()
     owner.push("currentClaim",.Bool(true))
     owner.push("background",.Bool(true))
-    push_messages(config,dir,doc,owner.finish(),payload.finish(),current)
+    push_messages(config,dir,doc,owner.finish(),cleared,current)
 }
 
 priv fn push_clear_body(tags: Vec<str>, badge: std.json.Value) -> std.json.Value {

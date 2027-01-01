@@ -28,6 +28,7 @@ type machineAsk struct {
 		DeviceID, Nonce, Sig string
 		At                   int64
 	}
+	Push accountPush
 }
 
 type machineAccount struct {
@@ -38,6 +39,7 @@ type machineAccount struct {
 	session            *loginSession
 	keyspace, incarnat string
 	members            map[string][]byte
+	phonesVersion      *string
 }
 
 type machineJWK struct {
@@ -114,9 +116,12 @@ func machineOwner(q machineAsk) (*machineAccount, bool) {
 		return nil, true
 	}
 	a := &machineAccount{files: o.files, api: o.api, token: o.row.Token, account: o.row.Account, device: o.row.Device}
-	var machine struct{ InstanceID string }
+	var machine struct {
+		InstanceID         string
+		PushDevicesVersion *string
+	}
 	if json.Unmarshal(o.row.Machine, &machine) == nil {
-		a.instance = machine.InstanceID
+		a.instance, a.phonesVersion = machine.InstanceID, machine.PushDevicesVersion
 	}
 	if s := o.live(); s != nil {
 		a.session, a.keyspace, a.incarnat = s, s.b.Keyspace, s.b.Incarnation
@@ -378,6 +383,12 @@ func machineExchange(q machineAsk) any {
 			return nil
 		}
 		answer = a.verify(ctx, q)
+	// A notice that went out stays delivered, whatever happens to the account.
+	case "push":
+		return map[string]any{"status": "ok", "delivered": a.notify(ctx, q.Push)}
+	case "push-clear":
+		a.unnotify(ctx, q.Push)
+		return map[string]any{"status": "ok"}
 	case "wake":
 		if !pageAccountID.MatchString(q.Instance) {
 			return nil
