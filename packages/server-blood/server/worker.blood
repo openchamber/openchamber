@@ -251,7 +251,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
         if walk_route(meta.route_id) {
             let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
             provide { std.sys.Env.Fixed(move env) } {
-                return .Reply(walk_http(req, meta, config, walks, pending, pages))
+                return .Reply(walk_http(req, meta, config, home, scm_env, walks, pending, pages))
             }
         }
         if notice_route(meta.route_id) { return .Reply(notice_request(req,meta,config,pages,queue,reports,scm_env)) }

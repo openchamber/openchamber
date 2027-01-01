@@ -1067,10 +1067,11 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                 review_wake.close()
                 std.tasks.Task.join_ok<()>(move reviewing)
             }
-            let first = fork { walk_loop(config,home,walks,pending,pages,wake) }
-            let second = fork { walk_loop(config,home,walks,pending,pages,wake) }
-            let third = fork { walk_loop(config,home,walks,pending,pages,wake) }
-            let fourth = fork { walk_loop(config,home,walks,pending,pages,wake) }
+            let walk_env = so_cli_env()
+            let first = fork { walk_loop(config,home,walk_env,walks,pending,pages,wake) }
+            let second = fork { walk_loop(config,home,walk_env,walks,pending,pages,wake) }
+            let third = fork { walk_loop(config,home,walk_env,walks,pending,pages,wake) }
+            let fourth = fork { walk_loop(config,home,walk_env,walks,pending,pages,wake) }
             defer {
                 walks.with { mut owner => owner.stopped = true }
                 pending.close()
