@@ -166,7 +166,7 @@ priv fn timer_apply(config:Access,mut view:LocalSchedule,route:u32,queue:std.syn
         // Control has no authority to modify loop files or their approvals.
         if control == "schedule.toggle" && !field_text(previous,"loopFile").is_empty() { return denied }
         if control == "schedule.create" {
-            view.context.fresh_id = "task_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return problem(503,"Missing task identity"))}"
+            view.context.fresh_id = memory_uuid()
         }
         let target = field_text(input,"targetSessionId").trim()
         if !target.is_empty() && !timer_member(config,mut view,target) { return denied }
@@ -180,7 +180,7 @@ priv fn timer_apply(config:Access,mut view:LocalSchedule,route:u32,queue:std.syn
             if !id.is_empty() && !safe_id(id) { return denied }
             let target = field_text(task,"targetSessionId").trim()
             if !target.is_empty() && !timer_member(config,mut view,target) { return denied }
-            view.context.fresh_id = "task_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return problem(503,"Missing task identity"))}"
+            view.context.fresh_id = memory_uuid()
         }
     }
     // Removing a winning definition can expose an enabled personal file.

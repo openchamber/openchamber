@@ -170,10 +170,7 @@ priv fn occurrence(schedule: std.json.Value, now: u64, slack: u64) -> Option<u64
     let offset = offset_at(changes,now.to_i64())
     let local = now.to_i64() + offset
     if kind == "cron" {
-        let civil = cron_next(text(schedule,"cron"),std.num.max(local,0).to_u64())?
-        let at = instant(changes,civil.to_i64(),offset)
-        if at <= now.to_i64() { return .None }
-        return .Some(at.to_u64())
+        return cron_run(text(schedule,"cron"),zone,now)
     }
     if kind != "daily" && kind != "weekly" { return .None }
     let times = rows(get(schedule,"times"))
