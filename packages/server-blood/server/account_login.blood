@@ -206,7 +206,7 @@ priv fn account_take(mut state: AccountLoginState, id: str, now: u64) -> Option<
 }
 
 priv fn account_login_start(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { AccountGate, TunnelIO, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { PushDisk, AccountGate, TunnelIO, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let target = account_login_target(config) ?? return json(404,r#"{"error":"account_login_unavailable"}"#).with_header("Cache-Control","no-store")
     let foreign = json(400,r#"{"error":"account_login_origin_not_advertised"}"#).with_header("Cache-Control","no-store")
     let visit = account_visit(req,meta,config,pages) ?? return foreign
@@ -293,7 +293,7 @@ priv fn account_login_callback(req: http.Request, meta: http.RequestMeta, config
 }
 
 priv fn account_login_page(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { ocpasskey.Native, AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { PushDisk, ocpasskey.Native, AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     if meta.route_id == ACCOUNT_START { return account_login_start(req,meta,config,pages) }
     if meta.route_id == ACCOUNT_CALLBACK { return account_login_callback(req,meta,config,pages) }
     browser_step_page(req,meta,config,pages)
