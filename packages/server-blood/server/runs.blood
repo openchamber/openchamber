@@ -211,7 +211,7 @@ priv fn runs_load(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     let found: Vec<ocrun.Run> = []
     let broken = false
     if std.sys.Fs.exists(folder) ?? true {
-        let entries = std.sys.Fs.list(folder) catch { _ => { broken = true; [] } }
+        let entries = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => { broken = true; [] } }
         for entry in entries {
             if !entry.name.ends_with(".json") { continue }
             let path = "$folder/${entry.name}"

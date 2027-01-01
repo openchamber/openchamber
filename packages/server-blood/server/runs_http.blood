@@ -55,7 +55,7 @@ priv fn runs_parse(script: str) -> std.json.Value needs { AutomationVM } fails {
 priv fn runs_saved_all(folder: str) -> Vec<(str, str, std.json.Value, str)> needs { std.sys.Fs, AutomationVM } {
     let out: Vec<(str, str, std.json.Value, str)> = []
     let names: Vec<str> = []
-    for entry in std.sys.Fs.list("$folder/.openchamber/workflows") catch { _ => [] } { if entry.name.ends_with(".js") { names.push(entry.name.clone()) } }
+    for entry in std.sys.Fs.list("$folder/.openchamber/workflows") ?? [] { if entry.name.ends_with(".js") { names.push(entry.name.clone()) } }
     names.sort()
     for file in names {
         let name = file[0..file.len() - 3].clone()

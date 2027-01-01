@@ -417,13 +417,3 @@ priv fn runs_submit(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
     let _ = try runs_save(config, queue, id, false)
     octasks.fields([("accepted", .Bool(true)), ("note", .Str("Accepted as your answer. End your turn now; nothing else you write is read."))])
 }
-
-priv fn runs_answer_hook(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, w: RunWork) needs { std.sys.Clock } {
-    let _ = config
-    let now = machine_time()
-    queue.with_mutex { mut q =>
-        let i = q.flows.at(id) ?? return
-        q.flows.open[i].leave(w.key)
-        q.flows.open[i].reply(w.key, octasks.fields([("error", .Str("reply() works only in a run started by a GitHub or Linear webhook"))]), now)
-    }
-}

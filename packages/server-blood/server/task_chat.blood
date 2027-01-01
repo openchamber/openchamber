@@ -252,7 +252,6 @@ priv fn task_admit_steps(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     fails { ServiceStop } {
     let task = given.clone()
     let id = octasks.text(task, "id")
-    let key = task_key(project, id)
     let session = octasks.text(task, "targetSessionId")
     let want = TaskWant { project: project.clone(), id: id.clone(), session: session.clone(), manual }
     if !manual {

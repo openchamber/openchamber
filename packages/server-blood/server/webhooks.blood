@@ -1,0 +1,486 @@
+namespace server
+
+// Events other services send to a workflow, as workflows/webhooks kept them:
+// addresses, secrets and the log in `workflow-webhooks.json`, the event itself
+// in `workflow-webhook-events` while it waits for a free slot.
+
+priv const HOOKS_FILE: str = "workflow-webhooks.json"
+priv const HOOK_BODY: u64 = 1048576
+priv const HOOK_RATE: u64 = 60
+priv const HOOK_SEEN_MS: u64 = 604800000
+priv const HOOK_MARKER: str = "<!-- openchamber-workflow-reply -->"
+
+priv struct HookMail {
+    headers: http.ClientHeaders
+    body: Vec<u8>
+    at: u64
+    via: str
+    // The ID the relay gave it.
+    relay: str = ""
+}
+
+priv struct HookAnswer { status: u16, body: std.json.Value, settled: bool }
+
+priv struct HookNote { outcome: str, via: str = "", event: str = "", delivery: str = "", run: str = "", reason: str = "" }
+
+priv fn hooks_blocked(config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {
+    let .Some(env) = config.policy else { return false }
+    let policy = env.policy()
+    env.webhooks_blocked()
+}
+
+// The store.
+
+priv fn hook_row_fits(row: std.json.Value) -> bool {
+    for name in ["key", "directory", "name"] { if (octasks.get(row, name).as_str() ?? "").is_empty() { return false } }
+    let id = octasks.get(row, "id").as_str() ?? ""
+    if id.len() != 22 { return false }
+    for c in id.chars() { if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95 || c == 45) { return false } }
+    let secret = octasks.get(row, "secret")
+    row.get_view("secret").is_some() && (secret.is_null() || secret.is_str()) && octasks.get(row, "createdAt").as_f64().is_some() &&
+        (row.get_view("log").is_none() || octasks.get(row, "log").is_array()) && (row.get_view("seen").is_none() || octasks.get(row, "seen").is_object())
+}
+
+priv fn hooks_list(config: Access) -> Vec<std.json.Value> needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
+    let out: Vec<std.json.Value> = []
+    for row in trigger_rows(config, HOOKS_FILE, "hooks", "workflow-webhooks")? { if hook_row_fits(row) { out.push(row.clone()) } }
+    out
+}
+
+priv fn hook_get(config: Access, key: str) -> Option<std.json.Value> needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
+    for row in hooks_list(config)? { if octasks.text(row, "key") == key { return .Some(row.clone()) } }
+    .None
+}
+
+// Forgets old deliveries and keeps the last lines of the log.
+priv fn hook_pruned(row: std.json.Value, now: u64) -> std.json.Value {
+    let out = row.clone()
+    let seen: Vec<(u64, str)> = []
+    if octasks.get(row, "seen") is .Object { keys, values } { for i in 0..keys.len() { let at = values[i].as_u64() ?? 0; if at + HOOK_SEEN_MS > now { seen.push((at, keys[i].clone())) } } }
+    seen.sort_by({ a, b => a.0.cmp(b.0) })
+    let kept: Vec<(str, std.json.Value)> = []
+    for i in if seen.len() > 10000 { seen.len() - 10000 } else { 0 }..seen.len() { kept.push((seen[i].1.clone(), .from_u64(seen[i].0))) }
+    octasks.set(mut out, "seen", octasks.fields(kept))
+    let log = octasks.rows(octasks.get(row, "log"))
+    let last: Vec<std.json.Value> = []
+    for i in if log.len() > 20 { log.len() - 20 } else { 0 }..log.len() { last.push(log[i].clone()) }
+    octasks.set(mut out, "log", octasks.list(last))
+    out
+}
+
+/// Changes one address. `change` gets null when there is none and answers null
+/// to leave the file alone. True when it was written.
+priv fn hook_update(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str, change: (std.json.Value) -> std.json.Value) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } fails { ServiceStop } {
+    trigger_hold(queue, HOOKS_FILE)
+    defer { trigger_let(queue, HOOKS_FILE) }
+    let rows = hooks_list(config)?
+    let at = rows.len()
+    for i in 0..rows.len() { if octasks.text(rows[i], "key") == key { at = i } }
+    let next = change(if at < rows.len() { rows[at].clone() } else { .Null })
+    if next.is_null() { return false }
+    let row = hook_pruned(next, machine_time())
+    if at < rows.len() { rows[at] = row } else { rows.push(row) }
+    if !occonfig.write_atomic("${config.profile.path}/$HOOKS_FILE", octasks.fields([("version", .from_u64(1)), ("hooks", octasks.list(rows))]).encode(), true) {
+        std.sys.Stdio.eprintln("[workflow-webhooks] could not save")
+        fail run_fault(500, "Could not save the webhook")
+    }
+    true
+}
+
+priv fn hook_log(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str, note: HookNote) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
+    let rows: Vec<(str, std.json.Value)> = [("at", .from_u64(machine_time()))]
+    for (name, text) in [("via", note.via.clone()), ("event", note.event.clone()), ("deliveryId", note.delivery.clone()), ("outcome", note.outcome.clone()), ("runId", note.run.clone()), ("reason", note.reason.clone())] {
+        if !text.is_empty() { rows.push((name.clone(), .Str(text.clone()))) }
+    }
+    let line = octasks.fields(rows)
+    let _ = try hook_update(config, queue, key, { old =>
+        if old.is_null() { return old.clone() }
+        let next = old.clone()
+        let log = octasks.rows(octasks.get(old, "log"))
+        log.push(line.clone())
+        octasks.set(mut next, "log", octasks.list(log))
+        next
+    })
+}
+
+priv fn hook_seen(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str, names: Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
+    if names.is_empty() { return }
+    let now = machine_time()
+    let _ = try hook_update(config, queue, key, { old =>
+        if old.is_null() { return old.clone() }
+        let next = old.clone()
+        let seen = octasks.get(old, "seen")
+        if !seen.is_object() { seen = octasks.fields([]) }
+        for name in names { octasks.set(mut seen, name, .from_u64(now)) }
+        octasks.set(mut next, "seen", seen)
+        next
+    })
+}
+
+// Events that wait.
+
+priv fn hook_event_file(config: Access, id: str) -> str {
+    let out = ""
+    for c in id.chars() { if c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95 || c == 45 { out.push_char(c) } }
+    "${config.profile.path}/workflow-webhook-events/$out.json"
+}
+
+priv fn hook_forget(config: Access, payload: std.json.Value) needs { std.sys.Fs } {
+    let id = octasks.get(payload, "ref").as_str() ?? ""
+    if !id.is_empty() { std.sys.Fs.remove(hook_event_file(config, id)) ?? () }
+}
+
+priv fn hook_expand(config: Access, payload: std.json.Value) -> std.json.Value needs { std.sys.Fs } fails { ServiceStop } {
+    let id = octasks.get(payload, "ref").as_str() ?? ""
+    if id.is_empty() { return payload.clone() }
+    let raw = std.sys.Fs.read_text(hook_event_file(config, id)) ?? fail run_fault(500, "The event of this webhook could not be read")
+    std.json.Value.parse(raw) ?? fail run_fault(500, "The event of this webhook could not be read")
+}
+
+// The trigger an address belongs to.
+
+priv fn hook_trigger(parsed: std.json.Value) -> Option<(u64, std.json.Value)> {
+    let index: u64 = 0
+    for rule in runs_rules(parsed) { if octasks.get(rule, "webhook").is_str() { return .Some((index, rule.clone())) }; index += 1 }
+    .None
+}
+
+priv enum HookRule { Closed(str, str), Open(std.json.Value, str, u64) }
+
+priv fn hook_approved(config: Access, hook: std.json.Value) -> HookRule needs { AutomationVM, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
+    let approved = octasks.get(trigger_get(config, octasks.text(hook, "key"))? ?? .Null, "approved").as_str() ?? ""
+    if approved.is_empty() { return .Closed("off", "The workflow is turned off in the Workflows panel") }
+    let script = runs_saved_read(octasks.text(hook, "directory"), octasks.text(hook, "name")) catch { ServiceStop { .. } => "" }
+    if script.is_empty() || trigger_mark(script) != approved { return .Closed("outdated", "The workflow file changed after it was turned on") }
+    let .Some((index, rule)) = hook_trigger(runs_parse(script)?) else { return .Closed("outdated", "The workflow file no longer has a webhook trigger") }
+    .Open(rule, approved, index)
+}
+
+priv fn hook_status(outcome: str) -> u16 {
+    match outcome { "started" | "queued" | "filtered" => 202, "ping" | "duplicate" => 200, "refused" => 401, "too-large" => 413, "rate-limited" | "full" => 429, "outdated" | "off" => 503, "expired" => 410, _ => 500 }
+}
+
+priv fn hook_answer(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str, note: HookNote) -> HookAnswer needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
+    hook_log(config, queue, key, note)
+    let status = hook_status(note.outcome)
+    let rows: Vec<(str, std.json.Value)> = [("ok", .Bool(status < 300)), ("outcome", .Str(note.outcome.clone()))]
+    if note.outcome == "duplicate" { rows.push(("duplicate", .Bool(true))) }
+    if !note.run.is_empty() { rows.push(("runId", .Str(note.run.clone()))) }
+    if !note.reason.is_empty() { rows.push(("reason", .Str(note.reason.clone()))) }
+    HookAnswer { status, body: octasks.fields(rows), settled: note.outcome != "full" && note.outcome != "failed" }
+}
+
+priv fn hook_plain(status: u16, rows: Vec<(str, std.json.Value)>, settled: bool) -> HookAnswer { HookAnswer { status, body: octasks.fields(rows), settled } }
+
+priv fn hook_listed(rule: std.json.Value, info: WebhookFacts) -> bool {
+    let wanted = octasks.rows(octasks.get(rule, "events"))
+    if wanted.is_empty() { return true }
+    if info.event.is_empty() { return false }
+    for name in wanted { let one = name.as_str() ?? ""; if one == info.event || !info.action.is_empty() && one == "${info.event}.${info.action}" { return true } }
+    false
+}
+
+// A comment that reply() posted must not start the workflow again.
+priv fn hook_own(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, provider: str, body: std.json.Value) -> bool needs { std.sys.Clock } {
+    let urls: Vec<str> = []
+    if provider == "github" {
+        let comment = octasks.get(body, "comment")
+        if (octasks.get(comment, "body").as_str() ?? "").contains(HOOK_MARKER) { return true }
+        urls.push(octasks.get(comment, "html_url").as_str() ?? "")
+    } else if provider == "linear" && octasks.text(body, "type") == "Comment" {
+        urls.push(octasks.get(body, "url").as_str() ?? "")
+        urls.push(octasks.get(octasks.get(body, "data"), "url").as_str() ?? "")
+    }
+    let now = machine_time()
+    queue.with_mutex { mut q => for url in urls { if q.triggers.replies.lookup(url) is .Some(at) { if !url.is_empty() && now <= at + 3600000 { return true } } }; false }
+}
+
+priv fn hook_script_event(mail: HookMail, body: std.json.Value, rows: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let shown: Vec<(str, std.json.Value)> = []
+    for h in mail.headers.entries() {
+        let name = std.text.ascii_lower_str(h.name)
+        let secret = false
+        for word in ["signature", "token", "secret", "authorization", "cookie", "api-key", "password"] { if name.contains(word) { secret = true } }
+        if !secret { shown.push((name, .Str(h.value.clone()))) }
+    }
+    let out = octasks.fields(rows)
+    octasks.set(mut out, "headers", octasks.fields(shown))
+    octasks.set(mut out, "body", body)
+    out
+}
+
+priv fn hook_take(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hook: std.json.Value, mail: HookMail) -> HookAnswer
+    needs { occrypt.Crypto, AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } fails { ServiceStop } {
+    let key = octasks.text(hook, "key")
+    let note = HookNote { outcome: "", via: mail.via.clone() }
+    if mail.body.len() > HOOK_BODY { note.outcome = "too-large"; note.reason = "The body is over $HOOK_BODY bytes"; return hook_answer(config, queue, key, note) }
+    let id = octasks.text(hook, "id")
+    let minute = machine_time() / 60000
+    let free = queue.with_mutex { mut q =>
+        let (at, n) = q.triggers.rate.lookup(id) ?? (minute, 0)
+        let count = if at == minute { n } else { 0 }
+        if count >= HOOK_RATE { return false }
+        q.triggers.rate.insert(id.clone(), (minute, count + 1))
+        true
+    }
+    if !free { note.outcome = "rate-limited"; note.reason = "More than $HOOK_RATE deliveries in a minute"; return hook_answer(config, queue, key, note) }
+    let rule = std.json.Value.Null
+    let mark = ""
+    match hook_approved(config, hook)? {
+        .Closed(outcome, reason) => { note.outcome = outcome.clone(); note.reason = reason.clone(); return hook_answer(config, queue, key, note) },
+        .Open(found, approved, _) => { rule = found.clone(); mark = approved.clone() },
+    }
+    if !runs_enabled(config) { note.outcome = "off"; note.reason = "Workflows are turned off in OpenChamber settings"; return hook_answer(config, queue, key, note) }
+    let provider = octasks.text(rule, "webhook")
+    let body = webhook_body(mail.headers, mail.body) ?? .Str(std.text.from_utf8_lossy(mail.body))
+    let refused = webhook_verify(provider, octasks.get(hook, "secret").as_str() ?? "", mail.headers, mail.body, body, mail.at)
+    if !refused.is_empty() { note.outcome = "refused"; note.reason = refused; return hook_answer(config, queue, key, note) }
+    let info = webhook_facts(rule, mail.headers, body)
+    note.event = if info.event.is_empty() { "" } else if info.action.is_empty() { info.event.clone() } else { "${info.event}.${info.action}" }
+    note.delivery = info.delivery.clone()
+    if info.ping { note.outcome = "ping"; return hook_answer(config, queue, key, note) }
+    let names: Vec<str> = []
+    if !info.delivery.is_empty() { names.push(info.delivery.clone()) }
+    if !mail.relay.is_empty() { names.push("relay:${mail.relay}") }
+    for name in names { if octasks.get(hook, "seen").get_view(name).is_some() { note.outcome = "duplicate"; return hook_answer(config, queue, key, note) } }
+    let skipped = if !hook_listed(rule, info) { "Not one of the events meta.triggers lists" } else if hook_own(queue, provider, body) { "A comment a workflow reply on this machine posted" } else { "" }
+    if !skipped.is_empty() {
+        hook_seen(config, queue, key, names)
+        note.outcome = "filtered"
+        note.reason = skipped
+        return hook_answer(config, queue, key, note)
+    }
+    let ref = std.enc.base64_str(std.sys.Random.bytes(12) catch { _ => fail run_fault(500, "no random numbers") }, .UrlNoPad)
+    let maybe = { text: str => if text.is_empty() { std.json.Value.Null } else { std.json.Value.Str(text.clone()) } }
+    let summary: Vec<(str, std.json.Value)> = [("kind", .Str("webhook")), ("provider", .Str(provider)), ("event", maybe(info.event)), ("action", maybe(info.action)), ("deliveryId", maybe(info.delivery)),
+        ("receivedAt", .Str(context_iso(mail.at.to_f64()) ?? "")), ("via", .Str(mail.via.clone()))]
+    let file = hook_event_file(config, ref)
+    if !runs_write(file, hook_script_event(mail, body, summary).encode()) { fail run_fault(500, "Could not save the event of a webhook") }
+    let payload = octasks.fields(summary)
+    octasks.set(mut payload, "ref", .Str(ref.clone()))
+    octasks.set(mut payload, "deliveryKey", .Str(if !info.delivery.is_empty() { info.delivery.clone() } else if !mail.relay.is_empty() { mail.relay.clone() } else { ref }))
+    let fired = hook_fire(config, queue, key, payload, mark) catch { ServiceStop { message, .. } => HookNote { outcome: "failed", reason: message } }
+    note.outcome = fired.outcome.clone()
+    note.reason = fired.reason.clone()
+    note.run = fired.run.clone()
+    if note.outcome != "started" && note.outcome != "queued" {
+        hook_forget(config, payload)
+        return hook_answer(config, queue, key, note)
+    }
+    hook_seen(config, queue, key, names)
+    hook_answer(config, queue, key, note)
+}
+
+// Starts the workflow of an address, or lets the event wait.
+priv fn hook_fire(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str, payload: std.json.Value, verified: str) -> HookNote
+    needs { AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } fails { ServiceStop } {
+    trigger_hold(queue, key)
+    defer { trigger_let(queue, key) }
+    if !triggers_can(queue) { return HookNote { outcome: "failed", reason: TRIGGER_AWAY } }
+    let entry = trigger_get(config, key)? ?? .Null
+    let approved = octasks.get(entry, "approved").as_str() ?? ""
+    if approved.is_empty() { return HookNote { outcome: "off", reason: "The workflow is turned off in the Workflows panel" } }
+    let script = runs_saved_read(octasks.text(entry, "directory"), octasks.text(entry, "name")) catch { ServiceStop { message, .. } => return HookNote { outcome: "failed", reason: "The saved workflow could not be read: $message" } }
+    let mark = trigger_mark(script)
+    let found = hook_trigger(runs_parse(script)?)
+    let index = if found is .Some((at, _)) { at } else { 0 }
+    let changed = HookNote { outcome: "outdated", reason: "The workflow file changed after it was turned on" }
+    if mark != approved || mark != verified || found.is_none() {
+        trigger_record(config, queue, entry, trigger_fire_row(index, "skipped", "A webhook arrived after the file changed; turn it on again to allow this version"))
+        return changed
+    }
+    let pass = match trigger_gate(config, queue, entry, index, mark)? {
+        .Open(pass) => pass,
+        .Away => return HookNote { outcome: "failed", reason: TRIGGER_AWAY },
+        .Unread(why) => return HookNote { outcome: "failed", reason: why },
+        .Refused => return if !triggers_can(queue) { HookNote { outcome: "failed", reason: TRIGGER_AWAY } } else if runs_enabled(config) { changed } else { HookNote { outcome: "off", reason: "Workflows are turned off in OpenChamber settings" } },
+    }
+    if pass.open < pass.limit {
+        let run = trigger_launch(config, queue, entry, index, payload, "webhook", pass)? ?? return HookNote { outcome: "failed", reason: TRIGGER_AWAY }
+        return if run.is_empty() { HookNote { outcome: "off", reason: "It was turned off before the run started" } } else { HookNote { outcome: "started", run } }
+    }
+    let waiting: u64 = 0
+    for item in octasks.rows(octasks.get(entry, "queue")) { if trigger_hooked(item) { waiting += 1 } }
+    if waiting >= HOOKS_QUEUED { return HookNote { outcome: "full", reason: "$HOOKS_QUEUED webhook events already wait for a free slot" } }
+    let now = machine_time()
+    let id = octasks.text(payload, "deliveryKey")
+    let after = trigger_update(config, queue, entry, { old =>
+        if octasks.get(old, "approved") != .Str(mark.clone()) { return old.clone() }
+        let next = old.clone()
+        let rows = octasks.rows(octasks.get(old, "queue"))
+        rows.push(octasks.fields([("id", .Str(id.clone())), ("fingerprint", .Str(mark.clone())), ("index", .from_u64(index)), ("payload", payload.clone()), ("at", .from_u64(now))]))
+        octasks.set(mut next, "queue", octasks.list(rows))
+        octasks.set(mut next, "lastFire", octasks.fields([("at", .from_u64(now)), ("index", .from_u64(index)), ("outcome", .Str("queued")), ("reason", .Str("${trigger_full(pass)}; it starts when a run ends (${waiting + 1} waiting)"))]))
+        next
+    })?
+    for item in octasks.rows(octasks.get(after, "queue")) { if octasks.text(item, "id") == id && trigger_hooked(item) { return HookNote { outcome: "queued", reason: "Waits for a free slot (${waiting + 1} waiting)" } } }
+    HookNote { outcome: "off", reason: "It was turned off before the event could wait" }
+}
+
+/// A delivery to one address, straight from a service or from the relay.
+priv fn hook_accept(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, mail: HookMail) -> HookAnswer
+    needs { occrypt.Crypto, AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } {
+    if hooks_blocked(config) { return hook_plain(403, [("ok", .Bool(false)), ("code", .Str("enterprise_mode")), ("reason", .Str("Enterprise mode does not allow webhooks on this machine"))], true) }
+    if !queue.with_mutex({ mut q => q.triggers.open }) { return hook_plain(503, [("ok", .Bool(false)), ("outcome", .Str("starting")), ("reason", .Str("OpenChamber is starting; deliver again in a moment"))], false) }
+    let unknown = hook_plain(404, [("ok", .Bool(false)), ("outcome", .Str("unknown"))], true)
+    let failed = hook_plain(500, [("ok", .Bool(false)), ("outcome", .Str("failed"))], false)
+    let key = ""
+    for row in hooks_list(config) catch { ServiceStop { .. } => return failed } { if occrypt.same(octasks.text(row, "id"), id) { key = octasks.text(row, "key") } }
+    if key.is_empty() { return unknown }
+    trigger_hold(queue, "hook:$key")
+    defer { trigger_let(queue, "hook:$key") }
+    let taken: Result<HookAnswer, ServiceStop> = try {
+        let fresh = hook_get(config, key)? ?? return unknown
+        if octasks.text(fresh, "id") != id { return unknown }
+        hook_take(config, queue, fresh, mail)?
+    }
+    match taken {
+        .Ok(answer) => answer.clone(),
+        .Err(stop) => { std.sys.Stdio.eprintln("[workflow-webhooks] a delivery failed: ${stop.message}"); failed },
+    }
+}
+
+// The panel.
+
+priv fn hook_id() -> str needs { std.sys.Random } fails { ServiceStop } {
+    std.enc.base64_str(std.sys.Random.bytes(16) catch { _ => fail run_fault(500, "no random numbers") }, .UrlNoPad)
+}
+
+/// A workflow that was turned on gets an address.
+priv fn hook_grant(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, folder: str, name: str)
+    needs { AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let key = trigger_key(folder, name)
+    if octasks.get(trigger_get(config, key)? ?? .Null, "approved").is_str() {
+        let found: Option<(u64, std.json.Value)> = try { hook_trigger(runs_parse(runs_saved_read(folder, name)?)?) } catch { ServiceStop { .. } => .None }
+        if found is .Some((_, rule)) {
+            let row = octasks.fields([("key", .Str(key.clone())), ("directory", .Str(folder.clone())), ("name", .Str(name.clone())), ("id", .Str(hook_id()?)), ("secret", webhook_secret(octasks.text(rule, "webhook"))),
+                ("createdAt", .from_u64(machine_time())), ("log", octasks.list([])), ("seen", octasks.fields([]))])
+            let _ = hook_update(config, queue, key, { old => if old.is_null() { row.clone() } else { .Null } })?
+        }
+    }
+    hooks_soon(queue)
+}
+
+priv fn hook_of(config: Access, folder: str, name: str) -> std.json.Value needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
+    hook_get(config, trigger_key(folder, name))? ?? fail run_fault(404, "$name has no webhook on this machine yet: turn it on in the Workflows panel first")
+}
+
+priv fn hook_rule_of(folder: str, name: str) -> Option<std.json.Value> needs { AutomationVM, std.sys.Fs } {
+    let script = runs_saved_read(folder, name) catch { ServiceStop { .. } => return .None }
+    let parsed = runs_parse(script) catch { ServiceStop { .. } => return .None }
+    if hook_trigger(parsed) is .Some((_, rule)) { .Some(rule.clone()) } else { .None }
+}
+
+priv fn hook_secret_set(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, folder: str, name: str, secret: str) -> std.json.Value needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } fails { ServiceStop } {
+    let key = octasks.text(hook_of(config, folder, name)?, "key")
+    trigger_hold(queue, "hook:$key")
+    defer { trigger_let(queue, "hook:$key") }
+    let _ = hook_update(config, queue, key, { old => if old.is_null() { return .Null }; let next = old.clone(); octasks.set(mut next, "secret", .Str(secret.clone())); next })?
+    octasks.fields([("ok", .Bool(true))])
+}
+
+/// The old address and secret stop working at once.
+priv fn hook_rotate(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, folder: str, name: str) -> std.json.Value
+    needs { AutomationVM, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } fails { ServiceStop } {
+    let key = octasks.text(hook_of(config, folder, name)?, "key")
+    let rule = hook_rule_of(folder, name) ?? .Null
+    let id = hook_id()?
+    let secret = webhook_secret(octasks.text(rule, "webhook"))
+    trigger_hold(queue, "hook:$key")
+    let line = octasks.fields([("at", .from_u64(machine_time())), ("outcome", .Str("off")), ("reason", .Str("The address and secret were replaced; the old ones no longer work"))])
+    let changed = try hook_update(config, queue, key, { old =>
+        if old.is_null() { return .Null }
+        let next = old.clone()
+        let log = octasks.rows(octasks.get(old, "log"))
+        log.push(line.clone())
+        octasks.set(mut next, "id", .Str(id.clone()))
+        octasks.set(mut next, "secret", secret.clone())
+        octasks.set(mut next, "seen", octasks.fields([]))
+        octasks.set(mut next, "log", octasks.list(log))
+        next
+    })
+    trigger_let(queue, "hook:$key")
+    if !changed? { fail run_fault(404, "$name has no webhook on this machine") }
+    octasks.fields([("ok", .Bool(true)), ("githubError", hook_moved(config, queue, folder, name, id, octasks.text(rule, "webhook")))])
+}
+
+priv fn hooks_shown(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, folder: str) -> Map<str, std.json.Value>
+    needs { AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } fails { ServiceStop } {
+    let out: Map<str, std.json.Value> = Map.new()
+    let wrong = queue.with_mutex { mut q => q.triggers.relay_error.clone() }
+    for hook in hooks_list(config)? {
+        if octasks.text(hook, "directory") != folder { continue }
+        let rule = hook_rule_of(folder, octasks.text(hook, "name")) ?? .Null
+        let provider = octasks.text(rule, "webhook")
+        let link = hook_url(config, queue, octasks.text(hook, "id"))
+        let github = octasks.get(hook, "github")
+        let log = octasks.rows(octasks.get(hook, "log"))
+        let latest: Vec<std.json.Value> = []
+        for i in 0..log.len() { latest.push(log[log.len() - 1 - i].clone()) }
+        out.insert(octasks.text(hook, "name"), octasks.fields([("provider", if provider.is_empty() { .Null } else { .Str(provider.clone()) }), ("relayUrl", if link.is_empty() { .Null } else { .Str(link) }),
+            ("directPath", .Str("/api/hooks/${octasks.text(hook, "id")}")), ("secret", octasks.get(hook, "secret")), ("secretFromService", .Bool(!provider.is_empty() && provider != "generic" && !webhook_generates(provider))),
+            ("readOnly", .Bool(octasks.yes(rule, "readOnly") || runs_hooks_readonly(config))), ("github", if github.is_object() { .Str("${octasks.text(github, "owner")}/${octasks.text(github, "repo")}") } else { .Null }),
+            ("blocked", .Bool(hooks_blocked(config))), ("relayError", if wrong.is_empty() { .Null } else { .Str(wrong.clone()) }), ("log", octasks.list(latest))]))
+    }
+    out
+}
+
+/// Deliveries are taken from now on. Events nobody waits for are removed.
+priv fn hooks_open(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    if queue.with_mutex({ mut q => q.triggers.open }) { hooks_soon(queue); return }
+    let kept: Set<str> = Set.new()
+    let entries = triggers_list(config) catch { ServiceStop { .. } => return }
+    for entry in entries { for item in octasks.rows(octasks.get(entry, "queue")) { let _ = kept.insert(octasks.get(octasks.get(item, "payload"), "ref").as_str() ?? "") } }
+    let folder = "${config.profile.path}/workflow-webhook-events"
+    for entry in std.sys.Fs.list(folder) ?? [] { if entry.name.ends_with(".json") && !kept.contains(entry.name[0..entry.name.len() - 5]) { std.sys.Fs.remove("$folder/${entry.name}") ?? () } }
+    queue.with_mutex { mut q => q.triggers.open = true }
+    hooks_soon(queue)
+}
+
+// Asks for the mailbox of the relay to be looked at now.
+priv fn hooks_soon(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) { queue.with_mutex { mut q => q.triggers.poll = 1; q.flows.rang = true } }
+
+priv fn hooks_request(req: http.Request, config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { occrypt.Crypto, AutomationVM, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } {
+    if req.route_id == 331 {
+        let bytes = req.body_bytes()
+        if bytes.len > HOOK_BODY { return json(413, octasks.fields([("ok", .Bool(false)), ("outcome", .Str("too-large")), ("limit", .from_u64(HOOK_BODY))]).encode()) }
+        let headers = request_headers(req) ?? return problem(400, "Bad request")
+        let answer = hook_accept(config, queue, task_param(req, 0) ?? "", HookMail { headers, body: bytes.to_vec(), at: machine_time(), via: "direct" })
+        return json(answer.status, answer.body.encode())
+    }
+    let body = try { hooks_route(req, config, queue)? } catch { ServiceStop { status, message, .. } => return problem(if status == 0 { 500 } else { status }, message) }
+    json(200, body.encode())
+}
+
+priv fn hooks_route(req: http.Request, config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
+    needs { AutomationVM, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } fails { ServiceStop } {
+    if req.route_id == 330 {
+        let places = query_values(req, "directory")
+        let folder = if places.len() == 1 { octasks.trim(places[0]) } else { "" }
+        if folder.is_empty() { fail run_fault(400, "directory is required") }
+        return trigger_describe(config, queue, folder)?
+    }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    let wrong = run_fault(400, match req.route_id { 332 => "directory, name and enabled are required", 335 => "directory, name and a secret of 8 to 500 characters are required", _ => "directory and name are required" })
+    let folder = runs_field(body, "directory", true) ?? fail wrong
+    let name = runs_field(body, "name", true) ?? fail wrong
+    match req.route_id {
+        332 => {
+            let enabled = octasks.get(body, "enabled").as_bool() ?? fail wrong
+            let mark = ocrun.field_of(body, "fingerprint")
+            if mark is .Some(v) { if (v.as_str() ?? "").is_empty() { fail wrong } }
+            let out = trigger_allow(config, queue, folder, name, enabled, if mark is .Some(v) { v.as_str() ?? "" } else { "" })?
+            hook_grant(config, queue, folder, name)?
+            out
+        },
+        333 => hook_register(config, queue, folder, name)?,
+        334 => hook_rotate(config, queue, folder, name)?,
+        _ => {
+            let secret = runs_field(body, "secret", true) ?? fail wrong
+            if octasks.units(secret) < 8 || octasks.units(secret) > 500 { fail wrong }
+            hook_secret_set(config, queue, folder, name, secret)?
+        },
+    }
+}

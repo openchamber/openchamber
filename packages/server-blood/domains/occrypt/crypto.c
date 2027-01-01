@@ -1,6 +1,11 @@
 #include <openssl/aead.h>
+#include <openssl/bn.h>
+#include <openssl/ec.h>
+#include <openssl/ec_key.h>
+#include <openssl/ecdh.h>
 #include <openssl/hmac.h>
 #include <openssl/mem.h>
+#include <openssl/nid.h>
 #include <openssl/sha.h>
 
 #include <openssl/digest.h>
@@ -52,4 +57,27 @@ int32_t occrypt_aes_seal(const uint8_t *key, size_t key_len, const uint8_t *nonc
 int32_t occrypt_aes_open(const uint8_t *key, size_t key_len, const uint8_t *nonce, size_t nonce_len,
     const uint8_t *aad, size_t aad_len, const uint8_t *data, size_t len, uint8_t *out, size_t room) {
     return occrypt_aead(0, key, key_len, nonce, nonce_len, aad, aad_len, data, len, out, room);
+}
+
+/* The secret two P-256 keys share: `key` is a private scalar, `peer` an uncompressed point. */
+int32_t occrypt_p256_shared(const uint8_t *key, size_t key_len, const uint8_t *peer, size_t peer_len, uint8_t *out) {
+    EC_KEY *own = NULL;
+    EC_POINT *point = NULL;
+    BIGNUM *scalar = NULL;
+    const EC_GROUP *group;
+    int ok = 0;
+    if (key_len != 32u || peer_len != 65u || peer[0] != 4u) return 0;
+    own = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
+    scalar = BN_bin2bn(key, key_len, NULL);
+    if (own != NULL && scalar != NULL && EC_KEY_set_private_key(own, scalar)) {
+        group = EC_KEY_get0_group(own);
+        point = EC_POINT_new(group);
+        /* Reading the point also checks that it lies on the curve. */
+        if (point != NULL && EC_POINT_oct2point(group, point, peer, peer_len, NULL))
+            ok = ECDH_compute_key(out, 32u, point, own, NULL) == 32;
+    }
+    EC_POINT_free(point);
+    BN_clear_free(scalar);
+    EC_KEY_free(own);
+    return ok;
 }

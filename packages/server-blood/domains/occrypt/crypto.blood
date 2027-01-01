@@ -9,6 +9,7 @@ pub shareable extern service Crypto {
     fn mac(key: [u8], data: [u8], @ptr mut out: [u8]) = "occrypt_hmac_sha256"
     fn seal(key: [u8], nonce: [u8], aad: [u8], data: [u8], mut out: [u8]) -> i32 = "occrypt_aes_seal"
     fn open(key: [u8], nonce: [u8], aad: [u8], data: [u8], mut out: [u8]) -> i32 = "occrypt_aes_open"
+    fn shared(key: [u8], peer: [u8], @ptr mut out: [u8]) -> i32 = "occrypt_p256_shared"
 }
 
 /// Whether two secrets are equal, in a time that depends on their lengths alone.
@@ -40,4 +41,18 @@ pub fn aes_gcm_open(key: [u8], nonce: [u8], aad: [u8], data: [u8]) -> Option<Vec
     if data.len() < 16 { return .None }
     let out = std.bytes.Bytes.zeroed(data.len() - 16)
     if Crypto.open(key, nonce, aad, data, mut out.slice_mut(0, data.len() - 16)) == 1 { .Some(std.bytes.Bytes.into_vec(move out)) } else { .None }
+}
+
+/// What a private P-256 key of 32 bytes and an uncompressed public one share. None for a broken key.
+pub fn p256_shared(key: [u8], peer: [u8]) -> Option<[u8; 32]> needs { Crypto } {
+    let out: [u8; 32] = [0; 32]
+    if Crypto.shared(key, peer, mut out) == 1 { .Some(out) } else { .None }
+}
+
+/// HKDF with SHA-256 for one key of 32 bytes.
+pub fn hkdf_sha256(secret: [u8], salt: [u8], info: str) -> [u8; 32] needs { Crypto } {
+    let data = std.bytes.Bytes.with_capacity(info.len() + 1)
+    data.push_str(info)
+    data.push(1)
+    hmac_sha256(hmac_sha256(salt, secret), data.view_of())
 }
