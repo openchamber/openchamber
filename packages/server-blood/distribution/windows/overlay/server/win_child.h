@@ -1,6 +1,6 @@
 // Windows only. One child per kernel job for the C adapters of this package.
 //
-// * The program is an absolute path. PATH is never searched here.
+// * The program is an absolute path. Only win_child_find searches, in the folders it is given.
 // * The child receives its 3 standard handles and nothing else.
 // * It is born inside a kill-on-close job, so neither it nor a descendant can
 //   outlive the server, and none can start before the job holds it.
@@ -73,6 +73,14 @@ static inline int win_child_system(char *out, int cap) {
         WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, root, -1, out, cap, NULL, NULL) > 0;
 }
 
+// The first `name` in the folders of `path`, which the caller has checked.
+static inline int win_child_find(const char *path, const wchar_t *name, char *out, int cap) {
+    wchar_t found[MAX_PATH], *folders = win_child_wide(path);
+    DWORD n = folders && *folders ? SearchPathW(folders, name, NULL, MAX_PATH, found, NULL) : 0;
+    free(folders);
+    return n && n < MAX_PATH && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, found, -1, out, cap, NULL, NULL) > 0;
+}
+
 // The host's own variable, without a value when it is absent or too long.
 static inline int win_child_env(const wchar_t *name, char *out, int cap) {
     wchar_t *value = malloc(32768 * sizeof *value);
@@ -100,11 +108,17 @@ static inline wchar_t *win_child_block(char *const env[]) {
     snprintf(fixed[2], sizeof fixed[2], "SystemDrive=%.2s", root);
     snprintf(fixed[3], sizeof fixed[3], "ComSpec=%s\\System32\\cmd.exe", root);
     snprintf(fixed[4], sizeof fixed[4], "PATHEXT=.COM;.EXE;.BAT;.CMD");
-    wchar_t *items[48] = {0}, *block = NULL;
+    wchar_t *items[1100] = {0}, *block = NULL;
     size_t count = 0, units = 1;
-    for (; count < 5; ++count) if (!(items[count] = win_child_wide(fixed[count]))) goto done;
+    // The caller's own spelling of these wins.
+    for (size_t i = 0; i < 5; ++i) {
+        size_t name = strcspn(fixed[i], "=") + 1;
+        int given = 0;
+        for (char *const *at = env; *at; ++at) given |= !_strnicmp(*at, fixed[i], name);
+        if (!given && !(items[count++] = win_child_wide(fixed[i]))) goto done;
+    }
     for (; *env; ++env, ++count)
-        if (count == 48 || !(items[count] = win_child_wide(*env)) || !wcschr(items[count], L'=')) goto done;
+        if (count == 1100 || !(items[count] = win_child_wide(*env)) || !wcschr(items[count], L'=')) goto done;
     qsort(items, count, sizeof *items, win_child_order);
     for (size_t i = 0; i < count; ++i) {
         if (i && !win_child_order(&items[i-1], &items[i])) goto done;
@@ -119,7 +133,7 @@ static inline wchar_t *win_child_block(char *const env[]) {
     }
     *at = 0;
 done:
-    for (size_t i = 0; i < 48; ++i) if (items[i]) {
+    for (size_t i = 0; i < 1100; ++i) if (items[i]) {
         SecureZeroMemory(items[i], wcslen(items[i]) * sizeof(wchar_t));
         free(items[i]);
     }

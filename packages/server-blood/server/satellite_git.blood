@@ -2,9 +2,7 @@ namespace server
 
 priv const SATELLITE_GIT_NS: u64 = 60000000000
 
-priv fn satellite_program() -> str {
-    if std.os.target() is .Windows { "git" } else { "/usr/bin/git" }
-}
+priv fn satellite_program() -> str { "/usr/bin/git" }
 
 // This machine's own Git, configuration and sign-in, without any question. The
 // server's own settings and tokens stay out of it.
@@ -139,7 +137,7 @@ priv fn satellite_run(cwd: str, args: Vec<str>, env: Map<str, str>, limit: u64, 
     let options = std.sys.SpawnOptions.piped()
     options.stdin = .Null
     options.own_group = true
-    let child = std.sys.spawn_io(cmd, options) ?? return failed
+    let child = std.sys.spawn_io(host_ready(cmd), options) ?? return failed
     defer std.sys.IoChild.abort(move child)
     let started = std.sys.Clock.now()
     let out = std.bytes.Bytes.new()

@@ -158,7 +158,7 @@ priv fn sb_system_get(query: str) -> str needs { std.sys.Process, std.sys.Clock,
     cmd.env = .Some(env)
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .Null
-    let child = std.sys.spawn_io(cmd,options) ?? return ""
+    let child = std.sys.spawn_io(host_ready(cmd),options) ?? return ""
     defer std.sys.IoChild.abort(move child)
     child.write_all(query) ?? return ""
     child.close_stdin()

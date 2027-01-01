@@ -19,3 +19,5 @@ pub fn native_windows_directory(mut units: [u16]) -> u32 { std.os.ocdl_windows_d
 pub fn native_installed(path: [u8], mut out: [u8]) -> i64 { std.os.ocdl_installed(path, mut out) }
 
 pub fn native_program_data(mut out: [u8]) -> i64 { std.os.ocdl_program_data(mut out) }
+
+pub fn native_variables(mut out: [u8]) -> i64 { std.os.ocdl_variables(mut out) }

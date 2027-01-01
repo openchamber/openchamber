@@ -83,7 +83,7 @@ priv fn remote_package(config: Access, source: ReleaseSource) -> Result<PackageB
     cmd.args.push("--")
     cmd.args.push(source.url.clone())
     cmd.args.push("repo")
-    let output = std.sys.Process.run_status(cmd) ?? return failed
+    let output = std.sys.Process.run_status(host_ready(cmd)) ?? return failed
     if output.status != .Code(0) {
         if output.stderr.contains("Permission denied (publickey") { return .Err("clone-auth-failed") }
         return failed
