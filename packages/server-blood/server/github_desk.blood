@@ -204,12 +204,11 @@ priv fn hub_crew(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
     let changes = std.sync.Channel.new<u8>(1)
     defer changes.release()
     scope {
-        let following = fork { hub_follow_loop(config,pages,desk,changes) }
+        // forge_follow.blood follows merges.
         let tasks = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
         for _ in 0..HUB_TASKS { tasks.push_linear(fork { hub_task(config,pages,desk,ready,server,changes) }) }
         tasks.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
         changes.close()
-        std.tasks.Task.join_ok<()>(move following)
     }
 }
 
