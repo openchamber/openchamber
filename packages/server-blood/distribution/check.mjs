@@ -51,7 +51,7 @@ try {
     : { ...env, OPENCHAMBER_LOCAL_DICTATION: 'native' };
   const child = Bun.spawn(bundled ? [join(root, 'bin/desktop'), '--port', '0'] : command,
     { cwd, env: voiceEnv, stderr: 'pipe', stdout: 'ignore' });
-  const timeout = setTimeout(() => child.kill('SIGKILL'), 15000);
+  const timeout = setTimeout(() => child.kill('SIGKILL'), 60000);
   try {
     let log = '';
     const reader = child.stderr.getReader();
@@ -67,10 +67,14 @@ try {
       assert.equal(response.status, 200, path);
       return response;
     }
-    const health = await (await get('/health')).json();
+    let health = await (await get('/health')).json();
+    // OpenCode starts after the server already takes requests.
+    while (bundled && !health.isOpenCodeReady) {
+      await Bun.sleep(100);
+      health = await (await get('/health')).json();
+    }
     assert.equal(health.status, 'ok');
     assert.match(health.runtime, /^(desktop|web)$/);
-    if (bundled) assert.equal(health.isOpenCodeReady, true);
     const headers = { authorization: `Bearer ${voiceEnv.OPENCHAMBER_LOCAL_TOKEN}` };
     const status = await fetch(`${origin}/api/dictation/status`, { headers });
     assert.equal(status.status, 200);
