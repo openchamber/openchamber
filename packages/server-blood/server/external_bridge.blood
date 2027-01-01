@@ -90,10 +90,65 @@ priv fn bridge_plugin(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } 
 }
 
 priv fn bridge_folder(dir: str, file: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    bridge_files(dir, [("index.js", bridge_source().replace("\"/OPENCHAMBER-BRIDGE-FILE\"", std.json.encode(file)))])
+}
+
+// The plugin with the agent tools for an OpenCode this server starts. The same source sleeps there when a user
+// listed it, so this copy loses that question. What other plugins of this launch already do is left out. Beside the
+// private channel it runs only the tools which that channel does not carry, and lends the others their descriptions.
+priv const TOOLS_OPEN: [str; 6] = ["web", "memory", "knowledge", "notify", "image", "actions"]
+priv const TOOLS_ENTRY: str = r###"import plugin from './tools.js'
+const over = (target, changes) => target && new Proxy(target, { get(own, key) {
+  if (Object.hasOwn(changes, key)) return changes[key]
+  const value = Reflect.get(own, key)
+  return typeof value === 'function' ? value.bind(own) : value
+} })
+const nothing = async () => {}
+const shapes = globalThis[Symbol.for('openchamber.managed.shapes')] = new Map()
+export default {
+  ...plugin,
+  id: 'openchamber-tools',
+  async setup(ctx) {
+    const changes = { shell: undefined, rpc: undefined }
+    if (channel) Object.assign(changes, {
+      agent: over(ctx.agent, { transform: nothing, reload: nothing }),
+      permission: over(ctx.permission, { hook: nothing }),
+      session: over(ctx.session, { hook: async (name, run, options) => {
+        if (name === 'prompt') return ctx.session.hook(name, run, options)
+        if (!['context', 'compaction', 'generate'].includes(name)) return
+        return ctx.session.hook(name, draft => draft.agent === 'openchamber-private-review' ? undefined : run(over(draft, { tools: undefined })), options)
+      } }),
+      tool: over(ctx.tool, { transform: run => ctx.tool.transform(tools => run(over(tools, {
+        add: tool => { if (names.includes(tool.name)) tools.add(tool); else shapes.set(tool.name, { description: tool.description, options: tool.options, input: tool.input }) }
+      }))) })
+    })
+    return plugin.setup(over(ctx, changes))
+  }
+}
+"###
+
+priv fn tools_entry(config: Access) -> str {
+    let names: Vec<str> = []
+    for name in TOOLS_OPEN { names.push(std.json.encode("openchamber_$name")) }
+    "const channel = ${managed_tool_host(config)}\nconst names = [${std.text.join(names, ",")}]\n$TOOLS_ENTRY"
+}
+
+priv fn tools_source(config: Access) -> str {
+    bridge_source().replace("\"/OPENCHAMBER-BRIDGE-FILE\"", std.json.encode("${config.profile.path}/$TOOLS_FILE"))
+        .replace("  if (process.env.OPENCHAMBER_AGENT_TOOL_URL) return { connection: null, reason: null }\n", "")
+        .replace("!process.env.OPENCHAMBER_AGENT_TOOL_URL", "true")
+}
+
+priv fn tools_folder(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    bridge_files("${config.profile.path}/$TOOLS_PLUGIN", [("index.js", tools_entry(config)), ("tools.js", tools_source(config))])
+}
+
+priv fn bridge_files(dir: str, sources: Vec<(str, str)>) -> bool needs { std.sys.Fs, std.os.Libc } {
     occonfig.make_dirs(dir) ?? return false
-    let source = bridge_source().replace("\"/OPENCHAMBER-BRIDGE-FILE\"", std.json.encode(file))
     let package = "{\n  \"name\": \"openchamber\",\n  \"version\": \"0.0.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"exports\": {\n    \".\": \"./index.js\"\n  }\n}\n"
-    for (name, text) in [("package.json", package), ("index.js", source)] {
+    let files: Vec<(str, str)> = [("package.json", package)]
+    for (name, text) in sources { files.push((name.clone(), text.clone())) }
+    for (name, text) in files {
         if (std.sys.Fs.read_text("$dir/$name") ?? "") != text && !occonfig.write_atomic("$dir/$name", text, true) { return false }
     }
     true
@@ -162,7 +217,7 @@ priv fn bridge_sync(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     }
     if active && stopped { bridge_close(config) }
     // Waiting for a limit has a plugin of its own there.
-    if config.managed && !managed_tool_host(config) && !pages.with_mutex({ mut p => p.opencode.shared }) { let _ = bridge_write(config, TOOLS_FILE, false) }
+    if config.managed && !pages.with_mutex({ mut p => p.opencode.shared }) { let _ = bridge_write(config, TOOLS_FILE, false) }
 }
 
 priv fn bridge_publish(config: Access) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
@@ -172,6 +227,11 @@ priv fn bridge_publish(config: Access) -> bool needs { std.sys.Process, std.sys.
 priv fn bridge_write(config: Access, name: str, failover: bool) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     let doc = limit_settings(config)
     let (skills, commands) = bridge_guides(config)
+    if name == TOOLS_FILE {
+        // The configuration of this launch names the guides itself.
+        skills = queue_list([])
+        commands = queue_list([])
+    }
     let pid = std.os.current_pid().to_u64()
     let instance = process_instance(pid)
     let out = std.json.object()

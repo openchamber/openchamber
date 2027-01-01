@@ -24,6 +24,7 @@ priv struct OpencodeLink {
     // A password was made for a managed OpenCode.
     secured: bool = false,
     last_process: str = "",
+    programs: Vec<str> = [],
     shortage: std.json.Value = .Null,
     // The background OpenCode of the user is connected, not a process of this server.
     shared: bool = false,
@@ -434,6 +435,14 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
     let program = opencode_program(launch)
     let config = launch.clone()
     config.opencode_binary = program.path.clone()
+    // The folder of every program this server ran stays in PATH, as in the process of the old server.
+    let used = pages.with_mutex { mut p =>
+        let before = p.opencode.programs.clone()
+        if !before.contains(program.path) { p.opencode.programs.push(program.path.clone()) }
+        before
+    }
+    config.opencode_env = program_variables(config, launch.opencode_binary)
+    for path in used { config.opencode_env = program_variables(config, path) }
     let shared = pages.with_mutex { mut p => p.opencode.shared }
     if config.opencode_port == 0 && shared_wanted(config) {
         let link = shared_connect(config, config.opencode_binary, { => opencode_halted(pages, server) })

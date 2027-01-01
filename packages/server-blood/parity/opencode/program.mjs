@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Stands in for the OpenCode program when the process itself is under test. `/p/program.json` says how it behaves.
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 const read = () => { try { return JSON.parse(readFileSync('/p/program.json', 'utf8')); } catch { return {}; } };
 const plan = read();
@@ -31,9 +32,51 @@ const server = createServer((request, response) => {
     appendFileSync('/p/handoff.log', `${request.method}\n`);
     return send(200, { handoff: { directory: '/p/tmp', instanceID: 'one', ticket: 'two', expiresAt: Date.now() + 30000 } });
   }
+  const session = { id: 'ses_one', title: 'Lab', projectID: 'project', location: { directory: '/p/project' }, time: { created: 1700000000000, updated: 1700000000000 }, cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } };
+  if (plan.load && path === '/api/session') return send(200, { data: [session], cursor: {} });
+  if (plan.load && path === '/api/session/ses_one') return send(200, { data: session });
+  if (plan.load && path === '/api/session/active') return send(200, { data: { ses_one: { type: 'running' } } });
   return send(200, { data: [] });
 });
+// A program the agent left running, and one that does not hear the request to stop.
+if (plan.helper && !args.includes('--stdio')) spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', '/p/helper'], { stdio: 'ignore' });
+if (plan.deaf) for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => {});
 const at = args.indexOf('--port');
+// Loads the listed plugins as Core does and answers the calls written to `/p/call.json`.
+if (plan.load) {
+  const { existsSync } = await import('node:fs');
+  const { createHash } = await import('node:crypto');
+  const { pathToFileURL } = await import('node:url');
+  const sorted = (value) => (Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted(value[key])])) : value);
+  const short = (value) => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(sorted(value))).digest('hex').slice(0, 12);
+  const docs = [process.env.OPENCODE_CONFIG ? readFileSync(process.env.OPENCODE_CONFIG, 'utf8') : '{}', process.env.OPENCODE_CONFIG_CONTENT ?? '{}'].map((text) => JSON.parse(text));
+  const listed = docs.flatMap((doc) => doc.plugins ?? []).filter((entry) => typeof entry === 'string' && entry.startsWith('/'));
+  const hooks = [], transforms = [], broken = [];
+  let tools = new Map();
+  const reload = async () => {
+    const next = new Map([['shell', { name: 'shell', description: 'Run', options: {}, input: {} }]]);
+    const editor = { add: (tool) => next.set(tool.name, tool), get: (id) => next.get(id), list: () => [...next].map(([id, tool]) => ({ id, ...tool })), remove: (id) => next.delete(id), update: (id, change) => { if (next.has(id)) change(next.get(id)); }, namespace: () => {} };
+    for (const run of transforms) await run(editor);
+    tools = next;
+  };
+  // Everything the plugins ask beyond tools and hooks answers nothing.
+  const quiet = () => new Proxy(function () {}, { get: (own, key) => (key === 'then' ? undefined : key === Symbol.asyncIterator ? async function* () {} : key === Symbol.iterator ? function* () {} : typeof key === 'symbol' ? own[key] : quiet()), apply: async () => undefined });
+  const area = (name) => new Proxy({}, { get: (_, key) => (key === 'then' ? undefined : key === 'hook' ? async (event) => { hooks.push(`${name}.${event}`); } : name === 'tool' && key === 'transform' ? async (run) => { transforms.push(run); await reload(); return { dispose: async () => { transforms.splice(transforms.indexOf(run), 1); await reload(); } }; }
+    : name === 'tool' && key === 'reload' ? reload : key === 'transform' ? async () => { hooks.push(`${name}.transform`); } : quiet()) });
+  const ctx = new Proxy({}, { get: (_, key) => (key === 'then' ? undefined : area(String(key))) });
+  for (const folder of listed) {
+    try { await (await import(pathToFileURL(existsSync(`${folder}/index.js`) ? `${folder}/index.js` : folder).href)).default.setup(ctx); } catch (error) { broken.push(`${folder.split('/').pop()}: ${error.message}`); }
+  }
+  setInterval(async () => {
+    const seen = { hooks: [...new Set(hooks)].sort(), broken, tools: Object.fromEntries([...tools].sort(([a], [b]) => (a < b ? -1 : 1)).map(([id, tool]) => [id, { description: short(tool.description), input: short(tool.input), options: tool.options ?? null }])) };
+    writeFileSync('/p/loaded.json', JSON.stringify(seen));
+    let call; try { call = JSON.parse(readFileSync('/p/call.json', 'utf8')); } catch { return; }
+    rmSync('/p/call.json');
+    let answer;
+    try { answer = await tools.get(call.tool).execute(call.input, { sessionID: 'ses_one', messageID: 'msg_one', id: 'call_one', agent: 'build', signal: AbortSignal.timeout(15000), progress: async () => {}, ...call.context }); } catch (error) { answer = { threw: String(error?.message ?? error) }; }
+    writeFileSync('/p/answer.json', JSON.stringify({ id: call.id, answer }));
+  }, 100);
+}
 // A run on a copy of the database moves the chats of OpenCode 1, all or up to one of them.
 if (args.includes('--stdio')) {
   const { DatabaseSync } = await import('node:sqlite');

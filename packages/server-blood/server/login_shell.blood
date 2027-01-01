@@ -4,7 +4,8 @@ namespace server
 // shell is asked once. What this process already has wins, and the shell's PATH goes in front.
 priv const SHELL_MARK: str = "__OPENCHAMBER_ENV__"
 
-priv fn login_environment() -> std.sys.EnvPatch needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+// The changes and the PATH of that shell alone.
+priv fn login_environment() -> (std.sys.EnvPatch, str) needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let own = std.sys.Env.vars()
     let lines: Vec<str> = []
     for (name, value) in own { if !name.starts_with("OPENCHAMBER_") { lines.push("$name=$value") } }
@@ -24,13 +25,14 @@ priv fn login_environment() -> std.sys.EnvPatch needs { std.sys.Env, std.sys.Pro
     let out = std.sys.EnvPatch.new()
     let path: Vec<str> = []
     for (name, value) in found { if name == "PATH" { path_parts(value, mut path) } }
+    let login = std.text.join(path, ":")
     for (name, value) in own { if name == "PATH" { path_parts(value, mut path) } }
     for (name, value) in found {
         if name == "PATH" || name == "PWD" || name == "OLDPWD" || name == "SHLVL" || name == "_" || name == "ARGV0" { continue }
         if (std.sys.Env.var(name) ?? "").is_empty() { out = out.set(name, value) ?? std.sys.EnvPatch.new() }
     }
     if !found.is_empty() && !path.is_empty() { out = out.set("PATH", std.text.join(path, ":")) ?? std.sys.EnvPatch.new() }
-    out
+    (out, login)
 }
 
 // What the shell printed, in a session of its own: an interactive shell would stop at the terminal of this server.

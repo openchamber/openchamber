@@ -26,12 +26,13 @@ if (isMainThread) {
   const root = dirname(normalize(process.argv[1])) + sep
   const sources = new Map(Object.entries(entries).map(([path, source]) => [normalize(path), source]))
   const file = 'openchamber-tools.json', secret = nodeCrypto.randomBytes(32).toString('hex')
+  // Core works in the folder of the user, and the server looks in its own.
+  const saved = normalize((typeof channelFolder === 'string' ? channelFolder : process.cwd()) + sep + file)
   try {
     const { pid } = process, name = String(channel).slice(-64)
-    disk.writeFileSync(file + '.tmp', JSON.stringify({ pid, name, key: secret }), { mode: 0o600 })
-    disk.renameSync(file + '.tmp', file)
+    disk.writeFileSync(saved + '.tmp', JSON.stringify({ pid, name, key: secret }), { mode: 0o600 })
+    disk.renameSync(saved + '.tmp', saved)
   } catch {}
-  const saved = normalize(process.cwd() + sep + file)
   let live = true, wire, pending, retry, pause = 250, tail = Promise.resolve(), settingsWatch
   const key = Symbol.for('openchamber.managed.setup')
   const refusal = () => new Error(live
@@ -142,7 +143,13 @@ if (isMainThread) {
       if (live && !trusted(url)) retire()
       if (url.startsWith('file:')) {
         const path = fileURLToPath(url)
-        if (sources.has(path)) return { format: 'module', source: sources.get(path), shortCircuit: true }
+        const known = sources.get(path)
+        if (known?.sha256) {
+          // Too long for a command line, so only its hash came with this launch.
+          const source = disk.readFileSync(path)
+          if (nodeCrypto.createHash('sha256').update(source).digest('hex') === known.sha256) return { format: 'module', source, shortCircuit: true }
+          if (live) retire()
+        } else if (known) return { format: 'module', source: known, shortCircuit: true }
       }
       return next(url, context)
     }
@@ -450,7 +457,10 @@ if (isMainThread) {
       }
     })
     await secretKit.watch(ctx)
-    const install = () => ctx.tool.transform(tools => {
+    // The words of these tools come from the plugin beside this one.
+    const shaped = tool => ({ ...tool, ...globalThis[Symbol.for('openchamber.managed.shapes')]?.get(tool.name) })
+    const install = () => ctx.tool.transform(target => {
+      const tools = { add: tool => target.add(shaped(tool)), namespace: target.namespace?.bind(target) }
       if (!live) return
       if (secretEnabled) secretKit.install(tools, ctx, secretCall)
       const flows = workflowEnabled ? ['openchamber_workflow', 'openchamber_workflow_answer'] : []
@@ -696,6 +706,11 @@ priv fn team_plugin(config:Access, mut plugin:ocprocess.RetryPlugin) -> bool nee
         for (name, text) in own_plugins() { if path == "${config.profile.path}/$name" { source = text.clone() } }
         entries.push("$path/index.js",.Str(source))
     }
+    let tools = "${config.profile.path}/$TOOLS_PLUGIN"
+    let hash = std.json.object()
+    hash.push("sha256", .Str(std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(tools_source(config))))))
+    entries.push("$tools/index.js",.Str(tools_entry(config)))
+    entries.push("$tools/tools.js",hash.finish())
     let folder = "${config.profile.path}/$TEAM_PLUGIN"
     entries.push("$folder/index.js",.Str(TEAM_ENTRY.clone()))
     paths.push(std.json.encode(folder))
@@ -703,6 +718,6 @@ priv fn team_plugin(config:Access, mut plugin:ocprocess.RetryPlugin) -> bool nee
     plugin.preload = "const terminalEnabled = ${local_terminal_enabled(config)}\nconst usageEnabled = ${local_usage_enabled(config)}\nconst entries = ${entries.finish().encode()}\nconst actions = ${std.json.encode(occaller.control_actions())}\nconst initialSecret = ${secret_tool(config)}\n$SECRET_PRELOAD\n$TEAM_PRELOAD"
     // Managed startup sets config.managed only after the child has started.
     let render = !config.token.is_empty() && guest_policy(config) && duplex_settings(config,true).is_some()
-    plugin.preload = "const renderEnabled = $render\nconst initialWorkflow = ${automation_enabled(config)}\nconst profilePath = ${std.json.encode(config.profile.path)}\n${plugin.preload}"
+    plugin.preload = "const renderEnabled = $render\nconst initialWorkflow = ${automation_enabled(config)}\nconst profilePath = ${std.json.encode(config.profile.path)}\nconst channelFolder = ${std.json.encode("${config.profile.path}/opencode")}\n${plugin.preload}"
     true
 }
