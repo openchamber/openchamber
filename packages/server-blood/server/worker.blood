@@ -627,12 +627,14 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             }
             return writes.with { mut _guard => http.Outcome.Reply(local_state(req, config)) }
         }
+        if opencode_upgrade_route(meta.route_id) { return .Reply(opencode_upgrade(req, config, pages)) }
         if update_route(meta.route_id) { return .Reply(update_request(req, config)) }
         if meta.route_id == 48 || meta.route_id == 149 {
-            if refusal(config, config.root, false) is .Some(denied) { return .Reply(denied) }
+            if meta.route_id == 149 && opencode_portless(config, pages) {
+                return .Reply(json(500, r#"{"version":null,"error":"OpenCode port is not available"}"#))
+            }
             if meta.route_id == 149 { return .Reply(opencode_version(config)) }
-            if ready(config) { return .Reply(json(200, r#"{"healthy":true}"#)) }
-            return .Reply(json(503, r#"{"healthy":false}"#))
+            return .Reply(opencode_health(req, config, pages))
         }
         if meta.route_id == 2652 {
             let ended: Vec<str> = []

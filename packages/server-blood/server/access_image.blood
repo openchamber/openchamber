@@ -102,8 +102,12 @@ priv struct Access {
     pub upstream: u16,
     move_pid: u32 = 0,
     pub upstream_auth: str = "",
-    // The OpenCode program this server was told to start.
+    // The OpenCode program this server starts.
     opencode_binary: str = "",
+    // What the launcher named, and whether the server may look for one itself.
+    opencode_hint: str = "",
+    opencode_discover: bool = false,
+    opencode_names: Vec<occapabilities.Variable> = [],
     windows_tool_host: bool = false,
     opencode_hostname: str = "127.0.0.1",
     pub profile: Profile = Profile {},
@@ -807,7 +811,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     // machine too. MCP answers leave the secrets out for a machine.
     if entity_route(req.route_id) || skill_route(req.route_id) || config_switch_route(req.route_id) || plugin_config_route(req.route_id) ||
         provider_config_route(req.route_id) || provider_choice_route(req.route_id) || trust_route(req.route_id) || settings_view_route(req.route_id) ||
-        catalog_view_route(req.route_id) || behavior_route(req.route_id) || req.route_id == 1872 || req.route_id == 2213 {
+        catalog_view_route(req.route_id) || behavior_route(req.route_id) || req.route_id == 1872 || req.route_id == 2213 ||
+        req.route_id == 14 || req.route_id == 48 || req.route_id == 149 || opencode_upgrade_route(req.route_id) {
         if !valid && hub(req, config).is_none() {
             return .Reply(json(401, r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
         }

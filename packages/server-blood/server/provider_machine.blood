@@ -126,17 +126,22 @@ priv fn provider_edit(call: ProviderCall, body: std.json.Value, connection: bool
     -> http.Response needs { occapabilities.Idna, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let id = field_text(body, "providerID")
     if connection && ocproviderconfig.machine_endpoint(body) {
-        if !pages.with_mutex({ mut p => p.provider_moves.insert(id.clone()) }) { return json(409, r#"{"code":"changed"}"#) }
+        let first = writes.with { mut _guard => pages.with_mutex { mut p => p.provider_moves.insert(id.clone()) } }
+        if !first { return json(409, r#"{"code":"changed"}"#) }
         let said = try provider_move(call, body, pages, writes)
         pages.with_mutex { mut p => let _ = p.provider_moves.remove(id) }
         let .Ok(code) = said else { return web_send_status(409) }
         return if code == "saved" { http.Response.status(204) } else { json(if code == "forbidden" { 403 } else { 409 }, "{\"code\":\"$code\"}") }
     }
     if !ocproviderconfig.label_edit(body, connection) { return web_send_status(400) }
-    if pages.with_mutex({ mut p => p.provider_moves.contains(id) }) { return web_send_status(409) }
     let key = provider_label_key(pages)
-    let edited = writes.with { mut _guard => try ocproviderconfig.edit_labels(call.paths, id, body) { data => provider_seal(key, data) } }
-    if edited is .Ok(true) { http.Response.status(204) } else { web_send_status(409) }
+    // Asked under the lock: a move that began may be deleting the accounts already.
+    let edited: Option<Result<bool, occonfig.Failure>> = writes.with { mut _guard =>
+        if pages.with_mutex({ mut p => p.provider_moves.contains(id) }) { .None } else {
+            .Some(try ocproviderconfig.edit_labels(call.paths, id, body) { data => provider_seal(key, data) })
+        }
+    }
+    if edited is .Some(.Ok(true)) { http.Response.status(204) } else { web_send_status(409) }
 }
 
 priv fn provider_version(call: ProviderCall, id: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ocproviderconfig.LabelView>

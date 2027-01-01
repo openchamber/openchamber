@@ -31,9 +31,43 @@ priv fn info(config: Access, timeout: u64) -> Option<http.ClientResponse> needs 
     try opencode_execute(signed)
 }
 
+// web: waitForOpenCodeHealth. `wait` holds the answer until OpenCode is up, at most 8 seconds.
+priv fn opencode_health(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { http.Client, std.sys.Clock } {
+    let asked = query_values(req, "wait")
+    let wait: u64 = 0
+    if asked.len() == 1 && asked[0].len() >= 1 && asked[0].len() <= 6 { wait = std.num.parse_u64(asked[0]) ?? 0 }
+    if wait > 8000 { wait = 8000 }
+    let until = std.sys.Clock.now() + wait * 1000000
+    loop {
+        let result = opencode_probe(config, pages)
+        if result.status == 200 || std.sys.Clock.now() >= until { return result }
+        std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
+    }
+}
+
+// A managed OpenCode that does not run has no address to ask.
+priv fn opencode_portless(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
+    config.managed && pages.with_mutex { mut p => p.opencode.port == 0 }
+}
+
+priv fn opencode_probe(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { http.Client } {
+    if opencode_portless(config, pages) { return json(503, r#"{"healthy":false,"error":"OpenCode port is not available"}"#) }
+    let .Some(reply) = info(config, 3000) else { return json(503, r#"{"healthy":false,"error":"fetch failed"}"#) }
+    let data = std.json.Value.parse_bytes(reply.body) ?? .Null
+    if !reply.is_ok() {
+        let error = field_text(data, "error")
+        if error.is_empty() { error = http.reason(reply.status) }
+        if error.is_empty() { error = "OpenCode health check failed" }
+        return json(reply.status, "{\"healthy\":false,\"error\":${std.json.encode(error)}}")
+    }
+    let version = field_text(data, "version")
+    let healthy = update_target(version) == version && version.starts_with("2.") && !(update_order(version, "2.2.4", "release") is .Less)
+    json(200, "{\"healthy\":$healthy}")
+}
+
 priv fn opencode_version(config: Access) -> http.Response needs { http.Client } {
     let .Some(reply) = info(config, 3000) else {
-        return json(500, r#"{"version":null,"error":"Failed to read OpenCode version"}"#)
+        return json(500, r#"{"version":null,"error":"fetch failed"}"#)
     }
     let data = std.json.Value.parse_bytes(reply.body) ?? .Null
     if !reply.is_ok() {

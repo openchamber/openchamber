@@ -90,49 +90,62 @@ priv fn settings_view_config(req: http.Request, meta: http.RequestMeta, config: 
 
 // Only the program this server was told to start. It never searches for one,
 // so without one there is nothing to name.
-priv fn settings_view_program(config: Access) -> http.Response needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+priv fn settings_view_program(config: Access) -> http.Response
+    needs { occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-    let binary = config.opencode_binary
-    let present = false
-    if !binary.is_empty() {
-        let info: Option<std.sys.CStat> = try std.os.lstat(std.sys.Fs.resolve(binary) ?? "")
-        if info is .Some(st) { present = std.sys.stat_meta(st).kind == .File && (std.sys.stat_mode(st) & 0o111) != 0 }
+    let program = opencode_program(config)
+    let path = program.path.clone()
+    let binary = path.clone()
+    let args: Vec<str> = []
+    let wrapper = ""
+    let node = ""
+    let bun = ""
+    if program_bundled(path) {
+        let found = opencode_node(config, path)
+        if !found.is_empty() {
+            binary = found.clone()
+            args = opencode_node_args(found)
+            args.push(path.clone())
+        }
+        wrapper = "bundled-server"
+    } else if !path.is_empty() {
+        match program_shebang(path) {
+            "node" => { node = program_runtime(config, "node") },
+            "bun" => { bun = program_runtime(config, "bun") },
+            _ => {},
+        }
     }
-    let source: std.json.Value = .Null
-    if !binary.is_empty() {
-        let pinned = if config.policy is .Some(env) { env.policy().opencodeBinary ?? "" } else { "" }
-        source = .Str(if pinned == binary { "policy" } else { "env" })
-    }
-    let named: std.json.Value = if binary.is_empty() { .Null } else { .Str(binary.clone()) }
     let out = std.json.object()
     let configured = limit_settings(config).get("opencodeBinary") ?? .Null
     out.push("configured", if configured.is_str() { configured } else { .Null })
-    out.push("resolved", named)
-    out.push("resolvedDir", if binary.is_empty() { .Null } else { .Str(std.path.parent(binary) ?? "/") })
-    out.push("source", source)
-    out.push("detectedNow", if present { named } else { .Null })
-    out.push("detectedSourceNow", if present { source } else { .Null })
-    out.push("launchBinary", named)
-    out.push("launchArgs", std.json.Value.parse("[]") ?? .Null)
-    out.push("launchWrapperType", .Null)
+    out.push("resolved", update_optional(path))
+    out.push("resolvedDir", if path.is_empty() { .Null } else { .Str(std.path.parent(path) ?? "/") })
+    out.push("source", update_optional(program.source))
+    out.push("detectedNow", update_optional(path))
+    out.push("detectedSourceNow", update_optional(program.source))
+    out.push("launchBinary", update_optional(binary))
+    out.push("launchArgs", std.json.Value.parse(std.json.encode(args)) ?? .Null)
+    out.push("launchWrapperType", update_optional(wrapper))
     out.push("viaWsl", .Bool(false))
-    for key in ["wslBinary", "wslPath", "wslDistro", "node", "bun"] { out.push(key, .Null) }
+    for key in ["wslBinary", "wslPath", "wslDistro"] { out.push(key, .Null) }
+    out.push("node", update_optional(node))
+    out.push("bun", update_optional(bun))
     json(200, out.finish().encode())
 }
 
 // This server publishes no bridge, so there is no plugin folder to add to a
 // configuration and no loaded plugin to find. An OpenCode it did not start is
 // always on this machine.
-priv fn settings_view_plugin(config: Access) -> http.Response {
-    let delivery = if config.managed { "file" } else { "none" }
+priv fn settings_view_plugin(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response {
+    let delivery = if config.managed && !pages.with_mutex({ mut p => p.opencode.shared }) { "file" } else { "none" }
     json(200, "{\"delivery\":\"$delivery\",\"pluginPath\":null,\"globalConfigPath\":null,\"inGlobalConfig\":false,\"bridgeActive\":false,\"loadedInDirectory\":null}")
 }
 
 priv fn settings_view_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { occapabilities.Idna, ocpairing.Native, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    -> http.Response needs { occapabilities.Idna, ocpairing.Native, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if meta.route_id == 1721 { return settings_view_config(req, meta, config, pages) }
     if meta.route_id == 1722 { return settings_view_program(config) }
-    if meta.route_id == 1723 { return settings_view_plugin(config) }
+    if meta.route_id == 1723 { return settings_view_plugin(config, pages) }
     let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
     json(200, "{\"machineSettings\":1,\"enterpriseMode\":${env.policy().enterpriseMode}}")
 }

@@ -1,0 +1,168 @@
+namespace server
+
+// web: the compatibility, installation and upgrade of OpenCode in opencode/routes.ts, v2-install.ts and cli-upgrade.ts.
+// 804 GET /api/opencode/compatibility, 805 POST /api/opencode/install-v2, 806 POST /api/opencode/upgrade, 807 GET /api/opencode/upgrade-status
+priv fn opencode_upgrade_route(id: u32) -> bool { id >= 804 && id <= 807 }
+
+// These run a program of the user for minutes, so they have workers of their own.
+priv fn opencode_upgrade_slow(id: u32) -> bool { id == 805 || id == 806 }
+
+priv fn program_run(program: str, args: Vec<str>, env: Vec<str>, cwd: str, wait_ms: u64) -> bool needs { std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.env = .Some(env.clone())
+    cmd.cwd = cwd.clone()
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stdout = .Null
+    options.stderr = .Null
+    let child = std.sys.spawn_io(cmd, options) ?? return false
+    defer std.sys.IoChild.abort(move child)
+    let exit: Option<std.sys.Exit> = child.wait_within(wait_ms * 1000000) ?? .None
+    exit == .Some(.Code(0))
+}
+
+// Puts the release of OpenCode 2 into the home of the user with its own installer. Returns the program, empty when that failed.
+priv fn opencode_install(config: Access) -> str
+    needs { FetchNative, occapabilities.Idna, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    let home = config.options.home.clone()
+    if (std.os.target() is .Windows) || home.is_empty() { return "" }
+    let dir = "$home/.opencode/bin"
+    std.sys.Fs.make_dir_all(dir) ?? return ""
+    let work = "$dir/.openchamber-install"
+    // Another installation holds this folder.
+    std.sys.Fs.create_dir(work) ?? return ""
+    let done = opencode_install_in(config, dir, work)
+    if done is .Some(path) {
+        std.sys.Fs.remove_tree(work) ?? ()
+        return path
+    }
+    // The previous programs could not be put back and stay in the folder.
+    ""
+}
+
+priv fn opencode_install_in(config: Access, dir: str, work: str) -> Option<str>
+    needs { FetchNative, occapabilities.Idna, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    let (status, text) = npm_fetch(config, "https://registry.npmjs.org/@opencode%2Fcli/latest", "", "*/*", 15000)
+    let version = field_text(std.json.Value.parse(text) ?? .Null, "version")
+    if status < 200 || status >= 300 || !version.starts_with("2.") || !update_plain(version) { return .Some("") }
+    let (answered, script) = npm_fetch(config, "https://opencode.ai/v2/install", "", "*/*", 15000)
+    if answered < 200 || answered >= 300 { return .Some("") }
+    if !occonfig.write_atomic("$work/install.sh", script, true) { return .Some("") }
+    let kept: Vec<str> = []
+    for name in ["opencode", "opencode2"] {
+        if (try std.sys.Fs.lstat("$dir/$name")).is_err() { continue }
+        if !program_run("/bin/cp", ["-a", "$dir/$name", "$work/$name"], ["PATH=/usr/bin:/bin"], work, 60000) { return .Some("") }
+        kept.push(name.clone())
+    }
+    let binary = "$dir/opencode"
+    if program_run("/bin/bash", ["$work/install.sh", "--version", version.clone(), "--no-modify-path"], program_env(config, ""), "/tmp", 300000) &&
+        program_version(config, binary) == version { return .Some(binary) }
+    for name in ["opencode", "opencode2"] {
+        if (try std.sys.Fs.lstat("$dir/$name")).is_ok() { std.sys.Fs.remove("$dir/$name") ?? return .None }
+        if kept.contains(name) { std.sys.Fs.rename("$work/$name", "$dir/$name") ?? return .None }
+    }
+    .Some("")
+}
+
+priv fn opencode_chosen(config: Access, path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let doc = limit_settings(config)
+    if !doc.is_object() { return false }
+    limit_save(config, "settings.json", std.json.format_pretty(push_change(doc, "opencodeBinary", .Str(path.clone())).encode()) ?? return false)
+}
+
+// Asks the restart lane for a new OpenCode and waits for how it went.
+priv fn opencode_renewed(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { std.sys.Clock } {
+    let before = pages.with_mutex { mut p =>
+        p.opencode.wanted = true
+        p.opencode.starts
+    }
+    let until = std.sys.Clock.now() + 120000000000
+    while std.sys.Clock.now() < until {
+        let (starts, busy, stopped) = pages.with_mutex { mut p => (p.opencode.starts, p.opencode.wanted || p.opencode.restarting, p.opencode.stopped) }
+        if starts > before { return true }
+        if stopped || !busy { return false }
+        std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
+    }
+    false
+}
+
+priv layer OpencodeUpdates(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, binary: str): UpdateInstaller
+    needs { FetchNative, occapabilities.Idna, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    fn run(args: Vec<str>) -> str {
+        if args == ["opencode", "upgrade"] {
+            if program_run(binary, ["upgrade"], program_env(config, binary), config.options.home, 3600000) { return "" }
+            return "OpenCode CLI upgrade failed. Run opencode upgrade in a terminal for details."
+        }
+        let installed = opencode_install(config)
+        if !installed.is_empty() && opencode_chosen(config, installed) && opencode_renewed(pages) { "" } else { "failed" }
+    }
+}
+
+// A request that comes while the same work is under way gets the answer of that work.
+priv fn opencode_update_shared(pages: std.sync.Shared<std.sync.Mutex<Pages>>, key: u64, work: () -> UpdateReply) -> http.Response needs { std.sys.Clock } {
+    let first = pages.with_mutex { mut p =>
+        if p.opencode.updating.contains(key) { false } else { p.opencode.updating.insert(key, true); true }
+    }
+    if first {
+        let reply = work()
+        pages.with_mutex { mut p =>
+            p.opencode.updated.insert(key, (reply.status, reply.body.clone()))
+            p.opencode.updating.remove(key)
+        }
+        return json(reply.status, move reply.body)
+    }
+    loop {
+        let (busy, last) = pages.with_mutex { mut p => (p.opencode.updating.contains(key), p.opencode.updated.get(key) ?? (503, "")) }
+        if !busy {
+            let (status, body) = last
+            return json(status, move body)
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
+    }
+}
+
+priv fn opencode_upgrade(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { FetchNative, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    let route = req.route_id
+    if route == 807 && opencode_portless(config, pages) { return json(500, r#"{"available":null,"error":"OpenCode port is not available"}"#) }
+    let host = UpdateRuntime { version: config.version.clone(), installation: "external" }
+    if config.policy is .Some(env) { host.pinned = (env.policy().opencodeBinary ?? "") != "" }
+    let shared = pages.with_mutex { mut p => p.opencode.shared }
+    let asked = opencode_here(config, pages)
+    if config.managed && !shared {
+        let program = opencode_program(config)
+        host.binary = program.path.clone()
+        host.installation = if program_bundled(program.path) { "bundled" } else { "managed" }
+        host.owns_cli = pages.with_mutex { mut p => p.opencode.port != 0 }
+        if route <= 805 && !host.binary.is_empty() { host.cli = program_version(config, host.binary) }
+    }
+    if shared {
+        let closed = if config.policy is .Some(env) { env.policy().enterpriseMode } else { false }
+        let program = if closed { "" } else { shared_program(config, opencode_program(config).path) }
+        host.shared = !program.is_empty()
+        if route == 806 { host.binary = program }
+    }
+    if route == 807 || ((shared || !config.managed) && route == 804) {
+        if info(asked, 3000) is .Some(reply) {
+            host.info_status = reply.status
+            let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
+            if reply.is_ok() {
+                host.has_cli_version = update_field(doc, "version").is_str()
+                host.cli = update_text(doc, "version")
+            } else {
+                host.info_error = update_text(doc, "error")
+                if host.info_error.is_empty() { host.info_error = http.reason(reply.status) }
+            }
+        } else { host.info_error = "fetch failed" }
+        if route == 804 && host.info_status != 401 && host.info_status != 403 && (host.cli.is_empty() || update_target(host.cli) != host.cli) {
+            host.cli = update_legacy(asked)
+        }
+    }
+    let feed: std.json.Value = if route == 807 { update_snapshot("${config.profile.path}/update-catalog.json") } else { .Null }
+    provide { OpencodeUpdates(config, pages, host.binary) } {
+        if opencode_upgrade_slow(route) { return opencode_update_shared(pages, route.to_u64(), { => update_code(host, route, feed) }) }
+        let reply = update_code(host, route, feed)
+        json(reply.status, move reply.body)
+    }
+}

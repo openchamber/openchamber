@@ -331,14 +331,14 @@ priv fn provider_discover_machine(call: ProviderCall, body: std.json.Value, mode
 }
 
 // What `claude auth status` printed, or "" when it did not run to its end.
-priv fn claude_output(program: str, args: Vec<str>, env: Vec<str>) -> str needs { std.sys.Process, std.sys.Clock } {
+priv fn claude_output(program: str, args: Vec<str>, env: Vec<str>, wait_ms: u64 = 6000) -> str needs { std.sys.Process, std.sys.Clock } {
     let cmd = std.sys.command(program)
     cmd.args = args.clone()
     cmd.env = .Some(env.clone())
     let options = std.sys.SpawnOptions.piped()
     options.stdin = .Null
     options.stderr = .Null
-    let until = std.sys.Clock.now() + 6000000000
+    let until = std.sys.Clock.now() + wait_ms * 1000000
     let child = std.sys.spawn_io(cmd, options) ?? return ""
     defer std.sys.IoChild.abort(move child)
     let data = std.bytes.Bytes.new()

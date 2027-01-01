@@ -106,6 +106,8 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>): Prom
   const log = await (await fetch(server.stub)).json() as { method: string; path: string; body: string; headers: Record<string, string> }[];
   // Both servers look after OpenCode on their own, at moments of their own.
   seen.sent = log.filter((item) => !/^\/api\/(info|health|event|location|plugin|project|session|session\/active|experimental\/automation)(\?|$)/.test(item.path) || item.method !== 'GET')
+    // Agents and models are warmed in the background from the settings of OpenCode.
+    .filter((item) => !(item.method === 'GET' && item.path === '/api/config') || /config-view|websearch/.test(step.target))
     // The skill list is refreshed in the background too.
     .filter((item) => step.target.includes('skill') || !item.path.startsWith('/api/skill'))
     .map((item) => `${item.method} ${item.path}${item.headers['x-opencode-directory'] ? ` in ${item.headers['x-opencode-directory']}` : ''}${item.body ? ` ${item.body.replace(/"nonce":"[^"]+"/, '"nonce":"<nonce>"')}` : ''}`).sort();

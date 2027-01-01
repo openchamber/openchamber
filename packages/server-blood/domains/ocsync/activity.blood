@@ -94,6 +94,13 @@ pub fn Directory.reconnect(mut owner: Directory) -> Stream {
     owner.stream()
 }
 
+/// How many sessions work now.
+pub fn Directory.busy(owner: Directory) -> u64 {
+    let count: u64 = 0
+    owner.entries.for_each { _id, entry => if !(entry.status is .Idle) { count += 1 } }
+    count
+}
+
 pub fn Directory.status(owner: Directory, id: str) -> Status {
     let .Some(entry) = owner.entries.get_view(id) else { return .Idle }
     entry.status.clone()

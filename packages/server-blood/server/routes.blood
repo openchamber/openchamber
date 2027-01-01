@@ -649,7 +649,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if stopping is .Some(action) { return action }
         if config.managed && !Liveness.running() {
             pages.with_mutex { mut p =>
-                if p.opencode.stopped || p.opencode.port == 0 || p.opencode.restarting { return }
+                if p.opencode.stopped || p.opencode.port == 0 || p.opencode.restarting || p.opencode.shared { return }
                 // Fence the dead listener immediately. The restart lane owns
                 // child cleanup, new credentials and any retry delay.
                 p.opencode.port = 0
@@ -1188,8 +1188,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         if meta.route_id == 1 {
             let embedded = !config.embedded_dir.is_empty() && authorized(request_headers(req) ?? http.ClientHeaders.new(),config.token)
-            let (up, fault, shortage) = pages.with_mutex { mut p =>
-                ((config.managed && p.opencode.port != 0) || p.opencode.external_ready, p.opencode.error.clone(), p.opencode.shortage.clone())
+            let (up, fault, shortage, secured, shared) = pages.with_mutex { mut p =>
+                ((config.managed && p.opencode.port != 0) || p.opencode.external_ready, p.opencode.error.clone(), p.opencode.shortage.clone(), config.managed && (if p.opencode.shared { !p.opencode.open } else { p.opencode.secured }), p.opencode.shared)
             }
             return .Reply(http.Response.json(200, Health {
                 serverId: config.server_id.clone(),
@@ -1198,8 +1198,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                 openCodeRunning: up,
                 openCodePort: if embedded && up { .Some(pages.with_mutex { mut p => p.opencode.port }) } else { .None },
                 isOpenCodeReady: up,
-                openCodeSecureConnection: config.external_password,
-                openCodeAuthSource: if config.external_password { .Some("user-env") } else { .None },
+                openCodeSecureConnection: config.external_password || secured,
+                openCodeAuthSource: if config.external_password { .Some("user-env") } else if shared { if secured { .Some("shared-service") } else { .None } } else if secured { .Some("rotated") } else { .None },
                 openCodeWatchShortage: if config.managed { move shortage } else { .Null },
                 lastOpenCodeError: if fault.is_empty() { .None } else { .Some(fault) },
             }))

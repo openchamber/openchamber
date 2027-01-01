@@ -97,7 +97,7 @@ priv fn folder_away(path: str) -> bool {
 // folder may run through OpenCode is asked separately, see folder_trust.
 priv fn folder_open(config: Access, folder: str) -> bool needs { std.sys.Fs } {
     if folder_fixed(config) { return !folder.is_empty() && folder == config.root }
-    !folder_away(folder) && !directory(folder).is_empty()
+    !folder_away(folder) && (folder == "/" || !directory(folder).is_empty())
 }
 
 // The folder a caller wrote, under its real path. Empty when it is no folder of this computer.

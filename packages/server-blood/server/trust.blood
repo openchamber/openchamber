@@ -65,9 +65,14 @@ priv fn load_store(config: Access) -> Option<TrustStore> needs { std.sys.Fs, std
     .Some(store)
 }
 
-// The old server seeded once per run: a file somebody broke meanwhile approves nothing.
+// The old server seeded once per run: a file somebody broke or deleted meanwhile approves nothing.
+// The lock file tells when this server last wrote.
 priv fn trust_touched(config: Access) -> bool needs { std.os.Libc } {
-    let fd = std.os.open("${config.profile.path}/opencode-trust.json", std.os.O_RDONLY | std.os.O_CLOEXEC, 0) ?? return false
+    trust_since(config, "opencode-trust.json") || trust_since(config, "opencode-trust.json.lock")
+}
+
+priv fn trust_since(config: Access, name: str) -> bool needs { std.os.Libc } {
+    let fd = std.os.open("${config.profile.path}/$name", std.os.O_RDONLY | std.os.O_CLOEXEC, 0) ?? return false
     defer std.os.close_quiet(move fd)
     let info = fd.fstat() ?? return false
     let time = std.sys.stat_mtime(info)
@@ -78,8 +83,9 @@ priv fn trust_touched(config: Access) -> bool needs { std.os.Libc } {
 // Requests and background work both approve. The holder reads the file again before it writes.
 priv fn trust_turn(config: Access) -> Option<std.os.Fd> needs { std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) { return .None }
-    let fd = std.os.open("${config.profile.path}/opencode-trust.json.lock", std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC, 0o600) ?? return .None
+    let fd = std.os.open("${config.profile.path}/opencode-trust.json.lock", std.os.O_RDWR | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC, 0o600) ?? return .None
     if (try std.os.flock(fd, .Exclusive)).is_err() { std.os.close_quiet(move fd); return .None }
+    std.os.write_all(fd, "1") ?? ()
     .Some(move fd)
 }
 

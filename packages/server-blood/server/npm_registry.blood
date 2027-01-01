@@ -129,42 +129,47 @@ priv fn npm_request(config: Access, name: str) -> NpmRequest needs { std.sys.Fs 
     NpmRequest { url: "$scheme://$host$path/$part", authorization }
 }
 
-priv fn npm_lookup(config: Access, name: str) -> NpmInfo
+// What a public service answers, through the proxy of the settings. Status 0 when nothing came, 1 when it came too late.
+priv fn npm_fetch(config: Access, url: str, authorization: str, accept: str, ms: u64) -> (u16, str)
     needs { FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
-    let ask = npm_request(config, name) catch { NpmBroken { why } => return NpmInfo { error: why } }
-    let heard: Option<(u16, std.json.Value)> = .None
-    let late = NpmInfo { error: "The operation was aborted due to timeout" }
-    let unheard = NpmInfo { error: "fetch failed" }
-    match outbound_proxy_target(config, ask.url) {
+    match outbound_proxy_target(config, url) {
         .Proxy(proxy) => {
-            let (scheme, key) = if (try ask.authorization.find(" ")) is .Ok(at) { (ask.authorization[0..at].clone(), ask.authorization[at + 1..ask.authorization.len()].clone()) } else { ("", "") }
-            let answer = quota_native(QuotaAsk { url: ask.url.clone(), key: key.clone(), scheme, authorize: !key.is_empty(), headers: [("Accept", "application/json"), ("User-Agent", "openchamber-server/dev")] }, 5000, proxy)
+            let (scheme, key) = if (try authorization.find(" ")) is .Ok(at) { (authorization[0..at].clone(), authorization[at + 1..authorization.len()].clone()) } else { ("", "") }
+            let answer = quota_native(QuotaAsk { url: url.clone(), key: key.clone(), scheme, authorize: !key.is_empty(), headers: [("Accept", accept.clone()), ("User-Agent", "openchamber-server/dev")] }, ms, proxy)
             match answer.read {
-                .Answer { status, body } => heard = .Some((status, std.json.Value.parse(body) ?? .Null)),
-                .Timeout => return late,
-                _ => return unheard,
+                .Answer { status, body } => (status, body.clone()),
+                .Timeout => (1, ""),
+                _ => (0, ""),
             }
         },
         .Direct => {
-            let req = http.ClientRequest.get(ask.url)
-            for (key, value) in [("Accept", "application/json"), ("User-Agent", "openchamber-server/dev"), ("Accept-Encoding", "identity"), ("Authorization", ask.authorization.clone())] {
-                if !value.is_empty() { req = req.with_header(key, value) ?? return unheard }
+            let req = http.ClientRequest.get(url)
+            for (key, value) in [("Accept", accept.clone()), ("User-Agent", "openchamber-server/dev"), ("Accept-Encoding", "identity"), ("Authorization", authorization.clone())] {
+                if !value.is_empty() { req = req.with_header(key, value) ?? return (0, "") }
             }
             // A company registry is often on the private network and without TLS.
             let reply = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
                 http.Client.execute(req.with_max_response_bytes(134217728).with_timeout(http.ClientTimeout {
-                    total_ms: 5000, connect_ms: 5000, headers_ms: 5000, idle_ms: 5000
+                    total_ms: ms, connect_ms: ms, headers_ms: ms, idle_ms: ms
                 })) catch {
-                    http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => return late,
-                    http.ClientError.Request { .. } | http.ClientError.Response { .. } => return unheard,
+                    http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => return (1, ""),
+                    http.ClientError.Request { .. } | http.ClientError.Response { .. } => return (0, ""),
                 }
             }
-            heard = .Some((reply.status, std.json.Value.parse_bytes(reply.body) ?? .Null))
+            (reply.status, std.text.from_utf8_lossy(reply.body))
         },
     }
-    let .Some((status, doc)) = heard else { return unheard }
+}
+
+priv fn npm_lookup(config: Access, name: str) -> NpmInfo
+    needs { FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    let ask = npm_request(config, name) catch { NpmBroken { why } => return NpmInfo { error: why } }
+    let (status, body) = npm_fetch(config, ask.url, ask.authorization, "application/json", 5000)
+    if status == 0 { return NpmInfo { error: "fetch failed" } }
+    if status == 1 { return NpmInfo { error: "The operation was aborted due to timeout" } }
     if status == 404 { return NpmInfo { status, error: "Package not found" } }
     if status < 200 || status >= 300 { return NpmInfo { status, error: "Registry returned $status" } }
+    let doc = std.json.Value.parse(body) ?? .Null
     let latest = occonfig.field(occonfig.field(doc, "dist-tags"), "latest")
     NpmInfo { status: 200, latest: if latest.is_str() { latest } else { .Null }, versions: occonfig.names(occonfig.field(doc, "versions")) }
 }

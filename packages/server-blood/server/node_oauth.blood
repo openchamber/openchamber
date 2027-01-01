@@ -514,7 +514,8 @@ priv fn node_oauth(req: http.Request, config: Access, pages: std.sync.Shared<std
         path.push(node_query(folder,pairs,file_route(req.route_id)) ?? return .Reply(transit()))
     }
     let denied = problem(403, "Machine not authorized")
-    let book = machine_book(config) ?? return .Reply(denied)
+    let book = machine_book(config) ?? return .Reply(node_failure(404, "node_not_found", "There is no such machine."))
+    if machine_named(book.rows, id).is_none() { return .Reply(node_failure(404, "node_not_found", "There is no such machine.")) }
     let peer = verified_machine(config, id) ?? return .Reply(denied)
     if peer.port == 0 {
         if node_background(req.route_id) || req.route_id == 184 { return node_relay_background(req,config,book,peer,root,path) }

@@ -1,0 +1,275 @@
+namespace server
+
+// web: shared-service.ts and `@opencode/client/service`. With the setting `useGlobalOpenCodeService` this server joins
+// the background OpenCode of the user, which the terminal and other programs use too, and starts it when there is none.
+priv const SHARED_START_NS: u64 = 120000000000
+// The environment of this server must not decide how a service others use is configured.
+priv const SHARED_PRIVATE: [str; 6] = ["OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCHAMBER_AGENT_TOOL_URL", "OPENCHAMBER_AGENT_TOOL_TOKEN"]
+
+priv struct SharedLink {
+    port: u16 = 0,
+    auth: str = "",
+    replaced: bool = false,
+    // Why there is no link. `own` tells to start an OpenCode of this server instead.
+    error: str = "",
+    own: bool = false,
+}
+
+priv enum SharedState { Ready, Waiting, Failed }
+
+priv struct SharedService { version: str, state: SharedState, compatible: bool }
+
+priv fn shared_wanted(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    (limit_settings(config).get("useGlobalOpenCodeService") ?? .Null) == .Bool(true)
+}
+
+priv fn shared_file(config: Access) -> str {
+    let state = occapabilities.found(config.opencode_names, "XDG_STATE_HOME") ?? ""
+    if state.is_empty() { "${config.options.home}/.local/state/opencode/service.json" } else { "$state/opencode/service.json" }
+}
+
+priv fn shared_note(path: str) -> std.json.Value needs { std.sys.Fs } {
+    std.json.Value.parse(std.sys.Fs.read_text(path) ?? return .Null) ?? .Null
+}
+
+priv fn shared_same(left: std.json.Value, right: std.json.Value) -> bool {
+    for key in ["id", "version", "url", "pid"] {
+        if (left.get(key) ?? .Null) != (right.get(key) ?? .Null) { return false }
+    }
+    true
+}
+
+// The address every request of this server goes to: a loopback port, or the door to another address of this machine.
+priv fn shared_link(note: std.json.Value) -> SharedLink needs { ExternalCore } {
+    let url = field_text(note, "url")
+    let password = field_text(note, "password")
+    let auth = if password.is_empty() { "" } else { "Basic ${std.enc.base64_str(std.bytes.of_str("opencode:$password"), .Standard)}" }
+    let rest = if url.starts_with("http://") { url[7..url.len()].clone() } else { "" }
+    let host = rest.split("/")[0].clone()
+    for name in ["127.0.0.1:", "localhost:", "0.0.0.0:"] {
+        if host.starts_with(name) {
+            return SharedLink { port: (std.num.parse_u64(host[name.len()..host.len()]) ?? 0).to_u16(), auth }
+        }
+    }
+    if url.is_empty() || (std.os.target() is .Windows) { return SharedLink {} }
+    let port = ExternalCore.connect(std.bytes.of_str(if host.is_empty() { url } else { "http://$host" }), std.bytes.of_str(auth), std.bytes.of_str(password))
+    if port <= 0 { SharedLink {} } else { SharedLink { port: port.to_u16(), auth } }
+}
+
+priv fn shared_ask(config: Access, link: SharedLink, timeout: u64) -> Option<http.ClientResponse> needs { http.Client } {
+    let probe = config.clone()
+    probe.managed = false
+    probe.upstream = link.port
+    probe.upstream_auth = link.auth.clone()
+    info(probe, timeout)
+}
+
+// Whether the service the file names is there, and still the one it names.
+priv fn shared_probe(config: Access, note: std.json.Value, link: SharedLink) -> Option<SharedService> needs { http.Client } {
+    if link.port == 0 { return .None }
+    let .Some(reply) = shared_ask(config, link, 2000) else { return .None }
+    if reply.status == 404 { return .Some(SharedService { version: field_text(note, "version"), state: .Ready, compatible: false }) }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    let version = doc.get("version") ?? .Null
+    if !version.is_str() || (doc.get("pid") ?? .Null) != (note.get("pid") ?? .Null) { return .None }
+    let named = note.get("version") ?? .Null
+    if !(named is .Null) && named != version { return .None }
+    .Some(SharedService { version: version.as_str() ?? "", compatible: true,
+        state: if reply.is_ok() { .Ready } else if reply.status == 500 { .Failed } else { .Waiting } })
+}
+
+// An older service is replaced by the installed program, a newer one is not.
+priv fn shared_outdated(running: str, installed: str) -> bool {
+    if installed.is_empty() { return false }
+    if running.is_empty() { return true }
+    shared_release(running) && (update_order(running, installed, "release") is .Less)
+}
+
+priv fn shared_release(version: str) -> bool {
+    let parts = version.split(".")
+    if parts.len() != 3 { return false }
+    for part in parts { if !update_digits(part) { return false } }
+    true
+}
+
+priv fn shared_gone(pid: u64) -> bool needs { std.sys.Process, std.sys.Clock } {
+    for _ in 0..231 {
+        if (try std.sys.Process.kill(pid, 0)).is_err() { return true }
+        std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+    }
+    false
+}
+
+// Persistent terminals live in a process of their own. The next service gets a ticket to them.
+priv fn shared_handoff(link: SharedLink, file: str, note: std.json.Value) needs { http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let ask = http.ClientRequest.new(.Post, "http://127.0.0.1:${link.port}/api/experimental/persistent-pty/handoff")
+        .with_timeout(http.ClientTimeout { connect_ms: 1000, total_ms: 3000, headers_ms: 3000 }).with_max_response_bytes(65536)
+    if !link.auth.is_empty() { ask = ask.with_header("Authorization", link.auth) ?? return }
+    let handoff: std.json.Value = .Null
+    let until = (std.sys.Clock.wall().ns / 1000000).to_f64() + 30000.0
+    if (try http.Client.execute(ask)) is .Ok(reply) && reply.is_ok() {
+        handoff = (std.json.Value.parse_bytes(reply.body) ?? .Null).get("handoff") ?? .Null
+        if (handoff.get("expiresAt") ?? .Null).as_f64() is .Some(at) { until = at }
+    }
+    let source = std.json.object()
+    for key in ["id", "pid", "url"] { if (try note.get(key)) is .Ok(value) { source.push(key, value) } }
+    let out = std.json.object()
+    out.push("source", source.finish())
+    out.push("handoff", handoff)
+    out.push("expiresAt", .from_f64(until))
+    let _ = occonfig.write_atomic("$file.pty-handoff", out.finish().encode(), true)
+}
+
+// The ticket a stopped service left, as long as it is valid.
+priv fn shared_ticket(file: str) -> str needs { std.sys.Clock, std.sys.Fs } {
+    let record = shared_note("$file.pty-handoff")
+    let at = (record.get("expiresAt") ?? .Null).as_f64() ?? 0.0
+    if at <= (std.sys.Clock.wall().ns / 1000000).to_f64() { return "" }
+    let current = shared_note(file)
+    if !(current is .Null) {
+        let source = record.get("source") ?? .Null
+        for key in ["id", "pid", "url"] { if (source.get(key) ?? .Null) != (current.get(key) ?? .Null) { return "" } }
+    }
+    let handoff = record.get("handoff") ?? .Null
+    if handoff.is_object() { handoff.encode() } else { "" }
+}
+
+priv fn shared_stop(file: str, note: std.json.Value) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    if !shared_same(shared_note(file), note) { return true }
+    let pid = (note.get("pid") ?? .Null).as_u64() ?? 0
+    if pid < 2 || pid > 2147483647 { return false }
+    std.sys.Process.kill(pid, std.os.SIGTERM) ?? ()
+    if !shared_gone(pid) {
+        std.sys.Process.kill(pid, std.sys.SIGKILL) ?? ()
+        if !shared_gone(pid) { return false }
+    }
+    if shared_same(shared_note(file), note) { std.sys.Fs.remove(file) ?? () }
+    true
+}
+
+// Starts the service on its own. The shell only waits for it, so that an early end is noticed.
+priv fn shared_spawn(config: Access, binary: str, log: str, ticket: str) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", "log=$$1; shift; if command -v setsid >/dev/null; then set -- setsid \"$$@\"; else set -m; fi; \"$$@\" </dev/null >/dev/null 2>\"$$log\" & wait $$!", "sh", log.clone(), binary.clone(), "serve", "--service"]
+    let env: Vec<str> = []
+    for line in program_env(config, binary) {
+        let name = line.split("=")[0]
+        let hidden = name == "OPENCODE_PTY_HANDOFF"
+        for private in SHARED_PRIVATE { if name == private { hidden = true } }
+        if !hidden { env.push(line.clone()) }
+    }
+    if !ticket.is_empty() { env.push("OPENCODE_PTY_HANDOFF=$ticket") }
+    cmd.env = .Some(env)
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stdout = .Null
+    options.stderr = .Null
+    try std.sys.spawn_io(cmd, options)
+}
+
+priv fn shared_failure(mut waiting: Vec<std.sys.IoChild>, log: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    if waiting.is_empty() { return .None }
+    let ended: Option<std.sys.Exit> = waiting[0].wait_within(1000000) ?? .None
+    let .Some(exit) = ended else { return .None }
+    let why = match exit {
+        .Code(0) => "",
+        .Code(code) => if code > 128 { "Server process terminated by ${ocprocess.signal_name(code.to_i32() - 128)}" } else { "Server process exited with code $code" },
+        _ => "Failed to start server",
+    }
+    if why.is_empty() { return .Some("") }
+    let said = (std.sys.Fs.read_text(log) ?? "").trim().clone()
+    .Some(if said.is_empty() { why } else { "$why\n$said" })
+}
+
+// Finds the service, replaces one older than `installed`, and starts one when there is none.
+priv fn shared_ensure(config: Access, binary: str, installed: str, halted: () -> bool) -> SharedLink
+    needs { ExternalCore, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.os.Libc } {
+    let waiting = Vec.new_linear<std.sys.IoChild>()
+    let link = shared_wait(config, binary, installed, halted, mut waiting)
+    waiting.drain_with { move child => std.sys.IoChild.abort(move child) }
+    link
+}
+
+priv fn shared_wait(config: Access, binary: str, installed: str, halted: () -> bool, mut waiting: Vec<std.sys.IoChild>) -> SharedLink
+    needs { ExternalCore, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.os.Libc } {
+    let file = shared_file(config)
+    let log = "${config.profile.path}/opencode-service.log"
+    let until = std.sys.Clock.now() + SHARED_START_NS
+    let replaced = false
+    let pause: u64 = 5000000000
+    let next: u64 = 0
+    let silent: u64 = 0
+    while !halted() {
+        if std.sys.Clock.now() >= until { return SharedLink { error: "Timed out waiting for the background service to start" } }
+        let note = shared_note(file)
+        let link = if note is .Null { SharedLink {} } else { shared_link(note) }
+        if shared_probe(config, note, link) is .Some(service) {
+            silent = 0
+            if shared_outdated(service.version, installed) {
+                std.sys.Stdio.eprintln("Restarting shared OpenCode service ${if service.version.is_empty() { "unknown" } else { service.version }} with installed $installed")
+                replaced = true
+                if service.state is .Ready { shared_handoff(link, file, note) } else { std.sys.Fs.remove("$file.pty-handoff") ?? () }
+                let _ = shared_stop(file, note)
+                next = 0
+                continue
+            }
+            if !service.compatible { return SharedLink { error: "Background service uses an incompatible health protocol. Update this client or explicitly restart the service." } }
+            match service.state {
+                .Ready => {
+                    link.replaced = replaced
+                    return shared_supported(link, service.version)
+                },
+                .Failed => return SharedLink { error: "Background service failed to start" },
+                .Waiting => {},
+            }
+        } else {
+            let now = std.sys.Clock.now()
+            if shared_failure(mut waiting, log) is .Some(why) {
+                if !why.is_empty() { return SharedLink { error: why } }
+                // Another service won the race, or this one ended by itself.
+                let done = std.mem.replace(mut waiting, Vec.new_linear<std.sys.IoChild>())
+                done.drain_with { move child => std.sys.IoChild.abort(move child) }
+                pause = std.num.min(pause * 2, 30000000000)
+            }
+            // A service that does not answer gets the time of a start before another one is started.
+            if next == 0 { next = if note is .Null { now } else { now + pause } }
+            if !(note is .Null) && link.port != 0 {
+                silent += 1
+                if silent > 400 && shared_stop(file, note) { silent = 0; next = now }
+            }
+            if waiting.is_empty() && now >= next {
+                let .Some(child) = shared_spawn(config, binary, log, shared_ticket(file)) else { return SharedLink { error: "Failed to start server" } }
+                waiting.push_linear(move child)
+                next = now + pause
+            }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+    }
+    SharedLink { error: "OpenCode startup cancelled during shutdown" }
+}
+
+priv fn shared_supported(link: SharedLink, version: str) -> SharedLink needs { ExternalCore, std.sys.Stdio } {
+    if version.is_empty() || version_supported(version) || update_target(version) != version { return link.clone() }
+    std.sys.Stdio.eprintln("The shared OpenCode service runs OpenCode $version, which this OpenChamber does not support. Leaving it running and starting OpenChamber's own OpenCode.")
+    SharedLink { own: true }
+}
+
+// The program that may start the service. The server inside a bundle cannot do that.
+priv fn shared_program(config: Access, binary: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    if !binary.is_empty() && !binary.ends_with(".mjs") && !binary.ends_with(".cjs") && !binary.ends_with(".js") { return binary.clone() }
+    program_search(config, "opencode")
+}
+
+priv fn shared_connect(config: Access, binary: str, halted: () -> bool) -> SharedLink
+    needs { ExternalCore, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.os.Libc } {
+    let closed = if config.policy is .Some(env) { env.policy().enterpriseMode } else { false }
+    let program = if closed || (std.os.target() is .Windows) { "" } else { shared_program(config, binary) }
+    let installed = if program.is_empty() { "" } else { program_version(config, program) }
+    if shared_release(installed) { return shared_ensure(config, program, installed, halted) }
+    let note = shared_note(shared_file(config))
+    let link = if note is .Null { SharedLink {} } else { shared_link(note) }
+    if shared_probe(config, note, link) is .Some(service) && service.compatible && (service.state is .Ready) { return shared_supported(link, service.version) }
+    if closed { return SharedLink { error: "No running shared OpenCode service was found. Enterprise mode does not start a user-configured OpenCode daemon." } }
+    if program.is_empty() { return SharedLink { error: "No running shared OpenCode service was found, and no OpenCode CLI binary is configured to start one. Install the OpenCode CLI or set the OpenCode binary path." } }
+    shared_ensure(config, program, "", halted)
+}

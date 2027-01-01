@@ -16,9 +16,20 @@ priv struct OpencodeLink {
     stopped: bool = false,
     external_ready: bool = false,
     error: str = "",
+    // A failed start may be tried again without a change by the user.
+    again: bool = false,
+    // A password was made for a managed OpenCode.
+    secured: bool = false,
     shortage: std.json.Value = .Null,
+    // The background OpenCode of the user is connected, not a process of this server.
+    shared: bool = false,
+    // Without a password, as a service may run.
+    open: bool = false,
     waiting: Map<u64, OpencodeWait> = Map.new(),
     replies: Vec<http.OffloadResult<http.Outcome>> = [],
+    // An installation or upgrade is running, by its route, and how the last one ended.
+    updating: Map<u64, bool> = Map.new(),
+    updated: Map<u64, (u16, str)> = Map.new(),
 }
 
 priv shareable extern service WatchProbe { fn check() -> i32 = "oclaunch_watch" }
@@ -55,8 +66,8 @@ priv fn watch_launch(mut plugin: ocprocess.RetryPlugin) -> std.json.Value needs 
     watch_notice(mut plugin, code, limit)
 }
 
-priv const OPENCODE_START_NS: u64 = 15000000000
-priv const OPENCODE_READY_NS: u64 = 20000000000
+priv const OPENCODE_START_NS: u64 = 30000000000
+priv const OPENCODE_READY_NS: u64 = 10000000000
 
 priv enum OpencodeRoute { Same, Moved(u16, str), Down }
 
@@ -161,6 +172,10 @@ priv fn opencode_failed(message: str) -> http.Response {
 priv fn opencode_external(config: Access) -> http.Response needs { http.Client } {
     if config.upstream == 0 { return opencode_failed("No OpenCode server is connected") }
     if !ready(config) { return opencode_failed("External OpenCode server on port ${config.upstream} is not responding") }
+    opencode_manual()
+}
+
+priv fn opencode_manual() -> http.Response {
     json(200, r#"{"success":true,"requiresReload":false,"requiresManualRestart":true,"message":"Configuration is saved on disk. Restart your connected OpenCode server to apply the changes."}"#)
 }
 
@@ -218,45 +233,124 @@ priv fn opencode_halted(pages: std.sync.Shared<std.sync.Mutex<Pages>>, server: h
     !server.is_ready() || pages.with_mutex { mut p => p.opencode.stopped }
 }
 
-priv fn opencode_down(pages: std.sync.Shared<std.sync.Mutex<Pages>>, message: str) -> http.Response needs { std.sys.Clock } {
+// `again` tells whether another try may succeed without a change by the user.
+priv fn opencode_down(pages: std.sync.Shared<std.sync.Mutex<Pages>>, message: str, again: bool = true) -> http.Response needs { std.sys.Clock } {
     pages.with_mutex { mut p =>
         p.opencode.error = message.clone()
+        p.opencode.again = again
         p.diagnostics.record(diagnostic_clock(), "managed restart failed", 0, "")
     }
     opencode_failed(message)
 }
 
-// Waits for the announced port, then for the first answer.
-priv fn opencode_begun(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, server: http.ServerHandle, mut child: ocprocess.Child) -> bool
+// Why a start failed, and whether another try may help without a change by the user.
+priv struct OpencodeFault { why: str, again: bool = true, launched: bool = true }
+
+// web: startOpenCode. A program of its own is asked for its version first, because
+// an OpenCode 1 would start and write into the data of OpenCode 2.
+priv fn opencode_launch(config: Access, plugin: ocprocess.RetryPlugin, switches: str, mark: str, halted: () -> bool) -> Result<ocprocess.Child, OpencodeFault>
+    needs { ExternalCore, DuplexIO, http.Client, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let binary = config.opencode_binary
+    if binary.is_empty() { return .Err(OpencodeFault { why: "spawn opencode ENOENT", launched: false }) }
+    if !program_bundled(binary) {
+        let version = program_version(config, binary)
+        if !version.is_empty() && !version_supported(version) { return .Err(OpencodeFault { why: version_refusal(version), again: false, launched: false }) }
+    }
+    let fault = OpencodeFault { why: "OpenCode launch failed" }
+    if mark.is_empty() { return .Err(fault) }
+    for attempt in 0..2 {
+        if attempt > 0 { std.sys.Clock.sleep(std.time.Duration { ns: 750000000 }) }
+        if halted() { return .Err(fault) }
+        let next = plugin.clone()
+        if !duplex_prepare(mut next) { return .Err(fault) }
+        let begun: Option<ocprocess.Child> = try ocprocess.begin(binary, "${config.profile.path}/opencode", next, switches, config.opencode_env, mark)
+        if move begun is .Some(child) {
+            let why = opencode_begun(config, mut child, halted)
+            if why.is_empty() { return .Ok(move child) }
+            fault = if why.starts_with("OpenCode ") && why.ends_with(" or newer.") { OpencodeFault { why, again: false } } else { OpencodeFault { why } }
+            managed_close(config)
+            ocprocess.discard(move child)
+        }
+        DuplexIO.close(0)
+        if !fault.again { break }
+    }
+    .Err(fault)
+}
+
+// The Node for a bundled server. A program of its own needs none.
+priv fn opencode_runtime(config: Access, mut plugin: ocprocess.RetryPlugin) needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if !config.opencode_binary.is_empty() && !program_bundled(config.opencode_binary) { plugin.extra.push("OPENCODE_BINARY=${config.opencode_binary}") }
+    if (std.os.target() is .Windows) || !config.opencode_binary.ends_with("/serve.mjs") { return }
+    plugin.node = opencode_node(config, config.opencode_binary)
+    if !plugin.node.is_empty() { plugin.node_args = opencode_node_args(plugin.node) }
+}
+
+priv fn opencode_ended(config: Access, mut child: ocprocess.Child) -> str needs { std.sys.Fs, std.os.Libc } {
+    let how = child.ending()
+    let words: Vec<str> = []
+    let out = child.printed()
+    if !out.is_empty() { words.push("stdout:\n$out") }
+    let errors = (std.sys.Fs.read_text("${config.profile.path}/opencode/${ocprocess.ERRORS}") ?? "").trim().clone()
+    if !errors.is_empty() { words.push("stderr:\n$errors") }
+    let said = if words.is_empty() { "No stdout/stderr captured" } else { std.text.join(words, "\n\n") }
+    "OpenCode process exited before serving with ${if how.is_empty() { "code null" } else { how }}. Binary used: ${config.opencode_binary}. $said"
+}
+
+// Waits for the announced port, then for the first answer. Returns what went wrong.
+priv fn opencode_begun(config: Access, mut child: ocprocess.Child, halted: () -> bool) -> str
     needs { ExternalCore, std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client } {
     let until = std.sys.Clock.now() + OPENCODE_START_NS
-    while !(child.listening(100000000) ?? return false) {
-        if opencode_halted(pages, server) || std.sys.Clock.now() >= until { return false }
+    loop {
+        if child.listening(100000000) ?? return opencode_ended(config, mut child) { break }
+        if halted() { return "OpenCode startup cancelled during shutdown" }
+        if std.sys.Clock.now() >= until { return "Timeout waiting for OpenCode to start after ${OPENCODE_START_NS / 1000000}ms" }
     }
-    if !managed_connect(config, mut child) { return false }
+    if !managed_connect(config, mut child) { return "OpenCode could not be connected" }
     let probe = config.clone()
     probe.upstream = child.port()
     probe.upstream_auth = opencode_auth(child)
     until = std.sys.Clock.now() + OPENCODE_READY_NS
     loop {
-        if opencode_halted(pages, server) || std.sys.Clock.now() >= until || !(child.running() ?? false) { return false }
-        if info(probe, 1000) is .Some(reply) && reply.status == 200 &&
-            (std.json.Value.parse_bytes(reply.body) ?? .Null).is_object() { return true }
+        if halted() { return "OpenCode startup cancelled during shutdown" }
+        if info(probe, 2000) is .Some(reply) && reply.status == 200 {
+            let version = field_text(std.json.Value.parse_bytes(reply.body) ?? .Null, "version")
+            if version_supported(version) { return "" }
+            if !version.is_empty() { return version_refusal(version) }
+        }
+        if std.sys.Clock.now() >= until || !(child.running() ?? false) { return "Server started but health check failed (timeout)" }
         std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
     }
 }
 
-priv fn opencode_restart(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     children: std.sync.Mutex<Vec<ocprocess.Child>>, server: http.ServerHandle) -> http.Response
     needs { ExternalCore, DuplexIO, WatchProbe, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, std.os.Libc, http.Client } {
     let stopping = problem(503, "Server stopping")
     if opencode_halted(pages, server) { return stopping }
     // Whatever would refuse the launch refuses it while the old process still works.
-    if !valid_profile(config) { return problem(403, "Profile unavailable") }
-    if refusal(config, config.root, false) is .Some(denied) { return denied }
+    if !valid_profile(launch) { return problem(403, "Profile unavailable") }
+    let program = opencode_program(launch)
+    let config = launch.clone()
+    config.opencode_binary = program.path.clone()
+    let shared = pages.with_mutex { mut p => p.opencode.shared }
+    if shared_wanted(config) {
+        let link = shared_connect(config, config.opencode_binary, { => opencode_halted(pages, server) })
+        if opencode_halted(pages, server) { return stopping }
+        if !link.own {
+            // Until there is a service, the process of this server goes on.
+            if !link.error.is_empty() { return opencode_down(pages, link.error) }
+            opencode_join(pages, link)
+            let old = children.with { mut owned => std.mem.replace(mut owned, Vec.new_linear<ocprocess.Child>()) }
+            old.drain_with { move child => ocprocess.retire(move child) }
+            DuplexIO.close(0)
+            return if shared && !link.replaced { opencode_manual() } else { opencode_reloaded() }
+        }
+    }
+    let before = pages.with_mutex { mut p => (p.opencode.port, p.opencode.auth.clone(), p.opencode.open) }
     let .Some(limits) = limit_plugin(config) else { return opencode_failed("The account switching plugin could not be prepared") }
     let .Some(plugin) = environment_plugin(config, move limits) else { return opencode_failed("The shell plugin could not be prepared") }
     plugin.hostname = config.opencode_hostname.clone()
+    opencode_runtime(config, mut plugin)
     if !team_plugin(config,mut plugin) { return opencode_failed("Agent tools could not be prepared") }
     let .Some(switches) = switch_install(config) else { return opencode_failed("Plugin switches could not be prepared") }
     DuplexIO.close(0)
@@ -273,23 +367,19 @@ priv fn opencode_restart(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     managed_close(config)
     if !managed_allowed(config) { return opencode_down(pages, "OpenCode network access denied") }
     if opencode_halted(pages, server) { return stopping }
-    // The project's configuration may have changed while the old process was ending.
-    if refusal(config, config.root, false) is .Some(denied) {
-        let _ = opencode_down(pages, "OpenCode project trust required")
-        return denied
-    }
+    if !program.error.is_empty() { return opencode_down(pages, program.error, false) }
     let shortage = watch_launch(mut plugin)
     pages.with_mutex { mut p => p.opencode.shortage = shortage.clone() }
     let mark = opencode_mark(config, config.opencode_binary, plugin, switches)
-    if mark.is_empty() || !duplex_prepare(mut plugin) { return opencode_down(pages, "OpenCode launch failed") }
-    let begun: Option<ocprocess.Child> = try ocprocess.begin(config.opencode_binary, "${config.profile.path}/opencode", plugin, switches, config.opencode_env, mark)
-    let .Some(child) = move begun else { DuplexIO.close(0); return opencode_down(pages, "OpenCode launch failed") }
-    if !opencode_begun(config, pages, server, mut child) {
-        managed_close(config)
-        DuplexIO.close(0)
-        ocprocess.discard(move child)
-        if opencode_halted(pages, server) { return stopping }
-        return opencode_down(pages, "OpenCode did not start")
+    let child = match move opencode_launch(config, plugin, switches, mark, { => opencode_halted(pages, server) }) {
+        .Ok(started) => move started,
+        .Err(fault) => {
+            if opencode_halted(pages, server) { return stopping }
+            if fault.launched { pages.with_mutex { mut p => p.opencode.secured = true } }
+            // The service others started still runs, so it stays in use.
+            if shared { opencode_join(pages, SharedLink { port: before.0, auth: before.1.clone() }) }
+            return opencode_down(pages, fault.why, fault.again)
+        },
     }
     let port = child.port()
     let auth = opencode_auth(child)
@@ -297,11 +387,68 @@ priv fn opencode_restart(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     pages.with_mutex { mut p =>
         p.opencode.port = port
         p.opencode.auth = auth
+        p.opencode.shared = false
+        p.opencode.open = false
         p.opencode.starts += 1
         p.opencode.error = ""
+        p.opencode.again = true
+        p.opencode.secured = true
         p.diagnostics.record(diagnostic_clock(), "managed restart ready", 0, "")
     }
+    opencode_reloaded()
+}
+
+priv fn opencode_reloaded() -> http.Response {
     json(200, r#"{"success":true,"requiresReload":true,"message":"Configuration reloaded successfully. Refreshing interface…","reloadDelayMs":800}"#)
+}
+
+priv fn opencode_join(pages: std.sync.Shared<std.sync.Mutex<Pages>>, link: SharedLink) needs { std.sys.Clock } {
+    pages.with_mutex { mut p =>
+        p.opencode.port = link.port
+        p.opencode.auth = link.auth.clone()
+        p.opencode.open = link.auth.is_empty()
+        p.opencode.shared = true
+        p.opencode.starts += 1
+        p.opencode.error = ""
+        p.opencode.shortage = .Null
+        p.diagnostics.record(diagnostic_clock(), "external connected", 0, "")
+    }
+}
+
+// web: probeOpenCodeHealth and runHealthCheckCycle. A process that lives but does not answer is replaced
+// after five minutes, and after two more while sessions work.
+priv struct OpencodePulse { due: u64 = 0, failures: u64 = 0, busy: u64 = 0 }
+
+priv fn opencode_number(config: Access, name: str, fallback: u64) -> u64 {
+    let value = std.num.parse_u64(occapabilities.found(config.opencode_names, name) ?? "") ?? 0
+    if value == 0 || value > 86400000 { fallback } else { value }
+}
+
+priv fn opencode_pulse(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pulse: OpencodePulse) -> bool
+    needs { std.sys.Clock, http.Client } {
+    let now = std.sys.Clock.now()
+    if now < pulse.due { return false }
+    pulse.due = now + opencode_number(config, "OPENCHAMBER_OPENCODE_HEALTH_INTERVAL_MS", 15000) * 1000000
+    if pages.with_mutex({ mut p => p.opencode.port == 0 || p.opencode.shared }) {
+        pulse.failures = 0
+        return false
+    }
+    if info(opencode_here(config, pages), opencode_number(config, "OPENCHAMBER_OPENCODE_HEALTH_TIMEOUT_MS", 5000)) is .Some(reply) && reply.is_ok() &&
+        (try std.json.Value.parse_bytes(reply.body)).is_ok() {
+        pulse.failures = 0
+        pulse.busy = 0
+        return false
+    }
+    pulse.failures += 1
+    pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(), "health failed", 0, "") }
+    if pulse.failures < opencode_number(config, "OPENCHAMBER_OPENCODE_HEALTH_CONSECUTIVE_FAILURES", 20) { return false }
+    if pages.with_mutex({ mut p => p.activity.busy() }) > 0 {
+        if pulse.busy == 0 { pulse.busy = now }
+        if now - pulse.busy < 120000000000 { return false }
+    }
+    pulse.busy = 0
+    pulse.failures = 0
+    true
 }
 
 // The pauses of start-retry.ts, in nanoseconds.
@@ -327,9 +474,15 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         return
     }
     if !config.managed { return }
-    let due: u64 = 0
     let step: u64 = 0
+    let due: u64 = 0
+    let pulse = OpencodePulse {}
+    if pages.with_mutex({ mut p => p.opencode.port == 0 && p.opencode.again }) {
+        due = std.sys.Clock.now() + opencode_pause(0)
+        step = 1
+    }
     loop {
+        if opencode_pulse(config, pages, mut pulse) { pages.with_mutex { mut p => p.opencode.wanted = true } }
         let (stopped, wanted) = pages.with_mutex { mut p =>
             let start = std.mem.replace(mut p.opencode.wanted, false) || (due != 0 && std.sys.Clock.now() >= due)
             p.opencode.restarting = start
@@ -341,7 +494,7 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             let down = pages.with_mutex { mut p =>
                 p.opencode.restarting = false
                 opencode_answer(mut p, answer)
-                p.opencode.port == 0
+                p.opencode.port == 0 && p.opencode.again
             }
             server.wake()
             due = if down { std.sys.Clock.now() + opencode_pause(step) } else { 0 }
