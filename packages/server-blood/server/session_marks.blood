@@ -47,7 +47,9 @@ priv fn marks_kept(config: Access, id: str) -> Option<std.json.Value> needs { st
     if value.is_object() { .Some(value) } else { .None }
 }
 
-priv fn marks_moved(config: Access, id: str) needs { std.sys.Fs, std.sys.Clock } {
+priv fn marks_moved(config: Access, id: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let turn = store_turn(config.profile.path, "session-metadata")
+    defer store_done(turn)
     let doc = marks_old(config, MARKS_FILE) ?? return
     let rest = marks_without(doc, id)
     let path = "${config.profile.path}/$MARKS_FILE"

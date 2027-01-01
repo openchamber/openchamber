@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -657,7 +658,7 @@ func (i installation) startDaemon(s launch) (locator, error) {
 		return l, err
 	}
 	defer windows.CloseHandle(h)
-	l.Started, err = image(h, i.launcher())
+	l.Started, err = processStart(h)
 	if err != nil {
 		return l, err
 	}
@@ -757,7 +758,7 @@ func (i installation) beginForeground(s launch, logFile *os.File) (*exec.Cmd, lo
 		return nil, l, err
 	}
 	defer windows.CloseHandle(h)
-	l.Started, err = image(h, i.launcher())
+	l.Started, err = processStart(h)
 	if err != nil {
 		return nil, l, err
 	}
@@ -840,7 +841,80 @@ func (i installation) waitForeground(cmd *exec.Cmd, l locator) error {
 	return nil
 }
 
+func shutDownServer(s launch, host string, port int) bool {
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	base := "http://" + net.JoinHostPort(legacyDialHost(host), strconv.Itoa(port))
+	post := func(cookie *http.Cookie) *http.Response {
+		req, err := http.NewRequest(http.MethodPost, base+"/api/system/shutdown", nil)
+		if err != nil {
+			return nil
+		}
+		if cookie != nil {
+			req.Header.Set("Origin", base)
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
+			req.AddCookie(cookie)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp
+	}
+	resp := post(nil)
+	if resp != nil && resp.StatusCode == http.StatusOK {
+		return true
+	}
+	if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		return false
+	}
+	password := s.Password
+	if password == "" && s.File != "" {
+		if raw, err := readPasswordFile(s.File); err == nil {
+			password = raw
+		}
+	}
+	if password == "" {
+		return false
+	}
+	body, _ := json.Marshal(object{"password": password})
+	req, err := http.NewRequest(http.MethodPost, base+"/auth/session", bytes.NewReader(body))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", base)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	login, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	io.Copy(io.Discard, login.Body)
+	login.Body.Close()
+	var cookie *http.Cookie
+	if login.StatusCode == http.StatusOK {
+		for _, item := range login.Cookies() {
+			if item.Name == "oc_ui_session_"+strconv.Itoa(port) && item.Value != "" {
+				cookie = item
+			}
+		}
+	}
+	if cookie == nil {
+		return false
+	}
+	resp = post(cookie)
+	return resp != nil && resp.StatusCode == http.StatusOK
+}
+
 func (i installation) stopEntry(target liveLocator, s launch) error {
+	requested := shutDownServer(s, target.Host, target.Port)
+	if requested && i.waitExit(target.locator, target.handle, 30*time.Second) {
+		return nil
+	}
+	if !requested && i.waitExit(target.locator, target.handle, 0) {
+		return nil
+	}
 	return i.terminate(target.locator, target.handle)
 }
 

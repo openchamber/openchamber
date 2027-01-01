@@ -164,6 +164,8 @@ priv fn magic_request(req: http.Request, meta: http.RequestMeta, config: Access,
             id = .Some(ocmagic.trim(decoded))
         }
         let path = if selected.local { project_path.clone() } else { global_path.clone() }
+        let turn = store_turn(config.profile.path, "magic-prompts")
+        defer store_done(turn)
         if magic_change(config, meta, pages, project, selected.local, path, id, text) is .Some(answer) { return answer }
     }
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
