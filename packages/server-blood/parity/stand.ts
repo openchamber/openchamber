@@ -1,6 +1,6 @@
 // Starts every server of a comparison once and keeps them until Ctrl+C, or until nobody used them
 // for 15 minutes: three servers hold over 1 GB of memory.
-//   bun stand.ts <state.json> <old checkout> [--world] [--managed] [--seed=scenes/pulls.ts] [--env=NAME=value ...] [name=server binary ...]
+//   bun stand.ts <state.json> <old checkout> [--late=ms] [--world] [--managed] [--seed=scenes/pulls.ts] [--env=NAME=value ...] [name=server binary ...]
 // `a` and `b` are the old server twice, what differs between them is noise.
 // Each server sees the same paths, because bwrap mounts its own folders at /p.
 import { spawn, type Subprocess } from 'bun';
@@ -12,6 +12,7 @@ import path from 'node:path';
 import { startStub } from './stub.ts';
 import { openWorld } from './world.ts';
 import { PASSWORD, seedFiles, TUNNEL_HOST } from './fixtures.ts';
+import { early } from './early.ts';
 
 process.umask(0o077);
 const [statePath, checkout, ...rest] = process.argv.slice(2);
@@ -25,6 +26,8 @@ const binaries = rest.filter((item) => !item.startsWith('--'));
 const alone = rest.includes('--alone');
 // With --managed each server starts its own OpenCode, which hands every question to the stand-in.
 const managed = rest.includes('--managed');
+// --late=<ms> holds that OpenCode back and asks each server from its first second on (early.ts).
+const late = Number(rest.find((item) => item.startsWith('--late='))?.slice(7) ?? 0);
 // With --world every public host leads to world.mjs on this machine.
 const outside = rest.includes('--world') ? await openWorld(2 + binaries.length) : null;
 const here = import.meta.dir;
@@ -90,7 +93,7 @@ exec sleep 3600
     for (const key of ['OPENCODE_SKIP_START', 'OPENCODE_PORT', 'OPENCHAMBER_DOCKER']) delete env[key];
     mkdirSync(path.join(dir, 'tools'), { recursive: true });
     writeFileSync(path.join(dir, 'tools/opencode'), readFileSync(path.join(here, 'opencode/program.mjs')), { mode: 0o755 });
-    writeFileSync(path.join(dir, 'program.json'), JSON.stringify({ forward: stub.port }));
+    writeFileSync(path.join(dir, 'program.json'), JSON.stringify({ forward: stub.port, late }));
     env.OPENCODE_BINARY = '/p/tools/opencode';
   }
   const number = names.indexOf(name);
@@ -150,6 +153,7 @@ exec sleep 3600
       const pairs = login.headers.getSetCookie().map((value) => value.split(';')[0]).filter((value) => value.includes('='));
       const cookie = pairs.join('; ');
       const openCookie = cookie || `oc_ui_session_${port}=invented-open-session`;
+      if (late) await early(name, url, cookie, late);
       return { name, url, cookie, open: open || undefined, openCookie: open ? openCookie : undefined,
         dir, hook: binary ? '' : `http://127.0.0.1:${hookPort}`, stub: `http://127.0.0.1:${control.port}/${name}`, ...(outside ? { world: outside.control(number) } : {}) };
     }

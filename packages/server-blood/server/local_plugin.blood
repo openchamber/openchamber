@@ -706,12 +706,6 @@ priv fn managed_tool_host(config:Access) -> bool {
 
 priv fn team_plugin(config:Access, mut plugin:ocprocess.RetryPlugin) -> bool needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     if !managed_tool_host(config) { return true }
-    for vars in [config.opencode_env.clone(),plugin.variables.clone()] {
-        for (key,value) in vars {
-            if !value.is_empty() && (key == "NODE_OPTIONS" || key.starts_with("LD_") ||
-                ((std.os.target() is .MacOs) && key.starts_with("DYLD_"))) { return true }
-        }
-    }
     if !plugin_folder(config,TEAM_PLUGIN,TEAM_ENTRY) { return false }
     let doc = std.json.Value.parse(plugin.config) ?? return false
     let plugins = doc.get("plugins") ?? return false

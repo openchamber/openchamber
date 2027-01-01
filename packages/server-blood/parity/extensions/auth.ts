@@ -16,6 +16,20 @@ const oauthFlow = (id: string, tokenUrl?: string) => [
 
 export const auth = (): Scene[] => [
   {
+    id: 'auth of two extensions at once',
+    files: seeds(['oauthone', 'oauthtwo'].map((id) => ({ id, options: { name: id, integration: 'oauth' }, extra: { grants: ['network'] } }))),
+    steps: [
+      ...['oauthone', 'oauthtwo'].flatMap((id) => [put(`/api/guests/${id}/capabilities`, { granted: ['network'] }), put(`/api/guests/${id}/oauth/client`, { clientId: id, clientSecret: 's' })]),
+      post('/api/guests/oauthone/oauth/start', undefined, { keep: { first: 'authorizationUrl?state' } }),
+      post('/api/guests/oauthone/oauth/start', undefined, { keep: { second: 'authorizationUrl?state' } }),
+      get('/api/guests/oauthtwo/oauth/callback?state={{second}}&code=auth-code-1'),
+      get('/api/guests/oauthtwo/oauth/status'),
+      get('/api/guests/oauthone/oauth/callback?state={{first}}&code=auth-code-1'),
+      get('/api/guests/oauthone/oauth/callback?state={{second}}&code=auth-code-1'),
+      get('/api/guests/oauthone/oauth/status'),
+    ],
+  },
+  {
     id: 'auth oauth flow',
     files: withFiles(guest('oauthpkg', { name: 'OAuth', integration: 'oauth', settings: true })),
     steps: [

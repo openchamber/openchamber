@@ -735,6 +735,12 @@ priv fn speech_folder(config: Access, meta: http.RequestMeta, pages: std.sync.Sh
     }
 }
 
+// True also in the seconds before OpenCode has started. Nobody waits for it here,
+// as on the web.
+priv fn voice_core_down(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
+    config.upstream == 0 || pages.with_mutex({ mut p => p.opencode.port == 0 })
+}
+
 priv fn speech_opencode(input: std.json.Value, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, enterprise: bool) -> http.Response
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks } {
     let text = occlassify.trim(field_text(input, "text"))
@@ -746,7 +752,7 @@ priv fn speech_opencode(input: std.json.Value, meta: http.RequestMeta, config: A
     if !config.managed || config.options.global_dirs.is_empty() {
         return problem(409, "OpenCode voice needs the OpenCode server managed by OpenChamber. Choose another source in Settings > Voice.")
     }
-    if config.upstream == 0 { return problem(503, "OpenCode is not running") }
+    if voice_core_down(config, pages) { return problem(503, "OpenCode is not running") }
     // The config folder's models are the ones Settings lists.
     let base = config.clone()
     base.root = config.options.global_dirs[0].clone()

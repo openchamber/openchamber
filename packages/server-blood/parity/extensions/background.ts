@@ -137,6 +137,7 @@ export const background = (): Scene[] => [
     ownOnly: true,
     files: seedFiles('onlysvc', { name: 'Only service', service: true, surface: true }),
     steps: [
+      send('WS', '/api/guests/onlysvc/surface/ws?viewer=a', { listen: 300, say: [] }),
       on('onlysvc', ['service'], { settle: 200 }),
       send('WS', '/api/guests/onlysvc/surface/ws?viewer=a', { listen: 900, say: [] }),
       send('WS', '/api/guests/onlysvc/surface/ws?viewer=a', { listen: 900, say: ['not json', { type: 'nope' }, { type: 'resize', width: 320, height: 200 }, { type: 'clipboard-read', id: 'c1' }] }),
