@@ -67,7 +67,6 @@ priv fn schedule_origin(config:Access) -> Option<ocrepo.Checkout>
 // Web lets a signed-in owner change Git, so an installed launch needs no
 // setting. A launcher that names one decides itself: empty or 0 refuses.
 priv fn git_opened(installed: bool) -> bool needs { std.sys.Env } {
-    if std.sys.Env.var("OPENCHAMBER_LOCAL_SPACES") == .Some("docker-place") { return false }
     if std.sys.Env.var("OPENCHAMBER_LOCAL_GIT_WRITES") is .Some(value) { return value == "1" }
     installed && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && std.sys.Env.var("OPENCHAMBER_SPACE_PROJECT").is_none() &&
         (std.sys.Env.var("OPENCHAMBER_LOCAL_SATELLITE_URL") ?? "").is_empty() &&
