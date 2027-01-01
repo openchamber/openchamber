@@ -1,0 +1,186 @@
+namespace occonfig
+
+// Port of config-v2.ts: the one shape of an agent, a command and a permission
+// list, whichever spelling the file uses.
+priv fn str_field(v: std.json.Value, key: str) -> Option<str> { field(v, key).as_str() }
+
+priv fn model_name(raw: std.json.Value, variant: str) -> str {
+    let provider = ""
+    let model = ""
+    let chosen = js_trim(variant)
+    if raw.is_object() {
+        provider = js_trim(text(raw, "providerID"))
+        model = js_trim(if field(raw, "modelID").is_null() { text(raw, "model") } else { text(raw, "modelID") })
+        chosen = js_trim(text(raw, "variant"))
+    } else {
+        let value = js_trim(raw.as_str() ?? "")
+        let slash = value.find("/") ?? return ""
+        provider = js_trim(value[0..slash].clone())
+        if provider.contains("#") { return "" }
+        let hash = value.find_from("#", slash + 1) ?? value.len()
+        model = js_trim(value[slash + 1..hash].clone())
+        if hash < value.len() { chosen = js_trim(value[hash + 1..value.len()].clone()) }
+        if chosen.contains("#") { chosen = "" }
+    }
+    if provider.is_empty() || model.is_empty() { return "" }
+    if chosen.is_empty() { "$provider/$model" } else { "$provider/$model#$chosen" }
+}
+
+priv fn action_name(key: str) -> str {
+    match key { "write" => "edit", "patch" => "edit", "task" => "subagent", "bash" => "shell", _ => key.clone() }
+}
+
+priv fn add_rule(mut list: Vec<std.json.Value>, name: str, resource: str, effect: str) {
+    if effect != "ask" && effect != "allow" && effect != "deny" { return }
+    let entry = std.json.object()
+    entry.push("action", .Str(name.clone()))
+    entry.push("resource", .Str(resource.clone()))
+    entry.push("effect", .Str(effect.clone()))
+    list.push(entry.finish())
+}
+
+priv fn add_rules(mut list: Vec<std.json.Value>, value: std.json.Value) {
+    if value.as_str() is .Some(effect) { add_rule(mut list, "*", "*", effect) }
+    if value.is_array() {
+        for i in 0..value.len() {
+            let item = value.at(i) ?? .Null
+            let .Some(name) = str_field(item, "action") else { continue }
+            let .Some(resource) = str_field(item, "resource") else { continue }
+            add_rule(mut list, name, resource, text(item, "effect"))
+        }
+    }
+    for k in names(value) {
+        let item = field(value, k)
+        if item.as_str() is .Some(effect) { add_rule(mut list, action_name(k), "*", effect) }
+        for resource in names(item) { add_rule(mut list, action_name(k), resource, text(item, resource)) }
+    }
+}
+
+priv fn rule_list(value: std.json.Value) -> std.json.Value {
+    let list: Vec<std.json.Value> = []
+    add_rules(mut list, value)
+    .List { items: list.items }
+}
+
+priv fn global_rules(mut list: Vec<std.json.Value>, config: std.json.Value) {
+    let tools = field(config, "tools")
+    for key in names(tools) {
+        if field(tools, key).as_bool() is .Some(enabled) { add_rule(mut list, action_name(key), "*", if enabled { "allow" } else { "deny" }) }
+    }
+    let legacy = field(config, "permission")
+    if !legacy.is_array() { add_rules(mut list, legacy) }
+    add_rules(mut list, field(config, "permissions"))
+}
+
+priv fn agent_color(raw: str) -> str {
+    let color = js_trim(raw)
+    if color.is_empty() { return color }
+    if color.len() != 7 || !color.starts_with("#") { return "#aaaaaa" }
+    for i in 1..7 { if !std.text.is_ascii_hexdigit(color.byte(i)) { return "#aaaaaa" } }
+    color
+}
+
+priv fn agent_request(raw: std.json.Value) -> std.json.Value {
+    let native = field(raw, "request")
+    let body = if field(raw, "options").is_object() { field(raw, "options") } else { std.json.object().finish() }
+    for k in ["temperature", "top_p"] { if field(raw, k).as_f64().is_some() { body = assign(body, k, field(raw, k)) } }
+    body = spread(body, if field(native, "body").is_object() { field(native, "body") } else { .Null })
+    let out = std.json.object()
+    let headers = field(native, "headers")
+    if headers.is_object() && headers.len() > 0 { out.push("headers", headers) }
+    if body.len() > 0 { out.push("body", body) }
+    out.finish()
+}
+
+priv fn agent_entity(raw: std.json.Value, body: str) -> std.json.Value {
+    let out = std.json.object()
+    if !body.is_empty() { out.push("system", .Str(body.clone())) }
+    else if (if str_field(raw, "system").is_some() { str_field(raw, "system") } else { str_field(raw, "prompt") }) is .Some(system) { out.push("system", .Str(system)) }
+    if str_field(raw, "description") is .Some(s) { out.push("description", .Str(s)) }
+    let model = model_name(field(raw, "model"), text(raw, "variant"))
+    if !model.is_empty() { out.push("model", .Str(model)) }
+    let mode = text(raw, "mode")
+    if mode == "primary" || mode == "subagent" || mode == "all" { out.push("mode", .Str(mode)) }
+    if field(raw, "hidden").is_bool() { out.push("hidden", field(raw, "hidden")) }
+    let color = agent_color(text(raw, "color"))
+    if !color.is_empty() { out.push("color", .Str(color)) }
+    for k in ["steps", "maxSteps"] {
+        if field(raw, k).is_number() {
+            out.push("steps", field(raw, k))
+            break
+        }
+    }
+    for k in ["disabled", "disable"] {
+        if field(raw, k).is_bool() {
+            out.push("disabled", field(raw, k))
+            break
+        }
+    }
+    let request = agent_request(raw)
+    if request.len() > 0 { out.push("request", request) }
+    if has(raw, "permissions") { out.push("permissions", rule_list(field(raw, "permissions"))) }
+    else if has(raw, "permission") {
+        let legacy = field(raw, "permission")
+        out.push("permissions", rule_list(if legacy.is_array() { .Null } else { legacy }))
+    }
+    out.finish()
+}
+
+priv fn agent_updated(entity: std.json.Value, patch: std.json.Value) -> std.json.Value {
+    let next = entity.clone()
+    for k in names(patch) {
+        let value = field(patch, k)
+        if k == "scope" { continue }
+        if k == "permission" || k == "permissions" {
+            let rules = rule_list(value)
+            next = if rules.len() == 0 { without(next, "permissions") } else { assign(next, "permissions", rules) }
+        } else if !value.is_null() {
+            next = assign(next, if k == "prompt" { "system" } else { k }, value)
+        } else if k == "variant" {
+            let model = text(next, "model")
+            if !model.is_empty() { next = assign(next, "model", .Str(model.split("#")[0].clone())) }
+        } else if k == "temperature" || k == "top_p" {
+            let request = field(next, "request")
+            if field(request, "body").is_object() {
+                next = assign(next, "request", assign(request, "body", without(field(request, "body"), k)))
+            }
+        } else { next = without(next, if k == "prompt" { "system" } else { k }) }
+    }
+    agent_entity(next, "")
+}
+
+priv fn command_entity(raw: std.json.Value, body: str) -> std.json.Value {
+    let out = std.json.object()
+    if !body.is_empty() { out.push("template", .Str(body.clone())) }
+    else if str_field(raw, "template") is .Some(s) { out.push("template", .Str(s)) }
+    for k in ["description", "agent"] { if str_field(raw, k) is .Some(s) { out.push(k, .Str(s)) } }
+    let model = model_name(field(raw, "model"), text(raw, "variant"))
+    if !model.is_empty() { out.push("model", .Str(model)) }
+    for k in ["subagent", "subtask"] {
+        if field(raw, k).is_bool() {
+            out.push("subagent", field(raw, k))
+            break
+        }
+    }
+    out.finish()
+}
+
+priv fn command_updated(entity: std.json.Value, patch: std.json.Value) -> std.json.Value {
+    let next = entity.clone()
+    for k in names(patch) {
+        let value = field(patch, k)
+        let key = if k == "subtask" { "subagent" } else { k }
+        if k == "scope" { continue }
+        if !value.is_null() { next = assign(next, key, value) }
+        else if k == "variant" {
+            let model = text(next, "model")
+            if !model.is_empty() { next = assign(next, "model", .Str(model.split("#")[0].clone())) }
+        } else { next = without(next, key) }
+    }
+    command_entity(next, "")
+}
+
+priv fn only(v: std.json.Value, keys: Vec<str>) -> bool {
+    for k in names(v) { if !keys.contains(k) { return false } }
+    true
+}

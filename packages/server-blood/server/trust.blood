@@ -41,11 +41,37 @@ priv struct Recorded {
 @derive(std.Json)
 priv struct TrustStore {
     pub version: u64 = 1,
-    pub repositories: Map<str, Recorded>,
     pub seeded: bool = false,
+    pub repositories: Map<str, Recorded>,
 }
 
+// The approvals. The projects already known when they are read for the first
+// time count as approved, so an update does not stop anybody's work.
 priv fn load_store(config: Access) -> Option<TrustStore> needs { std.sys.Fs, std.os.Libc } {
+    let .Some(store) = read_store(config) else { return .None }
+    if store.seeded || folder_fixed(config) { return .Some(store) }
+    for (_, path) in saved_projects(config) {
+        let .Some(report) = assess_folder(config, path) else { continue }
+        if report.scan.activation is .Some(key) { trust_add(mut store, report.scan.repository, key) }
+    }
+    store.seeded = true
+    let _ = save_store(config, store)
+    .Some(store)
+}
+
+priv fn trust_add(mut store: TrustStore, repository: str, print: str) {
+    let list: Vec<str> = [print.clone()]
+    for old in answers(store, repository).fingerprints { if old != print && list.len() < 100 { list.push(old.clone()) } }
+    let _ = store.repositories.put(repository.clone(), Recorded { fingerprints: list })
+}
+
+priv fn save_store(config: Access, store: TrustStore) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return false }
+    let text = std.json.format_pretty(std.json.encode(store)) ?? return false
+    occonfig.write_atomic("${config.profile.path}/opencode-trust.json", "$text\n", false)
+}
+
+priv fn read_store(config: Access) -> Option<TrustStore> needs { std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) { return .None }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow("${config.profile.path}/opencode-trust.json", 8388608) catch {
         std.sys.IoError { kind, .. } => {
@@ -185,9 +211,7 @@ priv fn trust_request(req: http.Request, config: Access) -> http.Response needs 
             else { ocprojects.approve(scan, shown, activation, old, []) }
         if changed is .Some(next) {
             let _ = store.repositories.put(scan.repository.clone(), Recorded { fingerprints: next.fingerprints.clone() })
-            if !valid_profile(config) { return problem(503, "Trust store unavailable") }
-            let data = std.json.encode(store)
-            std.sys.Fs.write_atomic("${config.profile.path}/opencode-trust.json", data) ?? return problem(500, "Trust update failed")
+            if !save_store(config, store) { return problem(500, "Trust update failed") }
         } else { status = 409 }
     }
     let result = ocprojects.evaluate(scan.location, .Some(scan.clone()), answers(store, scan.repository), [])
@@ -196,4 +220,18 @@ priv fn trust_request(req: http.Request, config: Access) -> http.Response needs 
     let fingerprint = if activation { std.json.encode(scan.activation) } else { std.json.encode(scan.opening) }
     let items = if activation { std.json.encode(report.activation_items) } else { std.json.encode(report.items) }
     json(status, "{$error\"directory\":${std.json.encode(path)},\"trusted\":$trusted,\"fingerprint\":$fingerprint,\"items\":$items}")
+}
+
+// The fingerprints an approval of this folder stands on.
+priv fn trust_prints(config: Access, server_name: str) -> Vec<str> needs { std.sys.Fs } {
+    let .Some(report) = assess_folder(config, config.root) else { return [] }
+    [report.scan.repository.clone(), report.scan.opening ?? "", report.disabled_fingerprints.get(server_name) ?? ""]
+}
+
+// A server saved in Settings of a trusted folder does not ask for trust again.
+priv fn trust_follow(config: Access, before: Vec<str>, after: Vec<str>) needs { std.sys.Fs, std.os.Libc } {
+    if after.len() != 3 || before == after { return }
+    let .Some(store) = load_store(config) else { return }
+    for print in [after[1].clone(), after[2].clone()] { if !print.is_empty() { trust_add(mut store, after[0], print) } }
+    let _ = save_store(config, store)
 }

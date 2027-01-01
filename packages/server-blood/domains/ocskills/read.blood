@@ -101,18 +101,9 @@ priv fn supporting(root: str, display: str, dir: str, mut files: Vec<File>, dept
     }
 }
 
-priv fn select(p: Paths, all: Vec<Root>, upstream: Upstream, name: str, sources: Sources) -> Option<Skill>
+priv fn select(all: Vec<Root>, name: str, sources: Sources) -> Option<Skill>
     needs { std.os.Libc } fails { ocfiles.Error }
 {
-    if upstream is .Answer(data) {
-        if data.is_array() {
-            for i in 0..data.len() {
-                if remote(p, all, data.at(i) ?? .Null) is .Some(skill) {
-                    if skill.name == name { return .Some(skill) }
-                }
-            }
-        }
-    }
     let disk = discover(all)?
     if disk.lookup(name) is .Some(s) { return .Some(s) }
     for candidate in [sources.projectMd.clone(), sources.claudeMd.clone(), sources.userMd.clone(),
@@ -138,43 +129,12 @@ priv fn locations(p: Paths, name: str) -> Sources needs { std.os.Libc } {
     }
 }
 
-/// Where a skill is on disk, for an adapter that changes it. root is the folder
-/// it was found under. A managed root is one of the standard skills folders.
-pub struct Place {
-    pub path: str
-    pub root: str
-    pub managed: bool = true
-}
-
-/// The place of a SKILL.md named by its path. .None: outside every authorized root.
-pub fn place(paths: Paths, path: str) -> Option<Place> needs { std.os.Libc } {
-    if !valid(paths) { return .None }
-    let .Some(root) = owner(roots(paths), path) else { return .None }
-    .Some(Place { path: path.clone(), root: root.path.clone(), managed: root.managed })
-}
-
-/// The skill that read() shows under this name. .None: there is none, or OpenCode carries it inside itself.
-pub fn find(paths: Paths, upstream: Upstream, name: str) -> Option<Place> needs { std.os.Libc } fails { ocfiles.Error } {
-    if !valid(paths) { fail .OutsideRoot }
-    let .Some(skill) = select(paths, roots(paths), upstream, name, locations(paths, name))? else { return .None }
-    if skill.path == "<built-in>" { return .None }
-    place(paths, skill.path)
-}
-
-priv fn load(p: Paths, upstream: Upstream, name: str, body: Option<str>, with_files: bool) -> Sources
+priv fn load(p: Paths, name: str, with_files: bool) -> Sources
     needs { std.os.Libc } fails { ocfiles.Error }
 {
     let all = roots(p)
     let sources = locations(p, name)
-    let .Some(skill) = select(p, all, upstream, name, sources)? else { return sources }
-    if skill.path == "<built-in>" {
-        sources.md = Markdown {
-            exists: true, name: name.clone(), scope: .Some(skill.scope.clone()), source: .Some(skill.source.clone())
-            description: .Str(skill.description.clone()), fields: ["description", "instructions"]
-            instructions: if skill.content.is_empty() { body.clone() ?? "" } else { skill.content.clone() }
-        }
-        return sources
-    }
+    let .Some(skill) = select(all, name, sources)? else { return sources }
     let .Some(root) = owner(all, skill.path) else { fail .OutsideRoot }
     let doc = match (try document(root.disk, real(root, skill.path))) {
         .Ok(value) => value,
@@ -225,7 +185,7 @@ priv fn read_error(reason: ocfiles.Error, file: bool) -> Reply {
     }
 }
 
-pub fn read(paths: Paths, upstream: Upstream, name: str, file: Option<str>, body: Option<str>) -> Reply
+pub fn read(paths: Paths, name: str, file: Option<str>) -> Reply
     needs { std.os.Libc }
 {
     if !valid(paths) { return error(400, "Invalid directory") }
@@ -233,7 +193,7 @@ pub fn read(paths: Paths, upstream: Upstream, name: str, file: Option<str>, body
     if file is .Some(path) {
         if !safe(path) { return error(400, "Invalid file path") }
     }
-    let sources = match (try load(paths, upstream, name, body, file.is_none())) {
+    let sources = match (try load(paths, name, file.is_none())) {
         .Ok(value) => value,
         .Err(reason) => return read_error(reason, file.is_some()),
     }

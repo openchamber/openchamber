@@ -4,13 +4,13 @@ namespace server
 // 1636 entry switch, 1637-1640 file read/create/update/delete, 1641 file switch,
 // 1642-1644 the list, entry and file for a paired machine.
 priv fn plugin_config_route(id: u32) -> bool { id >= 1630 && id <= 1644 }
-priv fn plugin_config_read(id: u32) -> bool { id == 1630 || id == 1631 || id == 1632 || id == 1637 || id >= 1642 }
 
 priv struct PluginConfig {
     layers: Vec<ocplugins.Layer> = []
-    files: Vec<AgentFile> = []
+    // Where a new plugin of the user goes.
     user: str = ""
-    local: str = ""
+    // How many of the first layers belong to OpenCode's own folder.
+    own: u64 = 1
     switches: ocplugins.Switches = ocplugins.Switches {}
 }
 
@@ -18,42 +18,33 @@ priv struct PluginConfig {
 // For an OpenCode it starts they live in the private profile, see plugin_switches.blood.
 priv fn plugin_config_switchable(config: Access) -> bool { config.supervised.is_none() }
 
-// A linked, foreign or unreadable file fails the request. It never reads as an absent layer.
-priv fn plugin_config_layer(mut src: PluginConfig, path: str, project: bool) -> Option<bool> needs { std.os.Libc, std.sys.Fs } {
-    for file in src.files { if file.path == path { return .Some(file.raw.is_some()) } }
-    let .Some(file) = agent_file(path) else { return .None }
-    let exists = file.raw.is_some()
-    let layer = ocplugins.Layer { path: path.clone(), project, exists }
-    if file.raw is .Some(raw) {
-        if occomposer.parse_config(raw) is .Some(doc) { layer.doc = doc.clone() } else { layer.invalid = true }
-    }
-    src.files.push(file.clone())
-    src.layers.push(layer)
-    .Some(exists)
+priv fn plugin_config_layer(layer: occonfig.Layer, project: bool) -> ocplugins.Layer {
+    ocplugins.Layer { path: layer.path.clone(), project, invalid: !layer.broken.is_empty(), doc: layer.config.clone() }
 }
 
-priv fn plugin_config_sources(config: Access, project: bool) -> Option<PluginConfig> needs { std.os.Libc, std.sys.Fs } {
-    let base = config.options.global_dirs[0]
-    let src = PluginConfig { user: "$base/opencode.json", local: ocdirlock.placed(config.root, ".opencode") ?? return .None }
-    let .Some(primary) = plugin_config_layer(mut src, src.user.clone(), false) else { return .None }
-    let .Some(other) = plugin_config_layer(mut src, "$base/opencode.jsonc", false) else { return .None }
-    if !primary && other { src.user = "$base/opencode.jsonc" }
-    if !config.options.config_path.is_empty() {
-        src.user = config.options.config_path.clone()
-        if plugin_config_layer(mut src, src.user.clone(), false).is_none() { return .None }
+// Every file that can name a plugin, in the order OpenCode reads them.
+priv fn plugin_config_sources(config: Access, project: bool) -> PluginConfig needs { std.os.Libc, std.sys.Fs } fails { occonfig.Failure } {
+    let paths = config_paths(config, project)
+    let found = occonfig.read_layers(paths)?
+    let src = PluginConfig { user: if found.custom.path.is_empty() { found.user.path.clone() } else { found.custom.path.clone() } }
+    let seen: Set<str> = Set.new()
+    for layer in [found.user.clone(), found.other.clone(), found.custom.clone()] {
+        if layer.path.is_empty() { continue }
+        src.layers.push(plugin_config_layer(layer, false))
+        let _ = seen.insert(occonfig.real(layer.path))
     }
-    // Parents of the opened folder are outside this server's authority.
-    if project && config.root != base {
-        for dir in [config.root.clone(), src.local.clone()] {
-            if dir == base { continue }
-            for name in ["opencode.json", "opencode.jsonc"] {
-                if plugin_config_layer(mut src, "$dir/$name", true).is_none() { return .None }
-            }
-        }
+    let own: Vec<str> = []
+    for name in ["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"] { own.push("${paths.directory}/$name") }
+    for path in occonfig.folder_files(paths) {
+        if !seen.contains(occonfig.real(path)) { src.layers.push(plugin_config_layer(occonfig.read_layer(path)?, own.contains(path))) }
     }
     if plugin_config_switchable(config) {
-        let own: Vec<ocplugins.Layer> = [src.layers[0].clone(), src.layers[1].clone()]
-        src.switches = ocplugins.switches(own, if config.options.config_path.is_empty() { own } else { src.layers })
+        let user: Vec<ocplugins.Layer> = [src.layers[0].clone()]
+        if !found.other.path.is_empty() {
+            src.own = 2
+            user.push(src.layers[1].clone())
+        }
+        src.switches = ocplugins.switches(user, if paths.custom.is_empty() { user } else { src.layers })
         if config.managed {
             // Only the server's own list decides here, not the user's files.
             let own_list = switch_list(config)
@@ -62,7 +53,7 @@ priv fn plugin_config_sources(config: Access, project: bool) -> Option<PluginCon
             if own_list is .Some(list) { src.switches.denied = list.disabled.clone() }
         }
     }
-    .Some(src)
+    src
 }
 
 priv fn plugin_config_state(move out: std.json.Value, resource: Option<str>, switches: ocplugins.Switches) -> std.json.Value {
@@ -94,19 +85,16 @@ priv fn plugin_config_entry(entry: ocplugins.Entry, config: Access, paired: bool
     plugin_config_state(out.finish(), ocplugins.resource(spec, entry.path, config.options.home), switches)
 }
 
-priv fn plugin_config_dir(config: Access, project: bool, folder: str) -> Option<str> needs { std.os.Libc } {
-    if project { return try ocdirlock.placed(config.root, ".opencode/$folder") }
-    try ocdirlock.placed(config.options.global_dirs[0], folder)
+priv fn plugin_config_dir(config: Access, project: bool, folder: str) -> str {
+    if project { "${config.root}/.opencode/$folder" } else { "${entity_config_dir(config)}/$folder" }
 }
 
 priv fn plugin_config_files(config: Access, project: bool, switches: ocplugins.Switches) -> Option<Vec<str>> needs { std.os.Libc, std.sys.Fs } {
     let rows: Vec<str> = []
     for folder in ["plugins", "plugin"] {
-        let .Some(dir) = plugin_config_dir(config, project, folder) else { return .None }
-        if !agent_parent("$dir/x") { return .None }
-        if !(std.sys.Fs.exists(dir) ?? return .None) { continue }
+        let dir = plugin_config_dir(config, project, folder)
+        if !occonfig.exists(dir) { continue }
         let found = std.sys.Fs.list(dir) ?? return .None
-        if found.len() > 4096 { return .None }
         for item in found {
             let name = item.name
             if name.starts_with(".") || name.contains("..") { continue }
@@ -138,27 +126,31 @@ priv fn plugin_config_error(e: ocplugins.Error) -> http.Response {
     json(400, "{\"error\":${std.json.encode(e.message)},\"code\":${std.json.encode(e.code)}}")
 }
 
-priv fn plugin_config_registry(req: http.Request, config: Access, project: bool) -> http.Response needs { std.os.Libc, std.sys.Fs } {
-    let query = std.text.from_utf8_slice(req.query()) ?? return problem(400, "Invalid query")
-    let pairs = request_query(query) ?? return problem(400, "Invalid query")
-    let exact: Vec<str> = []
-    let packed: Vec<str> = []
-    for (key, value) in pairs {
-        if key == "spec" { exact.push(value.clone()) }
-        if key == "specs" {
+// What the page shows beside each plugin: whether its files are there, and the newest version in the npm registry.
+priv fn plugin_config_registry(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, project: bool) -> http.Response
+    needs { std.tasks.Tasks, FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    let asked = query_values(req, "spec")
+    if asked.is_empty() {
+        for value in query_values(req, "specs") {
             for part in value.split(",") {
                 let text = ""
                 std.enc.push_percent_decode(mut text, part) catch { std.Malformed { .. } => { text = part.clone() } }
-                if !text.is_empty() { packed.push(text) }
+                if !text.is_empty() { asked.push(text) }
             }
         }
     }
     let specs: Vec<str> = []
     let seen = Set.new<str>()
-    for spec in if exact.is_empty() { packed } else { exact } { if seen.insert(spec.clone()) { specs.push(spec.clone()) } }
+    for spec in asked { if seen.insert(spec.clone()) { specs.push(spec.clone()) } }
     if specs.len() > 100 { return problem(400, "too many specs") }
     let configured: Vec<ocplugins.Entry> = []
-    if plugin_config_sources(config, project) is .Some(src) { configured = ocplugins.entries(src.layers) }
+    if (try plugin_config_sources(config, project)) is .Ok(src) { configured = ocplugins.entries(src.layers) }
+    let packages: Vec<str> = []
+    for spec in specs {
+        if ocplugins.kind(spec) != "npm" { continue }
+        if ocplugins.npm_name(spec) is .Some(name) { if !packages.contains(name) { packages.push(name) } }
+    }
+    let infos = npm_infos(config, pages, packages, query_values(req, "refresh") == ["true"])
     let rows: Vec<str> = []
     for spec in specs {
         let kind = ocplugins.kind(spec)
@@ -178,7 +170,7 @@ priv fn plugin_config_registry(req: http.Request, config: Access, project: bool)
             let missing = ""
             let closed = ""
             for path in paths {
-                if plugin_config_local(path) && !(std.sys.Fs.exists(plugin_config_real(path)) ?? false) { if missing.is_empty() { missing = path.clone() } }
+                if plugin_config_local(path) && !occonfig.exists(path) { if missing.is_empty() { missing = path.clone() } }
                 else if !plugin_config_local(path) || !plugin_config_readable(path) { if closed.is_empty() { closed = path.clone() } }
             }
             out.push("kind", .Str(if !missing.is_empty() { "path-missing" } else if !closed.is_empty() { "path-unreadable" } else { "path-ok" }))
@@ -187,65 +179,61 @@ priv fn plugin_config_registry(req: http.Request, config: Access, project: bool)
         } else if kind == "git" {
             out.push("kind", .Str("git-ok"))
             out.push("spec", .Str(spec.clone()))
+        } else if ocplugins.npm_name(spec) is .Some(name) {
+            let info = infos[packages.find_index({ one => one == name }) ?? 0].clone()
+            plugin_config_npm(mut out, spec, name, info)
         } else {
-            let valid = ocplugins.npm_name(spec).is_some()
-            out.push("kind", .Str(if valid { "npm-network" } else { "npm-malformed" }))
+            out.push("kind", .Str("npm-malformed"))
             out.push("spec", .Str(spec.clone()))
-            out.push("error", .Str(if valid { "This server cannot query the npm registry" } else { "Spec syntax is malformed" }))
+            out.push("error", .Str("Spec syntax is malformed"))
         }
         rows.push(out.finish().encode())
     }
     json(200, "{\"results\":[${std.text.join(rows, ",")}]}")
 }
 
+priv fn plugin_config_npm(mut out: std.json.ObjectBuilder, spec: str, name: str, info: NpmInfo) {
+    let version = if spec.len() > name.len() { spec[name.len() + 1..spec.len()].clone() } else { "" }
+    let exact = ocplugins.exact_version(version)
+    let gone = info.status == 200 && exact && !info.versions.contains(version)
+    out.push("kind", .Str(if info.status == 404 { "npm-missing-package" } else if info.status != 200 { "npm-network" } else if gone { "npm-missing-version" } else { "npm-ok" }))
+    out.push("spec", .Str(spec.clone()))
+    if info.status == 200 || info.status == 404 { out.push("name", .Str(name.clone())) }
+    if info.status != 200 {
+        out.push("error", .Str(info.error.clone()))
+        return
+    }
+    out.push("currentVersion", if version.is_empty() { .Null } else { .Str(version.clone()) })
+    out.push("latestVersion", info.latest)
+    out.push("versions", std.json.Value.parse(std.json.encode(info.versions)) ?? .Null)
+    if !gone { out.push("hasUpdate", .Bool(exact && info.latest != .Str(version))) }
+}
+
 priv fn plugin_config_done(message: str) -> http.Response {
     json(200, "{\"success\":true,\"message\":${std.json.encode(message)}}")
 }
 
-// The previous document is kept beside the file unless it holds credentials.
-priv fn plugin_config_backup(before: AgentFile) -> Option<AgentEdit> needs { std.os.Libc, std.sys.Fs } {
-    let .Some(raw) = before.raw else { return .None }
-    let .Some(doc) = occomposer.parse_config(raw) else { return .None }
-    if ocmcp.has_config_secrets(doc) { return .None }
-    let .Some(old) = agent_file("${before.path}.openchamber.backup") else { return .None }
-    .Some(AgentEdit { before: old, after: .Some(raw.clone()) })
-}
-
-priv fn plugin_config_save(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    src: PluginConfig, edit: ocplugins.Edit) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
-    for file in src.files {
-        if file.path != edit.path { continue }
-        if file.raw.is_some() && (file.mode & 0o200) == 0 { return false }
-        let .Some(next) = occomposer.edit_config(file.raw ?? "", edit.doc) else { return false }
-        return agent_publish(config, meta, pages, AgentEdit { before: file.clone(), after: .Some(next.clone()) }, plugin_config_backup(file))
-    }
-    false
-}
-
-priv fn plugin_config_entry_write(req: http.Request, meta: http.RequestMeta, config: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, project: bool, id: str, body: std.json.Value) -> http.Response
-    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { ocplugins.Error } {
-    let route = req.route_id
-    let failed = problem(500, if route == 1633 { "Failed to create plugin entry" }
-        else if route == 1634 { "Failed to update plugin entry" } else { "Failed to delete plugin entry" })
-    let .Some(src) = plugin_config_sources(config, project) else { return failed }
+priv fn plugin_config_entry_write(route: u32, config: Access, project: bool, paired: bool, id: str, body: std.json.Value) -> http.Response
+    needs { std.os.Libc, std.sys.Fs } fails { ocplugins.Error, occonfig.Failure } {
+    let src = plugin_config_sources(config, project)?
     let edit = if route == 1633 {
-        let path = if ocplugins.project_scope(body.get("scope") ?? .Null, project) ?? false {
-            "${src.local}/opencode.json"
-        } else { src.user.clone() }
-        let target = ocplugins.Layer { path: path.clone() }
-        for layer in src.layers { if layer.path == path { target = layer.clone() } }
-        ocplugins.create(src.layers, target, body, project)?
-    } else if route == 1634 { ocplugins.update(src.layers, id, body, project)? }
-    else { ocplugins.remove(src.layers, id, project)? }
-    if !plugin_config_save(config, meta, pages, src, edit) { return failed }
+        let asked = ocplugins.wanted(src.layers, body, project)?
+        let target = ocplugins.Layer { path: src.user.clone() }
+        if asked.project {
+            occonfig.make_dirs("${config.root}/.opencode")?
+            target = ocplugins.Layer { path: "${config.root}/.opencode/opencode.json", project: true }
+            target.doc = occonfig.read_config(target.path)?
+        } else { for layer in src.layers { if layer.path == src.user { target = layer.clone() } } }
+        ocplugins.create(target, asked.name, body)?
+    } else if route == 1634 { ocplugins.update(src.layers, id, body, paired)? }
+    else { ocplugins.remove(src.layers, id)? }
+    occonfig.write_config(edit.path, edit.doc)?
     plugin_config_done(if route == 1633 { "Plugin entry created." } else if route == 1634 { "Plugin entry updated." } else { "Plugin entry deleted." })
 }
 
-priv fn plugin_config_file(req: http.Request, meta: http.RequestMeta, config: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, project: bool, id: str, body: std.json.Value) -> http.Response
-    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { ocplugins.Error } {
-    let route = req.route_id
+// The old server sent a file as it was and followed links.
+priv fn plugin_config_file(route: u32, config: Access, project: bool, id: str, body: std.json.Value) -> http.Response
+    needs { std.os.Libc, std.sys.Fs } fails { ocplugins.Error, occonfig.Failure } {
     let target = ocplugins.Named { project: false, name: "" }
     if route == 1638 {
         let name = (body.get("fileName") ?? .Null).as_str() ?? ""
@@ -256,34 +244,32 @@ priv fn plugin_config_file(req: http.Request, meta: http.RequestMeta, config: Ac
         }
         target = ocplugins.Named { project: ocplugins.project_scope(body.get("scope") ?? .Null, project)?, name }
     } else {
-        target = ocplugins.scoped(ocplugins.decode_id(id)?.value, project)?
+        target = ocplugins.scoped(ocplugins.decode_id(id)?.value, true)?
         if !ocplugins.existing_name(target.name) {
             fail ocplugins.Error { status: 400, message: "Plugin file name is invalid", code: "INVALID_FILENAME" }
         }
+        if target.project && !project { fail ocplugins.Error { status: 400, message: "Project scope requires working directory", code: "INVALID_SCOPE" } }
     }
-    let .Some(folder) = plugin_config_dir(config, target.project, "plugins") else { return problem(500, "Failed to read plugin folder") }
-    let .Some(before) = agent_file("$folder/${target.name}") else {
-        return problem(403, "Linked plugin files can only be edited on disk")
+    let folder = plugin_config_dir(config, target.project, "plugins")
+    let path = "$folder/${target.name}"
+    let there = occonfig.exists(path)
+    if route == 1638 && there { return problem(409, "Plugin file \"${target.name}\" already exists") }
+    if route == 1640 && !there { return problem(404, "Plugin file \"${target.name}\" not found") }
+    if route != 1638 && !there { return problem(404, "Plugin file not found") }
+    if route == 1640 {
+        occonfig.remove(path)?
+        return plugin_config_done("Plugin file deleted.")
     }
+    let raw = if route == 1638 { "" } else { occonfig.read_open(path)? }
     if route == 1637 {
-        let .Some(raw) = before.raw else { return problem(404, "Plugin file not found") }
         let scope = ocplugins.scope_name(target.project)
         return json(200, "{\"fileName\":${std.json.encode(target.name)},\"scope\":\"$scope\",\"content\":${std.json.encode(raw)}}")
     }
-    if route == 1638 && before.raw.is_some() { return problem(409, "Plugin file \"${target.name}\" already exists") }
-    if route == 1639 && before.raw.is_none() { return problem(404, "Plugin file not found") }
-    if route == 1640 && before.raw.is_none() { return problem(404, "Plugin file \"${target.name}\" not found") }
-    let failed = problem(500, if route == 1638 { "Failed to create plugin file" }
-        else if route == 1639 { "Failed to update plugin file" } else { "Failed to delete plugin file" })
-    let after: Option<str> = .None
-    if route != 1640 {
-        let content = body.get("content") ?? .Null
-        if !content.is_null() && !content.is_str() { return failed }
-        after = .Some(content.as_str() ?? "")
-        if before.raw.is_some() && (before.mode & 0o200) == 0 { return failed }
-    }
-    if !agent_publish(config, meta, pages, AgentEdit { before, after }, .None) { return failed }
-    plugin_config_done(if route == 1638 { "Plugin file created." } else if route == 1639 { "Plugin file updated." } else { "Plugin file deleted." })
+    occonfig.make_dirs(folder)?
+    let content = body.get("content") ?? .Null
+    if !content.is_null() && !content.is_str() { fail occonfig.Failure { message: "Plugin file content must be text or bytes" } }
+    occonfig.write_prompt(path, content.as_str() ?? "")?
+    plugin_config_done(if route == 1638 { "Plugin file created." } else { "Plugin file updated." })
 }
 
 priv fn plugin_config_listed(dir: str, name: str) -> bool needs { std.sys.Fs } {
@@ -294,7 +280,7 @@ priv fn plugin_config_listed(dir: str, name: str) -> bool needs { std.sys.Fs } {
 
 // The policy name of a plugin file or folder. A missing file can still be switched, a missing folder cannot.
 priv fn plugin_config_target(id: ocplugins.Id, config: Access, project: bool) -> str needs { std.os.Libc, std.sys.Fs } fails { ocplugins.Error } {
-    let target = ocplugins.scoped(id.value, project)?
+    let target = ocplugins.scoped(id.value, true)?
     let name = target.name
     let folder = id.prefix == "package" || id.prefix == "legacyPackage"
     if !folder && !ocplugins.existing_name(name) {
@@ -303,11 +289,10 @@ priv fn plugin_config_target(id: ocplugins.Id, config: Access, project: bool) ->
     if folder && (name.is_empty() || name.contains("..") || name.contains("/") || name.contains("\\") || name.contains("\0")) {
         fail ocplugins.Error { status: 400, message: "Plugin package name is invalid", code: "INVALID_FILENAME" }
     }
-    let .Some(dir) = plugin_config_dir(config, target.project, if id.prefix.starts_with("legacy") { "plugin" } else { "plugins" }) else {
-        fail ocplugins.Error { status: 500, message: "Failed to read plugin folder" }
-    }
+    let dir = plugin_config_dir(config, target.project, if id.prefix.starts_with("legacy") { "plugin" } else { "plugins" })
     let path = "$dir/$name"
-    let there = std.sys.Fs.exists(path) ?? false
+    if target.project && !project { fail ocplugins.Error { status: 400, message: "Project scope requires working directory", code: "INVALID_SCOPE" } }
+    let there = occonfig.exists(path)
     // Windows finds a plugin by another case or an 8.3 alias too. OpenCode would not apply a rule with that name.
     let foreign = there && (std.os.target() is .Windows) && !plugin_config_listed(dir, name)
     if (folder && !there) || foreign {
@@ -318,7 +303,7 @@ priv fn plugin_config_target(id: ocplugins.Id, config: Access, project: bool) ->
 
 priv fn plugin_config_switch(id: str, body: std.json.Value, file: bool, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, project: bool) -> http.Response
-    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { ocplugins.Error } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { ocplugins.Error, occonfig.Failure } {
     let decoded = ocplugins.decode_id(id)?
     let prefix = decoded.prefix
     let files: Vec<str> = ["file", "package", "legacyPackage", "legacy"]
@@ -332,9 +317,9 @@ priv fn plugin_config_switch(id: str, body: std.json.Value, file: bool, meta: ht
     }
     let enabled = (body.get("enabled") ?? .Null) == .Bool(true)
     let failed = problem(500, "Failed to change plugin state")
-    let .Some(src) = plugin_config_sources(config, project) else { return failed }
+    let src = plugin_config_sources(config, project)?
     let resource = if file { plugin_config_target(decoded, config, project)? }
-        else { ocplugins.entry_resource(src.layers, id, project, config.options.home)? }
+        else { ocplugins.entry_resource(src.layers, id, config.options.home)? }
     if !enabled && ocplugins.overridden(resource, src.switches.ahead) {
         return json(409, r#"{"error":"A rule in the OpenCode config allows this plugin, so OpenChamber cannot switch it off","code":"SWITCH_OVERRIDDEN"}"#)
     }
@@ -346,10 +331,9 @@ priv fn plugin_config_switch(id: str, body: std.json.Value, file: bool, meta: ht
         if !switch_refresh(config) { restart = r#","requiresReload":false,"requiresManualRestart":true"# }
     // Switching on clears both user files. Switching off writes the one that is read first.
     } else if enabled || !src.switches.denied.contains(resource) {
-        for i in 0..2 {
-            if !enabled && i != (if !src.layers[0].exists && src.layers[1].exists { 1 } else { 0 }) { continue }
+        for i in 0..(if enabled { src.own } else { 1 }) {
             let .Some(edit) = ocplugins.switched(src.layers[i], resource, enabled) else { continue }
-            if !plugin_config_save(config, meta, pages, src, edit) { return failed }
+            occonfig.write_config(edit.path, edit.doc)?
             changed = true
         }
     }
@@ -357,81 +341,73 @@ priv fn plugin_config_switch(id: str, body: std.json.Value, file: bool, meta: ht
     json(200, "{\"success\":true,\"message\":\"Plugin $word.\",\"enabled\":$enabled,\"resource\":${std.json.encode(resource)},\"changed\":$changed$restart}")
 }
 
+priv fn plugin_config_failed(route: u32) -> str {
+    match route {
+        1630 | 1642 => "Failed to list plugins",
+        1632 | 1643 => "Failed to get plugin entry",
+        1633 => "Failed to create plugin entry",
+        1634 => "Failed to update plugin entry",
+        1635 => "Failed to delete plugin entry",
+        1636 | 1641 => "Failed to change plugin state",
+        1638 => "Failed to create plugin file",
+        1639 => "Failed to update plugin file",
+        1640 => "Failed to delete plugin file",
+        _ => "Failed to read plugin file",
+    }
+}
+
 priv fn plugin_config_reply(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, project: bool, paired: bool, id: str, body: std.json.Value) -> http.Response
-    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { ocplugins.Error } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { ocplugins.Error, occonfig.Failure } {
     let route = req.route_id
+    // A list for a machine leaves out what means something only here.
+    let hidden = paired || route >= 1642
     if route == 1630 || route == 1642 {
-        let failed = problem(500, "Failed to list plugins")
-        let .Some(src) = plugin_config_sources(config, project) else { return failed }
+        let src = plugin_config_sources(config, project)?
         let rows: Vec<str> = []
         for entry in ocplugins.entries(src.layers) {
-            if !paired || ocplugins.portable(entry.item.spec) { rows.push(plugin_config_entry(entry, config, paired, src.switches).encode()) }
+            if !hidden || ocplugins.portable(entry.item.spec) { rows.push(plugin_config_entry(entry, config, hidden, src.switches).encode()) }
         }
-        let .Some(files) = plugin_config_files(config, false, src.switches) else { return failed }
+        let .Some(files) = plugin_config_files(config, false, src.switches) else { return problem(500, plugin_config_failed(route)) }
         if project {
-            let .Some(more) = plugin_config_files(config, true, src.switches) else { return failed }
+            let .Some(more) = plugin_config_files(config, true, src.switches) else { return problem(500, plugin_config_failed(route)) }
             for row in more { files.push(row.clone()) }
         }
         return json(200, "{\"entries\":[${std.text.join(rows, ",")}],\"files\":[${std.text.join(files, ",")}]}")
     }
-    if route == 1631 { return plugin_config_registry(req, config, project) }
     if route == 1636 || route == 1641 { return plugin_config_switch(id, body, route == 1641, meta, config, pages, project)? }
-    if route == 1637 || route == 1644 {
-        if paired { return problem(403, "Open plugin source on the machine that stores it.") }
-    }
-    if route == 1633 { return plugin_config_entry_write(req, meta, config, pages, project, id, body)? }
-    if route == 1638 { return plugin_config_file(req, meta, config, pages, project, id, body)? }
+    if route == 1633 { return plugin_config_entry_write(route, config, project, paired, id, body)? }
+    if route == 1638 { return plugin_config_file(route, config, project, id, body)? }
     let prefix = ocplugins.decode_id(id)?.prefix
     if route >= 1637 && route <= 1640 {
         if prefix != "file" { return problem(404, "Plugin file not found") }
-        return plugin_config_file(req, meta, config, pages, project, id, body)?
+        return plugin_config_file(route, config, project, id, body)?
     }
     if prefix != "config" { return problem(404, "Plugin entry not found") }
-    if route == 1634 || route == 1635 { return plugin_config_entry_write(req, meta, config, pages, project, id, body)? }
-    let .Some(src) = plugin_config_sources(config, project) else { return problem(500, "Failed to get plugin entry") }
+    if route == 1634 || route == 1635 { return plugin_config_entry_write(route, config, project, paired, id, body)? }
+    let src = plugin_config_sources(config, project)?
     for entry in ocplugins.entries(src.layers) {
-        if entry.id == id && (!paired || ocplugins.portable(entry.item.spec)) {
-            return json(200, plugin_config_entry(entry, config, paired, src.switches).encode())
+        if entry.id == id && (!hidden || ocplugins.portable(entry.item.spec)) {
+            return json(200, plugin_config_entry(entry, config, hidden, src.switches).encode())
         }
     }
     problem(404, "Plugin entry not found")
 }
 
 priv fn plugin_config_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    -> http.Response needs { std.tasks.Tasks, FetchNative, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns,
+        occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    let changing = !plugin_config_read(req.route_id)
-    let access = call_access(req, config)
-    if access.authority is .Denied { return problem(401, "Unauthorized") }
-    let paired = access.authority is .Hub(_)
-    if paired && (changing || req.route_id == 1631) { return problem(403, "Owner access required") }
-    let body = std.json.object().finish()
-    if changing {
-        let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
-        if env.policy().enterpriseMode {
-            return json(403, r#"{"error":"Configuration changes are disabled","code":"enterprise_mode"}"#)
-        }
-        if !req.body_bytes().is_empty() {
-            if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-                return problem(415, "Expected application/json")
-            }
-            body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-            if !body.is_object() { return problem(400, "Invalid plugin configuration") }
-        }
-    }
+    let route = req.route_id
+    let paired = call_access(req, config).authority is .Hub(_)
+    if route == 1644 || (route == 1637 && paired) { return problem(403, "Open plugin source on the machine that stores it.") }
     let id = ""
-    std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "Invalid plugin id")
+    std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return web_broken(400)
+    let body = if req.body_bytes().is_empty() { std.json.Value.Null } else { request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null) }
     let found = settings_folder(req, config) catch { FolderWrong { why } => return problem(400, why) }
-    let config = move found.config
-    let project = found.named
-    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
-    let reply = plugin_config_reply(req, meta, config, pages, project, paired || req.route_id >= 1642, id, body) catch {
+    if route == 1631 { return plugin_config_registry(req, found.config, pages, found.named) }
+    plugin_config_reply(req, meta, found.config, pages, found.named, paired, id, body) catch {
         ocplugins.Error { status, message, code } => plugin_config_error(ocplugins.Error { status, message, code }),
+        occonfig.Failure { .. } => problem(500, plugin_config_failed(route)),
     }
-    if !changing {
-        if !call_live(pages, meta) || (paired && hub(req, config).is_none()) { return problem(401, "Unauthorized") }
-        if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-    }
-    move reply
 }

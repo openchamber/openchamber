@@ -287,7 +287,8 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 // Addresses whose handler reads its body the way express.json gave it. A group
 // joins once its handlers were compared: some refuse a body they do not expect.
 priv fn web_json(route: u32) -> bool {
-    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775
+    route == 851 || route == 1653 || route == 1673 || route == 1674 || route == 1677 || route == 151 || route == 1773 || route == 1775 ||
+        entity_route(route) || skill_write_route(route) || config_switch_route(route) || plugin_config_route(route)
 }
 
 priv fn web_json_typed(kind: str) -> bool { kind.split(";")[0].trim().eq_ignore_ascii_case("application/json") }
@@ -351,17 +352,40 @@ priv fn web_broken(status: u16) -> http.Response {
         body: .Text("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>${http.reason(status)}</pre>\n</body>\n</html>\n") }
 }
 
+// express.urlencoded for plain names. Nested ones, a[b]=c, stay names.
+priv fn web_form(req: http.Request) -> str {
+    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/x-www-form-urlencoded") { return "null" }
+    let fields = std.json.object().finish()
+    for part in std.text.from_utf8_lossy(req.body_bytes()).split("&") {
+        if part.is_empty() { continue }
+        let at = part.find("=") ?? part.len()
+        let value: std.json.Value = .Str(if at < part.len() { query_text(part[at + 1..part.len()]) } else { "" })
+        let name = query_text(part[0..at])
+        let old = occonfig.field(fields, name)
+        if !old.is_null() {
+            let list: Vec<std.json.Value> = []
+            if old.is_array() { for i in 0..old.len() { list.push(old.at(i) ?? .Null) } } else { list.push(old) }
+            list.push(value)
+            value = .List { items: list.items }
+        }
+        fields = occonfig.assign(fields, name, value)
+    }
+    fields.encode()
+}
+
 // Gives the handler what express.json would: no byte order mark, every key
 // once. The settings save treats a missing body as {}, the others let their
 // schema refuse it. Broken JSON never reaches a handler.
 priv fn web_body(mut req: http.Request) -> Option<http.Response> {
     if !web_json(req.route_id) { return .None }
     if !web_json_typed(req.header("content-type") ?? "") {
-        web_put_body(mut req, if req.route_id == 851 { "{}" } else { "null" })
+        web_put_body(mut req, if req.route_id == 851 { "{}" } else { web_form(req) })
         return .None
     }
     if req.body_bytes().is_empty() {
-        web_put_body(mut req, "{}")
+        // body-parser leaves a request that announces no body without one.
+        let none = req.route_id != 851 && req.header("content-length").is_none() && req.header("transfer-encoding").is_none()
+        web_put_body(mut req, if none { "null" } else { "{}" })
         return .None
     }
     let bytes = req.body_bytes()

@@ -1,0 +1,127 @@
+namespace occonfig
+
+// Port of commands.ts.
+priv fn command_in(folders: Vec<str>, first: str, name: str) -> Spot needs { std.sys.Fs } {
+    for folder in folders {
+        for dir in ["commands", "command"] {
+            let path = std.path.join(folder, "$dir/$name.md")
+            if exists(path) { return Spot { path, here: true } }
+        }
+    }
+    Spot { path: std.path.join(first, "commands/$name.md") }
+}
+
+priv fn project_command(p: Paths, name: str) -> Spot needs { std.sys.Fs } {
+    if p.directory.is_empty() { return Spot {} }
+    let folders: Vec<str> = []
+    for folder in ancestors(p.directory, worktree_of(p.directory)) { folders.push(std.path.join(folder, ".opencode")) }
+    command_in(folders, std.path.join(p.directory, ".opencode"), name)
+}
+
+priv fn user_command(p: Paths, name: str) -> Spot needs { std.sys.Fs } { command_in([p.config.clone()], p.config, name) }
+
+priv fn written_command(path: str, scope: str) -> Defined needs { std.sys.Fs } fails { Failure } {
+    let md = read_markdown(read_open(path)?)
+    Defined {
+        source: "md", scope: scope.clone(), path: path.clone(), config: command_entity(md.fields, md.body),
+        legacy: !only(md.fields, ["template", "description", "agent", "model", "subagent"]),
+    }
+}
+
+priv fn command_config(p: Paths, name: str) -> Defined needs { std.sys.Fs } fails { Failure } {
+    let project = project_command(p, name)
+    if project.here { return written_command(project.path, "project")? }
+    let user = user_command(p, name)
+    if user.here { return written_command(user.path, "user")? }
+    let layers = read_layers(p)?
+    let .Some(entry) = find_entry(layers, "commands", name)? else { return Defined { config: std.json.object().finish() } }
+    Defined { source: "json", scope: scope_of(layers, entry.path), path: entry.path.clone(), legacy: entry.legacy, config: command_entity(entry.value, ""), entry }
+}
+
+priv fn command_row(p: Paths, name: str) -> std.json.Value needs { std.sys.Fs } fails { Failure } {
+    let out = std.json.object()
+    push_defined(mut out, command_config(p, name)?)
+    out.finish()
+}
+
+pub fn command_reply(p: Paths, name: str) -> Reply needs { std.sys.Fs } fails { Failure } { Reply { json: command_row(p, name)?.encode() } }
+
+pub fn command_configs(p: Paths, wanted: Vec<str>) -> Reply needs { std.sys.Fs } {
+    if wanted.len() > 500 { return said(400, "Too many commands") }
+    for name in wanted { if !safe_name(name) { return said(400, "Invalid name") } }
+    let rows: Vec<std.json.Value> = []
+    for name in wanted {
+        let entry = command_row(p, name) ?? continue
+        let row = std.json.object()
+        row.push("name", .Str(name.clone()))
+        row.push("entry", entry)
+        rows.push(row.finish())
+    }
+    let out = std.json.object()
+    out.push("commands", .List { items: rows.items })
+    Reply { json: out.finish().encode() }
+}
+
+pub fn command_sources(p: Paths, name: str) -> Reply needs { std.sys.Fs } fails { Failure } {
+    let project = project_command(p, name)
+    let user = user_command(p, name)
+    let layers = read_layers(p)?
+    let entry = find_entry(layers, "commands", name)?
+    let md = if project.here { written_command(project.path, "project")? } else if user.here { written_command(user.path, "user")? } else { Defined { config: .Null } }
+    let fields = if entry is .Some(found) { command_entity(found.value, "") } else { std.json.Value.Null }
+    sources_reply(name, project, user, md, layers, entry, fields)
+}
+
+priv fn write_command(path: str, entity: std.json.Value) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let canonical = command_entity(entity, "")
+    write_note(path, without(canonical, "template"), text(canonical, "template"))?
+}
+
+pub fn create_command(p: Paths, name: str, body: std.json.Value, in_project: bool) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    ensure_dirs(p.config)?
+    let project = project_command(p, name)
+    let user = user_command(p, name)
+    if project.here { fail Failure { message: "Command $name already exists as project-level .md file" } }
+    if user.here { fail Failure { message: "Command $name already exists as user-level .md file" } }
+    if find_entry(read_layers(p)?, "commands", name)?.is_some() { fail Failure { message: "Command $name already exists in opencode.json" } }
+    let path = if in_project { project.path } else { user.path }
+    write_command(path, without(body, "scope"))?
+    done("Command $name created successfully.", placed("", if in_project { "project" } else { "user" }, path))
+}
+
+pub fn update_command(p: Paths, name: str, patch: std.json.Value) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    ensure_dirs(p.config)?
+    let now = command_config(p, name)?
+    let entity = command_updated(now.config, patch)
+    let verdict = "Command $name updated successfully."
+    if now.source == "json" {
+        let raw = text(now.entry.value, "template")
+        let file = prompt_file(raw, p.config)
+        if !file.is_empty() {
+            if field(entity, "template") != field(now.config, "template") { write_prompt(file, text(entity, "template"))? }
+            entity = assign(entity, "template", .Str(raw))
+        }
+        write_config(now.path, write_entry(now.entry.config, "commands", name, entity))?
+        return done(verdict, placed("json", now.scope, now.path))
+    }
+    let path = if now.source == "md" { now.path.clone() } else { user_command(p, name).path }
+    write_command(path, entity)?
+    done(verdict, placed("md", if now.source == "md" { now.scope } else { "user" }, path))
+}
+
+pub fn delete_command(p: Paths, name: str) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let deleted = false
+    for place in [project_command(p, name), user_command(p, name)] {
+        if !place.here { continue }
+        remove(place.path)?
+        deleted = true
+    }
+    if find_entry(read_layers(p)?, "commands", name)? is .Some(entry) {
+        if delete_entry(entry.config, "commands", name) is .Some(config) {
+            write_config(entry.path, config)?
+            deleted = true
+        }
+    }
+    if !deleted { fail Failure { message: "Command \"$name\" not found" } }
+    done("Command $name deleted successfully.", .Null)
+}

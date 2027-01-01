@@ -177,7 +177,7 @@ priv fn sleep_model(config: Access, row: std.json.Value) -> Option<SleepModel>
         std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
     }
     let models = sleep_get(config, "/api/model")?
-    let layers = if config.options.global_dirs.is_empty() { std.json.Value.Null } else { ocmcp.warming_layers(mcp_paths(config, true)) ?? .Null }
+    let layers = if config.options.global_dirs.is_empty() { std.json.Value.Null } else { occonfig.warming_layers(config_paths(config, true)) ?? .Null }
     .Some(sleep_model_of(provider, id, models, layers))
 }
 

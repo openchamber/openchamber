@@ -1,0 +1,127 @@
+namespace occonfig
+
+pub struct Paths {
+    // OpenCode's own config folder.
+    pub config: str
+    // The file OPENCODE_CONFIG names.
+    pub custom: str = ""
+    // The folder the request names, "" for none.
+    pub directory: str = ""
+}
+
+pub struct Layer {
+    pub path: str = ""
+    pub config: std.json.Value
+    // Why the file counts as empty.
+    pub broken: str = ""
+}
+
+pub struct Layers {
+    pub user: Layer
+    pub other: Layer
+    pub project: Layer
+    pub custom: Layer
+}
+
+pub fn ancestors(from: str, stop: str) -> Vec<str> {
+    let result: Vec<str> = []
+    if from.is_empty() { return result }
+    let current = std.path.normalize(from)
+    loop {
+        result.push(current.clone())
+        if current == stop || current == "/" { break }
+        current = folder_of(current)
+    }
+    result
+}
+
+// The checkout a folder is in, or the folder itself.
+pub fn worktree_of(from: str) -> str needs { std.sys.Fs } {
+    for folder in ancestors(from, "") {
+        if exists(std.path.join(folder, ".git")) { return folder.clone() }
+    }
+    std.path.normalize(from)
+}
+
+pub fn project_file(directory: str) -> str needs { std.sys.Fs } {
+    if directory.is_empty() { return "" }
+    for name in [".opencode/opencode.json", ".opencode/opencode.jsonc", "opencode.json", "opencode.jsonc"] {
+        let path = std.path.join(directory, name)
+        if exists(path) { return path }
+    }
+    std.path.join(directory, ".opencode/opencode.json")
+}
+
+pub fn read_layer(path: str) -> Layer needs { std.sys.Fs } fails { Failure } {
+    let config = read_config(path) catch {
+        Failure { message, invalid } => {
+            if !invalid { fail Failure { message } }
+            return Layer { path: path.clone(), config: std.json.object().finish(), broken: message }
+        },
+    }
+    Layer { path: path.clone(), config }
+}
+
+pub fn read_layers(p: Paths) -> Layers needs { std.sys.Fs } fails { Failure } {
+    let first = "${p.config}/opencode.json"
+    let second = "${p.config}/opencode.jsonc"
+    let found = exists(second)
+    let primary = if !exists(first) && found { second.clone() } else { first.clone() }
+    Layers {
+        user: read_layer(primary)?,
+        other: read_layer(if found && primary == first { second } else { "" })?,
+        project: read_layer(project_file(p.directory))?,
+        custom: read_layer(p.custom)?,
+    }
+}
+
+priv fn sound(layer: Layer) fails { Failure } {
+    if !layer.broken.is_empty() { fail Failure { message: layer.broken.clone(), invalid: true } }
+}
+
+pub struct Entry {
+    pub value: std.json.Value = .Null
+    pub config: std.json.Value = .Null
+    pub path: str = ""
+    pub key: str = ""
+    pub legacy: bool = false
+}
+
+// The entry OpenCode uses. A broken file matters only when it could hide one.
+pub fn find_entry(layers: Layers, section: str, name: str) -> Option<Entry> fails { Failure } {
+    for layer in [layers.custom.clone(), layers.project.clone(), layers.other.clone(), layers.user.clone()] {
+        if layer.path.is_empty() { continue }
+        if layer.path == layers.project.path && !layer.broken.is_empty() { continue }
+        sound(layer)?
+        if read_entry(layer.config, section, name) is .Some(found) {
+            return .Some(Entry { value: found.value.clone(), config: layer.config.clone(), path: layer.path.clone(), key: found.key.clone(), legacy: found.legacy })
+        }
+    }
+    .None
+}
+
+// Every config file from the top folder down to the working one.
+pub fn folder_files(p: Paths) -> Vec<str> needs { std.sys.Fs } {
+    let result: Vec<str> = []
+    let config = real(p.config)
+    if p.directory.is_empty() || real(p.directory) == config { return result }
+    let own: Vec<str> = [real("${p.config}/opencode.json"), real("${p.config}/opencode.jsonc")]
+    let folders = ancestors(p.directory, "")
+    folders.reverse()
+    for dotted in [false, true] {
+        for folder in folders {
+            let dir = if dotted { std.path.join(folder, ".opencode") } else { folder.clone() }
+            if dotted && real(dir) == config { continue }
+            for name in ["opencode.json", "opencode.jsonc"] {
+                let path = std.path.join(dir, name)
+                if is_file(path) && !own.contains(real(path)) { result.push(path) }
+            }
+        }
+    }
+    result
+}
+
+pub fn ensure_dirs(config: str) needs { std.sys.Fs } fails { Failure } {
+    make_dirs(config)?
+    for name in ["agents", "commands", "skills"] { make_dirs("$config/$name")? }
+}

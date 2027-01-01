@@ -158,7 +158,7 @@ test "session creation always reaches the worker that knows paired machines" {
         defer uploads.close_drain(|move job: UploadJob| { upload_drop(move job, pages) })
         let bells = bells_new(.None)
         defer bells_release(move bells)
-        let skills = std.sync.Shared.new_mutex(Skills { reader: ocskills.Reader.new() })
+        let skills = std.sync.Shared.new_mutex(new_skills())
         defer skills.release_mutex()
         provide { http.SseHub.None, Routes("1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
             let plan = http.compile_exchange()?.policy(22) ?? fail std.NotFound {}

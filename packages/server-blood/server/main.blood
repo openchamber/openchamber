@@ -194,7 +194,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                     }
                     let clock = std.sys.Clock.now()
                     let left = if next_theme_scan > clock { next_theme_scan - clock } else { 0 }
-                    bells_rest(bells,.Skills,skills.with_mutex({ mut s => s.pending.is_none() }),10000000,left)
+                    bells_rest(bells,.Skills,skills.with_mutex({ mut s => !skills_asked(s) }),10000000,left)
                 }
             }
             let event_stop = std.sync.Channel.new<u8>(1)
@@ -747,7 +747,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
             defer writers.drain_with { move writer => writer_close(move writer) }
             if !schedule_claim(mut config,mut writers) { return 78 }
             config.schedule_origin = provide { ocrepo.Native } { schedule_origin(config) }
-            let skills = std.sync.Shared.new_mutex(Skills { reader: ocskills.Reader.new() })
+            let skills = std.sync.Shared.new_mutex(new_skills())
             defer skills.release_mutex()
             let search = std.sync.Shared.new_mutex(search_init(config))
             defer search.release_mutex()

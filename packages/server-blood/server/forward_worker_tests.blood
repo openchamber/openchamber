@@ -151,7 +151,7 @@ priv fn forward_worker_state_case(mode: str, config: Access) -> bool
     defer todos.release_mutex()
     let queue = std.sync.Shared.new_mutex(queue_init(config))
     defer queue.release_mutex()
-    let skills = std.sync.Shared.new_mutex(Skills { reader: ocskills.Reader.new() })
+    let skills = std.sync.Shared.new_mutex(new_skills())
     defer skills.release_mutex()
     let search = std.sync.Shared.new_mutex(search_init(config))
     defer search.release_mutex()

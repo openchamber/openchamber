@@ -438,11 +438,10 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 reader.with { mut _settings => http.Outcome.Reply(provider_read(req, meta, config, pages)) }
             }
         }
-        if agent_route(meta.route_id) {
+        if entity_route(meta.route_id) {
             return writes.with { mut _guard =>
-                let result = reader.with { mut _settings => agent_request(req, meta, config, pages) }
-                if req.method() != http.Method.Get && result.status == 200 { skills.with_mutex { mut s => s.reader.invalidate() } }
-                http.Outcome.Reply(move result)
+                let answer = reader.with { mut _settings => entity_request(req, config, search_order) }
+                http.Outcome.Reply(move answer)
             }
         }
         if meta.route_id == 201 { return .Reply(passkey_status(req, config)) }
@@ -539,25 +538,17 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if classification_route(meta.route_id) { return .Reply(classification_request(req, meta, config, pages, writes)) }
         if meta.route_id == 881 || meta.route_id == 882 { return .Reply(model_route(req,meta,config,pages,reader)) }
         if call_route(meta.route_id) { return .Reply(control_request(req, meta, config, pages, reader, writes, queue, metadata, session_work, quota, home, repo)) }
-        if mcp_route(meta.route_id) {
-            return writes.with { mut _guard =>
-                let answer = reader.with { mut _settings => mcp_request(req, meta, config, pages) }
-                if meta.route_id >= 188 && answer.status == 200 { skills.with_mutex { mut s => s.reader.invalidate() } }
-                http.Outcome.Reply(move answer)
-            }
-        }
         if settings_view_route(meta.route_id) { return .Reply(settings_view_request(req, meta, config, pages)) }
+        // The npm registry may take seconds to answer.
+        if meta.route_id == 1631 { return .Reply(plugin_config_request(req, meta, config, pages)) }
         if plugin_config_route(meta.route_id) {
             return writes.with { mut _guard => http.Outcome.Reply(plugin_config_request(req, meta, config, pages)) }
         }
-        if mcp_apps_route(meta.route_id) {
+        if config_switch_route(meta.route_id) {
             let job: Option<McpApps> = .None
-            let answer = writes.with { mut _guard => mcp_apps_request(req, meta, config, pages, mut job) }
+            let answer = writes.with { mut _guard => config_switch_request(req, config, pages, mut job) }
             if job is .Some(change) { mcp_apps_apply(config, pages, change) }
             return .Reply(move answer)
-        }
-        if config_switch_route(meta.route_id) {
-            return writes.with { mut _guard => http.Outcome.Reply(config_switch_request(req, meta, config, pages)) }
         }
         if meta.route_id == 1754 { return .Reply(models_metadata(config, meta.start_ns, reader, models, models_turn)) }
         if catalog_view_route(meta.route_id) { return .Reply(catalog_view_read(req, meta, config, pages)) }
@@ -574,18 +565,13 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if meta.route_id >= 110 && meta.route_id <= 117 { return queue_answer(output, meta, queue_api(req, config, queue)) }
         if meta.route_id == 130 { return todos_api(req, config, todos) }
         if skill_repository_route(meta.route_id) {
-            return .Reply(skill_repository_request(req, meta, config, pages, writes, reader, skills))
+            return .Reply(skill_repository_request(req, meta, config, pages, writes, reader))
         }
         if skill_catalog_route(meta.route_id) {
-            return writes.with { mut _guard =>
-                let answer = reader.with { mut state => skill_catalog_request(req, meta, config, pages, mut state) }
-                if meta.route_id == 1675 && answer.status == 200 { skills.with_mutex { mut s => s.reader.invalidate() } }
-                http.Outcome.Reply(move answer)
-            }
+            return .Reply(skill_catalog_request(req, config, reader))
         }
-        if ACCOUNT_IMAGE && meta.route_id >= 660 && meta.route_id <= 664 {
-            return .Reply(web_skill_write(req,meta,config,pages,writes,skills))
-        }
+        if meta.route_id == 663 || meta.route_id == 664 { return .Reply(skill_file_request(req, config, writes)) }
+        if skill_write_route(meta.route_id) { return writes.with { mut _guard => http.Outcome.Reply(skill_write_request(req, config)) } }
         if skill_route(meta.route_id) { return .Reply(skill_request(req, config, skills)) }
         if meta.route_id >= 1520 && meta.route_id <= 1526 {
             return .Reply(theme_package_request(req, meta, config, pages, themes, theme_change))
@@ -623,11 +609,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if meta.route_id >= 140 && meta.route_id <= 142 { return .Reply(capabilities(meta.route_id, config, rewind)) }
         if meta.route_id == 148 { return .Reply(knowledge_summary(req, config, reader)) }
         if composer_route(meta.route_id) {
-            return writes.with { mut _guard =>
-                let answer = reader.with { mut state => http.Outcome.Reply(composer_ordered(req, config, mut state, search_order)) }
-                if req.method() != http.Method.Get && meta.route_id != 161 { skills.with_mutex { mut s => s.reader.invalidate() } }
-                move answer
-            }
+            return writes.with { mut _guard => reader.with { mut state => http.Outcome.Reply(model_visibility(req, config, mut state)) } }
         }
         if meta.route_id == 61 {
             return metadata.with { mut _guard => mark_unread(req, config) }
@@ -672,7 +654,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if trust_route(meta.route_id) {
             return writes.with { mut _guard =>
                 let answer = trust_request(req, config)
-                if req.method() != http.Method.Get { skills.with_mutex { mut s => s.reader.invalidate() } }
                 http.Outcome.Reply(move answer)
             }
         }

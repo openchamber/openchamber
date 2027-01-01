@@ -147,7 +147,7 @@ priv fn directory_scope(req: http.Request, fields: http.ClientHeaders, config: A
     // SDK clients send encodeURIComponent without a marker. A raw absolute
     // path always starts with '/', even when the name contains literal '%2F'.
     let project = agent_route(req.route_id) || mcp_route(req.route_id) || composer_route(req.route_id) || skill_route(req.route_id)
-    if plugin_config_route(req.route_id) || (ACCOUNT_IMAGE && req.route_id >= 660 && req.route_id <= 664 && config.supervised.is_none()) { project = true }
+    if plugin_config_route(req.route_id) { project = true }
     let legacy = marker.is_none() && !ocdirlock.rooted(header)
     if marker.is_none() && !legacy {
         if ocdirlock.wire(header) != config.root { return .Some(problem(403, "Directory not authorized")) }
@@ -227,7 +227,7 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
             name == "x-openchamber-embedded-file" && fields.get_all(name).len() == 1 { continue }
         let settings_read = ((workspace_route(route) || route == 1665) && (path == "/api/project" || machine_catalog(path))) ||
             route == 2211 || route == 2212 || route == 2214 || route == 2202 || oauth_route(route)
-        if (settings_read || agent_route(route) || composer_route(route) || skill_route(route) || (ACCOUNT_IMAGE && route >= 660 && route <= 664 && config.supervised.is_none()) || mcp_route(route)) && name == "x-openchamber-settings-global" &&
+        if (settings_read || agent_route(route) || composer_route(route) || skill_route(route) || mcp_route(route)) && name == "x-openchamber-settings-global" &&
             fields.get_all(name).len() == 1 && (fields.get(name) ?? "") == "1" && fields.get("x-opencode-directory").is_none() { continue }
         // Settings without a project send this header to both.
         if (plugin_config_route(route) || settings_view_route(route) || route == 2213) && name == "x-openchamber-settings-global" && fields.get_all(name).len() == 1 &&
@@ -793,12 +793,12 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Proceed
     }
     if settings_view_route(req.route_id) { return settings_view_admit(req, fields, config, valid) }
-    if plugin_config_route(req.route_id) {
-        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-            return .Reply(problem(400, "Ambiguous credentials"))
+    // The old server gave every signed-in caller these settings, and another
+    // machine too. MCP answers leave the secrets out for a machine.
+    if entity_route(req.route_id) || skill_route(req.route_id) || config_switch_route(req.route_id) || plugin_config_route(req.route_id) {
+        if !valid && hub(req, config).is_none() {
+            return .Reply(json(401, r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
         }
-        if !valid && hub(req, config).is_none() { return .Reply(problem(401, "Authentication required")) }
-        if !valid && !plugin_config_read(req.route_id) { return .Reply(problem(403, "Owner access required")) }
         return .Proceed
     }
     if catalog_view_route(req.route_id) { return catalog_view_admit(req, fields, config, valid) }

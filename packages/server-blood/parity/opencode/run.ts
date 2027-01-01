@@ -54,7 +54,9 @@ const restore = (root: string, want: Map<string, Entry>) => {
 const near = (value: number) => Math.abs(value - Date.now()) < 86_400_000;
 const calmText = (text: string, server: Server) => text.replaceAll(server.url, '<server>').replaceAll(new URL(server.url).port, '<port>')
   .replaceAll(/\b\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => (near(Date.parse(at)) ? '<now>' : at)).replaceAll(/\b1\d{12}(\.\d+)?\b/g, (at) => (near(Number(at)) ? '<now ms>' : at))
-  .replaceAll(/\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/g, '<uuid>');
+  .replaceAll(/\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/g, '<uuid>')
+  // A download of skills runs git in the old server and a library in Blood, each with words of its own.
+  .replaceAll(/"kind":"networkError","message":"(?:Cloning into [^"\\]*(?:\\.[^"\\]*)*|Failed to clone repository)"/g, '"kind":"networkError","message":"<clone failed>"');
 type Seen = { status: number; headers: Record<string, string>; text: string; files: Record<string, string>; sent: string[] };
 const auth = (server: Server, who: Step['who'] = 'owner'): Record<string, string> => {
   const own = { origin: server.url, 'sec-fetch-site': 'same-origin' };
@@ -62,6 +64,14 @@ const auth = (server: Server, who: Step['who'] = 'owner'): Record<string, string
   if (who === 'none') return own;
   return { authorization: `Bearer ${who === 'hub' ? tokens.hub : tokens.paired}` };
 };
+// Group 02 owns these two files: the old server writes every default into them, Blood only what changed.
+const OURS = ['skillCatalogs', 'globalBehaviorPrompt', 'responseStyleEnabled', 'responseStylePreset', 'responseStyleCustomInstructions', 'opencodeBinary', 'projects'];
+const settingsOf = (text: string): string => {
+  const doc = JSON.parse(text) as Record<string, Json>;
+  const fields = (doc['fields'] ?? {}) as Record<string, { value?: Json }>;
+  return JSON.stringify(OURS.map((key) => [key, doc[key] ?? fields[key]?.value]).filter(([, value]) => value !== undefined));
+};
+const isSettings = (name: string) => name === 'data/settings.json' || name === 'data/preferences.json';
 const describe = (entry?: Entry) => (!entry ? '<removed>' : entry.link !== undefined ? `-> ${entry.link}` : `${entry.mode.toString(8)} ${entry.text ?? 'folder'}`);
 const ask = async (server: Server, step: Step, before: Map<string, Entry>): Promise<Seen> => {
   const headers: Record<string, string> = { 'accept-encoding': 'identity', ...auth(server, step.who), ...step.headers };
@@ -74,9 +84,15 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>): Prom
   const text = calmText(await answer.text(), server);
   const seen: Seen = { status: answer.status, headers: {}, text, files: {}, sent: [] };
   for (const [name, value] of answer.headers) if (!(name in quietHeaders)) seen.headers[name] = name === 'etag' ? '<etag>' : calmText(value, server);
-  if (step.method !== 'GET') await Bun.sleep(step.settle ?? 15);
+  if (step.method !== 'GET') await Bun.sleep(step.settle ?? (step.target.startsWith('/api/config/mcp/') ? 60 : 15));
   const after = look(server.dir);
-  for (const [name, entry] of after) if (!same(before.get(name), entry)) seen.files[name] = calmText(describe(entry), server);
+  for (const [name, entry] of after) {
+    // The stars of a catalog are saved a second after the answer.
+    if (name === 'data/skills-github-meta.json' || same(before.get(name), entry)) continue;
+    if (!isSettings(name) || entry.text === undefined) { seen.files[name] = calmText(describe(entry), server); continue; }
+    const [was, now] = [before.get(name)?.text, entry.text].map((text) => { try { return settingsOf(text ?? '{}'); } catch { return 'broken'; } });
+    if (was !== now) seen.files[name] = now as string;
+  }
   for (const name of before.keys()) if (!after.has(name)) seen.files[name] = '<removed>';
   before.clear();
   for (const [name, entry] of after) before.set(name, entry);
@@ -123,9 +139,9 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
       if (text === null) { rmSync(full, { recursive: true, force: true }); continue; }
       if (name.endsWith('/')) { mkdirSync(full, { recursive: true }); continue; }
       mkdirSync(path.dirname(full), { recursive: true });
-      if (text.startsWith('-> ')) { rmSync(full, { force: true }); symlinkSync(text.slice(3), full); } else writeFileSync(full, text);
+      if (text.startsWith('-> ')) { rmSync(full, { force: true }); symlinkSync(text.slice(3), full); } else writeFileSync(full, text, name.startsWith('data/') ? { mode: 0o600 } : {});
     }
-    await fetch(server.stub, { method: 'POST', body: JSON.stringify(scene.opencode ?? {}) });
+    await fetch(server.stub, { method: 'POST', body: JSON.stringify({ 'GET /api/plugin': { body: { location: { directory: '/p/project' }, data: [{ id: 'openchamber' }] } }, ...scene.opencode }) });
     if (scene.wait) await Bun.sleep(scene.wait);
     await fetch(server.stub);
     return look(server.dir);

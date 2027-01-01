@@ -141,7 +141,7 @@ priv fn warming_request(req: http.Request, meta: http.RequestMeta, config: Acces
         gone.push(selected.sessionId.clone())
     }
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
-    let paths = occomposer.Paths { config: config.options.global_dirs[0].clone(), directory: "", custom: config.options.config_path.clone() }
+    let paths = config_paths(config, false)
     pages.with_mutex { mut p =>
         let .Some(owner) = std.mem.replace(mut p.warming.scoped, .None) else { return problem(503, "Session warming unavailable") }
         if !warming_allowed(config) { return problem(403, "Directory not authorized") }
@@ -167,7 +167,7 @@ priv fn warming_request(req: http.Request, meta: http.RequestMeta, config: Acces
             _ => .Session(id.clone()),
         }
         let reply = owner.put(route, body, machine_time()) { change =>
-            occomposer.save_warming(paths) { doc => change.apply(doc) }
+            occonfig.change_user(paths) { doc => change.apply(doc) }
         } ?? return problem(503, "Session warming unavailable")
         if reply.status == 200 {
             owner.flush() ?? return problem(503, "Session warming unavailable")
@@ -238,7 +238,7 @@ priv fn warming_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
         if req.method != "POST" { text = std.text.from_utf8_slice(res.body) ?? "" }
     }
     let layers = std.json.Value.Null
-    if req.path == "/api/model" && warming_allowed(config) { layers = ocmcp.warming_layers(mcp_paths(config, true)) ?? .Null }
+    if req.path == "/api/model" && warming_allowed(config) { layers = occonfig.warming_layers(config_paths(config, true)) ?? .Null }
     pages.with_mutex { mut p =>
         let .Some(owner) = std.mem.replace(mut p.warming.scoped, .None) else { return }
         let _ = owner.reply(req, status, text, layers, machine_time())

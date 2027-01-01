@@ -23,14 +23,6 @@ priv const MCP_APPS_CONFIRM_NS: u64 = 5000000000
 priv const MCP_APPS_RETRY_NS: u64 = 15000000000
 priv const MCP_APPS_RETRIES: u64 = 240
 
-// Later layers win. An `experimental` that is not an object hides the ones below it.
-priv fn mcp_apps_merge(enabled: bool, doc: std.json.Value, name: str) -> bool {
-    let .Some(section) = doc.get_view("experimental") else { return enabled }
-    if !section.is_object() { return false }
-    let .Some(flag) = section.get_view(name) else { return enabled }
-    flag.as_bool() == .Some(true)
-}
-
 priv fn mcp_apps_put(doc: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
     let out = std.json.object()
     if doc is .Object { keys, .. } {
@@ -42,60 +34,14 @@ priv fn mcp_apps_put(doc: std.json.Value, key: str, value: std.json.Value) -> st
     out.finish()
 }
 
-// The user files in the order OpenCode merges them. The last one is written
-// when OPENCODE_CONFIG names it, otherwise the first.
-priv fn mcp_apps_files(config: Access) -> Option<Vec<AgentFile>> needs { std.os.Libc, std.sys.Fs } {
-    let dirs = config.options.global_dirs
-    let user = if dirs.len() > 2 { dirs[2] } else { dirs[0] }
-    let .Some(base) = agent_file("$user/opencode.json") else { return .None }
-    let .Some(extra) = agent_file("$user/opencode.jsonc") else { return .None }
-    let files: Vec<AgentFile> = []
-    if base.raw.is_none() && extra.raw.is_some() { files.push(extra.clone()) } else {
-        files.push(base.clone())
-        if extra.raw.is_some() { files.push(extra.clone()) }
-    }
-    let custom = config.options.config_path
-    if !custom.is_empty() { files.push(agent_file(custom) ?? return .None) }
-    .Some(files)
-}
-
-// `job` is set when the file changed.
-priv fn mcp_apps_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    mut job: Option<McpApps>) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    let changing = req.method() == http.Method.Put
-    let flag = if req.route_id >= 1731 { "mcp_skills" } else { "mcp_apps" }
-    let next = false
-    if changing {
-        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-        next = (body.get("enabled") ?? .Null).as_bool() ?? return problem(400, "enabled must be a boolean")
-    }
-    if !call_live(pages, meta) { return problem(401, "Authentication required") }
-    let .Some(files) = mcp_apps_files(config) else { return problem(500, "Failed to read OpenCode configuration") }
-    if !changing {
-        let enabled = false
-        // A file that does not parse counts as empty, as it does on web.
-        for file in files { enabled = mcp_apps_merge(enabled, provider_layer(file).doc, flag) }
-        return json(200, "{\"enabled\":$enabled}")
-    }
-    let file = files[if config.options.config_path.is_empty() { 0 } else { files.len() - 1 }]
-    let layer = provider_layer(file)
-    if layer.invalid { return problem(500, "OpenCode configuration at ${file.path} contains invalid JSONC and cannot be loaded safely") }
-    let section = layer.doc.get("experimental") ?? .Null
-    if (section.get(flag) ?? .Null).as_bool() == .Some(next) { return json(200, r#"{"success":true,"changed":false}"#) }
-    if layer.read_only { return problem(500, "OpenCode configuration at ${file.path} is read-only") }
-    let doc = mcp_apps_put(layer.doc, "experimental", mcp_apps_put(section, flag, .Bool(next)))
-    let failed = problem(500, "Failed to write OpenCode configuration")
-    let .Some(raw) = occomposer.edit_config(file.raw ?? "", doc) else { return failed }
-    if !agent_publish(config, meta, pages, AgentEdit { before: file.clone(), after: .Some(raw) }, plugin_config_backup(file)) { return failed }
-    job = pages.with_mutex { mut p =>
+// The switch was written to `path`. Every folder OpenCode has open must read it.
+priv fn mcp_apps_job(pages: std.sync.Shared<std.sync.Mutex<Pages>>, path: str, flag: str, enabled: bool) -> McpApps {
+    pages.with_mutex { mut p =>
         // Closing a folder applies both switches, so this change also takes
         // over the folders that still wait for the other one.
-        p.mcp_apps = McpApps { generation: p.mcp_apps.generation + 1, path: file.path.clone(), flag, enabled: next,
-            places: p.mcp_apps.places.clone() }
-        Option.Some(p.mcp_apps.clone())
+        p.mcp_apps = McpApps { generation: p.mcp_apps.generation + 1, path: path.clone(), flag: flag.clone(), enabled, places: p.mcp_apps.places.clone() }
+        p.mcp_apps.clone()
     }
-    json(200, r#"{"success":true,"changed":true}"#)
 }
 
 // A newer switch, a lost profile or a stopping server ends the work.

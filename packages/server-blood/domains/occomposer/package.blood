@@ -2,6 +2,6 @@ Package {
     name: "occomposer"
     deps: [Dep { name: "ocdirlock", allow_ffi: true },
         Dep { name: "ocsettings", caps: [.Fs] }
-        Dep { name: "yaml", source: .Blood }
+        Dep { name: "occonfig", caps: [.Fs], allow_ffi: true }
     ]
 }

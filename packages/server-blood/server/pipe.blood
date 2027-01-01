@@ -14,6 +14,7 @@ priv struct BrowserPipe {
 
 priv struct Pages {
     priv render_port: u16 = 0,
+    priv npm: Map<str, NpmSaved> = Map.new(),
     // The Core whose agents have openchamber_secret now.
     priv secret_port: u16 = 0,
     // Where each open connection came from, see secret_channel.blood.

@@ -53,13 +53,11 @@ priv struct SigninView {
     others: Vec<u16>
 }
 
-priv fn signin_view(paths: ocmcp.Paths, name: str) -> Option<SigninView> needs { std.sys.Fs, std.os.Libc } {
-    let reply = ocmcp.apply(paths,ocmcp.Access { audience: .Owner },.List)
-    if reply.status != 200 { return .None }
-    let rows = std.json.Value.parse(reply.json) ?? return .None
+priv fn signin_view(paths: occonfig.Paths, name: str) -> Option<SigninView> needs { std.sys.Fs, std.os.Libc } {
+    let rows = occonfig.mcp_sources(paths) ?? return .None
     let view = SigninView { entry: .Null, others: [] }
-    for i in 0..rows.len() {
-        let item = rows.at(i) ?? return .None
+    for source in rows {
+        let item = occonfig.mcp_row(source,false)
         if field_text(item,"name") == name { view.entry = item.clone() }
         else if signin_port(item) != 0 { view.others.push(signin_port(item)) }
     }
@@ -83,7 +81,7 @@ priv fn assignment_doc(records: std.json.Value, previous: u16, next: ocoauth.Ass
 
 priv enum Prepared { Ready(ocoauth.Routing), Changed, Failed }
 
-priv fn prepare_signin(config: Access, paths: ocmcp.Paths, snapshot: SigninView, file: AgentFile, records: std.json.Value,
+priv fn prepare_signin(config: Access, paths: occonfig.Paths, snapshot: SigninView, file: AgentFile, records: std.json.Value,
     previous: u16, next: ocoauth.Assignment) -> Prepared needs { std.sys.Fs, std.os.Libc } {
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .Failed
     defer dir.close_quiet()
@@ -106,9 +104,7 @@ priv fn prepare_signin(config: Access, paths: ocmcp.Paths, snapshot: SigninView,
         stage.published = false
         let update = mcp_apps_put(mcp_apps_put(auth,"callback_port",std.json.Value.from_u64(next.port.to_u64())),"redirect_uri",.Str(next.redirect.clone()))
         let body = mcp_apps_put(.Null,"oauth",update)
-        let access = ocmcp.Access { audience: .Owner, activation: .Covered, expected: .Some(snapshot.entry.clone()) }
-        let reply = ocmcp.apply(paths,access,.Update { name: next.name.clone(), body })
-        if reply.status == 409 { return .Changed }
+        let reply = occonfig.update_mcp(paths,next.name,body,false) ?? return .Failed
         if reply.status != 200 { return .Failed }
     }
     .Ready(ocoauth.Routing { assignment: next.clone(), written: changed, deadline_ms: 0 })
@@ -139,7 +135,7 @@ priv fn bound_signin(config: Access, server: ocoauth.Server, body: str, move rou
 priv fn mcp_signin(req: http.Request, config: Access, mut registry: ocoauth.Registry, writes: std.sync.Mutex<u64>,
     server: ocoauth.Server, body: str) -> http.Outcome needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Net } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return signin_error() }
-    let paths = mcp_paths(config,server.directory.is_some())
+    let paths = config_paths(config,server.directory.is_some())
     let path = "/api/integration/${server.integration}/connect/oauth"
     let proxy = req.header("x-forwarded-host") ?? ""
     let scheme = req.header("x-forwarded-proto") ?? "http"

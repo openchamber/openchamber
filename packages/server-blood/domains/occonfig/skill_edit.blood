@@ -1,0 +1,380 @@
+namespace occonfig
+
+priv const SKILL_MARKER: str = ".openchamber-installed"
+
+priv struct SkillSpot { path: str = "", exists: bool = false }
+
+priv fn readable(path: str) -> bool needs { std.sys.Fs } { !path.contains("\0") && exists(path) }
+
+// A skill below `base`, in `skills` or in the older `skill`.
+priv fn skill_spot(base: str, name: str) -> SkillSpot needs { std.sys.Fs } {
+    let plural = std.path.normalize("$base/skills/$name/SKILL.md")
+    let found = readable(plural)
+    if !found {
+        let old = std.path.normalize("$base/skill/$name/SKILL.md")
+        if readable(old) { return SkillSpot { path: old, exists: true } }
+    }
+    SkillSpot { path: plural, exists: found }
+}
+
+priv fn outer_spot(base: str, source: str, name: str) -> SkillSpot needs { std.sys.Fs } {
+    let path = std.path.normalize("$base/.$source/skills/$name/SKILL.md")
+    SkillSpot { exists: readable(path), path }
+}
+
+priv fn spot_json(where: Option<SkillSpot>) -> std.json.Value {
+    let out = std.json.object()
+    if where is .Some(found) {
+        out.push("exists", .Bool(found.exists))
+        out.push("path", .Str(found.path.clone()))
+        out.push("dir", if found.exists { .Str(folder_of(found.path)) } else { .Null })
+    } else { for key in ["exists", "path", "dir"] { out.push(key, .Null) } }
+    out.finish()
+}
+
+priv fn flag(v: std.json.Value) -> Option<bool> {
+    if v.is_null() || v.is_object() || v.is_array() { return .None }
+    match std.text.ascii_lower_str(js_trim(stringify(v))) {
+        "true" | "yes" | "on" | "1" => .Some(true),
+        "false" | "no" | "off" | "0" => .Some(false),
+        _ => .None,
+    }
+}
+
+priv fn model_off(fields: std.json.Value) -> bool {
+    if flag(field(field(fields, "metadata"), "opencode/autoinvoke")) is .Some(on) { return !on }
+    flag(field(fields, "disable-model-invocation")) ?? false
+}
+
+priv fn with_model(fields: std.json.Value, off: bool) -> std.json.Value {
+    let given = field(fields, "metadata")
+    let metadata = if given.is_object() { given } else { std.json.object().finish() }
+    if off {
+        return assign(assign(fields, "disable-model-invocation", .Bool(true)), "metadata", assign(metadata, "opencode/autoinvoke", .Bool(false)))
+    }
+    let next = without(fields, "disable-model-invocation")
+    if !given.is_object() { return next }
+    let kept = without(metadata, "opencode/autoinvoke")
+    if kept.len() > 0 { assign(next, "metadata", kept) } else { without(next, "metadata") }
+}
+
+priv fn supporting(dir: str, prefix: str, mut out: Vec<std.json.Value>) needs { std.sys.Fs } fails { Failure } {
+    let entries = listed(dir) ?? fail Failure { message: "Failed to read skill folder" }
+    for name in entries {
+        let full = std.path.join(dir, name)
+        let st = std.sys.Fs.lstat(full) ?? continue
+        if st.kind == .Dir {
+            supporting(full, "$prefix$name/", mut out)?
+        } else if name != "SKILL.md" && name != SKILL_MARKER {
+            let row = std.json.object()
+            row.push("name", .Str(name.clone()))
+            row.push("path", .Str("$prefix$name"))
+            row.push("fullPath", .Str(full))
+            out.push(row.finish())
+        }
+    }
+}
+
+pub struct SkillSources {
+    // The folder of the skill, "" when it has none on disk.
+    pub dir: str = ""
+    pub json: std.json.Value
+}
+
+// Where a skill is, and what its file says. `listed` is what OpenCode knows about it.
+pub fn skill_sources(p: SkillPaths, name: str, known: Option<Skill>) -> SkillSources needs { std.sys.Fs } fails { Failure } {
+    let directory = p.files.directory
+    let project: Option<SkillSpot> = if directory.is_empty() { .None } else { .Some(skill_spot("$directory/.opencode", name)) }
+    let claude: Option<SkillSpot> = if directory.is_empty() { .None } else { .Some(outer_spot(directory, "claude", name)) }
+    let user = skill_spot(p.files.config, name)
+    let user_claude = outer_spot(p.home, "claude", name)
+    let user_agents = outer_spot(p.home, "agents", name)
+    let found = known.clone()
+    if found.is_none() { for skill in disk_skills(p) { if skill.name == name { found = .Some(skill.clone()); break } } }
+    let path = ""
+    let scope = ""
+    let source = ""
+    let built_in = false
+    if found is .Some(skill) {
+        built_in = skill.path == BUILT_IN
+        scope = skill.scope.clone()
+        source = skill.source.clone()
+        if !built_in { path = skill.path.clone() }
+    } else {
+        for (place, where, from) in [(project.clone() ?? SkillSpot {}, "project", "opencode"), (claude.clone() ?? SkillSpot {}, "project", "claude"), (user.clone(), "user", "opencode"),
+                                     (user_claude.clone(), "user", "claude"), (user_agents.clone(), "user", "agents")] {
+            if !place.exists || !path.is_empty() { continue }
+            path = place.path.clone()
+            scope = where.clone()
+            source = from.clone()
+        }
+    }
+    let there = built_in || (!path.is_empty() && is_file(path))
+    let dir = if there && !built_in { folder_of(path) } else { "" }
+    let fields: Vec<std.json.Value> = if built_in { [.Str("description"), .Str("instructions")] } else { [] }
+    let title: std.json.Value = .Str(name.clone())
+    let description: std.json.Value = .Str("")
+    let instructions = ""
+    let off = false
+    if found is .Some(skill) {
+        description = .Str(skill.description.clone())
+        if built_in { instructions = skill.content.clone() }
+    }
+    let files: Vec<std.json.Value> = []
+    if !dir.is_empty() {
+        let doc = note(path)?
+        fields = []
+        for key in names(doc.fields) { fields.push(.Str(key.clone())) }
+        if !doc.body.is_empty() { fields.push(.Str("instructions")) }
+        instructions = doc.body.clone()
+        description = field(doc.fields, "description")
+        if !truthy(description) { description = .Str("") }
+        if truthy(field(doc.fields, "name")) { title = field(doc.fields, "name") }
+        off = model_off(doc.fields)
+        supporting(dir, "", mut files)?
+    }
+    let md = std.json.object()
+    md.push("exists", .Bool(there))
+    md.push("path", if dir.is_empty() { .Null } else { .Str(path) })
+    md.push("dir", known_text(dir))
+    md.push("scope", if there { known_text(scope) } else { .Null })
+    md.push("source", if there { known_text(source) } else { .Null })
+    md.push("fields", .List { items: fields.items })
+    md.push("name", title)
+    md.push("description", description)
+    md.push("instructions", .Str(instructions))
+    md.push("disableModelInvocation", .Bool(off))
+    md.push("supportingFiles", .List { items: files.items })
+    let out = std.json.object()
+    out.push("md", md.finish())
+    out.push("projectMd", spot_json(project))
+    out.push("claudeMd", spot_json(claude))
+    out.push("userMd", spot_json(.Some(user)))
+    out.push("userClaudeMd", spot_json(.Some(user_claude)))
+    out.push("userAgentsMd", spot_json(.Some(user_agents)))
+    SkillSources { dir, json: out.finish() }
+}
+
+priv fn known_text(value: str) -> std.json.Value { if value.is_empty() { .Null } else { .Str(value.clone()) } }
+
+pub fn skill_detail(p: SkillPaths, name: str, known: Option<Skill>) -> Reply needs { std.sys.Fs } fails { Failure } {
+    let sources = skill_sources(p, name, known)?.json
+    let md = field(sources, "md")
+    let out = std.json.object()
+    out.push("name", .Str(name.clone()))
+    out.push("sources", sources)
+    for key in ["scope", "source", "exists"] { out.push(key, field(md, key)) }
+    Reply { json: out.finish().encode() }
+}
+
+priv const DENIED: str = "Access to file denied"
+
+// Whether a failed step on a file of a skill is a matter of rights.
+pub fn skill_file_denied(why: str) -> bool { why == DENIED || why.starts_with("EACCES") || why.starts_with("EPERM") }
+
+priv fn within_skill(dir: str, path: std.json.Value) -> str needs { std.sys.Fs } fails { Failure } {
+    let root = node_real(dir)?
+    let .Some(child) = path.as_str() else { fail Failure { message: "The skill file path must be a string" } }
+    let target = std.path.normalize(if child.starts_with("/") { child } else { "$root/$child" })
+    if target == root { return target }
+    if !inside(target, root) || target[root.len() + 1..target.len()].starts_with("..") { fail Failure { message: DENIED } }
+    target
+}
+
+pub fn read_skill_file(dir: str, child: str) -> Option<str> needs { std.sys.Fs } fails { Failure } {
+    let path = within_skill(dir, .Str(child.clone()))?
+    if !readable(path) { return .None }
+    .Some(read_open(path)?)
+}
+
+pub fn write_skill_file(dir: str, child: std.json.Value, content: std.json.Value) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let path = within_skill(dir, child)?
+    make_dirs(folder_of(path))?
+    let .Some(data) = content.as_str() else { fail Failure { message: "The skill file content must be a string or an ArrayBuffer view" } }
+    write_prompt(path, data)?
+}
+
+// A folder left empty goes with its last file.
+pub fn delete_skill_file(dir: str, child: std.json.Value) needs { std.sys.Fs } fails { Failure } {
+    let path = within_skill(dir, child)?
+    if !readable(path) { return }
+    if (try std.sys.Fs.lstat(path)) is .Ok(st) { if st.kind == .Dir { fail Failure { message: "EISDIR: illegal operation on a directory, unlink '$path'" } } }
+    remove(path)?
+    let root = std.sys.Fs.resolve(dir) ?? return
+    let above = folder_of(path)
+    while above != root && inside(above, root) {
+        let .Some(rest) = listed(above) else { return }
+        if !rest.is_empty() { return }
+        std.sys.Fs.remove_tree(above) ?? return
+        above = folder_of(above)
+    }
+}
+
+// What an update or a new skill sends along, in the order it was sent.
+priv fn write_supporting(dir: str, files: std.json.Value, deleting: bool) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    if !files.is_array() { return }
+    for i in 0..files.len() {
+        let file = files.at(i) ?? .Null
+        if file.is_null() { fail Failure { message: "Cannot read skill supporting file" } }
+        if !truthy(field(file, "path")) { continue }
+        if deleting && truthy(field(file, "delete")) { delete_skill_file(dir, field(file, "path"))?; continue }
+        if has(file, "content") { write_skill_file(dir, field(file, "path"), field(file, "content"))? }
+    }
+}
+
+priv fn skill_named(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || name.starts_with("-") || name.ends_with("-") { return false }
+    for c in name.chars() { if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false } }
+    true
+}
+
+priv fn checked_skill_name(name: str) fails { Failure } {
+    if !skill_named(name) {
+        fail Failure { message: "Invalid skill name \"$name\". Must be 1-64 lowercase alphanumeric characters with hyphens, cannot start or end with hyphen." }
+    }
+}
+
+// The file a change goes to, "" when there is none. OpenCode is not asked.
+priv fn skill_target(p: SkillPaths, name: str) -> str needs { std.sys.Fs } {
+    for skill in disk_skills(p) { if skill.name == name { return skill.path.clone() } }
+    let directory = p.files.directory
+    if !directory.is_empty() {
+        for place in [skill_spot("$directory/.opencode", name), outer_spot(directory, "claude", name)] { if place.exists { return place.path.clone() } }
+    }
+    for place in [skill_spot(p.files.config, name), outer_spot(p.home, "claude", name), outer_spot(p.home, "agents", name)] {
+        if place.exists { return place.path.clone() }
+    }
+    ""
+}
+
+// The folder of a skill below `base`, the older one when only it exists.
+priv fn skill_dir(base: str, name: str) -> str needs { std.sys.Fs } {
+    let plural = std.path.normalize("$base/skills/$name")
+    let old = std.path.normalize("$base/skill/$name")
+    if exists(old) && !exists(plural) { old } else { plural }
+}
+
+priv fn create_note(path: str, fields: std.json.Value, body: str) needs { std.os.Libc } fails { Failure } {
+    let broken = Failure { message: "Failed to write agent markdown file" }
+    let fd = std.os.open(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 0o666) catch {
+        std.os.Errno { code } => {
+            if code == std.os.EEXIST { fail Failure { message: "" } }
+            fail broken
+        },
+    }
+    defer std.os.close_quiet(move fd)
+    std.os.write_all(fd, write_markdown(fields, body)) ?? fail broken
+}
+
+priv fn entries_of(v: std.json.Value) -> std.json.Value {
+    if !v.is_array() { return v.clone() }
+    let out = std.json.object()
+    for i in 0..v.len() { out.push("$i", v.at(i) ?? .Null) }
+    out.finish()
+}
+
+pub fn create_skill(p: SkillPaths, name: str, body: std.json.Value, in_project: bool) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    ensure_dirs(p.files.config)?
+    checked_skill_name(name)?
+    let held = skill_target(p, name)
+    if !held.is_empty() { fail Failure { message: "Skill $name already exists at $held" } }
+    let agents = text(body, "source") == "agents"
+    let base = if in_project { p.files.directory.clone() } else { p.home.clone() }
+    let dir = if agents { std.path.normalize("$base/.agents/skills/$name") }
+        else { skill_dir(if in_project { "$base/.opencode" } else { p.files.config.clone() }, name) }
+    let path = if agents { "$dir/SKILL.md" } else { skill_spot(if in_project { "$base/.opencode" } else { p.files.config.clone() }, name).path }
+    let fields = entries_of(body)
+    for key in ["scope", "source", "instructions", "supportingFiles", "disableModelInvocation"] { fields = without(fields, key) }
+    if !truthy(field(fields, "name")) { fields = assign(fields, "name", .Str(name.clone())) }
+    if !truthy(field(fields, "description")) { fail Failure { message: "Skill description is required" } }
+    make_dirs(dir)?
+    if field(body, "disableModelInvocation") == .Bool(true) { fields = with_model(fields, true) }
+    let words = field(body, "instructions")
+    create_note(path, plain(fields), if truthy(words) { stringify(words) } else { "" }) catch {
+        Failure { message, .. } => fail Failure { message: if message.is_empty() { "Skill $name already exists at $path" } else { message } },
+    }
+    write_supporting(dir, field(body, "supportingFiles"), false)?
+    done("Skill $name created successfully.", .Null)
+}
+
+pub fn update_skill(p: SkillPaths, name: str, updates: std.json.Value) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    ensure_dirs(p.files.config)?
+    let asked = js_trim(text(updates, "targetPath"))
+    if !asked.is_empty() {
+        asked = std.path.normalize(if asked.starts_with("/") { asked } else { "${p.cwd}/$asked" })
+        if !readable(asked) { asked = "" }
+    }
+    let path = if asked.is_empty() { skill_target(p, name) } else { asked }
+    if path.is_empty() { fail Failure { message: "Skill \"$name\" not found" } }
+    if !path.ends_with("/SKILL.md") { fail Failure { message: "Skill \"$name\" target must be a SKILL.md file" } }
+    let dir = folder_of(path)
+    let doc = note(path)?
+    if (field(doc.fields, "name").as_str() ?? name) != name { fail Failure { message: "Skill \"$name\" does not match $path" } }
+    if updates.is_null() { fail Failure { message: "Cannot read skill updates" } }
+    let changes = entries_of(updates)
+    let fields = entries_of(doc.fields)
+    let body = doc.body
+    let changed = false
+    for key in names(changes) {
+        if key == "scope" || key == "source" || key == "targetPath" || key == "renameTo" { continue }
+        let value = field(changes, key)
+        if key == "instructions" {
+            body = if value.is_null() { "" } else { stringify(value) }
+            changed = true
+            continue
+        }
+        if key == "supportingFiles" { write_supporting(dir, value, true)?; continue }
+        if !fields.is_object() { fail Failure { message: "Cannot change skill frontmatter" } }
+        if key == "disableModelInvocation" {
+            if value.as_bool() is .Some(off) {
+                fields = with_model(fields, off)
+                changed = true
+            }
+            continue
+        }
+        fields = assign(fields, key, value)
+        changed = true
+    }
+    if changed { write_skill_note(path, fields, body)? }
+    done("Skill $name updated successfully.", .Null)
+}
+
+priv fn write_skill_note(path: str, fields: std.json.Value, body: str) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    if !write_atomic(path, write_markdown(plain(fields), body), false) { fail Failure { message: "Failed to write agent markdown file" } }
+}
+
+pub fn rename_skill(p: SkillPaths, name: str, next: str) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    ensure_dirs(p.files.config)?
+    checked_skill_name(next)?
+    let named = std.json.object()
+    named.push("name", .Str(next.clone()))
+    let said = named.finish()
+    if name != next { move_skill(p, name, next)? }
+    done("Skill renamed to $next successfully.", said)
+}
+
+priv fn move_skill(p: SkillPaths, name: str, next: str) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let path = skill_target(p, name)
+    if path.is_empty() { fail Failure { message: "Skill \"$name\" not found" } }
+    if !managed_skill(path, managed_roots(p)) { fail Failure { message: "Skill \"$name\" is outside managed skill directories and cannot be renamed" } }
+    if (field(note(path)?.fields, "name").as_str() ?? name) != name { fail Failure { message: "Skill \"$name\" does not match $path" } }
+    let held = skill_target(p, next)
+    if !held.is_empty() { fail Failure { message: "Skill $next already exists at $held" } }
+    let dir = folder_of(path)
+    let target = std.path.join(folder_of(dir), next)
+    let moving = dir != target
+    if moving {
+        if exists(target) { fail Failure { message: "Skill directory already exists at $target" } }
+        std.sys.Fs.rename(dir, target) catch { std.sys.IoError { kind, .. } => fail reason(kind, "rename", dir) }
+    }
+    let result: Result<(), Failure> = try rewrite_name("$target/SKILL.md", next)
+    if result is .Err(why) {
+        if moving && exists(target) && !exists(dir) { std.sys.Fs.rename(target, dir) ?? () }
+        fail why.clone()
+    }
+}
+
+priv fn rewrite_name(path: str, next: str) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let doc = note(path)?
+    write_skill_note(path, assign(entries_of(doc.fields), "name", .Str(next.clone())), doc.body)?
+}

@@ -82,17 +82,41 @@ priv fn folder_checked(config: Access, written: str) -> str needs { std.sys.Fs, 
     real
 }
 
+// The folder in the header. Only the marker `uri` says that it is escaped.
+priv fn header_folder(req: http.Request) -> str {
+    let fields = request_headers(req) ?? return ""
+    let raw = fields.get("x-opencode-directory") ?? return ""
+    if fields.get("x-opencode-directory-encoding") == .Some("uri") {
+        let plain = ""
+        if (try std.enc.push_percent_decode(mut plain, raw)).is_ok() { return plain }
+    }
+    raw.clone()
+}
+
+// The saved projects that count: with an id and a path, each once. (id, path)
+priv fn saved_projects(config: Access) -> Vec<(str, str)> needs { std.sys.Fs, std.os.Libc } {
+    let rows = limit_settings(config).get("projects") ?? .Null
+    let out: Vec<(str, str)> = []
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let id = field_text(row, "id").trim().clone()
+        let written = field_text(row, "path")
+        if id.is_empty() || written.trim().is_empty() { continue }
+        let path = folder_written(config, written)
+        let real = folder_real(config, path)
+        if !real.is_empty() { path = real }
+        let seen = false
+        for (old, place) in out { if old == id || place == path { seen = true } }
+        if !seen { out.push((id, path)) }
+    }
+    out
+}
+
 // None when the request names no folder. The last reason counts when it names two.
 priv fn folder_requested(req: http.Request, config: Access) -> Option<str> needs { std.sys.Fs, std.os.Libc } fails { FolderWrong } {
     let asked: Vec<str> = []
-    if request_headers(req) is .Some(fields) && fields.get("x-opencode-directory") is .Some(raw) && !raw.is_empty() {
-        let text = raw.clone()
-        if fields.get("x-opencode-directory-encoding") == .Some("uri") {
-            let plain = ""
-            if (try std.enc.push_percent_decode(mut plain, raw)).is_ok() { text = plain }
-        }
-        asked.push(text)
-    }
+    let sent = header_folder(req)
+    if !sent.is_empty() { asked.push(sent) }
     let named = query_values(req, "directory")
     if !named.is_empty() && !named[0].is_empty() { asked.push(named[0].clone()) }
     if asked.is_empty() { return .None }
@@ -129,18 +153,14 @@ priv fn settings_checkout(req: http.Request, config: Access) -> SettingsFolder n
         let found: Option<str> = try folder_checked(config, last)
         if found is .Some(path) { return settings_scope(config, path) }
     }
-    let rows = saved.get("projects") ?? .Null
     let active = field_text(saved, "activeProjectId")
     let chosen = ""
-    for i in 0..rows.len() {
-        let row = rows.at(i) ?? .Null
-        let path = field_text(row, "path")
-        if path.is_empty() { continue }
-        if field_text(row, "id") == active {
-            chosen = path
+    for (id, path) in saved_projects(config) {
+        if id == active {
+            chosen = path.clone()
             break
         }
-        if chosen.is_empty() { chosen = path }
+        if chosen.is_empty() { chosen = path.clone() }
     }
     if chosen.is_empty() { fail FolderWrong { why: "Directory parameter or active project is required" } }
     settings_scope(config, folder_checked(config, chosen)?)
@@ -163,14 +183,28 @@ priv fn settings_skills(req: http.Request, config: Access) -> SettingsFolder nee
 // A settings request for a machine this server does not know. None when it may go on.
 priv fn settings_machine(req: http.Request, config: Access) -> Option<http.Response> needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
     if !settings_folder_route(req.route_id) { return .None }
-    let folder = request_folder(req)
-    if folder != "/nodes" && !folder.starts_with("/nodes/") { return .None }
+    let named = query_values(req, "directory")
+    for value in query_values(req, "location[directory]") { named.push(value.clone()) }
+    let sent = header_folder(req)
+    if !sent.is_empty() { named.push(sent) }
     let id = ""
-    if folder.len() > 7 {
-        let rest = folder[7..folder.len()].clone()
-        id = rest[0..rest.find("/") ?? rest.len()].clone()
+    let own: u64 = 0
+    for value in named {
+        let folder = value.replace("\\", "/")
+        if folder != "/nodes" && !folder.starts_with("/nodes/") { continue }
+        own += 1
+        let rest = folder[(if folder.len() > 7 { 7 } else { folder.len() })..folder.len()].clone()
+        let end = rest.find("/") ?? rest.len()
+        if end == rest.len() && rest.ends_with("@settings") { end -= 9 }
+        let one = rest[0..end].clone()
+        if one.len() != 12 || !ph_hex(one, 12) || (!id.is_empty() && id != one) {
+            id = ""
+            break
+        }
+        id = one
     }
-    if id.len() != 12 || !ph_hex(id, 12) {
+    if own == 0 { return .None }
+    if id.is_empty() || own != named.len() {
         return .Some(node_failure(400, "directory_outside_node", "A request to a machine may name directories of that machine only."))
     }
     if machine_book(config) is .Some(book) && machine_named(book.rows, id).is_some() { return .None }

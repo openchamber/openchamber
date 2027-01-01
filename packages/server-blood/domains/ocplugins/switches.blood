@@ -123,8 +123,8 @@ pub fn switched(layer: Layer, resource: str, enabled: bool) -> Option<Edit> {
 }
 
 // The policy name of one configured plugin.
-pub fn entry_resource(layers: Vec<Layer>, id: str, located: bool, home: str) -> str fails { Error } {
-    let target = located_entry(layers, id, located)?
+pub fn entry_resource(layers: Vec<Layer>, id: str, home: str) -> str fails { Error } {
+    let target = located_entry(layers, id)?
     let .Some(found) = item(target.list[target.index]) else { fail Error { status: 404, message: "Plugin entry not found" } }
     let .Some(name) = resource(found.spec, target.layer.path, home) else {
         fail bad("Plugin \"${found.spec}\" has no policy target", "INVALID_SPEC")

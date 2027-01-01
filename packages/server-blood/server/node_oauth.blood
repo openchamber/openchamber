@@ -164,7 +164,7 @@ priv fn node_watch(id: u32) -> bool { id == 2261 || id == 2262 }
 // The worker still uses the receiving server's own readers and grants.
 priv fn node_background(id: u32) -> bool {
     node_watch(id) || node_quota(id) || match id {
-        13 | 81 | 110 | 154 | 155 | 186 | 230 | 683 | 1780 => true,
+        13 | 81 | 110 | 683 | 1780 => true,
         _ => false,
     }
 }
@@ -194,7 +194,6 @@ priv fn node_background_allowed(req: http.Request, config: Access) -> bool
             selected = true
             continue
         }
-        if route == 154 && key == "name" { continue }
         if route == 81 && (key == "staged" || key == "context") { continue }
         if key == "path" && !file && ((route == 1780 && value == config.root) || (route == 81 && node_relative(value))) {
             file = true

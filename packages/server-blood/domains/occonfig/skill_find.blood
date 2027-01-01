@@ -1,0 +1,181 @@
+namespace occonfig
+
+// Where skills can be, next to the files of the configuration.
+pub struct SkillPaths {
+    pub files: Paths
+    pub home: str
+    // XDG_CACHE_HOME, "" when it is not set.
+    pub cache: str = ""
+    // The folder a relative path in the configuration starts from without a checkout.
+    pub cwd: str = "/"
+}
+
+pub struct Skill {
+    pub name: str
+    // "<built-in>" for a skill that OpenCode carries inside itself.
+    pub path: str
+    pub scope: str
+    pub source: str
+    pub description: str = ""
+    pub id: str = ""
+    pub content: str = ""
+    // Its id when the model may use it on its own.
+    pub model: str = ""
+}
+
+priv const BUILT_IN: str = "<built-in>"
+
+priv fn truthy(v: std.json.Value) -> bool {
+    !(v.is_null() || v == .Bool(false) || v.as_str() == .Some("") || v.as_f64() == .Some(0.0))
+}
+
+priv fn inside(path: str, root: str) -> bool { path == root || path.starts_with(if root.ends_with("/") { root.clone() } else { "$root/" }) }
+
+priv fn project_folders(directory: str) -> Vec<str> needs { std.sys.Fs } {
+    if directory.is_empty() { return [] }
+    ancestors(directory, worktree_of(directory))
+}
+
+// The names of a folder in the order Node gives them, or none.
+priv fn listed(dir: str) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let result: Vec<str> = []
+    for entry in std.sys.Fs.list(real(dir)) ?? return .None { result.push(entry.name.clone()) }
+    result.sort()
+    .Some(result)
+}
+
+// Every SKILL.md below a folder. A skill ends its branch, a link back up too.
+priv fn walk(dir: str, above: Vec<str>, mut found: Vec<str>) needs { std.sys.Fs } {
+    let place = std.sys.Fs.resolve(dir) ?? return
+    if above.contains(place) { return }
+    let .Some(entries) = listed(dir) else { return }
+    if is_file("$dir/SKILL.md") {
+        found.push("$dir/SKILL.md")
+        return
+    }
+    let chain = above.clone()
+    chain.push(place)
+    for name in entries {
+        if name.starts_with(".") || name == "node_modules" { continue }
+        if kind("$dir/$name") is .Some(.Dir) { walk("$dir/$name", chain, mut found) }
+    }
+}
+
+priv fn note(path: str) -> Markdown needs { std.sys.Fs } fails { Failure } { read_markdown(read_open(path)?) }
+
+pub fn disk_skills(p: SkillPaths) -> Vec<Skill> needs { std.sys.Fs } {
+    let rows: Vec<Skill> = []
+    let at: Map<str, u64> = Map.new()
+    let roots: Vec<(str, str, str)> = []
+    for source in ["claude", "agents"] { roots.push(("${p.home}/.$source/skills", "user", source.clone())) }
+    let above = project_folders(p.files.directory)
+    for folder in above {
+        for source in ["claude", "agents"] { roots.push((std.path.join(folder, ".$source/skills"), "project", source.clone())) }
+    }
+    let own = "${p.home}/.opencode"
+    let configs: Vec<str> = [p.files.config.clone()]
+    for folder in above { configs.push(std.path.join(folder, ".opencode")) }
+    configs.push(own.clone())
+    let seen: Set<str> = Set.new()
+    for dir in configs {
+        if !seen.insert(dir.clone()) { continue }
+        for leaf in ["skill", "skills"] {
+            roots.push(("$dir/$leaf", if dir == p.files.config || dir == own { "user" } else { "project" }, "opencode"))
+        }
+    }
+    for path in skill_paths(p.files) ?? [] {
+        let full = if path.starts_with("~/") { "${p.home}/${path[2..path.len()]}" } else if path.starts_with("/") { path.clone() }
+            else { "${if p.files.directory.is_empty() { p.cwd.clone() } else { p.files.directory.clone() }}/$path" }
+        roots.push((std.path.normalize(full), "project", "opencode"))
+    }
+    let stores: Vec<str> = if p.cache.is_empty() { [] } else { ["${p.cache}/opencode/skills"] }
+    for base in [".cache", "Library/Caches"] { stores.push("${p.home}/$base/opencode/skills") }
+    for store in stores {
+        for name in listed(store) ?? continue {
+            let st = std.sys.Fs.lstat("$store/$name") ?? continue
+            if st.kind == .Dir { roots.push(("$store/$name", "user", "opencode")) }
+        }
+    }
+    for (root, scope, source) in roots {
+        let files: Vec<str> = []
+        walk(root, [], mut files)
+        for path in files {
+            let doc = note(path) ?? continue
+            let name = js_trim(text(doc.fields, "name"))
+            if name.is_empty() { continue }
+            let skill = Skill { name: name.clone(), path: path.clone(), scope: scope.clone(), source: source.clone(), description: text(doc.fields, "description") }
+            if at.lookup(name) is .Some(i) { rows[i] = skill } else {
+                at.insert(name, rows.len())
+                rows.push(skill)
+            }
+        }
+    }
+    rows
+}
+
+// The skills folders whose skills can be renamed.
+pub fn managed_roots(p: SkillPaths) -> Vec<str> needs { std.sys.Fs } {
+    let roots: Vec<str> = []
+    for dir in [p.files.config.clone(), "${p.home}/.opencode"] { for leaf in ["skills", "skill"] { roots.push("$dir/$leaf") } }
+    for source in ["claude", "agents"] { roots.push("${p.home}/.$source/skills") }
+    for folder in project_folders(p.files.directory) {
+        for leaf in [".opencode/skills", ".opencode/skill", ".claude/skills", ".agents/skills"] { roots.push(std.path.join(folder, leaf)) }
+    }
+    roots
+}
+
+pub fn managed_skill(path: str, roots: Vec<str>) -> bool {
+    if path.is_empty() || path == BUILT_IN { return false }
+    let dir = folder_of(std.path.normalize(path))
+    for root in roots { if inside(dir, root) { return true } }
+    false
+}
+
+// What OpenCode answered, each row as a skill. `answered` is the folder it answered for.
+pub fn open_code_skills(p: SkillPaths, rows: std.json.Value, machine: bool, answered: str) -> Vec<Skill> needs { std.sys.Fs } {
+    let result: Vec<Skill> = []
+    let above = project_folders(p.files.directory)
+    let owned = if machine { managed_roots(SkillPaths { files: Paths { config: p.files.config.clone() }, home: p.home.clone() }) } else { [] }
+    let servers: Option<Vec<str>> = .None
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let name = js_trim(text(row, "name"))
+        let given = field(row, "path").as_str() ?? text(row, "location")
+        if name.is_empty() || given.is_empty() { continue }
+        let id = js_trim(text(row, "id"))
+        if id.is_empty() { id = name.clone() }
+        let skill = Skill {
+            name: name.clone(), path: given.clone(), scope: "user", source: "opencode", description: text(row, "description"), content: text(row, "content")
+            model: if field(row, "autoinvoke") != .Bool(false) && field(row, "description").is_str() { id.clone() } else { "" }
+        }
+        if given == BUILT_IN || given.starts_with("/builtin/") || given.starts_with("skill://") {
+            let mark = name.find(":") ?? 0
+            if machine && mark > 0 {
+                if answered.is_empty() { continue }
+                if servers.is_none() { servers = .Some(user_mcp(Paths { config: p.files.config.clone(), custom: p.files.custom.clone(), directory: answered.clone() }) ?? []) }
+                if !(servers ?? []).contains(name[0..mark]) { continue }
+            }
+            skill.id = id
+            skill.path = BUILT_IN
+            result.push(skill)
+            continue
+        }
+        if machine && !managed_skill(given, owned) { continue }
+        let full = std.path.normalize(given)
+        skill.source = if full.contains("/.agents/skills/") { "agents" } else if full.contains("/.claude/skills/") { "claude" } else { "opencode" }
+        for folder in above {
+            for leaf in [".opencode", ".claude/skills", ".agents/skills"] { if inside(full, std.path.join(folder, leaf)) { skill.scope = "project" } }
+        }
+        result.push(skill)
+    }
+    result
+}
+
+// The first skill of a name counts.
+pub fn merge_skills(first: Vec<Skill>, second: Vec<Skill>) -> Vec<Skill> {
+    let result: Vec<Skill> = []
+    let seen: Set<str> = Set.new()
+    for skill in first { if seen.insert(skill.name.clone()) { result.push(skill.clone()) } }
+    for skill in second { if seen.insert(skill.name.clone()) { result.push(skill.clone()) } }
+    result
+}
