@@ -1,0 +1,530 @@
+namespace server
+
+// Pages sent to people by link and PIN, and pages received the same way.
+
+priv const SEND_OFF: str = "Sharing pages is not available in enterprise mode without a relay the policy allows."
+priv const OPEN_OFF: str = "Opening shared pages is not available in enterprise mode without a relay the policy allows."
+priv const ACCOUNT_OFF: str = "Sending pages to people's accounts is off in enterprise mode."
+priv const ACCOUNT_LATER: str = "Pages go to people by link with a PIN for now; sending to an account isn't available yet"
+
+// Where pages may go now. A policy can turn sharing off or pin one relay.
+pub struct PageSide {
+    enterprise: bool = true,
+    pinned: str = "",
+    base: str = "",
+    revision: str = "",
+    key: std.json.Value = .Null,
+}
+
+priv fn page_side(config: Access) -> PageSide needs { std.sys.Fs, occapabilities.Idna } {
+    let .Some(env) = config.policy else { return PageSide {} }
+    let (revision, policy) = publication_policy(env, config.relay_pin)
+    let side = PageSide { enterprise: policy.enterprise || revision.is_empty(), revision }
+    if policy.enterprise { side.pinned = publication_base(policy.url ?? "") }
+    let reader = ocsettings.Reader.new(config.profile.path)
+    let saved = relay_load(config, mut reader) ?? ocsettings.Relay { enabled: false, url: "", key: .Null }
+    side.base = publication_base(relay_address_for(saved, policy))
+    side.key = saved.key.clone()
+    side
+}
+
+pub fn PageSide.open(side: PageSide) -> bool { !side.enterprise || !side.pinned.is_empty() }
+
+pub fn PageSide.takes(side: PageSide, base: str) -> bool { !side.enterprise || (!side.pinned.is_empty() && base == side.pinned) }
+
+pub fn PageSide.bases(side: PageSide) -> Vec<str> {
+    if side.enterprise { return if side.pinned.is_empty() { [] } else { [side.pinned.clone()] } }
+    let list = ["https://share.openchamber.dev"]
+    if !list.contains(side.base) { list.push(side.base.clone()) }
+    list
+}
+
+// The relay's answer, or `failure` with the words for the person and `code`.
+priv fn page_relay(config: Access, side: PageSide, base: str, packet: std.json.Value) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, PushDisk } {
+    let lost = squad_fields([("failure", .Str("fetch failed")), ("code", std.json.Value.from_u64(0))])
+    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return lost
+    defer profile.close_quiet()
+    let server = ""
+    if !"open status answer unseal".split(" ").contains(field_text(packet, "action")) {
+        match relay_identity(config, side.key) {
+            .Err(text) => return page_set(lost, "failure", .Str(text.clone())),
+            .Ok(expected) => server = publication_signer(config, profile, expected),
+        }
+        if server.is_empty() { return page_set(lost, "failure", .Str("Relay identity is unavailable")) }
+    }
+    let reply = relay_call(profile.raw_fd(), "publication", squad_fields([("path", .Str(base.clone())),
+        ("content", .Str(side.revision.clone())), ("serverId", .Str(server)), ("body", packet.clone())]))
+    if reply.is_null() { lost } else { reply }
+}
+
+priv fn page_failure(reply: std.json.Value) -> str { field_text(reply, "failure") }
+
+priv fn page_gone(reply: std.json.Value) -> bool { queue_value(reply, "code").as_u64() == .Some(404) }
+
+priv fn page_error(status: u16, text: str, code: str = "") -> http.Response {
+    let out = std.json.object()
+    out.push("error", .Str(text.clone()))
+    if !code.is_empty() { out.push("code", .Str(code.clone())) }
+    json(status, out.finish().encode())
+}
+
+priv fn page_send_off(sent: bool) -> http.Response {
+    json(403, squad_fields([("error", .Str(SEND_OFF)), ("code", .Str("enterprise_mode")), ("sent", .Bool(sent))]).encode())
+}
+
+priv fn page_row(group: std.json.Value, index: u64, row: std.json.Value) -> std.json.Value {
+    let rows = queue_value(group, "recipients")
+    let list: Vec<std.json.Value> = []
+    for i in 0..rows.len() { list.push(if i == index { row.clone() } else { rows.at(i) ?? .Null }) }
+    page_put(group, "recipients", queue_list(list))
+}
+
+// Replaces a field where it stands, so a saved page keeps its order.
+priv fn page_put(doc: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    if doc.get_view(key).is_none() { return page_set(doc, key, value.clone()) }
+    let out = std.json.object()
+    if doc is .Object { keys, values } {
+        for i in 0..keys.len() { out.push(keys[i], if keys[i] == key { value.clone() } else { values[i].clone() }) }
+    }
+    out.finish()
+}
+
+priv fn page_all(doc: std.json.Value, fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let next = doc.clone()
+    for (key, value) in fields { next = page_put(next, key, value) }
+    next
+}
+
+priv fn page_by_account(row: std.json.Value) -> bool {
+    field_text(row, "via") == "account" && queue_value(row, "account").is_object() && !field_text(row, "email").is_empty()
+}
+
+priv fn page_account_sent(row: std.json.Value) -> bool {
+    let account = queue_value(row, "account")
+    page_by_account(row) && (queue_flag(account, "posted") || queue_flag(account, "attempted")) && !field_text(account, "shareId").is_empty()
+}
+
+priv fn page_live(row: std.json.Value) -> bool { "open locked".split(" ").contains(field_text(row, "status")) }
+
+priv fn page_maybe(row: std.json.Value, key: str) -> Option<std.json.Value> { .Some(row.get(key) ?? return .None) }
+
+priv fn page_at(text: str, mark: str) -> Option<u64> { .Some(text.find(mark) ?? return .None) }
+
+priv fn page_or(row: std.json.Value, key: str, other: std.json.Value) -> std.json.Value { row.get(key) ?? other.clone() }
+
+priv fn page_time(value: std.json.Value) -> f64 { value.as_f64() ?? 0.0 }
+
+priv fn page_stamp(now: u64) -> std.json.Value { std.json.Value.from_u64(now) }
+
+priv fn page_was_sent(group: std.json.Value) -> bool {
+    let rows = queue_value(group, "recipients")
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let sent = if row.get_view("reached").is_some() { queue_flag(row, "reached") } else {
+            !field_text(row, "url").is_empty() || (page_by_account(row) && queue_flag(queue_value(row, "account"), "posted")) }
+        if sent { return true }
+    }
+    false
+}
+
+priv fn page_view(group: std.json.Value, detail: bool) -> std.json.Value {
+    let out = std.json.object()
+    page_pick(mut out, group, "sessionId callId createdAt archivedAt title kind expectAnswer expiresAt")
+    if detail { page_pick(mut out, group, "summary documentState message plan") }
+    else { out.push("documentReady", .Bool(field_text(group, "documentState") == "ready")) }
+    let rows = queue_value(group, "recipients")
+    let list: Vec<std.json.Value> = []
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let item = page_person(row)
+        let answer = queue_value(row, "answer")
+        item.push("expiresAt", page_or(row, "expiresAt", queue_value(group, "expiresAt")))
+        let sent = !field_text(row, "url").is_empty() || queue_flag(queue_value(row, "account"), "posted") || answer.is_object() ||
+            (field_text(row, "status") == "cancelled" && queue_flag(row, "reached"))
+        item.push("sentAt", if sent { page_or(row, "sentAt", queue_value(group, "createdAt")) } else { .Null })
+        let opens = queue_value(row, "opens")
+        item.push("openedAt", if opens.len() == 0 { .Null } else { opens.at(opens.len() - 1) ?? .Null })
+        item.push("answeredAt", queue_value(row, "answeredAt"))
+        item.push("delivered", queue_value(queue_value(row, "delivery"), "delivered"))
+        if detail {
+            if page_maybe(row, "dismissed") is .Some(flag) { item.push("dismissed", flag) }
+            page_link_of(mut item, row)
+            item.push("opens", opens)
+            let kept = std.json.object()
+            kept.push("summary", queue_value(answer, "summary"))
+            if page_maybe(answer, "data") is .Some(data) { kept.push("data", data) }
+            kept.push("submittedAt", queue_value(answer, "submittedAt"))
+            item.push("answer", if answer.is_object() { kept.finish() } else { .Null })
+            item.push("answerSummary", queue_value(answer, "summary"))
+            item.push("error", queue_value(row, "error"))
+        }
+        list.push(item.finish())
+    }
+    out.push("recipients", queue_list(list))
+    out.finish()
+}
+
+priv fn page_person(row: std.json.Value) -> std.json.ObjectBuilder {
+    let item = std.json.object()
+    page_pick(mut item, row, "recipientId label")
+    item.push("delivery", .Str(if page_by_account(row) { "account" } else { "link" }))
+    page_pick(mut item, row, "email status")
+    move item
+}
+
+priv fn page_link_of(mut item: std.json.ObjectBuilder, row: std.json.Value) {
+    let url = field_text(row, "url")
+    item.push("link", if url.is_empty() { .Null } else { .Str("$url#${field_text(row, "linkKey")}") })
+    item.push("pin", if field_text(row, "shareId").is_empty() { .Null } else { queue_value(row, "pin") })
+}
+
+priv fn page_waits(group: std.json.Value, row: std.json.Value, now: u64) -> bool {
+    if queue_flag(row, "dismissed") { return false }
+    let status = field_text(row, "status")
+    if !queue_flag(group, "expectAnswer") { return status == "confirm" || status == "no-account" }
+    if "draft preparing confirm no-account open locked failed".split(" ").contains(status) { return true }
+    status == "expired" && now.to_f64() < page_time(page_or(row, "expiresAt", queue_value(group, "expiresAt"))) + 604800000.0
+}
+
+priv fn page_waiting_view(group: std.json.Value, now: u64) -> Option<(f64, std.json.Value)> {
+    let rows = queue_value(group, "recipients")
+    let list: Vec<std.json.Value> = []
+    let last = 0.0
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if !page_waits(group, row, now) { continue }
+        let item = page_person(row)
+        page_link_of(mut item, row)
+        let sent = page_or(row, "sentAt", queue_value(group, "createdAt"))
+        last = if page_time(sent) > last { page_time(sent) } else { last }
+        item.push("sentAt", sent)
+        item.push("expiresAt", page_or(row, "expiresAt", queue_value(group, "expiresAt")))
+        page_pick(mut item, row, "opens error")
+        list.push(item.finish())
+    }
+    if list.is_empty() { return .None }
+    let out = std.json.object()
+    page_pick(mut out, group, "sessionId callId title")
+    out.push("documentReady", .Bool(field_text(group, "documentState") == "ready"))
+    out.push("recipients", queue_list(list))
+    .Some((last, out.finish()))
+}
+
+priv fn page_got_view(row: std.json.Value, brief: bool, now: u64) -> std.json.Value {
+    let out = std.json.object()
+    out.push("receivedId", queue_value(row, "id"))
+    page_pick(mut out, row, "archivedAt host kind wantsAnswer expiresAt attemptsLeft title")
+    let end = queue_value(row, "expiresAt")
+    let over = field_text(row, "status") == "open" && !end.is_null() && now.to_f64() >= page_time(end)
+    out.push("status", if over { .Str("expired") } else { queue_value(row, "status") })
+    out.push("opened", .Bool(queue_value(row, "secrets").is_object()))
+    out.push("via", .Str(if field_text(row, "via") == "account" { "account" } else { "link" }))
+    out.push("shareId", .Null)
+    out.push("sender", .Null)
+    let answer = queue_value(row, "answer")
+    if brief {
+        out.push("createdAt", queue_value(row, "createdAt"))
+        let kept = std.json.object()
+        page_pick(mut kept, answer, "summary submittedAt")
+        out.push("answer", if answer.is_object() { kept.finish() } else { .Null })
+    } else { page_pick(mut out, row, "source answer") }
+    out.finish()
+}
+
+priv fn page_list(mut rows: Vec<(f64, std.json.Value)>) -> http.Response {
+    rows.sort_by { a, b => if b.0 > a.0 { .Greater } else if b.0 < a.0 { .Less } else { .Equal } }
+    let list: Vec<std.json.Value> = []
+    for (_, view) in rows { list.push(view.clone()) }
+    json(200, squad_fields([("pages", queue_list(list))]).encode())
+}
+
+priv fn page_find(rows: Vec<std.json.Value>, id: str) -> Option<std.json.Value> {
+    for row in rows { if field_text(row, "id") == id { return .Some(row.clone()) } }
+    .None
+}
+
+// String(value ?? '') of JavaScript, for a link that did not come as text.
+priv fn page_said(value: std.json.Value) -> str {
+    if value.is_null() { return "" }
+    if value.as_str() is .Some(text) { return text.clone() }
+    if value.is_object() { return "[object Object]" }
+    if !value.is_array() { return value.encode() }
+    let parts: Vec<str> = []
+    for i in 0..value.len() { parts.push(page_said(value.at(i) ?? .Null)) }
+    std.text.join(parts, ",")
+}
+
+// base, host, share and key of a link, or nothing when it is not one.
+priv fn page_parse_link(raw: str) -> Option<(str, str, str, str)> {
+    let text = raw.trim().replace("\t", "").replace("\n", "").replace("\r", "")
+    if text.len() < 9 || !text[0..6].eq_ignore_ascii_case("https:") { return .None }
+    let rest = text[6..text.len()].clone()
+    let hash = ""
+    if page_at(rest, "#") is .Some(at) { hash = rest[at + 1..rest.len()].clone(); rest = rest[0..at].clone() }
+    if page_at(rest, "?") is .Some(at) { if at + 1 < rest.len() { return .None }; rest = rest[0..at].clone() }
+    rest = rest.replace("\\", "/")
+    while rest.starts_with("/") { rest = rest[1..rest.len()].clone() }
+    let cut = rest.find("/") ?? return .None
+    let host = std.text.ascii_lower_str(rest[0..cut].clone())
+    if host.is_empty() || host.contains("@") || host.contains(" ") { return .None }
+    if host.ends_with(":443") { host = host[0..host.len() - 4].clone() }
+    let steps: Vec<str> = []
+    for step in rest[cut + 1..rest.len()].clone().split("/") {
+        if step == "." { continue }
+        if step == ".." { let _ = steps.pop() ?? ""; continue }
+        steps.push(step.clone())
+    }
+    if steps.len() < 2 || steps[steps.len() - 2] != "p" || !page_token(steps[steps.len() - 1], 22) || !page_token(hash, 43) { return .None }
+    let base = "https://$host"
+    for i in 0..steps.len() - 2 { base = "$base/${steps[i]}" }
+    while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
+    .Some((base, host, steps[steps.len() - 1].clone(), hash))
+}
+
+// The last word of the address, without a closing slash.
+priv fn page_step(req: http.Request) -> str {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+priv fn page_body_limit(req: http.Request, route: u32) -> u64 {
+    match route {
+        602 => 16384,
+        604 => match page_step(req) { "archive" | "open" => 16384, "answer" => 65536, _ => 0 },
+        607 => match page_step(req) { "archive" | "contact" => 16384, "document" => 41943040, "send" => 131072, _ => 0 },
+        608 => 41943040,
+        _ => 0,
+    }
+}
+
+priv fn page_param(req: http.Request, index: u64) -> Option<str> {
+    let out = ""
+    std.enc.push_percent_decode(mut out, req.param(index) ?? "") ?? return .None
+    .Some(out)
+}
+
+priv fn page_archived(req: http.Request) -> Option<bool> {
+    queue_value(page_parse(std.text.from_utf8_slice(req.body_bytes()) ?? ""), "archived").as_bool()
+}
+
+priv fn page_moved(pages: std.sync.Shared<std.sync.Mutex<Pages>>, row: std.json.Value, received: bool) {
+    local_page_events(pages, [page_changed(row, received).trim()])
+}
+
+priv fn page_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, received: bool, row: std.json.Value) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !page_store(config, received, row) { return false }
+    page_moved(pages, row, received)
+    true
+}
+
+priv fn page_unsaved(config: Access, received: bool) -> http.Response {
+    page_error(500, "EACCES: permission denied, open '${page_folder(config, received)}'")
+}
+
+// Pages of the account built into the app keep their own form and handlers.
+priv fn page_native(req: http.Request, route: u32, config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {
+    if !ACCOUNT_IMAGE { return false }
+    if route == 603 || route == 604 { return (req.param(0) ?? "").starts_with("ra_") && page_online(config) }
+    if route != 606 && route != 607 { return false }
+    let id = page_id("sp_", page_param(req, 0) ?? "", page_param(req, 1) ?? "")
+    page_read("${page_folder(config, false)}/$id.json") is .Ok(.Some(raw)) && queue_flag(page_parse(raw), "nativeAccount")
+}
+
+priv fn page_http(mut req: http.Request, route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, LaunchImage, PushDisk } {
+    let most = page_body_limit(req, route)
+    if most > 0 { if web_body(mut req, true, most) is .Some(answer) { return answer } }
+    if !valid_profile(config) { return page_bad_store() }
+    if page_native(req, route, config) {
+        let event = ""
+        let reply = native_account_pages(req, config, mut event)
+        if !event.is_empty() { local_page_events(pages, event.trim().lines()) }
+        return reply
+    }
+    let input = page_parse(std.text.from_utf8_slice(req.body_bytes()) ?? "")
+    if route <= 604 { page_received(req, route, config, pages, input) } else { page_sent(req, route, config, pages, input) }
+}
+
+// Sent and received pages of the account, for the lists.
+priv fn page_native_list(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mode: str) -> Vec<(f64, std.json.Value)>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, LaunchImage } {
+    if !ACCOUNT_IMAGE || !page_online(config) { return [] }
+    let event = ""
+    let rows = native_page_index(config, mode, mut event)
+    if !event.is_empty() { local_page_events(pages, event.trim().lines()) }
+    rows
+}
+
+priv fn page_received(req: http.Request, route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, input: std.json.Value) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, LaunchImage, PushDisk } {
+    let side = page_side(config)
+    let off = page_error(403, OPEN_OFF, "enterprise_mode")
+    let now = queue_now()
+    let step = page_step(req)
+    if route == 603 && step == "config" {
+        return json(200, squad_fields([("available", .Bool(side.open())), ("bases", std.json.Value.parse(std.json.encode(side.bases())) ?? .Null)]).encode())
+    }
+    if route == 604 {
+        if step == "archive" && page_archived(req).is_none() { return page_error(400, "archived must be a boolean") }
+        if step == "open" && !page_pin(field_text(input, "pin")) { return page_error(400, "pin must be six digits") }
+    }
+    if !side.open() { return off }
+    if route == 601 {
+        let rows = match page_load(config, true) { .Ok(list) => list, .Err(text) => return page_error(500, text) }
+        let list = page_native_list(config, pages, "received")
+        for row in rows {
+            if field_text(row, "via") == "account" && queue_value(row, "account").is_object() { continue }
+            if side.enterprise && !side.takes(field_text(row, "base")) { continue }
+            list.push((page_time(queue_value(row, "createdAt")), page_got_view(row, true, now)))
+        }
+        return page_list(mut list)
+    }
+    if route == 602 { return page_enter(config, pages, side, queue_value(input, "url"), now) }
+    let missing = page_error(404, "No such shared page")
+    let id = page_param(req, 0) ?? return web_broken(400)
+    if !(id.starts_with("rp_") || id.starts_with("ra_")) || !page_hex(id) { return missing }
+    if route == 604 { page_wait(pages, id) }
+    defer { if route == 604 { page_done(pages, id) } }
+    let rows = match page_load(config, true) { .Ok(list) => list, .Err(text) => return page_error(500, text) }
+    let .Some(row) = page_find(rows, id) else { return missing }
+    if field_text(row, "via") == "account" && queue_value(row, "account").is_object() {
+        if side.enterprise { return page_error(403, ACCOUNT_OFF, "enterprise_mode") }
+        return missing
+    }
+    if side.enterprise && !side.takes(field_text(row, "base")) { return off }
+    let html = "${page_folder(config, true)}/$id.html"
+    if route == 603 {
+        if step != "document" || (req.param(0) ?? "") == "document" { return json(200, page_got_view(row, false, now).encode()) }
+        let found = if queue_value(row, "secrets").is_object() { page_read(html) } else { Result<Option<str>, str>.Ok(.None) }
+        return match found {
+            .Ok(.Some(text)) => json(200, squad_fields([("html", .Str(text.clone()))]).encode()),
+            .Ok(.None) => page_error(404, "The page has not been opened yet"),
+            .Err(text) => page_error(500, text),
+        }
+    }
+    let base = field_text(row, "base")
+    match step {
+        "archive" => {
+            let wanted = page_archived(req) ?? false
+            if queue_value(row, "archivedAt").is_null() == wanted {
+                if !page_keep(config, pages, true, page_put(row, "archivedAt", if wanted { page_stamp(now) } else { .Null })) { return page_unsaved(config, true) }
+            }
+            json(200, squad_fields([("archived", .Bool(wanted))]).encode())
+        },
+        "status" => {
+            if queue_value(row, "answer").is_object() { return json(200, page_got_view(row, false, now).encode()) }
+            let state = page_relay(config, side, base, squad_fields([("action", .Str("status")), ("id", queue_value(row, "shareId"))]))
+            if !page_failure(state).is_empty() { return page_error(502, "Could not reach the share relay: ${page_failure(state)}") }
+            page_got(config, pages, page_public(row, state))
+        },
+        "open" => {
+            if queue_value(row, "secrets").is_object() { return json(200, page_got_view(row, false, now).encode()) }
+            let reply = page_relay(config, side, base, squad_fields([("action", .Str("open")), ("access", .Str("pin")), ("id", queue_value(row, "shareId")),
+                ("key", queue_value(row, "linkKey")), ("pin", queue_value(input, "pin"))]))
+            if !page_failure(reply).is_empty() { return page_error(502, "Could not reach the share relay: ${page_failure(reply)}") }
+            if reply.get_view("httpStatus").is_some() {
+                let next = page_put(page_public(row, reply), "updatedAt", page_stamp(now))
+                if !page_keep(config, pages, true, next) { return page_unsaved(config, true) }
+                return json(200, page_set(page_got_view(next, false, now), "pinRejected", .Bool(field_text(reply, "error") == "wrong-pin")).encode())
+            }
+            let .Some((title, text, source)) = page_opened(queue_value(reply, "document")) else { return page_error(502, "The page could not be decrypted") }
+            if !page_write(html, text) { return page_unsaved(config, true) }
+            page_got(config, pages, page_all(row, [("secrets", queue_value(reply, "secrets")), ("status", .Str("open")),
+                ("attemptsLeft", .Null), ("title", title), ("source", source)]))
+        },
+        _ => page_answers(config, pages, side, row, input),
+    }
+}
+
+priv fn page_got(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, row: std.json.Value) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let now = queue_now()
+    let next = page_put(row, "updatedAt", page_stamp(now))
+    if !page_keep(config, pages, true, next) { return page_unsaved(config, true) }
+    json(200, page_got_view(next, false, now).encode())
+}
+
+priv fn page_public(row: std.json.Value, state: std.json.Value) -> std.json.Value {
+    let next = row.clone()
+    if !queue_value(row, "answer").is_object() { next = page_put(next, "status", queue_value(state, "status")) }
+    for key in ["kind", "wantsAnswer", "expiresAt", "attemptsLeft"] {
+        if state.get_view(key) is .Some(value) { next = page_put(next, key, value.clone()) }
+    }
+    next
+}
+
+priv fn page_enter(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, side: PageSide, url: std.json.Value, now: u64) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some((base, host, share, key)) = page_parse_link(page_said(url)) else { return page_error(400, "This is not a share link", "invalid_link") }
+    if !side.bases().contains(base) {
+        if side.enterprise { return page_error(403, OPEN_OFF, "enterprise_mode") }
+        return page_error(400, "Links from this address are not opened here", "link_not_allowed")
+    }
+    let id = page_id("rp_", base, share)
+    page_wait(pages, id)
+    defer page_done(pages, id)
+    let rows = match page_load(config, true) { .Ok(list) => list, .Err(text) => return page_error(500, text) }
+    let row = page_find(rows, id) ?? squad_fields([("version", page_stamp(1)), ("id", .Str(id.clone())), ("base", .Str(base)),
+        ("shareId", .Str(share)), ("host", .Str(host)), ("linkKey", .Str(key.clone())), ("secrets", .Null), ("createdAt", page_stamp(now)),
+        ("updatedAt", page_stamp(now)), ("status", .Str("open")), ("kind", .Null), ("wantsAnswer", .Bool(false)), ("expiresAt", .Null),
+        ("attemptsLeft", .Null), ("title", .Null), ("source", .Null), ("answer", .Null)])
+    if field_text(row, "via") == "account" && queue_value(row, "account").is_object() { return page_error(400, "This is not a share link", "invalid_link") }
+    if !queue_value(row, "secrets").is_object() { row = page_put(row, "linkKey", .Str(key)) }
+    page_got(config, pages, row)
+}
+
+priv fn page_opened(doc: std.json.Value) -> Option<(std.json.Value, str, std.json.Value)> {
+    if queue_value(doc, "v").as_f64() != .Some(1.0) { return .None }
+    let html = queue_value(doc, "html").as_str()?
+    let title = field_text(doc, "title").trim()
+    let raw = queue_value(doc, "source")
+    let source: std.json.Value = .Null
+    let summary = queue_value(raw, "summary")
+    let steps = page_maybe(raw, "steps")
+    let whole = raw.is_object() && "ui html message plan".split(" ").contains(field_text(raw, "format")) && queue_value(raw, "text").is_str() &&
+        (summary.is_null() || summary.is_str())
+    let kept: Option<std.json.Value> = if steps is .Some(list) { page_fit(list, "@step*") } else { .None }
+    if whole && (steps.is_none() || (kept.is_some() && queue_value(raw, "steps").len() <= 60)) {
+        let text = model_prefix(field_text(summary_doc(summary), "summary"), 500)
+        let out = std.json.object()
+        out.push("format", queue_value(raw, "format"))
+        out.push("text", .Str(model_prefix(field_text(raw, "text"), 200000)))
+        out.push("summary", if text.is_empty() { .Null } else { .Str(text) })
+        if kept is .Some(list) { out.push("steps", list) }
+        source = out.finish()
+    }
+    .Some((if title.is_empty() { .Null } else { .Str(title) }, html.clone(), source))
+}
+
+priv fn summary_doc(summary: std.json.Value) -> std.json.Value { squad_fields([("summary", summary.clone())]) }
+
+priv fn page_answers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, side: PageSide, row: std.json.Value, input: std.json.Value) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, PushDisk } {
+    let summary = model_prefix(field_text(input, "summary").trim(), 500)
+    if summary.trim().is_empty() { return page_error(400, "summary is required") }
+    let data = queue_value(input, "data")
+    if action_units(data.encode()) > 16000 { return page_error(413, "The answer is larger than the 16000 characters a shared page takes") }
+    if !queue_value(row, "secrets").is_object() { return page_error(409, "Open the page with its PIN first") }
+    if queue_value(row, "answer").is_object() { return page_error(409, "The answer was already sent") }
+    if !queue_flag(row, "wantsAnswer") { return page_error(409, "This page does not take an answer") }
+    let sent = page_stamp(queue_now())
+    let document = squad_fields([("v", page_stamp(1)), ("data", data.clone()), ("summary", .Str(summary.clone())), ("submittedAt", sent.clone())])
+    let reply = page_relay(config, side, field_text(row, "base"), squad_fields([("action", .Str("answer")), ("id", queue_value(row, "shareId")),
+        ("secrets", queue_value(row, "secrets")), ("document", document)]))
+    if reply.get_view("fault").is_some() { return page_error(500, field_text(reply, "fault")) }
+    if !page_failure(reply).is_empty() { return page_error(502, "Could not reach the share relay: ${page_failure(reply)}") }
+    let status = queue_value(reply, "httpStatus").as_u64() ?? 0
+    if status != 200 {
+        if status != 409 && status != 410 && status != 423 { return page_error(502, "The share relay refused the answer ($status)") }
+        let next = page_put(page_public(row, reply), "updatedAt", page_stamp(queue_now()))
+        if !page_keep(config, pages, true, next) { return page_unsaved(config, true) }
+        let word = field_text(next, "status")
+        return page_error(409, "The page no longer takes an answer ($word)", "page_$word")
+    }
+    page_got(config, pages, page_all(row, [("answer", squad_fields([("summary", .Str(summary)), ("data", data), ("submittedAt", sent)])),
+        ("status", .Str("answered"))]))
+}

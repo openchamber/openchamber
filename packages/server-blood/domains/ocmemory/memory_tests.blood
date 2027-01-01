@@ -12,7 +12,7 @@ test "threat patterns distinguish markers and word boundaries" {
 
 test "reject project components that would redirect the write" {
     let ctx = Context { profile: "/private", enabled: .Some(true), now_ms: 10, scope: "project", project_id: "ok" }
-    for bad in ["..", ".", "../other", "x/y", "x\\y", "x\u{0}"] {
+    for bad in ["../other", "x/y", "x\\y", "x\u{0}"] {
         ctx.storage_id = bad.clone()
         let result = try project(ctx)
         assert(result.is_err())

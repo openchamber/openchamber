@@ -28,12 +28,14 @@ priv fn cache_id(s: Scope, model: std.json.Value, d: Digest) -> str {
     sha(input)
 }
 
+// A saved walkthrough stays as the file has it. One edited by hand or written by
+// another version is shown as it is.
 priv struct Entry {
     pub key: str
-    pub date: str
-    pub language: str
-    pub model: std.json.Value
-    pub walkthrough: Walkthrough
+    pub date: std.json.Value
+    pub language: std.json.Value
+    pub model: Option<std.json.Value>
+    pub walkthrough: std.json.Value
 }
 
 priv fn stored(path: str) -> std.json.Value needs { std.sys.Fs } {
@@ -58,31 +60,25 @@ priv fn atomic(dir: str, name: str, data: str) -> bool needs { std.sys.Fs } {
 
 priv fn valid_hash(key: str) -> bool { key.len() == 64 && hex(key) }
 
-priv fn belongs(v: std.json.Value, s: Scope) -> bool {
-    if raw(v,"repoRoot") != s.root || raw(v,"sourceKey") != s.src.key { return false }
-    if s.context == "" { return v.get_view("readContext").is_none() }
-    get(v,"readContext").encode() == s.context
-}
-
 priv fn pointed(dir: str, s: Scope) -> str needs { std.sys.Fs } {
     let v = stored("$dir/pointers/${s.pointer}.json")
-    if !belongs(v,s) { return "" }
+    if s.context != "" && get(v,"readContext").encode() != s.context { return "" }
     raw(v,"cacheKey")
 }
 
-priv fn cached(mut e: Engine, s: Scope, key: str) -> Option<Entry> needs { std.sys.Fs } {
-    if !valid_hash(key) { return .None }
+priv fn cached(mut e: Engine, key: str) -> Option<Entry> needs { std.sys.Fs } {
+    if key == "" { return .None }
     let v = stored("${e.dir}/entries/$key.json")
-    if number(v,"walkthroughVersion") != 1 || raw(v,"cacheKey") != key || !belongs(v,s) { return .None }
-    let w: Walkthrough = std.json.decode(get(v,"walkthrough").encode()) ?? return .None
+    let w = get(v,"walkthrough")
+    if get(v,"walkthroughVersion").as_u64() != .Some(1) || !get(w,"chapters").is_array() { return .None }
     let _ = e.recent.shift_remove(key)
     e.recent.insert(key.clone(),true)
-    .Some(Entry { key: key.clone(), date: raw(v,"generatedAt"), model: get(v,"model"),
-        language: raw(v,"language"), walkthrough: w })
+    .Some(Entry { key: key.clone(), date: get(v,"generatedAt"), model: field(v,"model"),
+        language: get(v,"language"), walkthrough: w })
 }
 
 priv fn identity(s: Scope, entry: Entry) -> str {
-    "\"repoRoot\":${q(s.root)},\"sourceKey\":${q(s.src.key)},\"cacheKey\":${q(entry.key)},\"generatedAt\":${q(entry.date)}${context_field(s.context)}"
+    "\"repoRoot\":${q(s.root)},\"sourceKey\":${q(s.src.key)},\"cacheKey\":${q(entry.key)},\"generatedAt\":${entry.date.encode()}${context_field(s.context)}"
 }
 
 priv fn point(dir: str, s: Scope, entry: Entry) needs { std.sys.Fs } {
@@ -119,7 +115,7 @@ priv fn evict(mut e: Engine) needs { std.sys.Fs } {
 }
 
 priv fn save(mut e: Engine, s: Scope, entry: Entry) needs { std.sys.Fs } {
-    let payload = "{\"walkthroughVersion\":1,${identity(s,entry)},\"model\":${entry.model.encode()},\"language\":${q(entry.language)},\"walkthrough\":${walkthrough_json(entry.walkthrough)}}"
+    let payload = "{\"walkthroughVersion\":1,${identity(s,entry)},\"model\":${(entry.model.clone() ?? .Null).encode()},\"language\":${entry.language.encode()},\"walkthrough\":${entry.walkthrough.encode()}}"
     if !atomic("${e.dir}/entries",entry.key,payload) { return }
     let _ = e.recent.shift_remove(entry.key)
     e.recent.insert(entry.key.clone(),true)

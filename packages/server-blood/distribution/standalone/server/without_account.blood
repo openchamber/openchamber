@@ -66,3 +66,4 @@ priv layer NativeOffers: AccountOffers {
 }
 priv fn account_blocked(_config: Access) -> bool { true }
 priv fn account_service(_config: Access, _op: str, _fields: Vec<(str,std.json.Value)>) -> std.json.Value { .Null }
+priv fn dream_synced(_config: Access) -> bool { true }

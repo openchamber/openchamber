@@ -61,3 +61,9 @@ takeover_untold	sessions	server/session_marks.blood	if changed { remote_taken(	i
 own_question_untrusted	opencode	server/opencode_restart.blood	if answer.status == 403 { return .Some(std.text	if answer.status == 499 { return .Some(std.text
 agent_runs_outlive_chat	sessions	server/local_actions.blood	if gone { octerminal.stop_runs(reg, id) }	if !gone { octerminal.stop_runs(reg, id) }
 agent_stops_foreign_run	sessions	server/local_actions.blood	if by != "you" { return dispatch_failure(403	if by == "nobody" { return dispatch_failure(403
+todo_waits_kept	knowledge	server/project_context.go	todo["dependsOn"] = deps	todo["dependsOn"] = []any{}
+identity_order_plain	knowledge	domains/ocknowledge/registry.blood	if low != high { return low.cmp(high) }	if low != high { return high.cmp(low) }
+walkthrough_always_fresh	knowledge	domains/ocwalkthrough/jobs.blood	if cached(mut e,last) is .Some(entry) { return loaded(common,entry,d) }	if cached(mut e,last) is .Some(entry) && false { return loaded(common,entry,d) }
+page_short_pin	knowledge	server/page_files.blood	"p" => value.is_str() && page_pin(value.as_str() ?? ""),	"p" => value.is_str(),
+walkthrough_reason_lost	knowledge	domains/ocwalkthrough/jobs.blood	error(400,"There are no changes to review","empty-diff")	error(400,"There are no changes to review","")
+tidying_variant_lost	knowledge	server/memory_dream.blood	let variant = dream_text(settings, "agentMemoryDreamingVariant")	let variant = ""

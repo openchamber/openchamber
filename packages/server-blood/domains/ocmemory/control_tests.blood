@@ -20,22 +20,23 @@ test "control distinguishes related entries from replacement by incoming overlap
 test "control separates project writes, replaces by overlap, keeps the healthy scope" {
     provide { std.sys.MemFs, FixtureWords } {
         let ctx = Context { profile: "/private",enabled: .Some(true),now_ms: 10,project_id: "one",storage_id: "one" }
+        let passes = Passes {}
         let create = std.json.Value.parse(r#"{"scope":"project","title":"Coffee","body":"blue black white green"}"#) ?? return assert(false)
-        assert(control(ctx,"memory.save",create,"one").changed)
+        assert(control(ctx,"memory.save",create,"one","",mut passes).changed)
         let rewrite = std.json.Value.parse(r#"{"scope":"project","title":"New","body":"blue black white"}"#) ?? return assert(false)
-        let saved = control(ctx,"memory.save",rewrite,"two")
+        let saved = control(ctx,"memory.save",rewrite,"two","",mut passes)
         assert(saved.body.contains(r#""replaced":true"#))
         let partial = std.json.Value.parse(r#"{"scope":"project","title":"Second","body":"blue black yellow"}"#) ?? return assert(false)
-        assert(control(ctx,"memory.save",partial,"three").body.contains("relatedNote"))
+        assert(control(ctx,"memory.save",partial,"three","",mut passes).body.contains("relatedNote"))
         std.sys.write_text("/private/memory.json","{}") ?? return assert(false)
-        assert(control(ctx,"memory.list",.Null,"").body.contains("globalUnavailable"))
+        assert(control(ctx,"memory.list",.Null,"","",mut passes).body.contains("globalUnavailable"))
         let query = std.json.Value.parse(r#"{"title":"NEW"}"#) ?? return assert(false)
-        assert(control(ctx,"memory.read",query,"").body.contains("blue black white"))
+        assert(control(ctx,"memory.read",query,"","",mut passes).body.contains("blue black white"))
         let remove = std.json.Value.parse(r#"{"scope":"project","memoryId":"one"}"#) ?? return assert(false)
-        assert(control(ctx,"memory.delete",remove,"").changed)
-        assert(control(ctx,"memory.read",query,"").status == 503)
-        assert(control(ctx,"memory.delete",remove,"").status == 404)
+        assert(control(ctx,"memory.delete",remove,"","",mut passes).changed)
+        assert(control(ctx,"memory.read",query,"","",mut passes).status == 503)
+        assert(control(ctx,"memory.delete",remove,"","",mut passes).status == 404)
         ctx.enabled = .None
-        assert(control(ctx,"memory.save",create,"other").status == 403)
+        assert(control(ctx,"memory.save",create,"other","",mut passes).status == 403)
     }
 }

@@ -1,0 +1,368 @@
+namespace server
+
+// Pull request walkthroughs. The request names an account and a repository
+// binding, and both are checked against what this machine saved.
+priv fn walk_error(status: u16, message: str, code: str = "") -> ocwalkthrough.Reply {
+    let tail = if code.is_empty() { "" } else { ",\"code\":${std.json.encode(code)}" }
+    ocwalkthrough.Reply { status, body: "{\"error\":${std.json.encode(message)}$tail}" }
+}
+
+priv fn walk_label(provider: str) -> str {
+    match provider { "gitlab" => "Merge request !", "gerrit" => "Change request #", _ => "Pull request #" }
+}
+
+// One account server under one name, however the request wrote it.
+priv fn walk_instance(provider: str, raw: str) -> Option<str> {
+    let value = raw.trim()
+    let github = provider == "github"
+    let named = value.contains("://")
+    if value.contains("@") || value.contains("?") || value.contains("#") { return .None }
+    let address = if named { value.clone() } else { "https://$value" }
+    let lower = std.text.ascii_lower_str(address)
+    let secure = lower.starts_with("https://")
+    if !secure && (github || !lower.starts_with("http://")) { return .None }
+    let url = http.parse_url(address) ?? return .None
+    let host = std.text.ascii_lower_str(url.host)
+    if host.is_empty() || (url.target != "/" && !url.target.is_empty()) { return .None }
+    let plain = url.port == (if secure { 443 } else { 80 })
+    if github {
+        if !plain { return .None }
+        return .Some(if host.ends_with(".") { host[0..host.len()-1].clone() } else { host })
+    }
+    if !secure && !walk_private(host) { return .None }
+    let port = if plain { "" } else { ":${url.port}" }
+    .Some("${if secure { "https" } else { "http" }}://$host$port")
+}
+
+priv fn walk_private(host: str) -> bool {
+    if net_loopback(host) || host.ends_with(".localhost") || host.ends_with(".local") || host.starts_with("10.") || host.starts_with("192.168.") { return true }
+    let parts = host.split(".")
+    if parts.len() != 4 || parts[0] != "172" { return !host.contains(".") }
+    let second = std.num.parse_u64(parts[1]) ?? 0
+    second >= 16 && second <= 31
+}
+
+priv fn walk_host(raw: str) -> str {
+    let value = raw.trim()
+    if value.contains("://") {
+        let rest = value.split("://")[1].split("/")[0].split("@")
+        return std.text.ascii_lower_str(rest[rest.len()-1].split(":")[0])
+    }
+    let rest = value.split("/")[0].split("@")
+    std.text.ascii_lower_str(rest[rest.len()-1].split(":")[0])
+}
+
+// The checks of the old server in their order, so the same request gets the same refusal.
+priv fn walk_binding(config: Access, folder: str, input: std.json.Value) -> Result<std.json.Value,ocwalkthrough.Reply>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.os.Libc, FetchNative } {
+    let fields: Map<str,str> = Map.new()
+    fields.insert("directory",folder.clone())
+    for key in ["directory","repositoryId","provider","instance","accountId","primaryRemote"] {
+        let value = if key == "directory" { folder.clone() } else { walk_field(input,key) }
+        if value.trim().is_empty() { return .Err(walk_error(400,"$key is required","INVALID_SOURCE_CONTROL_BINDING")) }
+        value = value.trim()
+        if key == "provider" {
+            let first = value.byte(0)
+            let valid = first >= 97 && first <= 122 && value.len() <= 32
+            for c in value.chars() { if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45) { valid = false } }
+            if !valid { return .Err(walk_error(400,"Source control provider is invalid","INVALID_SOURCE_CONTROL_READ_CONTEXT")) }
+            if !(value == "github" || value == "gitlab" || value == "gitea" || value == "gerrit" || value == "forgejo") {
+                return .Err(walk_error(422,"Source control provider is unavailable","SOURCE_CONTROL_PROVIDER_UNAVAILABLE"))
+            }
+        }
+        if key == "instance" {
+            value = walk_instance(fields.lookup("provider") ?? "",value) ??
+                return .Err(walk_error(400,"instance is invalid","INVALID_SOURCE_CONTROL_BINDING"))
+        }
+        fields.insert(key.clone(),value)
+    }
+    // Number(value): an empty text or null counts as zero, a missing field as nothing.
+    let counted: Option<u64> = .None
+    if input.get_view("bindingRevision").is_some() {
+        let raw = input.get("bindingRevision") ?? .Null
+        let text = if raw is .Str(s) { s.trim() } else { raw.encode() }
+        counted = if text.is_empty() || raw.is_null() { .Some(0) } else { try std.num.parse_u64(text) }
+    }
+    let .Some(revision) = counted else { return .Err(walk_error(400,"bindingRevision is required","INVALID_SOURCE_CONTROL_READ_CONTEXT")) }
+    let result = std.json.object()
+    for key in ["provider","instance","accountId","repositoryId"] { result.push(key,.Str((fields.lookup(key) ?? ""))) }
+    result.push("bindingRevision",std.json.Value.from_u64(revision))
+    for key in ["directory","primaryRemote"] { result.push(key,.Str((fields.lookup(key) ?? ""))) }
+
+    let unsupported = walk_error(422,"Directory is not a supported Git repository","UNSUPPORTED_SOURCE_CONTROL_REPOSITORY")
+    let repo = net_repository(config,folder) catch { _ => return .Err(unsupported) }
+    if field_text(repo.view,"repositoryId") != (fields.lookup("repositoryId") ?? "") {
+        return .Err(walk_error(409,"Source control repository binding does not match this directory","SOURCE_CONTROL_BINDING_REPOSITORY_MISMATCH"))
+    }
+    net_bound(config,mut repo) catch { _ => return .Err(walk_error(500,"Source control binding storage is unavailable")) }
+    let stale = "SOURCE_CONTROL_BINDING_STALE"
+    if repo.revision != revision { return .Err(walk_error(409,"Source control repository binding changed",stale)) }
+    let providers = repo.binding.get("providers") ?? .Null
+    let bound = std.json.Value.Null
+    let hosted = false
+    for i in 0..providers.len() {
+        let item = providers.at(i) ?? .Null
+        if field_text(item,"provider") != (fields.lookup("provider") ?? "") || walk_instance((fields.lookup("provider") ?? ""),field_text(item,"instance")) != .Some((fields.lookup("instance") ?? "")) { continue }
+        if field_text(item,"readiness") != "account-unavailable" { hosted = true }
+        if bound.is_null() && field_text(item,"accountId") == (fields.lookup("accountId") ?? "") && field_text(item,"primaryRemote") == (fields.lookup("primaryRemote") ?? "") { bound = item }
+    }
+    let mismatch = walk_error(409,"Source control repository binding context does not match","SOURCE_CONTROL_BINDING_CONTEXT_MISMATCH")
+    let remote = sb_remote(repo.view,(fields.lookup("primaryRemote") ?? ""))
+    if bound.is_null() {
+        let host = if remote.is_null() { "" } else { walk_host(field_text(remote.get("fetch") ?? .Null,"displayUrl")) }
+        if hosted || host.is_empty() || host != walk_host((fields.lookup("instance") ?? "")) { return .Err(mismatch) }
+        return .Ok(result.finish())
+    }
+    let readiness = field_text(bound,"readiness")
+    if readiness == "config-changed" { return .Err(walk_error(409,"Source control repository remote changed",stale)) }
+    if readiness != "ready" { return .Err(walk_error(409,"Source control provider binding needs attention","SOURCE_CONTROL_BINDING_NEEDS_ATTENTION")) }
+    if remote.is_null() { return .Err(walk_error(409,"Source control repository remote changed",stale)) }
+    .Ok(result.finish())
+}
+
+priv struct WalkPage { status: u64 = 0, body: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+// One read from the provider with the account the binding names. Status 0 means
+// the account or its repository cannot be used any more.
+priv service WalkForge { fn get(path: str, accept: str) -> WalkPage; }
+
+priv layer WalkForgeWire(binding: ScmBinding, config: Access): WalkForge
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    fn get(path: str, accept: str) -> WalkPage {
+        let dir = std.os.DirFd.open_dir(config.profile.path) ?? return WalkPage {}
+        defer dir.close_quiet()
+        let access = scm_access(dir,config,binding) ?? return WalkPage {}
+        let request = http.ClientRequest.get("${access.base}$path").with_header("Accept",accept) ?? return WalkPage {}
+        let reply = so_send(access.grant,dir,config,request.with_max_response_bytes(67108864).with_timeout(http.ClientTimeout {
+            total_ms: 60000, connect_ms: 10000, headers_ms: 30000
+        })) ?? return WalkPage {}
+        WalkPage { status: reply.status.to_u64(), body: walk_bytes(reply.body) }
+    }
+}
+
+priv fn walk_bytes(raw: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(raw)
+    out
+}
+
+priv fn walk_forge_get(name: str, path: str, accept: str = "application/json") -> std.bytes.Bytes needs { WalkForge } fails { WalkFault } {
+    let page = WalkForge.get(path,accept)
+    if page.status == 0 { fail WalkFault { reply: walk_error(401,"$name account is unavailable","SOURCE_CONTROL_ACCOUNT_UNAVAILABLE") } }
+    if page.status >= 200 && page.status < 300 { return page.body }
+    let doc = std.json.Value.parse_bytes(page.body.view_of()) ?? .Null
+    let message = if name == "GitHub" { hub_message(doc) } else { field_text(doc,"message") }
+    fail WalkFault { reply: walk_error(if page.status >= 400 && page.status < 600 { page.status.to_u16() } else { 500 },
+        if message.is_empty() { "$name request failed" } else { message }) }
+}
+
+priv struct WalkFault { reply: ocwalkthrough.Reply }
+
+priv fn walk_fault(message: str, status: u16 = 500, code: str = "") -> WalkFault { WalkFault { reply: walk_error(status,message,code) } }
+
+priv fn walk_forge_doc(name: str, path: str) -> std.json.Value needs { WalkForge } fails { WalkFault } {
+    let body = walk_forge_get(name,path)?
+    let text = std.text.from_utf8_lossy(body.view_of())
+    if name == "Gerrit" && text.starts_with(")]}'") { text = text[4..text.len()].trim() }
+    std.json.Value.parse(text) ?? fail walk_fault("$name returned an invalid response")
+}
+
+priv fn walk_sha(value: str) -> bool {
+    if value.len() != 40 { return false }
+    for c in value.chars() { if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false } }
+    true
+}
+
+priv fn walk_part(raw: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out,raw)
+    out
+}
+
+priv fn walk_forge_name(provider: str) -> str {
+    match provider { "github" => "GitHub", "gitlab" => "GitLab", "gerrit" => "Gerrit", "forgejo" => "Forgejo", _ => "Gitea" }
+}
+
+// Another repository is read only when the page linked it or it belongs to the same network of forks.
+priv fn walk_target(b: ScmBinding, ask: std.json.Value, name: str) -> (str,str) needs { WalkForge } fails { WalkFault } {
+    let wanted = ask.get("sourceRepo") ?? .Null
+    let (owner,repo) = (field_text(wanted,"owner"),field_text(wanted,"repo"))
+    if repo.is_empty() || (owner.eq_ignore_ascii_case(b.owner) && repo.eq_ignore_ascii_case(b.repo)) { return (b.owner.clone(),b.repo.clone()) }
+    if change_field(change_field(ask,"context"),"linked") == .Bool(true) { return (owner,repo) }
+    if b.provider != "gerrit" {
+        let raw = walk_forge_doc(name,walk_repo_path(b.provider,b.owner,b.repo))?
+        for key in ["parent","source","forked_from_project"] {
+            let item = raw.get(key) ?? .Null
+            let full = field_text(item,if key == "forked_from_project" { "path_with_namespace" } else { "full_name" })
+            if full.eq_ignore_ascii_case("$owner/$repo") { return (owner,repo) }
+        }
+    }
+    let number = (ask.get("number") ?? .Null).encode()
+    fail walk_fault("Pull request #$number belongs to $owner/$repo, which is outside this checkout's repository network",409,"PULL_REQUEST_REPOSITORY_MISMATCH")
+}
+
+priv fn walk_repo_path(provider: str, owner: str, repo: str) -> str {
+    match provider {
+        "github" => "/repos/${walk_part(owner)}/${walk_part(repo)}",
+        "gitlab" => "/api/v4/projects/${walk_part("$owner/$repo")}",
+        "gerrit" => "/changes/${walk_part(if owner.is_empty() { repo.clone() } else { "$owner/$repo" })}",
+        _ => "/api/v1/repos/${walk_part(owner)}/${walk_part(repo)}",
+    }
+}
+
+priv fn walk_forge_patch(b: ScmBinding, ask: std.json.Value) -> str needs { WalkForge } fails { WalkFault } {
+    let name = walk_forge_name(b.provider)
+    let (owner,repo) = walk_target(b,ask,name)?
+    let number = (ask.get("number") ?? .Null).encode()
+    let base = walk_repo_path(b.provider,owner,repo)
+    if b.provider == "gitlab" {
+        let patch = ""
+        for page in 1u64..334 {
+            let rows = walk_forge_doc(name,"$base/merge_requests/$number/diffs?page=$page&per_page=30")?
+            if !rows.is_array() { fail walk_fault("GitLab returned an invalid merge request diff list") }
+            for i in 0..rows.len() { patch.push(walk_gitlab_file(rows.at(i) ?? .Null) ?? fail walk_fault("GitLab returned an invalid merge request diff")) }
+            if rows.len() < 30 { return patch }
+        }
+        fail walk_fault("GitLab merge request has more changed files than OpenChamber reads")
+    }
+    if b.provider == "gerrit" {
+        let sha = walk_gerrit_revision(name,"$base~$number",ask)?
+        let text = walk_forge_get(name,"$base~$number/revisions/$sha/patch")?
+        let raw = std.enc.base64_decode_vec(std.text.from_utf8_lossy(text.view_of()).trim(),.Standard) ?? fail walk_fault("Gerrit returned an invalid patch")
+        return walk_mail_diff(std.text.from_utf8_lossy(raw.view_of()))
+    }
+    let path = if b.provider == "github" { "$base/pulls/$number" } else { "$base/pulls/$number.diff" }
+    let text = std.text.from_utf8_lossy(walk_forge_get(name,path,if b.provider == "github" { "application/vnd.github.v3.diff" } else { "text/plain" })?.view_of())
+    if b.provider == "github" && !text.starts_with("diff --git ") && !text.trim().is_empty() { fail walk_fault("GitHub returned an invalid pull request diff") }
+    text
+}
+
+// Gerrit sends a patch as a mail: a message above the diff and Git's version below it.
+priv fn walk_mail_diff(mail: str) -> str {
+    let at = if mail.starts_with("diff --git ") { 0 } else { (mail.find("\ndiff --git ") ?? return "") + 1 }
+    let patch = mail[at..mail.len()].clone()
+    let end = patch.len()
+    while end > 0 && patch.byte(end-1) == 10 { end -= 1 }
+    let rows = patch[0..end].clone().split("\n")
+    if rows.len() < 3 || rows[rows.len()-2] != "-- " { return patch }
+    let kept: Vec<str> = []
+    for i in 0..rows.len()-2 { kept.push(rows[i].clone()) }
+    "${std.text.join(kept,"\n")}\n"
+}
+
+// GitLab gives a file's hunks without the header Git prints above them.
+priv fn walk_gitlab_file(file: std.json.Value) -> Option<str> {
+    let (old,new) = (field_text(file,"old_path"),field_text(file,"new_path"))
+    if old.is_empty() && new.is_empty() { return .None }
+    if old.is_empty() { old = new.clone() }
+    if new.is_empty() { new = old.clone() }
+    let (a,b) = (field_text(file,"a_mode"),field_text(file,"b_mode"))
+    let out = "diff --git a/$old b/$new\n"
+    if (change_field(file,"new_file") == .Bool(true)) { out.push("new file mode ${if b.is_empty() { "100644" } else { b.clone() }}\n") }
+    else if (change_field(file,"deleted_file") == .Bool(true)) { out.push("deleted file mode ${if a.is_empty() { "100644" } else { a.clone() }}\n") }
+    else if !a.is_empty() && !b.is_empty() && a != b { out.push("old mode $a\nnew mode $b\n") }
+    if (change_field(file,"renamed_file") == .Bool(true)) { out.push("rename from $old\nrename to $new\n") }
+    let body = field_text(file,"diff")
+    if body.starts_with("@@") {
+        out.push("--- ${if (change_field(file,"new_file") == .Bool(true)) { "/dev/null" } else { "a/$old" }}\n+++ ${if (change_field(file,"deleted_file") == .Bool(true)) { "/dev/null" } else { "b/$new" }}\n")
+    }
+    out.push(body)
+    if !body.is_empty() && !body.ends_with("\n") { out.push("\n") }
+    .Some(out)
+}
+
+priv fn walk_gerrit_revision(name: str, change: str, ask: std.json.Value) -> str needs { WalkForge } fails { WalkFault } {
+    let raw = walk_forge_doc(name,"$change?o=ALL_REVISIONS")?
+    let wanted = field_text(ask,"revision")
+    let sha = if wanted.is_empty() { field_text(raw,"current_revision") } else { wanted }
+    if wanted.is_empty() && !walk_sha(sha) { fail walk_fault("Gerrit returned a change without a current patchset") }
+    if !wanted.is_empty() && (raw.get("revisions") ?? .Null).get_view(sha).is_none() {
+        fail walk_fault("Gerrit change ${(raw.get("_number") ?? .Null).encode()} has no patchset $sha",404)
+    }
+    sha
+}
+
+priv const WALK_FILE_LIMIT: u64 = 5242880
+
+priv fn walk_forge_file(b: ScmBinding, ask: std.json.Value) -> std.json.Value needs { WalkForge } fails { WalkFault } {
+    let name = walk_forge_name(b.provider)
+    let (owner,repo) = walk_target(b,ask,name)?
+    let number = (ask.get("number") ?? .Null).encode()
+    let base = walk_repo_path(b.provider,owner,repo)
+    let (before,after) = ("","")
+    if b.provider == "gerrit" { after = walk_gerrit_revision(name,"$base~$number",ask)? }
+    else {
+        let pull = walk_forge_doc(name,if b.provider == "gitlab" { "$base/merge_requests/$number" } else { "$base/pulls/$number" })?
+        if b.provider == "gitlab" {
+            let refs = pull.get("diff_refs") ?? .Null
+            before = field_text(refs,"base_sha")
+            after = field_text(refs,"head_sha")
+        } else {
+            after = field_text(pull.get("head") ?? .Null,"sha")
+            before = if b.provider == "github" { field_text(pull.get("base") ?? .Null,"sha") } else { field_text(pull,"merge_base") }
+        }
+        if b.provider == "github" {
+            if !walk_sha(after) { fail walk_fault("GitHub returned an invalid pull request head") }
+            if !walk_sha(before) { fail walk_fault("GitHub returned an invalid pull request base") }
+            let compare = walk_forge_doc(name,"$base/compare/$before...$after")?
+            before = field_text(compare.get("merge_base_commit") ?? .Null,"sha")
+            if !walk_sha(before) { fail walk_fault("GitHub returned an invalid merge base") }
+        }
+        if !walk_sha(before) || !walk_sha(after) {
+            fail walk_fault("$name returned invalid ${if b.provider == "gitlab" { "merge" } else { "pull" }} request refs")
+        }
+    }
+    let path = field_text(ask,"path")
+    let previous = field_text(ask,"previousPath")
+    if previous.is_empty() { previous = path.clone() }
+    let status = field_text(ask,"status")
+    let binary = (ask.get("binary") ?? .Null) == .Bool(true)
+    let original = if status == "A" || (b.provider == "gerrit" && path == "/COMMIT_MSG") { "" }
+        else { walk_forge_side(b.provider,name,base,number,previous,if b.provider == "gerrit" { after.clone() } else { before },true,binary)? }
+    let modified = if status == "D" { "" } else { walk_forge_side(b.provider,name,base,number,path,after,false,binary)? }
+    let out = std.json.object()
+    out.push("original",.Str(original))
+    out.push("modified",.Str(modified))
+    out.finish()
+}
+
+priv fn walk_forge_side(provider: str, name: str, base: str, number: str, path: str, sha: str, parent: bool, binary: bool) -> str
+    needs { WalkForge } fails { WalkFault } {
+    let data = match provider {
+        "github" => if binary {
+            let entry = walk_forge_doc(name,"$base/contents/${walk_part(path)}?ref=$sha")?
+            let blob = walk_forge_doc(name,"$base/git/blobs/${walk_part(field_text(entry,"sha"))}")?
+            if field_text(blob,"encoding") != "base64" { fail walk_fault("GitHub returned invalid file contents") }
+            walk_decoded(field_text(blob,"content")) ?? fail walk_fault("GitHub returned invalid file contents")
+        } else { walk_forge_get(name,"$base/contents/${walk_part(path)}?ref=$sha","application/vnd.github.raw+json")? },
+        "gitlab" => walk_forge_get(name,"$base/repository/files/${walk_part(path)}/raw?ref=$sha","*/*")?,
+        "gerrit" => {
+            let text = walk_forge_get(name,"$base~$number/revisions/$sha/files/${walk_part(path)}/content${if parent { "?parent=1" } else { "" }}")?
+            walk_decoded(std.text.from_utf8_lossy(text.view_of())) ?? fail walk_fault("Gerrit returned invalid file contents")
+        },
+        _ => {
+            let parts: Vec<str> = []
+            for part in path.split("/") { parts.push(walk_part(part)) }
+            walk_forge_get(name,"$base/raw/${std.text.join(parts,"/")}?ref=$sha","*/*")?
+        },
+    }
+    if binary {
+        if data.len() > 31457280 { fail walk_fault("This file is too large to compare",413,"file-too-large") }
+        return if data.len() == 0 { "" } else { "data:application/octet-stream;base64,${std.enc.base64_str(data.view_of(),.Standard)}" }
+    }
+    if data.len() > WALK_FILE_LIMIT { fail walk_fault("This file is too large to show in full",413,"file-too-large") }
+    std.text.from_utf8_lossy(data.view_of())
+}
+
+// Providers break base64 into lines.
+priv fn walk_decoded(text: str) -> Option<std.bytes.Bytes> {
+    let raw = std.enc.base64_decode_vec(text.replace("\n","").replace("\r","").trim(),.Standard) ?? return .None
+    .Some(walk_bytes(raw.view_of()))
+}
+
+// The binding of a request whose context walk_binding already checked.
+priv fn walk_forge_binding(config: Access, ask: std.json.Value) -> ScmBinding {
+    let b = so_binding(ask.get("context") ?? .Null)
+    b.directory = config.root.clone()
+    b
+}
