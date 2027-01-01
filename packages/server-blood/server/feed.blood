@@ -43,7 +43,15 @@ priv fn close_feeds(move events: std.sync.Mutex<Vec<Events>>) needs { std.sys.Ne
 
 priv fn Events.start(mut e: Events, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> bool
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, tls.Tls } {
-    if refusal(config, config.root, false).is_some() { return false }
+    if config.managed {
+        // Files are read by places_loop. Without OpenCode there is nothing to ask about yet.
+        let (up, refused) = pages.with_mutex { mut p => (p.opencode.port != 0, p.places.refused) }
+        if !up || refused == .Some(true) { return false }
+        if refused.is_none() {
+            pages.with_mutex { mut p => p.places.look = true }
+            return true
+        }
+    } else if refusal(config, config.root, false).is_some() { return false }
     let path = if e.seeded { "/api/event" } else { "/api/session" }
     let accept = if e.seeded { "text/event-stream" } else { "application/json" }
     let req = http.ClientRequest.get("http://127.0.0.1:${config.upstream}$path")
@@ -89,6 +97,7 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
                     e.connected_once = true
                     for peer in mut e.sockets { event_ready(mut peer, e.hub) }
                     desktop_connected(mut e.desk,true)
+                    e.trusting = true
                     trust_open_follow(config, true)
                     todos.with_mutex { mut owner => todos_connected(mut owner) }
                     queue.with_mutex { mut owner => queue_connected(mut owner, true) }
@@ -155,7 +164,7 @@ priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sy
     if !e.running { return }
     if !e.seeded { e.held.clear() }
     if config.managed {
-        if event_roots(config, pages, now) is .Some(roots) {
+        if pages.with_mutex({ mut p => event_roots_found(mut p.places, now) }) is .Some(roots) {
             let current = std.mem.replace(mut e.sockets, Vec.new_linear<Peer>())
             current.drain_with { move peer =>
                 if peer.folder.is_empty() || roots.contains(peer.folder) || folder_open(config, peer.folder) { e.sockets.push_linear(move peer) }
@@ -191,13 +200,14 @@ priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sy
         e.failures = 0
         e.retry = now
     }
-    if now >= e.retry {
+    // After a change of the projects the events wait for the folders they belong to.
+    if now >= e.retry && (!config.managed || pages.with_mutex({ mut p => p.places.looked != 0 })) {
         let ok = Events.advance(mut e, config, pages, todos, queue, links, now)
         if ok && e.since != 0 && now >= e.silent { ok = false }
         if ok && !e.opening && e.handles.is_empty() { ok = Events.start(mut e, config, pages, now) }
         if !ok {
             desktop_connected(mut e.desk,false)
-            trust_open_follow(config, false)
+            if std.mem.replace(mut e.trusting, false) { trust_open_follow(config, false) }
             queue.with_mutex { mut owner => queue_connected(mut owner, false) }
             links.with_mutex { mut owner => children_disconnected(mut owner) }
             e.refresh_at = 0

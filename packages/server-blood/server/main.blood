@@ -185,6 +185,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let events = fork { if ext_open(config) { ext_events(config, pages, queue, panel_env, bells) } }
             let asked = fork { if ext_open(config) { ext_calls_serve(config, pages, queue, asked_env, callers, jobs) } }
             let environments = fork { environment_loop(config, pages, bells) }
+            let roots = fork { places_loop(config, pages, bells) }
             let restarts = fork { opencode_loop(config, pages, children, handle, bells) }
             let shares = fork { local_share_loop(config,pages,queue,answers,share_stop) }
             let relays = fork { relay_loop(config,share_stop) }
@@ -504,6 +505,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move call_workers)
                 std.tasks.Task.join_ok<()>(move helper_workers)
                 std.tasks.Task.join_ok<()>(move environments)
+                std.tasks.Task.join_ok<()>(move roots)
                 std.tasks.Task.join_ok<()>(move services)
                 pages.with_mutex { mut p => warming_stop(mut p.warming, config) }
                 // Last, so that the next leader starts when nothing of this one runs.
