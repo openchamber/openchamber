@@ -43,7 +43,7 @@ priv fn sb_ssh_resolve(original: Access, query: str) -> Option<str>
     let profile = config.profile.path
     let git = "${config.root}/.git"
     let id = contributor_repository(git,profile)?
-    let raw = repo_text("$git/config")?
+    let raw = repo_file("$git/config")?
     let repo = sb_context(id,raw)?
     let file = "$profile/source-control-bindings.json"
     let text = repo_text(file)?
@@ -67,7 +67,7 @@ priv fn sb_ssh_resolve(original: Access, query: str) -> Option<str>
     let row = sb_key(profile,selected,.Some(config.clone()))?
     let credential = field_text(row,"passphraseCredentialId")
     let phrase = if credential.is_empty() { "" } else { sb_phrase_read(config,credential)? }
-    if !repo_missing("$file.lock") || repo_text(file)? != text || repo_text("$git/config")? != raw ||
+    if !repo_missing("$file.lock") || repo_text(file)? != text || repo_file("$git/config")? != raw ||
         contributor_repository(git,profile)? != id || !valid_profile(config) { return .None }
     let reply = std.json.object()
     reply.push("path",.Str(field_text(row,"privateKeyPath")))

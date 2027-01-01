@@ -65,7 +65,7 @@ priv fn lfs_auth(config: Access, transfer: LfsTransfer) -> Option<GitTransportAu
     let row = (store.get("repositories") ?? return .None).get(id) ?? return .None
     if !stored_git_record(id,row) { return .None }
     let binding = row.get("binding") ?? return .None
-    let repo = sb_context(id,repo_text("$common/config")?)?
+    let repo = sb_context(id,repo_file("$common/config")?)?
     if field_text(binding,"configRevision") != field_text(repo,"configRevision") { return .None }
     let grants = binding.get("auxiliary") ?? return .None
     for i in 0..grants.len() {

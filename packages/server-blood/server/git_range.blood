@@ -170,7 +170,7 @@ priv fn git_range_request(req: http.Request, config: Access) -> http.Response ne
     for (name, value) in pairs {
         if name != "directory" && name != "location[directory]" { continue }
         if name == "directory" && value.is_empty() { continue }
-        if git_asked(config, value) != root || (name == "directory" && seen) { return problem(403, "Directory not authorized") }
+        if !git_named(config, value) || (name == "directory" && seen) { return problem(403, "Directory not authorized") }
         if name == "directory" { seen = true }
     }
     if !seen { return problem(400, "directory parameter is required") }
@@ -179,7 +179,7 @@ priv fn git_range_request(req: http.Request, config: Access) -> http.Response ne
     let branch = git_range_first(pairs, "branch")
     if route == 86 && branch.is_empty() { return problem(400, "branch parameter is required") }
     let query = ocgitrange.Query {
-        base: "", head: "",
+        base: "", head: "", directory: git_start(config),
         previous: git_range_text(pairs, "previousPath"),
         worktree: git_range_one(pairs, "includeWorkingTree") == "true",
     }

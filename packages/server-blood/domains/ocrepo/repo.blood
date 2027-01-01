@@ -134,6 +134,9 @@ pub fn bind(root: str) -> Option<Checkout> needs { Native } {
     }
 }
 
+// Whether the repository has no files of its own.
+pub fn bare(checkout: Checkout) -> bool { checkout.stamp.ends_with("-") }
+
 pub fn current(checkout: Checkout) -> bool needs { Native } {
     bind(checkout.root) == .Some(checkout.clone())
 }

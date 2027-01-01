@@ -91,15 +91,19 @@ static int stamp(char *dst,size_t cap,const char *root,const char *admin,const c
 int ocrepo_open(request *r,const char *root) {
     if (!ROOTED(root) || r->repo || git_repository_open_ext(&r->repo,root,GIT_REPOSITORY_OPEN_NO_SEARCH,NULL)) return 0;
     const char *wd = git_repository_workdir(r->repo);
-    if (!wd) return 0;
-    char *actual = realpath(wd,NULL);
-    int same = actual && !strcmp(actual,root);
-    free(actual);
-    if (!same) return 0;
+    // A bare repository has no files of its own. Its root is the folder that was opened.
+    if (!wd && !git_repository_is_bare(r->repo)) return 0;
+    if (wd) {
+        char *actual = realpath(wd,NULL);
+        int same = actual && !strcmp(actual,root);
+        free(actual);
+        if (!same) return 0;
+    }
     r->fields[0] = realpath(git_repository_path(r->repo),NULL);
     r->fields[1] = realpath(git_repository_commondir(r->repo),NULL);
-    char id[STAMP_SIZE];
-    if (!r->fields[0] || !r->fields[1] || !stamp(id,sizeof id,root,r->fields[0],r->fields[1])) return 0;
+    char id[STAMP_SIZE+1];
+    if (!r->fields[0] || !r->fields[1] || !stamp(id,STAMP_SIZE,root,r->fields[0],r->fields[1])) return 0;
+    if (!wd) strcat(id,"-");
     r->fields[2] = strdup(id);
     return r->fields[2]!=NULL;
 }

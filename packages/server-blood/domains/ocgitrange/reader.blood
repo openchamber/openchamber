@@ -106,8 +106,16 @@ priv fn contains(r: std.ffi.MutPtr<u8>, child: str, ancestor: str) -> bool needs
     result == 1
 }
 
-// The server authorizes one canonical checkout root and serves it alone, so a
-// path relative to the request directory is also relative to the root.
+// A path is looked up from the root first, then from the folder the request named.
+priv fn candidates(root: str, directory: str, path: str) -> Vec<str> {
+    let found: Vec<str> = []
+    if candidate(root, path) is .Some(name) { found.push(name.clone()) }
+    if !directory.is_empty() && directory != root && !path.starts_with("/") {
+        if candidate(root, "$directory/$path") is .Some(name) { if !found.contains(name) { found.push(name.clone()) } }
+    }
+    found
+}
+
 priv fn candidate(root: str, path: str) -> Option<str> {
     if path.is_empty() || path.contains("\0") { return .None }
     let absolute = ocdirlock.joined(root, path)

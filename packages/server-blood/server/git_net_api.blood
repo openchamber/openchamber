@@ -630,7 +630,7 @@ priv fn git_net_issue_destination(body: std.json.Value, config: Access, pages: s
         net_choices_tidy(mut p.net_choices)
         p.net_choices.insert(id.clone(), choice)
     }
-    plain_json(200, "{\"selectionId\":\"$id\",\"provenanceRevision\":${contributor.revision},\"sourceSha\":\"$sha\",\"expiresInMs\":900000}")
+    plain_json(201, "{\"selectionId\":\"$id\",\"provenanceRevision\":${contributor.revision},\"sourceSha\":\"$sha\",\"expiresInMs\":900000}")
 }
 
 priv fn git_net_legacy(req: http.Request, config: Access) -> http.Response

@@ -43,35 +43,50 @@ priv fn repo_missing(path: str) -> bool needs { std.os.Libc } {
     false
 }
 
-priv fn repo_config(path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
-    if repo_missing(path) { return true }
-    let .Some(text) = repo_text(path) else { return false }
-    // libgit2 follows includes even for an explicit local identity lookup.
-    let compact = std.text.ascii_lower_str(text).replace(" ", "").replace("\t", "")
-    !compact.contains("[include") && !text.contains("\0")
+// A file of the repository itself. Git reads it whatever its mode says, as long as the same user owns it.
+priv fn repo_file(path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let st = std.os.lstat(path) ?? return .None
+    if std.sys.stat_meta(st).kind != .File || !ocdirlock.owned_at(path, st, 0) { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 4194304) ?? return .None
+    try bytes.to_str()
+}
+
+// The main folder of a repository. One that is kept elsewhere has none, then it is the folder in use.
+priv fn repo_primary(checkout: ocrepo.Checkout) -> str {
+    if checkout.common_dir.ends_with("/.git") && checkout.common_dir.len() > 5 { return std.path.parent(checkout.common_dir) ?? checkout.root.clone() }
+    checkout.root.clone()
+}
+
+priv fn repo_around(folder: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let real = resolved_path(folder)
+    let top = if real.is_empty() { "" } else { git_top(real) }
+    if top.is_empty() { folder.clone() } else { top }
+}
+
+// The folder a `.git` file names. Empty when it names none.
+priv fn repo_pointed(marker: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let text = (repo_file(marker) ?? return "").trim()
+    if !text.starts_with("gitdir:") { return "" }
+    let target = text[7..text.len()].trim()
+    if target.is_empty() { return "" }
+    resolved_path(if target.starts_with("/") || ocdirlock.rooted(target) { target.clone() } else { std.path.normalize("${std.path.parent(marker) ?? ""}/$target") })
 }
 
 priv fn repo_bind(root: str) -> Option<ocrepo.Checkout> needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
     let marker = "$root/.git"
-    let admin = marker.clone()
-    let common = marker.clone()
-    if directory(marker).is_empty() {
-        let .Some(pointer) = repo_text(marker) else { return .None }
-        if !pointer.starts_with("gitdir: ") || !ocdirlock.rooted(pointer[8..pointer.len()].clone()) { return .None }
-        admin = pointer[8..pointer.len()].trim()
-        if directory(admin).is_empty() { return .None }
-        let .Some(back) = repo_text("$admin/gitdir") else { return .None }
-        let .Some(link) = repo_text("$admin/commondir") else { return .None }
-        if back.trim() != marker || link.trim() != "../.." { return .None }
-        common = ocdirlock.normalized("$admin/../..")
-        if !common.ends_with("/.git") || (std.path.parent(admin) ?? "") != "$common/worktrees" { return .None }
-    } else if !repo_missing("$admin/commondir") { return .None }
+    let admin = if !directory(marker).is_empty() { marker.clone() } else if repo_missing(marker) && git_admin(root) { root.clone() } else { repo_pointed(marker) }
+    if admin.is_empty() || directory(admin).is_empty() { return .None }
+    let common = admin.clone()
+    if !repo_missing("$admin/commondir") {
+        let link = (repo_file("$admin/commondir") ?? return .None).trim()
+        common = resolved_path(if link.starts_with("/") || ocdirlock.rooted(link) { link.clone() } else { std.path.normalize("$admin/$link") })
+        if directory(common).is_empty() { return .None }
+    }
     let pinned: Vec<str> = [admin.clone(), common.clone()]
     // An access list there can let others replace .git itself.
     if std.os.target() is .Windows { pinned.push(root.clone()) }
     let stamp = repo_directories(pinned)
     if stamp.is_empty() { return .None }
-    if !repo_config("$common/config") || !repo_config("$admin/config.worktree") { return .None }
     let .Some(checkout) = ocrepo.bind(root) else { return .None }
     if checkout.git_dir != admin || checkout.common_dir != common { return .None }
     // libgit2 opened these by name after the check above.
@@ -81,7 +96,7 @@ priv fn repo_bind(root: str) -> Option<ocrepo.Checkout> needs { std.sys.Fs, std.
 
 priv fn repo_worktree(checkout: ocrepo.Checkout, home: str, config: Access) -> Option<str>
     needs { std.sys.Fs, ocrepo.Native } {
-    let primary = std.path.parent(checkout.common_dir) ?? return .None
+    let primary = repo_primary(checkout)
     if config.options.global_dirs.is_empty() || directory(primary).is_empty() { return .None }
     let .Some(id) = ocrepo.project_id(checkout) else { return .None }
     // The pinned repository grants its primary checkout, not arbitrary ancestors.
@@ -141,7 +156,7 @@ priv fn repo_set(context: ocrepo.Context, op: ocrepo.Operation, config: Access, 
         if std.sys.Clock.now() >= deadline { return problem(409, "Repository busy") }
         std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
     }
-    if !repo_live(config, meta, pages) || repo_bind(config.root) != context.checkout || !repo_config(context.global_config) {
+    if !repo_live(config, meta, pages) || repo_bind(config.root) != context.checkout {
         return problem(409, "Checkout changed")
     }
     let .Run(bound) = queue.begin(ticket, config.root) else { return problem(409, "Checkout changed") }
@@ -214,7 +229,7 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
         if root.trim().is_empty() {
             return problem(500, if id == 225 { "Failed to get current git identity" } else { "Failed to check local git identity" })
         }
-        let target = write_dir_target(root, config.options.home)
+        let target = repo_around(write_dir_target(root, config.options.home))
         if repo_bind(target) is .None {
             if id == 225 { return json(200, r#"{"userName":null,"userEmail":null}"#) }
             return json(200, r#"{"hasLocalIdentity":false}"#)
@@ -229,7 +244,7 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
         if root.trim().is_empty() {
             if profile == "global" { return problem(500, "fatal: --local can only be used inside a git repository") }
         } else {
-            let target = write_dir_target(root, config.options.home)
+            let target = repo_around(write_dir_target(root, config.options.home))
             if repo_bind(target) is .None {
                 if profile == "global" {
                     let message = if directory(target).is_empty() { write_dir_error(target).trim() } else { "fatal: --local can only be used inside a git repository" }
@@ -252,7 +267,7 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
     owner.with { mut state =>
         repo_select(mut state, config.root)
         if !repo_live(config, meta, pages) { return problem(403, "Owner access required") }
-        if (id == 224 || id == 225 || id == 227) && (directory(home).is_empty() || !repo_config(context.global_config)) {
+        if (id == 224 || id == 225 || id == 227) && directory(home).is_empty() {
             return problem(503, "Git configuration unavailable")
         }
         if id == 220 && !state.filled {

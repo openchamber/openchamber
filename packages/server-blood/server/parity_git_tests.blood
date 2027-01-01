@@ -8,6 +8,8 @@ priv struct GitPlay {
     everywhere: Set<str> = Set.new()
     fixtures: Map<str, bool> = Map.new()
     vars: Map<str, str> = Map.new()
+    // The state files of the current scene as they were before it.
+    before: Map<str, str> = Map.new()
     root: str = "/p"
     data: str = ""
     script_root: str = ""
@@ -115,6 +117,20 @@ priv fn git_match_uuid(want: str, actual: str) -> bool {
     false
 }
 
+// A worktree name both servers make up: two words with a hyphen.
+priv fn git_match_name(want: str, actual: str) -> bool {
+    let pieces = want.split("<random-name>")
+    if !actual.starts_with(pieces[0]) { return false }
+    let at = pieces[0].len()
+    for i in 1..pieces.len() {
+        let start = at
+        while at < actual.len() && ((actual.byte(at) >= 97 && actual.byte(at) <= 122) || actual.byte(at) == 45) { at += 1 }
+        if !actual[start..at].contains("-") || !actual[at..actual.len()].starts_with(pieces[i]) { return false }
+        at += pieces[i].len()
+    }
+    at == actual.len()
+}
+
 priv fn git_ungz(value: std.json.Value) -> std.json.Value {
     if value is .Object { keys, values } {
         if keys.len() == 1 && keys[0] == "$$gz" {
@@ -203,6 +219,10 @@ priv fn git_same_value(want: std.json.Value, got: std.json.Value, field: str) ->
                     .Some(text) => return git_hex_len(text, 64),
                     .None => return false,
                 }
+            }
+            if value.contains("<random-name>") {
+                let .Some(text) = got.as_str() else { return false }
+                return git_match_name(value.clone(), text.clone())
             }
             if value.contains("<uuid>") {
                 let .Some(text) = got.as_str() else { return false }
@@ -378,6 +398,12 @@ priv fn git_prepare_scene(mut play: GitPlay) needs { std.sys.Fs, std.sys.Process
     }
     play.vars = Map.new()
     play.vars.insert("repo", "$scene_root/repo")
+    play.before = Map.new()
+    if scene.get_view("data") is .Some(data) {
+        if data.to_owned() is .Object { keys, .. } {
+            for i in 0..keys.len() { play.before.insert(keys[i].clone(), std.sys.Fs.read_text("${play.root}/data/${keys[i]}") ?? "") }
+        }
+    }
     play.vars.insert("root", scene_root.clone())
     play.vars.insert("remote", "$scene_root/remote.git")
     play.prepared = true
@@ -478,6 +504,7 @@ priv fn git_snapshot(play: GitPlay, scene_id: str) -> str needs { std.sys.Proces
 priv fn git_judge_files(play: GitPlay, step: std.json.Value, mut out: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let scene = play.cases[play.at].clone()
     let id = field_text(scene, "id")
+    git_settle(play)
     if step.get_view("snap") is .Some(snap) {
         let want = field_text(snap, "h")
         let text = git_snapshot(play, id.clone())
@@ -486,21 +513,65 @@ priv fn git_judge_files(play: GitPlay, step: std.json.Value, mut out: Vec<str>) 
             out.push("snapshot differs: $want -> $got")
         }
     }
-    if step.get_view("data") is .Some(data) {
-        if data is .Object { keys, values } {
-            for i in 0..keys.len() {
-                let name = keys[i].clone()
-                let path = "${play.root}/data/$name"
-                let actual: std.json.Value = if std.sys.Fs.exists(path.clone()) ?? false {
-                    let raw = std.sys.Fs.read_text(path) ?? ""
-                    let fixed = git_root_text(play, raw)
-                    std.json.Value.parse(fixed) ?? .Str { value: fixed.clone() }
-                } else {
-                    .Str { value: "<removed>" }
-                }
-                git_diff("data $name", "", git_ungz(values[i].clone()), actual, "", mut out)
+}
+
+// A worktree is finished in the background after its answer.
+priv fn git_settle(play: GitPlay) needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0..100 {
+        let text = (std.sys.Fs.read_text("${play.root}/data/git-worktree-bootstrap.json") ?? "").replace(" ", "")
+        if !text.contains("\"status\":\"pending\"") { return }
+        std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+    }
+}
+
+// What one scene added to a list or map of a state file and how much it took away, as ownPart in record.ts.
+priv fn git_own(before: std.json.Value, after: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = after else { return after.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        if keys[i] == "revision" || keys[i] == "updatedAt" { continue }
+        let was = before.get(keys[i]) ?? .Null
+        let added: Vec<std.json.Value> = []
+        let gone: u64 = 0
+        match values[i] {
+            .List { items } => {
+                let now: Vec<std.json.Value> = []
+                for j in 0..items.len() { now.push(items[j].clone()) }
+                let old: Vec<std.json.Value> = []
+                if was is .List { items: found } { for j in 0..found.len() { old.push(found[j].clone()) } }
+                for item in now { if !old.contains(item) { added.push(item.clone()) } }
+                for item in old { if !now.contains(item) { gone += 1 } }
             }
+            .Object { keys: names, values: rows } => {
+                for j in 0..names.len() { if (was.get(names[j]) ?? .Null) != rows[j] { added.push(rows[j].clone()) } }
+                if was is .Object { keys: old, .. } { for j in 0..old.len() { if values[i].get_view(old[j]).is_none() { gone += 1 } } }
+            }
+            _ => { out.push(keys[i], values[i].clone()); continue }
         }
+        if added.is_empty() && gone == 0 { continue }
+        let part = std.json.object()
+        let list: std.json.Value = .List { items: added.items }
+        part.push("added", list)
+        part.push("gone", std.json.Value.parse("$gone") ?? .Null)
+        out.push(keys[i], part.finish())
+    }
+    out.finish()
+}
+
+priv fn git_judge_data(play: GitPlay, mut out: Vec<str>) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(data) = play.cases[play.at].get_view("data") else { return }
+    let .Object { keys, values } = data.to_owned() else { return }
+    for i in 0..keys.len() {
+        let name = keys[i].clone()
+        let read: Option<str> = try std.sys.Fs.read_text("${play.root}/data/$name")
+        let actual: std.json.Value = match read {
+            .Some(raw) => {
+                let old = std.json.Value.parse(git_root_text(play, play.before.lookup(name) ?? "")) ?? .Null
+                git_own(old, std.json.Value.parse(git_root_text(play, raw)) ?? .Null)
+            }
+            .None => .Str { value: "<removed>" },
+        }
+        git_diff("data $name", "", git_ungz(values[i].clone()), actual, "", mut out)
     }
 }
 
@@ -530,11 +601,14 @@ priv fn git_judge_reply(play: GitPlay, step: std.json.Value, reply: http.TestRes
     git_judge_files(play, step, mut out)
 }
 
-priv fn git_advance(mut play: GitPlay) needs { std.sys.Fs, std.sys.Process } {
+priv fn git_advance(mut play: GitPlay) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     play.step += 1
     let scene = play.cases[play.at].clone()
     let steps = git_scene_steps(scene)
     if play.step >= steps.len() {
+        let found: Vec<str> = []
+        git_judge_data(play, mut found)
+        if !found.is_empty() { git_record(mut play, "${field_text(scene, "id")}.data", .Null, found) }
         git_cleanup_scene(play)
         play.at += 1
         play.step = 0
@@ -665,7 +739,12 @@ test "parity git" {
         if std.sys.Env.var("OC_PARITY_KEEP") is .Some(keep) {
             std.sys.Fs.write(keep,std.sys.Fs.read("/proc/self/exe")?)?
             std.sys.Fs.write("$keep.args",std.sys.Fs.read("/proc/self/cmdline")?)?
+            return
         }
+        // daily.sh runs several copies at once, each with its own share of the scenes and its own folders.
+        let share = (std.sys.Env.var("OC_PARITY_PART") ?? "0/1").split("/")
+        let part = std.num.parse_u64(share[0])?
+        let parts = std.num.parse_u64(share[1])?
         let lines = std.sys.Fs.read_text("parity/cases/git.jsonl")?.lines()
         assert !lines.is_empty()
         let header = std.json.Value.parse(lines[0])?
@@ -690,7 +769,7 @@ test "parity git" {
             play.accepted.insert(parts[0].clone(),move list)
         }
         for i in 1..lines.len() {
-            if lines[i].is_empty() { continue }
+            if lines[i].is_empty() || i % parts != part { continue }
             play.cases.push(std.json.Value.parse(lines[i])?)
         }
         // Real folders and wrapper for git dates. The kept run inside bwrap has /p directly.

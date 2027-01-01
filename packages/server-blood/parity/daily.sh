@@ -13,6 +13,7 @@ gitroot=
 gitwrap=
 trap 'rm -f "$log"; [[ -z ${gitroot:-} ]] || rm -rf "$gitroot"; [[ -z ${gitwrap:-} ]] || rm -rf "$gitwrap"' EXIT
 rc=0
+ran=
 # The test leaves a copy of its program, and it runs again as long as no source
 # changed. The requests are data and are read each time. Runs on the same code
 # wait for one build and share it.
@@ -20,16 +21,17 @@ cache=${XDG_CACHE_HOME:-$HOME/.cache}
 kept=$cache/openchamber-parity
 mkdir -p "$kept"; chmod 700 "$kept"
 target=server/parity_tests.blood
-run=()
 if [[ $group == git ]]; then
   target=server/parity_git_tests.blood
+  # Git scenes mostly wait for small programs, so several shares of them run at once.
+  parts=$(nproc); [[ $parts -le 8 ]] || parts=8
   gitroot=$(mktemp -d "$kept/.git-root.XXXXXX"); gitwrap=$(mktemp -d "$kept/.git-wrap.XXXXXX"); server=$(cd .. && pwd -P)
   printf '%s\n' '#!/bin/sh' '[ -n "${GIT_AUTHOR_DATE:-}" ] || export GIT_AUTHOR_DATE=2026-01-02T03:04:05Z' \
     '[ -n "${GIT_COMMITTER_DATE:-}" ] || export GIT_COMMITTER_DATE=2026-01-02T03:04:05Z' 'exec /usr/lib/git-core/git "$@"' > "$gitwrap/git"
   chmod 755 "$gitwrap/git"
-  run=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind "$gitwrap/git" /usr/bin/git --ro-bind /etc /etc
-    --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp
-    --bind "$HOME" "$HOME" --bind "$gitroot" /p --chdir "$server" --setenv PARITY_GIT_ROOT /p)
+  boxed() { bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind "$gitwrap/git" /usr/bin/git --ro-bind /etc /etc \
+    --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp \
+    --bind "$HOME" "$HOME" --bind "$gitroot/$1" /p --chdir "$server" --setenv PARITY_GIT_ROOT /p --setenv OC_PARITY_PART "$1/$parts" "${@:2}"; }
 fi
 source ../nosync.sh
 code() { (cd .. && find server domains integration distribution dev.sh package.lock workspace.blood -type f ! -path '*/.blood/*' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16); }
@@ -43,7 +45,8 @@ while :; do
 done
 if [[ ! -s $program.args ]]; then
   new=$program.$$
-  (cd .. && "${run[@]}" env OC_PARITY_KEEP="$new" bash dev.sh test --show-output "$target" -k "parity $group") > "$log" 2>&1 9>&- || rc=$?
+  ran=1
+  (cd .. && env OC_PARITY_KEEP="$new" bash dev.sh test --show-output "$target" -k "parity $group") > "$log" 2>&1 9>&- || rc=$?
   # Someone else may have edited a source meanwhile. Then this program belongs to neither version.
   if [[ -s $new.args && $(code) == "$code" ]]; then mv -f "$new" "$program"; mv -f "$new.args" "$program.args"; fi
   rm -f "$new" "$new.args"
@@ -52,11 +55,23 @@ if [[ ! -s $program.args ]]; then
     [[ -z $(find "$old" -mmin +10) ]] || rm -f "$old" "${old%.args}" "${old%.args}.lock"
   done
   flock -u 9
-else
+fi
+# The build above already ran the other groups. Git only built its program there.
+if [[ $rc == 0 && ( -z $ran || $group == git ) ]]; then
   mapfile -d '' -t args < "$program.args"
   chmod 700 "$program"
   touch "$program.args"
-  (oc_nosync; cd .. && "${run[@]}" env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$log" 2>&1 || rc=$?
+  if [[ $group == git ]]; then
+    pids=()
+    for ((i = 0; i < parts; i++)); do
+      mkdir -m 700 "$gitroot/$i"
+      (oc_nosync; cd .. && boxed "$i" env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$gitroot/$i.log" 2>&1 & pids+=($!)
+    done
+    for pid in "${pids[@]}"; do wait "$pid" || rc=$?; done
+    cat "$gitroot"/*.log >> "$log"
+  else
+    (oc_nosync; cd .. && env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$log" 2>&1 || rc=$?
+  fi
 fi
 grep -vE '^ok: |^ *DIFFERENT' "$log" | tail -12 || :
 # One line per difference, the most frequent first.

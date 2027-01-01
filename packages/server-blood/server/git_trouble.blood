@@ -8,6 +8,45 @@ priv fn git_asked(config: Access, raw: str, tilde: bool = true) -> str needs { s
     if real.is_empty() { target } else { real }
 }
 
+// Whether a request names the folder it runs in, or the one inside that checkout.
+priv fn git_named(config: Access, raw: str) -> bool needs { std.sys.Fs } {
+    let asked = git_asked(config, raw)
+    asked == config.root || (!config.git_from.is_empty() && asked == config.git_from)
+}
+
+// Paths in a request may also start at the folder it named.
+priv fn git_start(config: Access) -> str { if config.git_from.is_empty() { config.root.clone() } else { config.git_from.clone() } }
+
+priv fn git_admin(path: str) -> bool needs { std.sys.Fs } {
+    (std.sys.Fs.exists("$path/HEAD") ?? false) && (std.sys.Fs.exists("$path/objects") ?? false) && (std.sys.Fs.exists("$path/refs") ?? false)
+}
+
+// The top of the checkout a folder belongs to. Empty outside one and in a bare repository.
+priv fn git_top(folder: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let at = folder.clone()
+    let dev = std.sys.stat_dev(std.os.lstat(at) ?? return "")
+    while !at.is_empty() && at != "/" {
+        let marker = std.os.lstat("$at/.git") catch { _ => {
+            if git_admin(at) { return "" }
+            at = std.path.parent(at) ?? "/"
+            let next = std.os.lstat(at) ?? return ""
+            if std.sys.stat_dev(next) != dev { return "" }
+            continue
+        } }
+        if std.sys.stat_meta(marker).kind != .Dir || git_admin("$at/.git") { return at }
+        at = std.path.parent(at) ?? "/"
+    }
+    ""
+}
+
+const GIT_NO_TREE: str = "fatal: this operation must be run in a work tree\n"
+
+priv fn git_treeless(folder: str) -> bool needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    let top = git_top(folder)
+    if top.is_empty() { return true }
+    match repo_bind(top) { .Some(co) => ocrepo.bare(co), .None => false }
+}
+
 // What Git says about a folder outside any repository. Empty inside one.
 priv fn git_folder_fault(target: str) -> str needs { std.sys.Fs, std.os.Libc } {
     let real = resolved_path(target)
@@ -32,7 +71,7 @@ priv fn git_trouble_code(status: u16, message: str, code: str) -> http.Response 
 }
 
 // The old server starts Git in whatever folder it was given. These are its answers when that is no repository.
-priv fn git_trouble(req: http.Request, config: Access) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc } {
+priv fn git_trouble(req: http.Request, config: Access) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
     let id = req.route_id
     if !(id == 4 || id == 13 || id == 23 || id == 24 || (id >= 80 && id <= 93) || (id >= 143 && id <= 146) || (id >= 270 && id <= 275) || id == 394) { return .None }
     let query = std.text.from_utf8_slice(req.query()) ?? return .None
@@ -75,7 +114,10 @@ priv fn git_trouble(req: http.Request, config: Access) -> Option<http.Response> 
         }
     }
     let fault = git_folder_fault(config.root)
-    if fault.is_empty() { return .None }
+    if fault.is_empty() {
+        let plain = (id >= 80 && id <= 86) || (id >= 89 && id <= 93) || id == 145 || id == 394
+        return if plain && git_treeless(config.root) { .Some(problem(500, GIT_NO_TREE)) } else { .None }
+    }
     let file = fault.ends_with("Not a directory\n")
     let lost = fault.starts_with("fatal: cannot change to")
     match id {

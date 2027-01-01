@@ -52,7 +52,7 @@ priv fn repo_directory(path: str) -> str needs { std.os.Libc } {
         return if pin.path.is_empty() { "" } else { "${pin.dev}:${pin.inode}" }
     }
     let st = std.os.lstat(path) ?? return ""
-    if std.sys.stat_meta(st).kind != .Dir || !ocdirlock.owned_at(path, st, 0o022) { return "" }
+    if std.sys.stat_meta(st).kind != .Dir || !ocdirlock.owned_at(path, st, 0) { return "" }
     "${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}"
 }
 

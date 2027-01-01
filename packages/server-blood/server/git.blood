@@ -118,7 +118,7 @@ priv fn git_status(req: http.Request, config: Access, meta: http.RequestMeta, pa
     let remote = "origin"
     for (key, value) in pairs {
         if key == "directory" {
-            if seen || git_asked(config, value) != root || root.is_empty() { return problem(403, "Directory not authorized") }
+            if seen || !git_named(config, value) || root.is_empty() { return problem(403, "Directory not authorized") }
             seen = true
         } else if key == "remote" && req.route_id == 146 {
             if !value.is_empty() { remote = value.clone() }

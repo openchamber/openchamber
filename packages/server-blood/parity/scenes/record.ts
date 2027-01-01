@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { calm, parse, walk, quietFiles } from '../compare.ts';
 import type { Server } from '../stand.ts';
+import { randomNames } from './random-names.ts';
 import type { Canon, CanonEntry, Json, Scene, Step } from './types.ts';
 
 const HERE = path.dirname(import.meta.dir);
@@ -415,7 +416,7 @@ const prepareFixture = async (name: string, sceneId: string): Promise<FixtureInf
 
 // --- normalization (same as run.ts) ---
 const uuidPattern = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
-const normalizeStringExtra = (text: string): string => text.replace(uuidPattern, '<uuid>');
+const normalizeStringExtra = (text: string): string => text.replace(uuidPattern, '<uuid>').replace(randomNames, '<random-name>');
 const normalizeJsonExtra = (value: Json): Json => {
   if (typeof value === 'string') return normalizeStringExtra(value);
   if (Array.isArray(value)) return value.map(normalizeJsonExtra);
@@ -446,24 +447,35 @@ const normalizeDataValue = (name: string, value: Json): Json => {
   return { ...(normalized as Record<string, Json>), clients: mapped };
 };
 const extraQuietData = new Set(['project-identities.json']);
-const readDataFile = (name: string): Json | undefined => {
-  if (extraQuietData.has(name)) return undefined;
-  const file = path.join(server.dir, 'data', name);
-  if (!existsSync(file)) return undefined;
-  try {
-    const parsed = parse(readFileSync(file, 'utf8'));
-    return normalizeDataValue(name, parsed.value);
-  } catch { return undefined; }
-};
-const changedData = (before: Map<string, string>, after: Map<string, string>): Record<string, Json> => {
-  const changed: Record<string, Json> = {};
-  for (const [name, mark] of after) {
-    if (before.get(name) === mark || extraQuietData.has(name)) continue;
-    const value = readDataFile(name);
-    changed[normalizeStringExtra(name)] = value === undefined ? '<removed>' : value;
+// The state files hold what every earlier scene left there. A scene is judged by its own part: for each list or
+// map in a file, what it added or changed and how much it took away. server/parity_git_tests.blood does the same.
+const ownPart = (before: Json | undefined, after: Json): Json => {
+  if (!after || typeof after !== 'object' || Array.isArray(after)) return after;
+  const old = before && typeof before === 'object' && !Array.isArray(before) ? before as Record<string, Json> : {};
+  const out: Record<string, Json> = {};
+  for (const [field, value] of Object.entries(after)) {
+    if (field === 'revision' || field === 'updatedAt') continue;
+    if (!value || typeof value !== 'object') { out[field] = value; continue; }
+    const was = old[field] && typeof old[field] === 'object' ? old[field] as Json[] | Record<string, Json> : [];
+    const list = Array.isArray(value);
+    const known = new Set(Object.values(was).map((item) => JSON.stringify(item)));
+    const added = list ? value.filter((item) => !known.has(JSON.stringify(item)))
+      : Object.entries(value).filter(([key, item]) => JSON.stringify((was as Record<string, Json>)[key]) !== JSON.stringify(item)).map(([, item]) => item);
+    const gone = Object.keys(was).filter((key) => list ? !value.some((item) => JSON.stringify(item) === JSON.stringify((was as Json[])[Number(key)])) : !Object.hasOwn(value, key)).length;
+    if (added.length > 0 || gone > 0) out[field] = { added, gone };
   }
-  for (const name of before.keys()) if (!after.has(name)) changed[normalizeStringExtra(name)] = '<removed>';
-  return changed;
+  return out;
+};
+const rawData = (name: string): Json | undefined => {
+  try { return parse(readFileSync(path.join(server.dir, 'data', name), 'utf8')).value; } catch { return undefined; }
+};
+// A worktree is finished in the background after its answer.
+const settled = async (): Promise<void> => {
+  const file = path.join(server.dir, 'data', 'git-worktree-bootstrap.json');
+  for (let i = 0; i < 100; i += 1) {
+    if (!existsSync(file) || !/"status":\s*"pending"/.test(readFileSync(file, 'utf8'))) return;
+    await Bun.sleep(50);
+  }
 };
 
 // --- snapshot and delta ---
@@ -622,12 +634,12 @@ for (const scene of recordable) {
   const keep: Record<string, string> = {};
   let prevSnap = await snapshot(scene.id, hostSafe);
   let prevHash = hashText(prevSnap);
-  let dataMarks = walk(path.join(server.dir, 'data'));
+  const marks = walk(path.join(server.dir, 'data'));
+  const before = new Map([...marks.keys()].filter((name) => !extraQuietData.has(name)).map((name) => [name, rawData(name)]));
   const stepsOut: Record<string, unknown>[] = [];
   try {
     for (const rawStep of scene.steps) {
       const step = expandStep(rawStep, vars);
-      const beforeData = dataMarks;
       let reply: SideReply | undefined;
       let stepJson: Record<string, unknown> = {};
       if (step.sh !== undefined) {
@@ -660,6 +672,7 @@ for (const scene of recordable) {
           }
         }
       }
+      await settled();
       const afterSnap = await snapshot(scene.id, hostSafe);
       const afterHash = hashText(afterSnap);
       if (afterHash !== prevHash) {
@@ -667,16 +680,23 @@ for (const scene of recordable) {
         prevSnap = afterSnap;
         prevHash = afterHash;
       }
-      const afterData = walk(path.join(server.dir, 'data'));
-      const changed = changedData(beforeData, afterData);
-      if (Object.keys(changed).length > 0) stepJson.data = Object.fromEntries(Object.entries(changed).map(([name, value]) => [name, compactJson(value, 1500)]));
-      dataMarks = afterData;
       stepsOut.push(stepJson);
     }
   } finally {
     try { rmSync(hostSceneRoot(scene.id), { recursive: true, force: true }); } catch { /* gone */ }
   }
   const sceneJson: Record<string, unknown> = { id: scene.id, repo: scene.repo, steps: stepsOut };
+  const data: Record<string, Json> = {};
+  const now = walk(path.join(server.dir, 'data'));
+  for (const [name, mark] of now) {
+    if (marks.get(name) === mark || extraQuietData.has(name)) continue;
+    const value = rawData(name);
+    if (value !== undefined) data[name] = compactJson(normalizeDataValue(name, ownPart(before.get(name), value)), 1500);
+  }
+  for (const name of marks.keys()) if (!now.has(name) && !extraQuietData.has(name)) data[name] = '<removed>';
+  if (Object.keys(data).length > 0) sceneJson.data = data;
+  // The same worktree gets another name each time, so the files of such a scene cannot be compared.
+  if (JSON.stringify(sceneJson).includes('<random-name>')) for (const step of stepsOut) delete step.snap;
   if (scene.open === false) sceneJson.open = false;
   outputScenes.push(sceneJson);
 }

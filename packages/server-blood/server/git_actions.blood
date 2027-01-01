@@ -31,18 +31,18 @@ priv fn commit_git_config(config: Access, path: str, raw: str, next: str, removi
         }
     }
     if !ocdirlock.numbered(ours) { return .None }
-    if repo_text("$path/config") != .Some(raw.clone()) { return .None }
+    if repo_file("$path/config") != .Some(raw.clone()) { return .None }
     std.os.write_all(output,next) ?? return .None
     std.os.sync(output) ?? return .None
     let lock = dir.fstatat("config.lock",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
     let original = dir.fstatat("config",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
     if std.sys.stat_ino(lock) != inode || std.sys.stat_nlink(lock) != 1 || std.sys.stat_nlink(original) != 1 ||
         (std.sys.stat_mode(original) & 0o200) == 0 ||
-        !live(false) || repo_text("$path/config") != .Some(raw.clone()) ||
+        !live(false) || repo_file("$path/config") != .Some(raw.clone()) ||
         repo_text("$path/config.lock") != .Some(next.clone()) { return .None }
     if removing {
         if !live(true) ||
-            repo_text("$path/config") != .Some(raw.clone()) || repo_text("$path/config.lock") != .Some(next.clone()) ||
+            repo_file("$path/config") != .Some(raw.clone()) || repo_text("$path/config.lock") != .Some(next.clone()) ||
             std.sys.stat_ino(dir.fstatat("config.lock",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None) != inode { return .None }
     }
     ocdirlock.rename_at(dir, "config.lock", dir, "config") ?? return .None
@@ -51,7 +51,7 @@ priv fn commit_git_config(config: Access, path: str, raw: str, next: str, removi
     let pin = git_grant_pin(config)
     let written = std.os.lstat("$path/config") ?? return .None
     if pin.is_empty() || std.sys.stat_ino(written) != inode || std.sys.stat_dev(written) != std.sys.stat_dev(ours) ||
-        repo_bind(config.root) != config.git_origin || repo_text("$path/config") != .Some(next.clone()) ||
+        repo_bind(config.root) != config.git_origin || repo_file("$path/config") != .Some(next.clone()) ||
         !pin.ends_with(":${std.sys.stat_dev(ours)}:$inode:${std.enc.hex_32(std.crypto.sha256(next))}") { return .None }
     .Some(pin)
 }

@@ -152,9 +152,14 @@ priv fn blame_run(p: std.ffi.MutPtr<u8>, config: Access, args: Vec<str>, input: 
 
 // The real place of a file inside the project, as path/blame.ts resolves it: a
 // linked folder may lead elsewhere in the project, a linked file is not a file.
-priv fn blame_file(root: str, path: str) -> Option<(str, std.os.Fd)> needs { std.os.Libc } {
+priv fn blame_file(root: str, path: str, start: str) -> Option<(str, std.os.Fd)> needs { std.os.Libc } {
+    if blame_from(root, root, path) is .Some(found) { return .Some(move found) }
+    if start == root { .None } else { blame_from(root, start, path) }
+}
+
+priv fn blame_from(root: str, start: str, path: str) -> Option<(str, std.os.Fd)> needs { std.os.Libc } {
     if path.contains("\0") { return .None }
-    let asked = ocdirlock.joined(root, path)
+    let asked = ocdirlock.joined(start, path)
     if !asked.starts_with("$root/") { return .None }
     let parent = std.path.parent(asked) ?? return .None
     let name = asked[parent.len() + 1..asked.len()].clone()
@@ -182,13 +187,13 @@ priv fn git_blame(req: http.Request, meta: http.RequestMeta, config: Access, hom
     for (name, value) in pairs {
         if name != "directory" && name != "location[directory]" { continue }
         if name == "directory" && value.is_empty() { continue }
-        if git_asked(config, value) != root || (name == "directory" && seen) { return problem(403, "Directory not authorized") }
+        if !git_named(config, value) || (name == "directory" && seen) { return problem(403, "Directory not authorized") }
         if name == "directory" { seen = true }
     }
     let path = wire_path(git_range_text(pairs, "path"))
     if !seen || path.is_empty() { return problem(400, "directory and path parameters are required") }
     if directory(root).is_empty() { return problem(403, "Directory not authorized") }
-    let .Some((name, fd)) = blame_file(root, path) else { return problem(404, "File not found in repository") }
+    let .Some((name, fd)) = blame_file(root, path, git_start(config)) else { return problem(404, "File not found in repository") }
     let read: Result<Vec<u8>, bool> = try {
         .Ok(ocfiles.read_descriptor(fd, BLAME_BYTES)?)
     } catch {

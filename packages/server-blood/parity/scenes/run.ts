@@ -587,7 +587,7 @@ const calmIso = (token: string) => {
 // Listed once here; every occurrence is mapped to <id N> per scene and per server in first-seen order, so
 // repeated use of one id still matches and a changed id still differs. Loopback ports are folded to <port>.
 const OPAQUE_ID_FIELDS = new Set([
-  'repositoryId', 'fingerprint', 'configRevision', 'endpointFingerprint', 'targetFingerprints',
+  'repositoryId', 'worktreeId', 'fingerprint', 'configRevision', 'endpointFingerprint', 'targetFingerprints',
   'expectedFingerprint', 'credentialId', 'candidateId', 'ino',
 ]);
 type SceneIds = Map<string, string> & { secret?: string };

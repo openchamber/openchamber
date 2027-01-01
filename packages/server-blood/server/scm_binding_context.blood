@@ -100,7 +100,7 @@ priv fn sb_repository(config: Access) -> Option<std.json.Value>
     let provenance = contributor_checkout(config,checkout)?
     if provenance.revision != 0 { return .None }
     let id = contributor_repository(dir,config.profile.path)?
-    sb_context(id,repo_text("$dir/config") ?? return .None)
+    sb_context(id,repo_file("$dir/config") ?? return .None)
 }
 
 priv fn sb_remote(doc: std.json.Value, name: str) -> std.json.Value {

@@ -203,10 +203,10 @@ priv fn fetch_policy(config: Access, checkout: ocrepo.Checkout, profile: str, re
     let info = std.os.lstat(dir) ?? return .None
     let ino = std.sys.stat_ino(info)
     let repository = contributor_repository(dir,profile,false) ?? return .None
-    let raw = repo_text("$dir/config") ?? return .None
+    let raw = repo_file("$dir/config") ?? return .None
     let endpoints = transport_urls(sb_uninstall(raw)?)?
     let urls = transport_displays(endpoints)?
-    let head = (repo_text("$dir/HEAD") ?? return .None).trim()
+    let head = (repo_file("$dir/HEAD") ?? return .None).trim()
     if !head.starts_with("ref: refs/heads/") || head.len() <= 16 { return .None }
     let target = fetch_target(urls,repository,head[16..],remote) ?? return .None
     let worktree = "worktree_${fetch_digest("${target.repository}\0$dir\0${std.sys.stat_dev(info)}\0$ino")}"

@@ -63,6 +63,8 @@ priv struct Access {
     git_group_access: bool = false,
     // The open project of a request outside the launch folder.
     git_primary: str = "",
+    // The folder a Git request named, when `root` is the checkout around it.
+    git_from: str = "",
     session_tree_root: Profile = Profile {},
     git_empty: bool = false,
     git_destination: str = "",

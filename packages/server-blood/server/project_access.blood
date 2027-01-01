@@ -397,7 +397,7 @@ priv fn chat_checkout(tree: TreeScope, folder: str) -> Option<(str,str)> needs {
         if admin.is_empty() || head.is_empty() { return .None }
     }
     if (std.path.parent(admin) ?? "") != "${origin.common_dir}/worktrees" ||
-        (repo_text("$folder/.git") ?? "").trim() != "gitdir: $admin" ||
+        (repo_file("$folder/.git") ?? "").trim() != "gitdir: $admin" ||
         (repo_text("$admin/commondir") ?? "").trim() != "../.." { return .None }
     let target = origin.clone()
     target.root = folder.clone()
@@ -462,8 +462,21 @@ priv fn git_folder_scope(id: u32, config: Access, folder: str) -> Option<Access>
     .Some(scope)
 }
 
+// These answer about the folder itself. All others work from the top of its checkout, as the old server does.
+priv fn git_folder_kept(id: u32) -> bool {
+    (id >= 23 && id <= 26) || (id >= 87 && id <= 89) || id == 143 || id == 144 || id == 147 || id == 228 || id == 229 || !git_group_route(id)
+}
+
 priv fn git_folder_bound(id: u32, mut config: Access) -> Option<http.Response>
     needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    if config.git_group_access && !git_folder_kept(id) {
+        let top = git_top(config.root)
+        if !top.is_empty() && top != config.root {
+            config.git_from = config.root.clone()
+            config.root = top
+            config.git_origin = .None
+        }
+    }
     if config.git_primary.is_empty() {
         // The launch folder can get its repository after the server started.
         if config.git_writes && config.git_origin.is_none() { config.git_origin = repo_bind(config.root) }

@@ -100,7 +100,7 @@ priv fn tree_contents(co: ocrepo.Checkout) -> str needs { std.sys.Fs, std.os.Lib
 priv fn tree_worktree_root(config: Access, origin: ocrepo.Checkout) -> Option<str>
     needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
     let .Some(id) = ocrepo.project_id(origin.clone()) else { return .None }
-    let primary = std.path.parent(origin.common_dir) ?? return .None
+    let primary = repo_primary(origin)
     if !config.options.global_dirs.is_empty() {
         let paths = mcp_paths(config, false)
         paths.folders.push(primary.clone())
@@ -127,7 +127,13 @@ priv fn tree_worktree_root(config: Access, origin: ocrepo.Checkout) -> Option<st
 priv fn tree_identity(config: Access, origin: ocrepo.Checkout) -> Option<TreeScope>
     needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
     // Every checkout of a repository shares one journal, so its owner is the main one.
-    let main = if origin.git_dir == origin.common_dir { origin.clone() } else { repo_bind(std.path.parent(origin.common_dir) ?? "") ?? origin.clone() }
+    let main = origin.clone()
+    if origin.git_dir != origin.common_dir {
+        for place in [std.path.parent(origin.common_dir) ?? "", origin.common_dir.clone()] {
+            let .Some(found) = repo_bind(place) else { continue }
+            if found.common_dir == origin.common_dir { main = found.clone(); break }
+        }
+    }
     let stamp = refs_stamp(main)
     if stamp.is_empty() || !valid_profile(config) { return .None }
     let key = std.enc.hex_32(std.crypto.sha256(origin.common_dir))

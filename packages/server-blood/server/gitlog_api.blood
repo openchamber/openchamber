@@ -160,7 +160,7 @@ priv fn gitlog_api(req: http.Request, config: Access) -> http.Outcome needs { st
     for (name, text) in pairs {
         let value = git_query_value(name, text)
         if name == "directory" || name == "location[directory]" {
-            if fields.contains(name) || (git_asked(config, value) != config.root && (name != "directory" || !value.is_empty())) {
+            if fields.contains(name) || (!git_named(config, value) && (name != "directory" || !value.is_empty())) {
                 return .Reply(problem(403, "Directory not authorized"))
             }
         }
@@ -192,12 +192,12 @@ priv fn gitlog_api(req: http.Request, config: Access) -> http.Outcome needs { st
     for name in repeated.items_view() {
         if route == 90 || name == "binary" || name == "context" { let _ = fields.remove(name) }
     }
-    let options = ocgitlog.Options {
+    let options = ocgitlog.Options { directory: git_start(config),
         maxCount: gitlog_count(fields.lookup("maxCount") ?? ""),
         from: ocknowledge.clean(fields.lookup("from") ?? ""), to: fields.lookup("to") ?? "",
         all: (fields.lookup("all") ?? "") == "true", file: fields.lookup("file") ?? "",
     }
-    let diff = ocgitlog.DiffOptions {
+    let diff = ocgitlog.DiffOptions { directory: git_start(config),
         path: fields.lookup("path") ?? "", previousPath: fields.lookup("previousPath") ?? "",
         binary: (fields.lookup("binary") ?? "") == "true",
     }

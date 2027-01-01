@@ -141,7 +141,7 @@ priv fn sb_read_repository(config: Access) -> Option<std.json.Value>
         (config.git_origin.is_some() && config.git_origin != .Some(checkout.clone())) ||
         contributor_checkout(config,checkout)?.revision != 0 { return .None }
     let id = contributor_repository(checkout.common_dir,config.profile.path,false)?
-    let context = sb_context(id,repo_text("${checkout.common_dir}/config")?)?
+    let context = sb_context(id,repo_file("${checkout.common_dir}/config")?)?
     if git_local_pin(primary) != pin { return .None }
     .Some(context)
 }

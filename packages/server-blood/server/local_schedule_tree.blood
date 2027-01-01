@@ -61,7 +61,7 @@ priv fn loop_tree_stamp(config:Access,run:str,path:str) -> Option<str> needs { s
         if row.path != path { continue }
         if row.locked || row.prunable || row.branch != "schedule-$run" ||
             (std.path.parent(row.admin) ?? "") != "${origin.common_dir}/worktrees" ||
-            (repo_text("$path/.git") ?? "").trim() != "gitdir: ${row.admin}" ||
+            (repo_file("$path/.git") ?? "").trim() != "gitdir: ${row.admin}" ||
             (repo_text("${row.admin}/gitdir") ?? "").trim() != "$path/.git" ||
             (repo_text("${row.admin}/commondir") ?? "").trim() != "../.." { return .None }
         let target = origin.clone()
