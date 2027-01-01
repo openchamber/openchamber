@@ -11,7 +11,7 @@ priv fn identity_record(ids: str, name: str) -> Option<std.json.Value> needs { s
         // Web creates this folder with the umask. The profile above it is private.
         let info = std.os.lstat(ids) ?? return .None
         if directory(ids).is_empty() || std.sys.stat_meta(info).kind != .Dir ||
-            std.os.current_euid() != .Some(std.sys.stat_uid(info)) { return .None }
+            !ocdirlock.mine(info) { return .None }
     }
     let path = "$ids/$name"
     if repo_missing(path) { return .Some(.Null) }

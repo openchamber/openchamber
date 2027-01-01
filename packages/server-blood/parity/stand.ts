@@ -96,6 +96,8 @@ exec sleep 3600
     writeFileSync(path.join(dir, 'program.json'), JSON.stringify({ forward: stub.port, late }));
     env.OPENCODE_BINARY = '/p/tools/opencode';
   }
+  // PARITY_DESKTOP=1 starts both the way the app does, and Blood with the key of a window instead of the command's own.
+  if (process.env.PARITY_DESKTOP) env.OPENCHAMBER_RUNTIME = 'desktop';
   const number = names.indexOf(name);
   if (outside) Object.assign(env, { NODE_EXTRA_CA_CERTS: outside.ca, GIT_SSL_CAINFO: outside.ca });
   let command: string[];
@@ -120,6 +122,10 @@ exec sleep 3600
       // The OpenCode the old server carries beside itself.
       OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: path.join(place, 'opencode-server'),
     });
+    if (process.env.PARITY_DESKTOP) {
+      delete env.OPENCHAMBER_LOCAL_CLI_UI;
+      Object.assign(env, { OPENCHAMBER_LOCAL_TOKEN: `oc_client_desktop_${randomBytes(32).toString('base64url')}` });
+    }
     if (managed) env.OPENCHAMBER_LOCAL_OPENCODE_DISCOVER = '1';
     if (!open) env.OPENCHAMBER_LOCAL_UI_PASSWORD = password;
     // Docker mode refuses an empty UI password; without it the server starts open, with no upstream.

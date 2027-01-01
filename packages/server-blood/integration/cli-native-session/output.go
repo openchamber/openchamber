@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 )
@@ -176,15 +178,66 @@ func (c *command) receipt(r object, status string) {
 	f.close(end)
 }
 
+func marshalPlain(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
+// The old command prints status before every other key and keeps null values.
+func statusFirstJSON(r object) ([]byte, error) {
+	status := "ok"
+	if value, ok := r["status"].(string); ok && (value == "ok" || value == "warning" || value == "error") {
+		status = value
+	}
+	keys := make([]string, 0, len(r))
+	for key := range r {
+		if key != "status" {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	var compact bytes.Buffer
+	statusRaw, err := marshalPlain(status)
+	if err != nil {
+		return nil, err
+	}
+	compact.WriteString(`{"status":`)
+	compact.Write(statusRaw)
+	for _, key := range keys {
+		keyRaw, err := marshalPlain(key)
+		if err != nil {
+			return nil, err
+		}
+		valueRaw, err := marshalPlain(r[key])
+		if err != nil {
+			return nil, err
+		}
+		compact.WriteByte(',')
+		compact.Write(keyRaw)
+		compact.WriteByte(':')
+		compact.Write(valueRaw)
+	}
+	compact.WriteByte('}')
+	var out bytes.Buffer
+	if err := json.Indent(&out, compact.Bytes(), "", "  "); err != nil {
+		return nil, err
+	}
+	out.WriteByte('\n')
+	return out.Bytes(), nil
+}
+
 func (c *command) print(r object) {
 	if c.json {
-		if _, ok := r["status"]; !ok {
-			r["status"] = "ok"
+		raw, err := statusFirstJSON(r)
+		if err != nil {
+			os.Exit(1)
 		}
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.SetEscapeHTML(false)
-		if enc.Encode(r) != nil {
+		if _, err := os.Stdout.Write(raw); err != nil {
 			os.Exit(1)
 		}
 		return

@@ -137,9 +137,9 @@ func ocfetch_ssh_terminal(input *C.char, n C.uint64_t) C.int32_t {
 		return 1
 	}
 	dir, err := os.Lstat(argv[1])
-	// Windows keeps the profile private by its access list, not by a mode.
+	// The folder can be a volume of another owner. Windows keeps the socket private by an access list, not by a mode.
 	posix := runtime.GOOS != "windows"
-	if err != nil || !dir.IsDir() || posix && dir.Mode().Perm() != 0700 {
+	if err != nil || !dir.IsDir() {
 		return 1
 	}
 	// Each server of the profile listens under its own name. Any of them can answer.

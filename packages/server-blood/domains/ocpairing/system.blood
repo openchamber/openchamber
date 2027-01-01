@@ -35,8 +35,7 @@ priv fn opened(profile: str) -> std.os.DirFd needs { std.os.Libc, Native } fails
     let fd = std.os.open(profile, std.os.o_directory() | std.os.o_nofollow() | std.os.O_CLOEXEC, 0)?
     errdefer std.os.close_quiet(move fd)
     let st = fd.fstat()?
-    // The old server asked nothing of the rights, and a home with umask 002 leaves folders open to the group.
-    if !ocdirlock.owned(fd.borrow(), st, 0) { fail .Io }
+    if !ocdirlock.holder(fd.borrow(), st, 0o022) { fail .Io }
     std.os.DirFd.from_raw(std.os.into_raw(move fd))
 }
 

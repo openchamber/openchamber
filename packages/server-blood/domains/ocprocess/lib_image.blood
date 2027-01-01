@@ -102,7 +102,7 @@ priv fn open_profile(path: str) -> ocdirlock.Held needs { std.os.Libc } fails { 
     }
     defer parent.close_quiet()
     let root = parent.borrow().fstat() ?? fail .Profile
-    if !private_dir(root) || !ocdirlock.owned(parent.borrow(), root, 0o077) { fail .Profile }
+    if std.sys.stat_meta(root).kind != .Dir || !ocdirlock.holder(parent.borrow(), root, 0o077) { fail .Profile }
     let name = parts[parts.len() - 1]
     ocdirlock.make_private(parent, name) catch {
         std.os.Errno { code } => { if code != std.os.EEXIST { fail .Profile } }

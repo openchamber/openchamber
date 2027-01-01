@@ -6,6 +6,7 @@ priv const SHELL_MARK: str = "__OPENCHAMBER_ENV__"
 
 // The changes and the PATH of that shell alone.
 priv fn login_environment() -> (std.sys.EnvPatch, str) needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if std.os.target() is .Windows { return (registry_environment(), "") }
     let own = std.sys.Env.vars()
     let lines: Vec<str> = []
     for (name, value) in own { if !name.starts_with("OPENCHAMBER_") { lines.push("$name=$value") } }
@@ -60,18 +61,69 @@ priv fn login_output(shell: str, env: Vec<str>) -> str needs { std.sys.Process, 
     std.text.from_utf8_lossy(data.view_of()).clone()
 }
 
+// web: getWindowsShellEnvSnapshot. Windows gives a program the PATH its parent had, which can be older than an
+// installation. The registry has the current one, and it goes in front.
+priv fn registry_environment() -> std.sys.EnvPatch needs { std.sys.Env, std.sys.Process } {
+    let out = std.sys.EnvPatch.new()
+    let program = "${std.sys.Env.var("SystemRoot") ?? "C:\\Windows"}\\System32\\reg.exe"
+    let path: Vec<str> = []
+    for key in ["HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", "HKCU\\Environment"] {
+        let cmd = std.sys.command(program)
+        cmd.args = ["query", key.clone(), "/v", "Path"]
+        cmd.timeout_ns = 10000000000
+        let said = std.sys.Process.run_status(cmd) ?? continue
+        if said.status != .Code(0) { continue }
+        path_parts(registry_path(said.stdout), mut path, ";")
+    }
+    path_parts(std.sys.Env.var("PATH") ?? "", mut path, ";")
+    if path.is_empty() { out } else { out.set("PATH", std.text.join(path, ";")) ?? std.sys.EnvPatch.new() }
+}
+
+// The value in what `reg query` printed. Only the expandable kind names other variables.
+priv fn registry_path(said: str) -> str needs { std.sys.Env } {
+    for line in said.lines() {
+        let words = line.replace("\t", " ").trim().clone()
+        let gap = words.find(" ") ?? continue
+        if !words[0..gap].eq_ignore_ascii_case("Path") { continue }
+        let rest = words[gap..words.len()].trim().clone()
+        let end = rest.find(" ") ?? continue
+        if !rest.starts_with("REG_") { continue }
+        let value = rest[end..rest.len()].trim().clone()
+        return if rest[0..end] == "REG_EXPAND_SZ" { expanded(value) } else { value }
+    }
+    ""
+}
+
+// `%NAME%` becomes its value, and an unknown name stays as written.
+priv fn expanded(value: str) -> str needs { std.sys.Env } {
+    let out = ""
+    let rest = value.clone()
+    loop {
+        let from = rest.find("%") ?? break
+        let after = rest[from + 1..rest.len()].clone()
+        let to = after.find("%") ?? break
+        out.push(rest[0..from])
+        if to == 0 { out.push("%"); rest = after.clone(); continue }
+        let name = after[0..to].clone()
+        if std.sys.Env.var(name) is .Some(found) { out.push(found) } else { out.push("%$name%") }
+        rest = after[to + 1..after.len()].clone()
+    }
+    out.push(rest)
+    out
+}
+
 priv fn login_has(list: Vec<(str, str)>, name: str) -> bool {
     for (key, _) in list { if key == name { return true } }
     false
 }
 
-priv fn path_parts(value: str, mut out: Vec<str>) {
-    for part in value.split(":") { if !part.is_empty() && !out.contains(part) { out.push(part.clone()) } }
+priv fn path_parts(value: str, mut out: Vec<str>, between: str = ":") {
+    for part in value.split(between) { if !part.is_empty() && !out.contains(part) { out.push(part.clone()) } }
 }
 
-// Only the server a user starts from the command line. The desktop app asks the shell itself.
+// Only the server a user starts from the command line, on Windows too. The desktop app asks the shell itself.
 priv fn login_wanted() -> bool needs { std.sys.Env } {
-    !(std.os.target() is .Windows) && std.sys.Env.var("OPENCHAMBER_LOCAL_CLI_UI") == .Some("1") &&
+    std.sys.Env.var("OPENCHAMBER_LOCAL_CLI_UI") == .Some("1") &&
         std.sys.Env.var("OPENCHAMBER_LOCAL_PERSISTENT") == .Some("1") && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none()
 }
 
