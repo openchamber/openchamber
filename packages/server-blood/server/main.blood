@@ -24,7 +24,8 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     defer slow.release()
     let usage = git_pool(4)?
     defer usage.release()
-    let commands = http.WorkerPool.new(http.WorkerConfig { workers: 4, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    // An agent that starts a dev server holds one for up to two minutes. Terminals must still open.
+    let commands = http.WorkerPool.new(http.WorkerConfig { workers: 12, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
     defer commands.release()
     let transfers = git_pool(8)?
     defer transfers.release()
@@ -180,7 +181,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 if config.place_enabled { space_loop(config,pages) }
             }
             let pushes = fork { provide { NativeOffers } { push_loop(config,queue,bells) } }
-            let assistance = fork { assist_loop(config, queue, bells) }
+            let assistance = fork { assist_loop(config, pages, queue, bells) }
             let turns = fork { turn_loop(config, pages, queue, bells) }
             let modes = fork { mode_loop(config, pages, queue, links, bells) }
             let goals = fork { goal_loop(config, pages, queue, bells) }
@@ -499,15 +500,15 @@ pub fn main() -> u8 {
     provide { Heap } { let _ = Heap.fixed() }
     provide { SocketFront, Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
         if !login_wanted() { return launch() }
-        let found = login_environment()
+        let (found, login) = login_environment()
         // The arguments of the process stay visible under this layer.
-        provide { std.sys.Env.Overlay(found.clone()) } { launch() }
+        provide { std.sys.Env.Overlay(found.clone()) } { launch(login) }
     }
 }
 
 // Everything after the choice of system services, so that a test can start the
 // whole server with its own folders and no socket.
-priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcs } {
+priv fn launch(login_path: str = "") -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcs } {
         defer DuplexIO.close(0)
         let args = std.os.args()
         if args.len() == 1 && args[0].starts_with("Enter passphrase for key ") {
@@ -570,6 +571,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                 }
             }
             let config = access(port, durable)
+            config.login_path = login_path.clone()
             config.relay_proof = relay_proof_new()
             if std.os.target() is .Windows {
                 config.windows_tool_host = DuplexIO.bundled(std.bytes.of_str(config.opencode_binary)) == 1
@@ -852,7 +854,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                         automation_clock_restore(config,pages,children,report_zone(reports))
                     }
                 }
-                provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages), MoveClient(config) } {
+                provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages, http.next_client_issuer()), MoveClient(config) } {
                     let walks = walk_owner(config)
                     defer { let _ = walks.into_inner() }
                     let pending = std.sync.Channel.new<u64>(2)

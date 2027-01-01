@@ -119,10 +119,8 @@ priv fn forward_admission(
             if forward_another_upstream(folder) { return .Reply(transit()) }
         }
         if (req.method() == http.Method.Get || req.method() == http.Method.Head) {
-            // The list holds every stored key, and no client of a paired machine reads it.
-            if forward_hub_config_read(path) || forward_address(path) == "/api/credential" {
-                return .Reply(web_send_status(403))
-            }
+            // After the question of trust, as the old server had it.
+            if forward_hub_config_read(path) && forward_folder_names(req).is_empty() { return .Reply(web_send_status(403)) }
         }
         return .Proceed
     }
@@ -1066,9 +1064,10 @@ priv fn forward(req: http.Request, meta: http.RequestMeta, config: Access, pages
         let activation = server_opt.is_some()
         let server_name = server_opt ?? ""
         for dir in unique {
-            if folder_trust(config, dir, activation, server_name) is .Some(answer) { return .Reply(answer) }
+            if folder_trust(config, dir, activation, server_name) is .Some(answer) { return .Reply(settings_plain(answer, true)) }
         }
     }
+    if hub(req, config).is_some() && (method == http.Method.Get || method == http.Method.Head) && forward_hub_config_read(path.clone()) { return .Reply(web_send_status(403)) }
     let query = forward_canonical_query(raw_query)
     if forward_enterprise(req, config, path.clone()) is .Some(answer) { return .Reply(answer) }
     let url = "http://127.0.0.1:${config.upstream}$path"
