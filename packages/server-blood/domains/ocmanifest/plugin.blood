@@ -1,0 +1,368 @@
+namespace ocmanifest
+
+priv const SUBSTITUTION_MESSAGE: str = "cannot contain {file:…} or {env:…}, which OpenCode replaces when it loads the config."
+
+priv fn option_choice_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "value") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "value"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "value")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 128, p.clone(), mut issues) {
+                if plugin_literal_text_ok(s.clone()) { out.push("value", .Str(s)) }
+                else { add_issue(mut issues, p, "custom", "choice value $SUBSTITUTION_MESSAGE", false) }
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "value"), "string", .None) }
+    if get_field(obj, "label") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "label"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "label")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 64, p, mut issues) {
+                out.push("label", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "label"), "string", .None) }
+    if issues.len() == start { unrecognized(obj, ["value", "label"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn plugin_default_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let i1: Vec<Issue> = []
+    let r1 = plugin_default_string(v, base.clone(), mut i1);
+    if r1 is .Some(val) {
+        for it in i1 { issues.push(it.clone()) }
+        return .Some(val)
+    }
+    let i2: Vec<Issue> = []
+    let r2 = plugin_default_number(v, base.clone(), mut i2);
+    if r2 is .Some(val) {
+        for it in i2 { issues.push(it.clone()) }
+        return .Some(val)
+    }
+    let i3: Vec<Issue> = []
+    let r3 = plugin_default_bool(v, base.clone(), mut i3);
+    if r3 is .Some(val) {
+        for it in i3 { issues.push(it.clone()) }
+        return .Some(val)
+    }
+    let non_count: u64 = 0
+    let chosen: Option<Vec<Issue>> = .None
+    for branch in [i1.clone(), i2.clone(), i3.clone()] {
+        if !issue_aborted(branch) { non_count += 1; chosen = .Some(branch.clone()) }
+    }
+    if non_count == 1 {
+        if chosen is .Some(list) { for it in list { issues.push(it.clone()) } }
+        return .None
+    }
+    issues.push(make_invalid_union(base, [i1, i2, i3]))
+    .None
+}
+
+priv fn plugin_default_string(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let s = as_string(v, base.clone(), mut issues) ?? return .None
+    if !check_str_max(s.clone(), 4096, base.clone(), mut issues) { return .None }
+    .Some(.Str(s))
+}
+
+priv fn plugin_default_number(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let n = as_number(v, base.clone(), mut issues) ?? return .None
+    .Some(std.json.Value.from_f64(n))
+}
+
+priv fn plugin_default_bool(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let b = as_bool(v, base.clone(), mut issues) ?? return .None
+    .Some(.Bool(b))
+}
+
+priv fn plugin_option_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "id") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "id"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "id")
+            if check_regex(plugin_option_id_ok(s.clone()), "/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/", p.clone(), mut issues) {
+                if s == "prototype" || s == "constructor" {
+                    add_issue(mut issues, p, "custom", "option id is reserved.", false)
+                } else { out.push("id", .Str(s)) }
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "id"), "string", .None) }
+    if get_field(obj, "label") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "label"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "label")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 64, p, mut issues) {
+                out.push("label", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "label"), "string", .None) }
+    let kind = ""
+    if get_field(obj, "type") is .Some(x) {
+        if as_enum(.Some(x), ["string", "number", "boolean", "select"], key_at(base, "type"), mut issues) is .Some(s) {
+            kind = s.clone()
+            out.push("type", .Str(s))
+        }
+    } else {
+        add_issue(mut issues, key_at(base, "type"), "invalid_value", "Invalid option: expected one of \"string\"|\"number\"|\"boolean\"|\"select\"", true)
+    }
+    if get_field(obj, "description") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "description"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "description")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 240, p, mut issues) {
+                out.push("description", .Str(s))
+            }
+        }
+    }
+    if get_field(obj, "placeholder") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "placeholder"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "placeholder")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 128, p, mut issues) {
+                out.push("placeholder", .Str(s))
+            }
+        }
+    }
+    let has_default = false
+    let def_kind = ""
+    let def_str = ""
+    let def_num = 0.0
+    if get_field(obj, "default") is .Some(x) {
+        has_default = true
+        if plugin_default_schema(.Some(x), key_at(base, "default"), mut issues) is .Some(val) {
+            if val.is_str() { def_kind = "string"; def_str = val.as_str() ?? "" }
+            else if val.is_bool() { def_kind = "boolean" }
+            else if val.is_number() { def_kind = "number"; def_num = val.as_f64() ?? 0.0 }
+            out.push("default", val)
+        }
+    }
+    let has_secret = false
+    if get_field(obj, "secret") is .Some(x) {
+        if true_literal(.Some(x), key_at(base, "secret"), mut issues) is .Some(_) {
+            has_secret = true
+            out.push("secret", .Bool(true))
+        }
+    }
+    let has_min = false
+    let min_val = 0.0
+    if get_field(obj, "min") is .Some(x) {
+        if as_number(.Some(x), key_at(base, "min"), mut issues) is .Some(n) {
+            has_min = true
+            min_val = n
+            out.push("min", std.json.Value.from_f64(n))
+        }
+    }
+    let has_max = false
+    let max_val = 0.0
+    if get_field(obj, "max") is .Some(x) {
+        if as_number(.Some(x), key_at(base, "max"), mut issues) is .Some(n) {
+            has_max = true
+            max_val = n
+            out.push("max", std.json.Value.from_f64(n))
+        }
+    }
+    let has_step = false
+    if get_field(obj, "step") is .Some(x) {
+        if as_number(.Some(x), key_at(base, "step"), mut issues) is .Some(n) {
+            let p = key_at(base, "step")
+            check_num_min(n, 0.0, false, p.clone(), mut issues)
+            if n > 0.0 {
+                has_step = true
+                out.push("step", std.json.Value.from_f64(n))
+            }
+        }
+    }
+    let choices_values: Vec<str> = []
+    let has_choices = false
+    let choices_count: u64 = 0
+    let choices_ok = false
+    if get_field(obj, "choices") is .Some(x) {
+        has_choices = true
+        let p = key_at(base, "choices")
+        if as_array(.Some(x), p.clone(), mut issues) is .Some(items) {
+            if items.len() > 32 {
+                check_arr_max(items.len(), 32, p.clone(), mut issues)
+                return .None
+            }
+            let arr_start = issues.len()
+            let list: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                if option_choice_schema(.Some(items[i].clone()), index_at(p.clone(), i), mut issues) is .Some(val) {
+                    choices_values.push((val.get("value") ?? .Null).as_str() ?? "")
+                    list.push(val)
+                } else { list.push(.Null) }
+            }
+            if issues.len() == arr_start {
+                check_arr_min(items.len(), 1, p.clone(), mut issues)
+                if issues.len() == arr_start { check_arr_max(items.len(), 32, p.clone(), mut issues) }
+                if issues.len() == arr_start {
+                    choices_ok = true
+                    choices_count = items.len()
+                    out.push("choices", value_list(list))
+                }
+            }
+        }
+    }
+    if issues.len() == start {
+        unrecognized(obj, ["id", "label", "type", "description", "placeholder", "default", "secret", "min", "max", "step", "choices"], base.clone(), mut issues)
+    }
+    if issues.len() == start {
+        if has_secret && kind != "string" {
+            add_issue(mut issues, key_at(base, "secret"), "custom", "secret is only allowed on string options.", false)
+        }
+        if has_secret && has_default {
+            add_issue(mut issues, key_at(base, "default"), "custom", "secret options cannot declare a default value.", false)
+        }
+        let has_placeholder = get_field(obj, "placeholder").is_some()
+        if has_placeholder && kind != "string" && kind != "number" {
+            add_issue(mut issues, key_at(base, "placeholder"), "custom", "placeholder is only allowed on string and number options.", false)
+        }
+        if kind != "number" {
+            if has_min { add_issue(mut issues, key_at(base, "min"), "custom", "min is only allowed on number options.", false) }
+            if has_max { add_issue(mut issues, key_at(base, "max"), "custom", "max is only allowed on number options.", false) }
+            if has_step { add_issue(mut issues, key_at(base, "step"), "custom", "step is only allowed on number options.", false) }
+        } else if has_min && has_max && min_val > max_val {
+            add_issue(mut issues, key_at(base, "min"), "custom", "min cannot be greater than max.", false)
+        }
+        if kind == "select" {
+            if !has_choices {
+                add_issue(mut issues, key_at(base, "choices"), "custom", "select options need at least one choice.", false)
+            } else if choices_ok {
+                let seen = Set.new<str>()
+                let unique = true
+                for val in choices_values.clone() { if !seen.insert(val.clone()) { unique = false } }
+                if !unique { add_issue(mut issues, key_at(base, "choices"), "custom", "select choice values must be unique.", false) }
+            }
+        } else if has_choices {
+            add_issue(mut issues, key_at(base, "choices"), "custom", "choices is only allowed on select options.", false)
+        }
+        if has_default {
+            if kind == "string" && def_kind != "string" {
+                add_issue(mut issues, key_at(base, "default"), "custom", "default must be a string for string options.", false)
+            } else if def_kind == "string" && !plugin_literal_text_ok(def_str.clone()) {
+                add_issue(mut issues, key_at(base, "default"), "custom", "default $SUBSTITUTION_MESSAGE", false)
+            }
+            if kind == "boolean" && def_kind != "boolean" {
+                add_issue(mut issues, key_at(base, "default"), "custom", "default must be a boolean for boolean options.", false)
+            }
+            if kind == "number" {
+                if def_kind != "number" {
+                    add_issue(mut issues, key_at(base, "default"), "custom", "default must be a number for number options.", false)
+                } else {
+                    if has_min && def_num < min_val { add_issue(mut issues, key_at(base, "default"), "custom", "default cannot be less than min.", false) }
+                    if has_max && def_num > max_val { add_issue(mut issues, key_at(base, "default"), "custom", "default cannot be greater than max.", false) }
+                }
+            }
+            if kind == "select" {
+                let matched = false
+                if def_kind == "string" {
+                    for val in choices_values.clone() { if val == def_str { matched = true } }
+                }
+                if !matched { add_issue(mut issues, key_at(base, "default"), "custom", "default must match one of the select choices.", false) }
+            }
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn plugin_object_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "entry") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "entry"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            if safe_asset_path(s.clone()) { out.push("entry", .Str(s)) }
+            else { add_issue(mut issues, key_at(base, "entry"), "custom", "entry must be a relative folder path inside the package.", false) }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "entry"), "string", .None) }
+    if get_field(obj, "options") is .Some(x) {
+        let p = key_at(base, "options")
+        if as_array(.Some(x), p.clone(), mut issues) is .Some(items) {
+            if items.len() > 32 {
+                check_arr_max(items.len(), 32, p.clone(), mut issues)
+                return .None
+            }
+            let arr_start = issues.len()
+            let list: Vec<std.json.Value> = []
+            let ids: Vec<str> = []
+            for i in 0..items.len() {
+                if plugin_option_schema(.Some(items[i].clone()), index_at(p.clone(), i), mut issues) is .Some(val) {
+                    ids.push((val.get("id") ?? .Null).as_str() ?? "")
+                    list.push(val)
+                } else { list.push(.Null) }
+            }
+            if issues.len() == arr_start {
+                check_arr_max(items.len(), 32, p.clone(), mut issues)
+                if issues.len() == arr_start {
+                    let seen = Set.new<str>()
+                    let unique = true
+                    for id in ids { if !seen.insert(id.clone()) { unique = false } }
+                    if !unique { add_issue(mut issues, p.clone(), "custom", "option ids must be unique.", false) }
+                }
+                if issues.len() == arr_start { out.push("options", value_list(list)) }
+            }
+        }
+    }
+    if issues.len() == start { unrecognized(obj, ["entry", "options"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+pub fn opencode_plugin_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let i1: Vec<Issue> = []
+    let r1 = plugin_string_branch(v, base.clone(), mut i1);
+    if r1 is .Some(val) {
+        for it in i1 { issues.push(it.clone()) }
+        return .Some(val)
+    }
+    let i2: Vec<Issue> = []
+    let r2 = plugin_object_schema(v, base.clone(), mut i2);
+    if r2 is .Some(val) {
+        for it in i2 { issues.push(it.clone()) }
+        return .Some(val)
+    }
+    let non_count: u64 = 0
+    let chosen: Option<Vec<Issue>> = .None
+    for branch in [i1.clone(), i2.clone()] {
+        if !issue_aborted(branch) { non_count += 1; chosen = .Some(branch.clone()) }
+    }
+    if non_count == 1 {
+        if chosen is .Some(list) { for it in list { issues.push(it.clone()) } }
+        return .None
+    }
+    issues.push(make_invalid_union(base, [i1, i2]))
+    .None
+}
+
+priv fn plugin_string_branch(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let raw = as_string(v, base.clone(), mut issues) ?? return .None
+    let s = js_trim(raw)
+    if safe_asset_path(s.clone()) { return .Some(.Str(s)) }
+    add_issue(mut issues, base, "custom", "Invalid input", false)
+    .None
+}
+
+pub fn opencode_plugin_issue_message(issue: Issue) -> str {
+    if issue.code == "invalid_union" && issue.errors.len() >= 2 {
+        let sb = issue.errors[0].clone()
+        let ob = issue.errors[1].clone()
+        if sb.code == "invalid_type" {
+            let combined = issue.path.clone()
+            for seg in ob.path { combined.push(seg.clone()) }
+            return "${field_path(combined)}: ${ob.message}"
+        }
+    }
+    let field = field_path(issue.path.clone())
+    if issue.code == "custom" || field.starts_with("contributes.opencodePlugin.") {
+        return "$field: ${issue.message}"
+    }
+    "contributes.opencodePlugin is a plugin folder inside the package, or { entry: \"<plugin folder>\", options?: [up to 32 option fields] }."
+}

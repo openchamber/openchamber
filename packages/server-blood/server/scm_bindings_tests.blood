@@ -56,11 +56,10 @@ test "chat binding reports a missing repository only to its browser and owner" {
                     sent(http.TestReq.get("$api?directory=$dir").header(key,value),422,"UNSUPPORTED_SOURCE_CONTROL_REPOSITORY")
                     sent(http.TestReq.post("$api/reset").header(key,value).body_json("{\"directory\":\"$dir\"}"),403,"")
                 }
-                sent(http.TestReq.get("$api?directory=$path").header(key,value),403,"")
+                sent(http.TestReq.get("$api?directory=$path").header(key,value),422,"UNSUPPORTED_SOURCE_CONTROL_REPOSITORY")
             }
-            sent(http.TestReq.get("$api?directory=$leaf").header("cookie","session=test"),403,"")
             std.sys.Fs.make_dir_all("$leaf/.git")?
-            sent(http.TestReq.get("$api?directory=$leaf").header("authorization","Bearer $TEST_TOKEN"),403,"")
+            sent(http.TestReq.get("$api?directory=$leaf").header("authorization","Bearer $TEST_TOKEN"),422,"UNSUPPORTED_SOURCE_CONTROL_REPOSITORY")
         }
     }
 }

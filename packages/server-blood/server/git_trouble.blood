@@ -1,0 +1,141 @@
+namespace server
+
+// The folder a Git request names, as Git started from this server's own folder finds it. Empty when none is named.
+priv fn git_asked(config: Access, raw: str, tilde: bool = true) -> str needs { std.sys.Fs } {
+    if raw.is_empty() { return "" }
+    let target = write_dir_target(raw, if tilde { config.options.home.clone() } else { "" })
+    let real = resolved_path(target)
+    if real.is_empty() { target } else { real }
+}
+
+// Whether a request names the folder it runs in, or the one inside that checkout.
+priv fn git_named(config: Access, raw: str) -> bool needs { std.sys.Fs } {
+    let asked = git_asked(config, raw)
+    asked == config.root || (!config.git_from.is_empty() && asked == config.git_from)
+}
+
+// Paths in a request may also start at the folder it named.
+priv fn git_start(config: Access) -> str { if config.git_from.is_empty() { config.root.clone() } else { config.git_from.clone() } }
+
+priv fn git_admin(path: str) -> bool needs { std.sys.Fs } {
+    (std.sys.Fs.exists("$path/HEAD") ?? false) && (std.sys.Fs.exists("$path/objects") ?? false) && (std.sys.Fs.exists("$path/refs") ?? false)
+}
+
+// The top of the checkout a folder belongs to. Empty outside one and in a bare repository.
+priv fn git_top(folder: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let at = folder.clone()
+    let dev = std.sys.stat_dev(std.os.lstat(at) ?? return "")
+    while !at.is_empty() && at != "/" {
+        let marker = std.os.lstat("$at/.git") catch { _ => {
+            if git_admin(at) { return "" }
+            at = std.path.parent(at) ?? "/"
+            let next = std.os.lstat(at) ?? return ""
+            if std.sys.stat_dev(next) != dev { return "" }
+            continue
+        } }
+        if std.sys.stat_meta(marker).kind != .Dir || git_admin("$at/.git") { return at }
+        at = std.path.parent(at) ?? "/"
+    }
+    ""
+}
+
+const GIT_NO_TREE: str = "fatal: this operation must be run in a work tree\n"
+
+priv fn git_treeless(folder: str) -> bool needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    let top = git_top(folder)
+    if top.is_empty() { return true }
+    match repo_bind(top) { .Some(co) => ocrepo.bare(co), .None => false }
+}
+
+// What Git says about a folder outside any repository. Empty inside one.
+priv fn git_folder_fault(target: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let real = resolved_path(target)
+    let first = std.os.lstat(if real.is_empty() { target.clone() } else { real.clone() }) catch { _ => return "fatal: cannot change to '$target': No such file or directory\n" }
+    if std.sys.stat_meta(first).kind != .Dir { return "fatal: cannot change to '$target': Not a directory\n" }
+    let at = real
+    while true {
+        if std.sys.Fs.exists("$at/.git") ?? false { return "" }
+        if (std.sys.Fs.exists("$at/HEAD") ?? false) && (std.sys.Fs.exists("$at/objects") ?? false) && (std.sys.Fs.exists("$at/refs") ?? false) { return "" }
+        if at == "/" || at.is_empty() { break }
+        at = std.path.parent(at) ?? "/"
+        let next = std.os.lstat(at) ?? break
+        if std.sys.stat_dev(next) != std.sys.stat_dev(first) {
+            return "fatal: not a git repository (or any parent up to mount point $at)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n"
+        }
+    }
+    "fatal: not a git repository (or any of the parent directories): .git\n"
+}
+
+priv fn git_trouble_code(status: u16, message: str, code: str) -> http.Response {
+    json(status, "{\"error\":${std.json.encode(message)},\"code\":\"$code\"}")
+}
+
+// The old server starts Git in whatever folder it was given. These are its answers when that is no repository.
+priv fn git_trouble(req: http.Request, config: Access) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    let id = req.route_id
+    if !(id == 4 || id == 13 || id == 23 || id == 24 || (id >= 80 && id <= 93) || (id >= 143 && id <= 146) || (id >= 270 && id <= 275) || id == 394) { return .None }
+    let query = std.text.from_utf8_slice(req.query()) ?? return .None
+    let fields = Map.new<str,str>()
+    for (name, value) in request_query(query) ?? return .None {
+        if name == "directory" && fields.contains(name) { return .None }
+        fields.insert(name.clone(), value.clone())
+    }
+    let raw = fields.lookup("directory") ?? return .None
+    let asked = raw.trim()
+    let wanted: Vec<str> = match id {
+        80 | 81 | 89 => ["path"],
+        83 | 84 => ["base", "head"],
+        85 => ["base", "head", "path"],
+        86 => ["branch"],
+        91 | 92 => ["hash"],
+        93 => ["hash", "path"],
+        _ => [],
+    }
+    for name in wanted { if (fields.lookup(name) ?? "").trim().is_empty() { return .None } }
+    if (id == 91 || id == 93) && !gitlog_hash(fields.lookup("hash") ?? "") { return .None }
+    let missing = problem(400, if id == 89 { "directory and path parameters are required" }
+        else if id == 92 { "directory and hash are required" } else { "directory parameter is required" })
+    if raw.is_empty() { return .Some(missing) }
+    let writes = id == 82 || id == 88 || id == 394 || (id >= 270 && id <= 275 && id != 273)
+    let body = std.json.Value.Null
+    if writes && !req.body_bytes().is_empty() { body = std.json.Value.parse_bytes(req.body_bytes()) ?? return .None }
+    if asked.is_empty() {
+        return match id {
+            4 | 23 | 84 | 85 | 86 | 89 | 92 | 274 | 275 => .Some(missing),
+            24 | 144 => .Some(json(200, "{\"root\":${std.json.encode(raw)}}")),
+            82 => if body.get_view("paths").is_some() { .Some(problem(500, "Git directory is required")) } else { .None },
+            146 => .Some(problem(500, "Failed to get remote url")),
+            270 => .Some(json(200, r#"{"ok":false,"errors":[{"code":"validation_failed","message":"Directory is required"}]}"#)),
+            271 => .Some(problem(500, "Directory is required")),
+            272 => .Some(git_trouble_code(400, "directory is required", "INVALID_SOURCE_CONTROL_BINDING")),
+            273 => .Some(problem(500, "Worktree directory is required")),
+            80 | 81 | 83 | 87 | 90 | 91 | 93 | 13 | 145 | 394 => .Some(problem(500, "Git directory is required")),
+            _ => .None,
+        }
+    }
+    let fault = git_folder_fault(config.root)
+    if fault.is_empty() {
+        let plain = (id >= 80 && id <= 86) || (id >= 89 && id <= 93) || id == 145 || id == 394
+        return if plain && git_treeless(config.root) { .Some(problem(500, GIT_NO_TREE)) } else { .None }
+    }
+    let file = fault.ends_with("Not a directory\n")
+    let lost = fault.starts_with("fatal: cannot change to")
+    match id {
+        4 | 23 => .Some(if file { git_trouble_code(500, fault.trim(), "GIT_REPOSITORY_UNREADABLE") }
+            else if id == 4 { json(200, ocgit.non_repository_status().body.clone()) } else { json(200, r#"{"isGitRepository":false}"#) }),
+        24 | 144 => .Some(json(200, "{\"root\":${std.json.encode(raw)}}")),
+        80 | 81 => .Some(if lost { problem(500, fault) } else { git_trouble_code(409, "This directory is not a Git repository.", "not_repository") }),
+        13 | 83 | 84 | 85 | 86 | 89 | 90 | 91 | 92 | 93 | 145 => .Some(problem(500, fault)),
+        394 => {
+            if (body.get("branches") ?? .Null).is_array() { .Some(problem(500, fault)) } else { .None }
+        },
+        143 => if file { .Some(problem(500, fault.trim())) } else { .Some(json(200, "[]")) },
+        146 => .Some(json(200, r#"{"url":null}"#)),
+        270 | 271 => {
+            let message = std.json.encode("Command failed: git -C ${config.root} rev-parse --git-common-dir\n${fault.trim()}")
+            .Some(if id == 271 { json(500, "{\"error\":$message}") } else { json(200, "{\"ok\":false,\"errors\":[{\"code\":\"validation_failed\",\"message\":$message}]}") })
+        },
+        272 => .Some(git_trouble_code(500, "Directory is not a supported Git repository", "UNSUPPORTED_SOURCE_CONTROL_REPOSITORY")),
+        _ => .None,
+    }
+}

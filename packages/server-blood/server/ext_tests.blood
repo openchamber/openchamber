@@ -1,0 +1,9 @@
+namespace server
+
+test "an extension page may only load its own files and allowed origins" {
+    assert ext_page_policy("http://h/api/guests/a/", ["https://x.test"]).contains("connect-src http://h/api/guests/a/ https://x.test;")
+    assert ext_page_policy("", []).contains("connect-src 'none'; object-src")
+    assert ext_page_policy("", []).contains("worker-src 'self' data: blob:;")
+    assert ext_host_name("127.0.0.1:3000") && ext_host_name("[::1]:80") && !ext_host_name("a b") && !ext_host_name("a:123456") && !ext_host_name("a:")
+    assert ext_doctype_end(" \n<!DOCTYPE html><p>") == 17 && ext_doctype_end("<p><!doctype html>") == 0
+}

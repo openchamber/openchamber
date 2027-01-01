@@ -1,0 +1,157 @@
+namespace ocmanifest
+
+pub const ICON_PACK_OUT_MESSAGE: str = "Expected a package file with at most 16 directories and no hidden names"
+
+priv fn icon_has_proto(value: std.json.Value) -> bool {
+    if value is .Object { keys, .. } {
+        for i in 0..keys.len() { if keys[i] == "__proto__" { return true } }
+    }
+    false
+}
+
+priv fn icon_path_ok(s: str) -> bool {
+    if !safe_asset_path(s.clone()) { return false }
+    if s.split("/").len() > 17 { return false }
+    !s.contains("/.")
+}
+
+priv fn icon_image_path_ok(s: str) -> bool {
+    if units(s.clone()) > 500 { return false }
+    if !icon_path_ok(s.clone()) { return false }
+    std.text.ascii_lower_str(s).ends_with(".png")
+}
+
+priv fn icon_images_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>, require_one: bool) -> Option<std.json.Value> {
+    let start = issues.len()
+    if v is .Some(x) {
+        if icon_has_proto(x.clone()) {
+            add_issue(mut issues, base, "custom", "Invalid icon key", false)
+            return .None
+        }
+    }
+    let obj = as_record(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if obj is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys[i].clone()
+            if key == "__proto__" { continue }
+            if !icon_key_ok(key.clone()) {
+                add_issue(mut issues, key_at(base.clone(), key), "invalid_key", "Invalid key in record", true)
+                continue
+            }
+            let kp = key_at(base.clone(), key.clone())
+            if as_string(.Some(values[i].clone()), kp.clone(), mut issues) is .Some(s) {
+                if icon_image_path_ok(s.clone()) { out.push(key, .Str(s)) }
+                else { add_issue(mut issues, kp, "custom", ICON_PACK_OUT_MESSAGE.clone(), false) }
+            }
+        }
+    }
+    let out_val = out.finish()
+    if issues.len() == start {
+        if out_val.len() > 256 {
+            add_issue(mut issues, base.clone(), "custom", "Too many images", false)
+        } else if require_one && out_val.len() == 0 {
+            add_issue(mut issues, base.clone(), "custom", "Declare at least one icon", false)
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(out_val)
+}
+
+pub fn icon_pack_schema(value: std.json.Value, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(.Some(value.clone()), base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "id") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "id"), mut issues) is .Some(s) {
+            if check_regex(icon_key_ok(s.clone()), "/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/", key_at(base, "id"), mut issues) {
+                out.push("id", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "id"), "string", .None) }
+    if get_field(obj, "name") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "name"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "name")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 128, p, mut issues) {
+                out.push("name", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "name"), "string", .None) }
+    if get_field(obj, "tint") is .Some(x) {
+        if as_bool(.Some(x), key_at(base, "tint"), mut issues) is .Some(flag) { out.push("tint", .Bool(flag)) }
+    }
+    let icon_keys: Vec<str> = []
+    if get_field(obj, "icons") is .Some(x) {
+        if icon_images_schema(.Some(x), key_at(base, "icons"), mut issues, true) is .Some(val) {
+            if val is .Object { keys, .. } { for i in 0..keys.len() { icon_keys.push(keys[i].clone()) } }
+            out.push("icons", val)
+        }
+    } else {
+        add_type_issue(mut issues, key_at(base, "icons"), "record", .None)
+    }
+    let has_details = false
+    if get_field(obj, "details") is .Some(x) {
+        has_details = true
+        if icon_images_schema(.Some(x), key_at(base, "details"), mut issues, false) is .Some(val) {
+            out.push("details", val)
+        }
+    }
+    if issues.len() == start {
+        if has_details {
+            if get_field(obj, "details") is .Some(details) {
+                if details is .Object { keys, .. } {
+                    for i in 0..keys.len() {
+                        let key = keys[i].clone()
+                        if !icon_keys.contains(key.clone()) {
+                            add_issue(mut issues, key_at(key_at(base.clone(), "details"), key.clone()), "custom", "Unknown icon", false)
+                            break
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+pub fn icon_pack(doc: std.json.Value) -> Option<std.json.Value> {
+    let issues: Vec<Issue> = []
+    icon_pack_schema(doc, [], mut issues)
+}
+
+pub fn icon_packs_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let items = as_array(v, base.clone(), mut issues) ?? return .None
+    if items.len() > 8 {
+        check_arr_max(items.len(), 8, base.clone(), mut issues)
+        return .None
+    }
+    let arr_start = issues.len()
+    let list: Vec<std.json.Value> = []
+    let ids: Vec<str> = []
+    for i in 0..items.len() {
+        if icon_pack_schema(items[i].clone(), index_at(base.clone(), i), mut issues) is .Some(val) {
+            ids.push((val.get("id") ?? .Null).as_str() ?? "")
+            list.push(val)
+        } else { list.push(.Null) }
+    }
+    if issues.len() == arr_start {
+        check_arr_min(items.len(), 1, base.clone(), mut issues)
+        if issues.len() == arr_start { check_arr_max(items.len(), 8, base.clone(), mut issues) }
+        if issues.len() == arr_start {
+            let seen = Set.new<str>()
+            let unique = true
+            for id in ids { if !seen.insert(id.clone()) { unique = false } }
+            if !unique { add_issue(mut issues, base.clone(), "custom", "Duplicate icon pack id", false) }
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(value_list(list))
+}
+
+pub fn icon_packs(docs: Vec<std.json.Value>) -> Option<std.json.Value> {
+    let issues: Vec<Issue> = []
+    icon_packs_schema(.Some(value_list(docs)), [], mut issues)
+}

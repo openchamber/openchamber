@@ -58,8 +58,9 @@ priv layer PairedApp(config: Access, home: str, pages: std.sync.Shared<std.sync.
         if id >= 680 && id <= 687 { return .Reply(sa_http(req, meta, config, pages)) }
         if id == 270 { return .Reply(git_write(req, meta, config, home, pages, repo)) }
         if git_net_route(id) {
-            return provide { RepositoryNet(config, meta, pages, std.sys.EnvMap.empty()) } {
-                network.with { mut owner => http.Outcome.Reply(git_net_request(req, meta, config, pages, home, repo, mut owner)) }
+            return provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+                if net_request(req, config, pages) is .Some(answer) { return .Reply(answer) }
+                network.with { mut owner => http.Outcome.Reply(git_net_request(req, config, pages, mut owner)) }
             }
         }
         if update_route(id) { return .Reply(update_request(req, config, pages)) }
@@ -122,9 +123,10 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             http.TestReq.get("/api/git/network-operations/git_network_local_00000000000000000000000000000000"),
             http.TestReq.post("/api/git/network-operations/git_network_local_00000000000000000000000000000000/execute").body_json("{}"),
             http.TestReq.get("/api/openchamber/received-pages"),
-            http.TestReq.post("/api/openchamber/received-pages/page_one/answer").body_json("{}"),            http.TestReq.post("/api/git/worktrees/validate?directory=$root").body_json(r#"{"ensureRemoteName":"other"}"#),
-            http.TestReq.post("/api/git/managed-ssh-credentials").body_json("{}"),
+            http.TestReq.post("/api/git/worktrees/validate?directory=$root").body_json(r#"{"ensureRemoteName":"other"}"#),
             http.TestReq.post("/api/git/push?directory=$root").body_json("{}"),
+            http.TestReq.post("/api/git/managed-ssh-credentials").body_json("{}"),
+            http.TestReq.post("/api/openchamber/received-pages/page_one/answer").body_json("{}"),
             http.TestReq.post("/api/browser-control/claim").body_json("{}"),
         ]
         let closed: Vec<http.TestReq> = [
@@ -135,6 +137,7 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             http.TestReq.get("/api/openchamber/share-pages/sent"),
             http.TestReq.post("/api/openchamber/share-pages/walkthrough").body_json("{}"),
             http.TestReq.get("/api/openchamber/relay/status"),
+            http.TestReq.post("/api/git/repository-credential").body_json("{}"),
         ]
         provide { PairedApp(config, path, pages) } {
             let app = http.TestServer.new()?
@@ -160,6 +163,8 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             for i in 0..all.len() {
                 let answers: Vec<(str, u16)> = []
                 for (who, auth) in [("nobody", ""), ("unknown", CREATE_TOKEN), ("hub", peer.clone())] {
+                    // Another machine may use Git here, as on the old server.
+                    if who == "hub" && (i == 10 || i == 11 || i == 12 || i == 13 || i == 15 || i == 16 || i == 17) { continue }
                     answers.push((who.clone(), app.call(control_as(all[i], auth)).status))
                 }
                 // A cookie beside a device key is either refused or settled to the key, as the old gate did.

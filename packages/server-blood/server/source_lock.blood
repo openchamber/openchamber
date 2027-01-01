@@ -76,11 +76,11 @@ priv fn source_lock_reclaim(dir: std.os.DirFd, name: str, until: u64) -> bool
     }
 }
 
-// None when another owner keeps the lock for two seconds.
-priv fn source_lock_take(dir: std.os.DirFd, name: str) -> Option<Profile>
+// None when another owner keeps the lock longer than the wait.
+priv fn source_lock_take(dir: std.os.DirFd, name: str, wait_ms: u64 = SOURCE_LOCK_WAIT_MS) -> Option<Profile>
     needs { std.os.Libc, std.sys.Fs, FetchNative } {
     let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
-    let until = FetchNative.now_ms() + SOURCE_LOCK_WAIT_MS
+    let until = FetchNative.now_ms() + wait_ms
     let reclaimed = false
     loop {
         let fd = dir.open_at_bytes(std.bytes.of_str(name),flags,0o600) catch {

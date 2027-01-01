@@ -105,21 +105,6 @@ priv fn checkout_scan(root: str, remote: str, parent_url: str, head: str) -> Opt
     .Some(scan)
 }
 
-priv fn checkout_project(base: GitNetBinding) -> Option<GitNetBinding>
-    needs { std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs } {
-    let b = base.clone()
-    let a = base.authority
-    let head = checkout_head(a.checkout.root)?
-    let scan = checkout_scan(a.checkout.root,a.target.remote,a.endpoint,head)?
-    b.authority.expected_oid = head
-    b.authority.target.operation = "checkout-hydration"
-    b.authority.target.source = ""
-    b.authority.target.destination = ""
-    b.authority.target.scope = ""
-    b.authority.target.requirements = scan.requirements
-    .Some(b)
-}
-
 priv fn checkout_hydrate(config: Access, root: str, remote: str, url: str, pinned: str = "",
     expected: Vec<ocgitnet.Requirement> = [], operation_id: str = "") -> Vec<ocgitnet.Hydrated>
     needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } {

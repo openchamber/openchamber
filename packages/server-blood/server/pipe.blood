@@ -51,6 +51,8 @@ priv struct Pages {
     priv tree_checked: Map<str,(u64, u64)> = Map.new(),
     // Network operations that run with the person's own Git, see net_run.blood.
     priv net_ops: Map<str,NetOp> = Map.new(),
+    // Where a person agreed to push a contributor's branch.
+    priv net_choices: Map<str,NetChoice> = Map.new(),
     priv net_fresh: Map<str,NetFresh> = Map.new(),
     priv net_flights: Set<str> = Set.new(),
     priv net_recovered: bool = false,
@@ -140,6 +142,7 @@ priv struct Pages {
     priv walk_joins: WalkJoins = WalkJoins {},
     priv global_memory_changed: bool = false,
     priv guests_changed: bool = false,
+    priv extensions: ExtState = ExtState {},
     // For the replayed global stream, see space_events.blood.
     priv space_frames: Vec<str> = [],
     priv space_making: Option<SpaceMaking> = .None,
