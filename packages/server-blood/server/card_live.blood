@@ -84,7 +84,9 @@ priv fn card_pause(mut pauses: CardPauses, host: str, res: http.ClientResponse) 
 priv fn card_told(host: str, account: CardAccount, part: Vec<CardAsked>, removals: bool, mut pauses: CardPauses) -> CardAnswer
     needs { std.sys.Clock, http.Client } {
     let url = if host == "github.com" || !ocforge.hub_cloud(host).is_empty() { "https://api.$host/graphql" } else { "https://$host/api/graphql" }
-    let ask = http.ClientRequest.post(url).with_json_body(card_question(part,removals))
+    let question = card_question(part,removals)
+    let ask = http.ClientRequest.post(url).with_bytes_body(std.bytes.of_str(question))
+    ask = ask.with_header("Content-Type","application/json; charset=utf-8") ?? return .Away
     ask = ask.with_header("Authorization",account.auth) ?? return .Away
     ask = ask.with_header("User-Agent",ocforge.HUB_AGENT) ?? return .Away
     ask = ask.with_header("Accept","application/vnd.github.v3+json") ?? return .Away
