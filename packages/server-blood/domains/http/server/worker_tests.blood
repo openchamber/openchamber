@@ -103,5 +103,7 @@ test "a pool never runs more requests than its own limit, and closing it drops t
             serving.join_ok()
         }
         assert SeatGate.begun() == 2 && budget.available_permits() == 50
+        // The third request had left the queue to wait for a seat. It must be dropped and no longer counted.
+        assert pool.in_flight() == 0
     }
 }
