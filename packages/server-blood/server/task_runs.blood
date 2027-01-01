@@ -237,15 +237,15 @@ priv fn task_branch(task: std.json.Value, at: TaskAttempt) -> std.json.Value {
 }
 
 priv fn task_fresh(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
-    project: str, task: std.json.Value, started: u64, mut at: TaskAttempt, may: () -> bool)
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    project: str, task: std.json.Value, started: u64, mut at: TaskAttempt, may: TaskLeave)
+    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let refused = task_fault("This run was refused before it started")
     let folder = task_folder(config, queue, project)
     if folder.is_empty() { fail task_fault("project path is unavailable") }
     if !task_trusts(config, folder) { fail task_fault("Trust the task project on this machine before running it") }
     task_check_allowed(config, project, task)?
-    if !may() { fail refused }
+    if !task_may(config, may) { fail refused }
     let execution = octasks.get(task, "execution")
     if !octasks.text(execution, "check").is_empty() {
         let found = check_command(task, folder, config.shell_env)
@@ -289,7 +289,7 @@ priv fn task_fresh(config: Access, meta: http.RequestMeta, pages: std.sync.Share
             input.push("model", model.finish())
         }
         if !choice.agent.is_empty() { input.push("agent", .Str(choice.agent.clone())) }
-        if !may() { fail refused }
+        if !task_may(config, may) { fail refused }
         at.session = field_text(service_data(service_call(scope, "/api/session", .Some(input.finish().encode()))?), "id")
         if at.session.is_empty() { fail task_fault("failed to create session") }
         if !at.tree.is_empty() && octasks.get(task, "cleanupWorktree") != .Bool(false) {
@@ -319,8 +319,8 @@ priv fn task_fresh(config: Access, meta: http.RequestMeta, pages: std.sync.Share
 
 // The chat exists. Everything up to its first prompt.
 priv fn task_send(config: Access, scope: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    task: std.json.Value, given: ServiceChoice, at: TaskAttempt, may: () -> bool)
-    needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    task: std.json.Value, given: ServiceChoice, at: TaskAttempt, may: TaskLeave)
+    needs { DispatchGate, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let refused = task_fault("This run was refused before it started")
     let choice = given.clone()
@@ -345,7 +345,7 @@ priv fn task_send(config: Access, scope: Access, meta: http.RequestMeta, pages: 
         let (model, _) = service_bound(service_session(scope, id)?)
         choice.model = model
     }
-    if !may() { fail refused }
+    if !task_may(config, may) { fail refused }
     let budget = octasks.moment(execution, "goalTokenBudget")
     let goal = octasks.yes(execution, "goalEnabled")
     if goal {
@@ -356,7 +356,7 @@ priv fn task_send(config: Access, scope: Access, meta: http.RequestMeta, pages: 
     }
     let _ = instructions_sync(scope, pages, id)
     if goal { let _ = service_call(scope, "$base/synthetic", .Some(goal_intro(budget)))? }
-    if !may() { fail refused }
+    if !task_may(config, may) { fail refused }
     if service_command(prompt) is .Some((name, rest)) {
         let missing = false
         let _ = service_call(scope, "$base/command", .Some(octasks.fields([("name", .Str(name.clone())), ("text", .Str(rest))]).encode())) catch {
@@ -369,7 +369,7 @@ priv fn task_send(config: Access, scope: Access, meta: http.RequestMeta, pages: 
         if !missing { return }
         let note = "Scheduled command \"/$name\" was not registered in this project after plugin activation. The original prompt is being sent as plain text; the command's side effects did not run."
         let _ = service_call(scope, "$base/synthetic", .Some(octasks.fields([("text", .Str(note)), ("description", .Str("Scheduled command fallback")), ("resume", .Bool(false))]).encode()))?
-        if !may() { fail refused }
+        if !task_may(config, may) { fail refused }
     }
     let _ = service_call(scope, "$base/prompt", .Some(octasks.fields([("text", .Str(text))]).encode()))?
 }
@@ -435,8 +435,8 @@ priv fn task_claim_manual(config: Access, queue: std.sync.Shared<std.sync.Mutex<
 }
 
 priv fn task_dispatch_fresh(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
-    project: str, task: std.json.Value, manual: bool, due: Option<u64>, may: () -> bool) -> TaskRun
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    project: str, task: std.json.Value, manual: bool, due: Option<u64>, may: TaskLeave) -> TaskRun
+    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let id = octasks.text(task, "id")
     let started = machine_time()
@@ -513,8 +513,8 @@ priv fn task_dispatch_fresh(config: Access, meta: http.RequestMeta, pages: std.s
 
 /// One run of a task, from its schedule or asked for by hand.
 priv fn task_dispatch(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
-    project: str, id: str, manual: bool, due: Option<u64>, restore: bool, slot: bool, may: () -> bool) -> TaskRun
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    project: str, id: str, manual: bool, due: Option<u64>, restore: bool, slot: bool, may: TaskLeave) -> TaskRun
+    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let task = queue.with_mutex { mut q => q.tasks.task(project, id) }
     if task.is_null() || !manual && !octasks.yes(task, "enabled") { return TaskRun { skipped: true } }
@@ -525,7 +525,7 @@ priv fn task_dispatch(config: Access, meta: http.RequestMeta, pages: std.sync.Sh
     let key = task_key(project, id)
     let taken = queue.with_mutex { mut q =>
         if q.tasks.running.contains(key) { return false }
-        q.tasks.running.insert(key)
+        q.tasks.running.insert(key.clone())
         if !slot { q.tasks.take_slot(project) }
         true
     }
@@ -535,8 +535,8 @@ priv fn task_dispatch(config: Access, meta: http.RequestMeta, pages: std.sync.Sh
 }
 
 priv fn task_run(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
-    project: str, id: str, manual: bool, due: Option<u64>, armed: std.json.Value, restore: bool, slot: bool, may: () -> bool) -> TaskRun
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    project: str, id: str, manual: bool, due: Option<u64>, armed: std.json.Value, restore: bool, slot: bool, may: TaskLeave) -> TaskRun
+    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let key = task_key(project, id)
     let (task, running, timed) = queue.with_mutex { mut q => (q.tasks.task(project, id), q.tasks.running.contains(key), q.tasks.timers.contains(key)) }
@@ -555,13 +555,13 @@ priv fn task_run(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<
         let current = queue.with_mutex { mut q => q.tasks.task(project, id) }
         if current.is_null() || !octasks.same_schedule(current, task) { return TaskRun { skipped: true } }
     }
-    task_dispatch(config, meta, pages, queue, project, id, false, at, restore, slot, { => true })?
+    task_dispatch(config, meta, pages, queue, project, id, false, at, restore, slot, TaskLeave {})?
 }
 
 /// A run asked for by a person or an agent.
 priv fn task_run_now(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
-    project: str, id: str, restore: bool, may: () -> bool) -> TaskRun
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    project: str, id: str, restore: bool, may: TaskLeave) -> TaskRun
+    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let key = task_key(project, id)
     let (running, queued) = queue.with_mutex { mut q => (q.tasks.running.contains(key), q.tasks.queued.contains(key)) }
@@ -572,14 +572,14 @@ priv fn task_run_now(config: Access, meta: http.RequestMeta, pages: std.sync.Sha
 
 /// Everything the board has for a worker right now.
 priv fn task_work(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
+    needs { DispatchGate, SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
     while !queue.with_mutex({ mut q => q.stopped }) {
         task_settle_results(config, queue)
         let .Some(job) = queue.with_mutex({ mut q => q.tasks.take() }) else { return }
         let due = job.due ?? 0
         match job.wait {
             .Due => {
-                let _ = try task_run(config, meta, pages, queue, job.project, job.id, false, job.due, job.armed, false, job.slot, { => true })
+                let _ = try task_run(config, meta, pages, queue, job.project, job.id, false, job.due, job.armed, false, job.slot, TaskLeave {})
                 if job.slot { queue.with_mutex { mut q => q.tasks.leave_slot(job.project) } }
             },
             .Folder => {
@@ -618,4 +618,15 @@ priv fn task_clean(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
         task_cleanup(config, queue, record)
         queue.with_mutex { mut q => q.tasks.cleaning.remove(field_text(record, "sessionID")) }
     }
+}
+
+/// A run for a paired hub goes on only while the hub may still change the task.
+priv struct TaskLeave {
+    hub: bool = false
+    project: str = ""
+    id: str = ""
+}
+
+priv fn task_may(config: Access, may: TaskLeave) -> bool needs { DispatchGate, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    !may.hub || (try task_hub_may(config, may.project, may.id, TaskCaller { hub: true })).is_ok()
 }

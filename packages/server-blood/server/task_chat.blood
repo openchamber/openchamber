@@ -218,16 +218,16 @@ priv fn task_fits(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, want: Task
     !task.is_null() && !task_cancelled(queue, want) && octasks.text(task, "targetSessionId") == want.session && (want.manual || octasks.yes(task, "enabled"))
 }
 
-priv fn task_goes_on(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, want: TaskWant, may: () -> bool) -> bool
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
-    may() && task_fits(queue, want, task_find(task_list(config, want.project)?, want.id))
+priv fn task_goes_on(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, want: TaskWant, may: TaskLeave) -> bool
+    needs { DispatchGate, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    task_may(config, may) && task_fits(queue, want, task_find(task_list(config, want.project)?, want.id))
 }
 
 // Puts the prompt of a task into the queue of its chat. Nothing when the
 // task changed or was cancelled on the way.
 priv fn task_admit_steps(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
-    project: str, given: std.json.Value, manual: bool, due: Option<u64>, claim: TaskClaim, triggered: u64, restore: bool, may: () -> bool, mut admitted: bool) -> Option<TaskRun>
-    needs { std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random }
+    project: str, given: std.json.Value, manual: bool, due: Option<u64>, claim: TaskClaim, triggered: u64, restore: bool, may: TaskLeave, mut admitted: bool) -> Option<TaskRun>
+    needs { DispatchGate, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random }
     fails { ServiceStop } {
     let task = given.clone()
     let id = octasks.text(task, "id")
@@ -322,8 +322,8 @@ priv fn task_admit_steps(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
 }
 
 priv fn task_admit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
-    project: str, task: std.json.Value, manual: bool, due: Option<u64>, claim: TaskClaim, restore: bool, may: () -> bool) -> TaskRun
-    needs { std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    project: str, task: std.json.Value, manual: bool, due: Option<u64>, claim: TaskClaim, restore: bool, may: TaskLeave) -> TaskRun
+    needs { DispatchGate, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let id = octasks.text(task, "id")
     let key = task_key(project, id)
     let triggered = machine_time()
@@ -360,8 +360,8 @@ priv fn task_admit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 
 /// One attempt of a one-time task, or a plain run of a recurring one.
 priv fn task_dispatch_chat(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
-    project: str, task: std.json.Value, manual: bool, due: Option<u64>, restore: bool, may: () -> bool) -> TaskRun
-    needs { std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    project: str, task: std.json.Value, manual: bool, due: Option<u64>, restore: bool, may: TaskLeave) -> TaskRun
+    needs { DispatchGate, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let id = octasks.text(task, "id")
     let key = task_key(project, id)
     if !manual && octasks.kind(task) == "once" && due is .Some(moment) {
