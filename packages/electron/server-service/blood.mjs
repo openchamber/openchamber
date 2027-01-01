@@ -54,6 +54,9 @@ function stripAppImage(env) {
   }
 }
 
+// The Blood server refuses LAN access with a session secret from outside and starts only its own OpenCode in the app.
+// Until it can do both, these would stop the app or put its OpenCode on a port that is already taken.
+const UNSUPPORTED = /^(OPENCODE_(JWT_SECRET|HOST|PORT|SKIP_START)|OPENCHAMBER_(OPENCODE_PORT|INTERNAL_PORT|SKIP_OPENCODE_START))$/i;
 const SHELL_OWN = new Set(['PWD', 'OLDPWD', 'SHLVL', '_']);
 
 // What the user's own programs get: the environment of the app, then what only the login shell knows, with the folders
@@ -70,8 +73,11 @@ export function desktopShellEnvironment(source, platform = process.platform, log
     if (!spelled.has(key)) spelled.set(key, key === 'PATH' ? 'PATH' : name);
     env[spelled.get(key)] ||= value;
   };
-  for (const [name, value] of Object.entries(source)) if (value !== undefined && !LAUNCH_NAME.test(name)) add(name, value);
-  const shell = Object.entries(loginShell ?? {}).filter(([name]) => !LAUNCH_NAME.test(name) && !SHELL_OWN.has(name));
+  const refused = (name) => LAUNCH_NAME.test(name) || UNSUPPORTED.test(name);
+  // What another launch of OpenChamber set for itself is not a choice of the person.
+  const injected = new Set((source.OPENCHAMBER_INJECTED_ENV ?? '').split(','));
+  for (const [name, value] of Object.entries(source)) if (value !== undefined && !refused(name) && !injected.has(name)) add(name, value);
+  const shell = Object.entries(loginShell ?? {}).filter(([name]) => !refused(name) && !SHELL_OWN.has(name));
   for (const [name, value] of shell) if (name.toUpperCase() !== 'PATH') add(name, value);
   const shellPath = shell.find(([name]) => name === 'PATH' || (windows && name.toUpperCase() === 'PATH'))?.[1];
   if (shellPath) env.PATH = [...new Set(`${shellPath}${paths.delimiter}${env.PATH ?? ''}`.split(paths.delimiter))].join(paths.delimiter);

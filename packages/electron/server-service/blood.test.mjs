@@ -61,6 +61,19 @@ test('inherited launch settings, passwords and channels never reach the server',
   assert.equal('OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE' in env, false);
 });
 
+test('settings of another launch and those the server cannot take yet stay out', () => {
+  const env = launch({
+    OPENCHAMBER_HOST: '0.0.0.0', OPENCHAMBER_DIST_DIR: '/old', HTTPS_PROXY: 'http://127.0.0.1:9',
+    OPENCHAMBER_INJECTED_ENV: 'OPENCHAMBER_HOST,OPENCHAMBER_DIST_DIR',
+    OPENCODE_JWT_SECRET: 'x', OPENCODE_HOST: 'http://127.0.0.1:4096', OPENCODE_PORT: '4096', OPENCODE_SKIP_START: 'true',
+  });
+  for (const name of ['OPENCHAMBER_HOST', 'OPENCHAMBER_DIST_DIR', 'OPENCODE_JWT_SECRET', 'OPENCODE_HOST', 'OPENCODE_PORT', 'OPENCODE_SKIP_START']) {
+    assert.equal(name in env, false, name);
+  }
+  assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:9');
+  assert.equal(launch({ OPENCHAMBER_HOST: 'from-person' }).OPENCHAMBER_HOST, 'from-person');
+});
+
 test('Windows names keep one spelling and the person keeps their path', () => {
   const env = launch({
     Path: 'C:\\Program Files\\Git\\bin;tools;D:\\bin', PATHEXT: '.EXE;.CMD', SYSTEMROOT: 'C:\\Windows', COMSPEC: 'D:\\other.exe',
