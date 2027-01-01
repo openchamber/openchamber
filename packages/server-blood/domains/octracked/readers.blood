@@ -26,20 +26,29 @@ pub struct Summaries {
     pub items: Vec<std.json.Value> = [],
 }
 
-pub enum Response { Ok(Summaries), Disconnected, Unavailable(Option<u64>), Pending }
+pub enum Response { Ok(Summaries), Disconnected, Unavailable(Option<u64>) }
+
+// The due items of one account of one host. Batches after one that failed stay unread.
+pub struct Work {
+    pub group: str,
+    pub batches: Vec<Batch>,
+    pub keys: Vec<Vec<str>>,
+    pub asked: u64 = 0,
+    pub answers: Vec<Response> = [],
+}
 
 pub service Reader {
     fn read(batch: Batch) -> Response;
 }
 
 priv fn batch_for(s: Service, keys: Vec<str>) -> Option<Batch> {
-    let first = s.entries.lookup(keys[0])?
+    let .Some(first) = s.entries.get_view(keys[0]) else { return .None }
     let b = Batch { provider: text(first.item.value,"provider"), instance: first.item.instance.clone(),
         account: text(first.item.value,"accountId") }
     let removals: Set<str> = Set.new()
     s.waits.for_each { _, key => let _ = removals.insert(key.clone()) }
     for key in keys {
-        let e = s.entries.lookup(key)?
+        let .Some(e) = s.entries.get_view(key) else { return .None }
         let v = e.item.value
         let t = Thread { owner: text(v,"owner"), repo: text(v,"repo"), number: number(v,"number"),
             queue_removal: removals.contains(key) }
@@ -62,61 +71,12 @@ priv fn answers(data: Summaries) -> Map<str,std.json.Value> {
     move out
 }
 
-priv fn refresh(mut s: Service, group: str, keys: Vec<str>, now: u64, mut changed: Vec<str>)
-    needs { Reader } {
-    let .Some(first) = s.entries.get_view(keys[0]) else { return }
-    let limit: u64 = if text(first.item.value,"provider") == "gitlab" { 5 } else { 50 }
-    let i: u64 = 0
-    while i < keys.len() {
-        let end = std.num.min(i + limit,keys.len())
-        let batch = keys.slice(i,end)
-        i = end
-        let .Some(input) = batch_for(s,batch) else { return }
-        let result = Reader.read(input)
-        if result is .Pending { continue }
-        if result is .Ok(data) {
-            let _ = s.retries.remove(group)
-            let rows = answers(data)
-            for key in batch {
-                let .Some(e) = s.entries.remove(key) else { continue }
-                e.force = false
-                e.checked = now
-                e.requested = now
-                let state = rows.lookup("${e.item.kind}:${e.item.ref_key}") ?? .Null
-                if !state.is_null() { e.fetched = now }
-                if e.state.encode() != state.encode() {
-                    e.state = move state
-                    changed.push(key.clone())
-                }
-                s.entries.insert(key.clone(),move e)
-            }
-        } else {
-            for key in batch {
-                if s.entries.remove(key) is .Some(e) {
-                    e.force = false
-                    if result is .Disconnected && e.item.kind == "pull" && !e.state.is_null() {
-                        e.state = .Null
-                        e.fetched = 0
-                        e.checked = 0
-                        changed.push(key.clone())
-                    }
-                    s.entries.insert(key.clone(),move e)
-                }
-            }
-            let retry = Retry { delay: 0, until: now + 120000 }
-            if result is .Unavailable(hint) {
-                let last = if s.retries.get_view(group) is .Some(old) { old.delay } else { 0 }
-                retry.delay = std.num.clamp(last * 2,30000,900000)
-                retry.until = now + std.num.min(hint ?? retry.delay,std.u64.MAX - now)
-            }
-            s.retries.insert(group.clone(),move retry)
-            return
-        }
-    }
-}
+priv fn batch_limit(provider: str) -> u64 { if provider == "github" { 100 } else { 50 } }
 
-pub fn Service.tick(mut s: Service, now: u64) -> Vec<Event> needs { Reader } {
+// What to read now. Nothing may be planned again until settle has seen the answers.
+pub fn Service.plan(mut s: Service, now: u64) -> Vec<Work> {
     let groups: Map<str,Vec<str>> = Map.new()
+    let order: Vec<str> = []
     let turn = s.turn != 0 && s.turn <= now
     if turn { s.turn = 0 }
     let watched_keys = watched(s,false)
@@ -128,12 +88,64 @@ pub fn Service.tick(mut s: Service, now: u64) -> Vec<Event> needs { Reader } {
         let group = e.item.group.clone()
         if s.retries.get_view(group) is .Some(r) && r.until > now { continue }
         let batch = groups.remove(group) ?? []
+        if batch.is_empty() { order.push(group.clone()) }
         batch.push(key.clone())
         groups.insert(group.clone(),move batch)
     }
+    let out: Vec<Work> = []
+    for group in order {
+        let .Some(keys) = groups.remove(group) else { continue }
+        let w = Work { group: group.clone(), batches: [], keys: [], asked: now }
+        let i: u64 = 0
+        while i < keys.len() {
+            let first = batch_for(s,keys.slice(i,i+1)) ?? break
+            let end = std.num.min(i + batch_limit(first.provider),keys.len())
+            let part = keys.slice(i,end)
+            w.batches.push(batch_for(s,part) ?? break)
+            w.keys.push(move part)
+            i = end
+        }
+        out.push(move w)
+    }
+    move out
+}
+
+pub fn Service.settle(mut s: Service, done: Vec<Work>, now: u64) -> Vec<Event> {
     let changed: Vec<str> = []
-    for group in groups.keys_view() {
-        if groups.get_view(group) is .Some(keys) { refresh(mut s,group,keys,now,mut changed) }
+    for w in done {
+        for i in 0..w.answers.len() {
+            let keys = w.keys[i]
+            match w.answers[i] {
+                .Ok(data) => {
+                    let _ = s.retries.remove(w.group)
+                    let rows = answers(data)
+                    for key in keys {
+                        let .Some(e) = s.entries.remove(key) else { continue }
+                        e.force = false
+                        e.checked = now
+                        e.requested = w.asked
+                        let state = rows.lookup("${e.item.kind}:${e.item.ref_key}") ?? .Null
+                        if !state.is_null() { e.fetched = now }
+                        if e.state.encode() != state.encode() {
+                            e.state = move state
+                            changed.push(key.clone())
+                        }
+                        s.entries.insert(key.clone(),move e)
+                    }
+                },
+                .Disconnected => {
+                    relax(mut s,keys)
+                    s.retries.insert(w.group.clone(),Retry { failures: 0, until: now + 120000 })
+                },
+                .Unavailable(hint) => {
+                    relax(mut s,keys)
+                    let failures: u64 = 1 + (if s.retries.get_view(w.group) is .Some(old) { old.failures } else { 0 })
+                    let delay: u64 = 30000
+                    for _ in 1..std.num.min(failures,7) { delay *= 2 }
+                    s.retries.insert(w.group.clone(),Retry { failures, until: now + (hint ?? std.num.min(delay,900000)) })
+                },
+            }
+        }
     }
     if changed.is_empty() { return [] }
     if s.persist == 0 { s.persist = now + 2000 }
@@ -149,4 +161,26 @@ pub fn Service.tick(mut s: Service, now: u64) -> Vec<Event> needs { Reader } {
         }
     }
     move events
+}
+
+priv fn relax(mut s: Service, keys: Vec<str>) {
+    for key in keys {
+        let .Some(e) = s.entries.remove(key) else { continue }
+        e.force = false
+        s.entries.insert(key.clone(),move e)
+    }
+}
+
+// Plan, read and settle in one go.
+pub fn Service.tick(mut s: Service, now: u64) -> Vec<Event> needs { Reader } {
+    let work = s.plan(now)
+    for w in mut work {
+        for batch in w.batches {
+            let answer = Reader.read(batch)
+            let more = answer is .Ok(_)
+            w.answers.push(move answer)
+            if !more { break }
+        }
+    }
+    s.settle(work,now)
 }

@@ -234,7 +234,7 @@ export const scenes: Scene[] = [
   ], {
     files: {
       [dGlobal]: doc([
-        null, 7, { id: 'dup', title: 'Dup', body: 'one' }, { id: 'dup', title: 'Dup 2', body: 'two' },
+        null, 7, ent('dup', 6, { title: 'Dup', body: 'one' }), ent('dup', 7, { title: 'Dup 2', body: 'two' }),
         { id: 'nobody', title: 'T', body: '  ' }, { id: 7, title: 'T', body: 'b' },
         ent('ok1', 1, { title: '  Spaced  ', body: '  Body  ', type: 'preference', sessionId: ' ses_1 ', extra: 1, flagged: true }),
         ent('ok14', 2, { title: '  text  ', body: '  t  ', type: 'reference' }),

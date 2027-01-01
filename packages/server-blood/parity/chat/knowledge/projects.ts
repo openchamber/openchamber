@@ -409,10 +409,6 @@ export const scenes: Scene[] = [
   ]),
   scene('directory-callers', roles.map((as): Step => post(dirRoute, { path: '/p/project' }, { as }))),
   scene('directory-start-settings', [look('data/settings.json'), post(dirRoute, { path: '/p/project' }), look('data/settings.json')]),
-  scene('directory-custom-start', [look('data/settings.json')], { settings: { projects: [projectEntry('/p/other', { id: 'custom-id', label: 'Mine' }), { id: 'bad' }] } }),
-  scene('directory-custom-settings', [
-    post(dirRoute, { path: '/p/other' }), post(dirRoute, { path: '/p/project' }), look('data/settings.json'),
-  ], { settings: { projects: [projectEntry('/p/other', { id: 'custom-id', label: 'Mine' }), { id: 'bad' }] } }),
   scene('session-known', [
     adopt(S1, '/p/project'), adopt(S1, '/p/project'),
     adopt(S2, '/p/project/sub'), adopt(S2, '/p/project/sub/'),

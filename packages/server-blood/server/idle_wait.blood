@@ -208,7 +208,7 @@ priv fn warming_calls(p: Pages, now: u64) -> bool {
 priv fn cards_calls(p: Pages) -> bool {
     if !p.linear_events.is_empty() && p.tracker.is_some() { return true }
     let .Some(job) = p.card_job else { return false }
-    job.result is .Pending
+    !job.done
 }
 
 // Only then does chat_places_loop run. Without it nobody takes what is wanted.

@@ -300,9 +300,12 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Post, "/api/git/integrate/continue", 268, write)?
         agent_callback_routes(mut b)?
         owned_routes(mut b)?
-        b.add_with_plan(http.Method.Post, "/api/tracked-items/interest", 871, .Buffer { max_bytes: .Some(131072) })?
-        b.add_with_plan(http.Method.Post, "/api/tracked-items/presence", 872, .Buffer { max_bytes: .Some(131072) })?
-        b.add_with_plan(http.Method.Post, "/api/tracked-items/refresh", 873, .Buffer { max_bytes: .Some(131072) })?
+        b.add(http.Method.Post, "/api/tracked-items/interest", 871, http.RoutePolicy { max_body: .Some(WEB_WIRE), body_plan: .Buffer { max_bytes: .Some(WEB_WIRE) } })?
+        b.take_any_param(871)
+        b.add(http.Method.Post, "/api/tracked-items/presence", 872, http.RoutePolicy { max_body: .Some(WEB_WIRE), body_plan: .Buffer { max_bytes: .Some(WEB_WIRE) } })?
+        b.take_any_param(872)
+        b.add(http.Method.Post, "/api/tracked-items/refresh", 873, http.RoutePolicy { max_body: .Some(WEB_WIRE), body_plan: .Buffer { max_bytes: .Some(WEB_WIRE) } })?
+        b.take_any_param(873)
         b.add_with_plan(http.Method.Post, "/api/browser-control/active", 650, .Buffer { max_bytes: .Some(4096) })?
         view_routes(mut b)?
         standalone_routes(mut b)?
@@ -983,7 +986,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             let owner = key ?? UrlPass {}
             let until = if grant is .Some(g) { g.until } else if scope_state.tunnel_session { scope_state.tunnel_until } else { owner.until }
             let browser = if grant is .Some(g) { g.id } else { owner.browser }
-            if (_meta.route_id == 407 || _meta.route_id == 871 || _meta.route_id == 1597 || _meta.route_id == 1760) && fields.get("cookie").is_some() && grant.is_none() && key.is_none() && !scope_state.tunnel_session {
+            if (_meta.route_id == 407 || _meta.route_id == 1597 || _meta.route_id == 1760) && fields.get("cookie").is_some() && grant.is_none() && key.is_none() && !scope_state.tunnel_session {
                 return .Reply(problem(401, "Authentication required"))
             }
             let writing = req.method() != http.Method.Get

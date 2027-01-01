@@ -642,19 +642,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if directory_scope(req, fields, config) is .Some(r) { return .Reply(r.clone()) }
         return .Proceed
     }
-    if req.route_id >= 871 && req.route_id <= 873 {
-        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Reply(problem(404,"Not found")) }
-        if fields.get("cookie").is_some() {
-            if req.route_id != 871 || !config.web_session || fields.get("authorization").is_some() || !valid {
-                return .Reply(problem(401,"Authentication required"))
-            }
-        } else if !device && !authorized(fields,config.token) { return .Reply(problem(401,"Authentication required")) }
-        if directory_scope(req,fields,config) is .Some(r) { return .Reply(r.clone()) }
-        if req.method() == http.Method.Post && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return .Reply(problem(415,"Expected application/json"))
-        }
-        return .Proceed
-    }
     if req.route_id >= 1200 && req.route_id <= 1223 {
         if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
             return .Reply(problem(404, "Not found"))

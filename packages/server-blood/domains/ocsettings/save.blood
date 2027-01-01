@@ -506,6 +506,9 @@ priv fn merge_settings(old: str, prefs: str, update: std.json.Value, options: Op
         }
     }
     profile.insert("fields", document(fields))
+    // The list is written the same way in every save, whoever wrote it last.
+    let rows = std.json.Value.parse(instance.get("projects") ?? "") ?? .Null
+    if !rows.is_null() { instance.insert("projects",rows.encode()) }
     if !instance.contains("securityScopedBookmarks") { instance.insert("securityScopedBookmarks", "[]") }
     let next = document(instance)
     let payload = document(profile)
