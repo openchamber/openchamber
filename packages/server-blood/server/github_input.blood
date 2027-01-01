@@ -299,38 +299,3 @@ priv fn hub_write_route(id: u32) -> Option<str> {
 priv fn hub_status_route(id: u32) -> bool { id >= 1867 && id <= 1869 }
 
 priv fn hub_route(id: u32) -> bool { id >= 1840 && id <= 1869 }
-
-priv fn hub_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
-    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/create", 1840, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/update", 1841, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/merge", 1842, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/ready", 1843, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/draft", 1844, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/base", 1845, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/rebase", 1846, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/comment", 1847, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/comment/update", 1848, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/comment/delete", 1849, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/state", 1850, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/labels", 1851, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/reviewers", 1852, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/review", 1853, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/review/comment", 1854, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/review/comment/update", 1855, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/review/comment/delete", 1856, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/review/discard", 1857, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/review/dismiss", 1858, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/thread/start", 1859, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/thread/reply", 1860, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/thread/resolve", 1861, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/issues/state", 1862, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/issues/labels", 1863, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/issues/assignees", 1864, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/issues/comment/update", 1865, write)?
-    b.add_with_plan(http.Method.Post, "/api/source-control/github/issues/comment/delete", 1866, write)?
-    b.add_with_plan(http.Method.Get, "/api/source-control/github/pr/status", 1867, read)?
-    b.add_with_plan(http.Method.Get, "/api/source-control/github/references/reviewers", 1868, read)?
-    b.add_with_plan(http.Method.Get, "/api/source-control/github/references/detail", 1869, read)?
-}

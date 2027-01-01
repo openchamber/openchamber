@@ -1,0 +1,149 @@
+namespace ocforge
+
+// Addresses of Git remotes and references to saved credentials, as
+// credential-resolver.ts and ssh-host-alias.ts read them.
+pub struct Endpoint {
+    pub protocol: str
+    pub host: str
+    pub port: u64
+    pub path: str
+}
+
+priv fn ssh_word(x: str, more: str) -> bool {
+    if x.is_empty() { return false }
+    for i in 0..x.len() {
+        let c = x.byte(i)
+        let word = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+        if !word && (c > 127 || !more.contains(x[i..i + 1])) { return false }
+    }
+    true
+}
+pub fn ssh_host_name(x: str) -> bool { ssh_word(x, "._-") && ssh_word(cut(x, 0, 1), "") && ssh_word(tail(x, x.len() - 1), "") }
+
+// user@host:path without a scheme: (user, host, path).
+pub fn scp_parts(value: str) -> Option<(str, str, str)> {
+    let colon = spot(value, ":") ?? return .None
+    let head = cut(value, 0, colon)
+    let path = tail(value, colon + 1)
+    if head.contains("/") || has_space(head) || path.is_empty() { return .None }
+    let user = ""
+    if spot(head, "@") is .Some(i) {
+        if i == 0 { return .None }
+        user = cut(head, 0, i)
+        head = tail(head, i + 1)
+    }
+    if head.is_empty() || head.contains("@") && !user.is_empty() && false { return .None }
+    .Some((user, head, path))
+}
+
+pub fn remote_endpoint(raw: str) -> Option<Endpoint> {
+    let value = trim(raw)
+    if value.is_empty() { return .None }
+    let protocol = ""
+    let host = ""
+    let port: u64 = 22
+    let path = ""
+    if value.contains("://") && scheme_end(value).is_some() {
+        let u = parse_url(value) ?? return .None
+        if !u.username.is_empty() && u.protocol != "ssh:" || !u.password.is_empty() || !u.search.is_empty() || !u.hash.is_empty() { return .None }
+        protocol = cut(u.protocol, 0, u.protocol.len() - 1)
+        host = lower(u.hostname)
+        port = match protocol { "https" => 443, "http" => 80, "ssh" => 22, _ => return .None }
+        if !u.port.is_empty() { port = std.num.parse_u64(u.port) ?? 0 }
+        path = u.path.clone()
+    } else {
+        let (_, name, rest) = scp_parts(value) ?? return .None
+        let u = parse_url("https://$name") ?? return .None
+        if !u.bare() { return .None }
+        protocol = "ssh"
+        host = lower(u.hostname)
+        path = rest
+    }
+    while path.starts_with("/") { path = tail(path, 1) }
+    while path.ends_with("/") { path = cut(path, 0, path.len() - 1) }
+    path = unescape(path) ?? return .None
+    if host.is_empty() || port == 0 { return .None }
+    for part in path.split("/") { if part.is_empty() || part == "." || part == ".." { return .None } }
+    .Some(Endpoint { protocol, host, port, path })
+}
+pub fn without_git(path: str) -> str {
+    if path.len() >= 4 && lower(tail(path, path.floor_char_boundary(path.len() - 4))) == ".git" { cut(path, 0, path.len() - 4) } else { path.clone() }
+}
+pub fn with_host(url: str) -> str {
+    let u = parse_url(if url.contains("://") { url.clone() } else { "https://$url" }) ?? {
+        let (_, host, _) = scp_parts(url) ?? return ""
+        return lower(host)
+    }
+    lower(u.hostname)
+}
+// The user of an ssh address, and None when it cannot be read.
+priv fn ssh_user(value: str) -> Option<str> {
+    if !value.contains("://") { return .Some((scp_parts(value) ?? ("", "", "")).0) }
+    unescape((parse_url(value) ?? return .None).username)
+}
+pub fn reaches(host: str, hostname: str, user: Option<str>) -> bool needs { Host } {
+    let .Some(name) = user else { return false }
+    if !ssh_host_name(host) || !ssh_host_name(hostname) || !name.is_empty() && !ssh_word(name, "_.-") { return false }
+    Host.ssh_name(lower(host), name) == hostname
+}
+priv fn scp_host(value: str) -> str {
+    if value.contains("://") { return "" }
+    let (_, host, path) = scp_parts(value) ?? return ""
+    if path.starts_with("/") { "" } else { lower(host) }
+}
+pub fn scp_reaches(url: str, hostname: str) -> bool needs { Host } {
+    let host = scp_host(url)
+    !host.is_empty() && !hostname.is_empty() && reaches(host, hostname, ssh_user(url))
+}
+// Adds sshHostName to remotes whose alias means another host.
+pub fn with_ssh_names(repository: std.json.Value) -> std.json.Value needs { Host } {
+    let out: Vec<std.json.Value> = []
+    for remote in arr(g(repository, "remotes")) {
+        let fetch = t(g(remote, "fetch"), "displayUrl")
+        let push = t(g(remote, "push"), "displayUrl")
+        let host = scp_host(fetch)
+        let row = remote.clone()
+        let user = ssh_user(fetch) ?? ""
+        if !host.is_empty() && host == scp_host(push) && user == (ssh_user(push) ?? "") && ssh_host_name(host) && (user.is_empty() || ssh_word(user, "_.-")) {
+            let name = Host.ssh_name(host, user)
+            if ssh_host_name(name) && name != host { row = with(row, "sshHostName", s(name)) }
+        }
+        out.push(row)
+    }
+    with(repository, "remotes", list(out))
+}
+
+pub struct Reference {
+    pub transport: str
+    pub provider: str = ""
+    pub instance: str = ""
+    pub credential: str = ""
+    pub revision: u64 = 0
+    pub user: str = ""
+}
+priv fn part(x: str) -> str { std.enc.base64_str(std.bytes.of_str(x), .UrlNoPad) }
+priv fn unpart(x: str) -> Option<str> {
+    let raw = (try std.enc.base64_decode_vec(x, .UrlNoPad)).ok() ?? return .None
+    let value = (try std.text.from_utf8_slice(raw)).ok() ?? return .None
+    if value.is_empty() || trim(value).is_empty() || part(value) != x { return .None }
+    .Some(value)
+}
+pub fn https_reference(provider: str, instance: str, credential: str, revision: u64, user: str) -> str {
+    "ocgit:v2:https:$provider:${part(instance)}:${part(credential)}:$revision:${part(user)}"
+}
+pub fn parse_reference(raw: str) -> Option<Reference> {
+    let p = trim(raw).split(":")
+    if p.len() == 4 && p[0] == "ocgit" && p[1] == "v1" && p[2] == "ssh" { return .Some(Reference { transport: "ssh", credential: unpart(p[3]) ?? return .None }) }
+    if p.len() != 8 || p[0] != "ocgit" || p[1] != "v2" || p[2] != "https" || !is_provider_id(p[3]) || !all_digits(p[6]) || p[6].starts_with("0") { return .None }
+    let instance = unpart(p[4]) ?? return .None
+    let user = unpart(p[7]) ?? return .None
+    if !is_user_id(p[3], instance, user) { return .None }
+    .Some(Reference { transport: "https", provider: p[3].clone(), instance, credential: unpart(p[5]) ?? return .None, revision: std.num.parse_u64(p[6]) ?? return .None, user })
+}
+pub fn on_instance(provider: str, instance: str, e: Endpoint) -> bool {
+    let u = parse_url(instance_origin(provider, instance)) ?? return false
+    let https = u.protocol == "https:" && e.protocol == "https"
+    let http = provider != "github" && u.protocol == "http:" && e.protocol == "http" && (loopback(u.hostname) || private_host(u.hostname))
+    let port = if u.port.is_empty() { if https { 443u64 } else { 80 } } else { std.num.parse_u64(u.port) ?? 0 }
+    (https || http) && lower(u.hostname) == e.host && port == e.port
+}

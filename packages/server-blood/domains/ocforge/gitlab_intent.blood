@@ -1,0 +1,288 @@
+namespace ocforge
+
+// The mutation table of gitlab/provider.ts and its write entries.
+fn lab_request_text(v: std.json.Value) -> str { if is_text(v) { trim(text(v)) } else { "" } }
+fn lab_note_text(v: std.json.Value, required: bool) -> Option<str> fails { Fail } {
+    if is_undef(v) && !required { return .None }
+    if !is_text(v) || trim(text(v)).is_empty() || units(text(v)) > 1000000 {
+        fail mutation_err("body is required and must fit a GitLab note")
+    }
+    .Some(text(v))
+}
+fn lab_thread_id(v: std.json.Value) -> str fails { Fail } {
+    if !is_text(v) { fail mutation_err("threadId is invalid") }
+    let x = text(v)
+    if x.len() < 1 || x.len() > 100 { fail mutation_err("threadId is invalid") }
+    for i in 0..x.len() {
+        let c = x.byte(i)
+        let ok = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
+        if !ok { fail mutation_err("threadId is invalid") }
+    }
+    x
+}
+fn lab_note_id(v: std.json.Value) -> str fails { Fail } {
+    let id = if is_text(v) { text(v) }
+        else if safe_int(v, -9007199254740991) { lab_js_string(v) } else { "".clone() }
+    if id.is_empty() || id.len() > 20 || !all_digits(id.clone()) || id.starts_with("0") {
+        fail mutation_err("commentId is invalid")
+    }
+    id
+}
+fn lab_review_comment_id(v: std.json.Value) -> str fails { Fail } {
+    let id = if is_text(v) { text(v) }
+        else if safe_int(v, -9007199254740991) { lab_js_string(v) } else { "".clone() }
+    if id.is_empty() || id.len() > 200 { fail mutation_err("commentId is invalid") }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        let ok = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == ':' || c == '=' || c == '-'
+        if !ok { fail mutation_err("commentId is invalid") }
+    }
+    id
+}
+fn lab_position(input: std.json.Value) -> std.json.Value fails { Fail } {
+    let path = g(input, "path")
+    if !is_text(path) || text(path).is_empty() || units(text(path)) > 4096 { fail mutation_err("path is invalid") }
+    let line = g(input, "line")
+    if is_undef(line) {
+        if !is_undef(g(input, "startLine")) || !is_undef(g(input, "side")) { fail mutation_err("A comment on a whole file has no lines") }
+        return obj([("path", path.clone())])
+    }
+    let side = g(input, "side")
+    if !is_text(side) || !one_of(text(side), ["old", "new"]) { fail mutation_err("side is invalid") }
+    let at_line = int(line.clone()) ?? 0
+    if !safe_int(line.clone(), 1) { fail mutation_err("line is invalid") }
+    let start = g(input, "startLine")
+    if is_undef(start) {
+        return obj([("path", path.clone()), ("side", s(text(side))), ("line", line.clone())])
+    }
+    let from = int(start.clone()) ?? 0
+    if !safe_int(start.clone(), 1) || from >= at_line { fail mutation_err("startLine is invalid") }
+    obj([("path", path.clone()), ("side", s(text(side))), ("startLine", start.clone()), ("line", line.clone())])
+}
+fn lab_name_list(value: std.json.Value, limit: u64) -> Vec<str> fails { Fail } {
+    if !value.is_array() || value.len() > limit { fail mutation_err("labels or reviewers are invalid") }
+    let out: Vec<str> = []
+    for entry in arr(value.clone()) {
+        if !is_text(entry) || trim(text(entry)).is_empty() || units(text(entry)) > 256 {
+            fail mutation_err("labels or reviewers are invalid")
+        }
+        if !out.contains(text(entry)) { out.push(text(entry)) }
+    }
+    out.sort()
+    out
+}
+fn lab_digits_name(name: str) -> bool { all_digits(name) }
+pub fn lab_intent_impl(provider: str, route: str, input_in: std.json.Value, context: Context) -> Intent fails { Fail } {
+    let _ = provider
+    let input: std.json.Value = if input_in.is_object() { input_in } else { obj([]) }
+    let target = context.target.clone()
+    let number = count(target, "number")
+    let target_head = t(target, "head")
+    let target_base = t(target, "base")
+    let title = lab_request_text(g(input, "title"))
+    match route {
+        "/pr/create" => {
+            if title.is_empty() || target_head.is_empty() || target_base.is_empty() {
+                fail mutation_err("title, target head, and target base are required")
+            }
+            let draft = g(input, "draft").as_bool() == .Some(true)
+            let body: std.json.Value = if is_text(g(input, "body")) { g(input, "body") } else { undef() }
+            let remote = lab_request_text(g(input, "remote"))
+            let head_remote = lab_request_text(g(input, "headRemote"))
+            let rows: Vec<(str, std.json.Value)> = [("title", s(title.clone())), ("draft", b(draft)), ("body", body.clone()),
+                ("remote", text_or_undef(remote.clone())), ("headRemote", text_or_undef(head_remote.clone()))]
+            let digest = obj([("title", s(title)), ("body", nul(body)), ("draft", b(draft)),
+                ("remote", s(if remote.is_empty() { context.remote.clone() } else { remote.clone() })),
+                ("headRemote", s(if head_remote.is_empty() { context.remote.clone() } else { head_remote.clone() }))])
+            Intent { kind: "change-request-create".clone(), input: obj(rows), digest }
+        },
+        "/pr/update" => {
+            if title.is_empty() || number == 0 { fail mutation_err("title and target number are required") }
+            let body: std.json.Value = if is_text(g(input, "body")) { g(input, "body") } else { undef() }
+            Intent { kind: "change-request-update".clone(), input: obj([("title", s(title.clone())), ("body", body.clone())]),
+                digest: obj([("title", s(title)), ("body", nul(body))]) }
+        },
+        "/pr/merge" => {
+            let method = g(input, "method")
+            if number == 0 || !is_text(method) || !one_of(text(method), ["merge", "squash"]) {
+                fail mutation_err("target number and merge method are required")
+            }
+            Intent { kind: "change-request-merge".clone(), input: obj([("method", method.clone())]),
+                digest: obj([("method", method)]) }
+        },
+        "/pr/ready" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            Intent { kind: "change-request-ready".clone(), input: obj([]), digest: obj([]) }
+        },
+        "/pr/draft" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            Intent { kind: "change-request-draft".clone(), input: obj([]), digest: obj([]) }
+        },
+        "/pr/comment" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let body = lab_note_text(g(input, "body"), true)? ?? fail mutation_err("body is required and must fit a GitLab note")
+            Intent { kind: "change-request-comment".clone(), input: obj([("body", s(body.clone()))]), digest: obj([("body", s(body))]) }
+        },
+        "/pr/thread/start" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let body = lab_note_text(g(input, "body"), true)? ?? fail mutation_err("body is required and must fit a GitLab note")
+            Intent { kind: "change-request-thread-start".clone(), input: obj([("body", s(body.clone()))]), digest: obj([("body", s(body))]) }
+        },
+        "/pr/thread/reply" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let thread = lab_thread_id(g(input, "threadId"))?
+            let body = lab_note_text(g(input, "body"), true)? ?? fail mutation_err("body is required and must fit a GitLab note")
+            Intent { kind: "change-request-thread-reply".clone(), input: obj([("threadId", s(thread.clone())), ("body", s(body.clone()))]),
+                digest: obj([("threadId", s(thread)), ("body", s(body))]) }
+        },
+        "/pr/thread/resolve" => {
+            let resolved = g(input, "resolved")
+            if number == 0 || resolved.as_bool().is_none() { fail mutation_err("target number and resolved are required") }
+            let thread = lab_thread_id(g(input, "threadId"))?
+            Intent { kind: "change-request-thread-resolve".clone(), input: obj([("threadId", s(thread.clone())), ("resolved", resolved.clone())]),
+                digest: obj([("threadId", s(thread)), ("resolved", resolved)]) }
+        },
+        "/issues/comment" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let body = lab_note_text(g(input, "body"), true)? ?? fail mutation_err("body is required and must fit a GitLab note")
+            Intent { kind: "issue-comment".clone(), input: obj([("body", s(body.clone()))]), digest: obj([("body", s(body))]) }
+        },
+        "/issues/update" => {
+            if title.is_empty() || number == 0 { fail mutation_err("title and target number are required") }
+            let body: std.json.Value = if is_text(g(input, "body")) { g(input, "body") } else { undef() }
+            Intent { kind: "issue-update".clone(), input: obj([("title", s(title.clone())), ("body", body.clone())]),
+                digest: obj([("title", s(title)), ("body", nul(body))]) }
+        },
+        "/pr/comment/update" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let id = lab_note_id(g(input, "commentId"))?
+            let body = lab_note_text(g(input, "body"), true)? ?? fail mutation_err("body is required and must fit a GitLab note")
+            Intent { kind: "change-request-comment-update".clone(), input: obj([("commentId", s(id.clone())), ("body", s(body.clone()))]),
+                digest: obj([("commentId", s(id)), ("body", s(body))]) }
+        },
+        "/pr/comment/delete" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let id = lab_note_id(g(input, "commentId"))?
+            Intent { kind: "change-request-comment-delete".clone(), input: obj([("commentId", s(id.clone()))]),
+                digest: obj([("commentId", s(id))]) }
+        },
+        "/issues/comment/update" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let id = lab_note_id(g(input, "commentId"))?
+            let body = lab_note_text(g(input, "body"), true)? ?? fail mutation_err("body is required and must fit a GitLab note")
+            Intent { kind: "issue-comment-update".clone(), input: obj([("commentId", s(id.clone())), ("body", s(body.clone()))]),
+                digest: obj([("commentId", s(id)), ("body", s(body))]) }
+        },
+        "/issues/comment/delete" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let id = lab_note_id(g(input, "commentId"))?
+            Intent { kind: "issue-comment-delete".clone(), input: obj([("commentId", s(id.clone()))]),
+                digest: obj([("commentId", s(id))]) }
+        },
+        "/pr/review" => {
+            let verdict = g(input, "verdict")
+            if number == 0 || t(target, "headSha").is_empty() || !is_text(verdict) ||
+                !one_of(text(verdict), ["approve", "request-changes", "comment"]) {
+                fail mutation_err("target number, head SHA and review verdict are required")
+            }
+            let body = lab_note_text(g(input, "body"), false)?
+            let body_value: std.json.Value = if body is .Some(x) { s(x) } else { undef() }
+            let words: std.json.Value = if body is .Some(x) { s(x) } else { .Null }
+            Intent { kind: "change-request-review".clone(), input: obj([("verdict", verdict.clone()), ("body", body_value)]),
+                digest: obj([("verdict", verdict), ("body", words)]) }
+        },
+        "/pr/review/discard" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            Intent { kind: "change-request-review-discard".clone(), input: obj([]), digest: obj([]) }
+        },
+        "/pr/review/comment" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            if t(target, "headSha").is_empty() { fail mutation_err("target head SHA is required") }
+            let position = lab_position(input)?
+            let body = lab_note_text(g(input, "body"), true)? ?? fail mutation_err("body is required and must fit a GitLab note")
+            let digest = with(position.clone(), "body", s(body.clone()))
+            Intent { kind: "change-request-review-comment".clone(), input: obj([("position", position), ("body", s(body))]), digest }
+        },
+        "/pr/review/comment/update" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let id = lab_review_comment_id(g(input, "commentId"))?
+            let body = lab_note_text(g(input, "body"), true)? ?? fail mutation_err("body is required and must fit a GitLab note")
+            Intent { kind: "change-request-review-comment-update".clone(), input: obj([("commentId", s(id.clone())), ("body", s(body.clone()))]),
+                digest: obj([("commentId", s(id)), ("body", s(body))]) }
+        },
+        "/pr/review/comment/delete" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let id = lab_review_comment_id(g(input, "commentId"))?
+            Intent { kind: "change-request-review-comment-delete".clone(), input: obj([("commentId", s(id.clone()))]),
+                digest: obj([("commentId", s(id))]) }
+        },
+        "/pr/review/dismiss" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            if has(input, "reviewId") || has(input, "message") {
+                fail mutation_err("GitLab reviews are withdrawn without a review id or message")
+            }
+            if g(input, "dismissed").as_bool() == .Some(false) { fail mutation_err("GitLab reviews cannot be undismissed") }
+            Intent { kind: "change-request-review-dismiss".clone(), input: obj([("dismissed", b(true))]), digest: obj([("dismissed", b(true))]) }
+        },
+        "/pr/state" => {
+            let state = g(input, "state")
+            if number == 0 || !is_text(state) || !one_of(text(state), ["open", "closed"]) {
+                fail mutation_err("target number and state are required")
+            }
+            Intent { kind: "change-request-state".clone(), input: obj([("state", state.clone())]),
+                digest: obj([("state", state)]) }
+        },
+        "/issues/state" => {
+            let state = g(input, "state")
+            if number == 0 || !is_text(state) || !one_of(text(state), ["open", "closed"]) {
+                fail mutation_err("target number and state are required")
+            }
+            Intent { kind: "issue-state".clone(), input: obj([("state", state.clone())]), digest: obj([("state", state)]) }
+        },
+        "/pr/labels" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let names = lab_name_list(g(input, "labels"), 100)?
+            Intent { kind: "change-request-labels".clone(), input: obj([("names", texts(names.clone()))]),
+                digest: obj([("labels", texts(names))]) }
+        },
+        "/issues/labels" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let names = lab_name_list(g(input, "labels"), 100)?
+            Intent { kind: "issue-labels".clone(), input: obj([("names", texts(names.clone()))]),
+                digest: obj([("labels", texts(names))]) }
+        },
+        "/pr/reviewers" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let names = lab_name_list(g(input, "reviewers"), 50)?
+            for name in names.clone() { if !lab_digits_name(name) { fail mutation_err("reviewers are invalid") } }
+            Intent { kind: "change-request-reviewers".clone(), input: obj([("names", texts(names.clone()))]),
+                digest: obj([("reviewers", texts(names))]) }
+        },
+        "/issues/assignees" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let names = lab_name_list(g(input, "assignees"), 50)?
+            for name in names.clone() { if !lab_digits_name(name) { fail mutation_err("assignees are invalid") } }
+            Intent { kind: "issue-assignees".clone(), input: obj([("names", texts(names.clone()))]),
+                digest: obj([("assignees", texts(names))]) }
+        },
+        "/pr/base" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let base = lab_request_text(g(input, "base"))
+            if base.is_empty() || units(base.clone()) > 256 { fail mutation_err("base is required and must fit 256 characters") }
+            Intent { kind: "change-request-base".clone(), input: obj([("base", s(base.clone()))]), digest: obj([("base", s(base))]) }
+        },
+        "/pr/rebase" => {
+            if number == 0 { fail mutation_err("target number is required") }
+            let sha = lab_request_text(g(input, "expectedHeadSha"))
+            if sha.len() != 40 || !all_hex(sha.clone()) {
+                fail mutation_err("expectedHeadSha is required and must be a 40-character lowercase hex SHA")
+            }
+            if has(target, "headSha") && !lab_js_equal(g(target, "headSha"), s(sha.clone())) {
+                fail mutation_err("expectedHeadSha does not match the target head")
+            }
+            Intent { kind: "change-request-rebase".clone(), input: obj([("expectedHeadSha", s(sha.clone()))]),
+                digest: obj([("expectedHeadSha", s(sha))]) }
+        },
+        _ => fail mutation_err("Source control mutation is unsupported"),
+    }
+}

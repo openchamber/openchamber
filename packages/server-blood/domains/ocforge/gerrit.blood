@@ -1,0 +1,17 @@
+namespace ocforge
+
+// Gerrit, as gerrit/*.ts of the old server reads and writes it.
+pub fn gerrit_after_write(work: Work, target: std.json.Value) needs { Host } { () }
+pub fn gerrit_issues(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn gerrit_issue(session: Session, context: Context, number: u64, project: std.json.Value, links: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn gerrit_issue_comments(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn gerrit_labels(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn gerrit_across(provider: str, body: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn gerrit_search(session: Session, context: Context, ask: Search) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn gerrit_detail(session: Session, context: Context, number: u64, project: std.json.Value, host: str, kind: str, links: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn gerrit_states(context: Context, pulls: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn gerrit_upload(session: Session, context: Context, project: std.json.Value, secret: str, filename: str, range: str) -> Heard needs { Host } fails { Fail } { fail cannot() }
+pub fn gerrit_device_start(provider: str, instance: str) -> Device needs { Host } fails { Fail } { fail cannot() }
+pub fn gerrit_device_complete(provider: str, instance: str, flow: std.json.Value, id: str) -> Signed needs { Host } fails { Fail } { fail cannot() }
+pub fn gerrit_write_error(provider: str, why: Fail) -> Option<Answer> { .None }
+pub fn gerrit_cli_token(provider: str, instance: str) -> CliToken needs { Host } { CliToken {} }
