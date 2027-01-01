@@ -84,6 +84,7 @@ pub fn tunnel_settings_sync(update: std.json.Value, config: Access, meta: http.R
     let tokens_seen = update.get_view("managedRemoteTunnelPresetTokens").is_some()
     if !presets_seen && !tokens_seen { return true }
     let book = tunnel_book(config.profile.path, now) ?? return false
+    let changed = false
     let presets = if presets_seen { ocsettings.remote_presets(update.get("managedRemoteTunnelPresets") ?? .Null) }
         else {
             let .Some(file) = agent_file("${config.profile.path}/settings.json") else { return false }
@@ -104,7 +105,8 @@ pub fn tunnel_settings_sync(update: std.json.Value, config: Access, meta: http.R
                 }
             }
         }
-        if !tunnel_write(mut book, entries, config, meta, pages) { return false }
+        book.entries = entries
+        changed = true
     }
     if tokens_seen {
         let tokens = ocsettings.remote_tokens(update.get("managedRemoteTunnelPresetTokens") ?? .Null)
@@ -126,11 +128,13 @@ pub fn tunnel_settings_sync(update: std.json.Value, config: Access, meta: http.R
                     if row.id != next.id && row.hostname != next.hostname { entries.push(row.clone()) }
                 }
                 entries.push(next.clone())
-                if !tunnel_write(mut book, entries, config, meta, pages) { return false }
+                book.entries = entries
+                changed = true
             }
         }
     }
-    true
+    // One write: a second one would no longer match the file it was read from.
+    !changed || tunnel_write(mut book, book.entries.clone(), config, meta, pages)
 }
 
 priv struct TunnelInput {
