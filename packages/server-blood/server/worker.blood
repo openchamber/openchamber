@@ -89,7 +89,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
     let network: std.sync.Mutex<GitNetOwner> = std.sync.Mutex.new(GitNetOwner {})
     let repo: std.sync.Mutex<RepoOwner> = std.sync.Mutex.new(RepoOwner {})
     let answers: std.sync.Mutex<AnswerOwner> = std.sync.Mutex.new(AnswerOwner {})
-    let builtins: std.sync.Mutex<BuiltinOwner> = std.sync.Mutex.new(BuiltinOwner {})
+    let builtins: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let reader: std.sync.Mutex<ocsettings.Reader> = settings_reader(config)
     let routing: std.sync.Mutex<Routing> = std.sync.Mutex.new(new_routing())
     let rewind: std.sync.Mutex<RewindProbe> = std.sync.Mutex.new(RewindProbe {})
@@ -544,8 +544,8 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                     else { behavior_settings(req, meta, config, pages, reader) })
             }
         }
-        if builtin_route(meta.route_id) && builtin_host(config) {
-            return builtins.with { mut owner => http.Outcome.Reply(builtin_request(req, meta, config, pages, mut owner)) }
+        if ext_route(meta.route_id) && ext_open(config) {
+            return .Reply(ext_request(req, meta, config, pages, builtins, scm_env))
         }
         if static_route(meta.route_id) { return .Reply(static_response(req, config)) }
         if meta.route_id >= 110 && meta.route_id <= 117 { return queue_answer(output, meta, queue_api(req, config, queue)) }

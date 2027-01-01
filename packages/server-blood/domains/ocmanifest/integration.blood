@@ -1,0 +1,177 @@
+namespace ocmanifest
+
+priv fn account_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "path") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "path"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            if safe_api_path(s) { out.push("path", .Str(s)) }
+            else { add_issue(mut issues, key_at(base, "path"), "custom", "Invalid input", false) }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "path"), "string", .None) }
+    if get_field(obj, "name") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "name"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            if check_regex(account_name_ok(s), "/^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*$/", key_at(base, "name"), mut issues) {
+                out.push("name", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "name"), "string", .None) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn integration_oauth_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "authorizeUrl") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "authorizeUrl"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            if is_https_url(s) { out.push("authorizeUrl", .Str(s)) }
+            else { add_issue(mut issues, key_at(base, "authorizeUrl"), "custom", "Invalid input", false) }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "authorizeUrl"), "string", .None) }
+    if get_field(obj, "tokenUrl") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "tokenUrl"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            if is_https_url(s) { out.push("tokenUrl", .Str(s)) }
+            else { add_issue(mut issues, key_at(base, "tokenUrl"), "custom", "Invalid input", false) }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "tokenUrl"), "string", .None) }
+    if get_field(obj, "apiOrigin") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "apiOrigin"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            if is_https_origin(s) { out.push("apiOrigin", .Str(s)) }
+            else { add_issue(mut issues, key_at(base, "apiOrigin"), "custom", "Invalid input", false) }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "apiOrigin"), "string", .None) }
+    if get_field(obj, "scopes") is .Some(x) {
+        let p = key_at(base, "scopes")
+        if as_array(.Some(x), p.clone(), mut issues) is .Some(items) {
+            let arr_start = issues.len()
+            let list: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                if as_string(.Some(items[i].clone()), index_at(p.clone(), i), mut issues) is .Some(raw) {
+                    let s = js_trim(raw)
+                    if check_str_min(s, 1, index_at(p.clone(), i), mut issues) { list.push(.Str(s)) }
+                    else { list.push(.Null) }
+                } else { list.push(.Null) }
+            }
+            if issues.len() == arr_start { out.push("scopes", value_list(list)) }
+        }
+    }
+    if get_field(obj, "account") is .Some(x) {
+        if account_schema(.Some(x), key_at(base, "account"), mut issues) is .Some(val) {
+            out.push("account", val)
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn integration_token_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "apiOrigin") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "apiOrigin"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            if is_https_origin(s) { out.push("apiOrigin", .Str(s)) }
+            else { add_issue(mut issues, key_at(base, "apiOrigin"), "custom", "Invalid input", false) }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "apiOrigin"), "string", .None) }
+    if get_field(obj, "account") is .Some(x) {
+        if account_schema(.Some(x), key_at(base, "account"), mut issues) is .Some(val) {
+            out.push("account", val)
+        }
+    }
+    if get_field(obj, "scheme") is .Some(x) {
+        if as_enum(.Some(x), ["raw", "bearer", "basic"], key_at(base, "scheme"), mut issues) is .Some(s) {
+            out.push("scheme", .Str(s))
+        }
+    }
+    if get_field(obj, "usernameLabel") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "usernameLabel"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "usernameLabel")
+            if check_str_min(s, 1, p.clone(), mut issues) && check_str_max(s, 64, p, mut issues) {
+                out.push("usernameLabel", .Str(s))
+            }
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn integration_host_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "provider") is .Some(x) {
+        if as_enum(.Some(x), ["linear"], key_at(base, "provider"), mut issues) is .Some(s) {
+            out.push("provider", .Str(s))
+        }
+    } else {
+        add_issue(mut issues, key_at(base, "provider"), "invalid_value", "Invalid input: expected \"linear\"", true)
+    }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+pub fn integration_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "name") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "name"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            if check_str_min(s, 1, key_at(base, "name"), mut issues) { out.push("name", .Str(s)) }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "name"), "string", .None) }
+    if get_field(obj, "description") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "description"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            if check_str_min(s, 1, key_at(base, "description"), mut issues) { out.push("description", .Str(s)) }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "description"), "string", .None) }
+    let auth_count: u64 = 0
+    if get_field(obj, "oauth") is .Some(x) {
+        auth_count += 1
+        if integration_oauth_schema(.Some(x), key_at(base, "oauth"), mut issues) is .Some(val) {
+            out.push("oauth", val)
+        }
+    }
+    if get_field(obj, "token") is .Some(x) {
+        auth_count += 1
+        if integration_token_schema(.Some(x), key_at(base, "token"), mut issues) is .Some(val) {
+            out.push("token", val)
+        }
+    }
+    if get_field(obj, "host") is .Some(x) {
+        auth_count += 1
+        if integration_host_schema(.Some(x), key_at(base, "host"), mut issues) is .Some(val) {
+            out.push("host", val)
+        }
+    }
+    if get_field(obj, "settings") is .Some(x) {
+        let p = key_at(base, "settings")
+        if as_array(.Some(x), p.clone(), mut issues) is .Some(items) {
+            let arr_start = issues.len()
+            let list: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                if integration_setting_schema(.Some(items[i].clone()), index_at(p.clone(), i), mut issues) is .Some(val) {
+                    list.push(val)
+                }
+            }
+            if issues.len() == arr_start { out.push("settings", value_list(list)) }
+        }
+    }
+    if issues.len() == start && auth_count != 1 {
+        add_issue(mut issues, key_at(base, "oauth"), "custom", "Invalid input", false)
+    }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}

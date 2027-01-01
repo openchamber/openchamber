@@ -1,0 +1,434 @@
+namespace ocmanifest
+
+fn socket_path_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<str> {
+    let raw = as_string(v, base.clone(), mut issues) ?? return .None
+    let s = js_trim(raw)
+    let start = issues.len()
+    check_str_min(s, 1, base.clone(), mut issues)
+    if issues.len() == start { check_str_max(s, 512, base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(s)
+}
+
+priv fn socket_list_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let raw = as_string(v, base.clone(), mut issues) ?? return .None
+    let s = js_trim(raw)
+    check_str_min(s, 1, base.clone(), mut issues)
+    if issues.len() == start { check_str_max(s, 512, base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(.Str(s))
+}
+
+priv fn socket_paths_array_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let items = as_array(v, base.clone(), mut issues) ?? return .None
+    if items.len() > 16 {
+        check_arr_max(items.len(), 16, base.clone(), mut issues)
+        return .None
+    }
+    let arr_start = issues.len()
+    let out: Vec<std.json.Value> = []
+    for i in 0..items.len() {
+        if socket_list_schema(.Some(items[i].clone()), index_at(base.clone(), i), mut issues) is .Some(val) {
+            out.push(val)
+        } else { out.push(.Null) }
+    }
+    if issues.len() == arr_start {
+        check_arr_max(items.len(), 16, base.clone(), mut issues)
+    }
+    if issues.len() != start { return .None }
+    .Some(value_list(out))
+}
+
+priv fn socket_candidates_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    for platform in ["linux", "darwin", "win32"] {
+        if get_field(obj, platform) is .Some(x) {
+            if socket_paths_array_schema(.Some(x), key_at(base, platform), mut issues) is .Some(val) {
+                out.push(platform, val)
+            }
+        }
+    }
+    if issues.len() == start { unrecognized(obj, ["linux", "darwin", "win32"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn socket_object_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "id") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "id"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "id")
+            if check_regex(panel_id_ok(s), PANEL_ID_PATTERN, p.clone(), mut issues) && check_str_max(s, 64, p, mut issues) {
+                out.push("id", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "id"), "string", .None) }
+    let has_path = false
+    if get_field(obj, "path") is .Some(x) {
+        has_path = true
+        if socket_path_schema(.Some(x), key_at(base, "path"), mut issues) is .Some(s) {
+            out.push("path", .Str(s))
+        }
+    }
+    let has_candidates = false
+    if get_field(obj, "candidates") is .Some(x) {
+        has_candidates = true
+        if socket_candidates_schema(.Some(x), key_at(base, "candidates"), mut issues) is .Some(val) {
+            out.push("candidates", val)
+        }
+    }
+    if issues.len() == start {
+        unrecognized(obj, ["id", "path", "candidates"], base.clone(), mut issues)
+    }
+    if issues.len() == start && !has_path && !has_candidates {
+        add_issue(mut issues, base.clone(), "custom", "socket binding needs path or candidates", false)
+    }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+fn socket_entry_transform_str(path: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id", .Str(path.clone()))
+    let platforms = std.json.object()
+    let one: Vec<std.json.Value> = [.Str(path.clone())]
+    platforms.push("linux", value_list(one.clone()))
+    platforms.push("darwin", value_list(one.clone()))
+    platforms.push("win32", value_list(one))
+    out.push("candidatesByPlatform", platforms.finish())
+    out.finish()
+}
+
+priv fn socket_entry_transform_obj(entry: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id", entry.get("id") ?? .Null)
+    let by = std.json.object()
+    if get_field(entry, "candidates") is .Some(cands) {
+        for platform in ["linux", "darwin", "win32"] {
+            if get_field(cands, platform) is .Some(list) {
+                if list.len() > 0 { by.push(platform, list.clone()) }
+            }
+        }
+    } else if get_field(entry, "path") is .Some(path) {
+        let one: Vec<std.json.Value> = [path.clone()]
+        by.push("linux", value_list(one.clone()))
+        by.push("darwin", value_list(one.clone()))
+        by.push("win32", value_list(one))
+    }
+    out.push("candidatesByPlatform", by.finish())
+    out.finish()
+}
+
+pub fn socket_entry_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let i1: Vec<Issue> = []
+    let r1: Option<str> = .None
+    if as_string(v, base.clone(), mut i1) is .Some(raw) {
+        let s = js_trim(raw)
+        let local = i1.len()
+        check_str_min(s, 1, base.clone(), mut i1)
+        if i1.len() == local { check_str_max(s, 512, base.clone(), mut i1) }
+        if i1.len() == 0 { r1 = .Some(s.clone()) }
+    }
+    if r1 is .Some(s) {
+        return .Some(socket_entry_transform_str(s))
+    }
+    let i2: Vec<Issue> = []
+    let r2 = socket_object_schema(v, base.clone(), mut i2)
+    if r2 is .Some(entry) {
+        return .Some(socket_entry_transform_obj(entry))
+    }
+    issues.push(make_invalid_union(base, [i1, i2]))
+    .None
+}
+
+pub fn service_permissions_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let sockets: Option<std.json.Value> = .None
+    let exec: Option<std.json.Value> = .None
+    if get_field(obj, "sockets") is .Some(x) {
+        let p = key_at(base, "sockets")
+        if as_array(.Some(x), p.clone(), mut issues) is .Some(items) {
+            if items.len() > 32 {
+                check_arr_max(items.len(), 32, p.clone(), mut issues)
+                return .None
+            }
+            let arr_start = issues.len()
+            let out: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                if socket_entry_schema(.Some(items[i].clone()), index_at(p.clone(), i), mut issues) is .Some(val) {
+                    out.push(val)
+                } else { out.push(.Null) }
+            }
+            if issues.len() == arr_start {
+                check_arr_max(items.len(), 32, p.clone(), mut issues)
+                if issues.len() == arr_start { sockets = .Some(value_list(out)) }
+            }
+        }
+    }
+    if get_field(obj, "exec") is .Some(x) {
+        let p = key_at(base, "exec")
+        if as_array(.Some(x), p.clone(), mut issues) is .Some(items) {
+            if items.len() > 32 {
+                check_arr_max(items.len(), 32, p.clone(), mut issues)
+                return .None
+            }
+            let arr_start = issues.len()
+            let out: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                if as_string(.Some(items[i].clone()), index_at(p.clone(), i), mut issues) is .Some(raw) {
+                    let s = js_trim(raw)
+                    let local = issues.len()
+                    check_str_min(s, 1, index_at(p.clone(), i), mut issues)
+                    if issues.len() == local { check_str_max(s, 128, index_at(p.clone(), i), mut issues) }
+                    if issues.len() == local { out.push(.Str(s)) } else { out.push(.Null) }
+                } else { out.push(.Null) }
+            }
+            if issues.len() == arr_start {
+                check_arr_max(items.len(), 32, p.clone(), mut issues)
+                if issues.len() == arr_start { exec = .Some(value_list(out)) }
+            }
+        }
+    }
+    if issues.len() == start { unrecognized(obj, ["sockets", "exec"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    let out = std.json.object()
+    if sockets is .Some(val) {
+        if val.len() > 0 { out.push("sockets", val) }
+    }
+    if exec is .Some(val) {
+        if val.len() > 0 { out.push("exec", val) }
+    }
+    .Some(out.finish())
+}
+
+priv fn schedule_entry_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "id") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "id"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "id")
+            if check_regex(panel_id_ok(s), PANEL_ID_PATTERN, p.clone(), mut issues) && check_str_max(s, 64, p, mut issues) {
+                out.push("id", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "id"), "string", .None) }
+    if get_field(obj, "cron") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "cron"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            if service_cron_ok(s) { out.push("cron", .Str(s)) }
+            else { add_issue(mut issues, key_at(base, "cron"), "custom", "Invalid input", false) }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "cron"), "string", .None) }
+    if get_field(obj, "timezone") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "timezone"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "timezone")
+            if check_str_min(s, 1, p.clone(), mut issues) && check_str_max(s, 64, p, mut issues) {
+                out.push("timezone", .Str(s))
+            }
+        }
+    }
+    if issues.len() == start { unrecognized(obj, ["id", "cron", "timezone"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+pub fn service_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "entry") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "entry"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            if safe_asset_path(s) { out.push("entry", .Str(s)) }
+            else { add_issue(mut issues, key_at(base, "entry"), "custom", "Invalid input", false) }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "entry"), "string", .None) }
+    if get_field(obj, "runtime") is .Some(x) {
+        if str_literal(.Some(x), "host", key_at(base, "runtime"), mut issues) is .Some(s) {
+            out.push("runtime", .Str(s))
+        }
+    } else { add_issue(mut issues, key_at(base, "runtime"), "invalid_value", "Invalid input: expected \"host\"", true) }
+    if get_field(obj, "permissions") is .Some(x) {
+        if service_permissions_schema(.Some(x), key_at(base, "permissions"), mut issues) is .Some(val) {
+            out.push("permissions", val)
+        }
+    }
+    if get_field(obj, "provides") is .Some(x) {
+        let p = key_at(base, "provides")
+        if as_array(.Some(x), p.clone(), mut issues) is .Some(items) {
+            if items.len() > 6 {
+                check_arr_max(items.len(), 6, p.clone(), mut issues)
+                return .None
+            }
+            let arr_start = issues.len()
+            let list: Vec<std.json.Value> = []
+            let names: Vec<str> = []
+            let roles = ["browser", "source-control", "notifications", "tracker", "quota", "opencode"]
+            for i in 0..items.len() {
+                if as_enum(.Some(items[i].clone()), roles.clone(), index_at(p.clone(), i), mut issues) is .Some(s) {
+                    names.push(s.clone())
+                    list.push(.Str(s))
+                } else { list.push(.Null) }
+            }
+            if issues.len() == arr_start {
+                check_arr_min(items.len(), 1, p.clone(), mut issues)
+                if issues.len() == arr_start { check_arr_max(items.len(), 6, p.clone(), mut issues) }
+                if issues.len() == arr_start {
+                    let seen = Set.new<str>()
+                    for name in names { if !seen.insert(name.clone()) { add_issue(mut issues, p.clone(), "custom", "provides entries must be unique", false); break } }
+                }
+                if issues.len() == arr_start { out.push("provides", value_list(list)) }
+            }
+        }
+    }
+    if get_field(obj, "surface") is .Some(x) {
+        if true_literal(.Some(x), key_at(base, "surface"), mut issues) is .Some(_) {
+            out.push("surface", .Bool(true))
+        }
+    }
+    if get_field(obj, "keepRunning") is .Some(x) {
+        if true_literal(.Some(x), key_at(base, "keepRunning"), mut issues) is .Some(_) {
+            out.push("keepRunning", .Bool(true))
+        }
+    }
+    if get_field(obj, "schedule") is .Some(x) {
+        let p = key_at(base, "schedule")
+        if as_array(.Some(x), p.clone(), mut issues) is .Some(items) {
+            if items.len() > 8 {
+                check_arr_max(items.len(), 8, p.clone(), mut issues)
+                return .None
+            }
+            let arr_start = issues.len()
+            let list: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                if schedule_entry_schema(.Some(items[i].clone()), index_at(p.clone(), i), mut issues) is .Some(val) {
+                    list.push(val)
+                } else { list.push(.Null) }
+            }
+            if issues.len() == arr_start {
+                check_arr_min(items.len(), 1, p.clone(), mut issues)
+                if issues.len() == arr_start { check_arr_max(items.len(), 8, p.clone(), mut issues) }
+                if issues.len() == arr_start {
+                    let seen = Set.new<str>()
+                    for item in list {
+                        let id = (item.get("id") ?? .Null).as_str() ?? ""
+                        if !seen.insert(id.clone()) { add_issue(mut issues, p.clone(), "custom", "schedule ids must be unique", false); break }
+                    }
+                }
+                if issues.len() == arr_start { out.push("schedule", value_list(list)) }
+            }
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+pub fn session_events_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "events") is .Some(x) {
+        let p = key_at(base, "events")
+        if as_array(.Some(x), p.clone(), mut issues) is .Some(items) {
+            if items.len() > 8 {
+                check_arr_max(items.len(), 8, p.clone(), mut issues)
+                return .None
+            }
+            let arr_start = issues.len()
+            let list: Vec<std.json.Value> = []
+            let names: Vec<str> = []
+            let allowed = ["turn-finished", "turn-failed", "permission-asked", "question-asked", "turn-started", "session-created", "session-archived", "session-deleted"]
+            for i in 0..items.len() {
+                if as_enum(.Some(items[i].clone()), allowed.clone(), index_at(p.clone(), i), mut issues) is .Some(s) {
+                    names.push(s.clone())
+                    list.push(.Str(s))
+                } else { list.push(.Null) }
+            }
+            if issues.len() == arr_start {
+                check_arr_min(items.len(), 1, p.clone(), mut issues)
+                if issues.len() == arr_start { check_arr_max(items.len(), 8, p.clone(), mut issues) }
+                if issues.len() == arr_start {
+                    let seen = Set.new<str>()
+                    for name in names { if !seen.insert(name.clone()) { add_issue(mut issues, p.clone(), "custom", "event types must be unique", false); break } }
+                }
+                if issues.len() == arr_start { out.push("events", value_list(list)) }
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "events"), "array", .None) }
+    if get_field(obj, "content") is .Some(x) {
+        if true_literal(.Some(x), key_at(base, "content"), mut issues) is .Some(_) {
+            out.push("content", .Bool(true))
+        }
+    }
+    if issues.len() == start { unrecognized(obj, ["events", "content"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+pub fn session_control_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "content") is .Some(x) {
+        if true_literal(.Some(x), key_at(base, "content"), mut issues) is .Some(_) { out.push("content", .Bool(true)) }
+    }
+    if get_field(obj, "answers") is .Some(x) {
+        if true_literal(.Some(x), key_at(base, "answers"), mut issues) is .Some(_) { out.push("answers", .Bool(true)) }
+    }
+    if issues.len() == start { unrecognized(obj, ["content", "answers"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+pub fn quota_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "providers") is .Some(x) {
+        let p = key_at(base, "providers")
+        if as_array(.Some(x), p.clone(), mut issues) is .Some(items) {
+            if items.len() > 16 {
+                check_arr_max(items.len(), 16, p.clone(), mut issues)
+                return .None
+            }
+            let arr_start = issues.len()
+            let list: Vec<std.json.Value> = []
+            let names: Vec<str> = []
+            for i in 0..items.len() {
+                let ep = index_at(p.clone(), i)
+                if as_string(.Some(items[i].clone()), ep.clone(), mut issues) is .Some(raw) {
+                    let s = js_trim(raw)
+                    if provider_id_ok(s) {
+                        names.push(s.clone())
+                        list.push(.Str(s))
+                    } else {
+                        add_issue(mut issues, ep, "custom", "must be an OpenCode provider id, like \"openrouter\"", false)
+                        list.push(.Null)
+                    }
+                } else { list.push(.Null) }
+            }
+            if issues.len() == arr_start {
+                check_arr_max(items.len(), 16, p.clone(), mut issues)
+                if issues.len() == arr_start {
+                    let seen = Set.new<str>()
+                    for name in names { if !seen.insert(name.clone()) { add_issue(mut issues, p.clone(), "custom", "provider ids must be unique", false); break } }
+                }
+                if issues.len() == arr_start { out.push("providers", value_list(list)) }
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "providers"), "array", .None) }
+    if issues.len() == start { unrecognized(obj, ["providers"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}

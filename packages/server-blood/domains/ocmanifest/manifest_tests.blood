@@ -1,0 +1,366 @@
+namespace ocmanifest
+
+priv fn path_segment_value(v: std.json.Value) -> Segment {
+    if v.is_number() {
+        let n = v.as_f64() ?? 0.0
+        return Segment { key: "${n.to_i64()}", index: true }
+    }
+    Segment { key: v.as_str() ?? "", index: false }
+}
+
+priv fn path_of(value: std.json.Value) -> Vec<Segment> {
+    let out: Vec<Segment> = []
+    if value is .List { items } {
+        for i in 0..items.len() { out.push(path_segment_value(items[i].clone())) }
+    }
+    out
+}
+
+priv fn object_set(input: std.json.Value, path: Vec<Segment>, i: u64, newv: std.json.Value, add_missing: bool) -> std.json.Value {
+    let v = input.clone()
+    if i == path.len() { return newv.clone() }
+    let seg = path[i].clone()
+    let out = std.json.object()
+    if v is .Object { keys, values } {
+        let found = false
+        for k in 0..keys.len() {
+            let key = keys[k].clone()
+            if !seg.index && key == seg.key {
+                found = true
+                out.push(key, object_set(values[k].clone(), path.clone(), i + 1, newv.clone(), add_missing))
+            } else { out.push(key, values[k].clone()) }
+        }
+        if !found && add_missing {
+            if i + 1 == path.len() {
+                out.push(seg.key, newv.clone())
+            } else {
+                out.push(seg.key, object_set(.Null, path.clone(), i + 1, newv.clone(), add_missing))
+            }
+        }
+        return out.finish()
+    }
+    if v.is_array() {
+        let idx = std.num.parse_u64(seg.key) ?? 0
+        let rebuilt: Vec<std.json.Value> = []
+        for k in 0..v.len() {
+            let item = v.at(k) ?? .Null
+            if k == idx { rebuilt.push(object_set(item, path.clone(), i + 1, newv.clone(), add_missing)) }
+            else { rebuilt.push(item) }
+        }
+        return value_list(rebuilt)
+    }
+    if add_missing {
+        let fresh = std.json.object().finish()
+        return object_set(fresh, path.clone(), i, newv.clone(), add_missing)
+    }
+    v.clone()
+}
+
+priv fn object_remove(input: std.json.Value, path: Vec<Segment>, i: u64) -> std.json.Value {
+    let v = input.clone()
+    if i >= path.len() { return v.clone() }
+    let seg = path[i].clone()
+    if i + 1 == path.len() {
+        if v is .Object { keys, values } {
+            let out = std.json.object()
+            for k in 0..keys.len() {
+                if !seg.index && keys[k] == seg.key { continue }
+                out.push(keys[k].clone(), values[k].clone())
+            }
+            return out.finish()
+        }
+        return v
+    }
+    if v is .Object { keys, values } {
+        let out = std.json.object()
+        for k in 0..keys.len() {
+            let key = keys[k].clone()
+            if !seg.index && key == seg.key {
+                out.push(key, object_remove(values[k].clone(), path.clone(), i + 1))
+            } else { out.push(key, values[k].clone()) }
+        }
+        return out.finish()
+    }
+    if v.is_array() {
+        let idx = std.num.parse_u64(seg.key) ?? 0
+        let rebuilt: Vec<std.json.Value> = []
+        for k in 0..v.len() {
+            let item = v.at(k) ?? .Null
+            if k == idx { rebuilt.push(object_remove(item, path.clone(), i + 1)) }
+            else { rebuilt.push(item) }
+        }
+        return value_list(rebuilt)
+    }
+    v.clone()
+}
+
+priv fn array_duplicate(input: std.json.Value, path: Vec<Segment>, i: u64) -> std.json.Value {
+    let v = input.clone()
+    if i == path.len() {
+        if v.is_array() {
+            let out: Vec<std.json.Value> = []
+            for ii in 0..v.len() { out.push(v.at(ii) ?? .Null) }
+            if out.len() > 0 { out.push(out[0].clone()) }
+            return value_list(out)
+        }
+        return v.clone()
+    }
+    let seg = path[i].clone()
+    if v is .Object { keys, values } {
+        let out = std.json.object()
+        for k in 0..keys.len() {
+            let key = keys[k].clone()
+            if !seg.index && key == seg.key {
+                out.push(key, array_duplicate(values[k].clone(), path.clone(), i + 1))
+            } else { out.push(key, values[k].clone()) }
+        }
+        return out.finish()
+    }
+    if v.is_array() {
+        let idx = std.num.parse_u64(seg.key) ?? 0
+        let rebuilt: Vec<std.json.Value> = []
+        for k in 0..v.len() {
+            let item = v.at(k) ?? .Null
+            if k == idx { rebuilt.push(array_duplicate(item, path.clone(), i + 1)) }
+            else { rebuilt.push(item) }
+        }
+        return value_list(rebuilt)
+    }
+    v.clone()
+}
+
+priv fn apply_mut(base_text: str, mut_obj: std.json.Value) -> Option<str> {
+    let root = parse_json(base_text)?
+    let op = (get_field(mut_obj.clone(), "op") ?? .Null).as_str() ?? ""
+    let path = path_of(get_field(mut_obj.clone(), "path") ?? .Null)
+    if op == "dup" {
+        return .Some(array_duplicate(root, path, 0).encode())
+    }
+    if op == "remove" {
+        return .Some(object_remove(root, path, 0).encode())
+    }
+    let value = get_field(mut_obj, "value") ?? .Null
+    .Some(object_set(root, path, 0, value, true).encode())
+}
+
+priv fn apply_patch(manifest: std.json.Value, ops: std.json.Value) -> std.json.Value {
+    let current = manifest.clone()
+    if ops is .List { items } {
+        for oi in 0..items.len() {
+            let op = items[oi]
+            let kind = (get_field(op.clone(), "op") ?? .Null).as_str() ?? ""
+            let path = path_of(get_field(op.clone(), "path") ?? .Null)
+            if kind == "remove" {
+                current = object_remove(current, path, 0)
+            } else {
+                let value = get_field(op, "value") ?? .Null
+                current = object_set(current, path, 0, value, true)
+            }
+        }
+    }
+    current
+}
+
+
+priv fn diff_desc(got: std.json.Value, want: std.json.Value, at: str) -> str {
+    if same_value(got.clone(), want.clone()) { return "" }
+    if got.is_object() && want.is_object() {
+        if got is .Object { keys: gk, values: gv } && want is .Object { keys: wk, values: wv } {
+            let n = std.num.min(gk.len(), wk.len())
+            for i in 0..n {
+                if gk[i] != wk[i] {
+                    return "$at key order[$i]: got ${gk[i]} want ${wk[i]}"
+                }
+                let d = diff_desc(gv[i].clone(), wv[i].clone(), "$at.${gk[i]}")
+                if !d.is_empty() { return d }
+            }
+            if gk.len() != wk.len() {
+                return "$at key count got ${gk.len()} want ${wk.len()}"
+            }
+        }
+    }
+    if got.is_array() && want.is_array() {
+        let n = std.num.min(got.len(), want.len())
+        for i in 0..n {
+            let d = diff_desc(got.at(i) ?? .Null, want.at(i) ?? .Null, "$at[$i]")
+            if !d.is_empty() { return d }
+        }
+        return "$at length got ${got.len()} want ${want.len()}"
+    }
+    return "$at got ${got.encode()} want ${want.encode()}"
+}
+
+priv fn outcome_matches(outcome: Outcome, want: std.json.Value) -> str {
+    if (get_field(want.clone(), "ok") ?? .Null).as_bool() == .Some(true) {
+        match outcome {
+            Outcome.Ok { parsed } => {
+                let want_version = (get_field(want.clone(), "version") ?? .Null).as_str() ?? ""
+                if parsed.version != want_version { return "version ${parsed.version} != $want_version" }
+                if get_field(want.clone(), "manifestPatch") is .Some(ops) {
+                    let base_manifest = get_field(want, "baseManifest") ?? .Null
+                    let expected = apply_patch(base_manifest, ops)
+                    if !same_value(parsed.manifest, expected) {
+                        return "patched manifest ${diff_desc(parsed.manifest.clone(), expected, "")}"
+                    }
+                    return ""
+                }
+                let expected = get_field(want, "manifest") ?? .Null
+                if !same_value(parsed.manifest, expected) {
+                    return "manifest ${diff_desc(parsed.manifest.clone(), expected, "")}"
+                }
+                ""
+            }
+            Outcome.Failed { code, message } => "failed $code: $message"
+            Outcome.TooOld { required } => "too old $required"
+        }
+    } else if get_field(want.clone(), "required") is .Some(req) {
+        let expected = (req.as_str() ?? "").clone()
+        match outcome {
+            Outcome.TooOld { required } => if required == expected { "" } else { "required $required != $expected" },
+            Outcome.Ok { .. } => "ok instead of too old $expected",
+            Outcome.Failed { code, message } => "failed $code: $message instead of too old $expected",
+        }
+    } else {
+        let code = (get_field(want.clone(), "code") ?? .Null).as_str() ?? ""
+        let message = (get_field(want, "message") ?? .Null).as_str() ?? ""
+        match outcome {
+            Outcome.Failed { code: got_code, message: got_message } => {
+                if got_code != code || got_message != message {
+                    "failure\n got $got_code: $got_message\nwant $code: $message"
+                } else { "" }
+            }
+            Outcome.Ok { .. } => "ok instead of $code: $message",
+            Outcome.TooOld { required } => "too old $required instead of $code: $message",
+        }
+    }
+}
+
+priv fn read_corpus(name: str) -> str needs { std.sys.Fs, std.test.Asserts } {
+    for candidate in ["$name", "ocmanifest/$name", "domains/ocmanifest/$name"] {
+        let text = std.sys.Fs.read_text(candidate) ?? ""
+        if !text.is_empty() { return text }
+    }
+    std.test.fail_msg("missing corpus $name")
+    ""
+}
+
+test "manifest parse matches every recorded case" {
+    provide { std.sys.Host } {
+    let raw = read_corpus("cases.jsonl")
+    let bases = Map.new<str,str>()
+    let base_wants = Map.new<str,std.json.Value>()
+    let failures: Vec<str> = []
+    let line_count: u64 = 0
+    for line in raw.lines() {
+        if line.is_empty() { continue }
+        line_count += 1
+        let row = parse_json(line.clone()) ?? { std.test.fail_msg("bad line $line_count"); continue }
+        let host = (get_field(row.clone(), "host") ?? .Null).as_str() ?? ""
+        if get_field(row.clone(), "name") is .Some(name_val) {
+            let name = (name_val.as_str() ?? "").clone()
+            let text = (get_field(row.clone(), "text") ?? .Null).as_str() ?? ""
+            bases.insert(name.clone(), text.clone())
+            if get_field(row.clone(), "want") is .Some(w) {
+                if get_field(w.clone(), "manifest") is .Some(m) {
+                    base_wants.insert(name.clone(), m)
+                }
+            }
+            let outcome = parse(text.clone(), host.clone())
+            let problem = outcome_matches(outcome, get_field(row.clone(), "want") ?? .Null)
+            if !problem.is_empty() && failures.len() < 10 {
+                failures.push("line $line_count $name: $problem")
+            }
+            continue
+        }
+        if get_field(row.clone(), "base") is .Some(base_val) {
+            let base_name = (base_val.as_str() ?? "").clone()
+            let base_text = bases.lookup(base_name.clone()) ?? { std.test.fail_msg("missing base $base_name"); continue }
+            let text = apply_mut(base_text.clone(), get_field(row.clone(), "mut") ?? .Null) ?? { std.test.fail_msg("bad mutation $line_count"); continue }
+            let want = get_field(row.clone(), "want") ?? .Null
+            if get_field(want.clone(), "manifestPatch") is .Some(_) {
+                if base_wants.lookup(base_name) is .Some(bm) {
+                    let path: Vec<Segment> = [Segment { key: "baseManifest", index: false }]
+                    want = object_set(want, path, 0, bm.clone(), true)
+                }
+            }
+            let outcome = parse(text, host.clone())
+            let problem = outcome_matches(outcome, want.clone())
+            if !problem.is_empty() && failures.len() < 10 {
+                failures.push("line $line_count ${base_name}: $problem")
+            }
+            continue
+        }
+        let text = (get_field(row.clone(), "text") ?? .Null).as_str() ?? ""
+        let outcome = parse(text.clone(), host.clone())
+        let problem = outcome_matches(outcome, get_field(row.clone(), "want") ?? .Null)
+        if !problem.is_empty() && failures.len() < 10 {
+            failures.push("line $line_count: $problem")
+        }
+    }
+    if failures.len() > 0 {
+        std.test.fail_msg("${failures.len()} differences:\n${std.text.join(failures, "\n")}")
+    }
+    assert line_count > 800
+    }
+}
+
+test "icon packs and widgets match old schemas" {
+    provide { std.sys.Host } {
+    let raw = read_corpus("icons.jsonl")
+    let failures: Vec<str> = []
+    for line in raw.lines() {
+        if line.is_empty() { continue }
+        let row = parse_json(line.clone()) ?? continue
+        let text = (get_field(row.clone(), "text") ?? .Null).as_str() ?? ""
+        let value = parse_json(text.clone()) ?? .Null
+        let want = get_field(row.clone(), "want") ?? .Null
+        let is_list = (get_field(row.clone(), "list") ?? .Null).as_bool() == .Some(true)
+        let got: Option<std.json.Value> = if is_list {
+            let docs: Vec<std.json.Value> = []
+            if value is .List { items } { for ii in 0..items.len() { docs.push(items[ii].clone()) } }
+            icon_packs(docs)
+        } else {
+            icon_pack(value)
+        }
+        let ok_want = (get_field(want.clone(), "ok") ?? .Null).as_bool() == .Some(true)
+        if ok_want {
+            if got is .None {
+                if failures.len() < 10 { failures.push("icon rejected ${text.clone()}") }
+            } else if got is .Some(val) {
+                let expected = get_field(want, "value") ?? .Null
+                if !same_value(val, expected) && failures.len() < 10 {
+                    failures.push("icon value\n got ${val.encode()}\nwant ${expected.encode()}")
+                }
+            }
+        } else if got is .Some(val) {
+            if failures.len() < 10 { failures.push("icon accepted ${text.clone()} as ${val.encode()}") }
+        }
+    }
+    if failures.len() > 0 { std.test.fail_msg("${failures.len()} icon differences:\n${std.text.join(failures, "\n")}") }
+
+    let raw_widgets = read_corpus("widgets.jsonl")
+    let wf: Vec<str> = []
+    for line in raw_widgets.lines() {
+        if line.is_empty() { continue }
+        let row = parse_json(line.clone()) ?? continue
+        let text = (get_field(row.clone(), "text") ?? .Null).as_str() ?? ""
+        let value = parse_json(text.clone()) ?? .Null
+        let got = inline_widget(value)
+        let want = get_field(row.clone(), "want") ?? .Null
+        let ok_want = (get_field(want.clone(), "ok") ?? .Null).as_bool() == .Some(true)
+        if ok_want {
+            if got is .None {
+                if wf.len() < 10 { wf.push("widget rejected ${text.clone()}") }
+            } else if got is .Some(val) {
+                let expected = get_field(want, "value") ?? .Null
+                if !same_value(val, expected) && wf.len() < 10 {
+                    wf.push("widget value\n got ${val.encode()}\nwant ${expected.encode()}")
+                }
+            }
+        } else if got is .Some(val) {
+            if wf.len() < 10 { wf.push("widget accepted ${text.clone()} as ${val.encode()}") }
+        }
+    }
+    if wf.len() > 0 { std.test.fail_msg("${wf.len()} widget differences:\n${std.text.join(wf, "\n")}") }
+    }
+}

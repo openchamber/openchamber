@@ -1,0 +1,81 @@
+namespace ocext
+
+priv fn le16(b: [u8], i: u64) -> u64 { b[i].to_u64() + b[i + 1].to_u64() * 256 }
+priv fn le32(b: [u8], i: u64) -> u64 { le16(b, i) + le16(b, i + 2) * 65536 }
+
+priv fn safe_name(name: str) -> bool {
+    if name.is_empty() || name.contains("\0") || name.contains("\\") || name.starts_with("/") || name.starts_with("./") { return false }
+    !name.split("/").contains("..")
+}
+
+priv fn crc32(b: [u8]) -> u64 {
+    let table: Vec<u64> = []
+    for i in 0..256 {
+        let c = i
+        for _ in 0..8 { c = if c % 2 == 1 { (c >> 1) ^ 0xedb88320 } else { c >> 1 } }
+        table.push(c)
+    }
+    let crc: u64 = 0xffffffff
+    for byte in b { crc = table[(crc ^ byte.to_u64()) & 255] ^ (crc >> 8) }
+    crc ^ 0xffffffff
+}
+
+// The old server does not compare the checksum, so the one in the archive only has to let the decoder finish.
+priv fn inflate(data: [u8], size: u64, crc: u64) -> Option<Vec<u8>> {
+    let buf = std.bytes.Bytes.new()
+    buf.push_bytes([31, 139, 8, 0, 0, 0, 0, 0, 0, 255])
+    buf.push_bytes(data)
+    buf.push_u32_le(crc.to_u32())
+    buf.push_u32_le(size.to_u32())
+    .Some(std.compress.gzip.decompress(buf.view_of(), std.num.max(size, 1)) ?? return .None)
+}
+
+// Unpacks an archive below `root`. It reads the local headers in order, the way the old server does.
+pub fn extract_zip(b: [u8], root: str) -> bool needs { std.sys.Fs } {
+    if b.len() < 22 { return false }
+    std.sys.Fs.make_dir_all(root) ?? return false
+    let .Some(base) = real(root) else { return false }
+    let at: u64 = 0
+    let files: u64 = 0
+    let total: u64 = 0
+    while at + 4 <= b.len() {
+        if le32(b, at) == 0x02014b50 { return true }
+        if le32(b, at) != 0x04034b50 || at + 30 > b.len() { return false }
+        let flags = le16(b, at + 6)
+        let method = le16(b, at + 8)
+        let packed = le32(b, at + 18)
+        let size = le32(b, at + 22)
+        let start = at + 30
+        let data = start + le16(b, at + 26) + le16(b, at + 28)
+        if flags & 9 != 0 || (method != 0 && method != 8) || packed == 0xffffffff || size == 0xffffffff || data + packed > b.len() { return false }
+        let name = std.text.from_utf8_lossy(b[start..start + le16(b, at + 26)])
+        let crc = le32(b, at + 14)
+        at = data + packed
+        if name.ends_with("/") { continue }
+        if !safe_name(name) { return false }
+        files += 1
+        total += size
+        if files > 500 || total > 41943040 { return false }
+        let body: Vec<u8> = []
+        if method == 0 { for byte in b[data..at] { body.push(byte) } } else { body = inflate(b[data..at], size, crc) ?? return false }
+        if body.len() != size { return false }
+        let target = std.path.normalize("$base/$name")
+        if !within(base, target) { return false }
+        std.sys.Fs.make_dir_all(folder_of(target)) ?? return false
+        if target == base || is_dir(target) { return false }
+        std.sys.Fs.remove(target) ?? ()
+        let fd = std.sys.Fs.open(target, .CreateNew) ?? return false
+        let wrote = (try std.sys.Fs.write_all(fd, body.view_of())).is_ok()
+        if (try std.sys.Fs.close(move fd)).is_err() || !wrote { return false }
+    }
+    false
+}
+
+// The folder of the package when the archive wraps it in one.
+pub fn unwrap_root(folder: str) -> str needs { std.sys.Fs } {
+    if exists("$folder/package.json") { return folder.clone() }
+    let entries = std.sys.Fs.list(folder) ?? return folder.clone()
+    if entries.len() != 1 { return folder.clone() }
+    let inner = "$folder/${entries[0].name}"
+    if is_dir(inner) && exists("$inner/package.json") { inner } else { folder.clone() }
+}

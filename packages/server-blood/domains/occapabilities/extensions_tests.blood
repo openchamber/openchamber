@@ -1,0 +1,19 @@
+namespace occapabilities
+
+priv fn check_extensions() needs { Idna } {
+    let env = fixture_env()
+    let vars = std.sys.EnvMap.empty().set("OPENCHAMBER_ALLOWED_EXTENSIONS", " https://a.test/x , ") ?? std.sys.EnvMap.empty()
+    let pin = provide { std.sys.Env.Fixed(vars.clone()) } { ExtensionPin.capture() }
+    let plain = extension_policy(.Absent, env, pin)
+    assert !plain.enterprise && plain.allowed == ["https://a.test/x"] && !plain.local
+    let file = extension_policy(.Text("{\"enterpriseMode\":true,\"allowLocalExtensions\":true}"), env, pin)
+    assert file.enterprise && file.allowed.is_empty() && file.local
+    let listed = extension_policy(.Text("{\"enterpriseMode\":true,\"allowedExtensions\":[\"https://b.test/\"]}"), env, pin)
+    assert listed.allowed == ["https://b.test/"] && !listed.local
+    let bad = extension_policy(.Text("{"), env, pin)
+    assert bad.enterprise && bad.allowed.is_empty() && !bad.local
+}
+
+test "extension rules come from the policy file first and the environment second" {
+    provide { Idna } { check_extensions() }
+}

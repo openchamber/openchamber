@@ -775,8 +775,8 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                 move group
             } else { Vec.new_linear<ocprocess.Child>() }
             config.assist_root = assist_pin(config)
-            let extensions = !config.image.guests.is_empty() || provide { ImageData } { ordinary_extensions(config) }
-            config.local_guests = extensions && !config.token.is_empty() && config.satellite.is_empty() &&
+            // Ordinary releases serve installed extensions from ext_host, without a pinned catalogue.
+            config.local_guests = !config.image.guests.is_empty() && !config.token.is_empty() && config.satellite.is_empty() &&
                 config.move_session.is_empty() && (ordinary_guests(config) || config.managed || config.upstream == 0) && guest_policy(config)
             let children = std.sync.Mutex.new(move owned)
             defer managed_close(config)
