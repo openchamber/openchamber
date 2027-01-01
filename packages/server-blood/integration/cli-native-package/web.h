@@ -64,7 +64,7 @@ static bool web_command(int pid) {
     char line[8192], path[64];
     size_t n = 0;
 #ifdef __APPLE__
-    snprintf(path, sizeof path, "/bin/ps -p %d -o command=", pid);
+    snprintf(path, sizeof path, "/bin/ps -ww -p %d -o command=", pid);
     FILE *ps = popen(path, "r");
     if (ps) { n = fread(line, 1, sizeof line - 1, ps); pclose(ps); }
 #else
@@ -78,6 +78,8 @@ static bool web_command(int pid) {
     line[n] = 0;
     return strstr(line, "openchamber") != NULL;
 }
+
+#include "occupant.h"
 
 // A number taken over by another process belongs to one that started after
 // web wrote the record. A minute covers a clock set since.
@@ -113,18 +115,27 @@ static int web_lookup(int port, Running *out) {
     bool first = pid > 1 && web_older(start_ticks(pid), name);
     snprintf(name, sizeof name, "openchamber-%d.json", port);
     web_read(name, json, sizeof json);
+    char address[host_bytes];
+    const char *host = web_text(json, "host", text, sizeof text) ? host_text(text) : NULL;
+    snprintf(address, sizeof address, "%s", host ? host : "127.0.0.1");
+    // The number can belong to another program by now. An installation folder need not
+    // be named after the app, so the server itself may answer for it, as it did for web.
+    Occupant who;
+    bool named = first && web_command(pid), confirmed = pid > 1 && !kill(pid, 0) && probe(port, address, &who);
+    if (confirmed && !strcmp(who.runtime, "desktop")) named = confirmed = false;
+    if (confirmed && who.pid > 1) pid = who.pid;
     *out = (Running){.web = true, .fd = pid > 1 ? oc_exit_watch(pid) : -1};
     Record *rec = &out->record;
     *rec = (Record){.version = 2, .port = port, .pid = pid, .ticks = pid > 1 ? start_ticks(pid) : 0};
-    const char *host = web_text(json, "host", text, sizeof text) ? host_text(text) : NULL;
-    snprintf(rec->host, sizeof rec->host, "%s", host ? host : "127.0.0.1");
-    // The number can belong to another program by now.
-    if (out->fd < 0 || exited(out->fd, 0) || !rec->ticks || !first || !web_command(pid) || available_port(rec->host, port)) {
+    strcpy(rec->host, address);
+    out->foreground = web_text(json, "launchMode", text, sizeof text) && !strcmp(text, "foreground");
+    bool ours = out->fd >= 0 && !exited(out->fd, 0) && rec->ticks && (named || confirmed);
+    if (!ours || available_port(rec->host, port)) {
         if (out->fd >= 0) close(out->fd);
-        web_forget(port);
+        // This command writes the record of a foreground server just before it starts to listen.
+        if (!ours || !out->foreground) web_forget(port);
         return -1;
     }
-    out->foreground = web_text(json, "launchMode", text, sizeof text) && !strcmp(text, "foreground");
     rec->api_only = web_true(json, "apiOnly");
     if (web_true(json, "hasUiPassword")) rec->version = protected_launch;
     static char value[65537];
