@@ -3,9 +3,9 @@ namespace server
 priv const STATUS_PATH: str = "/api/sessions/status?origin=own"
 
 priv layer StatusApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Get,"/api/sessions/status",58)? }
-    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict { admission(req,config,BrowserSession {}) }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict { key_verdict(req,config) }
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let paired = node_status_own(req) && node_status_paired(req,config,pages)
         if paired && hub(req,config).is_none() { return .Reply(problem(401,"Authentication required")) }
@@ -19,9 +19,9 @@ priv fn status_call(path: str, auth: str) -> http.TestReq {
     if auth.is_empty() { req } else { req.bearer(auth) }
 }
 
-test "the owner sees what runs on a paired machine, and a paired hub every chat of this one" {
+test "the owner sees what runs on a paired machine, and a paired hub only this computer's own chats" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+    provide { ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
         let config = file_fixture("node-status")?
         defer cleanup_fixture(config.clone())
         config.managed = true
@@ -43,11 +43,11 @@ test "the owner sees what runs on a paired machine, and a paired hub every chat 
             }
             // The machine's answer: its own running chat, and one that another machine claimed first.
             p.node_events.claims.insert("ses_claimed","0f0f0f0f0f0f")
-            let remote = node_remote(mut p,CREATE_NODE,"/srv/repo","one")
+            let remote = node_remote(mut p,CREATE_NODE,"one")
             let read = remote.activity.begin_remote()
             p.node_events.remotes.insert(CREATE_NODE.clone(),move remote)
             let doc = std.json.Value.parse(r#"{"complete":true,"sessions":{"ses_there":{"status":"busy","turnStartedAt":7},"ses_claimed":{"status":"busy"}}}"#) ?? .Null
-            node_status_apply(mut p,CREATE_NODE,"/srv/repo","one",read,doc,["ses_there","ses_claimed"],Set.new(),machine_time())
+            node_status_apply(mut p,CREATE_NODE,"one",read,doc,["ses_there","ses_claimed"],Set.new(),machine_time())
         }
         provide { StatusApp(config,pages) } {
             let app = http.TestServer.new()?

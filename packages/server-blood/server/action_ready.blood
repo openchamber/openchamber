@@ -251,14 +251,23 @@ priv fn ready_next(target: ReadyUrl, location: str) -> Option<ReadyUrl> {
     .Some(next)
 }
 
+// Where curl may be: the usual folders, then those of the person's own shell.
+priv fn ready_paths(env: Vec<occapabilities.Variable>) -> Vec<str> {
+    let own = occapabilities.found(env, "PATH") ?? ""
+    if std.os.target() is .Windows {
+        return ["PATH=$own", "SystemRoot=${occapabilities.found(env, "SystemRoot") ?? "C:\\Windows"}"]
+    }
+    ["PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin${if own.is_empty() { "" } else { ":$own" }}"]
+}
+
 // One look at the address, two seconds at most. None when nothing answered.
-priv fn ready_probe(url: str) -> Option<u64> needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots } {
+priv fn ready_probe(url: str, paths: Vec<str>) -> Option<u64> needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots } {
     let until = std.sys.Clock.now() + 2000000000
     let target = ready_parse(url)?
     for hop in 0..4 {
         let now = std.sys.Clock.now()
         if now >= until { return .None }
-        let (status, location) = ready_ask(target, (until - now) / 1000000 + 1)?
+        let (status, location) = ready_ask(target, (until - now) / 1000000 + 1, paths)?
         if status < 300 || status >= 400 || location.is_empty() || hop == 3 { return .Some(status) }
         let next = ready_next(target, location)?
         if next.scheme != target.scheme || next.host != target.host || next.port != target.port { return .Some(status) }
@@ -267,10 +276,10 @@ priv fn ready_probe(url: str) -> Option<u64> needs { std.sys.Process, std.sys.Ne
     .None
 }
 
-priv fn ready_ask(target: ReadyUrl, ms: u64) -> Option<(u64, str)> needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots } {
+priv fn ready_ask(target: ReadyUrl, ms: u64, paths: Vec<str>) -> Option<(u64, str)> needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots } {
     let port = std.num.parse_u64(target.port) ?? (if target.scheme == "https" { 443 } else { 80 })
     if probe_blocked(port) { return .None }
-    if target.scheme == "https" && ["localhost", "127.0.0.1", "[::1]"].any({ name => name == target.host }) { return ready_ask_self_signed(target, ms) }
+    if target.scheme == "https" && ["localhost", "127.0.0.1", "[::1]"].any({ name => name == target.host }) { return ready_ask_self_signed(target, ms, paths) }
     let place = target.clone()
     place.rest = target.rest.split("#")[0].clone()
     let ask = http.ClientRequest.get(ready_text(place)).with_timeout(http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms })
@@ -288,12 +297,12 @@ priv fn ready_ask(target: ReadyUrl, ms: u64) -> Option<(u64, str)> needs { std.s
 }
 
 // A dev server on this machine signs its own certificate, which our TLS has no way to accept. curl has.
-priv fn ready_ask_self_signed(target: ReadyUrl, ms: u64) -> Option<(u64, str)> needs { std.sys.Process, std.sys.Clock } {
+priv fn ready_ask_self_signed(target: ReadyUrl, ms: u64, paths: Vec<str>) -> Option<(u64, str)> needs { std.sys.Process, std.sys.Clock } {
     let place = target.clone()
     place.rest = target.rest.split("#")[0].clone()
     let sink = if std.os.target() is .Windows { "NUL" } else { "/dev/null" }
     let text = claude_output("curl", ["-q", "-k", "-s", "-g", "--noproxy", "*", "--max-time", "2", "-o", sink, "-w", "%{http_code} %{redirect_url}\n", "--", ready_text(place)],
-        ["PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"], ms)
+        paths, ms)
     let parts = text.split(" ")
     let status = std.num.parse_u64(parts[0]) ?? 0
     if status == 0 { return .None }

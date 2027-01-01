@@ -29,6 +29,9 @@ priv struct NoticeEvent {
     priv header: str = "",
     priv text: str = "",
     priv phone: str = "",
+    // The message a finished turn answered, and the turn. See node_push.blood.
+    priv message: str = "",
+    priv turn: str = "",
 }
 
 priv struct AgentNotices {
@@ -51,6 +54,7 @@ priv struct AgentNotices {
     // Finished turns that wait for that answer, and work that looks done and
     // is announced ten minutes later.
     priv held: Vec<NoticeEvent> = [],
+    priv via: ViaTurns = ViaTurns {},
 }
 
 priv const NOTICE_VERDICT_WAIT: u64 = 20000
@@ -192,6 +196,7 @@ priv fn notice_observe(mut q: QueueOwner, payload: std.json.Value, now: u64, fol
     if !work_id(id) && !((id == "global" || id.starts_with("workflow-run:")) && kind.starts_with("form.")) { return }
     match kind {
         "session.step.started" | "session.step.ended" | "session.step.failed" => { notice_step(mut q,id,data); return },
+        "session.inbox.enqueued" => { via_taken(mut q,id,data,now); return },
         "session.execution.interrupted" => {
             if push_text(data,"reason").trim() != "shutdown" { let _ = q.agent.steps.shift_remove(id) }
             return
@@ -225,6 +230,9 @@ priv fn notice_observe(mut q: QueueOwner, payload: std.json.Value, now: u64, fol
             }
             event.step = q.agent.steps.shift_remove(id) ?? NoticeStep {}
             event.kind = if kind == "session.execution.failed" { "error" } else { "ready" }
+            let stamp = push_get(data,"openchamberTurn")
+            event.message = push_text(stamp,"messageID")
+            event.turn = if event.message.is_empty() { "" } else { push_text(stamp,"turnID") }
             if event.kind == "error" {
                 let error = push_get(data,"error")
                 event.text = (error.as_str() ?? push_text(error,"message")).trim()
@@ -346,6 +354,12 @@ priv fn notice_paused(config: Access, id: str, since: u64 = std.u64.MAX) -> bool
 priv fn notice_run(launch: Access, heard: NoticeEvent, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native } {
     let event = heard.clone()
+    let turned = !event.turn.is_empty() && event.header.is_empty() && (event.kind == "ready" || event.kind == "error")
+    if turned {
+        let .Some(scope) = chat_work_scope(launch,event.directory,event.session) else { return }
+        if event.kind == "ready" && notice_paused(scope,event.session) { return }
+        queue.with_mutex { mut q => via_begin(mut q,event) }
+    }
     if queue.with_mutex({ mut q => notice_stale(q,event) }) { return }
     // Notification reads use the same live grant as the chat itself, even
     // when the profile has no durable per-project message queue.
@@ -377,7 +391,7 @@ priv fn notice_run(launch: Access, heard: NoticeEvent, queue: std.sync.Shared<st
         return
     }
     let turn = event.kind == "ready" || event.kind == "error"
-    if event.kind == "ready" && event.header.is_empty() && notice_paused(config,event.session) { return }
+    if event.kind == "ready" && event.header.is_empty() && !turned && notice_paused(config,event.session) { return }
     let session = std.json.Value.Null
     if work_id(event.session) {
         // A hidden or foreign session stays quiet. One that cannot be read still rings.
@@ -437,7 +451,8 @@ priv fn notice_send(event: NoticeEvent, settings: std.json.Value, notice: PushNo
         }
         if q.push_jobs.len() < 128 {
             let kind = if event.kind == "goal" { event.header.clone() } else { event.kind.clone() }
-            q.push_jobs.push(PushJob { event: event.event.clone(), session: event.session.clone(), kind, notice: .Some(notice.clone()) })
+            let job = PushJob { event: event.event.clone(), session: event.session.clone(), kind, notice: .Some(notice.clone()) }
+            if !via_hold(mut q,event,job) { q.push_jobs.push(job) }
         }
     }
 }

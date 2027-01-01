@@ -1,0 +1,149 @@
+namespace ocextwork
+
+pub struct InstructionEntry {
+    pub guest_id: str
+    pub text: str
+}
+
+priv const FILE_NAME: str = "guest-instructions.json"
+priv const GLOBAL_KEY: str = "*"
+
+priv fn store_file(data_dir: str) -> str { std.path.join(data_dir, FILE_NAME) }
+
+priv fn node_resolve(path: str) -> str needs { std.sys.Fs } {
+    let flavor = std.path.host_flavor()
+    if std.path.is_abs_in(flavor, path) { return std.path.normalize_in(flavor, path) }
+    let cwd = std.sys.Fs.resolve(".") ?? "/"
+    std.path.normalize_in(flavor, std.path.join_in(flavor, cwd, path))
+}
+
+priv fn copy_entries(value: std.json.Value) -> std.json.Value {
+    if value.is_object() { return value.clone() }
+    let out = std.json.object()
+    if value.is_array() {
+        for i in 0..value.len() { out.push("$i", value.at(i) ?? .Null) }
+        return out.finish()
+    }
+    if value.as_str() is .Some(s) {
+        let index: u64 = 0
+        for c in s.chars() {
+            let unit = char_text(c)
+            out.push("$index", .Str(unit))
+            index += 1
+        }
+        return out.finish()
+    }
+    out.finish()
+}
+
+priv fn char_text(c: std.text.Char) -> str {
+    let u: u32 = c
+    std.text.from_scalar(u)
+}
+
+priv fn read_store(data_dir: str) -> std.json.Value needs { std.sys.Fs } {
+    let file = store_file(data_dir)
+    let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => return std.json.object().finish() }
+    let parsed = std.json.Value.parse(std.text.from_utf8_lossy(bytes.view_of())) ?? return std.json.object().finish()
+    if parsed.is_object() { parsed } else { std.json.object().finish() }
+}
+
+priv fn write_store(data_dir: str, value: std.json.Value) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !(try std.sys.Fs.make_dir_all(data_dir)).is_ok() { return false }
+    let file = store_file(data_dir)
+    let encoded = occonfig.plain(value).encode()
+    let pretty = std.json.format_pretty(encoded) ?? encoded
+    ocext.write_private(file, "${pretty}\n", temp_suffix())
+}
+
+// path.relative(root, directory) is empty or does not begin with "..".
+priv fn inside(directory: str, root: str) -> bool {
+    let relative = std.path.relative(root, directory)
+    relative == "" || (!relative.starts_with("..") && !std.path.is_abs(relative))
+}
+
+// Node path.resolve compares resolved directory names, including relative input.
+pub fn instructions_set(data_dir: str, guest_id: str, directory: Option<str>, text: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let store = read_store(data_dir)
+    let key = match directory.clone() {
+        .None => GLOBAL_KEY.clone(),
+        .Some(value) => node_resolve(value),
+    }
+    let entries = copy_entries(occonfig.field(store.clone(), guest_id.clone()))
+    let trimmed = occonfig.js_trim(text)
+    let previous = if occonfig.has(entries.clone(), key.clone()) { occonfig.field(entries.clone(), key.clone()) } else { std.json.Value.Null }
+    let unchanged = if previous.is_null() {
+        trimmed.is_empty()
+    } else if previous.as_str() is .Some(s) {
+        s == trimmed
+    } else { false }
+    if unchanged { return true }
+    let next_entries = if !trimmed.is_empty() {
+        occonfig.assign(entries, key.clone(), .Str(trimmed))
+    } else {
+        occonfig.without(entries, key)
+    }
+    let changed_store = if next_entries.len() > 0 {
+        occonfig.assign(store.clone(), guest_id.clone(), next_entries)
+    } else {
+        occonfig.without(store, guest_id)
+    }
+    write_store(data_dir, changed_store)
+}
+
+pub fn instructions_remove(data_dir: str, guest_id: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let store = read_store(data_dir)
+    if !occonfig.has(store.clone(), guest_id.clone()) { return true }
+    if !occonfig.truthy(occonfig.field(store.clone(), guest_id.clone())) { return true }
+    let next = occonfig.without(store, guest_id)
+    write_store(data_dir, next)
+}
+
+pub fn instructions_for(data_dir: str, directory: Option<str>, guest_ids: Vec<str>) -> Vec<InstructionEntry> needs { std.sys.Fs } {
+    let out: Vec<InstructionEntry> = []
+    if guest_ids.is_empty() { return out }
+    let store = read_store(data_dir)
+    let resolved: Option<str> = match directory.clone() {
+        .None => .None,
+        .Some(value) => if value.is_empty() { .None } else { .Some(node_resolve(value)) },
+    }
+    let ids: Vec<str> = []
+    for id in guest_ids { if !ids.contains(id) { ids.push(id.clone()) } }
+    ocext.js_sort(mut ids)
+    for guest_id in ids {
+        let value = occonfig.field(store.clone(), guest_id.clone())
+        if !(value.is_object() || value.is_array()) { continue }
+        let entries = copy_entries(value.clone())
+        let kept: Vec<str> = []
+        for key in ocext.names(entries.clone()) {
+            let keep = key == GLOBAL_KEY || match resolved.clone() {
+                .Some(dir) => inside(dir.clone(), key.clone()),
+                .None => false,
+            }
+            if keep { kept.push(key.clone()) }
+        }
+        // Stable JavaScript sort: "*" first, then shorter keys, ties in Object.keys order.
+        let order: Vec<str> = []
+        for key in kept { order.push(key.clone()) }
+        for i in 1..order.len() {
+            let cur = order[i].clone()
+            let j = i
+            while j > 0 {
+                let a = order[j - 1].clone()
+                let b = cur.clone()
+                let before = if a == GLOBAL_KEY { true } else if b == GLOBAL_KEY { false } else { occonfig.js_length(a.clone()) <= occonfig.js_length(b.clone()) }
+                if before { break }
+                order[j] = a
+                j -= 1
+            }
+            order[j] = cur
+        }
+        let pieces: Vec<str> = []
+        for key in order {
+            let item = occonfig.field(entries.clone(), key)
+            if item.as_str() is .Some(s) { if !s.is_empty() { pieces.push(s.clone()) } }
+        }
+        if !pieces.is_empty() { out.push(InstructionEntry { guest_id: guest_id.clone(), text: std.text.join(pieces, "\n\n") }) }
+    }
+    out
+}

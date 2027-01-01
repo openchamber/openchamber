@@ -1,0 +1,666 @@
+namespace ocextplugin
+
+priv fn t_put(path: str, text: str) needs { std.sys.Fs } {
+    let folder = ocext.folder_of(path)
+    if !folder.is_empty() { std.sys.Fs.make_dir_all(folder) ?? () }
+    std.sys.Fs.write(path, std.bytes.of_str(text)) ?? ()
+}
+
+priv fn t_text(path: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) ?? return ""
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+priv fn t_json(path: str) -> std.json.Value needs { std.sys.Fs } {
+    if !occonfig.exists(path) { return .Null }
+    std.json.Value.parse(t_text(path)) ?? .Null
+}
+
+priv fn t_write_json(path: str, value: std.json.Value) needs { std.sys.Fs } {
+    t_put(path, value.encode())
+}
+
+priv fn t_obj(rows: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for (key, value) in rows { out.push(key.clone(), value.clone()) }
+    out.finish()
+}
+
+priv fn t_parse(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+
+priv fn t_env(pairs: Vec<(str, str)>) -> std.sys.EnvMap {
+    let map = std.sys.EnvMap.empty()
+    for (key, value) in pairs { map = map.set(key.clone(), value.clone()) ?? std.sys.EnvMap.empty() }
+    map
+}
+
+priv fn t_config(base: str) -> std.json.Value needs { std.sys.Fs } {
+    let doc = t_json("$base/tool.json")
+    if doc.is_object() { doc } else { std.json.object().finish() }
+}
+
+priv fn t_save_config(base: str, config: std.json.Value) needs { std.sys.Fs } {
+    t_write_json("$base/tool.json", config)
+}
+
+priv fn t_tool(base: str, mode: str, executables: Vec<str>) needs { std.sys.Fs } {
+    let out = std.json.object()
+    out.push("mode", .Str(mode.clone()))
+    out.push("executables", ocext.string_list(executables))
+    out.push("behavior", .Str("ok"))
+    t_save_config(base, out.finish())
+}
+
+priv fn t_config_set(base: str, key: str, value: std.json.Value) needs { std.sys.Fs } {
+    t_save_config(base, occonfig.assign(t_config(base), key, value))
+}
+
+priv fn t_config_num(base: str, key: str, value: i64) needs { std.sys.Fs } {
+    t_config_set(base, key, std.json.Value.from_i64(value))
+}
+
+priv fn t_cfg_num(config: std.json.Value, key: str, fallback: i64) -> i64 {
+    let item = ocext.field(config, key)
+    if item.as_i64() is .Some(n) { return n }
+    if item.as_f64() is .Some(n) { return n.to_i64() }
+    fallback
+}
+
+priv fn t_cfg_text(config: std.json.Value, key: str, fallback: str) -> str {
+    let item = ocext.field(config, key)
+    if item.as_str() is .Some(text) { text.clone() } else { fallback.clone() }
+}
+
+priv fn t_cfg_bool(config: std.json.Value, key: str) -> bool {
+    ocext.field(config, key).as_bool() == .Some(true)
+}
+
+priv fn t_executable(config: std.json.Value, path: str) -> bool {
+    ocext.strings(ocext.field(config, "executables")).contains(path)
+}
+
+priv fn t_quoted_after(text: str, marker: str) -> str {
+    let at = (text.find(marker) ?? return "") + marker.len()
+    let end = text.find_from("\"", at) ?? return ""
+    text[at..end].clone()
+}
+
+priv fn t_hex_after(text: str, marker: str) -> str {
+    let at = (text.find(marker) ?? return "") + marker.len()
+    let end = at
+    while end < text.len() {
+        let c = text.byte(end)
+        if c == ' ' || c == '\n' || c == '\r' { break }
+        end += 1
+    }
+    text[at..end].clone()
+}
+
+priv fn t_attrs(args: Vec<str>, start: u64) -> str {
+    let parts: Vec<str> = []
+    for i in start..args.len() { parts.push(args[i].clone()) }
+    std.text.join(parts, "\0")
+}
+
+priv fn t_log(base: str, command: str, args: Vec<str>, input: Option<str>, result: Ran) needs { std.sys.Fs } {
+    let rows = ocext.items(t_json("$base/calls.json"))
+    let row = std.json.object()
+    row.push("command", .Str(command.clone()))
+    row.push("args", ocext.string_list(args))
+    row.push("input", match input { .Some(value) => .Str(value.clone()), .None => .Null })
+    row.push("code", match result.code { .Some(code) => std.json.Value.from_i64(code), .None => .Null })
+    rows.push(row.finish())
+    t_write_json("$base/calls.json", ocext.list(rows))
+}
+
+priv fn t_linux_run(base: str, config: std.json.Value, args: Vec<str>, input: Option<str>) -> Ran needs { std.sys.Fs } {
+    let map = t_json("$base/linux.json")
+    let records = if map.is_object() { map } else { std.json.object().finish() }
+    if args.is_empty() { return Ran { code: .Some(2), stderr: "bad\n" } }
+    let op = args[0].clone()
+    if op == "store" {
+        let key = t_attrs(args.clone(), 2)
+        let code = t_cfg_num(config, "store_code", 0)
+        if t_cfg_bool(config, "store_write_first") || code == 0 {
+            let value = match input { .Some(text) => text.clone(), .None => "" }
+            t_write_json("$base/linux.json", occonfig.assign(records, key, .Str(value)))
+        }
+        if code != 0 { return Ran { code: .Some(code), stderr: "store failed\n" } }
+        return Ran { code: .Some(0) }
+    }
+    if op == "lookup" {
+        let forced = t_cfg_num(config, "lookup_code", 0)
+        if forced != 0 { return Ran { code: .Some(forced), stderr: "lookup failed\n" } }
+        let key = t_attrs(args, 1)
+        if occonfig.has(records.clone(), key.clone()) {
+            let value = occonfig.field(records, key)
+            let text = value.as_str() ?? ""
+            return Ran { code: .Some(0), stdout: "${text}\n" }
+        }
+        return Ran { code: .Some(1), stderr: "No such secret item\n" }
+    }
+    if op == "clear" {
+        let code = t_cfg_num(config, "clear_code", 0)
+        if code != 0 { return Ran { code: .Some(code), stderr: "clear failed\n" } }
+        let key = t_attrs(args, 1)
+        t_write_json("$base/linux.json", occonfig.without(records, key))
+        return Ran { code: .Some(0) }
+    }
+    Ran { code: .Some(2), stderr: "unknown\n" }
+}
+
+priv fn t_mac_run(base: str, config: std.json.Value, args: Vec<str>, input: Option<str>) -> Ran needs { std.sys.Fs } {
+    let map = t_json("$base/mac.json")
+    let records = if map.is_object() { map } else { std.json.object().finish() }
+    if args.is_empty() { return Ran { code: .Some(2) } }
+    if args[0] == "find-generic-password" {
+        let code = t_cfg_num(config, "lookup_code", 0)
+        if code != 0 { return Ran { code: .Some(code), stderr: "lookup failed\n" } }
+        let account = ""
+        for i in 0..args.len() { if args[i] == "-a" && i + 1 < args.len() { account = args[i + 1].clone() } }
+        if occonfig.has(records.clone(), account.clone()) {
+            let stored = ocext.field(records, account).as_str() ?? ""
+            return Ran { code: .Some(0), stdout: "${stored}\n" }
+        }
+        return Ran { code: .Some(44) }
+    }
+    if args[0] == "-i" {
+        let text = match input { .Some(value) => value.clone(), .None => "" }
+        if text.starts_with("add-generic-password ") {
+            let code = t_cfg_num(config, "store_code", 0)
+            if code != 0 { return Ran { code: .Some(code), stderr: "store failed\n" } }
+            let account = t_quoted_after(text.clone(), "-a \"")
+            let hex = t_hex_after(text, " -X ")
+            let bytes = std.enc.hex_decode_vec(hex) ?? []
+            let stored = std.text.from_utf8_lossy(bytes.view_of())
+            t_write_json("$base/mac.json", occonfig.assign(records, account, .Str(stored)))
+            return Ran { code: .Some(0) }
+        }
+        if text.starts_with("delete-generic-password ") {
+            let account = t_quoted_after(text, "-a \"")
+            if occonfig.has(records.clone(), account.clone()) {
+                t_write_json("$base/mac.json", occonfig.without(records, account))
+                return Ran { code: .Some(0) }
+            }
+            return Ran { code: .Some(44) }
+        }
+        return Ran { code: .Some(2) }
+    }
+    Ran { code: .Some(2) }
+}
+
+priv fn t_reversed(bytes: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i = bytes.len()
+    while i > 0 {
+        i -= 1
+        out.push(bytes[i])
+    }
+    out
+}
+
+priv fn t_win_run(config: std.json.Value, args: Vec<str>, input: Option<str>) -> Ran {
+    if args.is_empty() { return Ran { code: .Some(2) } }
+    let script = args[args.len() - 1].clone()
+    let text = match input { .Some(value) => value.clone(), .None => "" }
+    if script.contains("Protect(") {
+        let code = t_cfg_num(config, "protect_code", 0)
+        if code != 0 { return Ran { code: .Some(code), stderr: "protect failed\n" } }
+        let bytes = base64_decode_lenient(text)
+        return Ran { code: .Some(0), stdout: base64_encode(t_reversed(bytes).view_of()) }
+    }
+    if script.contains("Unprotect(") {
+        let code = t_cfg_num(config, "unprotect_code", 0)
+        if code != 0 { return Ran { code: .Some(code), stderr: "unprotect failed\n" } }
+        let bytes = base64_decode_lenient(text)
+        return Ran { code: .Some(0), stdout: base64_encode(t_reversed(bytes).view_of()) }
+    }
+    Ran { code: .Some(2) }
+}
+
+priv fn t_dispatch(base: str, command: str, args: Vec<str>, input: Option<str>) -> Ran needs { std.sys.Fs } {
+    let config = t_config(base)
+    if t_cfg_text(config.clone(), "behavior", "ok") != "ok" {
+        return Ran { error: .Some("spawn failed") }
+    }
+    let mode = t_cfg_text(config.clone(), "mode", "linux")
+    if mode == "linux" { return t_linux_run(base, config, args, input) }
+    if mode == "mac" { return t_mac_run(base, config, args, input) }
+    if mode == "win" { return t_win_run(config, args, input) }
+    Ran { error: .Some("unknown mode") }
+}
+
+priv layer FakeTool(base: str): Tool needs { std.sys.Fs } {
+    fn executable(path: str) -> bool { t_executable(t_config(base.clone()), path) }
+    fn run(command: str, args: Vec<str>, input: Option<str>, _timeout_ms: u64) -> Ran {
+        let result = t_dispatch(base.clone(), command.clone(), args.clone(), input.clone())
+        t_log(base.clone(), command.clone(), args.clone(), input.clone(), result.clone())
+        result
+    }
+}
+
+priv layer TestHost(base: str): ocext.Host needs { std.sys.Fs } {
+    fn lock(path: str, _wait_ms: u64) -> str {
+        if ocext.exists(path) { return "" }
+        if ocext.put_new(path, "x", 0o600) { "x" } else { "" }
+    }
+    fn unlock(path: str, _token: str) { std.sys.Fs.remove(path) ?? () }
+    fn stop(_id: str) {}
+    fn forget_options(_id: str) {}
+    fn warn(text: str) {
+        let old = t_text("$base/warns.txt")
+        t_put("$base/warns.txt", "${old}${text}\n")
+    }
+    fn git(_args: Vec<str>, _timeout_ms: u64) -> ocext.Ran { ocext.Ran { ok: false } }
+    fn git_network(_source: str, _identity: str, _args: Vec<str>, _timeout_ms: u64) -> Option<ocext.Ran> { .None }
+}
+
+priv const T_FIELDS: str = r#"[{"id":"endpoint","label":"Endpoint","type":"string","default":"https://default.example.com"},{"id":"apiKey","label":"API Key","type":"string","secret":true},{"id":"maxRetries","label":"Max retries","type":"number","min":0,"max":10,"step":1,"default":3},{"id":"verbose","label":"Verbose","type":"boolean","default":false},{"id":"tone","label":"Tone","type":"select","default":"concise","choices":[{"value":"concise","label":"Concise"},{"value":"detailed","label":"Detailed"}]}]"#
+
+priv fn t_guest() -> std.json.Value {
+    t_parse("{\"id\":\"teapot\",\"storageId\":\"11111111-1111-4111-8111-111111111111\",\"opencodePlugin\":{\"entry\":\"plugin\",\"options\":${T_FIELDS}}}")
+}
+
+priv fn t_guest_with(fields: str) -> std.json.Value {
+    t_parse("{\"id\":\"teapot\",\"storageId\":\"11111111-1111-4111-8111-111111111111\",\"opencodePlugin\":{\"entry\":\"plugin\",\"options\":$fields}}")
+}
+
+priv fn t_guest_no_storage() -> std.json.Value {
+    t_parse("{\"id\":\"teapot\",\"opencodePlugin\":{\"entry\":\"plugin\",\"options\":${T_FIELDS}}}")
+}
+
+priv fn t_ok(result: Result<UpdateResult, str>) -> std.json.Value {
+    match result {
+        .Ok(UpdateResult.Ok { projected }) => projected.clone(),
+        _ => .Null,
+    }
+}
+
+priv fn t_refused(result: Result<UpdateResult, str>) -> std.json.Value {
+    match result {
+        .Ok(UpdateResult.Failed { error, message }) => t_obj([("error", .Str(error.clone())), ("message", .Str(message.clone()))]),
+        _ => .Null,
+    }
+}
+
+priv fn t_field_list(value: std.json.Value, key: str) -> Vec<str> {
+    ocext.strings(ocext.field(value, key))
+}
+
+priv fn t_linux_vault(data_dir: str) -> Vault needs { std.sys.Fs, std.sys.Env, Tool } {
+    create_vault(VaultOptions { data_dir: data_dir.clone(), platform: "linux", secret_tool_binary: "/fake/secret-tool" })
+}
+
+priv fn t_marker_options() -> std.json.Value {
+    t_parse(r#"{"endpoint":"https://example.test","apiKey":{"$openchamberPluginSecret":1}}"#)
+}
+
+priv fn t_binding(dir: str, installation: str, field_id: str, version: str) -> Binding {
+    Binding { directory: dir.clone(), guest_id: "teapot".clone(), installation_id: installation.clone(), fields: t_obj([(field_id.clone(), .Str(version.clone()))]) }
+}
+
+priv fn t_values(base: str) -> Vec<str> needs { std.sys.Fs } {
+    let doc = t_json("$base/linux.json")
+    let out: Vec<str> = []
+    for key in ocext.names(doc.clone()) { out.push(ocext.text(doc.clone(), key)) }
+    out
+}
+
+priv fn t_files(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let entries = std.sys.Fs.list(dir) ?? return out
+    for entry in entries { out.push(entry.name.clone()) }
+    out
+}
+
+priv fn t_chmod(path: str, mode: u32) needs { std.os.Libc } fails { std.os.Errno } {
+    let fd = std.os.open(path.clone(), std.os.O_RDONLY | std.os.O_CLOEXEC, 0)?
+    defer std.os.close_quiet(move fd)
+    std.os.fchmod(fd.borrow().raw_fd(), mode)?
+}
+
+priv fn t_secret_key(version: str) -> PluginSecretKey {
+    PluginSecretKey { guest_id: "teapot".clone(), installation_id: "11111111-1111-4111-8111-111111111111".clone(), field_id: "apiKey".clone(), version: version.clone() }
+}
+
+test "markers, bindings and resolution" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let root = "$base/data"
+        let plugin = "$base/pkg/plugin"
+        std.sys.Fs.make_dir_all(root.clone())?
+        t_tool(base.clone(), "linux", ["/fake/secret-tool".clone()])
+        let vars = t_env([("PATH", "/fake"), ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/bus")])
+        provide { TestHost(base.clone()), FakeTool(base.clone()), std.sys.Env.Fixed(vars) } {
+            let vault = t_linux_vault(root.clone())
+            assert vault.available && vault_status(vault.clone()).available && vault_status(vault.clone()).reason.is_empty()
+            assert accepts_version(vault.clone(), "version-1") && !accepts_version(Vault { available: false }, "version-1")
+            let marker = create_marker()
+            assert t_field_list(marker.clone(), "x").is_empty() && ocext.field(marker.clone(), PLUGIN_SECRET_MARKER_KEY).as_f64() == .Some(1.0)
+            assert is_marker(marker.clone()) && !is_marker(t_parse(r#"{"$openchamberPluginSecret":2}"#))
+            // Linux vault round trip and key errors.
+            let k1 = t_secret_key("version-1")
+            assert vault_get(vault.clone(), k1.clone()) == .Ok(.None)
+            assert vault_set(vault.clone(), k1.clone(), "first-secret") == .Ok(())
+            assert vault_get(vault.clone(), k1.clone()) == .Ok(.Some("first-secret"))
+            let bad_key = PluginSecretKey { guest_id: "../bad".clone(), installation_id: k1.installation_id.clone(), field_id: k1.field_id.clone(), version: k1.version.clone() }
+            assert vault_get(vault.clone(), bad_key) == .Err(VaultFailure { message: "Invalid plugin secret key", storage: false })
+            let calls = ocext.items(t_json("$base/calls.json"))
+            let last = calls[calls.len() - 1].clone()
+            assert ocext.strings(ocext.field(last.clone(), "args")).contains("lookup")
+            assert ocext.strings(ocext.field(last.clone(), "args")).contains("service")
+            assert !last.encode().contains("first-secret")
+            let stored_call = calls[calls.len() - 2].clone()
+            assert !ocext.field(stored_call.clone(), "args").encode().contains("first-secret")
+            assert ocext.field(stored_call, "input").as_str() == .Some("first-secret")
+            // Markers and bindings resolve only the current version.
+            let binding = t_binding(plugin.clone(), k1.installation_id.clone(), "apiKey".clone(), "version-1".clone())
+            let initial = resolve_markers(plugin.clone(), t_marker_options(), .Some(vault.clone()), [binding.clone()])
+            assert ocext.text(initial.options.clone(), "endpoint") == "https://example.test"
+            assert ocext.text(initial.options.clone(), "apiKey") == "first-secret"
+            assert initial.revision == .Some("8dec5fa220a68de5c4da9bec3af0ae2066b689f9c02d223cd7d4070b58f5997a".clone())
+            assert !initial.options.encode().contains("openchamberPluginSecret")
+            let k2 = t_secret_key("version-2")
+            assert vault_set(vault.clone(), k2.clone(), "second-secret") == .Ok(())
+            let rotated = resolve_markers(plugin.clone(), t_marker_options(), .Some(vault.clone()), [t_binding(plugin.clone(), k1.installation_id.clone(), "apiKey".clone(), "version-2".clone())])
+            assert ocext.text(rotated.options.clone(), "apiKey") == "second-secret" && rotated.revision != initial.revision
+            let other = resolve_markers("$base/pkg/other", t_marker_options(), .Some(vault.clone()), [binding.clone()])
+            assert !occonfig.has(other.options, "apiKey") && ocext.text(other.options, "endpoint") == "https://example.test"
+            assert resolve_markers(plugin.clone(), t_parse(r#"{"token":{"$openchamberPluginSecret":1}}"#), .Some(vault.clone()), [binding.clone()]).options.len() == 0
+            let wrong_install = resolve_markers(plugin.clone(), t_marker_options(), .Some(vault.clone()), [t_binding(plugin.clone(), "22222222-2222-4222-8222-222222222222".clone(), "apiKey".clone(), "version-1".clone())])
+            assert !occonfig.has(wrong_install.options, "apiKey")
+            let wrong_version = resolve_markers(plugin.clone(), t_marker_options(), .Some(vault.clone()), [t_binding(plugin.clone(), k1.installation_id.clone(), "apiKey".clone(), "missing-version".clone())])
+            assert !occonfig.has(wrong_version.options, "apiKey")
+            let no_binding = resolve_markers(plugin.clone(), t_marker_options(), .Some(vault.clone()), [])
+            assert !occonfig.has(no_binding.options, "apiKey") && ocext.text(no_binding.options, "endpoint") == "https://example.test"
+            let forged = resolve_markers(plugin.clone(), t_parse(r#"{"apiKey":{"$openchamberPluginSecret":1,"guestId":"other","installationId":"other","fieldId":"other","plugin":"aaaa"}}"#), .Some(vault.clone()), [binding.clone()])
+            assert ocext.text(forged.options, "apiKey") == "first-secret"
+            let unavailable = Vault { available: false, reason: "unavailable" }
+            let missing = resolve_markers(plugin.clone(), t_marker_options(), .Some(unavailable.clone()), [binding.clone()])
+            assert !occonfig.has(missing.options, "apiKey")
+            let plain = resolve_markers(plugin.clone(), t_parse(r#"{"endpoint":"https://example.test"}"#), .Some(vault.clone()), [binding.clone()])
+            assert plain.revision.is_none() && ocext.text(plain.options, "endpoint") == "https://example.test"
+            // Bindings file.
+            let written = write_bindings(root.clone(), [binding.clone()])
+            assert written == .Ok(())
+            let runtime_vars = t_env([(PLUGIN_SECRETS_DIR_ENV, root.clone())])
+            provide { std.sys.Env.Fixed(runtime_vars) } {
+                let runtime = runtime_resolve(plugin.clone(), t_marker_options(), .Some(vault.clone()))
+                assert ocext.text(runtime.options.clone(), "apiKey") == "first-secret" && runtime.revision.is_some()
+                let no_marker = runtime_resolve(plugin.clone(), t_parse(r#"{"endpoint":"https://example.test"}"#), .Some(vault.clone()))
+                assert no_marker.revision.is_none() && ocext.text(no_marker.options, "endpoint") == "https://example.test"
+            }
+            let text = t_text(bindings_file(root.clone()))
+            let expected = "{\n  \"version\": 1,\n  \"plugins\": [\n    {\n      \"directory\": \"$plugin\",\n      \"guestId\": \"teapot\",\n      \"installationId\": \"11111111-1111-4111-8111-111111111111\",\n      \"fields\": {\n        \"apiKey\": \"version-1\"\n      }\n    }\n  ]\n}\n"
+            assert text == expected
+            assert std.sys.Fs.stat(bindings_file(root.clone()))?.mode & 0o777 == 0o600
+            let read = read_bindings(root.clone())
+            assert read.len() == 1 && read[0].directory == plugin && read[0].guest_id == "teapot" && read[0].fields.encode() == "{\"apiKey\":\"version-1\"}"
+            let invalid = Binding { directory: "../rel/path".clone(), guest_id: "bad id".clone(), installation_id: k1.installation_id.clone(), fields: t_obj([]) }
+            assert write_bindings(root.clone(), [invalid]).is_err()
+            t_put(bindings_file(root.clone()), "{bad")
+            assert read_bindings(root.clone()).is_empty()
+            assert write_bindings(root.clone(), []) == .Ok(()) && t_text(bindings_file(root.clone())) == "{\n  \"version\": 1,\n  \"plugins\": []\n}\n"
+            // Unreadable mounted fields need a mounted vault; wrong prefix skips.
+            assert unreadable_fields(vault.clone(), "teapot", k1.installation_id.clone(), t_obj([("apiKey", .Str("version-1".clone()))])).is_empty()
+            assert vault_delete(vault.clone(), k1.clone()) == .Ok(())
+            assert vault_get(vault.clone(), k1) == .Ok(.None)
+        }
+    }
+}
+
+test "linux availability and tool failures" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let root = "$base/data"
+        std.sys.Fs.make_dir_all(root.clone())?
+        let binary = "$base/secret-tool"
+        t_tool(base.clone(), "linux", [])
+        let vars = t_env([("PATH", ""), ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/bus")])
+        provide { TestHost(base.clone()), FakeTool(base.clone()), std.sys.Env.Fixed(vars.clone()) } {
+            let missing = create_vault(VaultOptions { data_dir: root.clone(), platform: "linux", secret_tool_binary: binary.clone() })
+            assert !missing.available && vault_status(missing.clone()).reason == "no-libsecret"
+        }
+        t_tool(base.clone(), "linux", [binary.clone()])
+        let no_bus = t_env([("PATH", "")])
+        provide { TestHost(base.clone()), FakeTool(base.clone()), std.sys.Env.Fixed(no_bus) } {
+            let vault = create_vault(VaultOptions { data_dir: root.clone(), platform: "linux", secret_tool_binary: binary.clone() })
+            assert !vault.available && vault_status(vault.clone()).reason == "no-secret-service"
+        }
+        t_put("$base/runtime/bus", "")
+        let runtime = t_env([("PATH", ""), ("XDG_RUNTIME_DIR", "$base/runtime")])
+        provide { TestHost(base.clone()), FakeTool(base.clone()), std.sys.Env.Fixed(runtime) } {
+            let vault = create_vault(VaultOptions { data_dir: root.clone(), platform: "linux", secret_tool_binary: binary.clone() })
+            assert vault.available && vault_status(vault.clone()).version_prefix.is_empty()
+            let key = t_secret_key("version-1")
+            t_config_set(base.clone(), "behavior", .Str("fail-run".clone()))
+            let failed = vault_set(vault.clone(), key.clone(), "secret")
+            assert failed == .Err(VaultFailure { message: "Could not run protected plugin secret storage command", storage: true })
+            t_config_set(base.clone(), "behavior", .Str("ok".clone()))
+            t_config_num(base.clone(), "store_code", 3)
+            let stored = vault_set(vault.clone(), key.clone(), "secret")
+            assert stored == .Err(VaultFailure { message: "Could not store protected plugin secret (exit 3)", storage: true })
+            t_config_num(base.clone(), "store_code", 0)
+            t_config_num(base.clone(), "lookup_code", 2)
+            let read = vault_get(vault.clone(), key.clone())
+            assert read == .Err(VaultFailure { message: "Could not read protected plugin secret (exit 2)", storage: true })
+            t_config_num(base.clone(), "lookup_code", 0)
+            t_config_num(base.clone(), "clear_code", 4)
+            let removed = vault_delete(vault.clone(), key)
+            assert removed == .Err(VaultFailure { message: "Could not delete protected plugin secret (exit 4)", storage: true })
+        }
+        provide { FakeTool(base.clone()) } {
+            let other = create_vault(VaultOptions { data_dir: root.clone(), platform: "freebsd" })
+            assert !other.available && vault_status(other.clone()).reason == "unsupported-platform"
+            let relative = create_vault(VaultOptions { data_dir: "relative".clone(), platform: "linux" })
+            assert !relative.available && vault_status(relative).reason == "no-data-dir"
+        }
+    }
+}
+
+test "macos keychain encoding and commands" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let root = "$base/data"
+        std.sys.Fs.make_dir_all(root.clone())?
+        let keychain = "$base/test.keychain-db"
+        t_tool(base.clone(), "mac", ["/fake/security".clone()])
+        provide { TestHost(base.clone()), FakeTool(base.clone()) } {
+            let missing_vault = create_vault(VaultOptions { data_dir: root.clone(), platform: "darwin", security_binary: "/nonexistent/security".clone() })
+            assert !missing_vault.available && vault_status(missing_vault.clone()).reason == "no-system-keychain"
+            let missing_error = vault_get(missing_vault.clone(), t_secret_key("version-1"))
+            assert missing_error == .Err(VaultFailure { message: "Protected plugin secret storage is unavailable: no-system-keychain", storage: true })
+            let vault = create_vault(VaultOptions { data_dir: root.clone(), platform: "darwin", security_binary: "/fake/security".clone(), keychain_path: keychain.clone() })
+            assert vault.available
+            let key = t_secret_key("version-1")
+            assert vault_get(vault.clone(), key.clone()) == .Ok(.None)
+            assert vault_set(vault.clone(), key.clone(), "sk-mac-secret-1") == .Ok(())
+            assert vault_get(vault.clone(), key.clone()) == .Ok(.Some("sk-mac-secret-1"))
+            assert vault_set(vault.clone(), key.clone(), "sk-mac-secret-2") == .Ok(())
+            assert vault_get(vault.clone(), key.clone()) == .Ok(.Some("sk-mac-secret-2"))
+            for value in ["synthetic\r", "synthetic\n", "synthetic\r\n", "Ω", "openchamber:b64:YQ==", "6162630d"] {
+                assert vault_set(vault.clone(), key.clone(), value.clone()) == .Ok(())
+                assert vault_get(vault.clone(), key.clone()) == .Ok(.Some(value.clone()))
+            }
+            let calls = ocext.items(t_json("$base/calls.json"))
+            for call in calls.clone() {
+                for arg in ocext.strings(ocext.field(call.clone(), "args")) { assert !arg.contains("sk-mac-secret") }
+            }
+            let saw_hex = false
+            for call in calls.clone() {
+                let input = ocext.field(call, "input").as_str() ?? ""
+                if input.contains("736b2d6d61632d7365637265742d31") { saw_hex = true }
+            }
+            assert saw_hex
+            assert vault_delete(vault.clone(), key.clone()) == .Ok(())
+            assert vault_get(vault.clone(), key.clone()) == .Ok(.None)
+            assert vault_delete(vault.clone(), key.clone()) == .Ok(())
+            let args_seen = t_field_list(calls[0].clone(), "args")
+            assert args_seen.contains("-a") && args_seen.contains("-w")
+            // A get error surfaces.
+            t_config_num(base.clone(), "lookup_code", 5)
+            let failed = vault_get(vault.clone(), key.clone())
+            assert failed == .Err(VaultFailure { message: "Could not read protected plugin secret (exit 5)", storage: true })
+            let failed_delete = vault_delete(vault.clone(), key.clone())
+            assert failed_delete == .Err(VaultFailure { message: "Could not read protected plugin secret (exit 5)", storage: true })
+            t_config_num(base.clone(), "lookup_code", 0)
+            t_config_num(base.clone(), "store_code", 6)
+            let failed_set = vault_set(vault.clone(), key, "x")
+            assert failed_set == .Err(VaultFailure { message: "Could not store protected plugin secret (exit 6)", storage: true })
+        }
+    }
+}
+
+test "windows dpapi files" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let root = "$base/data"
+        std.sys.Fs.make_dir_all(root.clone())?
+        t_tool(base.clone(), "win", ["/fake/powershell.exe".clone()])
+        provide { TestHost(base.clone()), FakeTool(base.clone()) } {
+            let vault = create_vault(VaultOptions { data_dir: root.clone(), platform: "win32", powershell_binary: "/fake/powershell.exe".clone() })
+            assert vault.available
+            let key = t_secret_key("version-1")
+            assert vault_get(vault.clone(), key.clone()) == .Ok(.None)
+            assert vault_set(vault.clone(), key.clone(), "sk-windows-secret") == .Ok(())
+            assert vault_get(vault.clone(), key.clone()) == .Ok(.Some("sk-windows-secret"))
+            let files = t_files("$root/plugin-secrets-vault")
+            assert files.len() == 1
+            let stored = t_text("$root/plugin-secrets-vault/${files[0]}")
+            assert !stored.contains("sk-windows-secret")
+            assert std.sys.Fs.stat("$root/plugin-secrets-vault/${files[0]}")?.mode & 0o777 == 0o600
+            let calls = ocext.items(t_json("$base/calls.json"))
+            for call in calls.clone() {
+                for arg in ocext.strings(ocext.field(call, "args")) { assert !arg.contains("sk-windows-secret") }
+            }
+            assert vault_delete(vault.clone(), key.clone()) == .Ok(())
+            assert vault_get(vault.clone(), key.clone()) == .Ok(.None)
+            // Corrupt base64 and valid base64 with a bad tag.
+            assert vault_set(vault.clone(), key.clone(), "sk-windows-secret-2") == .Ok(())
+            let name = t_files("$root/plugin-secrets-vault")[0].clone()
+            let file = "$root/plugin-secrets-vault/$name"
+            let good = t_text(file.clone())
+            t_put(file.clone(), "not-base64!")
+            assert vault_get(vault.clone(), key.clone()) == .Err(VaultFailure { message: "Protected plugin secret storage is corrupt", storage: true })
+            t_put(file, good)
+            t_config_num(base.clone(), "unprotect_code", 5)
+            assert vault_get(vault.clone(), key.clone()) == .Err(VaultFailure { message: "Windows protected plugin secret command failed (exit 5)", storage: true })
+            t_config_num(base.clone(), "unprotect_code", 0)
+            t_config_num(base.clone(), "protect_code", 7)
+            let failed = vault_set(vault.clone(), key.clone(), "x")
+            assert failed == .Err(VaultFailure { message: "Windows protected plugin secret command failed (exit 7)", storage: true })
+        }
+    }
+}
+
+priv fn t_env_key(credential: str) -> std.sys.EnvMap {
+    t_env([("OPENCHAMBER_PLUGIN_KEY_FILE", credential.clone())])
+}
+
+priv fn t_mount_bad(base: str, data: str, credential: str) needs { std.sys.Env, std.sys.Fs, Tool } {
+    provide { std.sys.Env.Fixed(t_env_key(credential)) } {
+        let vault = create_vault(VaultOptions { data_dir: data.clone() })
+        assert !vault.available && vault_status(vault.clone()).reason == "invalid-credential"
+    }
+    let _ = base
+}
+
+test "mounted credential validation and encryption" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let data = "$base/data"
+        std.sys.Fs.make_dir_all(data.clone())?
+        let key_file = "$base/key"
+        let hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        let bad_hex = "g".repeat(64)
+        t_tool(base.clone(), "linux", [])
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(key_file.clone()), .CreateNew, 0o600)?
+        let wrote = (try std.sys.Fs.write_all(fd, std.bytes.of_str("bad").view_of())).is_ok()
+        let closed = (try std.sys.Fs.close(move fd)).is_ok()
+        assert wrote && closed
+        t_chmod(key_file.clone(), 0o600)?
+        assert t_text(key_file.clone()) == "bad"
+        provide { TestHost(base.clone()), FakeTool(base.clone()) } {
+            t_mount_bad(base.clone(), data.clone(), key_file.clone())
+            assert t_text(key_file.clone()) == "bad"
+            t_put(key_file.clone(), hex.clone())
+            assert t_text(key_file.clone()) == hex
+            t_chmod(key_file.clone(), 0o600)?
+            // Empty, relative, directory, inside data dir and bad mode or hex are refused.
+            t_mount_bad(base.clone(), data.clone(), "")
+            t_mount_bad(base.clone(), data.clone(), "key")
+            t_mount_bad(base.clone(), data.clone(), base.clone())
+            t_put("$data/key", hex.clone())
+            t_chmod("$data/key", 0o600)?
+            t_mount_bad(base.clone(), data.clone(), "$data/key".clone())
+            t_chmod(key_file.clone(), 0o644)?
+            t_mount_bad(base.clone(), data.clone(), key_file.clone())
+            t_chmod(key_file.clone(), 0o400)?
+            t_put(key_file.clone(), bad_hex.clone())
+            t_chmod(key_file.clone(), 0o400)?
+            t_mount_bad(base.clone(), data.clone(), key_file.clone())
+            t_put(key_file.clone(), "${hex}\n")
+            t_chmod(key_file.clone(), 0o400)?
+            // Symlink to a key inside the data dir is refused; one outside is accepted.
+            let alias = "$base/alias"
+            std.os.symlink("$data/key", alias.clone())?
+            t_mount_bad(base.clone(), data.clone(), alias.clone())
+            std.sys.Fs.remove(alias.clone()) ?? ()
+            std.os.symlink(key_file.clone(), alias.clone())?
+            let vars = t_env([("OPENCHAMBER_PLUGIN_KEY_FILE", alias.clone())])
+            provide { std.sys.Env.Fixed(vars) } {
+                let vault = create_vault(VaultOptions { data_dir: data.clone() })
+                assert vault.available && vault_status(vault.clone()).version_prefix.starts_with("sealed_")
+                let key = t_secret_key("${vault.version_prefix}abc")
+                assert vault_get(vault.clone(), key.clone()) == .Ok(.None)
+                assert vault_set(vault.clone(), key.clone(), "mounted-secret") == .Ok(())
+                assert vault_get(vault.clone(), key.clone()) == .Ok(.Some("mounted-secret"))
+                let wrong_prefix = t_secret_key("plain-version")
+                assert vault_get(vault.clone(), wrong_prefix.clone()) == .Err(VaultFailure { message: "Restore the original plugin storage key.", storage: true })
+                assert vault_delete(vault.clone(), wrong_prefix) == .Err(VaultFailure { message: "Restore the original plugin storage key.", storage: true })
+                let files = t_files("$data/plugin-secrets-vault")
+                assert files.len() == 1
+                let sealed = t_text("$data/plugin-secrets-vault/${files[0]}")
+                assert !sealed.contains("mounted-secret") && !sealed.contains(hex[0..16])
+                assert std.sys.Fs.stat("$data/plugin-secrets-vault/${files[0]}")?.mode & 0o777 == 0o600
+                assert vault_delete(vault.clone(), key.clone()) == .Ok(())
+                assert vault_get(vault.clone(), key.clone()) == .Ok(.None)
+                assert vault_delete(vault.clone(), key.clone()) == .Ok(())
+            }
+            // server_vault remembers the first key prefix.
+            let good_vars = t_env_key(alias.clone())
+            provide { std.sys.Env.Fixed(good_vars) } {
+                let first = server_vault(VaultOptions { data_dir: data.clone() }, MountedMemory {})
+                assert first.0.available && first.1.known && first.1.prefix.is_some()
+                let again = server_vault(VaultOptions { data_dir: data.clone() }, first.1.clone())
+                assert again.0.available
+                t_put(key_file.clone(), "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdee")
+                t_chmod(key_file.clone(), 0o400)?
+                let rekeyed = server_vault(VaultOptions { data_dir: data.clone() }, again.1.clone())
+                assert !rekeyed.0.available && vault_status(rekeyed.0.clone()).reason == "invalid-credential"
+                let after_lock = server_vault(VaultOptions { data_dir: data.clone() }, rekeyed.1.clone())
+                assert !after_lock.0.available && vault_status(after_lock.0.clone()).reason == "invalid-credential"
+            }
+            provide { std.sys.Env.Fixed(t_env([])) } {
+                let no_key = server_vault(VaultOptions { data_dir: data.clone() }, MountedMemory {})
+                assert !no_key.1.known
+            }
+        }
+    }
+}
+
+test "smoke" {
+    assert options_file("/tmp/x") == .Ok("/tmp/x/guest-plugin-options.json")
+    assert is_marker(create_marker()) && !is_marker(.Null)
+    assert merge_secret_keys([], ["a", "b", "a"]) == ["a", "b"]
+}

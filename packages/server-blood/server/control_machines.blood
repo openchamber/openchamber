@@ -51,7 +51,7 @@ priv fn cold_machines(nodes: std.json.Value, live: ocnodes.Live = ocnodes.Live {
             caps = machine_report(report)
             if !origin.is_empty() && seen.projects is .Some(folders) {
                 for folder in folders {
-                    if field_text(folder,"identity") == origin { dirs.push(folder.get("directory") ?? continue) }
+                    if field_text(folder,"identity") == origin { dirs.push(.Str(machine_folder(seen.id,folder))) }
                 }
             }
         }

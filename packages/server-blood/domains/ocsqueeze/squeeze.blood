@@ -1,0 +1,49 @@
+namespace ocsqueeze
+
+// Compression for the wire. Bytes in `take` are ready to send.
+
+@derive(Copy)
+pub enum Coding { Br, Gzip, Deflate }
+
+// More: the compressor may keep bytes back. Flush: the reader can decode everything so far.
+@derive(Copy)
+pub enum Step { More, Flush, End }
+
+pub shareable extern service Native {
+    fn open(coding: u32) -> u64 = "ocsqueeze_open"
+    fn push(handle: u64, data: [u8], step: u32) -> i64 = "ocsqueeze_push"
+    fn take(handle: u64, mut out: [u8]) -> i32 = "ocsqueeze_take"
+    fn close(handle: u64) = "ocsqueeze_close"
+}
+
+// Holds memory outside Blood. Whoever opened it calls `close` once.
+pub struct Stream { priv handle: u64 }
+
+pub fn Coding.name(coding: Coding) -> str {
+    match coding { .Br => "br", .Gzip => "gzip", .Deflate => "deflate" }
+}
+
+pub fn open(coding: Coding) -> Option<Stream> needs { Native } {
+    let handle = Native.open(match coding { .Br => 1, .Gzip => 2, .Deflate => 3 })
+    if handle == 0 { .None } else { .Some(Stream { handle }) }
+}
+
+pub fn Stream.close(move stream: Stream) needs { Native } {
+    let Stream { handle } = move stream
+    Native.close(handle)
+}
+
+// .None when the library gave up. The stream is of no use then, only close it.
+pub fn Stream.push(stream: Stream, data: [u8], step: Step) -> Option<Vec<u8>> needs { Native } {
+    let size = Native.push(stream.handle, data, match step { .More => 0, .Flush => 1, .End => 2 })
+    if size < 0 { return .None }
+    let out = std.bytes.Bytes.zeroed(size.to_u64())
+    if size > 0 && Native.take(stream.handle, mut out.slice_mut(0, size.to_u64())) != 1 { return .None }
+    .Some(out.into_vec())
+}
+
+pub fn whole(coding: Coding, data: [u8]) -> Option<Vec<u8>> needs { Native } {
+    let stream = open(coding)?
+    defer stream.close()
+    stream.push(data, .End)
+}

@@ -46,16 +46,6 @@ func projectSingle(f *os.File, _ os.FileInfo) bool {
 		st.NumberOfLinks == 1 && st.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
 
-func projectCandidate(dir *os.Root, name string, info os.FileInfo) bool {
-	f, err := projectRead(dir, name)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	actual, err := f.Stat()
-	return err == nil && os.SameFile(info, actual) && projectSingle(f, actual)
-}
-
 // Windows ignores the permission argument to os.Root.OpenFile. Create the
 // unpublished file with a private DACL relative to the pinned parent handle.
 func projectTemp(dir *os.Root, name string) (*os.File, error) {

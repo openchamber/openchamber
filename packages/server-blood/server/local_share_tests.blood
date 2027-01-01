@@ -1,24 +1,26 @@
 namespace server
 
 test "a view clears only its own standalone share answer and the desktop frame gets one delimiter" {
-    let q = notice_probe()
-    let a = PageAnswer { session:"ses_a",call:"a",message:"msg_a",label:"One",title:"A",summary:"Hidden" }
-    let b = PageAnswer { session:"ses_b",call:"b",message:"msg_b",label:"Two",title:"B",summary:"Reply\nline" }
-    local_share_add(mut q.agent.shared,a,true,1000)
-    local_share_add(mut q.agent.shared,b,false,1200)
-    q.agent.shared.admitting = "ses_a"
-    assert push_clear_queue(mut q,"ses_a",true)
-    assert q.agent.shared.admitting.is_empty()
-    assert q.agent.shared.replies.len() == 1 && q.agent.shared.due == 3200
-    let settings = std.json.Value.parse(r#"{"nativeNotificationsEnabled":true}"#)?
-    let .Some((frame,_job)) = page_answer_notice([q.agent.shared.replies[0].0.clone()],settings,"/project",false) else { assert false; return }
-    let out = WindowNotices { enabled:true }
-    let ui = desktop_notice(mut out,frame.trim())
-    let line = out.out.to_str()?
-    assert line == frame && line.ends_with("\n") && !line.trim().contains("\n")
-    let props = queue_value(std.json.Value.parse(ui)?,"properties")
-    assert queue_flag(props,"desktopNotificationDelivered") && field_text(props,"tag") == "share-ses_b"
-    assert push_clear_queue(mut q,"ses_b") && q.agent.shared.replies.is_empty()
+    provide { std.sys.Host } {
+        let q = notice_probe()
+        let a = PageAnswer { session:"ses_a",call:"a",message:"msg_a",label:"One",title:"A",summary:"Hidden" }
+        let b = PageAnswer { session:"ses_b",call:"b",message:"msg_b",label:"Two",title:"B",summary:"Reply\nline" }
+        local_share_add(mut q.agent.shared,a,true,1000)
+        local_share_add(mut q.agent.shared,b,false,1200)
+        q.agent.shared.admitting = "ses_a"
+        assert push_clear_queue(mut q,"ses_a",true)
+        assert q.agent.shared.admitting.is_empty()
+        assert q.agent.shared.replies.len() == 1 && q.agent.shared.due == 3200
+        let settings = std.json.Value.parse(r#"{"nativeNotificationsEnabled":true}"#)?
+        let .Some((frame,_job)) = page_answer_notice([q.agent.shared.replies[0].0.clone()],settings,"/project",false) else { assert false; return }
+        let out = WindowNotices { enabled:true }
+        let ui = desktop_notice(mut out,frame.trim())
+        let line = out.out.to_str()?
+        assert line == frame && line.ends_with("\n") && !line.trim().contains("\n")
+        let props = queue_value(std.json.Value.parse(ui)?,"properties")
+        assert queue_flag(props,"desktopNotificationDelivered") && field_text(props,"tag") == "share-ses_b"
+        assert push_clear_queue(mut q,"ses_b") && q.agent.shared.replies.is_empty()
+    }
 }
 
 test "the same PIN answer keeps its Core id until admission and cannot be labelled verified" {

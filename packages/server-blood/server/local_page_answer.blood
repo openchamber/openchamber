@@ -16,6 +16,7 @@ priv fn local_share_listener(config: Access) -> bool needs { std.sys.Fs, std.os.
 priv layer LocalAnswerWorker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, answers: std.sync.Mutex<AnswerOwner>): http.WorkerHandler
     needs { http.WorkerHandler, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native, ocrepo.Native } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if node_dispatched(req) { return http.WorkerHandler.handle(meta,mut req,body) }
         if secret_route(meta.route_id) && config.managed && config.supervised.is_none() && config.writer_pin.path == "wait.lock" {
             if meta.cancelled { return .Abort }
             return answers.with { mut owner => http.Outcome.Reply(secret_http(req,meta,config,pages,mut owner)) }

@@ -1,0 +1,37 @@
+namespace server
+
+priv const RULE_NODE: str = "40a2722866ed"
+
+test "what belongs to this computer alone never crosses to a machine" {
+    for (method,path,code) in [("GET","/api/openchamber/nodes","hub_only"),("GET","/api/session","")] {
+        let found = if node_route_refusal(method,path,false,true) is .Some(r) { r.code.clone() } else { "" }
+        assert found.is_empty() == code.is_empty()
+    }
+}
+
+test "a folder names its machine and the path there, drive letters included" {
+    for (raw,path) in [("/nodes/$RULE_NODE","/"),("/nodes/$RULE_NODE@settings","/"),("/nodes/$RULE_NODE/work/a","/work/a"),
+        ("/nodes/$RULE_NODE/C:/work","C:/work"),("\\nodes\\$RULE_NODE\\work","/work")] {
+        assert node_folder_parts(raw) == .Some((RULE_NODE.clone(),path.clone()))
+    }
+    for raw in ["/nodes/nothex","/nodes/$RULE_NODE-x/work","/work","/nodes/40A2722866ED/work"] { assert node_folder_parts(raw).is_none() }
+}
+
+test "a path in a body loses its own machine and refuses every other one" {
+    let own = "/nodes/$RULE_NODE/B"
+    assert node_own_path(RULE_NODE,own) == .Some("/B")
+    assert node_own_path(RULE_NODE,"skills/one.md") == .Some("skills/one.md")
+    for bad in ["/nodes/40a2722866ef/B","/nodes","/spaces/x/B"] { assert node_own_path(RULE_NODE,bad).is_none() }
+    let body = std.json.Value.parse("{\"path\":\"$own/a%2Fb\",\"content\":\"$own\"}")?
+    let sent = node_body_own(RULE_NODE,body,["path"]) ?? fail std.NotFound {}
+    assert field_text(sent,"path") == "/B/a%2Fb" && field_text(sent,"content") == own
+    assert node_body_own(RULE_NODE,std.json.Value.parse(r#"{"path":"/nodes/40a2722866ef/B"}"#)?,["path"]).is_none()
+}
+
+test "the answer of a machine carries its key and keeps the cursor" {
+    let page = std.json.Value.parse(r#"{"data":[{"location":{"directory":"/B","project":{"directory":"/B","canonical":"/B","id":"old"}}}],"cursor":{"next":"c"}}"#)?
+    let doc = node_answer(RULE_NODE,page)
+    let location = ((doc.get("data") ?? .Null).at(0) ?? .Null).get("location") ?? .Null
+    assert field_text(location,"directory") == "/nodes/$RULE_NODE/B"
+    assert field_text(doc.get("cursor") ?? .Null,"next") == "c"
+}

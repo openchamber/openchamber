@@ -1,0 +1,277 @@
+namespace ocextwork
+
+pub const WORKFLOW_RUNS_MAX: u64 = 100
+pub const WORKFLOW_AGENTS_MAX: u64 = 100
+pub const WORKFLOW_PHASES_MAX: u64 = 100
+pub const WORKFLOW_ID_MAX: u64 = 1024
+pub const WORKFLOW_NAME_MAX: u64 = 64
+pub const WORKFLOW_DESCRIPTION_MAX: u64 = 500
+pub const WORKFLOW_PHASE_TITLE_MAX: u64 = 120
+
+pub shareable service WorkflowWorld {
+    fn guest(id: str) -> std.json.Value;
+    fn session_directory(session_id: str) -> Option<str>;
+    fn project_id(directory: str) -> Option<str>;
+    fn runs(session_id: str) -> Vec<std.json.Value>;
+    fn enabled() -> bool;
+}
+
+priv struct Refusal {
+    status: u16
+    code: str
+    message: str
+}
+
+priv fn refusal_answer(r: Refusal) -> Answer {
+    answer_json(r.status, error_message_body(r.code.clone(), r.message.clone()))
+}
+
+priv fn workflow_identifier(vopt: Option<std.json.Value>) -> Result<str, str> {
+    let raw = match string_value(vopt) { .Ok(s) => s, .Err(e) => return .Err(e) }
+    let s = occonfig.js_trim(raw)
+    let n = occonfig.js_length(s.clone())
+    if n < 1 || n > WORKFLOW_ID_MAX { return .Err("Invalid identifier") }
+    .Ok(s)
+}
+
+priv fn workflow_plain_text(vopt: Option<std.json.Value>) -> Result<str, str> {
+    let s = match string_value(vopt) { .Ok(s) => s, .Err(e) => return .Err(e) }
+    if occonfig.js_length(s.clone()) < 1 { return .Err("Invalid input") }
+    .Ok(s)
+}
+
+priv struct WorkflowRequest {
+    operation: str
+    storage_id: str
+    session_id: str
+    run_id: str = ""
+    frame_directory: str = ""
+    visible_directory: str = ""
+    runs_offset: u64 = 0
+}
+
+priv fn parse_workflow_request(body: std.json.Value) -> Option<WorkflowRequest> {
+    if !body.is_object() { return .None }
+    let op_raw = match get_field(body.clone(), "operation") { .Some(v) => v, .None => return .None }
+    let op = op_raw.as_str() ?? return .None
+    if op != "list" && op != "open" { return .None }
+    let storage_id = workflow_identifier(get_field(body.clone(), "storageId")).ok()?
+    let session_id = workflow_identifier(get_field(body.clone(), "sessionId")).ok()?
+    if op == "list" {
+        let runs_offset: u64 = if get_field(body.clone(), "runsOffset") is .Some(raw) {
+            let n = int_value(.Some(raw)).ok()?
+            if n < 0.0 { return .None }
+            n.to_u64()
+        } else { 0 }
+        return .Some(WorkflowRequest { operation: "list".clone(), storage_id, session_id, runs_offset })
+    }
+    let run_id = workflow_identifier(get_field(body.clone(), "runId")).ok()?
+    let frame_directory = workflow_plain_text(get_field(body.clone(), "frameDirectory")).ok()?
+    let visible_directory = workflow_plain_text(get_field(body.clone(), "visibleDirectory")).ok()?
+    .Some(WorkflowRequest { operation: "open".clone(), storage_id, session_id, run_id, frame_directory, visible_directory })
+}
+
+priv fn is_under_nodes_root(value: str) -> bool {
+    let normalized = value.replace("\\", "/")
+    normalized == "/nodes" || normalized.starts_with("/nodes/")
+}
+
+priv fn authorize_workflow(guest_id: str, storage_id: str) -> Result<(), Refusal> needs { WorkflowWorld } {
+    let guest = WorkflowWorld.guest(guest_id)
+    if !guest.is_object() || !(occonfig.field(guest.clone(), "storageId").as_str() == .Some(storage_id.clone())) {
+        return .Err(Refusal { status: 404, code: "NOT_FOUND".clone(), message: "That extension installation is not available.".clone() })
+    }
+    let requested = ocext.requested(guest.clone())
+    let grants = ocext.granted(guest.clone())
+    let enabled = !(occonfig.field(guest.clone(), "enabled").as_bool() == .Some(false))
+    if !enabled || !ocext.approved(guest.clone())
+        || !requested.contains("workflows") || !grants.contains("workflows") {
+        return .Err(Refusal { status: 403, code: "NOT_GRANTED".clone(), message: "This extension is not allowed to read workflow runs.".clone() })
+    }
+    .Ok(())
+}
+
+priv fn require_local(directory: str) -> Result<(), Refusal> {
+    if is_under_nodes_root(directory) {
+        return .Err(Refusal { status: 403, code: "UNSUPPORTED".clone(), message: "Extensions cannot read workflow runs on a paired machine.".clone() })
+    }
+    .Ok(())
+}
+
+priv fn array_items(value: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if value.is_array() { for i in 0..value.len() { out.push(value.at(i) ?? .Null) } }
+    out
+}
+
+priv fn nullish(value: std.json.Value) -> std.json.Value {
+    if value.is_null() { .Null } else { value.clone() }
+}
+
+priv fn title_len(value: std.json.Value) -> u64 {
+    match value.as_str() {
+        .Some(s) => occonfig.js_length(s.clone()),
+        .None => 0,
+    }
+}
+
+priv fn run_complete(run: std.json.Value) -> bool {
+    let phases = array_items(occonfig.field(run.clone(), "phases"))
+    let agents = array_items(occonfig.field(run.clone(), "agents"))
+    if agents.len() > WORKFLOW_AGENTS_MAX || phases.len() > WORKFLOW_PHASES_MAX { return false }
+    if title_len(occonfig.field(run.clone(), "currentPhase")) > WORKFLOW_PHASE_TITLE_MAX { return false }
+    for phase in phases {
+        if title_len(phase) > WORKFLOW_PHASE_TITLE_MAX { return false }
+    }
+    for agent in agents {
+        if title_len(occonfig.field(agent, "phase")) > WORKFLOW_PHASE_TITLE_MAX { return false }
+    }
+    true
+}
+
+priv fn projected_agent(agent: std.json.Value, index: u64) -> std.json.Value {
+    let out = std.json.object()
+    out.push("index", std.json.Value.from_u64(index))
+    let phase_raw = occonfig.field(agent.clone(), "phase")
+    match phase_raw.as_str() {
+        .Some(s) => out.push("phase", .Str(js_slice(s.clone(), WORKFLOW_PHASE_TITLE_MAX))),
+        .None => out.push("phase", .Null),
+    }
+    out.push("state", occonfig.field(agent.clone(), "state"))
+    out.push("sessionId", nullish(occonfig.field(agent.clone(), "sessionId")))
+    out.push("startedAt", nullish(occonfig.field(agent.clone(), "startedAt")))
+    out.push("endedAt", nullish(occonfig.field(agent, "endedAt")))
+    out.finish()
+}
+
+priv fn projected_run(run: std.json.Value, session_id: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id", occonfig.field(run.clone(), "id"))
+    out.push("sessionId", .Str(session_id.clone()))
+    out.push("state", occonfig.field(run.clone(), "state"))
+    out.push("attempt", occonfig.field(run.clone(), "attempt"))
+    out.push("createdAt", occonfig.field(run.clone(), "createdAt"))
+    out.push("name", .Str(js_slice(occonfig.text(run.clone(), "name"), WORKFLOW_NAME_MAX)))
+    out.push("description", .Str(js_slice(occonfig.text(run.clone(), "description"), WORKFLOW_DESCRIPTION_MAX)))
+    out.push("startedAt", nullish(occonfig.field(run.clone(), "startedAt")))
+    out.push("endedAt", nullish(occonfig.field(run.clone(), "endedAt")))
+    let current = occonfig.field(run.clone(), "currentPhase")
+    match current.as_str() {
+        .Some(s) => out.push("currentPhase", .Str(js_slice(s.clone(), WORKFLOW_PHASE_TITLE_MAX))),
+        .None => out.push("currentPhase", .Null),
+    }
+    let phases_raw = array_items(occonfig.field(run.clone(), "phases"))
+    let phases: Vec<std.json.Value> = []
+    let phase_limit = std.num.min(phases_raw.len(), WORKFLOW_PHASES_MAX)
+    for i in 0..phase_limit {
+        phases.push(.Str(js_slice((phases_raw[i].as_str() ?? "").clone(), WORKFLOW_PHASE_TITLE_MAX)))
+    }
+    out.push("phases", ocext.list(phases))
+    let agents_raw = array_items(occonfig.field(run.clone(), "agents"))
+    out.push("agentsTotal", std.json.Value.from_u64(agents_raw.len()))
+    let agents: Vec<std.json.Value> = []
+    let agent_limit = std.num.min(agents_raw.len(), WORKFLOW_AGENTS_MAX)
+    for i in 0..agent_limit { agents.push(projected_agent(agents_raw[i].clone(), i)) }
+    out.push("agents", ocext.list(agents))
+    out.finish()
+}
+
+priv fn snapshot_ready(session_id: str, runs: Vec<std.json.Value>, runs_offset: u64) -> std.json.Value {
+    let total = runs.len()
+    let end: u64 = if runs_offset >= total { 0 } else { total - runs_offset }
+    let start: u64 = if end > WORKFLOW_RUNS_MAX { end - WORKFLOW_RUNS_MAX } else { 0 }
+    let page: Vec<std.json.Value> = []
+    for i in start..end { page.push(runs[i].clone()) }
+    let complete = page.len() == runs.len()
+    if complete {
+        for run in page.clone() { if !run_complete(run) { complete = false; break } }
+    }
+    let rows: Vec<std.json.Value> = []
+    for run in page.clone() { rows.push(projected_run(run, session_id.clone())) }
+    let out = std.json.object()
+    out.push("kind", .Str("workflow-runs".clone()))
+    out.push("sessionId", .Str(session_id.clone()))
+    out.push("state", .Str("ready".clone()))
+    out.push("runsTotal", std.json.Value.from_u64(total))
+    out.push("complete", .Bool(complete))
+    out.push("runs", ocext.list(rows))
+    out.finish()
+}
+
+priv fn unavailable_snapshot(session_id: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("kind", .Str("workflow-runs".clone()))
+    out.push("sessionId", .Str(session_id.clone()))
+    out.push("state", .Str("unavailable".clone()))
+    out.push("runs", ocext.list([]))
+    out.push("runsTotal", std.json.Value.from_u64(0))
+    out.push("complete", .Bool(false))
+    out.finish()
+}
+
+priv fn run_workflow(guest_id: str, req: WorkflowRequest) -> Result<std.json.Value, Refusal> needs { WorkflowWorld } {
+    match authorize_workflow(guest_id.clone(), req.storage_id.clone()) {
+        .Ok(_) => {},
+        .Err(r) => return .Err(r),
+    }
+    if !WorkflowWorld.enabled() {
+        if req.operation == "open" {
+            return .Err(Refusal { status: 403, code: "UNSUPPORTED".clone(), message: "Workflows are unavailable.".clone() })
+        }
+        return .Ok(unavailable_snapshot(req.session_id.clone()))
+    }
+    let .Some(directory) = WorkflowWorld.session_directory(req.session_id.clone()) else {
+        return .Err(Refusal { status: 404, code: "NOT_FOUND".clone(), message: "That session is not available.".clone() })
+    }
+    match require_local(directory.clone()) { .Ok(_) => {}, .Err(r) => return .Err(r) }
+    let all_runs = WorkflowWorld.runs(req.session_id.clone())
+    let runs: Vec<std.json.Value> = []
+    for run in all_runs {
+        if occonfig.field(run.clone(), "parentSessionId").as_str() == .Some(req.session_id.clone())
+            && !is_under_nodes_root(occonfig.text(run.clone(), "directory")) {
+            runs.push(run.clone())
+        }
+    }
+    if req.operation == "open" {
+        match require_local(req.frame_directory.clone()) { .Ok(_) => {}, .Err(r) => return .Err(r) }
+        match require_local(req.visible_directory.clone()) { .Ok(_) => {}, .Err(r) => return .Err(r) }
+        let found: Option<std.json.Value> = .None
+        for run in runs { if occonfig.text(run.clone(), "id") == req.run_id { found = .Some(run.clone()); break } }
+        let .Some(run) = found else {
+            return .Err(Refusal { status: 404, code: "NOT_FOUND".clone(), message: "That workflow run is not in this session.".clone() })
+        }
+        let dirs = [occonfig.text(run, "directory"), directory, req.frame_directory.clone(), req.visible_directory.clone()]
+        let projects: Vec<Option<str>> = []
+        for dir in dirs { projects.push(WorkflowWorld.project_id(dir)) }
+        let ok = match projects[0].clone() {
+            .Some(project) => !project.is_empty()
+                && projects[1] == .Some(project.clone())
+                && projects[2] == .Some(project.clone())
+                && projects[3] == .Some(project.clone()),
+            .None => false,
+        }
+        if !ok {
+            return .Err(Refusal { status: 403, code: "HOST_REJECTED".clone(), message: "That workflow run belongs to another project.".clone() })
+        }
+    }
+    match authorize_workflow(guest_id, req.storage_id.clone()) {
+        .Ok(_) => {},
+        .Err(r) => return .Err(r),
+    }
+    if req.operation == "open" {
+        let out = std.json.object()
+        out.push("allowed", .Bool(true))
+        return .Ok(out.finish())
+    }
+    .Ok(snapshot_ready(req.session_id.clone(), runs, req.runs_offset))
+}
+
+pub fn workflow_rows(guest_id: str, body: std.json.Value) -> Answer needs { WorkflowWorld } {
+    let .Some(req) = parse_workflow_request(body) else {
+        return answer_json(400, error_message_body("HOST_REJECTED", "Invalid workflow read."))
+    }
+    match run_workflow(guest_id, req) {
+        .Ok(body_value) => answer_json(200, body_value),
+        .Err(r) => refusal_answer(r),
+    }
+}

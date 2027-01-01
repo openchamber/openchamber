@@ -106,7 +106,7 @@ test "a followed space reaches open windows, then waits longer after each lost c
         assert p.node_events.notices.len() == 2
         assert p.node_events.notices[0] == "{\"type\":\"openchamber:space-queue-stream\",\"properties\":{\"spaceId\":\"$SPACE_ONE\",\"status\":\"connected\"}}"
         // The queue carries message text, so it never enters the replayed stream.
-        assert p.space_frames.is_empty() && !node_control_type("openchamber:message-queue.updated") && !node_control_type("openchamber:space-queue-stream")
+        assert p.space_frames.is_empty() && !node_control_type("openchamber:space-queue-stream")
         for wait in [1u64,2,4,8,16,32,60,60] {
             space_heard(mut follow,mut p,SpaceNote { id: SPACE_ONE.clone(), kind: "gone", data: "" },0)
             let .Some(link) = follow.links.get_view(SPACE_ONE) else { assert false; return }

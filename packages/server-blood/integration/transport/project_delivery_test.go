@@ -3,12 +3,11 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
-	"syscall"
+	"strings"
 	"testing"
 )
 
-func TestProjectDeliveryToLinkedCheckout(t *testing.T) {
+func TestProjectFilesSealedForAnotherMachine(t *testing.T) {
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -21,78 +20,61 @@ func TestProjectDeliveryToLinkedCheckout(t *testing.T) {
 	signer, signing := testPair(t)
 	_, encryption := testPair(t)
 	check(os.WriteFile(profile.Name()+"/"+pushIdentityFile, []byte(`{"signingKey":`+signing+`,"encryptionKey":`+encryption+`}`), 0600))
-	call := func(op, path string, body syncMap) ([]byte, error) {
-		return projectTransfer(int(profile.Fd()), relayFrame{ServerID: relayIdentity(signer), Op: op, Path: path, Body: syncJSON(body)})
-	}
-	proof, err := call("project-key", "", syncMap{})
-	check(err)
-	root := t.TempDir()
-	git := func(args ...string) {
+	call := func(op, path string, body syncMap) string {
 		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = root
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git: %v: %s", err, out)
-		}
-	}
-	const origin = "https://example.invalid/project.git"
-	git("init", "-b", "main")
-	git("remote", "add", "origin", origin)
-	check(os.WriteFile(root+"/.gitignore", []byte(".env\nprivate/\n"), 0600))
-	git("add", ".gitignore")
-	git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "initial")
-	tree, admin := root+"/linked", root+"/.git/worktrees/linked"
-	git("worktree", "add", "-b", "linked", tree)
-	check(os.WriteFile(tree+"/.env", []byte("keep"), 0600))
-	check(os.WriteFile(root+"/.env", []byte("new"), 0600))
-	check(os.Mkdir(root+"/private", 0700))
-	check(os.WriteFile(root+"/private/note", []byte("send"), 0600))
-	stat := func(path string) *syscall.Stat_t {
-		info, err := os.Stat(path)
+		out, err := projectTransfer(int(profile.Fd()), relayFrame{ServerID: relayIdentity(signer), Op: op, Path: path, Body: syncJSON(body)})
 		check(err)
-		return info.Sys().(*syscall.Stat_t)
+		return string(out)
 	}
-	r, w, a := stat(root), stat(tree), stat(admin)
-	src := syncMap{"dev": r.Dev, "inode": r.Ino, "origin": origin, "proof": json.RawMessage(proof), "directory": tree}
-	list, err := call("project-candidates", root, src)
-	check(err)
-	if string(list) != `{"files":[{"path":".env","size":3,"suggested":true},{"path":"private/note","size":4,"suggested":false}],"truncated":false}` {
-		t.Fatalf("wrong ignored files: %s", list)
+	proof := call("project-key", "", syncMap{})
+	root, there, git := t.TempDir(), t.TempDir(), t.TempDir()
+	for name, text := range map[string]string{"/.env": "new", "/private/note": "send", "/meta/HEAD": "ref"} {
+		check(os.MkdirAll(root+name[:strings.LastIndex(name, "/")], 0700))
+		check(os.WriteFile(root+name, []byte(text), 0600))
 	}
 	check(os.Symlink("../.env", root+"/private/link"))
-	src["files"] = []string{"private/link"}
-	if _, err := call("project-seal", root, src); err == nil {
-		t.Fatal("sent a symlink")
-	}
-	src["files"] = []string{"private/note", ".env"}
-	wire, err := call("project-seal", root, src)
-	check(err)
-	dst := syncMap{"dev": r.Dev, "inode": r.Ino}
-	check(json.Unmarshal(wire, &dst))
-	folder := syncMap{"directory": tree, "dev": w.Dev, "inode": w.Ino, "admin": admin, "adminDev": a.Dev, "adminInode": a.Ino}
-	for _, pins := range [][]syncMap{nil, {folder}} {
-		dst["folders"] = pins
-		if pins != nil {
-			check(os.Rename(admin+"/gitdir", admin+"/detached"))
-		}
-		if _, err := call("project-copy", root, dst); err == nil {
-			t.Fatal("wrote to an unconfirmed checkout")
-		}
-		if _, err := os.Stat(tree + "/private"); !os.IsNotExist(err) {
-			t.Fatal("created a directory before validating the checkout")
+	check(os.Link(root+"/.env", root+"/private/twin"))
+	check(os.Symlink("private", root+"/away"))
+	check(os.WriteFile(root+"/big", make([]byte, 1<<20+1), 0600))
+	for name, reason := range map[string]string{"private/link": "path", "away/note": "path", "../x": "path", "meta/HEAD": "path",
+		"gone": "missing", "no/such": "missing", "private": "missing", "private/twin": "missing", "big": "missing"} {
+		got := call("project-take", root, syncMap{"files": []string{"private/note", name}, "excluded": []string{root + "/meta"}})
+		if got != `{"failed":1,"reason":"`+reason+`"}` {
+			t.Fatalf("%s: %s", name, got)
 		}
 	}
-	check(os.Rename(admin+"/detached", admin+"/gitdir"))
-	receipt, err := call("project-copy", root, dst)
-	check(err)
-	if string(receipt) != `{"kept":[".env"],"written":["private/note"]}` {
-		t.Fatalf("wrong receipt: %s", receipt)
+	check(os.Remove(root + "/private/twin"))
+	files := []string{"private/note", ".env"}
+	if got := call("project-take", root, syncMap{"files": files}); got != `{}` {
+		t.Fatalf("refused files that can go: %s", got)
 	}
-	for path, want := range map[string]string{"/.env": "keep", "/private/note": "send"} {
-		data, err := os.ReadFile(tree + path)
+	var wire struct{ Sealed string }
+	check(json.Unmarshal([]byte(call("project-take", root, syncMap{"files": files, "directory": there, "proof": json.RawMessage(proof)})), &wire))
+	plain := call("project-unseal", "", syncMap{"sealed": wire.Sealed})
+	if !strings.Contains(plain, there) || strings.Contains(wire.Sealed, there) {
+		t.Fatal("the envelope does not hold the files")
+	}
+	wire.Sealed = wire.Sealed[:len(wire.Sealed)-4] + "AAAA"
+	if _, err := projectTransfer(int(profile.Fd()), relayFrame{ServerID: relayIdentity(signer), Op: "project-unseal", Body: syncJSON(syncMap{"sealed": wire.Sealed})}); err == nil {
+		t.Fatal("opened a changed envelope")
+	}
+	var payload syncMap
+	check(json.Unmarshal([]byte(plain), &payload))
+	payload["git"] = syncMap{"dir": git, "common": git, "prefix": "apps/web"}
+	check(os.WriteFile(there+"/.env", []byte("keep"), 0600))
+	if got := call("project-write", there, payload); got != `{"written":["private/note"],"kept":[".env"]}` {
+		t.Fatalf("wrong receipt: %s", got)
+	}
+	for name, want := range map[string]string{there + "/.env": "keep", there + "/private/note": "send",
+		git + "/openchamber-carried-files.json": `["apps/web/.env","apps/web/private/note"]`} {
+		data, err := os.ReadFile(name)
 		check(err)
 		if string(data) != want {
-			t.Fatalf("wrong file at %s", path)
+			t.Fatalf("wrong file %s: %s", name, data)
 		}
+	}
+	payload["git"] = syncMap{"dir": git, "common": git, "refused": ".env"}
+	if got := call("project-write", there, payload); !strings.Contains(got, "path_not_ignored") {
+		t.Fatalf("wrote a file Git keeps: %s", got)
 	}
 }

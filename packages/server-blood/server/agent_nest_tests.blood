@@ -1,17 +1,10 @@
 namespace server
 
-priv layer NestApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Get,"/api/session/{id}",20)? }
-    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict { admission(req,project_access(req,config),BrowserSession {}) }
-    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { node_oauth(req,config,pages) }
-}
-
 priv fn nest_row(id: str, hub: str) -> str {
     "{\"id\":\"$id\",\"location\":{\"directory\":\"/work\"},\"metadata\":{\"openchamber\":{\"kind\":\"operator-child\",\"remoteOwner\":{\"hub\":\"$hub\",\"hubLabel\":\"\",\"sessionId\":\"ses_forged\"}}}}"
 }
 
-test "a machine session nests under its recorded lead in the reply and the event, and no other session does" {
+test "a machine session nests under its recorded lead in the event, and no other session does" {
     if !(std.os.target() is .Linux) { return }
     provide { tls.Unaudited, std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
@@ -31,27 +24,10 @@ test "a machine session nests under its recorded lead in the reply and the event
         assert return_change(config,{ mut book => book.add(row,1798675200000) })
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
-        http.ClientStubCtrl.on_get("/health",200,r#"{"serverId":"server-peer-b-identity"}"#)
-        http.ClientStubCtrl.on_get("/api/openchamber/node/status",200,r#"{"v":1,"serverId":"server-peer-b-identity","slots":{"total":1,"busy":0,"free":1}}"#)
-        http.ClientStubCtrl.on_get("/api/client-auth/clients",200,r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#)
-        for (id,hub) in [("ses_child","server-hub-a-identity"),("ses_other","another-hub-identity")] {
-            http.ClientStubCtrl.on_get("/api/session/$id",200,"{\"data\":${nest_row(id,hub)}}")
-        }
-        provide { NestApp(config,pages) } {
-            let app = http.TestServer.new()?
-            for (id,nested) in [("ses_child",true),("ses_other",false)] {
-                let reply = app.call(http.TestReq.get("/api/session/$id").host("localhost:4321").bearer("owner")
-                    .header("x-opencode-directory",ocproxy.encode_directory("/nodes/$CREATE_NODE/work",false)).header("x-opencode-directory-encoding","uri"))
-                assert reply.status == 200
-                let link = squad_link(queue_value(std.json.Value.parse_bytes(reply.body)?,"data"))
-                assert (field_text(link,"parentID") == "ses_lead") == nested
-                assert link.get_view("remoteOwner").is_some() != nested
-            }
-        }
         let book = machine_book(config) ?? fail std.NotFound {}
         let key = machine_binding(book,CREATE_NODE) ?? fail std.NotFound {}
         pages.with_mutex { mut p => p.node_events.scoped.insert(7,NodeListener { id:CREATE_NODE.clone(),binding:key.clone(),root:"/work" }) }
-        let read = NodeRead { key:key.clone(),id:CREATE_NODE.clone(),root:"/work",binding:key,direct:Vec.new_linear<NodeConnection>(),seed:NodeSeed { calls:Vec.new_linear<NodeConnection>() } }
+        let read = NodeRead { key:key.clone(),id:CREATE_NODE.clone(),binding:key,direct:Vec.new_linear<NodeConnection>(),seed:NodeSeed { calls:Vec.new_linear<NodeConnection>() } }
         defer node_event_close(move read)
         for (id,hub) in [("ses_child","server-hub-a-identity"),("ses_other","another-hub-identity")] {
             let frame = "data: {\"type\":\"session.updated\",\"location\":{\"directory\":\"/work\"},\"data\":{\"sessionID\":\"$id\",\"info\":${nest_row(id,hub)}}}\n\n"

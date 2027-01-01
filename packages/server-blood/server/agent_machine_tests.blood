@@ -64,7 +64,7 @@ test "one saved approval fills a new squad and two different sets do not" {
 test "a session tool call runs here or on the named machine and reports where" {
     if !(std.os.target() is .Linux) { return }
     provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, ocsatellite.Native, NoGuestWait, ocpairing.Native, IndexProcess, ocrepo.Native, FetchNative,
-        ModelCollation, MoveWriters, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files, HandlerTicket, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        ModelCollation, MoveWriters, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files, HandlerTicket, http.Client.Stub(http.ClientStubConfig.empty()) } { {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-place")? }
@@ -78,7 +78,7 @@ test "a session tool call runs here or on the named machine and reports where" {
         let folder = std.r#test.TempDir.with_prefix("place-project")?
         defer folder.close_quiet()
         let root = std.sys.Fs.resolve(folder.path())?
-        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,upstream_auth:"Basic fixture",managed:true,server_id:"server-hub-a-identity",
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,upstream_auth:"Basic fixture",managed:true,server_id:"server-hub-a-identity", machine_stub:5001,
             profile:profile(path,root),automation_root:fork_root(root),options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
         create_book(path,r#"{"kind":"direct","url":"http://127.0.0.1:5001"}"#)?
         let pages = std.sync.Shared.new_mutex(pages_new())
@@ -92,7 +92,7 @@ test "a session tool call runs here or on the named machine and reports where" {
         defer { let _ = transfer.into_inner() }
         let caps = r#""capabilities":["node.agent-tools.v1"]"#
         http.ClientStubCtrl.on_get("/health",200,r#"{"serverId":"server-peer-b-identity"}"#)
-        http.ClientStubCtrl.on_get("/api/openchamber/node/status",200,"{\"v\":1,\"serverId\":\"server-peer-b-identity\",\"slots\":{\"total\":1,\"busy\":0,\"free\":1},$caps}")
+        http.ClientStubCtrl.on_get("/api/openchamber/node/status",200,"{\"v\":1,\"name\":\"B\",\"version\":\"1.0.0\",\"platform\":\"linux\",\"serverId\":\"server-peer-b-identity\",\"slots\":{\"total\":1,\"busy\":0,\"free\":1},$caps}")
         http.ClientStubCtrl.on_get("/api/client-auth/clients",200,r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#)
         http.ClientStubCtrl.on_post("/api/openchamber/control",200,r#"{"sessionId":"ses_far","directory":"/work","promptDispatched":true}"#)
         for id in ["ses_owner","ses_new"] {
@@ -132,7 +132,7 @@ test "a session tool call runs here or on the named machine and reports where" {
             input:std.json.Value.parse(r#"{"action":"session.create","prompt":"x","target":{"kind":"node","node":"B"}}"#)? }
         let off = local_team_action(config,call,pages,queue,quota,transfer)
         if !off.body.contains("Agents are turned off for B.") { std.test.fail_msg(off.body) }
-    }
+    } }
 }
 
 // Runs the plugin source Core loads. A schema that dropped target, or a frame

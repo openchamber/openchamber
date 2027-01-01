@@ -200,10 +200,13 @@ priv fn push_clear_body(tags: Vec<str>, badge: std.json.Value) -> std.json.Value
 }
 
 // Viewing a chat also clears its subagents' notices. Sending a message does not.
-priv fn push_clear_queue(mut q: QueueOwner, id: str, viewed: bool = false) -> bool {
+priv fn push_clear_queue(mut q: QueueOwner, id: str, viewed: bool = false) -> bool needs { std.sys.Clock } {
     if q.stopped { return false }
     local_share_read(mut q.agent.shared,id)
     notice_cleared(mut q,id)
+    let _ = q.agent.via.opened.shift_remove(id)
+    q.agent.via.opened.insert(id.clone(),machine_time())
+    notice_keep(mut q.agent.via.opened,NOTICE_MEMORY)
     q.push_badges.clear()
     if q.push_jobs.len() >= 128 { return false }
     q.push_jobs.push(PushJob { session: id.clone(), kind: "read", event: if viewed { "view" } else { "" } })

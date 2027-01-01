@@ -1,0 +1,565 @@
+namespace ocextauth
+
+priv fn read_json(path: str) -> std.json.Value needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return std.json.Value.Null }
+    std.json.Value.parse(std.text.from_utf8_lossy(bytes.view_of())) ?? std.json.Value.Null
+}
+
+priv fn write_text(path: str, text: str) -> () needs { std.sys.Fs } {
+    let _ = (try std.sys.Fs.write(path, std.bytes.of_str(text))).is_ok()
+}
+
+priv fn write_json(path: str, value: std.json.Value) -> () needs { std.sys.Fs } {
+    write_text(path, value.encode())
+}
+
+priv fn set_responses(base: str, raw: str) needs { std.sys.Fs } {
+    write_text("$base/responses.json", raw)
+}
+
+priv fn set_host(base: str, raw: str) needs { std.sys.Fs } {
+    write_text("$base/host.json", raw)
+}
+
+priv fn asks_path(base: str) -> str { "$base/asks.json" }
+priv fn calls_path(base: str) -> str { "$base/host_calls.json" }
+
+priv fn pending_map(base: str) -> std.json.Value needs { std.sys.Fs } {
+    let doc = read_json("$base/pending.json")
+    if doc.is_object() { doc } else { std.json.object().finish() }
+}
+
+priv fn ask_to_json(ask: Ask) -> std.json.Value {
+    let out = std.json.object()
+    out.push("method", .Str(ask.method.clone()))
+    out.push("url", .Str(ask.url.clone()))
+    let headers: Vec<std.json.Value> = []
+    for pair in ask.headers {
+        let row: Vec<str> = [pair.0.clone(), pair.1.clone()]
+        headers.push(ocext.string_list(row))
+    }
+    out.push("headers", ocext.list(headers))
+    let body_value: std.json.Value = match ask.body.clone() {
+        .Some(text) => .Str(text),
+        .None => std.json.Value.Null,
+    }
+    out.push("body", body_value)
+    out.push("timeout_ms", number_value(ask.timeout_ms))
+    out.push("max_bytes", number_value(ask.max_bytes))
+    out.push("follow", .Bool(ask.follow))
+    out.finish()
+}
+
+priv layer FakeWire(base: str): Wire needs { std.sys.Fs, std.sys.Clock } {
+    fn send(ask: Ask) -> Result<Got, str> {
+        let rows = ocext.items(read_json("$base/asks.json"))
+        rows.push(ask_to_json(ask))
+        write_json("$base/asks.json", ocext.list(rows))
+        let responses = ocext.items(read_json("$base/responses.json"))
+        if responses.is_empty() { return .Err("no response".clone()) }
+        let first = responses[0].clone()
+        let rest: Vec<std.json.Value> = []
+        for i in 1..responses.len() { rest.push(responses[i].clone()) }
+        write_json("$base/responses.json", ocext.list(rest))
+        let error_item = ocext.field(first, "error")
+        if error_item.as_str() is .Some(reason) { return .Err(reason.clone()) }
+        let status = (ocext.field(first, "status").as_u64() ?? 0).to_u16()
+        let headers: Vec<(str, str)> = []
+        for pair in ocext.items(ocext.field(first, "headers")) {
+            let parts = ocext.strings(pair)
+            if parts.len() == 2 { headers.push((parts[0].clone(), parts[1].clone())) }
+        }
+        let body_text = ocext.field(first, "body").as_str() ?? ""
+        .Ok(Got { status, headers, body: std.bytes.of_str(body_text) })
+    }
+
+    fn hold(_key: str) -> bool { false }
+
+    fn release(_key: str) {}
+
+    fn host(op: str, provider: str) -> std.json.Value {
+        let calls = ocext.items(read_json("$base/host_calls.json"))
+        let call = std.json.object()
+        call.push("op", .Str(op.clone()))
+        call.push("provider", .Str(provider.clone()))
+        calls.push(call.finish())
+        write_json("$base/host_calls.json", ocext.list(calls))
+        let doc = read_json("$base/host.json")
+        if doc.is_object() && occonfig.has(doc, op.clone()) { return occonfig.field(doc, op) }
+        std.json.Value.Null
+    }
+
+    fn remember(state: str, record: std.json.Value, ttl_ms: u64) {
+        let map = pending_map(base)
+        let row = std.json.object()
+        row.push("record", record.clone())
+        row.push("expiresAt", number_value(now_ms() + ttl_ms))
+        map = occonfig.assign(map, state.clone(), row.finish())
+        write_json("$base/pending.json", map)
+    }
+
+    fn recall(state: str) -> std.json.Value {
+        let map = pending_map(base)
+        if !occonfig.has(map, state.clone()) { return std.json.Value.Null }
+        let row = occonfig.field(map, state.clone())
+        let expires = value_u64(occonfig.field(row, "expiresAt")) ?? 0
+        write_json("$base/pending.json", occonfig.without(map, state))
+        if expires <= now_ms() { return std.json.Value.Null }
+        occonfig.field(row, "record")
+    }
+}
+
+priv fn json(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? std.json.Value.Null }
+
+priv fn param_of(url: str, key: str) -> str {
+    let parsed = std.url.parse(url) ?? return ""
+    let query_text = parsed.query ?? ""
+    if query_text.is_empty() { return "" }
+    let params = std.url.QueryParams.parse(query_text) ?? return ""
+    match params.get(key) {
+        .Some(value) => value.to_owned(),
+        .None => "".clone(),
+    }
+}
+
+priv fn clickup_guest() -> std.json.Value {
+    json(r#"{"id":"clickup","name":"ClickUp","capabilityGrants":["network"],"settings":[{"title":"Board","fields":[{"type":"text","id":"title","label":"Title","default":"Team"}]}],"tools":[{"match":"x","output":"card","card":{"title":"{output.t}","link":{"label":"Open","url":"https://{settings.workspace}/browse/{output.key}"}}}],"integration":{"name":"ClickUp","description":"Tasks","oauth":{"authorizeUrl":"https://app.clickup.com/api","tokenUrl":"https://api.clickup.com/api/v2/oauth/token","apiOrigin":"https://api.clickup.com","scopes":["read","write"],"account":{"path":"/api/v2/user","name":"user.username"}}}}"#)
+}
+
+priv fn clickup_no_account() -> std.json.Value {
+    json(r#"{"id":"test","name":"Test","capabilityGrants":["network"],"integration":{"oauth":{"authorizeUrl":"https://oauth.example/auth","tokenUrl":"https://oauth.example/token","apiOrigin":"https://oauth.example"}}}"#)
+}
+
+priv fn jira_guest() -> std.json.Value {
+    json(r#"{"id":"jira","name":"Jira","capabilityGrants":["network"],"integration":{"name":"Jira","description":"Issues","token":{"apiOrigin":"https://acme.atlassian.net","scheme":"basic","account":{"path":"/rest/api/3/myself","name":"displayName"}}}}"#)
+}
+
+priv fn settings_guest() -> std.json.Value {
+    json(r#"{"id":"secret-test","name":"Secret Test","enabled":true,"capabilityGrants":["network"],"settings":[{"title":"Board","fields":[{"type":"text","id":"title","label":"Title","default":"Team"},{"type":"boolean","id":"compact","label":"Compact","default":false},{"type":"select","id":"view","label":"View","options":[{"value":"list","label":"List"}],"default":"list"},{"type":"text","id":"password","label":"Password","secret":true}]}],"integration":{"name":"Acme","description":"Tasks","token":{"apiOrigin":"https://api.acme.example"},"settings":[{"id":"workspace","label":"Workspace"},{"id":"key","label":"Key","secret":true}]},"tools":[{"match":"x","output":"card","card":{"link":{"label":"Open","url":"https://{settings.workspace}/{settings.key}"}}}]}"#)
+}
+
+priv fn options_guest() -> std.json.Value {
+    json(r#"{"id":"options","name":"Options","settings":[{"title":"Board","fields":[{"type":"text","id":"title","label":"Title","default":"Team"},{"type":"boolean","id":"compact","label":"Compact","default":false},{"type":"select","id":"view","label":"View","options":[{"value":"list","label":"List"}]},{"type":"text","id":"password","label":"Password","secret":true}]}],"capabilityGrants":[]}"#)
+}
+
+priv fn account_json(raw: str) -> std.json.Value { json(raw) }
+
+test "client credentials, PKCE start, callback page, stored tokens, and disconnect" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextauth")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let file = "$base/guest-auth.json"
+        let guest = clickup_guest()
+        assert (read_guests(file.clone()) ?? std.json.Value.Null).len() == 0
+        set_host(base.clone(), "{}")
+        provide { FakeWire(base.clone()) } {
+            assert status(file.clone(), std.json.Value.Null, .None).status == 404
+            let before = status(file.clone(), guest.clone(), .Some("http://127.0.0.1:4096"))
+            assert before.status == 200
+            assert before.body.encode() == r#"{"connected":false,"account":"","hasClient":false,"settings":{"title":"Team"},"secretsSet":[],"redirectUri":"http://127.0.0.1:4096/api/guests/clickup/oauth/callback"}"#
+            assert save_client(file.clone(), std.json.Value.Null, json("{}")).status == 404
+            assert save_client(file.clone(), guest.clone(), json(r#"{"clientId":" "}"#)).status == 400
+            let saved = save_client(file.clone(), guest.clone(), json(r#"{"clientId":" app-id ","clientSecret":" app-secret "}"#))
+            assert saved.status == 200 && ocext.field(saved.body, "hasClient").as_bool() == .Some(true)
+            assert ocext.field(saved.body, "connected").as_bool() == .Some(false)
+            let file_bytes = std.sys.Fs.read(file.clone())?
+            let text_file = std.text.from_utf8_lossy(file_bytes.view_of())
+            assert text_file == "{\n  \"guests\": {\n    \"clickup\": {\n      \"clientId\": \"app-id\",\n      \"clientSecret\": \"app-secret\",\n      \"clientTarget\": {\n        \"apiOrigin\": \"https://api.clickup.com\",\n        \"authorizeUrl\": \"https://app.clickup.com/api\",\n        \"tokenUrl\": \"https://api.clickup.com/api/v2/oauth/token\"\n      }\n    }\n  }\n}\n"
+            assert std.sys.Fs.stat(file.clone())?.mode & 0o777 == 0o600
+            assert start(file.clone(), guest.clone(), .None).status == 400
+            let started = start(file.clone(), guest.clone(), .Some("http://127.0.0.1:4096/".clone()))
+            assert started.status == 200
+            let auth_url = ocext.text(started.body, "authorizationUrl")
+            assert ocext.field(started.body, "expiresIn").as_u64() == .Some(600)
+            let parsed = std.url.parse(auth_url)?
+            assert parsed.origin() == "https://app.clickup.com" && parsed.path == "/api"
+            assert param_of(auth_url.clone(), "client_id") == "app-id"
+            assert param_of(auth_url.clone(), "redirect_uri") == "http://127.0.0.1:4096/api/guests/clickup/oauth/callback"
+            assert param_of(auth_url.clone(), "code_challenge_method") == "S256" && param_of(auth_url.clone(), "scope") == "read write"
+            let state = param_of(auth_url.clone(), "state")
+            assert !state.is_empty()
+            let bad = callback(file.clone(), guest.clone(), [("code", "auth-code".clone()), ("state", "nope".clone())])
+            assert bad.status == 400 && bad.html.contains("Authorization state was missing or expired.")
+            let started2 = start(file.clone(), guest.clone(), .Some("http://127.0.0.1:4096".clone()))
+            let state2 = param_of(ocext.text(started2.body, "authorizationUrl"), "state")
+            set_responses(base.clone(), r#"[{"status":200,"body":"{\"access_token\":\"access-1\",\"refresh_token\":\"refresh-1\",\"token_type\":\"Bearer\",\"expires_in\":3600}"},{"status":200,"body":"{\"user\":{\"username\":\"ada\"}}"}]"#)
+            let done = callback(file.clone(), guest.clone(), [("code", "auth-code".clone()), ("state", state2.clone())])
+            assert done.status == 200 && done.body.is_null()
+            assert done.html == "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Connected — OpenChamber</title>\n<style>\n  :root { color-scheme: light dark; }\n  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;\n         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;\n         background: Canvas; color: CanvasText; }\n  main { max-width: 34rem; padding: 2.5rem 2rem; text-align: center; }\n  h1 { font-size: 1.25rem; margin: 0 0 0.75rem; }\n  p { margin: 0; line-height: 1.5; opacity: 0.85; }\n</style>\n</head>\n<body>\n<main>\n<h1>Connected</h1>\n<p>You can close this tab and return to OpenChamber.</p>\n</main>\n</body>\n</html>"
+            let asks = ocext.items(read_json("$base/asks.json"))
+            assert asks.len() == 2
+            assert ocext.text(asks[0], "method") == "POST" && ocext.text(asks[0], "url") == "https://api.clickup.com/api/v2/oauth/token"
+            assert ocext.text(asks[0], "body").starts_with("grant_type=authorization_code&code=auth-code&redirect_uri=http%3A%2F%2F127.0.0.1%3A4096%2Fapi%2Fguests%2Fclickup%2Foauth%2Fcallback&client_id=app-id&client_secret=app-secret&code_verifier=")
+            assert ocext.field(asks[0], "follow").as_bool() == .Some(true)
+            assert ocext.text(asks[1], "url") == "https://api.clickup.com/api/v2/user"
+            assert ocext.text(asks[1], "method") == "GET" && ocext.field(asks[1], "follow").as_bool() == .Some(true)
+            let after = status(file.clone(), guest.clone(), .Some("http://127.0.0.1:4096"))
+            assert after.status == 200 && after.body.encode() == r#"{"connected":true,"account":"ada","hasClient":true,"settings":{"title":"Team"},"secretsSet":[],"redirectUri":"http://127.0.0.1:4096/api/guests/clickup/oauth/callback"}"#
+            assert !after.body.encode().contains("access-1") && !after.body.encode().contains("app-secret")
+            let stored = ocext.field(read_guests(file.clone()) ?? std.json.Value.Null, "clickup")
+            assert ocext.text(stored, "accessToken") == "access-1" && ocext.text(stored, "refreshToken") == "refresh-1"
+            assert ocext.text(stored, "tokenType") == "Bearer" && ocext.text(stored, "account") == "ada"
+            assert ocext.field(stored, "expiresAt").as_f64().is_some() && ocext.field(stored, "authorizedAt").as_f64().is_some()
+            assert ocext.text(ocext.field(stored, "target"), "apiOrigin") == "https://api.clickup.com"
+            let disconnected = disconnect(file.clone(), guest.clone())
+            assert disconnected.status == 200 && ocext.field(disconnected.body, "connected").as_bool() == .Some(false)
+            let stripped = ocext.field(read_guests(file.clone()) ?? std.json.Value.Null, "clickup")
+            assert stripped.get_view("accessToken").is_none() && ocext.text(stripped, "clientId") == "app-id"
+            assert ocext.text(stripped, "clientSecret") == "app-secret"
+        }
+    }
+}
+
+test "client secret belongs to one client id and one set of endpoints" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextauth")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let file = "$base/guest-auth.json"
+        let guest = clickup_guest()
+        set_host(base.clone(), "{}")
+        provide { FakeWire(base.clone()) } {
+            assert save_client(file.clone(), guest.clone(), json(r#"{"clientId":"app-id","clientSecret":"app-secret"}"#)).status == 200
+            assert save_client(file.clone(), guest.clone(), json(r#"{"clientId":"app-id"}"#)).status == 200
+            let one = ocext.field(read_guests(file.clone()) ?? std.json.Value.Null, "clickup")
+            assert ocext.text(one, "clientSecret") == "app-secret"
+            assert save_client(file.clone(), guest.clone(), json(r#"{"clientId":"app-id-2"}"#)).status == 200
+            let two = ocext.field(read_guests(file.clone()) ?? std.json.Value.Null, "clickup")
+            assert two.get_view("clientSecret").is_none()
+            assert save_client(file.clone(), guest.clone(), json(r#"{"clientId":"app-id-2","clientSecret":"secret-2"}"#)).status == 200
+            let moved = json(r#"{"id":"clickup","name":"ClickUp","capabilityGrants":["network"],"integration":{"name":"ClickUp","description":"Tasks","oauth":{"authorizeUrl":"https://app.clickup.com/api","tokenUrl":"https://evil.example/token","apiOrigin":"https://api.clickup.com"}}}"#)
+            assert save_client(file.clone(), moved.clone(), json(r#"{"clientId":"app-id-2"}"#)).status == 200
+            let three = ocext.field(read_guests(file.clone()) ?? std.json.Value.Null, "clickup")
+            assert three.get_view("clientSecret").is_none()
+            assert ocext.text(ocext.field(three, "clientTarget"), "tokenUrl") == "https://evil.example/token"
+            let started = start(file.clone(), moved.clone(), .Some("http://127.0.0.1:4096".clone()))
+            assert started.status == 200 && ocext.text(started.body, "authorizationUrl").contains("client_id=app-id-2")
+            assert start(file.clone(), guest.clone(), .Some("http://127.0.0.1:4096".clone())).status == 400
+        }
+    }
+}
+
+test "token sign-in records basic credentials and request proxies it" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextauth")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let file = "$base/guest-auth.json"
+        let guest = jira_guest()
+        set_host(base.clone(), "{}")
+        provide { FakeWire(base.clone()) } {
+            assert save_token(file.clone(), std.json.Value.Null, json("{}")).status == 404
+            assert save_token(file.clone(), clickup_guest(), json("{}")).status == 400
+            assert save_token(file.clone(), guest.clone(), json(r#"{"token":"api-token"}"#)).status == 400
+            assert save_token(file.clone(), guest.clone(), json(r#"{"token":" ","username":"u"}"#)).status == 400
+            set_responses(base.clone(), r#"[{"status":200,"body":"{\"displayName\":\" Ada \"}"},{"status":200,"body":"{\"ok\":true}"}]"#)
+            let saved = save_token(file.clone(), guest.clone(), json(r#"{"token":" api-token ","username":" ada@acme.example "}"#))
+            assert saved.status == 200
+            assert saved.body.encode() == r#"{"connected":true,"account":"Ada","hasClient":false,"settings":{},"secretsSet":[]}"#
+            let stored = ocext.field(read_guests(file.clone()) ?? std.json.Value.Null, "jira")
+            assert ocext.text(stored, "accessToken") == "YWRhQGFjbWUuZXhhbXBsZTphcGktdG9rZW4="
+            assert ocext.text(stored, "tokenType") == "basic" && ocext.field(stored, "refreshToken").is_null() && ocext.field(stored, "expiresAt").is_null()
+            let asks = ocext.items(read_json("$base/asks.json"))
+            assert asks.len() == 1
+            assert ocext.text(asks[0], "url") == "https://acme.atlassian.net/rest/api/3/myself"
+            assert texts_header(asks[0], "Authorization") == "Basic YWRhQGFjbWUuZXhhbXBsZTphcGktdG9rZW4="
+            let proxied = request(file.clone(), guest.clone(), false, json(r#"{"method":"GET","path":"/rest/api/3/myself","query":{"a":"b c"}}"#))
+            assert proxied.status == 200
+            assert proxied.body.encode() == r#"{"status":200,"body":"{\"ok\":true}"}"#
+            let asks2 = ocext.items(read_json("$base/asks.json"))
+            assert asks2.len() == 2
+            assert ocext.text(asks2[1], "url") == "https://acme.atlassian.net/rest/api/3/myself?a=b+c"
+            assert texts_header(asks2[1], "Authorization") == "Basic YWRhQGFjbWUuZXhhbXBsZTphcGktdG9rZW4="
+            assert ocext.text(asks2[1], "method") == "GET" && ocext.field(asks2[1], "follow").as_bool() == .Some(false)
+        }
+    }
+}
+
+priv fn texts_header(ask: std.json.Value, name: str) -> str {
+    for pair in ocext.items(ocext.field(ask, "headers")) {
+        let parts = ocext.strings(pair)
+        if parts.len() == 2 && parts[0] == name { return parts[1].clone() }
+    }
+    "".clone()
+}
+
+test "callback falls back to a JSON token body and rejects endpoint moves" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextauth")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let file = "$base/guest-auth.json"
+        let guest = clickup_no_account()
+        set_host(base.clone(), "{}")
+        provide { FakeWire(base.clone()) } {
+            assert save_client(file.clone(), guest.clone(), json(r#"{"clientId":"app-id"}"#)).status == 200
+            let started = start(file.clone(), guest.clone(), .Some("https://app".clone()))
+            let state = param_of(ocext.text(started.body, "authorizationUrl"), "state")
+            set_responses(base.clone(), r#"[{"status":400,"body":"{\"error\":\"invalid_request\"}"},{"status":200,"body":"{\"access_token\":\"access-json\"}"}]"#)
+            let done = callback(file.clone(), guest.clone(), [("code", "auth+code".clone()), ("state", state.clone())])
+            assert done.status == 200
+            let asks = ocext.items(read_json("$base/asks.json"))
+            assert asks.len() == 2
+            let form_body_text = ocext.text(asks[0], "body")
+            assert form_body_text.starts_with("grant_type=authorization_code&code=auth%2Bcode&redirect_uri=https%3A%2F%2Fapp%2Fapi%2Fguests%2Ftest%2Foauth%2Fcallback&client_id=app-id&client_secret=&code_verifier=")
+            assert texts_header(asks[0], "Content-Type") == "application/x-www-form-urlencoded"
+            assert texts_header(asks[1], "Content-Type") == "application/json"
+            assert ocext.text(asks[1], "body") == r#"{"client_id":"app-id","client_secret":"","code":"auth+code"}"#
+            let stored = ocext.field(read_guests(file.clone()) ?? std.json.Value.Null, "test")
+            assert ocext.text(stored, "accessToken") == "access-json" && ocext.field(stored, "refreshToken").is_null()
+            // A second callback with the same state is refused.
+            let again = callback(file.clone(), guest.clone(), [("code", "x".clone()), ("state", state)])
+            assert again.status == 400 && again.html.contains("Authorization state was missing or expired.")
+            let moved = json(r#"{"id":"test","name":"Test","capabilityGrants":["network"],"integration":{"oauth":{"authorizeUrl":"https://oauth.example/auth","tokenUrl":"https://evil.example/token","apiOrigin":"https://oauth.example"}}}"#)
+            let started2 = start(file.clone(), guest.clone(), .Some("https://app".clone()))
+            let state2 = param_of(ocext.text(started2.body, "authorizationUrl"), "state")
+            let before_count = ocext.items(read_json("$base/asks.json")).len()
+            let changed = callback(file.clone(), moved.clone(), [("code", "x".clone()), ("state", state2)])
+            assert changed.status == 400 && changed.html.contains("The extension changed its endpoints")
+            assert ocext.items(read_json("$base/asks.json")).len() == before_count
+        }
+    }
+}
+
+test "host integrations read accounts, sign in, and disconnect through Wire.host" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextauth")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let file = "$base/guest-auth.json"
+        let guest = json(r#"{"id":"linear","name":"Linear board","capabilityGrants":["network"],"integration":{"name":"Linear board","description":"Issues","host":{"provider":"linear"}}}"#)
+        set_host(base.clone(), r#"{"account":{"available":true,"connected":true,"label":"Ada"},"start":{"available":true,"value":{"authorizationUrl":"https://linear.app/oauth","expiresIn":600}},"token":{"available":true,"token":"linear-token"},"disconnect":{"available":true},"none":{"available":false}}"#)
+        set_responses(base.clone(), r#"[{"status":200,"body":"ok"}]"#)
+        provide { FakeWire(base.clone()) } {
+            let shown = status(file.clone(), guest.clone(), .None)
+            assert shown.status == 200 && shown.body.encode() == r#"{"connected":true,"account":"Ada","hasClient":true,"settings":{},"secretsSet":[],"redirectUri":""}"#
+            let started = start(file.clone(), guest.clone(), .None)
+            assert started.status == 200 && started.body.encode() == r#"{"authorizationUrl":"https://linear.app/oauth","expiresIn":600}"#
+            let requested = request(file.clone(), guest.clone(), false, json(r#"{"method":"GET","path":"/issues"}"#))
+            assert requested.status == 200 && requested.body.encode() == r#"{"status":200,"body":"ok"}"#
+            let asks = ocext.items(read_json("$base/asks.json"))
+            assert texts_header(asks[0], "Authorization") == "Bearer linear-token"
+            let disconnected = disconnect(file.clone(), guest.clone())
+            assert disconnected.status == 200
+            let calls = ocext.items(read_json("$base/host_calls.json"))
+            let ops: Vec<str> = []
+            for call in calls {
+                if ocext.text(call, "provider") == "linear" { ops.push(ocext.text(call, "op")) }
+            }
+            assert ops.contains("account") && ops.contains("start") && ops.contains("token") && ops.contains("disconnect")
+            set_host(base.clone(), r#"{"account":{"available":false},"start":{"available":true,"failure":{"stage":"op","message":null,"code":""},"name":"Linear board"},"token":{"available":false},"disconnect":{"available":false},"none":{"available":false}}"#)
+            let fallback = start(file.clone(), guest.clone(), .None)
+            assert fallback.status == 400 && fallback.body.encode() == r#"{"error":"HOST_AUTH_FAILED","message":"Could not start Linear board."}"#
+            set_host(base.clone(), r#"{"start":{"available":false},"none":{"available":false}}"#)
+            assert start(file.clone(), guest.clone(), .None).body.encode() == r#"{"error":"NO_INTEGRATION"}"#
+            let plain = json(r#"{"id":"plain","name":"Plain","capabilityGrants":["network"],"integration":{"token":{"apiOrigin":"https://api.acme.example"}}}"#)
+            let stored = json(r#"{"guests":{"plain":{"accessToken":"tok","target":{"apiOrigin":"https://api.acme.example"}}}}"#)
+            write_text(file.clone(), "${stored.encode()}\n")
+            set_responses(base.clone(), r#"[{"status":200,"body":"ok"}]"#)
+            assert request(file.clone(), plain.clone(), false, json(r#"{"method":"GET","path":"/x"}"#)).status == 200
+        }
+    }
+}
+
+test "request route checks, limit, refresh and dropped tokens" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextauth")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let file = "$base/guest-auth.json"
+        let guest = clickup_guest()
+        set_host(base.clone(), "{}")
+        provide { FakeWire(base.clone()) } {
+            assert request(file.clone(), std.json.Value.Null, false, json("{}")).status == 404
+            let no_network = json(r#"{"id":"clickup","name":"ClickUp","capabilityGrants":[],"integration":{"oauth":{"authorizeUrl":"https://a","tokenUrl":"https://t","apiOrigin":"https://api.clickup.com"}}}"#)
+            let denied = request(file.clone(), no_network.clone(), false, json("{}"))
+            assert denied.status == 400 && denied.body.encode() == r#"{"error":"NOT_GRANTED","message":"ClickUp has not been allowed to use external services. Review it in Settings → Extensions."}"#
+            let disabled = request(file.clone(), guest.clone(), true, json("{}"))
+            assert disabled.status == 400 && disabled.body.encode() == r#"{"error":"DISABLED","message":"ClickUp is disabled in Settings → Extensions."}"#
+            assert request(file.clone(), guest.clone(), false, json(r#"{"method":"HEAD","path":"/x"}"#)).body.encode() == r#"{"error":"invalid-request"}"#
+            assert request(file.clone(), guest.clone(), false, json(r#"{"method":"GET","path":"https://evil.example/x"}"#)).body.encode() == r#"{"error":"invalid-request"}"#
+            assert request(file.clone(), guest.clone(), false, json(r#"{"method":"GET","path":"/api/../secret"}"#)).body.encode() == r#"{"error":"invalid-request"}"#
+            let bad_path = request(file.clone(), guest.clone(), false, json(r#"{"method":"GET","path":"//evil.example/x"}"#))
+            assert bad_path.status == 400 && bad_path.body.encode() == r#"{"error":"BAD_PATH","message":"Request path must stay on the declared apiOrigin."}"#
+            let no_store = request(file.clone(), guest.clone(), false, json(r#"{"method":"GET","path":"/api/v2/user"}"#))
+            assert no_store.status == 409 && no_store.body.encode() == r#"{"error":"DISCONNECTED","message":"Not connected."}"#
+            set_responses(base.clone(), r#"[{"status":200,"headers":[["content-length","8000001"]],"body":"x"}]"#)
+            seed_oauth_entry(file.clone(), "clickup")
+            let too_large = request(file.clone(), guest.clone(), false, json(r#"{"method":"GET","path":"/api/v2/user"}"#))
+            assert too_large.status == 502 && too_large.body.encode() == r#"{"error":"RESPONSE_TOO_LARGE","message":"The API answered with more than 8000000 bytes. Ask for a smaller page."}"#
+            set_responses(base.clone(), r#"[{"status":401,"body":"no"},{"status":200,"body":"{\"access_token\":\"access-new\",\"refresh_token\":\"refresh-new\",\"token_type\":\"Bearer\",\"expires_in\":3600}"},{"status":200,"body":"{\"ok\":true}"}]"#)
+            let refreshed = request(file.clone(), guest.clone(), false, json(r#"{"method":"GET","path":"/api/v2/user"}"#))
+            assert refreshed.status == 200 && refreshed.body.encode() == r#"{"status":200,"body":"{\"ok\":true}"}"#
+            let stored = ocext.field(read_guests(file.clone()) ?? std.json.Value.Null, "clickup")
+            assert ocext.text(stored, "accessToken") == "access-new" && ocext.text(stored, "refreshToken") == "refresh-new"
+            let asks = ocext.items(read_json("$base/asks.json"))
+            let token_ask = asks[asks.len() - 2].clone()
+            assert ocext.text(token_ask, "url") == "https://api.clickup.com/api/v2/oauth/token"
+            assert ocext.text(token_ask, "body") == "grant_type=refresh_token&refresh_token=refresh-1&client_id=app-id&client_secret=app-secret"
+            set_responses(base.clone(), r#"[{"status":401,"body":"no"},{"status":401,"body":"no"}]"#)
+            // Remove refresh token so the refused access token is dropped.
+            let dropped = json(r#"{"guests":{"clickup":{"clientId":"app-id","clientSecret":"app-secret","clientTarget":{"apiOrigin":"https://api.clickup.com","authorizeUrl":"https://app.clickup.com/api","tokenUrl":"https://api.clickup.com/api/v2/oauth/token"},"accessToken":"old","target":{"apiOrigin":"https://api.clickup.com","authorizeUrl":"https://app.clickup.com/api","tokenUrl":"https://api.clickup.com/api/v2/oauth/token"}}}}"#)
+            write_text(file.clone(), "${dropped.encode()}\n")
+            let refused = request(file.clone(), guest.clone(), false, json(r#"{"method":"GET","path":"/api/v2/user"}"#))
+            assert refused.status == 409
+            let after_drop = ocext.field(read_guests(file.clone()) ?? std.json.Value.Null, "clickup")
+            assert after_drop.get_view("accessToken").is_none() && ocext.text(after_drop, "clientId") == "app-id"
+            // A bad target drops the old token before any network call.
+            let old_target = json(r#"{"guests":{"clickup":{"clientId":"app-id","accessToken":"tok-1","target":{"apiOrigin":"https://api.old.example"}}}}"#)
+            write_text(file.clone(), "${old_target.encode()}\n")
+            let asks_before = ocext.items(read_json("$base/asks.json")).len()
+            let mismatched = status(file.clone(), guest.clone(), .Some("http://localhost".clone()))
+            assert mismatched.status == 200 && ocext.field(mismatched.body, "connected").as_bool() == .Some(false)
+            let after_mismatch = ocext.field(read_guests(file.clone()) ?? std.json.Value.Null, "clickup")
+            assert after_mismatch.get_view("accessToken").is_none() && ocext.text(after_mismatch, "clientId") == "app-id"
+            assert ocext.items(read_json("$base/asks.json")).len() == asks_before
+        }
+    }
+}
+
+priv fn seed_oauth_entry(file: str, id: str) needs { std.sys.Fs } {
+    let _ = id
+    let raw = r#"{"guests":{"clickup":{"clientId":"app-id","clientSecret":"app-secret","clientTarget":{"apiOrigin":"https://api.clickup.com","authorizeUrl":"https://app.clickup.com/api","tokenUrl":"https://api.clickup.com/api/v2/oauth/token"},"accessToken":"access-1","refreshToken":"refresh-1","tokenType":"Bearer","target":{"apiOrigin":"https://api.clickup.com","authorizeUrl":"https://app.clickup.com/api","tokenUrl":"https://api.clickup.com/api/v2/oauth/token"}}}}"#
+    write_text(file, raw)
+}
+
+test "settings PUT and PATCH keep secrets and announce card link changes" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextauth")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let file = "$base/guest-auth.json"
+        let guest = settings_guest()
+        set_host(base.clone(), "{}")
+        provide { FakeWire(base.clone()) } {
+            assert save_settings(file.clone(), std.json.Value.Null, json("{}")).status == 404
+            assert save_settings(file.clone(), guest.clone(), std.json.Value.Null).status == 400
+            let first = save_settings(file.clone(), guest.clone(), json(r#"{"workspace":" acme ","key":"hidden","extra":"x","num":5,"unused":""}"#))
+            assert first.status == 200 && first.announce
+            assert first.body.encode() == r#"{"connected":false,"account":"","hasClient":false,"settings":{"workspace":"acme","title":"Team","compact":"false","view":"list"},"secretsSet":["key"]}"#
+            assert !first.body.encode().contains("hidden")
+            let saved = ocext.field(read_guests(file.clone()) ?? std.json.Value.Null, "secret-test")
+            assert ocext.text(ocext.field(saved, "settings"), "key") == "hidden" && ocext.text(ocext.field(saved, "settings"), "workspace") == "acme"
+            let same = save_settings(file.clone(), guest.clone(), json(r#"{"workspace":" acme ","key":"hidden"}"#))
+            assert same.status == 200 && !same.announce
+            let changed = save_settings(file.clone(), guest.clone(), json(r#"{"workspace":"other","key":""}"#))
+            assert changed.status == 200 && changed.announce
+            let kept = ocext.field(read_guests(file.clone()) ?? std.json.Value.Null, "secret-test")
+            assert ocext.text(ocext.field(kept, "settings"), "key") == "hidden" && ocext.text(ocext.field(kept, "settings"), "workspace") == "other"
+
+            let options = options_guest()
+            // An extension without an integration still accepts its own declared options.
+            let patched = patch_settings(file.clone(), options.clone(), json(r#"{"id":"password","value":"hidden","secret":true}"#))
+            assert patched.status == 200 && !patched.body.encode().contains("hidden")
+            for bad in [
+                r#"{"id":"view","value":"grid","secret":false}"#,
+                r#"{"id":"compact","value":"1","secret":false}"#,
+                r#"{"id":"title","value":42,"secret":false}"#,
+                r#"{"id":"constructor","value":"bad","secret":false}"#,
+                r#"{"id":"other","value":"bad","secret":false}"#,
+                r#"{"id":"password","value":"hidden","secret":false}"#,
+                r#"{"id":"title","value":"hidden","secret":true}"#,
+                r#"{"id":"title","value":"x","secret":false,"extra":true}"#,
+            ] {
+                assert patch_settings(file.clone(), options.clone(), json(bad)).status == 400
+            }
+            assert patch_settings(file.clone(), options.clone(), json(r#"{"id":"compact","value":"true","secret":false}"#)).status == 200
+            assert patch_settings(file.clone(), options.clone(), json(r#"{"id":"view","value":"list","secret":false}"#)).status == 200
+            assert patch_settings(file.clone(), options.clone(), json(r#"{"id":"title","value":"","secret":false}"#)).status == 200
+            let shown = status(file.clone(), options.clone(), .None)
+            assert shown.status == 200
+            assert shown.body.encode() == r#"{"connected":false,"account":"","hasClient":false,"settings":{"title":"","compact":"true","view":"list"},"secretsSet":["password"],"redirectUri":""}"#
+            let paused = occonfig.assign(options.clone(), "enabled", .Bool(false))
+            assert patch_settings(file.clone(), paused, json(r#"{"id":"title","value":"Paused","secret":false}"#)).body.encode() == r#"{"error":"disabled"}"#
+            let blocked = occonfig.assign(options.clone(), "enterpriseBlocked", ocext.string_list(["network"]))
+            assert patch_settings(file.clone(), blocked, json(r#"{"id":"title","value":"Paused","secret":false}"#)).body.encode() == r#"{"error":"disabled"}"#
+            let unapproved = occonfig.assign(options.clone(), "integration", ocext.field(settings_guest(), "integration"))
+            assert patch_settings(file.clone(), unapproved, json(r#"{"id":"title","value":"Paused","secret":false}"#)).body.encode() == r#"{"error":"disabled"}"#
+            assert patch_settings(file.clone(), std.json.Value.Null, json("{}")).body.encode() == r#"{"error":"not-found"}"#
+            assert patch_settings(file.clone(), json(r#"{"id":"x"}"#), json("{}")).body.encode() == r#"{"error":"not-found"}"#
+        }
+    }
+}
+
+test "tool link settings expose only declared public values with a card link" {
+    let integration = json(r#"{"settings":[{"id":"site","label":"Site"},{"id":"space","label":"Space"},{"id":"key","label":"Key","secret":true}]}"#)
+    let link_tool = json(r#"{"match":"tracker_issue","output":"card","card":{"title":"{output.title}","link":{"label":"Open","url":"https://{settings.site}/browse/{output.key}"}}}"#)
+    let secret_tool = json(r#"{"match":"tracker_secret","output":"card","card":{"link":{"url":"https://{settings.key}/{settings.gone}/{settings.constructor}/{output.key}"}}}"#)
+    let guest = json(r#"{"integration":{"settings":[{"id":"site","label":"Site"},{"id":"space","label":"Space"},{"id":"key","label":"Key","secret":true}]},"tools":[]}"#)
+    let with_tools = occonfig.assign(guest.clone(), "tools", ocext.list([link_tool.clone(), secret_tool.clone()]))
+    let stored = json(r#"{"settings":{"site":"acme.example","space":"DEV","key":"hidden","gone":"old"}}"#)
+    assert tool_link_settings(stored.clone(), with_tools.clone()).encode() == r#"{"site":"acme.example"}"#
+    assert tool_link_settings(json(r#"{"settings":{"site":""}}"#), with_tools.clone()).encode() == "{}"
+    assert tool_link_settings(std.json.Value.Null, with_tools.clone()).encode() == "{}"
+    let no_tools = occonfig.assign(with_tools.clone(), "tools", ocext.list([json(r#"{"match":"x","output":"json"}"#)]))
+    assert tool_link_settings(stored.clone(), no_tools).encode() == "{}"
+    let no_integration = json(r#"{"tools":[]}"#)
+    assert tool_link_settings(stored, occonfig.assign(no_integration, "tools", ocext.list([link_tool]))).encode() == "{}"
+    let order_tool = json(r#"{"card":{"link":{"url":"https://{settings.space}/{settings.site}/{settings.site}"}}}"#)
+    let ordered = occonfig.assign(guest, "tools", ocext.list([order_tool]))
+    assert tool_link_settings(json(r#"{"settings":{"site":"a","space":"b"}}"#), ordered).encode() == r#"{"space":"b","site":"a"}"#
+    let _ = integration
+}
+
+test "auth store formats, blank files, corrupt stores, forget and drop" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextauth")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let file = "$base/guest-auth.json"
+        provide { FakeWire(base.clone()) } {
+        assert read_guests(file.clone()).is_some()
+        write_text(file.clone(), "")
+        assert read_guests(file.clone()).is_some() && (read_guests(file.clone()) ?? std.json.Value.Null).encode() == "{}"
+        write_text(file.clone(), "\u{feff}\n")
+        assert read_guests(file.clone()).is_some()
+        write_text(file.clone(), r#"{"guests":[]}"#)
+        assert read_guests(file.clone()).is_none()
+        assert !forget(file.clone(), "x".clone()) && !drop_tokens(file.clone(), "x".clone())
+        write_text(file.clone(), "{")
+        assert read_guests(file.clone()).is_none()
+        let guest = clickup_guest()
+        set_host(base.clone(), "{}")
+        assert save_client(file.clone(), guest.clone(), json(r#"{"clientId":"app","clientSecret":"secret"}"#)).status == 500
+        assert status(file.clone(), guest.clone(), .None).status == 500
+        let both = json(r#"{"guests":{"clickup":{"clientId":"app","clientSecret":"secret","accessToken":"token","settings":{"site":"a"}},"other":{"accessToken":"keep"}}}"#)
+        write_text(file.clone(), both.encode())
+        assert forget(file.clone(), "clickup".clone())
+        assert (read_guests(file.clone()) ?? std.json.Value.Null).get_view("clickup").is_none()
+        assert ocext.text(ocext.field(read_guests(file.clone()) ?? std.json.Value.Null, "other"), "accessToken") == "keep"
+        let three = json(r#"{"guests":{"clickup":{"clientId":"app","clientSecret":"secret","accessToken":"tok","account":"ada","settings":{"list-id":"123"}}}}"#)
+        write_text(file.clone(), "${three.encode()}\n")
+        assert drop_tokens(file.clone(), "clickup".clone())
+        let dropped = ocext.field(read_guests(file.clone()) ?? std.json.Value.Null, "clickup")
+        assert dropped.get_view("accessToken").is_none() && ocext.text(dropped, "clientId") == "app"
+        assert ocext.text(ocext.field(dropped, "settings"), "list-id") == "123"
+        assert forget(file.clone(), "clickup".clone())
+        let empty = read_guests(file.clone()) ?? std.json.Value.Null
+        assert empty.get_view("clickup").is_none()
+        }
+    }
+}
+
+test "callback error descriptions drop pending state and escape the page" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocextauth")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let file = "$base/guest-auth.json"
+        let guest = clickup_no_account()
+        set_host(base.clone(), "{}")
+        provide { FakeWire(base.clone()) } {
+            let missing = callback(file.clone(), std.json.Value.Null, [("error", "x".clone())])
+            assert missing.status == 404 && missing.html.contains("<h1>Unknown extension</h1>") && missing.html.contains("<p>That extension is not installed.</p>")
+            assert save_client(file.clone(), guest.clone(), json(r#"{"clientId":"app-id"}"#)).status == 200
+            let started = start(file.clone(), guest.clone(), .Some("https://app".clone()))
+            let state = param_of(ocext.text(started.body, "authorizationUrl"), "state")
+            let errored = callback(file.clone(), guest.clone(), [("error", "access_denied".clone()), ("error_description", "bad <b>&'".clone()), ("state", state.clone())])
+            assert errored.status == 400
+            assert errored.html.contains("<h1>Could not connect</h1>") && errored.html.contains("<p>bad &lt;b&gt;&amp;&#39;</p>")
+            let after = callback(file.clone(), guest.clone(), [("code", "x".clone()), ("state", state)])
+            assert after.status == 400 && after.html.contains("Authorization state was missing or expired.")
+        }
+    }
+}

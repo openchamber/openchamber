@@ -1,0 +1,198 @@
+namespace server
+
+// A pairing link of another OpenChamber: version 2 holds JSON, version 3 is
+// the short one of QR codes.
+priv struct Invitation {
+    id: str,
+    secret: str,
+    label: str = "",
+    server: str = "",
+    direct: Vec<str> = [],
+    relays: Vec<std.json.Value> = [],
+    relay_servers: Vec<str> = [],
+}
+
+priv struct InvitationWay {
+    url: str = "",
+    server: str = "",
+    relay: std.json.Value = .Null,
+    priority: f64,
+}
+
+priv const INVITATION_RELAY: str = "wss://relay.openchamber.dev/ws"
+
+// Messengers break long links with spaces and invisible marks.
+priv fn invitation_clean(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if c <= 32 || (c >= 127 && c <= 160) || c == 173 || (c >= 0x600 && c <= 0x605) || c == 0x61c || c == 0x1680 || c == 0x180e ||
+            (c >= 0x2000 && c <= 0x200f) || (c >= 0x2028 && c <= 0x202f) || (c >= 0x205f && c <= 0x206f) || c == 0x3000 || c == 0xfeff { continue }
+        std.text.push_char(mut out,c)
+    }
+    out
+}
+
+priv fn invitation_ws(raw: str) -> str {
+    let value = raw.trim()
+    let cut = value.find("://") ?? return ""
+    let scheme = std.text.ascii_lower_str(value[0..cut].clone())
+    if scheme != "ws" && scheme != "wss" { return "" }
+    let after = value[cut + 3..value.len()].clone()
+    let rest = after.split("#")[0].clone()
+    let end: u64 = 0
+    while end < rest.len() && rest.byte(end) != 47 && rest.byte(end) != 63 { end += 1 }
+    let web = public_origin_url("http${if scheme == "ws" { "" } else { "s" }}://${rest[0..end]}")
+    if web.is_empty() { return "" }
+    let tail = rest[end..rest.len()].clone()
+    if !tail.starts_with("/") { tail = "/$tail" }
+    "ws${web[4..web.len()]}$tail"
+}
+
+priv fn invitation_relay(server: str, url: str, key: std.json.Value) -> std.json.Value {
+    let address = invitation_ws(url)
+    if address.is_empty() || field_text(key,"kty") != "EC" || field_text(key,"crv") != "P-256" ||
+        field_text(key,"x").is_empty() || field_text(key,"y").is_empty() || server.len() > 200 { return .Null }
+    let jwk = std.json.object()
+    for name in ["kty","crv","x","y"] { jwk.push(name.clone(),.Str(field_text(key,name))) }
+    let route = std.json.object()
+    route.push("kind",.Str("relay"))
+    route.push("relayUrl",.Str(address))
+    route.push("serverId",.Str(server.clone()))
+    route.push("hostEncPubJwk",jwk.finish())
+    route.finish()
+}
+
+priv fn invitation_key(config: Access, text: str) -> std.json.Value needs { PushDisk, std.sys.Fs } {
+    if !text.starts_with("u.") { return machine_native(config,"machine-key","",text,.Null) }
+    let parts = text.split(".")
+    if parts.len() != 3 || parts[1].is_empty() || parts[2].is_empty() { return .Null }
+    squad_fields([("crv",.Str("P-256")),("kty",.Str("EC")),("x",.Str(parts[1].clone())),("y",.Str(parts[2].clone()))])
+}
+
+priv fn invitation_build(move link: Invitation, expires: Option<i64>, ways: Vec<InvitationWay>) -> Option<Invitation> needs { std.sys.Clock } {
+    if link.id.is_empty() || link.secret.is_empty() { return .None }
+    if expires is .Some(at) { if at <= std.sys.Clock.wall().ns / 1000000 { return .None } }
+    let taken = Set.new<u64>()
+    for _ in 0..ways.len() {
+        let best: Option<u64> = .None
+        for i in 0..ways.len() {
+            if taken.contains(i) { continue }
+            if best is .Some(b) { if ways[i].priority >= ways[b].priority { continue } }
+            best = .Some(i)
+        }
+        let next = best ?? break
+        let _ = taken.insert(next)
+        let way = ways[next].clone()
+        if !way.url.is_empty() { if !link.direct.contains(way.url) { link.direct.push(way.url) }; continue }
+        if !link.relay_servers.contains(way.server) { link.relay_servers.push(way.server.clone()) }
+        if !way.relay.is_null() && link.relays.is_empty() { link.relays.push(way.relay.clone()) }
+    }
+    .Some(link)
+}
+
+priv fn invitation_json(encoded: str) -> Option<Invitation> needs { std.sys.Clock } {
+    let bytes = std.enc.base64_decode_vec_with(invitation_clean(encoded).replace("+","-").replace("/","_").replace("=",""), .UrlNoPad, .Lenient) ?? return .None
+    let doc = std.json.Value.parse_bytes(bytes) ?? return .None
+    if queue_value(doc,"v").as_u64() != .Some(2) { return .None }
+    for key in ["label","serverId","expiresAt"] { if doc.get_view(key) is .Some(value) { if value.as_str().is_none() { return .None } } }
+    let server = field_text(doc,"serverId")
+    if doc.get_view("serverId").is_some() && !(server.len() == 43 && safe_id(server)) { return .None }
+    let rows = queue_value(doc,"candidates")
+    if !rows.is_array() { return .None }
+    let ways: Vec<InvitationWay> = []
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let kind = queue_value(row,"type").as_str() ?? return .None
+        for key in ["url","serverId","relayUrl"] { if row.get_view(key) is .Some(value) { if value.as_str().is_none() { return .None } } }
+        let priority = 50.0
+        if row.get_view("priority") is .Some(value) { priority = value.as_f64() ?? return .None }
+        if (kind == "lan" || kind == "tunnel") && !field_text(row,"url").is_empty() {
+            let url = public_origin_url(field_text(row,"url"))
+            if !url.is_empty() { ways.push(InvitationWay { url, priority }) }
+            continue
+        }
+        let id = field_text(row,"serverId").trim()
+        if kind == "relay" && !id.is_empty() {
+            ways.push(InvitationWay { server: id, relay: invitation_relay(id,field_text(row,"relayUrl"),queue_value(row,"hostEncPubJwk")), priority })
+        }
+    }
+    let expires: Option<i64> = .None
+    if (try std.time.parse_rfc3339(field_text(doc,"expiresAt"))) is .Ok(at) { expires = .Some(at.ns / 1000000) }
+    invitation_build(Invitation { id: field_text(doc,"pairingId").trim(), secret: field_text(doc,"secret").trim(),
+        label: field_text(doc,"label").trim(), server },expires,ways)
+}
+
+priv fn invitation_number(text: str) -> Option<f64> {
+    let digits = if text.starts_with("-") { text[1..text.len()].clone() } else { text.clone() }
+    let point = false
+    for i in 0..digits.len() {
+        let c = digits.byte(i)
+        if c == 46 && !point && i > 0 && i + 1 < digits.len() { point = true; continue }
+        if c < 48 || c > 57 { return .None }
+    }
+    if digits.is_empty() { return .None }
+    try std.num.parse_f64(text)
+}
+
+// `priority!address`, or the address alone.
+priv fn invitation_direct(raw: str, fallback: f64) -> Option<InvitationWay> {
+    let text = invitation_clean(raw)
+    let priority = fallback
+    let cut = text.find("!") ?? 0
+    if cut > 0 { if invitation_number(text[0..cut].clone()) is .Some(n) { priority = n; text = text[cut + 1..text.len()].clone() } }
+    let url = public_origin_url(text)
+    if url.is_empty() { return .None }
+    .Some(InvitationWay { url, priority })
+}
+
+priv fn invitation_short(config: Access, pairs: Vec<(str,str)>) -> Option<Invitation> needs { PushDisk, std.sys.Fs, std.sys.Clock } {
+    let link = Invitation { id: "", secret: "" }
+    let expires: Option<i64> = .None
+    let ways: Vec<InvitationWay> = []
+    for (key,value) in pairs {
+        match key {
+            "i" => link.id = invitation_clean(value),
+            "s" => link.secret = invitation_clean(value),
+            "n" => link.label = value.trim(),
+            "e" => {
+                let at: i64 = 0
+                let digits = std.text.ascii_lower_str(invitation_clean(value))
+                for c in digits.chars() {
+                    let n: i64 = if c >= '0' && c <= '9' { c.to_i64() - 48 } else if c >= 'a' && c <= 'z' { c.to_i64() - 87 } else { break }
+                    if at > 100000000000000 { break }
+                    at = at * 36 + n
+                }
+                expires = if digits.is_empty() { .None } else { .Some(at) }
+            }
+            "l" | "t" => if invitation_direct(value,if key == "l" { 10.0 } else { 20.0 }) is .Some(way) { ways.push(way) },
+            "r" => {
+                let parts = invitation_clean(value).split("~")
+                if parts[0].is_empty() { continue }
+                let priority = invitation_number(if parts.len() > 2 { parts[2].clone() } else { "" }) ?? 30.0
+                if priority == 0.0 { priority = 30.0 }
+                let url = if parts.len() > 4 { std.text.join(parts.slice(4,parts.len()),"~") } else { "" }
+                let relay = invitation_relay(parts[0],if url.is_empty() { INVITATION_RELAY } else { url },invitation_key(config,if parts.len() > 1 { parts[1].clone() } else { "" }))
+                ways.push(InvitationWay { server: parts[0].clone(), relay, priority })
+            }
+            _ => (),
+        }
+    }
+    invitation_build(move link,expires,ways)
+}
+
+priv fn invitation_read(config: Access, raw: str) -> Option<Invitation> needs { PushDisk, std.sys.Fs, std.sys.Clock } {
+    let text = raw.trim()
+    if text.is_empty() || text.len() > 16384 { return .None }
+    let cut = text.find("?") ?? return .None
+    let head = std.text.ascii_lower_str(text[0..cut].clone())
+    if head != "openchamber://connect" && head != "openchamber://connect/" { return .None }
+    let after = text[cut + 1..text.len()].clone()
+    let query = after.split("#")[0].clone()
+    let pairs = http.parse_query_pairs(query) ?? return .None
+    let version = ""
+    for (key,value) in pairs { if key == "v" { version = invitation_clean(value); break } }
+    if version == "3" { return invitation_short(config,pairs) }
+    if version != "2" { return .None }
+    for (key,value) in pairs { if key == "p" { return invitation_json(value) } }
+    .None
+}

@@ -98,12 +98,16 @@ priv struct Access {
     window_env: Vec<occapabilities.Variable> = []
     // Lives in memory only. Read it through relay_proof and relayed.
     relay_proof: str = "",
+    // Tests answer as a machine on this port instead of the bridge to one.
+    machine_stub: u16 = 0,
     pub token: str,
     desktop_channel: bool = false,
     embedded_dir: str = "",
     embedded_guests: str = "",
     embedded_updates: bool = false,
     embedded_forward: bool = false,
+    // The package a machine without OpenChamber gets. Empty is this version.
+    node_install: str = "",
     embedded_network: bool = false,
     desktop_notify: bool = false,
     systemd_unit: str = "",
@@ -456,6 +460,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if req.route_id == 2210 { return .Proceed }
     if account_loading(fields,session,path) is .Some(answer) { return .Reply(answer) }
     if disabled_account(path,config) is .Some(answer) { return .Reply(answer) }
+    if node_dispatched(req) { return node_admission(req,fields,config,session) }
     if old_signin(req, config) &&
         (forward_route(req.route_id) || req.route_id == 1708 || !request_folder(req).starts_with("/nodes/")) {
         return forward_admission(req, fields, config, session)
@@ -465,10 +470,10 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         fields.get("authorization").is_none() && !browser_authorized(fields,session,req.route_id == 9 || event_socket(req.route_id) || req.route_id == 442 || req.route_id == 832) {
         return .Reply(json(401, r#"{"error":"UI authentication required","locked":true}"#))
     }
-    let node_signin = (node_event_request(req) || node_provider_route(req.route_id) || node_project_read(req) || node_save(req) || node_create(req) || node_wait(req) || node_session_write(req) || node_view(req)) && request_folder(req).starts_with("/nodes/")
+    let node_signin = node_event_request(req) && request_folder(req).starts_with("/nodes/")
     let loose_folder = (req.route_id >= 33 && req.route_id <= 35) || req.route_id == 828 || req.route_id == 1708 || req.route_id == 1872 || req.route_id == 2213 || trust_route(req.route_id)
     if node_signin {
-        if !(if node_view(req) { node_view_scope(req, fields) } else { node_oauth_scope(req, fields) }) { return .Reply(problem(403, "Directory not authorized")) }
+        if !node_event_scope(req) { return .Reply(problem(403, "Directory not authorized")) }
     } else if node_preview_away(req) {
         if !node_preview_scope(req, fields) { return .Reply(problem(403, "Directory not authorized")) }
     } else if !loose_folder && directory_scope(req, fields, config) is .Some(answer) { return .Reply(answer) }
@@ -597,8 +602,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         return .Reply(json(401, r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
     }
-    if node_session_write(req) && node_session_admit(req, config, fields, valid, device || session.keyed.is_some()) is .Some(verdict) { return verdict }
-    if node_guest_route(req.route_id) { return node_guest_admit(req, config, fields, valid, session.keyed.is_some()) }
+    if node_guest_route(req.route_id) { return node_guest_admit(req, config, fields, valid) }
     // The grant and the device's proof in the body are the credential.
     if req.route_id == 2652 {
         if fields.get("cookie").is_some() || req.query().len != 0 || directory_present(req) || config.token.is_empty() || !config.move_session.is_empty() ||
@@ -606,16 +610,12 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if !session_project_json(req) { return .Reply(problem(415, "Expected application/json")) }
         return .Proceed
     }
-    if node_satellite_route(req.route_id) { return node_satellite_admit(req, config, fields, valid, device || session.keyed.is_some()) }
+    if node_satellite_route(req.route_id) { return node_satellite_admit(req, config, fields, valid) }
     if node_secret_route(req.route_id) { return node_secret_admit(req, config, fields, valid) }
     if node_signin || machine_action(req.route_id) {
         return machine_action_admit(req, config, fields, valid, device || session.keyed.is_some())
     }
     if view_admit(req, config, fields, valid, device || session.keyed.is_some()) is .Some(verdict) { return verdict }
-    if node_background(req.route_id) && !git_group_route(req.route_id) && !file_here(req, config) && !valid && carried_hub(req, fields, config).is_some() {
-        if !node_background_allowed(req,config) { return .Reply(transit()) }
-        return .Proceed
-    }
     if node_watch(req.route_id) {
         if !valid { return .Reply(problem(401,"Authentication required")) }
         if !directory_present(req) || req.query().len != 0 || !session_project_json(req) {
@@ -654,10 +654,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     if upload_route(req.route_id) { return upload_admit(fields, config, valid) }
     if file_change_route(req.route_id) {
-        let paired_save = !valid && node_save(req) && config.managed && config.queue_root.is_empty() &&
-            req.query().len == 0 && directory_present(req) && request_folder(req) == config.root &&
-            node_save_allowed(config) && carried_hub(req, fields, config).is_some()
-        return file_admit(fields, config, valid || paired_save)
+        return file_admit(fields, config, valid)
     }
     if custom_icon_route(req.route_id) {
         if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
@@ -689,7 +686,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400, "Ambiguous credentials"))
         }
-        if !valid && req.route_id == 881 && directory_present(req) && config.managed && carried_hub(req, fields, config) is .Some(peer) {
+        if !valid && req.route_id == 881 && directory_present(req) && schedule_core(config) && carried_hub(req, fields, config) is .Some(peer) {
             peer.guard(path,[config.root.clone()]) ?? return .Reply(transit())
             return .Proceed
         }
@@ -731,8 +728,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             fields.get("origin").is_some() { return .Reply(transit()) }
         return .Proceed
     }
-    if req.route_id == 407 && (device || session.keyed.is_some()) { return .Proceed }
-    if req.route_id == 407 && fields.get("cookie").is_some() {
+    if (req.route_id == 407 || (req.route_id >= 651 && req.route_id <= 654)) && (device || session.keyed.is_some()) { return .Proceed }
+    if (req.route_id == 407 || (req.route_id >= 651 && req.route_id <= 654)) && fields.get("cookie").is_some() {
         if !config.web_session || fields.get("authorization").is_some() || !valid {
             return .Reply(problem(401,"Authentication required"))
         }
@@ -832,7 +829,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             return .Reply(problem(404, "Not found"))
         }
         if req.route_id == 410 { return tool_admit(req,fields,config,valid) }
-        if !valid && paired_wait(req,config) { return .Proceed }
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400, "Ambiguous credentials"))
         }
@@ -996,8 +992,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         // Without the marker a hub reads the same stream as any other client. It gets no events of further machines.
         if req.route_id == 2 && node_event_request(req) && !node_event_own(req) { return .Proceed }
         if node_event_request(req) {
-            if !node_event_host(config) || directory_present(req) || fields.get("cookie").is_some() ||
-                fields.get("origin").is_some() || !node_event_own(req) { return .Reply(transit()) }
+            if !node_event_host(config) || fields.get("cookie").is_some() || fields.get("origin").is_some() { return .Reply(transit()) }
             return .Proceed
         }
         if node_status_own(req) {
@@ -1016,11 +1011,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         let signin = (req.route_id >= 2211 && req.route_id <= 2214) || ((oauth_route(req.route_id) || req.route_id == 2202) &&
             oauth_integration(integration) && (req.route_id == 33 || req.route_id == 2202 || safe_id(req.param(1) ?? "")))
         // A hub reads configuration and models through their filtered views.
-        let scoped_read = node_project_read(req) && !(req.route_id >= 2251 && req.route_id <= 2253) &&
-            config.checkout_pin.is_none() && ((directory_present(req) && request_folder(req) == config.root) ||
-                (node_session_lookup(req) && !directory_present(req) && req.query().len == 0)) &&
-            config.managed && config.supervised.is_none() && config.satellite.is_empty() && config.move_session.is_empty()
-        if !signin && !scoped_read && !paired_create(req,config) && !chat_group(req.route_id) {
+        if !signin && !satellite_admits(req,config) && !chat_group(req.route_id) {
             return .Reply(problem(403, "Owner access required"))
         }
     } else if !valid {

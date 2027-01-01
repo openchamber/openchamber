@@ -3,7 +3,7 @@ namespace server
 priv fn relay_call(dir: i32, op: str, fields: std.json.Value) -> std.json.Value needs { PushDisk } {
     let input = push_change(fields,"op",.Str(op.clone()))
     let size: u64 = if op == "publication" && field_text(queue_value(fields,"body"),"action") == "open" { 33555456 }
-        else if op == "machine" { 1049600 } else if op == "machine-events-read" { 90112 }
+        else if op == "machine-run" { 3145728 } else if op == "machine-choose" || op == "machine-addresses" { 65536 }
         else if op == "seal" || op == "publication" { 65536 } else { 1024 }
     let bytes = std.bytes.Bytes.zeroed(size)
     let count = provide { std.mem.Arena } {

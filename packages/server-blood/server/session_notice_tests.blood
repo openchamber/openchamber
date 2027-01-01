@@ -25,19 +25,21 @@ test "a question waits half a second, an answer cancels it, a newer one replaces
 }
 
 test "a finished turn is stale once the chat was viewed or a new turn began" {
-    let q = notice_probe()
-    notice_told_event(mut q,r#"{"type":"session.step.started","data":{"sessionID":"ses_a","assistantMessageID":"msg_1","agent":"build","model":{"id":"m-4-6"}}}"#,1)
-    notice_told_event(mut q,r#"{"type":"session.step.ended","data":{"sessionID":"ses_a","assistantMessageID":"msg_1","finish":"stop"}}"#,2)
-    notice_told_event(mut q,r#"{"type":"session.execution.succeeded","id":"evt_1","data":{"sessionID":"ses_a"}}"#,3)
-    let done = notice_next(mut q,3) ?? NoticeEvent { kind: "", event: "", session: "", directory: "", at: 0, seq: 0 }
-    assert done.kind == "ready" && done.step.id == "msg_1" && done.step.agent == "build" && done.step.model == "m-4-6"
-    assert !notice_stale(q,done)
-    assert push_clear_queue(mut q,"ses_a") && notice_stale(q,done)
-    notice_told_event(mut q,r#"{"type":"session.execution.failed","id":"evt_2","data":{"sessionID":"ses_a","error":{"message":"no"}}}"#,4)
-    let failed = notice_next(mut q,4) ?? done.clone()
-    assert failed.kind == "error" && failed.text == "no" && !notice_stale(q,failed)
-    notice_told_event(mut q,r#"{"type":"session.execution.started","data":{"sessionID":"ses_a"}}"#,5)
-    assert notice_stale(q,failed)
+    provide { std.sys.Host } {
+        let q = notice_probe()
+        notice_told_event(mut q,r#"{"type":"session.step.started","data":{"sessionID":"ses_a","assistantMessageID":"msg_1","agent":"build","model":{"id":"m-4-6"}}}"#,1)
+        notice_told_event(mut q,r#"{"type":"session.step.ended","data":{"sessionID":"ses_a","assistantMessageID":"msg_1","finish":"stop"}}"#,2)
+        notice_told_event(mut q,r#"{"type":"session.execution.succeeded","id":"evt_1","data":{"sessionID":"ses_a"}}"#,3)
+        let done = notice_next(mut q,3) ?? NoticeEvent { kind: "", event: "", session: "", directory: "", at: 0, seq: 0 }
+        assert done.kind == "ready" && done.step.id == "msg_1" && done.step.agent == "build" && done.step.model == "m-4-6"
+        assert !notice_stale(q,done)
+        assert push_clear_queue(mut q,"ses_a") && notice_stale(q,done)
+        notice_told_event(mut q,r#"{"type":"session.execution.failed","id":"evt_2","data":{"sessionID":"ses_a","error":{"message":"no"}}}"#,4)
+        let failed = notice_next(mut q,4) ?? done.clone()
+        assert failed.kind == "error" && failed.text == "no" && !notice_stale(q,failed)
+        notice_told_event(mut q,r#"{"type":"session.execution.started","data":{"sessionID":"ses_a"}}"#,5)
+        assert notice_stale(q,failed)
+    }
 }
 
 test "a repeated completion after reconnect leaves the new assistant step intact" {

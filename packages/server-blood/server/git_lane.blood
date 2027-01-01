@@ -24,10 +24,18 @@ priv enum GitPart {
     Forward,
     // Calls of agents and the CLI, which may wait for a turn to end.
     Control,
+    // Installs, services and sign-ins of extensions. Each waits for a program or a server of somebody else.
+    Extension,
+}
+
+// Every address of an extension that may wait for a program, another server or a stop.
+priv fn ext_slow(id: u32) -> bool {
+    ext_route(id) && !(id >= 341 && id <= 344) && id != 346 && id != 347 && id != 355 && id != 361 && id != 363 && id != 365 && id != 366
 }
 
 priv fn git_part(id: u32) -> Option<GitPart> {
     if (id >= 181 && id <= 183) || (id >= 2181 && id <= 2184) { return .Some(.Control) }
+    if ext_slow(id) { return .Some(.Extension) }
     if forward_slow(id) || id == 1299 { return .Some(.Forward) }
     if hub_route(id) { return .Some(.GitHub) }
     if id != 394 && git_net_route(id) && git_net_route_id(id) != 400 && id != 403 { return .Some(.Cancel) }

@@ -167,7 +167,10 @@ priv fn upload_intercept(meta: http.RequestMeta, req: http.Request, config: Acce
         }
         if state.scope is .Local && local(fields, config, req.route_id, path) { restore_device(fields, config, mut current) }
         settle_credentials(mut fields, config, current, req.route_id, state.tunnel_session)
-        (admission(req, config, current, false, state), browser_grant(fields, current, false, started))
+        let first = key_admission(req, config, mut current, state)
+        let grant = browser_grant(fields, current, false, started)
+        if grant.is_none() && first is .Proceed && hub(req, config) is .Some(peer) { grant = .Some(remember_machine(peer.client_id.clone(), mut current)) }
+        (move first, move grant)
     }
     match move verdict {
         .Proceed => (),
@@ -304,7 +307,7 @@ priv fn upload_reply(said: UploadAnswer, attachment: bool, rules: WebRules, ask:
     let out = std.bytes.Bytes.new()
     let said = said
     if !attachment {
-        let tagged = web_reply(rules, ask, http.Response { status: said.status, content_type: said.kind.clone(), headers: "", body: .Text(said.body.clone()) }, 0)
+        let tagged = web_ready(rules, ask, http.Response { status: said.status, content_type: said.kind.clone(), headers: "", body: .Text(said.body.clone()) })
         let tag = tagged.header("etag") ?? ""
         said.headers = if tag.is_empty() { "" } else { "ETag: $tag\r\n" }
         said.kind = tagged.content_type.clone()

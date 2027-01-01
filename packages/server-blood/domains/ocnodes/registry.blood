@@ -266,6 +266,8 @@ pub struct Observation {
     pub projects: Option<Vec<std.json.Value>> = .None,
     // Unread is None. A machine too old to name its roots reads as empty.
     pub chats_roots: Option<Vec<str>> = .None,
+    // Its sidebar sections, Null from a machine too old to tell.
+    pub sidebar: std.json.Value = .Null,
     pub reports: Vec<Report> = [],
     pub deliveries: Vec<Delivery> = [],
     pub probing: bool = false,
@@ -396,6 +398,20 @@ priv fn render(node: Node, live: Live, token: bool, mut demand: Vec<str>) -> Vie
     view
 }
 
+// An unknown icon is left out, not null.
+priv fn without_icon(view: std.json.Value, last: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    if view is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let value = values.get(i).clone()
+            if keys.get(i) == "icon" && value.is_null() { continue }
+            if keys.get(i) == "last" && last.is_object() { value = without_icon(last,.Null) }
+            out.push(keys.get(i),value)
+        }
+    }
+    out.finish()
+}
+
 priv fn read(profile: str, path: str, fallback: str) -> str needs { std.os.Libc } fails { ocfiles.Error } {
     let bytes = ocfiles.read(profile, path, 16777216) catch {
         ocfiles.Error.Missing => return fallback.clone(),
@@ -478,5 +494,10 @@ pub fn list(request: Request, live: Live) -> Reply
             nodes.push(render(node, live, tokens.contains(node.id), mut demand))
         }
     }
-    Reply { status: 200, body: "{\"nodes\":${std.json.encode(nodes)}}", demand }
+    let shown: Vec<str> = []
+    for view in nodes {
+        let doc = std.json.Value.parse(std.json.encode(view)) ?? continue
+        shown.push(without_icon(doc,doc.get("last") ?? .Null).encode())
+    }
+    Reply { status: 200, body: "{\"nodes\":[${std.text.join(shown,",")}]}", demand }
 }

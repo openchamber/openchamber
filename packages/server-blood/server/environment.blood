@@ -398,11 +398,11 @@ priv fn environment_agent(config: Access, pages: std.sync.Shared<std.sync.Mutex<
 priv layer EnvironmentWorker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry): http.WorkerHandler
     needs { http.WorkerHandler, http.Client, ProjectFiles, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna, ocpairing.Native, ocrepo.Native, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, octerminal.ProcessTable, std.os.Libc } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
-        if meta.route_id == 1960 && !file_here(req, config) {
+        if node_dispatched(req) || (meta.route_id == 1960 && !file_here(req, config)) {
             return http.WorkerHandler.handle(meta, mut req, body)
         }
         if action_callback(req) && !meta.cancelled { return .Reply(action_called(req, meta, config, pages, reg)) }
-        if !environment_slow(meta.route_id) && (!terminal_route(meta.route_id) || request_folder(req).starts_with("/nodes/")) {
+        if !environment_slow(meta.route_id) && !terminal_route(meta.route_id) {
             return http.WorkerHandler.handle(meta, mut req, body)
         }
         if meta.cancelled { return .Abort }
@@ -413,20 +413,6 @@ priv layer EnvironmentWorker(config: Access, pages: std.sync.Shared<std.sync.Mut
         if meta.route_id == 5 && !file_here(req, config) {
             let scoped = project_dispatch(req,config)
             if scoped.refused is .Some(answer) { return .Reply(answer) }
-            let auth = req.header("authorization") ?? ""
-            if auth.starts_with("Bearer oc_client_") && !local_client_token(auth,config,pages) &&
-                device_key(auth,config,relayed(req,config)).is_none() {
-                let peer = hub(req,config) ?? return .Reply(problem(401,"Authentication required"))
-                let root = config.root
-                let pairs = parameters(req) ?? return .Reply(transit())
-                if root.is_empty() || !directory_present(req) || request_folder(req) != root ||
-                    pairs.len() != 1 || pairs[0].0 != "cwd" || pairs[0].1 != root || directory(root).is_empty() {
-                    return .Reply(transit())
-                }
-                peer.guard("/api/terminal/sessions",[root.clone()]) ?? return .Reply(transit())
-                let result = octerminal.sessions(reg,root)
-                return .Reply(json(result.status,result.body))
-            }
             return .Reply(terminal(req,meta,scoped.config,reg,pages))
         }
         if meta.route_id == 1746 { return .Reply(environment_reload(req, meta, config, pages)) }
@@ -456,7 +442,7 @@ priv layer EnvironmentLane(slow: http.WorkerPool): http.WorkerLane needs { http.
     }
     fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
         -> Result<(), (http.Overloaded, http.Request)> {
-        if environment_slow(meta.route_id) || action_callback(req) || opencode_upgrade_slow(meta.route_id) {
+        if environment_slow(meta.route_id) || (action_callback(req) && !action_waits(req)) || opencode_upgrade_slow(meta.route_id) {
             return provide { http.WorkerLane.FromPool(slow) } { http.WorkerLane.try_submit(id, conn, meta, move req, move body) }
         }
         http.WorkerLane.try_submit(id, conn, meta, move req, move body)

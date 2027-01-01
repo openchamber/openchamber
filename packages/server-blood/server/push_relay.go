@@ -328,11 +328,8 @@ func relayPost(path, proxy string, body []byte) ([]byte, error) {
 }
 
 func relayCall(dir int, in relayFrame) ([]byte, error) {
-	if in.Op == "machine-events-open" || in.Op == "machine-events-read" || in.Op == "machine-events-close" {
-		return machineEventsCall(in)
-	}
-	if in.Op == "machine" {
-		return machineRelay(in)
+	if strings.HasPrefix(in.Op, "machine-") {
+		return machineBridgeCall(in)
 	}
 	// Publication uses a pinned profile descriptor, not a push subscription.
 	// The signing identity was prepared under the lock before network I/O.
@@ -341,6 +338,10 @@ func relayCall(dir int, in relayFrame) ([]byte, error) {
 	}
 	if in.Op == "host-stop" || in.Op == "host-status" {
 		return controlStatus(in)
+	}
+	// Checking a signature touches no profile.
+	if in.Op == "project-verify" {
+		return projectTransfer(dir, in)
 	}
 	if _, ok := pushLocks.Load(dir); !ok {
 		return nil, badPush
