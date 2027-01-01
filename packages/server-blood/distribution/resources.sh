@@ -17,7 +17,8 @@ versions=(psychoscript@0.20.0 acorn@8.16.0)
 sources=()
 if [[ $OC_PRIVATE_WORKFLOW == paired ]]; then
   for spec in "${versions[@]}"; do
-    source="../../node_modules/.bun/$spec/node_modules/${spec%@*}"
+    # Bun adds a hash to the name of a package with peers.
+    for source in "../../node_modules/.bun/$spec"{,+*}"/node_modules/${spec%@*}"; do [[ ! -d $source ]] || break; done
     if [[ ! -d $source ]]; then source="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}/$spec@@@1"; fi
     sources+=("$(realpath -e "$source")")
   done

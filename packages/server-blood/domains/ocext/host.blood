@@ -100,6 +100,10 @@ pub fn store_close(turn: StoreTurn, next: Option<std.json.Value>) -> bool needs 
 pub fn random_hex(size: u64) -> str needs { std.sys.Random } { std.enc.hex_str(std.sys.Random.bytes(size) ?? [0]) }
 
 pub fn panel_id(id: str) -> bool { valid_id(id) }
+/// Whether the parts name an icon of an extension pack.
+pub fn icon_ref(parts: Vec<str>) -> bool {
+    parts.len() == 3 && valid_id(parts[0]) && ocmanifest.icon_key_ok(parts[1]) && ocmanifest.icon_key_ok(parts[2])
+}
 pub fn reserved_id(id: str) -> bool { id.starts_with("openchamber-builtin-") }
 
 pub fn package_root(raw: str) -> Option<str> needs { std.sys.Fs } {

@@ -1,5 +1,8 @@
 namespace ocsquad
 
+priv const COORDINATOR_WAIT: str = r#"Members are still working and nothing here needs your decision. If what you just read changes nothing, report state:"waiting" with a one-line summary and end your turn; the server resumes you at the next event. To change the plan, send tasks or decisions."#
+priv const COORDINATOR_CONCLUDE: str = r#"Report state:"done", summary, evidence:["checks, results, branches, commits, files"], result:{conclusion:"met"|"partly"|"not met",remaining?,decision?}. A negative finding can meet an audit goal."#
+
 priv fn current_request(p: std.json.Value) -> std.json.Value {
     for r in items(p,"requests") { if !has(r,"result") { return r.clone() } }
     .Null
@@ -10,7 +13,6 @@ priv fn change_assignment(mut p: std.json.Value, s: Scope, raw: std.json.Value) 
     for k in ["outcome","authority"] {
         if !has(raw,k) { continue }
         let value = trimmed(text(raw,k))
-        if !valid_text(value,8000) { return "Invalid squad assignment" }
         put(mut p,if k == "outcome" { "goal" } else { "authority" },value)
         if !request.is_null() { put(mut request,k,value) }
     }
@@ -313,9 +315,9 @@ priv fn manager_prompt(p: std.json.Value, t: std.json.Value, now: u64 = 0, resum
     } else if pending || working && negative {
         lines.push("Report state:\"done\", summary, decisions:[{key,answer}] or {key,decision,reason} for accept, rework, retry, close or cancel. For help include attempt and approve or decline. To name the helper on approval include title. $title When corrections are used up, decide yourself: retry once more, give the part to a fresh author with a new task, or close it and say so in the result. Ask the lead only about decisions outside your authority with state:\"needs-decision\", summary and question.")
     } else if working {
-        lines.push(r#"Members are still working and nothing here needs your decision. If what you just read changes nothing, report state:"waiting" with a one-line summary and end your turn; the server resumes you at the next event. To change the plan, send tasks or decisions."#)
+        lines.push(COORDINATOR_WAIT.clone())
     } else {
-        lines.push(r#"Report state:"done", summary, evidence:["checks, results, branches, commits, files"], result:{conclusion:"met"|"partly"|"not met",remaining?,decision?}. A negative finding can meet an audit goal."#)
+        lines.push(COORDINATOR_CONCLUDE.clone())
     }
     for problem in impossible_dependencies(p) { lines.push(problem.clone()) }
     lines.push("Outcome: ${text(p,"goal")}\nAuthority: ${text(p,"authority")}")

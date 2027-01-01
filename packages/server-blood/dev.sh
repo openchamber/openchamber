@@ -11,11 +11,11 @@ slot=${OC_BLOOD_SLOT:-}
 [[ ${slot:-default} =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || { echo 'Invalid OC_BLOOD_SLOT' >&2; exit 2; }
 arch=x64
 if [[ $(uname -m) == aarch64 ]]; then arch=arm64; fi
-kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-$arch-v3}
-if [[ -z ${BLOOD:-} && -x $HOME/.local/opt/blood-0.0.29/blood ]]; then
-  BLOOD=$HOME/.local/opt/blood-0.0.29/blood
+kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-$arch-v4}
+if [[ -z ${BLOOD:-} && -x $HOME/.local/opt/blood-0.0.30/blood ]]; then
+  BLOOD=$HOME/.local/opt/blood-0.0.30/blood
 fi
-BLOOD=$(command -v "${BLOOD:-blood}") || { echo 'Install Blood 0.0.29 or set BLOOD' >&2; exit 1; }
+BLOOD=$(command -v "${BLOOD:-blood}") || { echo 'Install Blood 0.0.30 or set BLOOD' >&2; exit 1; }
 export BLOOD
 export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
 if [[ -d $kit ]]; then

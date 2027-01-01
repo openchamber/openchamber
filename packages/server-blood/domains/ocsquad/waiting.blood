@@ -124,7 +124,6 @@ priv fn unpark(mut p: std.json.Value, mut t: std.json.Value, delivery: std.json.
 pub fn member_wait_error(jobs: std.json.Value, body: std.json.Value) -> str {
     if strings(body,"waitingOn").is_empty() { return "" }
     if !jobs.is_array() { return "Cannot check background jobs right now. Retry the report." }
-    let invalid = "Name a teammate's task or a running background job of this session. Omit waitingOn to wait for a message."
     let ids: Vec<str> = []
     for i in 0..jobs.len() {
         let job = jobs.at(i) ?? .Null
@@ -133,8 +132,12 @@ pub fn member_wait_error(jobs: std.json.Value, body: std.json.Value) -> str {
             if id != "" { ids.push(move id) }
         }
     }
-    if ids.is_empty() { return invalid }
-    for id in strings(body,"waitingOn") { if !ids.contains(trimmed(id)) { return invalid } }
+    for id in strings(body,"waitingOn") {
+        let name = trimmed(id)
+        if !ids.contains(name) {
+            return "\"$name\" is neither a teammate's task nor a running background job of this session. Report state:\"waiting\" with summary and omit waitingOn to wait for a message."
+        }
+    }
     ""
 }
 
