@@ -4,7 +4,7 @@ priv fn windows_peer_identity(config: Access) -> Option<str> needs { std.sys.Fs,
     let profile = std.os.DirFd.open_dir(config.profile.path) ?? return .None
     defer profile.close_quiet()
     if !valid_profile_dir(config,profile) { return .None }
-    let id = publication_signer(config,profile,"")
+    let id = publication_signer(config,"")
     if id.is_empty() || !valid_profile_dir(config,profile) { return .None }
     .Some(move id)
 }
