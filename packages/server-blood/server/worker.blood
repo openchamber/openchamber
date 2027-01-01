@@ -267,7 +267,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 return .Reply(publication_http(req,config,reader,writes))
             }
         }
-        if meta.route_id >= 610 && meta.route_id <= 615 {
+        if walk_route(meta.route_id) {
             let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
             provide { std.sys.Env.Fixed(move env) } {
                 return .Reply(walk_http(req, meta, config, walks, pending, pages))

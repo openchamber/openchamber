@@ -738,18 +738,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         return .Proceed
     }
-    if req.route_id >= 610 && req.route_id <= 615 {
-        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
-            return .Reply(problem(404, "Not found"))
-        }
-        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-            return .Reply(problem(400, "Ambiguous credentials"))
-        }
-        if !valid { return .Reply(problem(401, "Authentication required")) }
-        if !valid_profile(config) || config.root == "" { return .Reply(problem(403, "Directory not authorized")) }
-        if directory_scope(req, fields, config) is .Some(r) { return .Reply(r.clone()) }
-        return .Proceed
-    }
     if image_login_admission(req,fields,config) is .Some(verdict) {
         if !valid || device || session.keyed.is_some() { return .Reply(problem(401,"Authentication required")) }
         return verdict

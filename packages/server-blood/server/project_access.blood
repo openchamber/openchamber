@@ -212,8 +212,6 @@ priv fn project_route(id: u32) -> bool {
     // Owner-side reads only. A hub still sees just the launch checkout.
     if id == 1920 || id == 1924 || id == 1925 { return true }
     if id == 1700 || id == 1701 || id == 1702 || file_change_route(id) || id == 1709 { return true }
-    // Walkthroughs of the folder's own changes.
-    if id >= 610 && id <= 615 { return true }
     match id {
         2 | 10 | 48 | 60 | 61 | 148 | 149 | 843 | 1548 | 1549 | 1706 | 1707 | 1741 | 1743 | 1744 | 1780 | 2041 => true,
         _ => (id >= 15 && id <= 32) || (id >= 38 && id <= 40) ||
@@ -448,7 +446,7 @@ priv fn project_request_scope(req: http.Request, config: Access, folder: str) ->
 // Git in a folder the owner opened: a confirmed project, or a checkout this
 // profile made. The worker binds the repository before anything runs.
 priv fn git_folder_route(id: u32) -> bool {
-    git_group_route(id) || (id >= 610 && id <= 615)
+    git_group_route(id)
 }
 
 priv fn git_folder_scope(id: u32, config: Access, folder: str) -> Option<Access> needs { std.sys.Fs, std.os.Libc } {
@@ -535,7 +533,7 @@ priv fn project_refused(req: http.Request, config: Access, scope: Access) -> Opt
 
 // Asked again when a worker starts, because the folder may be gone by then.
 priv fn project_dispatch(req: http.Request, config: Access) -> ChatScope needs { std.sys.Fs, std.os.Libc } {
-    // These name a project by its ID and never the folder of a request.
+    // These name a project by its ID, or find their folder themselves.
     if knowledge_group(req.route_id) { return ChatScope { config: config.clone(), refused: .None } }
     if settings_folder_route(req.route_id) && !folder_away(request_folder(req)) { return ChatScope { config: config.clone() } }
     if git_group_route(req.route_id) {

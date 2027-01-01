@@ -8,13 +8,28 @@ priv fn base(s: Scope, d: Digest, count: u64) -> str {
     "\"source\":${s.src.json},\"hunks\":${list(d.hunks)},\"hunkCount\":$count${context_field(s.context)}"
 }
 
-priv fn details(entry: Entry, d: Digest) -> str {
-    let lang = if entry.language == "" { "null" } else { q(entry.language) }
-    "\"walkthrough\":${walkthrough_json(entry.walkthrough)},\"model\":${entry.model.encode()},\"language\":$lang,\"generatedAt\":${q(entry.date)},${reconcile(entry.walkthrough,d)}"
+priv fn details(entry: Entry, d: Digest) -> Result<str,str> {
+    let state = match reconcile(entry.walkthrough,d) {
+        .Ok(text) => text.clone(), .Err(message) => return .Err(message.clone()),
+    }
+    let out = "\"walkthrough\":${entry.walkthrough.encode()},\"language\":${entry.language.encode()}"
+    if entry.model is .Some(model) { out.push(",\"model\":${model.encode()}") }
+    if !entry.date.is_null() { out.push(",\"generatedAt\":${entry.date.encode()}") }
+    .Ok("$out,$state")
 }
 
 priv fn generated_reply(s: Scope, entry: Entry, d: Digest, hit: bool) -> Reply {
-    ok("{${base(s,d,d.aliases.len())},\"fromCache\":$hit,${details(entry,d)}}")
+    match details(entry,d) {
+        .Ok(text) => ok("{${base(s,d,d.aliases.len())},\"fromCache\":$hit,$text}"),
+        .Err(message) => error(500,message,""),
+    }
+}
+
+priv fn loaded(common: str, entry: Entry, d: Digest) -> Reply {
+    match details(entry,d) {
+        .Ok(text) => ok("{$common,$text}"),
+        .Err(message) => error(500,message,""),
+    }
 }
 
 priv fn load(mut e: Engine, t: Ticket, data: Collected, d: Digest) -> Reply needs { std.sys.Fs } {
@@ -23,12 +38,12 @@ priv fn load(mut e: Engine, t: Ticket, data: Collected, d: Digest) -> Reply need
     let last = pointed(e.dir,s)
     if data.trust_directory == "" && has_model(data.model) {
         let key = cache_id(s,data.model,d)
-        if cached(mut e,s,key) is .Some(entry) {
+        if cached(mut e,key) is .Some(entry) {
             if key != last { point(e.dir,s,entry) }
-            return ok("{$common,${details(entry,d)}}")
+            return loaded(common,entry,d)
         }
     }
-    if cached(mut e,s,last) is .Some(entry) { return ok("{$common,${details(entry,d)}}") }
+    if cached(mut e,last) is .Some(entry) { return loaded(common,entry,d) }
     ok("{$common,\"walkthrough\":null}")
 }
 
@@ -39,7 +54,7 @@ priv fn start(mut e: Engine, move t: Ticket, data: Collected, move d: Digest) ->
     }
     let key = cache_id(t.scope,data.model,d)
     if !t.force {
-        if cached(mut e,t.scope,key) is .Some(entry) {
+        if cached(mut e,key) is .Some(entry) {
             point(e.dir,t.scope,entry)
             return finish(mut e,t,generated_reply(t.scope,entry,d,true))
         }
@@ -48,9 +63,11 @@ priv fn start(mut e: Engine, move t: Ticket, data: Collected, move d: Digest) ->
     let previous = ""
     let model = model_key(data.model)
     if last != key {
-        if cached(mut e,t.scope,last) is .Some(entry) {
-            if model_key(entry.model) == model && language(entry.language) == t.scope.language {
-                previous = outline(entry.walkthrough)
+        if cached(mut e,last) is .Some(entry) {
+            if model_key(entry.model ?? .Null) == model && language(entry.language.as_str() ?? "") == t.scope.language {
+                previous = match outline(entry.walkthrough) {
+                    .Ok(text) => text.clone(), .Err(message) => return finish(mut e,t,error(500,message,"")),
+                }
             }
         }
     }
@@ -121,7 +138,8 @@ pub fn Engine.assemble(mut e: Engine, request: Attempt, body: str, now_iso: str)
     let m = request.descriptor.clone()
     let origin = if m.get_view("source").is_some() { ",\"source\":${get(m,"source").encode()}" } else { "" }
     let model = parse("{\"providerID\":${q(raw(m,"providerID"))},\"modelID\":${q(raw(m,"modelID"))}$origin}")
-    let entry = Entry { key: request.key.clone(), model, date: now_iso.clone(), language: request.ticket.scope.language.clone(), walkthrough }
+    let entry = Entry { key: request.key.clone(), model: .Some(model), date: .Str(now_iso.clone()),
+        language: .Str(request.ticket.scope.language.clone()), walkthrough: parse(walkthrough_json(walkthrough)) }
     save(mut e,request.ticket.scope,entry)
     finish(mut e,request.ticket,generated_reply(request.ticket.scope,entry,request.diff,false))
 }

@@ -79,13 +79,13 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             b.add_with_plan(http.Method.Get, "/api/desktop/idle", 1598, http.BodyPlan.Worker { max_bytes: .Some(0) })?
         }
         let walk_get = http.BodyPlan.Worker { max_bytes: .Some(0) }
-        let walk_post = http.BodyPlan.Worker { max_bytes: .Some(65536) }
         b.add_with_plan(http.Method.Get, "/api/walkthrough", 610, walk_get)?
         b.add_with_plan(http.Method.Get, "/api/walkthrough/progress", 611, walk_get)?
         b.add_with_plan(http.Method.Get, "/api/walkthrough/pr-diff", 612, walk_get)?
         b.add_with_plan(http.Method.Get, "/api/walkthrough/pr-file", 613, walk_get)?
-        b.add_with_plan(http.Method.Post, "/api/walkthrough/generate", 614, walk_post)?
-        b.add_with_plan(http.Method.Post, "/api/walkthrough/cancel", 615, walk_post)?
+        b.add(http.Method.Post, "/api/walkthrough/generate", 614, large_body(WEB_WIRE))?
+        b.add(http.Method.Post, "/api/walkthrough/cancel", 615, large_body(WEB_WIRE))?
+        for id in 610u32..616 { b.take_any_tail(id) }
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover", 826, .Worker { max_bytes: .Some(262144) })?
         b.add(http.Method.Post, "/api/credential/{id}/activate", 828, http.RoutePolicy { max_body: .Some(536870912), body_plan: forward_copy_plan(), encoding: .Encoded })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover/settle", 827, .Buffer { max_bytes: .Some(16384) })?
