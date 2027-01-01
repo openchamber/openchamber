@@ -23,7 +23,7 @@ priv fn pull_watch_open(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages
             homes.insert(item.session.clone(),pull_watch_home(config,pages,roots,item.session))
         }
         let home = homes.lookup(item.session) ?? return .None
-        if home == .Unknown { return .None }
+        // A silent OpenCode hides nothing: the watches stand.
         if home != .Foreign { tokens.push(item.token.clone()) }
     }
     .Some(move tokens)
@@ -60,8 +60,9 @@ priv fn pull_watch_http(req:http.Request,meta:http.RequestMeta,config:Access,
     }
     // Ask before taking the store: a slow answer must not hold up a wake.
     let roots = project_roots(config)
+    let held = (local_wait_journal(dir,project) ?? return failed).pending().any({ item => item.source == "pr" && item.session == target })
+    if !held { return json(200,"{\"watching\":[],\"stopped\":false}") }
     let home = pull_watch_home(config,pages,roots,target)
-    if home == .Unknown { return offline }
     if home == .Foreign { return chat_foreign() }
     if !local_wait_enter(pages) { return problem(409,"Wait store busy") }
     defer pages.with_mutex { mut p => p.local_wait_busy = false }

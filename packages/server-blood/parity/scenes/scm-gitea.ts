@@ -32,6 +32,7 @@ function stand(provider: Provider) {
     [`GET ${api}/repos/issues/search?*`]: ok([issue(3, { pull_request: { merged: false } }), issue(9, { repository: { id: 99 } })]),
     [`GET ${at}/issues/7`]: ok(issue(7)), [`GET ${at}/issues/3`]: ok(issue(3, { pull_request: { merged: false } })),
     [`GET ${at}/issues/7/comments`]: ok([comment(1, ann), comment(2, me, { html_url: '' })]), [`GET ${at}/issues/3/comments`]: ok([comment(1, ann), comment(2, me)]),
+    [`GET ${at}/issues/5/comments`]: ok([comment(1, ann)]), [`GET ${at}/issues/6/comments`]: ok([]), [`GET ${at}/pulls/5/reviews?*`]: ok([]), [`GET ${at}/pulls/6/reviews?*`]: ok([]),
     [`GET ${at}/issues/7/timeline?*`]: ok([{ id: 1, type: 'issue_ref', user: bob, created_at: '2026-01-06T00:00:00Z', ref_issue: issue(8) }, { id: 2, type: 'comment_ref', user: bob, created_at: '2026-01-05T00:00:00Z', ref_issue: issue(3, { html_url: `${site}/acme/widget/pulls/3` }), ref_comment: comment(1, ann) }, { id: 3, type: 'label' }]),
     [`GET ${at}/issues/3/timeline?*`]: ok([{ id: 2, type: 'pull_ref', user: bob, created_at: '2026-01-05T00:00:00Z', ref_issue: issue(6, { html_url: `${site}/acme/widget/pulls/6` }) }]),
     [`GET ${at}/pulls/3/reviews?*`]: ok([review(31, ann, 'APPROVED'), review(32, bob, 'REQUEST_CHANGES'), review(33, me, 'PENDING', { body: 'Draft words' }), review(34, bob, 'COMMENT', { comments_count: 0, body: '' }), review(35, ann, 'REQUEST_REVIEW', { body: '' }), review(36, bob, 'APPROVED', { dismissed: true })]),

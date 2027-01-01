@@ -102,7 +102,7 @@ const quietCore = (line: string) => /^GET \/api\/(info|event|plugin|location|ses
 // A paired phone and a paired computer, issued once on each server.
 const clients = new Map<string, Promise<string>>();
 const ids = new Map<string, string>();
-const ordered = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => (item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([x], [y]) => (x < y ? -1 : 1))) : item));
+const ordered = (value: unknown) => JSON.stringify(value, (key, item: unknown) => (['state', 'claimSecret'].includes(key) && typeof item === 'string' && item.length === 43 ? '<random>' : item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([x], [y]) => (x < y ? -1 : 1))) : item));
 // A push names its phones in any order.
 const phones = (item: Json) => { const body = (item as { body?: { tokens?: string[] } }).body; if (Array.isArray(body?.tokens)) body.tokens.sort(); return item; };
 const marks: [string, string][] = [];

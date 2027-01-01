@@ -666,7 +666,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if directory_scope(req, fields, config) is .Some(r) { return .Reply(r.clone()) }
         return .Proceed
     }
-    if req.route_id >= 1200 && req.route_id <= 1223 {
+    if tracker_route(req.route_id) {
         if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
             return .Reply(problem(404, "Not found"))
         }

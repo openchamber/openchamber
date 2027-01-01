@@ -99,6 +99,8 @@ pub fn restore(auth: str, mapping_json: str, record_json: str, settings: str, en
         s.auth_changed = true
     }
     if !workspaces.is_array() && !s.accounts.is_empty() { s.auth_changed = true }
+    // An empty list is a file to remove.
+    if s.accounts.is_empty() && (workspaces.is_array() || (field(doc,"accessToken").as_str() ?? "") != "") { s.auth_changed = true }
     s
 }
 

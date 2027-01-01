@@ -89,7 +89,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover", 826, .Worker { max_bytes: .Some(262144) })?
         b.add(http.Method.Post, "/api/credential/{id}/activate", 828, http.RoutePolicy { max_body: .Some(536870912), body_plan: forward_copy_plan(), encoding: .Encoded })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover/settle", 827, .Buffer { max_bytes: .Some(16384) })?
-        let tracker_plan = http.BodyPlan.Worker { max_bytes: .Some(16384) }
+        let tracker_plan = http.BodyPlan.Worker { max_bytes: .Some(WEB_WIRE) }
         b.add_with_plan(http.Method.Get, "/linear/oauth/callback", 1210, tracker_plan)?
         b.add_with_plan(http.Method.Get, "/api/linear/auth/status", 1211, tracker_plan)?
         b.add_with_plan(http.Method.Get, "/api/linear/issues/list", 1212, tracker_plan)?
@@ -104,6 +104,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Put, "/api/linear/mapping", 1221, tracker_plan)?
         b.add_with_plan(http.Method.Put, "/api/linear/preferences", 1222, tracker_plan)?
         b.add_with_plan(http.Method.Delete, "/api/linear/auth", 1223, tracker_plan)?
+        b.add_with_plan(http.Method.Post, "/api/linear/read-cache/refresh", 1224, tracker_plan)?
         let tracker_route: u32 = 1200
         for method in [http.Method.Get, http.Method.Post, http.Method.Put, http.Method.Delete, http.Method.Patch] {
             b.add_with_plan(method, "/api/tracker", tracker_route, tracker_plan)?

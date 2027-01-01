@@ -1,7 +1,7 @@
 namespace server
 
 // Linear under its own addresses and every tracker under /api/tracker. Reads are kept for a moment.
-priv fn tracker_route(id: u32) -> bool { id >= 1200 && id <= 1223 }
+priv fn tracker_route(id: u32) -> bool { id >= 1200 && id <= 1224 }
 
 priv fn tracker_reads(method: str, path: str) -> bool {
     method == "GET" && ["/issues/list","/issues/get","/issues/states","/items/list","/items/get","/states","/mapping","/preferences"].any({ one => one == path })
@@ -13,7 +13,7 @@ priv fn tracker_name(path: str) -> str {
 }
 
 priv fn tracker_entry(req: http.Request, config: Access, home: str, linear_config: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, whole: std.sys.EnvMap) -> http.Response
-    needs { FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
+    needs { FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client, ModelCollation } {
     let path = std.text.from_utf8_slice(req.path()) ?? return problem(400,"Invalid path")
     let low = std.text.ascii_lower_str(path)
     while low.len() > 1 && low.ends_with("/") { low = low[0..low.len() - 1].clone() }
@@ -45,6 +45,7 @@ priv fn tracker_entry(req: http.Request, config: Access, home: str, linear_confi
             if ocforge.count(said,"at") >= came && ocforge.has(said,"at") { ocforge.Host.leave(twin); return json(ocforge.count(said,"status").to_u16(),field_text(said,"body")) }
         }
         let answer = tracker_answer(req,method,low,config,linear_config,registry,tracker_reads(method,rest),pages)
+        if provider == "linear" && rest.ends_with("/states") && answer.status == 200 && answer.body is .Text(text) { answer = json(200,tracker_states(text)) }
         let body = if answer.body is .Text(text) { text.clone() } else { "" }
         if keep { ocforge.cache_close(lane,provider,answer.status,std.json.Value.parse(body) ?? std.json.Value.Null) }
         else if known && method != "GET" && answer.status < 400 { ocforge.cache_changed(provider) }
@@ -92,6 +93,26 @@ priv fn tracker_answer(req: http.Request, method: str, path: str, config: Access
             tracker_reply(octrackers.complete(call,done))
         },
     }
+}
+
+priv fn tracker_rank(row: std.json.Value) -> u64 {
+    let kind = field_text(row,"type")
+    let ranks: Vec<str> = ["triage","backlog","unstarted","started","completed","canceled"]
+    for i in 0..ranks.len() { if ranks[i] == kind { return i } }
+    99
+}
+// Equal places follow the name, in the order of localeCompare.
+priv fn tracker_states(body: str) -> str needs { ModelCollation } {
+    let doc = std.json.Value.parse(body) ?? return body.clone()
+    let rows = ocforge.arr(doc.get("states") ?? .Null)
+    if rows.len() < 2 { return body.clone() }
+    rows.sort_by { a, b =>
+        let (x,y) = ((a.get("position") ?? .Null).as_f64() ?? 0.0,(b.get("position") ?? .Null).as_f64() ?? 0.0)
+        if tracker_rank(a) != tracker_rank(b) { tracker_rank(a).cmp(tracker_rank(b)) }
+        else if x < y { .Less } else if x > y { .Greater }
+        else { search_order(field_text(a,"name"),field_text(b,"name")) }
+    }
+    ocforge.dump(ocforge.with(doc,"states",ocforge.list(rows)))
 }
 
 priv fn tracker_reply(reply: octrackers.Reply) -> http.Response {
