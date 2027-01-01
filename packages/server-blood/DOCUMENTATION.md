@@ -229,8 +229,23 @@ so chats, sign-ins and settings are shared with the user's other OpenCode.
   be a link, belong to a stranger or be writable by others. Missing folders are
   made with mode 0700. An older web profile with mode 0755 needs `chmod 700`.
 - `/tmp`, supervised profiles, external OpenCode and handoff launches are refused.
-- Blood holds `server.lock` until exit. On Linux web takes the same exclusive
-  lock with `/usr/bin/flock` when the file exists. Before first use web publishes
+- Several Blood servers may share a profile, as the open app and `openchamber
+  serve` do (`server/places.blood`). The first holds `server.lock` and uses the
+  plain names. The next ones hold `server-2.lock`, `server-3.lock` and so on.
+  What one process owns has that name in front (`own_name`, `own_path`) or lies
+  in the folder `server-2` (`own_root`): the message queue, waits, pages for
+  later answers, automatic reviews, results to deliver, its OpenCode and the
+  files that name its port. A new file of that kind has to use them too.
+  Everything else is shared and read again under a lock before a change.
+- Each start joins what servers that are gone left in other places into its own
+  files, under their lock and before it reads its queue. State that cannot be
+  joined stays where it is and the log names it.
+- Squads, workflow runs and triggers, results of other machines, memory
+  dreaming and the Relay connection must happen once. The server with
+  `leader.lock` does them (`leads`). Another one tries the lock every second and
+  goes on when the leader is gone. `leader.wake` calls the leader.
+- On Linux web takes the same exclusive
+  `server.lock` with `/usr/bin/flock` when the file exists. Before first use web publishes
   `run/instances/PID-*` and checks again for the lock. Blood checks those
   instances after taking the lock. Older web builds only publish the instance,
   so they must stay stopped while Blood runs.
@@ -907,7 +922,8 @@ The launcher holds `schedule.lock` before restoring the queue. Every server with
 its own or an external OpenCode takes it, whether or not a UI password is set
 (`schedule_claim` in `server/main.blood`). Satellites, session moves and
 supervised servers do not. Squads, tasks and waits run only under this lock. A
-second server on the same profile exits with code 78. While `schedule_host`
+second server on the same profile takes `server-2.schedule.lock`. Both run tasks,
+and the claim in `projects/<id>.json` lets one of them start a slot. While `schedule_host`
 holds, the extension host leaves the built-in timers in `extension-waits.json`
 and `pr-watch.json` alone, so they run once.
 

@@ -279,7 +279,6 @@ async function exercise(previousToken, enterprise = false, identityOnly) {
     await denied.body.cancel();
     let session = previousToken?.session;
     if (!session) {
-      refused(profile, /Another server already uses/);
       const created = await request('/api/session', secret, 'POST', JSON.stringify({
         title: 'Windows restart check', location: { directory: project.replaceAll('\\', '/') },
       }));

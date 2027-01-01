@@ -1,0 +1,55 @@
+namespace server
+
+priv fn place_wait(id: str, session: str, root: str) -> str {
+    "{\"version\":1,\"revision\":5,\"savedAt\":1,\"waits\":[{\"id\":\"wait_$id\",\"sessionID\":\"$session\",\"directory\":\"$root\",\"guestId\":null,\"extensionName\":null,\"type\":\"timer\",\"title\":\"Timer\",\"label\":null,\"args\":{\"minutes\":1},\"state\":null,\"startedAt\":1,\"nextCheckAt\":9000000000000,\"failingSince\":null,\"wake\":null}]}"
+}
+
+test "what a server beside this one left is taken over once, and a live one keeps its own" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, occrypt.Crypto, ocprocess.Native } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        provide { ocrepo.Native, std.sys.Env.Fixed(move env) } {
+            let home = std.r#test.TempDir.with_prefix("places")?
+            defer home.close_quiet()
+            let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+            std.sys.Fs.rename(home.path(), path)?
+            defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+            let projects = std.r#test.TempDir.with_prefix("places-project")?
+            defer projects.close_quiet()
+            let root = projects.path().clone()
+            let dir = std.os.DirFd.open_dir(path)?
+            defer dir.close_quiet()
+            std.os.fchmod(dir.raw_fd(), 0o700)?
+            let first = Access { port: 4321, token: TEST_TOKEN, root: root.clone(), upstream: 0, profile: profile(path, root) }
+            first.durable = Durable { home: path.clone(), profile: first.profile.clone() }
+            let second = first.clone()
+            second.durable.place = durable_place(2)
+            let own = durable_lock(mut first.durable)?
+            defer writer_close(move own)
+            let live = Vec.new_linear<ProfileWriter>()
+            defer live.drain_with { move one => writer_close(move one) }
+            live.push_linear(durable_lock(mut second.durable)?)
+            ocdirlock.make_private(dir, "server-2")?
+
+            assert queue_saved(first, root, "ses_a") && queue_saved(second, root, "ses_b")
+            assert queue_path(queue_project(project_scoped(first, root))) != queue_path(queue_project(project_scoped(second, root)))
+            assert occonfig.write_atomic(own_path(first, WAITS_FILE), place_wait("aaaaaaaaaaaa", "ses_a", root), true)
+            assert occonfig.write_atomic(own_path(second, WAITS_FILE), place_wait("bbbbbbbbbbbb", "ses_b", root), true)
+            assert occonfig.write_atomic(own_path(second, TOOLS_FILE), "{}", true)
+
+            places_adopt(first)
+            assert std.sys.Fs.exists(own_path(second, WAITS_FILE))?
+            assert queue_load(queue_project(project_scoped(first, root))).public_items.len() == 1
+
+            writer_close(move live.swap_remove(0)?)
+            for _ in 0..2 {
+                places_adopt(first)
+                let queue = queue_load(queue_project(project_scoped(first, root)))
+                assert queue.ready && queue.public_items.contains("item-ses_a") && queue.public_items.contains("item-ses_b")
+                let (rows, _) = ocwait.saved_read(std.sys.Fs.read_text(own_path(first, WAITS_FILE))?, 10) ?? ([], 0)
+                assert rows.len() == 2
+                for name in folder_names(path) { assert !name.starts_with("server-2.") || name == "server-2.lock" }
+            }
+        }
+    }
+}
