@@ -97,6 +97,9 @@ priv fn passkey_request(req: http.Request, config: Access, mut current: BrowserS
         208 => .Revoke(key.clone()),
         _ => return passkey_answer(problem(503, "Global sign-out unavailable"), limited, decision, false),
     }
+    if op is .Clear && config.jwt_override {
+        return passkey_answer(problem(400, "Global sign-out is unavailable while OPENCODE_JWT_SECRET is set"), limited, decision, false)
+    }
     let host = fields.get("host") ?? return passkey_answer(problem(400, "Invalid host"), limited, decision, false)
     let session: ocpasskey.Session = if id == 204 || id == 205 { .Anonymous }
             else if id == 203 && browser_claim(fields, current).is_some() { .Account } else { .Local }

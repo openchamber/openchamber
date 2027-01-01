@@ -3,6 +3,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -51,6 +52,20 @@ export const putWorld = async (control: string, answers: Answers) => {
 export const takeWorldLog = async (control: string) => (await fetch(control)).json() as Promise<Array<{ method: string; url: string; headers: Record<string, string>; body: string; http: number }>>;
 
 export type RepoFiles = Record<string, string>;
+
+// A real sshd of this machine with a key made for this run. It only gives the repositories of the scene.
+async function startSsh(root: string, serve: string) {
+  const dir = path.join(root, 'ssh');
+  mkdirSync(dir, { mode: 0o700 });
+  for (const name of ['host', 'person']) spawnSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'parity', '-f', path.join(dir, name)]);
+  const give = path.join(dir, 'give.sh');
+  writeFileSync(give, `#!/bin/bash\n[[ $SSH_ORIGINAL_COMMAND =~ ^git-upload-pack\\ \\'?/?([A-Za-z0-9._-]+\\.git)\\'?$ ]] || { echo 'not served' >&2; exit 1; }\nexec git -c safe.directory='*' upload-pack "${serve}/\${BASH_REMATCH[1]}"\n`, { mode: 0o700 });
+  const port = await new Promise<number>((done) => { const probe = net.createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); }); });
+  const config = path.join(dir, 'sshd_config');
+  writeFileSync(config, `Port ${port}\nListenAddress 127.0.0.1\nHostKey ${dir}/host\nAuthorizedKeysFile ${dir}/person.pub\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPidFile none\nForceCommand ${give}\n`);
+  const child = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', config], { stdio: ['ignore', 'ignore', process.env.PARITY_DEBUG ? 'inherit' : 'ignore'] });
+  return { port, key: readFileSync(path.join(dir, 'person'), 'utf8'), stop() { child.kill(); } };
+}
 
 export function startGitWorld() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'ext-git-'));
@@ -146,12 +161,14 @@ export function startGitWorld() {
       await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
       const address = server.address();
       const port = typeof address === 'object' && address ? address.port : 0;
+      const ssh = await startSsh(root, serve);
       return {
         port,
+        ssh,
         url: `http://127.0.0.1:${port}/`,
         commit,
         reset,
-        stop() { server.close(); server.closeAllConnections?.(); rmSync(root, { recursive: true, force: true }); },
+        stop() { ssh.stop(); server.close(); server.closeAllConnections?.(); rmSync(root, { recursive: true, force: true }); },
       };
     },
   };

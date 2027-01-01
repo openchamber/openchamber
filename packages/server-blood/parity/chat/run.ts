@@ -73,12 +73,13 @@ const renumbered = (t: Transcript): Transcript => ({
 });
 // Names and counters inside a table that no answer shows, and rows that count how often a background pass looked.
 const inside = (name: string, value: Json | undefined): Json | undefined => {
-  // Alerts on their way, seen in between or not, and how one stretch of work was cut into rows.
+  // Alerts on their way, seen in between or not, and how one stretch of work was cut into rows. How much of
+  // the time of a lead is already saved is a race too; the overview shows all of it.
   if (['table pool_schedule', 'table watch_deliveries', 'table lead_intervals'].includes(name)) return undefined;
   const bare = (item: Json): Json => Array.isArray(item) ? item.map(bare) : !item || typeof item !== 'object' ? item
     : Object.fromEntries(Object.entries(item).filter(([key, one]) => !['batchWakes', 'revision', 'token'].includes(key) && !(key === 'muted' && one === false) && !(key === 'failures' && one === 0)).map(([key, one]) => [key, bare(one as Json)]));
   if (!Array.isArray(value)) return value === undefined ? undefined : bare(value);
-  const rows = value.filter((row) => !(name === 'table lead_facts' && JSON.stringify(row).includes('"source":"pool"'))).map(bare);
+  const rows = (name === 'table lead_clocks' ? value.map((row) => ({ ...row as Record<string, Json>, elapsed: 0 })) : value).filter((row) => !(name === 'table lead_facts' && JSON.stringify(row).includes('"source":"pool"'))).map(bare);
   const shape = (row: Json) => JSON.stringify(row).replace(/<(uuid|msg|ses|squad|secret|nonce) \d+>/g, '<$1>');
   const sorted = [...rows].sort((x, y) => (shape(x) < shape(y) ? -1 : 1));
   return sorted.length === 0 ? undefined : sorted.map((row) => JSON.parse(fresh(JSON.stringify(row))) as Json);
@@ -113,13 +114,17 @@ export function compare(a: Transcript, b: Transcript): string[] {
   if (group === 'leads') {
     // "Read it again" may come more than once for a change. What counts is that one comes after the last change.
     const signal = /"type":"(openchamber:lead-overview-changed|openchamber:watch-changed|openchamber:source-control\.activity)"/;
-    const last = (list: string[], kind: string) => { const at = list.findLastIndex((line) => line.includes(kind)); return at < 0 ? -1 : list.slice(0, at).filter((line) => !signal.test(line)).length; };
+    // Blood says it with the start of a turn, the old server after the marks of that start.
+    const status = /"type":"openchamber:session-(status|activity)"/;
+    const last = (list: string[], kind: string) => { const at = list.findLastIndex((line) => line.includes(kind)); return at < 0 ? -1 : list.slice(0, at).filter((line) => !signal.test(line) && !status.test(line)).length; };
     for (const kind of new Set([...a.events, ...b.events].flatMap((line) => signal.exec(line)?.[1] ?? []))) {
       const [before, after] = [last(a.events, kind), last(b.events, kind)];
       if (kind.includes('source-control')) continue; // The Git group compares it.
       if (after < before - 2) found.push(`last ${kind}: earlier than the last change`);
     }
     [a, b] = [a, b].map((t) => ({ ...t, events: t.events.filter((line) => !signal.test(line)) })) as [Transcript, Transcript];
+    // Here two agents start side by side, or a recap and an ended command race the next answer. What is said counts, its order is chance.
+    if (['leads-squad-messages', 'leads-work-send-result', 'leads-job-at-work'].includes(a.scene)) [a, b] = [a, b].map((t) => ({ ...t, events: t.events.map((line) => line.replace(/msg_stub\d+/g, 'msg_stub')).sort(), sent: [...t.sent].sort() })) as [Transcript, Transcript];
   }
   lines('event', a.events, b.events, found);
   lines('queue event', a.queue, b.queue, found);

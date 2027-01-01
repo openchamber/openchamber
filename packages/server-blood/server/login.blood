@@ -186,7 +186,7 @@ priv fn visitor_cookie(mut req: http.Request, config: Access) needs { occrypt.Cr
     let block = std.bytes.Bytes.new()
     block.push_bytes(req.rx.view_range(start, start + req.head.headers.len.to_u64()))
     if block.len() > 0 && block.byte(block.len() - 1) != '\n' { block.push_str("\r\n") }
-    block.push_str("cookie: oc_ui_session=visitor\r\n")
+    block.push_str("cookie: oc_ui_session=$VISITOR\r\n")
     let at = req.rx.len()
     req.rx.push_bytes(block.view_of())
     req.head.headers = std.bytes.Span { off: at.to_u32(), len: block.len().to_u32() }

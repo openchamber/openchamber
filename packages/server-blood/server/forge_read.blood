@@ -9,7 +9,7 @@ priv struct FrPage {
 
 priv fn fr_page(g: ScmGrant, suffix: str, page: u64, size: u64, dir: std.os.DirFd, config: Access,
     meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<FrPage>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client, occapabilities.Idna } {
     let b = g.binding
     let url = "${b.instance}/api/v1/repos/${b.owner}/${b.repo}$suffix"
     if page > 0 {
@@ -40,7 +40,7 @@ priv fn fr_page(g: ScmGrant, suffix: str, page: u64, size: u64, dir: std.os.DirF
 
 priv fn fr_get(g: ScmGrant, suffix: str, dir: std.os.DirFd, config: Access,
     meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<std.json.Value>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client, occapabilities.Idna } {
     let page = fr_page(g,suffix,0,0,dir,config,meta,pages)?
     if page.status != 200 || page.more { return .None }
     .Some(move page.doc)

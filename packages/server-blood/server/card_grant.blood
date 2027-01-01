@@ -195,7 +195,7 @@ priv fn card_current(config: Access, batch: CardTarget) -> Option<CardGrant>
 }
 
 priv fn card_command(config: Access, batch: CardTarget) -> Option<CardGrant>
-    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client, occapabilities.Idna } {
     let grant = card_grant(config,batch)?
     if grant.cli.is_none() { return card_current(config,batch) }
     card_signed(config,grant)
@@ -203,7 +203,7 @@ priv fn card_command(config: Access, batch: CardTarget) -> Option<CardGrant>
 
 // Asks gh or glab for the token of its account.
 priv fn card_signed(config: Access, grant: CardGrant) -> Option<CardGrant>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client, FetchNative, occapabilities.Idna } {
     let login = grant.cli?
     let b = grant.binding
     let gh = b.provider == "github"

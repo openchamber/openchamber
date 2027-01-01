@@ -118,7 +118,7 @@ priv fn sb_inventory(profile: str, config: Option<Access> = .None) -> Option<str
 }
 
 priv fn sb_selected(dir: std.os.DirFd, config: Access, body: std.json.Value, repo: std.json.Value, auxiliary: std.json.Value)
-    -> Option<str> needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, http.Client } {
+    -> Option<str> needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, http.Client, FetchNative, occapabilities.Idna } {
     if field_text(body,"transport") == "https" { return sb_https(dir,config,body,repo,auxiliary) }
     if field_text(body,"transport") != "ssh" { return .None }
     if auxiliary.is_null() {

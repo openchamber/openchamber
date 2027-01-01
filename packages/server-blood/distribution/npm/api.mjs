@@ -199,9 +199,17 @@ async function workspace(root) {
   return directory;
 }
 
+// Names this launch decides itself. Everything else of the program that embeds the server reaches it, as before.
+const launchName = /^(OPENCHAMBER_(LOCAL|EMBEDDED|SERVICE|DESKTOP|HANDOFF|UPDATE_OWNER|UI_PASSWORD|TERMINAL_PATH|RUNTIME|VERSION|INJECTED_ENV|DOCKER|FOREGROUND_BIND|HOST|API_ONLY)(_|$)|(ELECTRON_RUN_AS_NODE|NODE_CHANNEL_FD|ARGV0|HOME)$)/i;
+
 async function environment(root, state, options) {
-  const env = {
-    PATH: '/usr/bin:/bin', HOME: homedir(), OPENCHAMBER_LOCAL_PERSISTENT: '1',
+  const env = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (!launchName.test(name)) env[windows && name.toUpperCase() === 'PATH' ? 'PATH' : name] = value;
+  }
+  env.PATH ||= windows ? join(process.env.SystemRoot, 'System32') : '/usr/bin:/bin';
+  Object.assign(env, {
+    HOME: homedir(), OPENCHAMBER_LOCAL_PERSISTENT: '1',
     OPENCHAMBER_LOCAL_DIRECTORY: await workspace(root), OPENCHAMBER_LOCAL_TOKEN: state.token,
     OPENCHAMBER_LOCAL_UI_PASSWORD: await resolveUiPassword({
       uiPassword: options.uiPassword ?? process.env.OPENCHAMBER_UI_PASSWORD,
@@ -209,14 +217,10 @@ async function environment(root, state, options) {
     }),
     OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_DIST: join(root, 'dist'),
     OPENCHAMBER_LOCAL_DICTATION: 'native',
-  };
+  });
   if (windows) {
-    env.PATH = join(process.env.SystemRoot, 'System32');
     env.USERPROFILE = env.HOME;
     env.OPENCHAMBER_EMBEDDED_PIPE = randomBytes(32).toString('hex');
-    for (const key of ['SystemRoot', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA']) {
-      if (process.env[key]) env[key] = process.env[key];
-    }
   }
   if (state.network) env.OPENCHAMBER_EMBEDDED_NETWORK = '1';
   if (options.apiOnly === true || /^(1|true)$/i.test(process.env.OPENCHAMBER_API_ONLY)) env.OPENCHAMBER_API_ONLY = 'true';
@@ -224,12 +228,6 @@ async function environment(root, state, options) {
   if (state.updater) env.OPENCHAMBER_EMBEDDED_UPDATES = '1';
   if (state.forward) env.OPENCHAMBER_EMBEDDED_FORWARD = '1';
   if (options.builtInExtensionsDir) env.OPENCHAMBER_EMBEDDED_GUESTS = await realpath(options.builtInExtensionsDir);
-  for (const key of ['OPENCHAMBER_DATA_DIR', 'OPENCHAMBER_CHATS_DIR',
-    'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME',
-    'OPENCHAMBER_ENTERPRISE_MODE', 'OPENCHAMBER_ALLOW_NETWORK_ACCESS', 'OPENCHAMBER_ACCOUNT_API_URL',
-    'OPENCHAMBER_ACCOUNT_RELAY_URL', 'OPENCODE_BINARY', 'OPENCODE_CONFIG_DIR']) {
-    if (process.env[key]) env[key] = process.env[key];
-  }
   return env;
 }
 

@@ -37,6 +37,19 @@ priv fn standalone_profile(path: str) -> bool needs { std.os.Libc } {
     }
 }
 
+// The durable profile on Windows: any folder this user can reach, including one
+// on another drive or under a junction. Its own handle and identity are pinned;
+// inherited access entries from the volume are accepted.
+priv fn durable_windows_directory(path: str) -> Profile needs { std.os.Libc } {
+    let dir = ocdirlock.pin(path) ?? return Profile {}
+    defer dir.close_quiet()
+    let info = dir.borrow().fstat() ?? return Profile {}
+    let inode = std.sys.stat_ino(info)
+    if inode == 0 || std.sys.stat_meta(info).kind != .Dir ||
+        !ocdirlock.named(dir.borrow(), path) || !ocdirlock.windows_profile(dir.borrow()) { return Profile {} }
+    Profile { path: path.clone(), dev: std.sys.stat_dev(info), inode }
+}
+
 // lstat has no owner on Windows. Pin the directory, then read the owner, DACL,
 // stored name and identity from that one handle.
 priv fn windows_directory(path: str, refused: u16) -> Profile needs { std.os.Libc } {

@@ -505,7 +505,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if path == "/health" { return .Proceed }
     if req.route_id == SYSTEM_INFO { return system_admit(req, fields, config, false) }
     if image_admission(req,fields,config,session,owned) is .Some(verdict) { return verdict }
-    if req.route_id == 289 {
+    if req.route_id == 289 && !task_runs_here(config) {
         if !authorized(fields, config.token) { return .Reply(problem(401, "Unauthorized")) }
         if fields.get("cookie").is_some() || !valid_profile(config) { return .Reply(problem(403, "Watch not authorized")) }
         return .Proceed
@@ -656,7 +656,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if notice_route(req.route_id) { return notice_admit(req, fields, config, valid, peer_loopback) }
     if req.route_id == 826 || req.route_id == 827 {
         if config.limit_token.len() < 32 || config.limit_token == config.token || (config.session_work_root.path.is_empty() && config.limit_generation.is_empty()) || config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Reply(problem(404,"Not found")) }
-        if fields.get("cookie").is_some() || fields.get("origin").is_some() || !authorized(fields,config.limit_token) || !peer_loopback { return .Reply(problem(401,"Unauthorized")) }
+        if !authorized(fields,config.limit_token) || !peer_loopback { return .Reply(problem(401,"Unauthorized")) }
         return .Proceed
     }
     if upload_route(req.route_id) { return upload_admit(fields, config, valid) }
@@ -733,7 +733,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Proceed
     }
     if (req.route_id == 407 || (req.route_id >= 651 && req.route_id <= 654)) && (device || session.keyed.is_some()) { return .Proceed }
-    if (req.route_id == 407 || (req.route_id >= 651 && req.route_id <= 654)) && fields.get("cookie").is_some() {
+    if (req.route_id == 407 || (req.route_id >= 651 && req.route_id <= 654)) &&
+        (fields.get("cookie").is_some() || (config.open_ui && fields.get("authorization").is_none())) {
         if !config.web_session || fields.get("authorization").is_some() || !valid {
             return .Reply(problem(401,"Authentication required"))
         }
@@ -777,7 +778,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) }
     }
     // Scheduled tasks ask only for a sign-in. Their handlers answer the rest.
-    if task_route(req.route_id) || (req.route_id == 310 || req.route_id == 311 || pull_watch_route(req.route_id)) && task_runs_here(config) { return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) } }
+    if task_route(req.route_id) || (req.route_id == 289 || req.route_id == 310 || req.route_id == 311 || pull_watch_route(req.route_id)) && task_runs_here(config) { return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) } }
     if local_timer_route(req.route_id) {
         if !(config.managed || (schedule_core(config) && (schedule_route(req.route_id) || pull_watch_route(req.route_id)))) || config.supervised.is_some() ||
             !config.satellite.is_empty() || !config.move_session.is_empty() {
@@ -815,16 +816,9 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     if (req.route_id >= 290 && req.route_id <= 294) || req.route_id == 298 { return answer_admit(req, fields, config, valid) }
     if flow_route(req.route_id) || hook_route(req.route_id) {
-        if !config.managed || config.automation_root.path.is_empty() || config.supervised.is_some() { return .Reply(problem(404, "Not found")) }
-        if req.route_id == 331 {
-            // The secret of the hook decides. Whatever else a service sends along says nothing about it.
-            return hook_admit(req, fields, config, config.satellite.is_empty() && config.move_session.is_empty())
-        }
-        if device || (config.web_session && valid && fields.get("authorization").is_none()) { return .Proceed }
-        if hook_route(req.route_id) { return hook_admit(req, fields, config) }
-        if !authorized(fields, config.token) { return .Reply(problem(401, "Authentication required")) }
-        if fields.get("cookie").is_some() { return .Reply(problem(403, "Owner required")) }
-        return .Proceed
+        if !task_runs_here(config) { return .Reply(problem(404, "Not found")) }
+        // Other services sign what they send, the handler checks it.
+        return if valid || sc_inbound_webhook("POST", std.text.from_utf8_slice(req.path()) ?? "") { .Proceed } else { .Reply(problem(401, "Authentication required")) }
     }
     if extension_route(req.route_id) { return .Reply(problem(404, "Not found")) }
     if git_net_route(req.route_id) && req.route_id != 391 {

@@ -118,13 +118,13 @@ priv fn environment_primary(checkout: str) -> Option<str> needs { std.sys.Fs } {
         if git.is_empty() && line.starts_with("gitdir:") { git = line[7..line.len()].trim() }
     }
     if git.is_empty() { return .None }
-    if !git.starts_with("/") { git = "$checkout/$git" }
+    if !ocdirlock.rooted(git) { git = "$checkout/$git" }
     git = std.path.normalize(git)
     let back = environment_line("$git/gitdir").trim()
     if back.is_empty() { return .None }
-    if !back.starts_with("/") { back = "$git/$back" }
-    let linked = std.sys.Fs.resolve(std.path.normalize(back)) ?? return .None
-    let real = std.sys.Fs.resolve(checkout) ?? return .None
+    if !ocdirlock.rooted(back) { back = "$git/$back" }
+    let linked = ocdirlock.wire(std.sys.Fs.resolve(std.path.normalize(back)) ?? return .None)
+    let real = ocdirlock.wire(std.sys.Fs.resolve(checkout) ?? return .None)
     if linked != "$real/.git" || !(std.sys.Fs.exists(linked) ?? false) { return .None }
     let at = git.find("/.git/worktrees/") ?? return .None
     if at == 0 { return .None }

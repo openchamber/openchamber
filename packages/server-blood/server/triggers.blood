@@ -1,0 +1,696 @@
+namespace server
+
+// What starts a saved workflow on its own, as workflows/triggers kept it: the
+// approvals in `workflow-triggers.json`, the schedules that are armed, the
+// events that wait for a free slot. One run, one claim file per occurrence, so
+// a restart never starts the same thing twice. The lanes of the runs work it.
+
+priv const TRIGGERS_FILE: str = "workflow-triggers.json"
+priv const TRIGGERS_CHECK: u64 = 60000
+priv const TRIGGERS_RETRY: u64 = 300000
+priv const TRIGGERS_QUEUED: u64 = 5
+priv const HOOKS_QUEUED: u64 = 20
+priv const HOOK_ARGS: u64 = 3000000
+priv const TRIGGER_AWAY: str = "OpenCode is not ready"
+
+priv struct TriggerCron { index: u64, rule: std.json.Value, due: u64 }
+
+priv struct TriggerEvent {
+    owner: str
+    index: u64
+    source: str
+    args: std.json.Value
+    error: str = ""
+    folder: str = ""
+    // When its wait is started again, on the clock that never jumps.
+    at: u64 = 0
+    // Its first wait has not begun yet.
+    fresh: bool = true
+}
+
+priv struct TriggerArmed {
+    key: str
+    fingerprint: str
+    crons: Vec<TriggerCron> = []
+    events: Vec<TriggerEvent> = []
+}
+
+priv struct TriggerRetry { key: str, at: u64, resume: bool }
+
+priv enum TriggerTurn { Start, Fire(str, TriggerCron), Drain(str), Arm(str, bool), Event(str, str), Stop(str, str), Poll }
+
+priv struct TriggerBoard {
+    // The runs are restored and OpenCode was there once.
+    priv ready: bool = false
+    // Every trigger was armed since the server began.
+    priv armed_once: bool = false
+    priv starting: bool = false
+    priv joined: bool = false
+    priv armed: Vec<TriggerArmed> = []
+    priv retries: Vec<TriggerRetry> = []
+    priv turns: Vec<TriggerTurn> = []
+    priv busy: Set<str> = Set.new()
+    // Webhooks: deliveries are taken, the next look at the relay, the
+    // addresses it knows, deliveries of this minute and replies posted here.
+    priv open: bool = false
+    priv poll: u64 = 0
+    priv relay_error: str = ""
+    priv relay: str = ""
+    priv known: Set<str> = Set.new()
+    priv rate: Map<str, (u64, u64)> = Map.new()
+    priv replies: Map<str, u64> = Map.new()
+}
+
+priv enum TriggerDone { Yes, Later(str) }
+
+priv fn trigger_cut(text: str) -> str { std.enc.hex_32(std.crypto.sha256(text))[0..24].clone() }
+priv fn trigger_key(folder: str, name: str) -> str { trigger_cut("$folder\0$name") }
+priv fn trigger_mark(script: str) -> str { std.enc.hex_32(std.crypto.sha256(script)) }
+priv fn trigger_owner(key: str, index: u64, mark: str) -> str { "wftrigger_${trigger_cut("$key:$index:$mark")}" }
+priv fn trigger_owned(session: str) -> bool { session.starts_with("wftrigger_") }
+
+pub fn TriggerBoard.place(b: TriggerBoard, key: str) -> Option<u64> {
+    for i in 0..b.armed.len() { if b.armed[i].key == key { return .Some(i) } }
+    .None
+}
+
+// One thing at a time for each workflow and for the file.
+priv fn trigger_hold(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, name: str) needs { std.sys.Clock } {
+    while !queue.with_mutex({ mut q => q.stopped || q.triggers.busy.insert(name.clone()) }) { std.sys.Clock.sleep(std.time.Duration { ns: 2000000 }) }
+}
+priv fn trigger_let(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, name: str) { queue.with_mutex { mut q => let _ = q.triggers.busy.remove(name) } }
+
+priv fn triggers_can(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> bool { queue.with_mutex { mut q => !q.stopped && q.triggers.ready && q.online } }
+
+// The file.
+
+priv fn trigger_whole(v: std.json.Value, key: str) -> bool { if octasks.get(v, key).as_f64() is .Some(n) { n >= 0.0 && n == n.floor() } else { false } }
+
+priv fn trigger_read_fire(v: std.json.Value) -> bool {
+    let reason = v.get_view("reason").is_none() || octasks.get(v, "reason").is_str()
+    let run = v.get_view("runId").is_none() || octasks.get(v, "runId").is_str()
+    octasks.get(v, "at").as_f64().is_some() && trigger_whole(v, "index") && (match octasks.get(v, "outcome").as_str() ?? "" { "started" | "skipped" | "failed" | "queued" => true, _ => false }) && reason && run
+}
+
+priv fn trigger_entry(row: std.json.Value) -> Option<std.json.Value> {
+    for name in ["key", "directory", "name"] { if (octasks.get(row, name).as_str() ?? "").is_empty() { return .None } }
+    let approved = octasks.get(row, "approved")
+    if row.get_view("approved").is_none() || !approved.is_null() && !approved.is_str() { return .None }
+    let rows: Vec<(str, std.json.Value)> = [("key", octasks.get(row, "key")), ("directory", octasks.get(row, "directory")), ("name", octasks.get(row, "name")), ("approved", approved)]
+    if row.get_view("lastFire").is_some() {
+        if !trigger_read_fire(octasks.get(row, "lastFire")) { return .None }
+        rows.push(("lastFire", octasks.get(row, "lastFire")))
+    }
+    let waiting: Vec<std.json.Value> = []
+    if row.get_view("queue").is_some() {
+        if !octasks.get(row, "queue").is_array() { return .None }
+        for item in octasks.rows(octasks.get(row, "queue")) {
+            if !trigger_whole(item, "index") || !octasks.get(item, "payload").is_object() || octasks.get(item, "at").as_f64().is_none() { return .None }
+            waiting.push(octasks.fields([("id", .Str(octasks.get(item, "id").as_str() ?? "")), ("fingerprint", .Str(octasks.get(item, "fingerprint").as_str() ?? "")), ("index", octasks.get(item, "index")),
+                ("payload", octasks.get(item, "payload")), ("at", octasks.get(item, "at"))]))
+        }
+    }
+    rows.push(("queue", octasks.list(waiting)))
+    .Some(octasks.fields(rows))
+}
+
+// The rows of a file with a version, or none of a file that is not there. An
+// unreadable one is moved aside.
+priv fn trigger_rows(config: Access, name: str, table: str, tag: str) -> Vec<std.json.Value> needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
+    let path = "${config.profile.path}/$name"
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return [],
+        std.sys.IoError { .. } => fail run_fault(500, "Could not read $name"),
+        std.Malformed { .. } => "?",
+    }
+    let doc = std.json.Value.parse(raw) ?? .Null
+    if octasks.get(doc, "version").as_f64() == .Some(1.0) && octasks.get(doc, table).is_array() { return octasks.rows(octasks.get(doc, table)) }
+    let aside = "$path.corrupt-${machine_time()}"
+    std.sys.Fs.rename(path, aside) ?? ()
+    std.sys.Stdio.eprintln("[$tag] $name was unreadable and moved to $aside")
+    []
+}
+
+priv fn triggers_list(config: Access) -> Vec<std.json.Value> needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
+    let out: Vec<std.json.Value> = []
+    for row in trigger_rows(config, TRIGGERS_FILE, "workflows", "workflow-triggers")? { if trigger_entry(row) is .Some(entry) { out.push(entry) } }
+    out
+}
+
+priv fn trigger_get(config: Access, key: str) -> Option<std.json.Value> needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
+    for row in triggers_list(config)? { if octasks.text(row, "key") == key { return .Some(row.clone()) } }
+    .None
+}
+
+priv fn trigger_update(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, start: std.json.Value, change: (std.json.Value) -> std.json.Value) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } fails { ServiceStop } {
+    trigger_hold(queue, TRIGGERS_FILE)
+    defer { trigger_let(queue, TRIGGERS_FILE) }
+    let key = octasks.text(start, "key")
+    let rows = triggers_list(config)?
+    let found = std.json.Value.Null
+    for i in 0..rows.len() { if octasks.text(rows[i], "key") == key { found = change(rows[i]); rows[i] = found.clone() } }
+    if found.is_null() { found = change(start); rows.push(found.clone()) }
+    let text = octasks.fields([("version", .from_u64(1)), ("workflows", octasks.list(rows))]).encode()
+    if !occonfig.write_atomic("${config.profile.path}/$TRIGGERS_FILE", text, true) {
+        std.sys.Stdio.eprintln("[workflow-triggers] could not save")
+        fail run_fault(500, "Could not save the workflow triggers")
+    }
+    found
+}
+
+priv fn trigger_fire_row(index: u64, outcome: str, reason: str = "", run: str = "") -> std.json.Value needs { std.sys.Clock } {
+    let rows: Vec<(str, std.json.Value)> = [("at", .from_u64(machine_time())), ("index", .from_u64(index)), ("outcome", .Str(outcome.clone()))]
+    if !reason.is_empty() { rows.push(("reason", .Str(reason.clone()))) }
+    if !run.is_empty() { rows.push(("runId", .Str(run.clone()))) }
+    octasks.fields(rows)
+}
+
+priv fn trigger_record(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, entry: std.json.Value, fire: std.json.Value) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
+    let _ = try trigger_update(config, queue, entry, { old => let next = old.clone(); octasks.set(mut next, "lastFire", fire); next })
+}
+
+// Claims: whoever writes the file first starts the run.
+
+priv fn trigger_claim(config: Access, slot: str, occurrence: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { ServiceStop } {
+    let folder = "${config.profile.path}/workflow-trigger-claims"
+    if !(std.sys.Fs.exists(folder) ?? false) { let _ = try std.sys.Fs.create_dir_mode(folder, 0o700) }
+    let prefix = "${trigger_cut(slot)}-"
+    let name = "$prefix${trigger_cut(occurrence)}"
+    let file = "$folder/$name"
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = std.os.open(file, flags, 0o600) catch { _ => if std.sys.Fs.exists(file) ?? false { return false } else { fail run_fault(500, "Could not save a claim of a workflow trigger") } }
+    let now = machine_time()
+    let _ = std.os.write_all(fd, std.bytes.of_str("$now")) ?? ()
+    std.os.close(fd) ?? ()
+    for entry in std.sys.Fs.list(folder) ?? [] {
+        if !entry.name.starts_with(prefix) || entry.name == name { continue }
+        let at = std.num.parse_u64((std.sys.Fs.read_text("$folder/${entry.name}") ?? "0").trim()) ?? 0
+        if now > at + 86400000 { std.sys.Fs.remove("$folder/${entry.name}") ?? () }
+    }
+    true
+}
+
+priv fn trigger_unclaim(config: Access, slot: str, occurrence: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove("${config.profile.path}/workflow-trigger-claims/${trigger_cut(slot)}-${trigger_cut(occurrence)}") ?? ()
+}
+
+// Arming.
+
+priv fn trigger_next(config: Access, rule: std.json.Value, now: u64) -> Option<u64> needs { std.sys.Fs } {
+    let zone = octasks.get(rule, "timezone").as_str() ?? ""
+    if zone.is_empty() { zone = task_zone(config) }
+    octasks.next_run(octasks.fields([("enabled", .Bool(true)), ("schedule", octasks.fields([("kind", .Str("cron")), ("cron", octasks.get(rule, "cron")), ("timezone", .Str(zone))]))]), now)
+}
+
+priv fn trigger_disarm(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str) -> bool {
+    queue.with_mutex { mut q =>
+        let i = q.triggers.place(key) ?? return false
+        for event in q.triggers.armed[i].events { q.triggers.turns.push(.Stop(event.owner.clone(), event.source.clone())) }
+        let _ = try q.triggers.armed.remove(i)
+        q.flows.rang = true
+        true
+    }
+}
+
+priv fn trigger_again(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str, resume: bool, why: str) needs { std.sys.Clock, std.sys.Stdio } {
+    let clock = task_clock()
+    std.sys.Stdio.eprintln("[workflow-triggers] could not read workflow $key; trying again later: $why")
+    queue.with_mutex { mut q =>
+        for r in q.triggers.retries { if r.key == key { return } }
+        q.triggers.retries.push(TriggerRetry { key: key.clone(), at: clock + TRIGGERS_RETRY, resume })
+    }
+}
+
+/// Arms what an approved workflow declares, or disarms it.
+priv fn trigger_arm(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, entry: std.json.Value, resume: bool)
+    needs { AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let key = octasks.text(entry, "key")
+    let hold = "arm:$key"
+    trigger_hold(queue, hold)
+    defer { trigger_let(queue, hold) }
+    queue.with_mutex { mut q => let left: Vec<TriggerRetry> = []; for r in q.triggers.retries { if r.key != key { left.push(r.clone()) } }; q.triggers.retries = left }
+    let mark = octasks.get(entry, "approved").as_str() ?? ""
+    if mark.is_empty() { let _ = trigger_disarm(queue, key); return }
+    if !triggers_can(queue) { return }
+    let script = ""
+    match try runs_saved_read(octasks.text(entry, "directory"), octasks.text(entry, "name")) {
+        .Ok(text) => script = text.clone(),
+        .Err(why) => { trigger_again(queue, key, resume, why.message); if why.status != 404 { return } },
+    }
+    if script.is_empty() || trigger_mark(script) != mark {
+        if !trigger_disarm(queue, key) && resume {
+            // Waits a server before this one left for a version that is gone.
+            queue.with_mutex { mut q => for index in 0..10 { q.triggers.turns.push(.Stop(trigger_owner(key, index, mark), "")) }; q.flows.rang = true }
+        }
+        return
+    }
+    let clock = task_clock()
+    let same = queue.with_mutex { mut q =>
+        let i = q.triggers.place(key) ?? return false
+        if q.triggers.armed[i].fingerprint != mark { return false }
+        if resume { for event in mut q.triggers.armed[i].events { event.at = std.num.max(clock, 1) }; q.flows.rang = true }
+        true
+    }
+    if same { return }
+    let _ = trigger_disarm(queue, key)
+    let parsed = runs_parse(script) catch { ServiceStop { .. } => return }
+    let armed = TriggerArmed { key: key.clone(), fingerprint: mark.clone() }
+    let index: u64 = 0
+    let now = machine_time()
+    for rule in runs_rules(parsed) {
+        if octasks.get(rule, "cron").is_str() { if trigger_next(config, rule, now) is .Some(due) { armed.crons.push(TriggerCron { index, rule: rule.clone(), due }) } }
+        if octasks.get(rule, "event").is_str() {
+            armed.events.push(TriggerEvent { owner: trigger_owner(key, index, mark), index, source: octasks.text(rule, "event"), args: octasks.get(rule, "args"), folder: octasks.text(entry, "directory"), at: std.num.max(clock, 1) })
+        }
+        index += 1
+    }
+    queue.with_mutex { mut q => q.triggers.armed.push(move armed); q.flows.rang = true }
+}
+
+// The wait behind an event trigger.
+priv fn trigger_listen(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str, owner: str)
+    needs { PullReader, occrypt.Crypto, std.sys.Net, FetchNative, std.sys.Process, occapabilities.Idna, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native } {
+    let found: Option<TriggerEvent> = queue.with_mutex { mut q =>
+        let i = q.triggers.place(key) ?? return .None
+        for event in q.triggers.armed[i].events { if event.owner == owner { return .Some(event.clone()) } }
+        .None
+    }
+    let .Some(event) = found else { return }
+    if !triggers_can(queue) { return }
+    if event.source == "pr" {
+        let began = try { if !pulls_owners(config, queue)?.contains(owner) { let _ = pulls_start(config, queue, owner, event.folder, octasks.get(event.args, "url"))? } }
+        trigger_heard(queue, key, owner, if began is .Err(stop) { stop.message.clone() } else { "" })
+        return
+    }
+    let entry = (trigger_get(config, key) catch { ServiceStop { .. } => .None }) ?? return
+    let started = try {
+        waits_load(config, queue)?
+        if !queue.with_mutex({ mut q => for row in q.waits.rows { if row.session == owner { return true } }; false }) {
+            let _ = waits_start(config, pages, queue, owner, octasks.text(entry, "directory"), event.source, event.args)?
+        }
+    }
+    let why = if started is .Err(stop) { stop.message.clone() } else { "" }
+    trigger_heard(queue, key, owner, why)
+}
+
+// What the panel shows, and when a watch that could not start is tried again.
+priv fn trigger_heard(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str, owner: str, why: str) needs { std.sys.Clock } {
+    let clock = task_clock()
+    queue.with_mutex { mut q =>
+        let i = q.triggers.place(key) ?? return
+        for n in 0..q.triggers.armed[i].events.len() {
+            if q.triggers.armed[i].events[n].owner != owner { continue }
+            q.triggers.armed[i].events[n].error = why.clone()
+            q.triggers.armed[i].events[n].fresh = false
+            if !why.is_empty() { q.triggers.armed[i].events[n].at = clock + TRIGGERS_RETRY }
+        }
+    }
+}
+
+/// The wait of a trigger ended without an event: another one follows.
+priv fn trigger_relisten(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, owner: str) {
+    queue.with_mutex { mut q => for i in 0..q.triggers.armed.len() { for n in 0..q.triggers.armed[i].events.len() { if q.triggers.armed[i].events[n].owner == owner { q.triggers.armed[i].events[n].at = 1; q.flows.rang = true } } } }
+}
+
+// Starting.
+
+priv struct TriggerPass { script: str, mark: str, parsed: std.json.Value, limit: u64, open: u64 }
+priv enum TriggerGate { Away, Unread(str), Refused, Open(TriggerPass) }
+
+priv fn trigger_limit(parsed: std.json.Value) -> u64 { octasks.get(parsed, "concurrency").as_u64() ?? 1 }
+
+priv fn trigger_gate(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, entry: std.json.Value, index: u64, expected: str) -> TriggerGate
+    needs { AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, occapabilities.Idna } fails { ServiceStop } {
+    let key = octasks.text(entry, "key")
+    let script = ""
+    match try runs_saved_read(octasks.text(entry, "directory"), octasks.text(entry, "name")) {
+        .Ok(text) => script = text.clone(),
+        .Err(stop) => {
+            let why = "The saved workflow could not be read: ${stop.message}"
+            if stop.status != 404 {
+                if !triggers_can(queue) { return .Away }
+                trigger_again(queue, key, true, stop.message)
+                return .Unread(why)
+            }
+            let _ = trigger_disarm(queue, key)
+            trigger_record(config, queue, entry, trigger_fire_row(index, "failed", why))
+            return .Refused
+        },
+    }
+    let mark = trigger_mark(script)
+    if mark != expected {
+        trigger_record(config, queue, entry, trigger_fire_row(index, "skipped", "It came from the previous version of the file"))
+        return .Refused
+    }
+    if octasks.get(trigger_get(config, key)? ?? .Null, "approved") != .Str(mark.clone()) {
+        let _ = trigger_disarm(queue, key)
+        trigger_record(config, queue, entry, trigger_fire_row(index, "skipped", "The file changed after it was allowed to start on its own, or it was turned off; turn it on again to allow this version"))
+        return .Refused
+    }
+    if !runs_enabled(config) {
+        trigger_record(config, queue, entry, trigger_fire_row(index, "skipped", "Workflows are turned off in OpenChamber settings"))
+        return .Refused
+    }
+    let parsed = runs_parse(script)?
+    runs_ready(config, queue)?
+    let open = queue.with_mutex { mut q =>
+        let n: u64 = 0
+        for live in q.flows.open { if !live.run.finished() && live.run.trigger is .Some(t) { if octasks.text(t, "key") == key { n += 1 } } }
+        n
+    }
+    .Open(TriggerPass { script, mark, limit: trigger_limit(parsed), parsed, open })
+}
+
+priv fn trigger_note(kind: str, payload: std.json.Value) -> str {
+    if kind == "cron" { return "Started on its schedule" }
+    if kind == "webhook" {
+        let event = octasks.get(payload, "event").as_str() ?? ""
+        return "Started by a ${octasks.text(payload, "provider")} webhook${if event.is_empty() { "" } else { " ($event)" }}"
+    }
+    "Started by the event ${octasks.text(payload, "source")}"
+}
+
+// The ID of the run, empty when the workflow was turned off meanwhile. None: OpenCode went away.
+priv fn trigger_launch(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, entry: std.json.Value, index: u64, payload: std.json.Value, kind: str, pass: TriggerPass) -> Option<str>
+    needs { AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } fails { ServiceStop } {
+    let key = octasks.text(entry, "key")
+    if octasks.get(trigger_get(config, key)? ?? .Null, "approved") != .Str(pass.mark.clone()) {
+        trigger_record(config, queue, entry, trigger_fire_row(index, "skipped", "It was turned off before the run started"))
+        return .Some("")
+    }
+    let hook = kind == "webhook"
+    if hook && hooks_blocked(config) {
+        hook_forget(config, payload)
+        trigger_record(config, queue, entry, trigger_fire_row(index, "skipped", "Enterprise mode does not allow webhooks on this machine"))
+        return .Some("")
+    }
+    let rules = runs_rules(pass.parsed)
+    let rule = if index < rules.len() { rules[index].clone() } else { std.json.Value.Null }
+    let ours = hook && octasks.get(rule, "webhook").is_str()
+    let event = if ours { hook_expand(config, payload)? } else { payload.clone() }
+    let plan = RunPlan { approved: true, panel: true, note: trigger_note(kind, payload), saved: octasks.text(entry, "name"), triggered: true, strict: false,
+        trigger: .Some(octasks.fields([("key", .Str(key.clone())), ("index", .from_u64(index)), ("kind", .Str(kind.clone()))])) }
+    if ours { plan.limit = HOOK_ARGS; plan.readonly = octasks.yes(rule, "readOnly") || runs_hooks_readonly(config) }
+    if !triggers_can(queue) { return .None }
+    let input = octasks.fields([("script", .Str(pass.script.clone())), ("args", octasks.fields([("trigger", event)]))])
+    let (run, _, _) = runs_propose(config, queue, input, "", octasks.text(entry, "directory"), "", plan)?
+    if hook { hook_forget(config, payload) }
+    trigger_record(config, queue, entry, trigger_fire_row(index, "started", "", run))
+    .Some(run)
+}
+
+priv fn trigger_full(pass: TriggerPass) -> str { "${pass.open} run${if pass.open == 1 { " is" } else { "s are" }} still open, and meta.concurrency allows ${pass.limit}" }
+
+priv fn trigger_hooked(item: std.json.Value) -> bool { octasks.text(octasks.get(item, "payload"), "kind") == "webhook" }
+
+priv fn trigger_enqueue(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, entry: std.json.Value, index: u64, payload: std.json.Value, pass: TriggerPass, id: str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
+    let now = machine_time()
+    let off = trigger_fire_row(index, "skipped", "It was turned off before the event could wait for a free slot")
+    let _ = try trigger_update(config, queue, entry, { old =>
+        let next = old.clone()
+        if octasks.get(old, "approved") != .Str(pass.mark.clone()) { octasks.set(mut next, "lastFire", off.clone()); return next }
+        let rows = octasks.rows(octasks.get(old, "queue"))
+        rows.push(octasks.fields([("id", .Str(id.clone())), ("fingerprint", .Str(pass.mark.clone())), ("index", .from_u64(index)), ("payload", payload.clone()), ("at", .from_u64(now))]))
+        let events: u64 = 0
+        for row in rows { if !trigger_hooked(row) { events += 1 } }
+        let dropped = std.json.Value.Null
+        if events > TRIGGERS_QUEUED {
+            let left: Vec<std.json.Value> = []
+            for row in rows { if dropped.is_null() && !trigger_hooked(row) { dropped = row.clone() } else { left.push(row.clone()) } }
+            rows = left
+        }
+        let (outcome, why) = if dropped.is_null() { ("queued", "${trigger_full(pass)}; it starts when a run ends (${rows.len()} waiting)") }
+            else { ("skipped", "$TRIGGERS_QUEUED events already waited, so the oldest one, from ${context_iso(octasks.get(dropped, "at").as_f64() ?? 0.0) ?? ""}, was dropped") }
+        octasks.set(mut next, "queue", octasks.list(rows))
+        octasks.set(mut next, "lastFire", octasks.fields([("at", .from_u64(now)), ("index", .from_u64(index)), ("outcome", .Str(outcome)), ("reason", .Str(why))]))
+        next
+    })
+}
+
+/// A schedule or an event starts its workflow once, whatever happens around it.
+priv fn trigger_fire(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str, index: u64, payload: std.json.Value, occurrence: str, expected: str) -> TriggerDone
+    needs { AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } {
+    trigger_hold(queue, key)
+    defer { trigger_let(queue, key) }
+    if !triggers_can(queue) { return .Later(TRIGGER_AWAY) }
+    let entry = (trigger_get(config, key) catch { ServiceStop { message, .. } => return .Later(message) }) ?? return .Yes
+    let slot = "$key:$index"
+    let kind = octasks.text(payload, "kind")
+    let done: Result<TriggerDone, ServiceStop> = try {
+        if !trigger_claim(config, slot, occurrence)? { return .Yes }
+        match trigger_gate(config, queue, entry, index, expected)? {
+            .Away => TriggerDone.Later(TRIGGER_AWAY),
+            .Unread(why) => TriggerDone.Later(why),
+            .Refused => TriggerDone.Yes,
+            .Open(pass) => {
+                if pass.open < pass.limit { if trigger_launch(config, queue, entry, index, payload, kind, pass)?.is_none() { TriggerDone.Later(TRIGGER_AWAY) } else { TriggerDone.Yes } }
+                else if kind == "event" { trigger_enqueue(config, queue, entry, index, payload, pass, occurrence); TriggerDone.Yes }
+                else { trigger_record(config, queue, entry, trigger_fire_row(index, "skipped", trigger_full(pass))); TriggerDone.Yes }
+            },
+        }
+    }
+    match done {
+        .Ok(.Later(why)) => {
+            trigger_unclaim(config, slot, occurrence)
+            if kind != "event" && why != TRIGGER_AWAY { trigger_record(config, queue, entry, trigger_fire_row(index, "failed", why)) }
+            .Later(why.clone())
+        },
+        .Ok(.Yes) => .Yes,
+        .Err(stop) => { trigger_record(config, queue, entry, trigger_fire_row(index, "failed", stop.message)); .Yes },
+    }
+}
+
+/// Events that waited for a free slot start as runs end.
+priv fn trigger_drain(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str)
+    needs { AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } {
+    trigger_hold(queue, key)
+    defer { trigger_let(queue, key) }
+    let drained = try { trigger_drain_now(config, queue, key)? }
+    if drained is .Err(stop) { std.sys.Stdio.eprintln("[workflow-triggers] could not start a waiting event of $key: ${stop.message}") }
+}
+
+priv fn trigger_drain_now(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str)
+    needs { AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } fails { ServiceStop } {
+    while triggers_can(queue) {
+        let entry = trigger_get(config, key)? ?? return
+        let waiting = octasks.rows(octasks.get(entry, "queue"))
+        if waiting.is_empty() { return }
+        let first = waiting[0].clone()
+        let id = octasks.text(first, "id")
+        let index = octasks.get(first, "index").as_u64() ?? 0
+        let payload = octasks.get(first, "payload")
+        let mark = octasks.get(first, "fingerprint")
+        if mark != octasks.get(entry, "approved") {
+            trigger_shift(config, queue, entry, first)?
+            if trigger_hooked(first) { hook_forget(config, payload) }
+            trigger_record(config, queue, entry, trigger_fire_row(index, "skipped", "The workflow changed or was turned off after this event started waiting"))
+            continue
+        }
+        let gate = trigger_gate(config, queue, entry, index, mark.as_str() ?? "")?
+        if !triggers_can(queue) || gate is .Unread(_) || gate is .Away { return }
+        let kind = if trigger_hooked(first) { "webhook" } else { "event" }
+        let occurrence = "$id@${octasks.get(first, "at").encode()}"
+        let started = false
+        if gate is .Open(pass) {
+            if pass.open >= pass.limit { return }
+            if trigger_claim(config, "$key:queue", occurrence)? {
+                match try trigger_launch(config, queue, entry, index, payload, kind, pass) {
+                    .Ok(run) => if run.is_none() { trigger_unclaim(config, "$key:queue", occurrence); return },
+                    .Err(stop) => { trigger_unclaim(config, "$key:queue", occurrence); fail stop.clone() },
+                }
+                started = true
+            }
+        }
+        if !started && kind == "webhook" { hook_forget(config, payload) }
+        trigger_shift(config, queue, entry, first)?
+    }
+}
+
+priv fn trigger_shift(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, entry: std.json.Value, first: std.json.Value) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } fails { ServiceStop } {
+    let _ = trigger_update(config, queue, entry, { old =>
+        let next = old.clone()
+        let left: Vec<std.json.Value> = []
+        for row in octasks.rows(octasks.get(old, "queue")) { if octasks.get(row, "id") != octasks.get(first, "id") || octasks.get(row, "at") != octasks.get(first, "at") { left.push(row.clone()) } }
+        octasks.set(mut next, "queue", octasks.list(left))
+        next
+    })?
+}
+
+/// The wake of a wait that a trigger owns. `Later` keeps the wake.
+priv fn trigger_wake(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, owner: str, description: str, metadata: std.json.Value, delivery: str) -> TriggerDone
+    needs { AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } {
+    if !triggers_can(queue) { return .Later(TRIGGER_AWAY) }
+    let found: Option<(str, str, TriggerEvent)> = queue.with_mutex { mut q =>
+        for armed in q.triggers.armed { for event in armed.events { if event.owner == owner { return .Some((armed.key.clone(), armed.fingerprint.clone(), event.clone())) } } }
+        .None
+    }
+    let .Some((key, mark, event)) = found else {
+        // The file of its workflow could not be read, so nobody knows yet whose wake this is.
+        let (begun, unread): (bool, Vec<str>) = queue.with_mutex { mut q => (q.triggers.armed_once && !q.triggers.starting, [r.key.clone() for r in q.triggers.retries]) }
+        if !begun { return .Later(TRIGGER_AWAY) }
+        for key in unread {
+            let mark = octasks.get((trigger_get(config, key) catch { ServiceStop { message, .. } => return .Later(message) }) ?? continue, "approved").as_str() ?? ""
+            for index in 0..50 { if trigger_owner(key, index, mark) == owner { return .Later("The saved workflow could not be read") } }
+        }
+        return .Yes
+    }
+    if octasks.text(metadata, "outcome") == "ended" {
+        let why = octasks.get(metadata, "summary").as_str() ?? description
+        if (trigger_get(config, key) catch { ServiceStop { .. } => .None }) is .Some(entry) { trigger_record(config, queue, entry, trigger_fire_row(event.index, "failed", "The wait ended: $why")) }
+    } else {
+        let payload = octasks.fields([])
+        if metadata is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != "source" { octasks.set_null(mut payload, keys[i], values[i].clone()) } } }
+        octasks.set(mut payload, "kind", .Str("event"))
+        octasks.set(mut payload, "source", .Str(event.source.clone()))
+        octasks.set(mut payload, "args", if event.args.is_null() { octasks.fields([]) } else { event.args.clone() })
+        octasks.set(mut payload, "description", .Str(description.clone()))
+        let done = trigger_fire(config, queue, key, event.index, payload, delivery, mark)
+        if done is .Later(_) { return done }
+    }
+    let clock = task_clock()
+    queue.with_mutex { mut q =>
+        let i = q.triggers.place(key) ?? return
+        for e in mut q.triggers.armed[i].events { if e.owner == owner { e.at = clock + 1000 } }
+        q.flows.rang = true
+    }
+    .Yes
+}
+
+// The panel.
+
+priv fn trigger_describe(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, folder: str) -> std.json.Value
+    needs { AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } fails { ServiceStop } {
+    let hooks = hooks_shown(config, queue, folder)?
+    let out: Vec<std.json.Value> = []
+    for (name, script, parsed, wrong) in runs_saved_all(folder) {
+        let hook = hooks.lookup(name) ?? std.json.Value.Null
+        if !wrong.is_empty() { out.push(octasks.fields([("name", .Str(name.clone())), ("error", .Str(wrong.clone())), ("webhook", hook)])); continue }
+        let key = trigger_key(folder, name)
+        let entry = trigger_get(config, key)?
+        let mark = trigger_mark(script)
+        let approved = if entry is .Some(e) { octasks.get(e, "approved").as_str() ?? "" } else { "" }
+        let approval = if approved.is_empty() { "off" } else if approved == mark { "on" } else { "outdated" }
+        if entry is .Some(e) { trigger_arm(config, queue, e, false) }
+        let now = machine_time()
+        let rules: Vec<std.json.Value> = []
+        let index: u64 = 0
+        for rule in runs_rules(parsed) {
+            let row = rule.clone()
+            let next: Option<u64> = if approval == "on" && octasks.get(rule, "cron").is_str() { trigger_next(config, rule, now) } else { .None }
+            octasks.set_null(mut row, "nextFireAt", octasks.time(next))
+            let owner = trigger_owner(key, index, approved)
+            let why = if approval != "on" { "" } else { queue.with_mutex { mut q => for armed in q.triggers.armed { for event in armed.events { if event.owner == owner { return event.error.clone() } } }; "" } }
+            octasks.set_null(mut row, "error", if why.is_empty() { std.json.Value.Null } else { std.json.Value.Str(why) })
+            rules.push(row)
+            index += 1
+        }
+        let fire = if entry is .Some(e) { octasks.get(e, "lastFire") } else { std.json.Value.Null }
+        let queued: u64 = if entry is .Some(e) { octasks.rows(octasks.get(e, "queue")).len() } else { 0 }
+        out.push(octasks.fields([("name", .Str(name.clone())), ("description", octasks.get(parsed, "description")), ("phases", octasks.get(parsed, "phases")), ("args", octasks.get(parsed, "declared")), ("triggers", octasks.list(rules)),
+            ("concurrency", octasks.get(parsed, "concurrency")), ("approval", .Str(approval)), ("fingerprint", .Str(mark)), ("lastFire", fire), ("queued", std.json.Value.from_u64(queued)), ("webhook", hook)]))
+    }
+    octasks.fields([("workflows", octasks.list(out))])
+}
+
+priv fn trigger_allow(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, folder: str, name: str, enabled: bool, given: str) -> std.json.Value
+    needs { AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let key = trigger_key(folder, name)
+    let approved = std.json.Value.Null
+    if enabled {
+        let script = runs_saved_read(folder, name)?
+        let mark = trigger_mark(script)
+        if mark != given { fail run_fault(409, "$name changed since it was listed; look at it again before you turn it on") }
+        if runs_rules(runs_parse(script)?).is_empty() { fail run_fault(400, "$name has no meta.triggers, so it has nothing to start it") }
+        approved = .Str(mark)
+    }
+    let dropped: Vec<std.json.Value> = []
+    trigger_hold(queue, key)
+    let updated = try {
+        if !enabled { if trigger_get(config, key)? is .Some(old) { for item in octasks.rows(octasks.get(old, "queue")) { if trigger_hooked(item) { dropped.push(octasks.get(item, "payload")) } } } }
+        trigger_update(config, queue, octasks.fields([("key", .Str(key.clone())), ("directory", .Str(folder.clone())), ("name", .Str(name.clone())), ("approved", .Null), ("queue", octasks.list([]))]), { old =>
+            let next = old.clone()
+            octasks.set_null(mut next, "approved", approved.clone())
+            if !enabled { octasks.set(mut next, "queue", octasks.list([])) }
+            next
+        })?
+    }
+    trigger_let(queue, key)
+    match updated {
+        .Err(stop) => fail stop.clone(),
+        .Ok(entry) => { for payload in dropped { hook_forget(config, payload) }
+            trigger_arm(config, queue, entry, false)
+            // The answer comes when the waits of its events have begun.
+            let until = task_clock() + 10000
+            while triggers_can(queue) && task_clock() < until && queue.with_mutex({ mut q => if q.triggers.place(octasks.text(entry, "key")) is .Some(i) { q.triggers.armed[i].events.any { e => e.fresh } } else { false } }) { std.sys.Clock.sleep(std.time.Duration { ns: 5000000 }) }
+        },
+    }
+    octasks.fields([("name", .Str(name.clone())), ("approval", .Str(if enabled { "on" } else { "off" }))])
+}
+
+// The clock and the lanes.
+
+priv fn triggers_due(mut q: QueueOwner, wall: u64, clock: u64) -> u64 {
+    if !q.flows.loaded { return 1000 }
+    if !q.online { q.triggers.joined = false } else if !q.triggers.joined && !q.triggers.starting { q.triggers.joined = true; q.triggers.starting = true; q.triggers.ready = true; q.triggers.turns.push(.Start) }
+    for key in std.mem.replace(mut q.flows.drained, []) { if !key.is_empty() { q.triggers.turns.push(.Drain(key.clone())) } }
+    if !q.triggers.ready || !q.online { return 1000 }
+    let next: u64 = 60000
+    let turns: Vec<TriggerTurn> = []
+    for i in 0..q.triggers.armed.len() {
+        let key = q.triggers.armed[i].key.clone()
+        let left: Vec<TriggerCron> = []
+        for cron in q.triggers.armed[i].crons.clone() {
+            if cron.due > wall { next = std.num.min(next, cron.due - wall); left.push(cron.clone()) } else { turns.push(.Fire(key.clone(), cron.clone())) }
+        }
+        q.triggers.armed[i].crons = left
+        for n in 0..q.triggers.armed[i].events.len() {
+            let at = q.triggers.armed[i].events[n].at
+            if at == 0 { continue }
+            if at > clock { next = std.num.min(next, at - clock); continue }
+            q.triggers.armed[i].events[n].at = 0
+            turns.push(.Event(key.clone(), q.triggers.armed[i].events[n].owner.clone()))
+        }
+    }
+    if q.triggers.poll != 0 { if q.triggers.poll <= clock { q.triggers.poll = 0; turns.push(.Poll) } else { next = std.num.min(next, q.triggers.poll - clock) } }
+    let later: Vec<TriggerRetry> = []
+    for r in q.triggers.retries { if r.at <= clock { turns.push(.Arm(r.key.clone(), r.resume)) } else { next = std.num.min(next, r.at - clock); later.push(r.clone()) } }
+    q.triggers.retries = later
+    for turn in turns { q.triggers.turns.push(turn.clone()) }
+    next
+}
+
+priv fn triggers_work(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, turn: TriggerTurn)
+    needs { PullReader, std.sys.Net, occrypt.Crypto, FetchNative, PushDisk, AutomationVM, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna, ocorchestrator.Native } {
+    match turn {
+        .Start => {
+            let entries = triggers_list(config) catch { ServiceStop { .. } => [] }
+            for entry in entries { trigger_arm(config, queue, entry, true) }
+            for entry in entries { if octasks.rows(octasks.get(entry, "queue")).len() > 0 { trigger_drain(config, queue, octasks.text(entry, "key")) } }
+            hooks_open(config, queue)
+            queue.with_mutex { mut q => q.triggers.starting = false; q.triggers.armed_once = true; q.flows.rang = true }
+        },
+        .Fire(key, cron) => {
+            let mark = queue.with_mutex { mut q => if q.triggers.place(key) is .Some(i) { q.triggers.armed[i].fingerprint.clone() } else { "" } }
+            if mark.is_empty() { return }
+            let now = machine_time()
+            // The next one is armed first, so a slow start never loses it.
+            if trigger_next(config, cron.rule, std.num.max(now, cron.due + 1000)) is .Some(due) {
+                queue.with_mutex { mut q => if q.triggers.place(key) is .Some(i) { if q.triggers.armed[i].fingerprint == mark { q.triggers.armed[i].crons.push(TriggerCron { index: cron.index, rule: cron.rule.clone(), due }) }; q.flows.rang = true } }
+            }
+            let zone = octasks.get(cron.rule, "timezone")
+            let payload = octasks.fields([("kind", .Str("cron")), ("cron", octasks.get(cron.rule, "cron")), ("timezone", zone), ("scheduledFor", .Str(context_iso(cron.due.to_f64()) ?? ""))])
+            let _ = trigger_fire(config, queue, key, cron.index, payload, "${cron.due}", mark)
+        },
+        .Drain(key) => trigger_drain(config, queue, key),
+        .Arm(key, resume) => if (trigger_get(config, key) catch { ServiceStop { .. } => .None }) is .Some(entry) { trigger_arm(config, queue, entry, resume); trigger_drain(config, queue, key) },
+        .Poll => hooks_poll(config, queue),
+        .Event(key, owner) => trigger_listen(config, pages, queue, key, owner),
+        .Stop(owner, source) => {
+            if source == "pr" || source.is_empty() { if (try pulls_stop(config, queue, owner, .None)) is .Err(stop) { std.sys.Stdio.eprintln("[workflow-triggers] could not stop the wait of $owner: ${stop.message}") } }
+            if source == "pr" { return }
+            if (try waits_stop(config, queue, owner, "", true)) is .Err(stop) { if stop.status != 404 { std.sys.Stdio.eprintln("[workflow-triggers] could not stop the wait of $owner: ${stop.message}") } }
+        },
+    }
+}

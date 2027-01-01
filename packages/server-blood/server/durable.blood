@@ -27,6 +27,18 @@ priv fn durable_plain(path: str) -> bool {
     path.starts_with("/") && path != "/" && !path.contains("\0") && std.path.normalize(path) == path
 }
 
+// Whether a person named a full path in any spelling: a slash at the end, `..`, a share.
+priv fn full_path(path: str) -> bool {
+    if path.contains("\0") { return false }
+    let plain = if std.os.target() is .Windows { path.replace("\\", "/") } else { path.clone() }
+    plain.starts_with("/") || ((std.os.target() is .Windows) && plain.len() > 2 && plain[1..3] == ":/")
+}
+
+// A full path as a person may write it, such as `/data/` or `/data/../other`.
+priv fn durable_spelled(path: str) -> str {
+    if std.os.target() is .Windows || !path.starts_with("/") || path.contains("\0") { path.clone() } else { std.path.normalize(path) }
+}
+
 // The real path of a folder of the person, "" when there is none and it cannot be made.
 // Web never asked who else may write above it: a home kept with umask 002, a ~/.config behind a link
 // and a Homebrew prefix are all normal. Windows still goes through durable_tree.
@@ -39,7 +51,7 @@ priv fn durable_real(path: str, create: bool) -> str needs { std.sys.Fs } {
 // Only this user reads the profile, so it gets the mode web gives a new one. A folder of another owner,
 // such as a container volume, or a disk without modes stays as it is.
 priv fn durable_pin(path: str, close: bool = false) -> Profile needs { std.sys.Fs, std.os.Libc } {
-    if std.os.target() is .Windows { return private_directory(path) }
+    if std.os.target() is .Windows { return durable_windows_directory(path) }
     let dir = std.os.DirFd.open_dir(path) ?? return Profile {}
     defer dir.close_quiet()
     let st = dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? return Profile {}
@@ -101,11 +113,92 @@ priv fn durable_walk(path: str, create: bool) -> Option<str> needs { std.os.Libc
 priv fn durable_folder(name: str, fallback: str) -> str needs { std.sys.Env } {
     let value = path_env(name) ?? ""
     // The XDG rule: a relative value is ignored.
-    if durable_plain(value) { value } else { fallback.clone() }
+    let plain = durable_spelled(value)
+    if durable_plain(plain) { plain } else { fallback.clone() }
+}
+
+// A profile path on Windows as the old server resolved it: forward slashes, no
+// trailing slash, relative names against the launch folder. Ancestor junctions
+// and other drives are followed; the leaf itself must not be a link.
+priv fn durable_windows_real(raw: str, links: bool = false) -> Result<str, str> needs { std.sys.Fs } {
+    let path = ocdirlock.asked(raw)
+    while path.len() > 3 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    if path.is_empty() { return .Err("$raw is not a folder path") }
+    let candidate = if links {
+        let _ = try std.sys.Fs.make_dir_all(path)
+        path.clone()
+    } else {
+        let parent = std.path.parent_in(.Windows, path) ?? return .Err("$raw is not a folder path")
+        let name = std.path.file_name_in(.Windows, path) ?? return .Err("$raw is not a folder path")
+        let _ = try std.sys.Fs.make_dir_all(parent)
+        let realParent = ocdirlock.wire(std.sys.Fs.resolve(parent) ?? return .Err("Cannot open the folder $parent"))
+        let full = if realParent.ends_with("/") { "$realParent$name" } else { "$realParent/$name" }
+        let _ = try std.sys.Fs.make_dir_all(full)
+        full
+    }
+    let real = ocdirlock.wire(std.sys.Fs.resolve(candidate) ?? return .Err("Cannot create the folder $candidate"))
+    if std.text.ascii_lower_str(real) != std.text.ascii_lower_str(candidate) && !links {
+        return .Err("$candidate is a link, or it cannot be opened")
+    }
+    let stored = ocdirlock.windows_path(real)
+    if stored.is_empty() { return .Err("$candidate is a link, or it cannot be opened") }
+    .Ok(stored)
+}
+
+priv fn durable_open_windows(root: str) -> Result<Durable, str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    if std.sys.Env.var("OPENCHAMBER_LOCAL_PERSISTENT") != .Some("1") { return .Err("OPENCHAMBER_LOCAL_PERSISTENT can only be 1") }
+    for name in ["OPENCHAMBER_HANDOFF", "OPENCHAMBER_LOCAL_OPENCODE_PORT", "OPENCHAMBER_LOCAL_OPENCODE_AUTHORIZATION",
+        "OPENCHAMBER_LOCAL_DISPOSABLE_OPENCODE"] {
+        if std.sys.Env.var(name).is_some() { return .Err("$name belongs to a disposable launch") }
+    }
+    let homeRaw = std.sys.Env.var("USERPROFILE") ?? ""
+    if homeRaw.trim().is_empty() { return .Err("HOME is not a folder") }
+    let home = match durable_windows_real(homeRaw, true) {
+        .Ok(value) => value,
+        .Err(reason) => return .Err(reason),
+    }
+    let namedRaw = std.sys.Env.var("OPENCHAMBER_DATA_DIR") ?? ""
+    let named = ""
+    if !namedRaw.trim().is_empty() {
+        named = match durable_windows_real(namedRaw) {
+            .Ok(value) => value,
+            .Err(reason) => return .Err(reason),
+        }
+    }
+    let path = if named.is_empty() {
+        match durable_windows_real("$home/.config/openchamber") {
+            .Ok(value) => value,
+            .Err(reason) => return .Err(reason),
+        }
+    } else { named.clone() }
+    let askedRaw = std.sys.Env.var("OPENCHAMBER_LOCAL_PROFILE") ?? ""
+    if !askedRaw.trim().is_empty() {
+        let asked = match durable_windows_real(askedRaw) {
+            .Ok(value) => value,
+            .Err(reason) => return .Err(reason),
+        }
+        if std.text.ascii_lower_str(asked) != std.text.ascii_lower_str(path) {
+            return .Err("OPENCHAMBER_LOCAL_PROFILE names another folder than $path")
+        }
+    }
+    if path == home || home.starts_with("$path/") { return .Err("$path would contain the home folder") }
+    if root.len() > 3 && (path == root || path.starts_with("$root/")) { return .Err("The project folder must not contain $path") }
+    let pin = durable_windows_directory(path)
+    if pin.path.is_empty() { return .Err("Only you, SYSTEM and Administrators may have access to $path") }
+    if !standalone_profile(path) { return .Err("$path belongs to a supervised server") }
+    if !ocdirlock.protect(path) { return .Err("Cannot protect the folder $path") }
+    .Ok(Durable {
+        profile: pin, home: home.clone(),
+        config: durable_folder("XDG_CONFIG_HOME", "$home/.config"),
+        data: durable_folder("XDG_DATA_HOME", "$home/.local/share"),
+        cache: durable_folder("XDG_CACHE_HOME", "$home/.cache"),
+        state: durable_folder("XDG_STATE_HOME", "$home/.local/state"),
+    })
 }
 
 // The reason is for the person who started the server.
 priv fn durable_open(root: str) -> Result<Durable, str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    if std.os.target() is .Windows { return durable_open_windows(root) }
     if std.sys.Env.var("OPENCHAMBER_LOCAL_PERSISTENT") != .Some("1") { return .Err("OPENCHAMBER_LOCAL_PERSISTENT can only be 1") }
     for name in ["OPENCHAMBER_HANDOFF", "OPENCHAMBER_LOCAL_OPENCODE_PORT", "OPENCHAMBER_LOCAL_OPENCODE_AUTHORIZATION",
         "OPENCHAMBER_LOCAL_DISPOSABLE_OPENCODE"] {
@@ -117,8 +210,8 @@ priv fn durable_open(root: str) -> Result<Durable, str> needs { std.sys.Env, std
     // A service account can name a home that is missing or is the root of a container.
     if !(std.os.target() is .Windows) && !named.is_empty() && home.is_empty() { home = std.sys.Env.var("HOME") ?? "" }
     if !durable_plain(home) && (std.os.target() is .Windows || named.is_empty() || home != "/") { return .Err("HOME is not a folder") }
-    let path = if named.is_empty() { "$home/.config/openchamber" } else { named }
-    if !durable_plain(path) { return .Err("OPENCHAMBER_DATA_DIR must be a full path without a trailing slash") }
+    let path = if named.is_empty() { "$home/.config/openchamber" } else { durable_spelled(named) }
+    if !durable_plain(path) { return .Err("OPENCHAMBER_DATA_DIR must be a full path") }
     let asked = path_env("OPENCHAMBER_LOCAL_PROFILE") ?? ""
     if !asked.is_empty() && asked != path && (std.sys.Fs.resolve(asked) ?? "") != (std.sys.Fs.resolve(path) ?? path) { return .Err("OPENCHAMBER_LOCAL_PROFILE names another folder than $path") }
     if std.os.target() is .Windows {
@@ -148,7 +241,7 @@ priv fn durable_open(root: str) -> Result<Durable, str> needs { std.sys.Env, std
 
 // Web registers before looking for server.lock. This also covers older web servers.
 // A process that started after its folder was made only got the number of one that is gone.
-priv fn durable_web(profile: str) -> Option<u64> needs { std.sys.Fs, std.os.Libc } {
+priv fn durable_web(profile: str) -> Option<u64> needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
     if !(std.os.target() is .Linux) { return .Some(0) }
     let rows = std.sys.Fs.list("$profile/run/instances") catch {
         std.sys.IoError { kind, .. } => { return if kind is .NotFound { .Some(0) } else { .None } }
@@ -159,6 +252,8 @@ priv fn durable_web(profile: str) -> Option<u64> needs { std.sys.Fs, std.os.Libc
     }
     for row in rows {
         let pid = std.num.parse_u64(row.name.split("-")[0]) ?? continue
+        // In a container that starts again this server gets the number of the one before it.
+        if pid == std.sys.Process.pid().to_u64() { continue }
         let made = std.os.lstat("$profile/run/instances/${row.name}") ?? continue
         let owner = std.os.lstat("/proc/$pid") ?? continue
         if std.sys.stat_uid(owner) != std.sys.stat_uid(made) { continue }
@@ -335,7 +430,7 @@ priv fn durable_lock(mut place: Durable) -> ProfileWriter needs { std.os.Libc, s
 
 priv fn durable_profile(place: Durable, root: str) -> Profile needs { std.sys.Fs, std.os.Libc } {
     let path = place.profile.path
-    if (if std.os.target() is .Windows { !separate(path, root) } else { path == root || path.starts_with("$root/") }) || !standalone_profile(path) || durable_pin(path) != place.profile { return Profile {} }
+    if (if std.os.target() is .Windows { root.len() > 3 && (path == root || path.starts_with("$root/")) } else { path == root || path.starts_with("$root/") }) || !standalone_profile(path) || durable_pin(path) != place.profile { return Profile {} }
     let held = std.os.lstat("$path/$DURABLE_LOCK") ?? return Profile {}
     if !writer_stat(held, place.lock) { return Profile {} }
     place.profile.clone()
@@ -416,26 +511,16 @@ priv fn durable_variables(home: str, inherited: Vec<(str, str)>) -> Vec<(str, st
             (upper.starts_with("OPENCODE_") && !durable_choice(name)) { continue }
         if windows {
             if name.is_empty() || name.contains("=") || name == "NODE_OPTIONS" || name == "NODE_PATH" { continue }
-            if name.starts_with("XDG_") && name.ends_with("_HOME") {
-                let path = ocdirlock.admitted(value)
-                if durable_plain(path) { out.push((name.clone(), path)) }
-                continue
-            }
-            if name == "PATH" {
-                let parts: Vec<str> = []
-                for part in value.split(";") {
-                    if ocdirlock.absolute(ocdirlock.wire(part)) { parts.push(part.clone()) }
-                }
-                if !parts.is_empty() { out.push(("PATH", std.text.join(parts, ";"))) }
-                continue
-            }
         }
-        if name.starts_with("XDG_") && name.ends_with("_HOME") && !durable_plain(value) { continue }
-        if name != "PATH" { out.push((name.clone(), value.clone())); continue }
-        // An empty or relative entry would run programs out of the project.
-        let parts: Vec<str> = []
-        for part in value.split(":") { if part.starts_with("/") { parts.push(part.clone()) } }
-        if !parts.is_empty() { out.push(("PATH", std.text.join(parts, ":"))) }
+        // The XDG rule: a relative value is ignored. Any other keeps the spelling of the person.
+        if name.starts_with("XDG_") && name.ends_with("_HOME") {
+            let path = ocdirlock.admitted(value)
+            if windows && durable_plain(path) { out.push((name.clone(), path)) }
+            else if full_path(value) { out.push((name.clone(), value.clone())) }
+            continue
+        }
+        if name == "PATH" && value.is_empty() { continue }
+        out.push((name.clone(), value.clone()))
     }
     let libraries = octerminal.library_path(inherited)
     if !libraries.is_empty() && !windows { out.push(("LD_LIBRARY_PATH", libraries)) }

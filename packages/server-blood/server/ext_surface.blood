@@ -329,21 +329,27 @@ priv fn ext_picture(got: ocextauth.Got) -> Option<ExtPicture> {
     .Some(ExtPicture { seq, service_seq: seq, width, height, mime, title, agent: ext_header(got, "x-surface-agent-active") == "1", bytes: got.body.clone() })
 }
 
-priv fn ext_surface_pump(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, work: ExtPanelWork)
-    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
-    loop {
-        let now: Option<(std.json.Value, u64)> = pages.with_mutex { mut p => if p.extensions.panels.panels.get_view(work.id) is .Some(panel) && panel.seq == work.seq && panel.turn == work.turn {
-            .Some((panel.guest.clone(), if panel.latest is .Some(shown) { shown.seq } else { 0 })) } else { .None } }
-        let .Some((guest, after)) = now else { return }
-        let query = ocext.assign(ocext.one("after", .Str("$after")), "wait", .Str("25000"))
-        let ask = ExtAsk { method: "GET", path: "/surface/frame", query, accept: "image/jpeg, image/png", timeout_ms: 35000, idle_ms: EXT_SURFACE_IDLE_MS, max: EXT_SURFACE_FRAME }
-        let said = ext_service(config, pages, env, guest, ask, || !ext_surface_turn(pages, work))
-        if !ext_surface_turn(pages, work) { return }
-        let got = match said {
-            .Ok(got) => got.clone(),
-            .Err((code, _)) => return ext_surface_end(pages, work.id, work.seq, if code == "DISABLED" || code == "NO_SERVICE" { "extension-unavailable" } else { "service-stopped" }),
-        }
-        if got.status == 204 { continue }
+priv fn ext_surface_pump(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, work: ExtPanelWork) needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let now: Option<(std.json.Value, u64)> = pages.with_mutex { mut p => if p.extensions.panels.panels.get_view(work.id) is .Some(panel) && panel.seq == work.seq && panel.turn == work.turn {
+        .Some((panel.guest.clone(), if panel.latest is .Some(shown) { shown.seq } else { 0 })) } else { .None } }
+    let .Some((guest, after)) = now else { return }
+    let query = ocext.assign(ocext.one("after", .Str("$after")), "wait", .Str("25000"))
+    let ask = ExtAsk { method: "GET", path: "/surface/frame", query, accept: "image/jpeg, image/png", timeout_ms: 35000, idle_ms: EXT_SURFACE_IDLE_MS, max: EXT_SURFACE_FRAME }
+    if ext_enroll(config, pages, guest, ask, .Frame { work: work.clone(), after }) is .Some((code, _)) && ext_surface_turn(pages, work) { ext_surface_lost(pages, work, code) }
+}
+
+priv fn ext_surface_lost(pages: std.sync.Shared<std.sync.Mutex<Pages>>, work: ExtPanelWork, code: str) needs { std.sys.Clock } {
+    ext_surface_end(pages, work.id, work.seq, if code == "DISABLED" || code == "NO_SERVICE" { "extension-unavailable" } else { "service-stopped" })
+}
+
+// A picture arrived, or nothing moved for a while. Then the next one is asked for.
+priv fn ext_surface_seen(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, work: ExtPanelWork, after: u64, said: Result<ocextauth.Got, (str, str)>) needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if !ext_surface_turn(pages, work) { return }
+    let got = match said {
+        .Ok(got) => got.clone(),
+        .Err((code, _)) => return ext_surface_lost(pages, work, code),
+    }
+    if got.status != 204 {
         let .Some(picture) = if got.status == 200 { ext_picture(got) } else { Option<ExtPicture>.None } else { return ext_surface_end(pages, work.id, work.seq, "service-stopped") }
         if picture.seq <= after { picture.seq = after + 1 }
         pages.with_mutex { mut p =>
@@ -356,6 +362,7 @@ priv fn ext_surface_pump(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
             p.extensions.panels.panels.insert(work.id.clone(), panel)
         }
     }
+    ext_surface_pump(config, pages, work)
 }
 
 priv fn ext_surface_turn(pages: std.sync.Shared<std.sync.Mutex<Pages>>, work: ExtPanelWork) -> bool {
@@ -372,8 +379,7 @@ priv fn ext_surface_tell(pages: std.sync.Shared<std.sync.Mutex<Pages>>, work: Ex
 }
 
 // Jobs of a panel one after another, as the old queue of a session.
-priv fn ext_surface_drain(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, work: ExtPanelWork)
-    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+priv fn ext_surface_drain(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, work: ExtPanelWork) needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     loop {
         let now = std.sys.Clock.now()
         let next: Option<(ExtPanelJob, std.json.Value)> = pages.with_mutex { mut p =>
@@ -394,12 +400,14 @@ priv fn ext_surface_drain(config: Access, pages: std.sync.Shared<std.sync.Mutex<
             .Some((job, guest))
         }
         let .Some((job, guest)) = next else { return }
-        ext_surface_job(config, pages, env, work, guest, job)
+        let .Some(ask) = ext_surface_ask(pages, work, job) else { continue }
+        let .Some(wrong) = ext_enroll(config, pages, guest, ask, .Job { work: work.clone(), job: job.clone() }) else { return }
+        ext_surface_answered(pages, work, job, .Err(wrong))
     }
 }
 
-priv fn ext_surface_job(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, work: ExtPanelWork, guest: std.json.Value, job: ExtPanelJob)
-    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+// What a job asks of the service, .None when there is nothing to ask any more.
+priv fn ext_surface_ask(pages: std.sync.Shared<std.sync.Mutex<Pages>>, work: ExtPanelWork, job: ExtPanelJob) -> Option<ExtAsk> {
     let ask = ExtAsk { method: "POST", path: "", timeout_ms: EXT_SURFACE_ASK_MS, idle_ms: EXT_SURFACE_IDLE_MS }
     match job {
         .Control { controller, viewer } => {
@@ -407,7 +415,6 @@ priv fn ext_surface_job(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
             if !viewer.is_empty() { body = ocext.assign(body, "viewer", .Str(viewer.clone())) }
             ask.path = "/surface/control"
             ask.body = .Some(ext_bytes(body.encode()))
-            let _ = ext_service(config, pages, env, guest, ask, || false)
         },
         .Input { viewer, events, handoff, seen } => {
             let allowed = pages.with_mutex { mut p =>
@@ -420,37 +427,48 @@ priv fn ext_surface_job(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
                 p.extensions.panels.panels.insert(work.id.clone(), panel)
                 mine
             }
-            if !allowed { return }
+            if !allowed { return .None }
             ask.path = "/surface/input"
             ask.body = .Some(ext_bytes(ocext.one("events", events).encode()))
             ask.headers = [("x-surface-viewer", viewer.clone()), ("x-surface-frame-seq", "$seen")]
-            match ext_service(config, pages, env, guest, ask, || false) {
-                .Ok(got) => if got.status == 409 {
-                    ext_surface_tell(pages, work, viewer, ext_say_error("INPUT_STALE", "The picture changed before this input arrived; it was not applied."))
-                } else if got.status < 200 || got.status >= 300 {
-                    ext_surface_tell(pages, work, viewer, ext_say_error("INPUT_REJECTED", "The extension refused this input (HTTP ${got.status})."))
-                },
-                .Err((code, message)) => ext_surface_tell(pages, work, viewer, ext_say_error("INPUT_FAILED", if code.is_empty() { "The input could not be delivered." } else { message.clone() })),
-            }
         },
         .Resize { viewer, body } => {
             let refused = pages.with_mutex { mut p => if p.extensions.panels.panels.get_view(work.id) is .Some(panel) { panel.controller != viewer && panel.controller != "none" && panel.controller != "agent" } else { true } }
-            if refused { return }
+            if refused { return .None }
             ask.path = "/surface/resize"
             ask.body = .Some(ext_bytes(body.encode()))
-            let .Ok(got) = ext_service(config, pages, env, guest, ask, || false) else { return }
+        },
+        .Clipboard { viewer, .. } => {
+            let mine = pages.with_mutex { mut p => p.extensions.panels.panels.get_view(work.id) is .Some(panel) && panel.controller == viewer }
+            if !mine { ext_surface_tell(pages, work, viewer, ext_say_error("NOT_CONTROLLING", "Take control of the surface to copy from it.")); return .None }
+            ask.method = "GET"
+            ask.path = "/surface/clipboard"
+        },
+    }
+    .Some(ask)
+}
+
+priv fn ext_surface_answered(pages: std.sync.Shared<std.sync.Mutex<Pages>>, work: ExtPanelWork, job: ExtPanelJob, said: Result<ocextauth.Got, (str, str)>) {
+    match job {
+        .Control { .. } => (),
+        .Input { viewer, .. } => match said {
+            .Ok(got) => if got.status == 409 {
+                ext_surface_tell(pages, work, viewer, ext_say_error("INPUT_STALE", "The picture changed before this input arrived; it was not applied."))
+            } else if got.status < 200 || got.status >= 300 {
+                ext_surface_tell(pages, work, viewer, ext_say_error("INPUT_REJECTED", "The extension refused this input (HTTP ${got.status})."))
+            },
+            .Err((code, message)) => ext_surface_tell(pages, work, viewer, ext_say_error("INPUT_FAILED", if code.is_empty() { "The input could not be delivered." } else { message.clone() })),
+        },
+        .Resize { viewer, .. } => {
+            let .Ok(got) = said else { return }
             if got.status != 200 { return }
             let said = ext_json(got.body.clone()) ?? return
             if !ext_whole(ocext.field(said, "width"), 1.0, 16384.0) || !ext_whole(ocext.field(said, "height"), 1.0, 16384.0) { return }
             ext_surface_tell(pages, work, viewer, ocext.assign(ocext.assign(ocext.one("type", .Str("resized")), "width", ocext.field(said, "width")), "height", ocext.field(said, "height")))
         },
         .Clipboard { viewer, id } => {
-            let mine = pages.with_mutex { mut p => p.extensions.panels.panels.get_view(work.id) is .Some(panel) && panel.controller == viewer }
-            if !mine { return ext_surface_tell(pages, work, viewer, ext_say_error("NOT_CONTROLLING", "Take control of the surface to copy from it.")) }
-            ask.method = "GET"
-            ask.path = "/surface/clipboard"
-            if ext_service(config, pages, env, guest, ask, || false) is .Ok(got) && got.status == 200 && ext_json(got.body.clone()) is .Some(said) && ext_short(ocext.field(said, "text"), 0, 64000) {
-                return ext_surface_tell(pages, work, viewer, ocext.assign(ocext.assign(ocext.one("type", .Str("clipboard")), "id", .Str(id.clone())), "text", ocext.field(said, "text")))
+            if said is .Ok(got) && got.status == 200 && ext_json(got.body.clone()) is .Some(answer) && ext_short(ocext.field(answer, "text"), 0, 64000) {
+                return ext_surface_tell(pages, work, viewer, ocext.assign(ocext.assign(ocext.one("type", .Str("clipboard")), "id", .Str(id.clone())), "text", ocext.field(answer, "text")))
             }
             ext_surface_tell(pages, work, viewer, ext_say_error("CLIPBOARD_UNAVAILABLE", "The extension did not provide clipboard text."))
         },
@@ -469,21 +487,28 @@ priv fn ext_worker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     loop {
         let task = ready.recv() ?? return
         ext_task(config, pages, queue, reports, env, bells, task)
-        pages.with_mutex { mut p => p.extensions.panels.running -= 1 }
+        let more = pages.with_mutex { mut p =>
+            p.extensions.panels.running -= 1
+            !p.extensions.room.arrived.is_empty() || !p.extensions.room.readying.is_empty() || !p.extensions.duties.tasks.is_empty()
+        }
+        if more { bells_ring(bells, .Panels) }
     }
 }
 
-// The whole server may have about 254 tasks at once, so these come only when asked for.
+// The whole server may have about 254 tasks at once, so these come only when asked for. None of them waits
+// for the answer of a service: ext_room does that for all at once.
 priv const EXT_CREW: u64 = 24
 
 // Hands out what is to be asked of the services.
-priv fn ext_workers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>)
-    needs { occrypt.Crypto, std.tasks.Tasks, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+priv fn ext_workers(config: Access, rules: WebRules, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>)
+    needs { occrypt.Crypto, std.tasks.Tasks, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna, ocsqueeze.Native } {
     let ready = std.sync.Channel.unbounded<ExtTask>()
     defer ready.release()
     scope {
         let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        let turns: Vec<ExtTurn> = []
         loop {
+            let waiting = ext_room(pages, bells, rules, mut turns)
             let now = std.sys.Clock.now()
             let (closed, work, running, none) = pages.with_mutex { mut p =>
                 for id in p.extensions.panels.panels.keys() {
@@ -502,8 +527,9 @@ priv fn ext_workers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
             while workers.len_linear() < std.num.min(running, EXT_CREW) { workers.push_linear(fork { ext_worker(config, pages, queue, reports, env, bells, ready) }) }
             for row in work { let _ = ready.send(row.clone()) }
             if closed { break }
-            bells_rest(bells, .Panels, true, 1000000, if none { BELL_NS } else { 50000000 })
+            bells_rest(bells, .Panels, true, 1000000, if waiting { EXT_ROOM_NS } else if none { BELL_NS } else { 50000000 })
         }
+        ext_room_shut(pages, bells, rules, mut turns)
         ready.close()
         workers.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
     }

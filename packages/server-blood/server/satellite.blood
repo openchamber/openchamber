@@ -175,7 +175,7 @@ priv fn satellite_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 }
 
 priv fn satellite_work(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, taken: ocsatellite.Entry) -> ocsatellite.Entry
-    needs { ocskills.Names, occrypt.Crypto, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { ocskills.Names, occrypt.Crypto, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna } {
     let entry = taken.clone()
     if satellite_checkout(config, pages, mut entry) is .Some(message) {
         entry.failed(message)
@@ -216,7 +216,7 @@ priv fn satellite_root(config: Access) -> Option<str> needs { std.sys.Fs, std.os
 
 // Find the project's folder or make it. Some means why it cannot be used.
 priv fn satellite_checkout(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut entry: ocsatellite.Entry) -> Option<str>
-    needs { ocskills.Names, occrypt.Crypto, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { ocskills.Names, occrypt.Crypto, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna } {
     let identity = entry.project.identity
     let prefix = entry.project.prefix
     let tail = if prefix.is_empty() { "" } else { "/$prefix" }
@@ -292,7 +292,7 @@ priv fn satellite_publish(dir: std.os.DirFd, stage: str, leaf: str) needs { ocsk
 // Clone beside the final name and publish a finished checkout only. A failed
 // or stopped clone leaves nothing behind.
 priv fn satellite_clone(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, entry: ocsatellite.Entry, root: str, leaf: str) -> Option<str>
-    needs { ocskills.Names, occrypt.Crypto, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { ocskills.Names, occrypt.Crypto, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna } {
     let failed = "The project folder could not be created"
     let dir = std.os.DirFd.open_dir_nofollow(root) ?? return .Some(failed)
     defer dir.close_quiet()

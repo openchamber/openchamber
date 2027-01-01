@@ -2,7 +2,7 @@
 # The daily check: recorded requests against the whole Blood server in memory.
 #   daily.sh [--accept] settings|files|quota|speech
 #   daily.sh account|machines|opencode|devices
-#   daily.sh sessions|knowledge|load [options of chat/run.ts]
+#   daily.sh sessions|knowledge|workflows|load [options of chat/run.ts]
 # --accept writes the differences it found into cases/<group>.accepted.tsv. Read them before you commit.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -10,7 +10,7 @@ accept=
 if [[ ${1:-} == --accept ]]; then accept=1; shift; fi
 group=${1:-settings}
 # This group keeps connections and time of its own, so it runs the built server.
-if [[ $group == sessions || $group == knowledge || $group == leads || $group == load ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
+if [[ $group == sessions || $group == knowledge || $group == workflows || $group == leads || $group == load ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
 [[ -s cases/$group.jsonl || -s cases/$group.json.gz || -n ${PARITY_RECORD:-} ]] || { echo "No recorded requests for $group" >&2; exit 2; }
 if [[ $group == quota || $group == scm || $group == speech ]]; then
   # These groups are about what the server asks others, so they need real connections: one Blood server, a
@@ -82,6 +82,10 @@ if [[ $group == extensions ]]; then
   # a stand-in for GitHub, npm and OpenCode. There is no list of accepted differences.
   #   PARITY_RECORD=<old checkout> daily.sh extensions   compares both servers and writes the answers again
   #   PARITY_ONLY=<regexp>                               plays some scenes
+  # With PARITY_STAND a stand of another kind, so record into PARITY_CASES, a file of its own:
+  #   --managed --env=OPENCODE_CONFIG=/p/home/own.json   a person's own config file, plugins wait for a restart
+  #   --env=OPENCODE_HOST=http://127.0.0.2:9             OpenCode on another computer
+  #   --env=OPENCHAMBER_GUEST_UPLOAD_MAX_BYTES=70000000  uploads above 50 MB
   export PARITY_VERSION=2.12.1
   out=$(mktemp -d); stand=
   trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
@@ -92,9 +96,10 @@ if [[ $group == extensions ]]; then
   # The mask of a person's shell, so that a secret left readable for others shows.
   export PARITY_PERSON=1
   limits=(--env=OPENCHAMBER_PLUGIN_KEY_FILE=/p/home/plugin-key --env=OPENCHAMBER_GUEST_UPLOAD_MAX_BYTES=70000)
+  read -ra more <<< "${PARITY_STAND:-}"; limits+=("${more[@]}")
   bun stand.ts "$out/state.json" "$place" --world "${limits[@]}" "${servers[@]}" "blood=$server" > "$out/log" 2>&1 < /dev/null & stand=$!
   for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
-  rc=0; bun extensions/run.ts "$out/state.json" blood "${PARITY_OUT:-$out/result.json}" "$mode" cases/extensions.jsonl ${PARITY_ONLY:+--only "$PARITY_ONLY"} || rc=$?
+  rc=0; bun extensions/run.ts "$out/state.json" blood "${PARITY_OUT:-$out/result.json}" "$mode" "${PARITY_CASES:-cases/extensions.jsonl}" ${PARITY_ONLY:+--only "$PARITY_ONLY"} || rc=$?
   exit "$rc"
 fi
 if [[ $group == devices ]]; then

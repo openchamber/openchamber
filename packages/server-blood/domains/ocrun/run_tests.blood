@@ -1,0 +1,41 @@
+namespace ocrun
+
+test "a call keeps the key the old server gave it" {
+    let given = std.json.Value.parse("{\"label\":\"First\"}")?
+    assert call_key("Say one", given, "", 1) == "fa6f305bd72e9f070b0409fe-1"
+    assert label_of("  Say \n\n two ") == "Say two"
+}
+
+test "a run survives its file" {
+    let r = Run { id: "wf_abcdefgh12", directory: "/p", name: "one", description: "One", script: "x", created: 5 }
+    r.attempt_again(7)
+    r.keep(Agent { key: "k-1", label: "L", prompt: "P", state: "completed", after: .Some(.Null), session: "ses_1", result: .Some(.Str("One.")) })
+    r.keep_question(Question { key: "ask-1", question: "Which?", choices: std.json.Value.parse("[\"a\"]")?, asked: 8 })
+    let again = read(r.encode()) ?? fail std.NotFound {}
+    assert again.encode() == r.encode()
+    assert read(r.encode().replace("\"running\"", "\"resting\"")).is_none()
+    again.attempt_again(9)
+    assert again.agents.is_empty() && again.reuse_agent("k-1", .Null).is_some() && again.agents[0].replayed
+}
+
+test "an answer is checked against its schema" {
+    let schema = std.json.Value.parse("{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}},\"required\":[\"n\"],\"additionalProperties\":false}")?
+    assert mismatch(schema, std.json.Value.parse("{\"n\":\"x\"}")?) == .Some("n must be integer")
+    assert mismatch(schema, std.json.Value.parse("{\"n\":1,\"m\":2}")?) == .Some("m is not allowed")
+    assert mismatch(schema, std.json.Value.parse("{}")?) == .Some("n is required")
+    assert mismatch(schema, std.json.Value.parse("[]")?) == .Some("the answer must be object")
+    assert (json_answer("Here:\n```json\n{\"n\":1}\n```\nand\n```\n{\"n\":2}\n```") ?? .Null).encode() == "{\"n\":2}"
+    assert contradiction(std.json.Value.parse("{\"additionalProperties\":false,\"required\":[\"a\"]}")?).is_some()
+}
+
+test "a round releases only approved jobs and few at a time" {
+    let plan = std.json.Value.parse("[{\"lane\":\"edit\",\"agent\":\"build\",\"model\":\"a/b\",\"keys\":[\"one\",\"two\",\"three\"]}]")?
+    let r = Run { id: "wf_abcdefgh12", directory: "/p", name: "one", description: "One", script: "x", created: 5, parent: "ses_1", round: .Some(round_new(plan, 200)?) }
+    let turn = round_advance(r, std.json.Value.parse("{\"release\":[\"one\",\"two\"]}")?, "msg_1", 10)?
+    r.round = turn.next.clone()
+    let second = round_next(r.round ?? .Null, 1)?
+    let third = round_next(r.round ?? .Null, 2)?
+    assert second == .Some(.Str("two")) && third.is_none()
+    assert (try round_advance(r, std.json.Value.parse("{\"release\":[\"three\"]}")?, "msg_1", 10)).is_err()
+    assert (try round_advance(r, std.json.Value.parse("{\"release\":[\"four\"]}")?, "msg_1", 10)).is_err()
+}

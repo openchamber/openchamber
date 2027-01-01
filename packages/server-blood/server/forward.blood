@@ -330,7 +330,7 @@ priv fn forward_mcp_connect(method: http.Method, path: str) -> Option<str> {
 
 priv fn forward_realpath(path: str) -> str needs { std.sys.Fs } {
     if !ocdirlock.rooted(path) { return path.clone() }
-    std.sys.Fs.resolve(path) ?? path.clone()
+    ocdirlock.wire(std.sys.Fs.resolve(path) ?? path.clone())
 }
 
 priv fn forward_lookup_session(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, fresh: bool) -> Option<Option<str>>

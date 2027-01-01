@@ -18,7 +18,7 @@ priv fn ext_pin() -> ExtPin needs { std.sys.Env } {
     let temp = std.sys.Env.var("TMPDIR") ?? std.sys.Env.var("TMP") ?? std.sys.Env.var("TEMP") ?? "/tmp"
     ExtPin {
         policy: occapabilities.ExtensionPin.capture(),
-        upload_max: if limit >= 1.0 && limit <= 52428800.0 { limit.to_u64() } else { 52428800 },
+        upload_max: if limit >= 1.0 { std.num.min(limit, 1099511627776.0).to_u64() } else { 52428800 },
         inline: std.sys.Env.var("OPENCHAMBER_GUEST_FRAME_INLINE") == .Some("1"),
         env: std.sys.Env.snapshot(),
         temp: if temp.len() > 1 && temp.ends_with("/") { temp[0..temp.len() - 1].clone() } else { temp },
@@ -38,6 +38,7 @@ priv struct ExtState {
     services: ExtServices = ExtServices {},
     panels: ExtPanels = ExtPanels {},
     duties: ExtDuties = ExtDuties {},
+    room: ExtRoom = ExtRoom {},
     channels: ExtChannels = ExtChannels {},
     // Viewers of a panel that ended, until their sockets have said so.
     ended_sights: Map<str, ExtSight> = Map.new(),
@@ -177,7 +178,7 @@ priv fn ext_git_env(extra: Vec<str>) -> Vec<str> needs { std.sys.Env } {
 
 // Arguments and environment with the account or key of an identity, .None when it cannot be prepared.
 priv fn ext_git_way(config: Access, source: str, identity: str) -> Option<(Vec<str>, Vec<str>)>
-    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Random, http.Client } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Random, http.Client, occapabilities.Idna } {
     let ssh = (std.sys.Env.var("GIT_SSH_COMMAND") ?? "").trim()
     let account: std.json.Value = .Null
     if !identity.is_empty() && identity != "global" {
@@ -244,7 +245,7 @@ priv fn ext_git_retry(args: Vec<str>, env: Vec<str>, timeout_ms: u64) -> ocext.R
 // ---- What domains/ocext asks of the server
 
 priv layer ExtHost(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap): ocext.Host
-    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, occapabilities.Idna } {
     fn lock(path: str, wait_ms: u64) -> str {
         let dir = std.os.DirFd.open_dir(ocext.folder_of(path)) ?? return ""
         defer dir.close_quiet()

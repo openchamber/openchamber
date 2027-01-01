@@ -149,7 +149,7 @@ priv fn move_sealed(run: TreeRun, co: ocrepo.Checkout, create: bool) -> bool
 
 priv fn move_dispatch(run: TreeRun, cmd: octree.Command, config: Access, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, extra: std.sync.Mutex<Vec<RefTicket>>) -> Option<octree.Output>
-    needs { occrypt.Crypto, FetchNative, IndexProcess, std.sys.Fs, std.sys.Env, std.os.Libc, ocrepo.Native, std.sys.Clock, http.Client, std.sys.Process, std.sys.Random } {
+    needs { occrypt.Crypto, FetchNative, IndexProcess, std.sys.Fs, std.sys.Env, std.os.Libc, ocrepo.Native, std.sys.Clock, http.Client, std.sys.Process, std.sys.Random, occapabilities.Idna } {
     if !repo_live(config, meta, pages) || !ocrepo.current(run.scope.origin) { return .None }
     let id = config.move_session
     let denied = octree.Output { code: 403, out: "" }
@@ -212,7 +212,7 @@ priv fn move_dispatch(run: TreeRun, cmd: octree.Command, config: Access, meta: h
 
 priv fn move_execute(run: TreeRun, ctx: octree.Context, body: std.json.Value, config: Access, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, extra: std.sync.Mutex<Vec<RefTicket>>) -> http.Response
-    needs { occrypt.Crypto, FetchNative, IndexProcess, std.sys.Fs, std.sys.Env, std.os.Libc, ocrepo.Native, std.sys.Clock, std.sys.Random, http.Client, std.sys.Process } {
+    needs { occrypt.Crypto, FetchNative, IndexProcess, std.sys.Fs, std.sys.Env, std.os.Libc, ocrepo.Native, std.sys.Clock, std.sys.Random, http.Client, std.sys.Process, occapabilities.Idna } {
     let denied = problem(403, "Move not authorized")
     let conflict = problem(409, "Check the session and both worktrees before retrying")
     let id = config.move_session

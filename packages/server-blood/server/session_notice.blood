@@ -147,6 +147,22 @@ priv fn notice_ask(mut q: QueueOwner, move ask: NoticeEvent) {
     notice_keep(mut q.agent.asks,NOTICE_MEMORY)
 }
 
+/// A page or a question of a run that waits for a person, and the end of the wait.
+priv fn notice_page(mut q: QueueOwner, event: str, now: u64) {
+    if q.stopped { return }
+    let payload = std.json.Value.parse(event) ?? return
+    let data = push_get(payload, "properties")
+    let id = push_text(data, "sessionID").trim()
+    if id.is_empty() { return }
+    if push_text(payload, "type") == "openchamber:page-settled" { notice_settled(mut q, id, "question", push_text(data, "pageID").trim()); return }
+    if push_text(payload, "type") != "openchamber:page-waiting" { return }
+    let text = push_text(push_get(data, "page"), "title").trim()
+    let folder = push_text(data, "directory").trim()
+    q.agent.seq += 1
+    notice_ask(mut q, NoticeEvent { kind: "question", event: "", session: id, directory: folder.clone(), at: now, seq: q.agent.seq, unplaced: folder.is_empty(),
+        cause: push_text(push_get(data, "page"), "id"), text: text.clone(), phone: notice_phone("Question", text) })
+}
+
 priv fn notice_question(mut event: NoticeEvent, form: std.json.Value) {
     let field = push_get(form,"fields").at(0) ?? .Null
     let text = push_text(field,"description").trim()

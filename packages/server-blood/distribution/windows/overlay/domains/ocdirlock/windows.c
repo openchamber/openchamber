@@ -38,7 +38,7 @@ static int trusted_sid(PSID sid, PSID user, BYTE flags) {
 extern int ocdl_installer(PSID sid);
 // A drive root can let users add siblings without letting them replace a
 // checked child. The leaf itself must also refuse writes by other users.
-enum { ANCESTOR = 2, LEAF = 3 };
+enum { ANCESTOR = 2, LEAF = 3, PROFILE = 4 };
 static int trusted_acl(PACL acl, PSID user, int exclusive) {
     for (DWORD i = 0; i < acl->AceCount; ++i) {
         ACE_HEADER *ace = NULL;
@@ -57,11 +57,14 @@ static int trusted_acl(PACL acl, PSID user, int exclusive) {
         ACCESS_ALLOWED_ACE *entry = (ACCESS_ALLOWED_ACE *)ace;
         if (trusted_sid((PSID)&entry->SidStart, user, ace->AceFlags)) continue;
         if (exclusive >= ANCESTOR && ocdl_installer((PSID)&entry->SidStart)) continue;
+        // A profile kept on a drive or folder that inherits write access from its
+        // volume still belongs to this user. Explicit entries stay checked.
+        if (exclusive == PROFILE && (ace->AceFlags & INHERITED_ACE)) continue;
         if (exclusive == ANCESTOR) {
             if (ace->AceFlags & INHERIT_ONLY_ACE) continue;
             if (entry->Mask & (DELETE | FILE_DELETE_CHILD | WRITE_DAC | WRITE_OWNER |
                 GENERIC_ALL | MAXIMUM_ALLOWED | ACCESS_SYSTEM_SECURITY)) return 0;
-        } else if (exclusive == 1 ? entry->Mask != 0 : (entry->Mask & CHANGE) != 0) return 0;
+        } else if (exclusive == 1 || exclusive == PROFILE ? entry->Mask != 0 : (entry->Mask & CHANGE) != 0) return 0;
     }
     return 1;
 }
@@ -283,7 +286,7 @@ static int prepare_temp(const wchar_t *local) {
     return ok;
 }
 
-int64_t ocdl_temporary(uint8_t *out, uint64_t capacity) {
+static int64_t find_temporary(uint8_t *out, uint64_t capacity) {
     PWSTR folder = NULL;
     int64_t size = 0;
     // Resolve profile variables for the account even when the process
@@ -313,4 +316,20 @@ int64_t ocdl_temporary(uint8_t *out, uint64_t capacity) {
     }
     CoTaskMemFree(folder);
     return size > 0 ? size : 0;
+}
+
+// Every profile check of a temporary launch asks for this name, several times
+// in one request, and the known folder lookup is slow. The account's folder
+// does not move while the process runs. Only the text is kept: callers still
+// open and check what is there. A failure is asked again.
+int64_t ocdl_temporary(uint8_t *out, uint64_t capacity) {
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static uint8_t known[PATH_BYTES];
+    static int64_t length;
+    AcquireSRWLockExclusive(&lock);
+    if (!length) length = find_temporary(known, sizeof(known));
+    int64_t size = length > 0 && (uint64_t)length <= capacity ? length : 0;
+    if (size) memcpy(out, known, (size_t)size);
+    ReleaseSRWLockExclusive(&lock);
+    return size;
 }
