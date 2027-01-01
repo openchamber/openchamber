@@ -1395,7 +1395,22 @@ own row once the machine is reachable here, or on that machine.
     on the row does, then the panel for that folder. Without a panel, a mark
     that carries a link opens it (`openGuestUrl`) and selects nothing. With
     neither it is an image with an accessible name. The button keeps the
-    row's press handlers off, as the PR badge does.
+    row's press handlers off, as the PR badge does. `openRowGuestMarkLink.ts`
+    opens the links; a machine's link follows the rules for machine links
+    (`openMachineUrl`), with a toast when it is refused. A public one opens
+    beside the folder on screen; a loopback one opens the row's session or
+    work first, because its preview belongs to that machine's folder.
+  - Another machine's rows. They show that machine's own marks first, by
+    session, branch and folder, each named `{extension name} · {machine}`; a
+    click opens that machine's panel there. After them come the marks this
+    computer's extensions set on that session's id. This computer's panels do
+    not open on a machine's session, so such a mark opens its link, or is an
+    image without one, even when its extension has a panel. This computer's
+    folder and branch marks never reach these rows, and a machine's marks
+    reach no other computer's rows: session keys, folders and branch projects
+    all carry the machine (`marksOfMachine`, `guestSessionMarkKey`). A
+    machine's branch belongs to the machine's own project
+    (`placeOfFolder`), not to the project the row is listed under.
   - Reach. The click works where the cluster stays visible: the second line
     of a two-line row and touch layouts (`alwaysShowActions`). On a one-line
     row the hover actions cover the cluster on hover and on keyboard focus;
@@ -1406,7 +1421,9 @@ own row once the machine is reachable here, or on that machine.
     row only (`SessionNodeItem.marks.test.tsx`). Nothing polls: the sync hook
     reads `GET /api/guests/marks` on `guest-marks-changed`, on
     `event-stream-ready`, and when the set of extensions that may show marks
-    changes, and asks nothing while that set is empty.
+    changes, and asks nothing while that set is empty. Each online machine is
+    followed the same way through the hub (`node-guest-marks-changed`,
+    `node-queue-stream`), which takes one read of its extension list.
   - Not shown: rows of an isolated space (no service hears of a space's
     sessions) and VS Code (no extensions are loaded there). An icon name the
     sprite lacks draws the fallback glyph.

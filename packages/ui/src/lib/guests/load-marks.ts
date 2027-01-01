@@ -2,6 +2,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 
+import { fetchMachineGuestMarks } from './machine-client.ts';
 import { parseGuestMarksJson, type GuestMarkEntry } from './marks.ts';
 import { useGuestMarksStore } from './marks-store.ts';
 
@@ -12,6 +13,7 @@ const FOLLOW_UP_DELAY_MS = 100;
 type Cancel = () => void;
 
 type GuestMarksLoaderDeps = {
+  nodeId?: string | null;
   read: () => Promise<GuestMarkEntry[] | null>;
   runtimeKey: () => string;
   supported: () => boolean;
@@ -28,7 +30,7 @@ const readGuestMarks = async (): Promise<GuestMarkEntry[] | null> => {
   }
 };
 
-export const createGuestMarksLoader = ({ read, runtimeKey, supported, later }: GuestMarksLoaderDeps) => {
+export const createGuestMarksLoader = ({ nodeId = null, read, runtimeKey, supported, later }: GuestMarksLoaderDeps) => {
   let inFlight: { runtimeKey: string; again: boolean; request: Promise<void> } | null = null;
   let failures = 0;
   let cancelRetry: Cancel | null = null;
@@ -38,7 +40,7 @@ export const createGuestMarksLoader = ({ read, runtimeKey, supported, later }: G
     cancelRetry = null;
   };
 
-  const loadOnce = async (key: string, retry: boolean): Promise<void> => {
+  const loadOnce = async (key: string, retry: boolean, isCurrent: () => boolean): Promise<void> => {
     stopRetry();
     if (!retry) failures = 0;
     if (useGuestMarksStore.getState().runtimeKey !== key) {
@@ -47,10 +49,10 @@ export const createGuestMarksLoader = ({ read, runtimeKey, supported, later }: G
     }
     if (!supported()) return;
     const entries = await read();
-    if (useGuestMarksStore.getState().runtimeKey !== key || runtimeKey() !== key) return;
+    if (!isCurrent() || useGuestMarksStore.getState().runtimeKey !== key) return;
     if (entries) {
       failures = 0;
-      useGuestMarksStore.getState().replaceEntries(entries, key);
+      useGuestMarksStore.getState().replaceEntries(entries, key, nodeId);
       return;
     }
     const delay = RETRY_DELAYS_MS[failures];
@@ -69,13 +71,14 @@ export const createGuestMarksLoader = ({ read, runtimeKey, supported, later }: G
       return inFlight.request;
     }
     const flight = { runtimeKey: key, again: false, request: Promise.resolve() };
+    const isCurrent = () => inFlight === flight && runtimeKey() === key;
     const run = async (): Promise<void> => {
-      await loadOnce(key, retry);
-      while (flight.again) {
+      await loadOnce(key, retry, isCurrent);
+      while (flight.again && isCurrent()) {
         await new Promise<void>((resolve) => { later(resolve, FOLLOW_UP_DELAY_MS); });
-        if (runtimeKey() !== key) return;
+        if (!isCurrent()) return;
         flight.again = false;
-        await loadOnce(key, false);
+        await loadOnce(key, false, isCurrent);
       }
     };
     flight.request = run().finally(() => {
@@ -90,12 +93,14 @@ export const createGuestMarksLoader = ({ read, runtimeKey, supported, later }: G
     stop: (): void => {
       stopRetry();
       failures = 0;
+      inFlight = null;
     },
   };
 };
 
-const loader = createGuestMarksLoader({
-  read: readGuestMarks,
+const createLoader = (nodeId: string | null) => createGuestMarksLoader({
+  nodeId,
+  read: nodeId === null ? readGuestMarks : () => fetchMachineGuestMarks(nodeId).catch(() => null),
   runtimeKey: getRuntimeKey,
   supported: () => !isVSCodeRuntime(),
   later: (run, delayMs) => {
@@ -104,5 +109,13 @@ const loader = createGuestMarksLoader({
   },
 });
 
-export const reloadGuestMarks = loader.reload;
-export const stopGuestMarksRetry = loader.stop;
+const loaders = new Map<string | null, ReturnType<typeof createLoader>>();
+
+const loaderOf = (nodeId: string | null) => {
+  const loader = loaders.get(nodeId) ?? createLoader(nodeId);
+  loaders.set(nodeId, loader);
+  return loader;
+};
+
+export const reloadGuestMarks = (nodeId: string | null = null): Promise<void> => loaderOf(nodeId).reload();
+export const stopGuestMarksRetry = (nodeId: string | null = null): void => loaderOf(nodeId).stop();

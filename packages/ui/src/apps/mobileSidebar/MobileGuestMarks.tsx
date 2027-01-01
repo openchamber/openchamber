@@ -1,17 +1,18 @@
 import React from 'react';
 import { toast } from '@/components/ui';
 import { GuestRowMarkIcon } from '@/components/session/sidebar/sessions/GuestRowMarks';
+import { openRowGuestMarkLink } from '@/components/session/sidebar/sessions/openRowGuestMarkLink';
+import { guestInWindow, machineOfGuest } from '@/lib/guests/machine-store';
 import { ROW_GUEST_MARKS_SHOWN, type RowGuestMark } from '@/lib/guests/marks';
 import { openGuestSurface } from '@/lib/guests/open-surface';
 import { mayGuestShowOnPhone } from '@/lib/guests/phone';
-import { useGuestsStore } from '@/lib/guests/store';
 import { useI18n } from '@/lib/i18n';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
 import { openExternalUrl } from '@/lib/url';
 
 const opensPanelHere = (mark: RowGuestMark): boolean => {
   if (!mark.panel) return false;
-  const guest = useGuestsStore.getState().guests.find((entry) => entry.id === mark.guestId);
+  const guest = guestInWindow(mark.guestId);
   return Boolean(guest && mayGuestShowOnPhone(guest, 'panel'));
 };
 
@@ -39,7 +40,7 @@ export const MobileGuestMarks: React.FC<{
               if (openGuestSurface({ mode: pluginModeFromId(mark.guestId), directory: null, supported: true }).ok) return;
             }
             toast.info(label);
-            if (mark.url) void openExternalUrl(mark.url);
+            if (mark.url) void (machineOfGuest(mark.guestId) === null ? openExternalUrl(mark.url) : openRowGuestMarkLink(mark, null));
           }}
         >
           <GuestRowMarkIcon mark={mark} />

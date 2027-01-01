@@ -543,7 +543,7 @@ The ticket's example posts a comment on the linked issue when the agent finishes
 - One mark per extension per target: a second `setMark` on the same target replaces the first. An extension holds at most `SERVICE_MARKS_MAX` (200) marks (`TOO_MANY_MARKS`, 409) and changes them at most `SERVICE_MARK_RATE_MAX` (60) times a minute (`TOO_MANY_EVENTS`, 429). A call that sets a mark to what it already is changes nothing, counts against neither limit and announces nothing.
 - The server refuses `marks.set` as `NOT_GRANTED` without the grant, and also when the installed manifest no longer asks for marks: a stored grant outlives an update that drops the key. `GET /api/guests/marks` answers only for extensions that are on, fully approved and asking for marks at that moment (`mayGuestShowMarks`), and the UI applies the same test to its catalog, so a paused extension's mark is gone with the catalog change.
 - A row shows the marks of its session, of its branch in its project and of its folder, one per extension, the session's before the branch's before the folder's, in catalog order. The first two are drawn right after the PR badge and before the host's own attention marks; the whole-row tooltip lists every mark as extension name and text. There is no "+N".
-- The mark's tooltip is `{extension name}: {text}`, plain text. A click opens the extension's panel when it has one (`panel.entry`), selecting the row's session first; without a panel it opens the mark's `url`; with neither the mark is an image with a tooltip. A `url` on a mark of an extension with a panel is ignored, since the approval line promised the panel.
+- The mark's tooltip is `{extension name}: {text}`, plain text. A click opens the extension's panel when it has one (`panel.entry`), selecting the row's session first; without a panel it opens the mark's `url`; with neither the mark is an image with a tooltip. A `url` on a mark of an extension with a panel is ignored where the panel can open, since the approval line promised the panel. It opens where the panel cannot: on the phone without `panel.mobile`, and on a session of another machine.
 - An icon name the host's sprite lacks draws a fallback glyph (`apps`), so a mark is never invisible. `packages/ui/src/lib/guests/sdk-examples.test.ts` checks the example's icon against the sprite.
 - Enterprise mode does not gate `marks` by itself. It refuses `service`, and without the service nothing can set a mark; a mark sends no conversation content anywhere.
 
@@ -569,7 +569,9 @@ On a one-line row the row actions cover the cluster on hover and on keyboard foc
 
 ### Where it does not apply
 
-VS Code loads no extensions and never asks for marks. The phone draws them on its own rows (`apps/mobileSidebar/MobileGuestMarks.tsx`): a tap shows the mark's text as a toast and opens its link when it has one, since the phone has no hover and no extension panel. Rows of an isolated space show none: the service is never told about a space's sessions.
+VS Code loads no extensions and never asks for marks. The phone draws them on its own rows (`apps/mobileSidebar/MobileGuestMarks.tsx`): a tap shows the mark's text as a toast and opens its link when it has one, since the phone has no hover and no extension panel. Rows of an isolated space show none, a mark on the session's id included: the service is never told about a space's sessions.
+
+A session of another machine shows the marks set on its id here and every mark of that machine's own extensions; folder and branch targets mean folders of the computer the extension runs on (`packages/ui/src/components/session/sidebar/DOCUMENTATION.md`, *Another machine's rows*).
 
 ### Release
 

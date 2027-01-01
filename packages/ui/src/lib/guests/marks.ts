@@ -9,7 +9,9 @@ import {
 } from '@openchamber/sdk';
 import { z } from 'zod';
 
+import { isSameUpstream, locationOf, nodeDirectoryKey, nodeIdOfLocation } from '@/lib/locations/location';
 import { normalizePath } from '@/lib/pathNormalization';
+import { machinePluginMode, machinePluginOf, pluginIdFromMode, pluginModeFromId } from '@/lib/surfaces/modes';
 
 import { isGuestActive } from './capabilities.ts';
 import { safeHttpsAddress } from './tool-presentation.ts';
@@ -48,6 +50,18 @@ export const parseGuestMarksJson = (content: string): GuestMarkEntry[] | null =>
   });
 };
 
+const machineOfMark = (guestId: string): string | null => machinePluginOf(pluginModeFromId(guestId))?.nodeId ?? null;
+
+export const marksOfMachine = (nodeId: string, entries: readonly GuestMarkEntry[]): GuestMarkEntry[] => entries.flatMap(({ guestId, target, mark }): GuestMarkEntry[] => {
+  const id = pluginIdFromMode(machinePluginMode(nodeId, guestId));
+  if ('sessionId' in target) return [{ guestId: id, target, mark }];
+  const directory = normalizePath(target.directory);
+  if (!directory || locationOf(directory).kind !== 'local') return [];
+  return [{ guestId: id, target: { ...target, directory: nodeDirectoryKey(nodeId, directory) }, mark }];
+});
+
+export const isMarkOf = (nodeId: string | null, entry: GuestMarkEntry): boolean => machineOfMark(entry.guestId) === nodeId;
+
 export type RowGuestMark = {
   guestId: string;
   guestName: string;
@@ -75,17 +89,20 @@ export const EMPTY_GUEST_MARK_INDEX: GuestMarkIndex = { bySession: NO_MARKS, byF
 
 export const guestBranchMarkKey = (projectId: string, branch: string): string => JSON.stringify([projectId, branch]);
 
+export const guestSessionMarkKey = (nodeId: string | null, sessionId: string): string => (nodeId ? JSON.stringify([nodeId, sessionId]) : sessionId);
+
 export const mayGuestShowMarks = (guest: InstalledGuest): boolean => (
   guest.marks === true && isGuestActive(guest) && hasGuestCapability(guest.capabilities, 'marks')
 );
 
-const projectOfFolder = (directory: string, places: readonly GuestMarkPlace[]): string | null => {
+export const placeOfFolder = (directory: string, places: readonly GuestMarkPlace[]): GuestMarkPlace | null => {
   let best: GuestMarkPlace | null = null;
   for (const place of places) {
+    if (!isSameUpstream(place.path, directory)) continue;
     if (best && place.path.length <= best.path.length) continue;
     if (directory === place.path || directory.startsWith(place.path.endsWith('/') ? place.path : `${place.path}/`)) best = place;
   }
-  return best?.projectId ?? null;
+  return best;
 };
 
 const sameRowMark = (a: RowGuestMark, b: RowGuestMark): boolean => (
@@ -130,7 +147,11 @@ export const joinGuestMarks = (
     if (own === -1) marks.push(mark);
     else marks[own] = mark;
   };
-  guests.forEach((guest, order) => {
+  const listed = new Map<string | null, number>();
+  guests.forEach((guest) => {
+    const nodeId = machineOfMark(guest.id);
+    const order = listed.get(nodeId) ?? 0;
+    listed.set(nodeId, order + 1);
     if (!mayGuestShowMarks(guest)) return;
     const panel = Boolean(guest.entry);
     for (const { guestId, target, mark } of entries) {
@@ -143,19 +164,19 @@ export const joinGuestMarks = (
         tone: mark.tone,
         text: mark.text,
         panel,
-        url: panel || mark.url === undefined ? null : safeHttpsAddress(mark.url),
+        url: mark.url === undefined ? null : safeHttpsAddress(mark.url),
       };
       if ('sessionId' in target) {
-        put(bySession, target.sessionId, row);
+        put(bySession, guestSessionMarkKey(nodeId, target.sessionId), row);
         continue;
       }
       const directory = normalizePath(target.directory);
-      if (!directory) continue;
+      if (!directory || nodeIdOfLocation(directory) !== nodeId) continue;
       if (target.branch === undefined) {
         put(byFolder, directory, row);
         continue;
       }
-      const projectId = projectOfFolder(directory, places);
+      const projectId = placeOfFolder(directory, places)?.projectId;
       if (projectId) put(byBranch, guestBranchMarkKey(projectId, target.branch), row);
     }
   });

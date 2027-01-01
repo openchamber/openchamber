@@ -14,10 +14,8 @@ import { getLeadAvatar } from '@/lib/sessionLead';
 import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import { getCurrentSessionAssist } from '@/lib/sessionAssistMetadata';
 import { openGuestSurface } from '@/lib/guests/open-surface';
-import { openGuestUrl } from '@/lib/guests/open-url';
 import type { RowGuestMark } from '@/lib/guests/marks';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
-import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { getSessionActivityTime } from '@/sync/session-ordering';
 import { streamPerfCount } from '@/stores/utils/streamDebug';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
@@ -30,6 +28,7 @@ import { isPinnedZoneRowKey, sessionExpansionKey } from '../sessionSidebarRowMod
 import { formatSessionCompactDateLabel, formatSessionDateLabel } from '../utils';
 import { DirectoryActionIndicator } from './DirectoryActionIndicator';
 import { GuestRowMarks } from './GuestRowMarks';
+import { openRowGuestMarkLink } from './openRowGuestMarkLink';
 import { RowMarkBox, SessionLeadFace, SessionLeadToggle, SessionRowSlot, SessionTreeChevron } from './SessionRowChevrons';
 import { SessionRowActions } from './SessionRowActions';
 import { SessionRowPrBadge } from './SessionRowPrBadge';
@@ -326,11 +325,12 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   ) : null;
 
   const openGuestMark = (mark: RowGuestMark) => {
+    const open = () => handleSessionSelect(session.id, sessionDirectory);
     if (!mark.panel) {
-      if (mark.url) void openGuestUrl(mark.url, resolveEffectiveDirectory() ?? null, true);
+      void openRowGuestMarkLink(mark, { directory: sessionDirectory, open });
       return;
     }
-    handleSessionSelect(session.id, sessionDirectory);
+    open();
     openGuestSurface({ mode: pluginModeFromId(mark.guestId), directory: sessionDirectory, supported: true });
   };
 

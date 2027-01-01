@@ -255,6 +255,21 @@ describe('createNodeEventSources', () => {
     expect(ui.seen.some((event) => event.type === 'openchamber:guests-changed')).toBe(false);
   });
 
+  it('tells the window which machine changed its sidebar marks, one notice for a burst and one after it', async () => {
+    const { events, streams, ui } = start();
+    await events.follow();
+    await ui.next((event) => event.type === 'openchamber:node-queue-stream');
+    for (let change = 0; change < 5; change += 1) {
+      send(streams.control, { type: 'openchamber:guest-marks-changed', properties: { nodeId: 'ffffffffffff' } });
+    }
+    send(streams.control, { type: 'openchamber:guests-changed' });
+    await ui.next((event) => event.type === 'openchamber:node-guests-changed');
+    const notice = { type: 'openchamber:node-guest-marks-changed', properties: { nodeId: NODE } };
+    const notices = () => ui.seen.filter((event) => event.type.endsWith('guest-marks-changed'));
+    expect(notices()).toEqual([notice]);
+    await vi.waitFor(() => expect(notices()).toEqual([notice, notice]), { timeout: 3_000 });
+  });
+
   it('passes an extension\'s service event on as that machine\'s, never as one of the hub\'s own extensions', async () => {
     const { events, streams, ui } = start();
     await events.follow();

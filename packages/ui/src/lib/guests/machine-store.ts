@@ -105,7 +105,7 @@ const readMachineGuests = async (nodeId: string): Promise<void> => {
 
 const watches = new Map<string, { watchers: number; stop: () => void }>();
 
-const watchMachineGuests = (nodeId: string): (() => void) => {
+export const watchMachineGuests = (nodeId: string): (() => void) => {
   const watch = watches.get(nodeId) ?? {
     watchers: 0,
     stop: subscribeOpenchamberEvents((event) => {
@@ -242,6 +242,10 @@ const inWindow = (nodeId: string, guests: readonly MachineGuest[]): readonly Mac
 
 export const guestsOn = (nodeId: string | null): readonly MachineGuest[] => (
   nodeId === null ? useGuestsStore.getState().guests : inWindow(nodeId, useMachineGuestsStore.getState().byNode.get(nodeId)?.guests ?? NO_GUESTS)
+);
+
+export const guestsNamedOn = ({ id, name }: { id: string; name: string }): MachineGuest[] => (
+  guestsOn(id).map((guest) => ({ ...guest, name: withMachine(guest.name, name) }))
 );
 
 export const useGuestsOn = (nodeId: string | null): readonly MachineGuest[] => {

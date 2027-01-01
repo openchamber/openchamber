@@ -3,11 +3,12 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { I18nProvider } from '@/lib/i18n';
-import { EMPTY_GUEST_MARK_INDEX, type GuestMarkEntry } from '@/lib/guests/marks';
+import { EMPTY_GUEST_MARK_INDEX, marksOfMachine, type GuestMarkEntry } from '@/lib/guests/marks';
 import { useGuestMarksStore } from '@/lib/guests/marks-store';
 import type { InstalledGuest } from '@/lib/guests/types';
 import { useGitStore } from '@/stores/useGitStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useUIStore } from '@/stores/useUIStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { applyGlobalSessionStatusEvent, replaceGlobalSessionStatusById } from '@/sync/global-session-status';
 import { resetSessionActivityTiming } from '@/sync/session-activity-timing';
@@ -301,6 +302,53 @@ test('a machine worktree is named like a local one, with the machine only as a m
   } finally {
     useGitStore.setState(originalGit, true);
     useSessionDisplayStore.setState({ worktreeNameByBranch: originalNameByBranch });
+  }
+});
+
+test("a machine worktree shows that machine's folder and branch marks and none of this computer's", async () => {
+  const directory = '/nodes/f0f00f5875a1/project-a';
+  const targets = [{ directory: '/project-a' }, { directory: '/project-a', branch: 'main' }];
+  useGuestMarksStore.getState().setPlaces([{ path: '/project-a', projectId: 'project-a' }, { path: directory, projectId: directory }]);
+  const machineRow = (
+    <I18nProvider>
+      <WorktreeWorkRow
+        group={{
+          id: `node:${directory}`, label: 'project-a', branch: 'main', description: null, isMain: false, worktree: null, directory,
+          machine: { nodeId: 'f0f00f5875a1', name: 'island', directory },
+          sessions: [{
+            session: {
+              id: 'ses_there', projectID: 'project-a', title: 'Fix login', directory, cost: 0,
+              tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, updated: 1 },
+            },
+            children: [], worktree: null,
+          }],
+        }}
+        groupKey={`project-a:node:${directory}`} projectId="project-a" depth={0} detailed={false} mixed={false} inPinnedZone={false}
+        collapsed empty={false} alwaysShowActions={false} mobileVariant={false} onToggle={noop} setSessionSwitcherOpen={noop}
+      />
+    </I18nProvider>
+  );
+  const originalGit = useGitStore.getState();
+  const originalUI = useUIStore.getState();
+  try {
+    showMarks([guest('ci', 'CI Watch'), { ...guest('ci', 'CI Watch · island'), id: 'node:f0f00f5875a1:ci' }], targets.map((target) => mark('ci', target, 'Here')));
+    await act(async () => root.render(machineRow));
+    expect(drawn()).toEqual([]);
+    for (const target of targets) {
+      await act(async () => useGuestMarksStore.getState().replaceEntries(marksOfMachine('f0f00f5875a1', [mark('ci', target, 'There')]), 'server-a', 'f0f00f5875a1'));
+      const shownFor = 'branch' in target ? 'branch' : 'folder';
+      expect([shownFor, drawn()]).toEqual([shownFor, ['CI Watch · island: There']]);
+    }
+
+    const steps: string[] = [];
+    useSessionUIStore.setState({ setCurrentSession: (id, folder) => { steps.push(`select ${id} ${folder}`); } });
+    useUIStore.setState({ openContextPreview: (folder, url) => { steps.push(`${folder} ${url}`); } });
+    await act(async () => useGuestMarksStore.getState().replaceEntries(marksOfMachine('f0f00f5875a1', [mark('ci', { directory: '/project-a' }, 'There', 'https://localhost:3000/')]), 'server-a', 'f0f00f5875a1'));
+    await act(async () => host.querySelector<HTMLButtonElement>('button[data-guest-mark]')?.click());
+    expect(steps).toEqual([`select ses_there ${directory}`, `${directory} https://localhost:3000/`]);
+  } finally {
+    useUIStore.setState(originalUI, true);
+    useGitStore.setState(originalGit, true);
   }
 });
 

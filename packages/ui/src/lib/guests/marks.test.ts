@@ -6,6 +6,7 @@ import {
   NO_ROW_GUEST_MARKS,
   guestBranchMarkKey,
   joinGuestMarks,
+  marksOfMachine,
   mayGuestShowMarks,
   mergeRowGuestMarks,
   parseGuestMarksJson,
@@ -79,6 +80,14 @@ describe('parseGuestMarksJson', () => {
   });
 });
 
+describe('marksOfMachine', () => {
+  test('a Windows folder is keyed as that machine\'s rows are, however the extension spelled it', () => {
+    for (const directory of ['c:\\repo', 'C:/repo/', 'C:\\repo\\']) {
+      expect(marksOfMachine('f0f00f5875a1', [entry('ci', { directory })]).map(({ target }) => target)).toEqual([{ directory: '/nodes/f0f00f5875a1/C:/repo' }]);
+    }
+  });
+});
+
 describe('mayGuestShowMarks', () => {
   test('needs the manifest line, the grant, and an extension that is on and approved', () => {
     expect(mayGuestShowMarks(guest('ci'))).toBe(true);
@@ -93,11 +102,11 @@ describe('mayGuestShowMarks', () => {
 describe('joinGuestMarks', () => {
   test('gives a mark the name, order and click of its extension', () => {
     const index = join(
-      [entry('link', { sessionId: 'ses_1' }, 'Deployed', 'https://deploy.test/1'), entry('panel', { sessionId: 'ses_1' }, 'Reviewed', 'https://ignored.test/')],
+      [entry('link', { sessionId: 'ses_1' }, 'Deployed', 'https://deploy.test/1'), entry('panel', { sessionId: 'ses_1' }, 'Reviewed', 'https://review.test/')],
       [guest('other', { marks: undefined }), guest('panel', { entry: 'panel/index.html' }), guest('link')],
     );
     expect(index.bySession.get('ses_1')).toEqual([
-      { guestId: 'panel', guestName: 'PANEL', order: 1, icon: 'check', tone: 'success', text: 'Reviewed', panel: true, url: null },
+      { guestId: 'panel', guestName: 'PANEL', order: 1, icon: 'check', tone: 'success', text: 'Reviewed', panel: true, url: 'https://review.test/' },
       { guestId: 'link', guestName: 'LINK', order: 2, icon: 'check', tone: 'success', text: 'Deployed', panel: false, url: 'https://deploy.test/1' },
     ]);
   });

@@ -23,6 +23,9 @@ import { MOBILE_TREE_GEOMETRY } from './mobileSidebarGeometry';
 import { MobileSidebarActionsProvider, type MobileSidebarActions } from './mobileSidebarState';
 import { ThemeSystemContext } from '@/contexts/theme-system-context';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { EMPTY_GUEST_MARK_INDEX, marksOfMachine, type GuestMarkEntry } from '@/lib/guests/marks';
+import { useGuestMarksStore } from '@/lib/guests/marks-store';
+import type { InstalledGuest } from '@/lib/guests/types';
 
 const session = (id: string, parentID?: string): Session => {
   const base: Session = {
@@ -314,6 +317,38 @@ test('a detailed row draws the badge over its second line, outside the row butto
   await tap(badge);
   expect(opened).toEqual([['ses_subagent', '/project']]);
   expect(isWaitingPageRevealPending('ses_subagent')).toBe(true);
+});
+
+test("a phone row of a machine's session shows that machine's mark and this computer's, and a tap opens only a public link", async () => {
+  const MACHINE = 'f0f00f5875a1';
+  const guest = (id: string, name: string): InstalledGuest => ({
+    id, name, icon: 'window', source: 'path', marks: true, capabilities: { requested: ['service', 'marks'], granted: ['service', 'marks'] },
+  });
+  const mark = (text: string, url: string): GuestMarkEntry => ({ guestId: 'ci', target: { sessionId: 'ses_parent' }, mark: { icon: 'check', tone: 'success', text, url } });
+  const pages: string[] = [];
+  Object.assign(win, { open: (url: string) => { pages.push(url); return {}; } });
+  const onMachine = parentNode([]);
+  onMachine.session = { ...onMachine.session, directory: `/nodes/${MACHINE}/srv/app` };
+  const taps = async () => {
+    for (const item of host.querySelectorAll<HTMLElement>('[data-guest-mark]')) await tap(item);
+  };
+  useGuestMarksStore.setState({ ...EMPTY_GUEST_MARK_INDEX, runtimeKey: 'server-test', entries: [], guests: [guest('ci', 'CI Watch'), guest(`node:${MACHINE}:ci`, 'CI Watch · studio')], places: [] });
+  try {
+    useGuestMarksStore.getState().replaceEntries([mark('Here', 'https://ci.test/here')], 'server-test');
+    useGuestMarksStore.getState().replaceEntries(marksOfMachine(MACHINE, [mark('There', 'https://ci.test/there')]), 'server-test', MACHINE);
+    await render({ ...row(undefined, onMachine), secondaryMeta: { machineName: 'studio', place: 'machine' } });
+    expect([...host.querySelectorAll('[data-guest-mark]')].map((item) => item.getAttribute('aria-label'))).toEqual(['CI Watch · studio: There', 'CI Watch: Here']);
+    await taps();
+    expect(pages).toEqual(['https://ci.test/there', 'https://ci.test/here']);
+
+    pages.length = 0;
+    await act(async () => useGuestMarksStore.getState().replaceEntries(marksOfMachine(MACHINE, [mark('There', 'https://router.lan/')]), 'server-test', MACHINE));
+    await taps();
+    expect(pages).toEqual(['https://ci.test/here']);
+    expect(opened).toEqual([]);
+  } finally {
+    useGuestMarksStore.setState({ ...EMPTY_GUEST_MARK_INDEX, entries: [], guests: [], places: [] });
+  }
 });
 
 test('a tap on the row away from the badge still opens the parent', async () => {

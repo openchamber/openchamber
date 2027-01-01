@@ -3,11 +3,13 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { I18nProvider } from '@/lib/i18n';
-import { EMPTY_GUEST_MARK_INDEX, type GuestMarkEntry } from '@/lib/guests/marks';
+import { EMPTY_GUEST_MARK_INDEX, marksOfMachine, type GuestMarkEntry } from '@/lib/guests/marks';
 import { useGuestMarksStore } from '@/lib/guests/marks-store';
 import type { InstalledGuest } from '@/lib/guests/types';
 import { useGitStore } from '@/stores/useGitStore';
+import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useUIStore } from '@/stores/useUIStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { replaceGlobalSessionStatusById } from '@/sync/global-session-status';
 import { applySessionActivityTimingMutations, resetSessionActivityTiming } from '@/sync/session-activity-timing';
@@ -334,6 +336,116 @@ test('a row of an isolated space shows no marks', async () => {
   showMarks([guest('ci', 'CI Watch', 'panel/index.html')], [mark('ci', { sessionId: 'ses_row' }, 'Checks passed'), mark('ci', { directory }, 'Folder')]);
   await render(rowProps({}, directory));
   expect(drawn()).toEqual([]);
+});
+
+test('a mark this computer\'s extension sets on a machine\'s session shows on that row', async () => {
+  showMarks([guest('deploy', 'Deploy Log')], [mark('deploy', { sessionId: 'ses_row' }, 'Deployed', 'https://deploy.test/runs/7')]);
+  await render(rowProps({}, '/nodes/f0f00f5875a1/project-a'));
+  expect(drawn()).toEqual(['Deploy Log: Deployed']);
+  await act(async () => host.querySelector<HTMLButtonElement>('button[data-guest-mark="deploy"]')?.click());
+  expect(links.map((link) => link.url)).toEqual(['https://deploy.test/runs/7']);
+});
+
+const MACHINE = 'f0f00f5875a1';
+const OTHER_MACHINE = 'a1a1a1a1a1a1';
+const machineGuest = (nodeId: string, id: string, name: string, entry?: string): InstalledGuest => ({ ...guest(id, name, entry), id: `node:${nodeId}:${id}` });
+
+test('a mark of this computer on a machine\'s row opens its link even when its extension has a panel, and is an image without one', async () => {
+  const guests = [guest('ci', 'CI Watch', 'panel/index.html')];
+  showMarks(guests, [mark('ci', { sessionId: 'ses_row' }, 'Checks passed', 'https://ci.test/runs/7')]);
+  await render(rowProps({}, `/nodes/${MACHINE}/project-a`));
+  await act(async () => host.querySelector<HTMLButtonElement>('button[data-guest-mark="ci"]')?.click());
+  expect(links.map((link) => link.url)).toEqual(['https://ci.test/runs/7']);
+  expect(surfaces).toEqual([]);
+  await act(async () => showMarks(guests, [mark('ci', { sessionId: 'ses_row' }, 'Checks passed')]));
+  expect(host.querySelector('[data-guest-mark="ci"]')?.tagName).toBe('SPAN');
+});
+
+test('a folder or branch mark of this computer never reaches a machine\'s row through an equal path or branch', async () => {
+  const directory = `/nodes/${MACHINE}/project-a`;
+  useGitStore.setState({ directories: new Map([['/project-a', onBranch('main')], [directory, onBranch('main')]]) });
+  useGuestMarksStore.getState().setPlaces([{ path: '/project-a', projectId: 'project-a' }, { path: directory, projectId: directory }]);
+  showMarks([guest('ci', 'CI Watch')], [
+    mark('ci', { directory: '/project-a' }, 'Folder'),
+    mark('ci', { directory: '/project-a', branch: 'main' }, 'Branch'),
+    mark('ci', { directory }, 'Machine folder'),
+    mark('ci', { directory, branch: 'main' }, 'Machine branch'),
+  ]);
+  await render(rowProps({}, directory));
+  expect(drawn()).toEqual([]);
+});
+
+test('a machine\'s marks show on its own rows by session, branch and folder, and on no other computer\'s', async () => {
+  const directory = `/nodes/${MACHINE}/project-a`;
+  const other = `/nodes/${OTHER_MACHINE}/project-a`;
+  useGitStore.setState({ directories: new Map([['/project-a', onBranch('main')], [directory, onBranch('main')], [other, onBranch('main')]]) });
+  useGuestMarksStore.getState().setPlaces(['/project-a', directory, other].map((path) => ({ path, projectId: path === '/project-a' ? 'project-a' : path })));
+  const guests = [machineGuest(MACHINE, 'ci', 'CI Watch · studio'), machineGuest(OTHER_MACHINE, 'ci', 'CI Watch · attic')];
+  for (const target of [{ sessionId: 'ses_row' }, { directory: '/project-a' }, { directory: '/project-a', branch: 'main' }]) {
+    showMarks(guests, []);
+    useGuestMarksStore.getState().replaceEntries(marksOfMachine(MACHINE, [mark('ci', target, 'Checks passed')]), 'server-a', MACHINE);
+    await render(rowProps({}, directory));
+    expect(drawn()).toEqual(['CI Watch · studio: Checks passed']);
+    await render(rowProps({}, other));
+    expect(drawn()).toEqual([]);
+    await render(rowProps());
+    expect(drawn()).toEqual([]);
+  }
+});
+
+test('a machine\'s mark opens that machine\'s panel on the row\'s session', async () => {
+  const directory = `/nodes/${MACHINE}/project-a`;
+  useGuestMarksStore.getState().setGuests([machineGuest(MACHINE, 'ci', 'CI Watch · studio', 'panel/index.html')]);
+  useGuestMarksStore.getState().replaceEntries(marksOfMachine(MACHINE, [mark('ci', { sessionId: 'ses_row' }, 'Checks passed')]), 'server-a', MACHINE);
+  await render(rowProps({}, directory));
+  await act(async () => host.querySelector<HTMLButtonElement>('button[data-guest-mark]')?.click());
+  expect(selected).toEqual([{ sessionId: 'ses_row', directory }]);
+  expect(surfaces).toEqual([{ mode: `plugin:node:${MACHINE}:ci`, directory }]);
+});
+
+test('a machine\'s public link opens beside the folder on screen, and its loopback link opens the row\'s session first', async () => {
+  const directory = `/nodes/${MACHINE}/project-a`;
+  const steps: string[] = [];
+  const originalUI = useUIStore.getState();
+  const originalDirectory = useDirectoryStore.getState();
+  useDirectoryStore.setState({ currentDirectory: '/on-screen' });
+  useUIStore.setState({ openContextPreview: (folder, url) => { steps.push(`${folder} ${url}`); } });
+  useGuestMarksStore.getState().setGuests([machineGuest(MACHINE, 'deploy', 'Deploy Log · studio')]);
+  const click = async (url: string) => {
+    useGuestMarksStore.getState().replaceEntries(marksOfMachine(MACHINE, [mark('deploy', { sessionId: 'ses_row' }, 'Deployed', url)]), 'server-a', MACHINE);
+    await render(rowProps({ handleSessionSelect: (id, folder) => { steps.push(`select ${id} ${folder}`); } }, directory));
+    await act(async () => host.querySelector<HTMLButtonElement>('button[data-guest-mark]')?.click());
+  };
+  try {
+    await click('https://deploy.example.com/runs/7');
+    expect(links).toEqual([{ url: 'https://deploy.example.com/runs/7', directory: '/on-screen' }]);
+    expect(steps).toEqual([]);
+    await click('https://localhost:3000/');
+    expect(steps).toEqual([`select ses_row ${directory}`, `${directory} https://localhost:3000/`]);
+  } finally {
+    useUIStore.setState(originalUI, true);
+    useDirectoryStore.setState(originalDirectory, true);
+  }
+});
+
+test('a machine whose extensions change or that goes out of reach renders no row of another computer', async () => {
+  const other = `/nodes/${OTHER_MACHINE}/project-a`;
+  const here = guest('ci', 'CI Watch');
+  const there = () => machineGuest(OTHER_MACHINE, 'ci', 'CI Watch · attic');
+  const studio = (name: string) => machineGuest(MACHINE, 'ci', name);
+  const { setGuests, replaceEntries } = useGuestMarksStore.getState();
+  for (const directory of ['/project-a', other]) {
+    setGuests([here, studio('CI Watch · studio'), there()]);
+    replaceEntries([mark('ci', { directory: '/project-a' }, 'Here')], 'server-a');
+    replaceEntries(marksOfMachine(OTHER_MACHINE, [mark('ci', { sessionId: 'ses_row' }, 'There')]), 'server-a', OTHER_MACHINE);
+    await render(rowProps({}, directory));
+    expect(drawn()).toHaveLength(1);
+    const renders = rowRenders;
+    await act(async () => setGuests([here, studio('CI Watch · renamed'), { ...studio('Extra'), id: `node:${MACHINE}:extra` }, there()]));
+    await act(async () => setGuests([here, there()]));
+    expect([directory, rowRenders - renders]).toEqual([directory, 0]);
+    expect(drawn()).toHaveLength(1);
+  }
 });
 
 test('a row draws the record the session store holds now, not the one its structure was built from', async () => {
