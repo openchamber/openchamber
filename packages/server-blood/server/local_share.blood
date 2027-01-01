@@ -74,7 +74,8 @@ priv fn local_share_announce(config:Access,queue:std.sync.Shared<std.sync.Mutex<
         if q.agent.frames.len() < 128 { q.agent.frames.push(frame.trim()) }
         let .Some(notice) = job.notice.clone() else { return }
         notice.name = field_text(row,"title").trim()
-        job.notice = .Some(notice)
+        job.notice = .Some(notice.clone())
+        ext_channel_note(mut q,"share-answer",notice.title,notice.body,notice.tag,notice.session,notice.name,folder,field_text(snapshot,"notificationMode") != "always",now)
         if q.push_jobs.len() < 128 { q.push_jobs.push(job) }
     }
 }

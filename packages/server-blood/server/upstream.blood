@@ -95,6 +95,12 @@ priv fn execute(config: Access, path: str, body: Option<str>) -> Option<http.Cli
     try opencode_execute(req.with_max_response_bytes(16777216))
 }
 
+// A POST without a body, as OpenCode wants it for an interrupt.
+priv fn execute_bare(config: Access, path: str) -> Option<http.ClientResponse> needs { http.Client } {
+    let .Some(req) = signed_request(config,path,.None,false,false,true) else { return .None }
+    try opencode_execute(req.with_max_response_bytes(16777216))
+}
+
 priv fn upstream_response(move reply: http.ClientResponse) -> http.Outcome {
     let kind = reply.headers.get("content-type") ?? "application/octet-stream"
     .Reply(http.Response { status: reply.status, content_type: kind, headers: "Cache-Control: no-store\r\n",

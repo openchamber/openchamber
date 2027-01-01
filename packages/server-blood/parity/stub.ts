@@ -95,6 +95,7 @@ export function startStub(more: Record<string, unknown> = {}) {
       };
 
       const set = scene[`${request.method} ${raw}`] ?? scene[`${request.method} ${rawPath}`];
+      if (set?.status === 204) return finish(new Response(null, { status: 204 }));
       if (set) { if (set.wait) await Bun.sleep(set.wait); if (set.events) return finish(new Response(set.events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } })); return finish(json(set.json ?? null, set.status ?? 200)); }
 
       if (rawPath.startsWith('/api/echo-status/')) {

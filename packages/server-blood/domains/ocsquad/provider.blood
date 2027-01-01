@@ -183,7 +183,7 @@ priv fn retry_provider(mut p: std.json.Value, mut t: std.json.Value, a: std.json
     let count = num(t,"reworks")
     if !resume && (text(t,"providerRetry") == "fresh" || count >= limit_for(t,.Null)) { return false }
     t = merge(omit(t,"continuation"),pick(get(a,"providerStall"),"continuation"))
-    archive(mut p,mut t,a,now,if resume { idle } else { "" },reason,get(input,"spend"))
+    archive(mut p,mut t,a,now,if resume { idle } else { "" },reason,get(input,"spend"),text(input,"context"))
     put(mut t,"providerRetry",if resume { "resume" } else { "fresh" })
     if !resume { put(mut t,"reworks",count+1) }
     requeue(mut t,now)

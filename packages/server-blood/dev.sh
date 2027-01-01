@@ -250,14 +250,25 @@ if [[ $scope == tests ]]; then settle_store tests; fi
 if [[ ${1:-} == test ]]; then
   # Tests use fixed names below /tmp/opencode, where other people keep work.
   # Each run gets its own empty folder in that place and removes only that one.
-  # There root shows up as nobody, which the profile check of a whole server
-  # refuses, so the daily check (OC_PARITY_KEEP) runs outside.
+  # There root shows up as nobody, and a whole server refuses a profile below a
+  # folder of a stranger. So / and the folders above the home are made anew, with
+  # everything they hold. The daily check (OC_PARITY_KEEP) runs outside.
   if [[ -z ${OC_PARITY_KEEP:-} ]] && command -v bwrap >/dev/null && bwrap --dev-bind / / true >/dev/null 2>&1 && [[ $PWD/ != /tmp/opencode/* && $cache/ != /tmp/opencode/* && $BLOOD != /tmp/opencode/* ]]; then
     mkdir -p /tmp/opencode
     own=$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/openchamber/test-tmp.XXXXXXXX")
     trap 'rm -rf -- "$own"' EXIT INT TERM
     rc=0
-    bwrap --dev-bind / / --bind "$own" /tmp/opencode --setenv TMPDIR /tmp/opencode --setenv OC_TEST_OWN_TMP 1 "$BLOOD" --db "$cache/$scope" "$@" || rc=$?
+    box=(--tmpfs /)
+    open_folder() {
+      local entry
+      for entry in "$1"/*; do
+        if [[ -L $entry ]]; then box+=(--symlink "$(readlink "$entry")" "$entry")
+        elif [[ -d $entry && $HOME/ == "$entry"/* && $HOME != "$entry" ]]; then box+=(--dir "$entry"); open_folder "$entry"
+        elif [[ -d $entry ]]; then box+=(--dev-bind "$entry" "$entry"); fi
+      done
+    }
+    open_folder ""
+    bwrap "${box[@]}" --bind "$own" /tmp/opencode --setenv TMPDIR /tmp/opencode --setenv OC_TEST_OWN_TMP 1 "$BLOOD" --db "$cache/$scope" "$@" || rc=$?
     exit "$rc"
   fi
   exec "$BLOOD" --db "$cache/$scope" "$@"

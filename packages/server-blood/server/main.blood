@@ -13,8 +13,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     skills: std.sync.Shared<std.sync.Mutex<Skills>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>)
-    needs { occrypt.Crypto, ocsqueeze.Native, ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, SyncIO, VoiceProcs, LaunchImage, GuestWait, IndexProcess, ExternalCore, DesktopChannel, DuplexIO, ModelCollation, ocorchestrator.Native, ocsquad.Files, PushDisk, PushWire, MoveWriters, WatchProbe, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.TlsRoots, tls.Tls, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>,
+    reports: std.sync.Shared<std.sync.Mutex<Reports>>)
+    needs { occrypt.Crypto, tls.Tls, ocsqueeze.Native, ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, SyncIO, VoiceProcs, LaunchImage, GuestWait, IndexProcess, ExternalCore, DesktopChannel, DuplexIO, ModelCollation, ocorchestrator.Native, ocsquad.Files, PushDisk, PushWire, MoveWriters, WatchProbe, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { signals.close() ?? () }
     let pool = http.WorkerPool.new(http.WorkerConfig { workers: 2, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
@@ -42,6 +43,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     defer calls.release()
     let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 24, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 24 } })?
     defer helpers.release()
+    // What services of extensions ask of this server.
+    let callers = git_pool(4)?
+    defer callers.release()
     let desk = std.sync.Shared.new_mutex(HubDesk {})
     defer desk.release_mutex()
     let hub_ready = std.sync.Channel.unbounded<u64>()
@@ -58,6 +62,12 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     defer quota_ready.release()
     let agent_quota = std.sync.Mutex.new(ocquota.Registry.new())
     defer { let _ = agent_quota.into_inner() }
+    let task_ready = std.sync.Channel.new<u8>(16)
+    defer task_ready.release()
+    let task_sweep = std.sync.Channel.new<u8>(4)
+    defer task_sweep.release()
+    let waits_ready = std.sync.Channel.new<u8>(8)
+    defer waits_ready.release()
     let machines_ready = std.sync.Channel.new<u8>(1)
     defer machines_ready.release()
     // Taken before any request can start a run. A later time would make the
@@ -156,6 +166,12 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 }
             }
             let services = fork { if ext_open(config) { ext_supervise(config, pages, bells) } }
+            let asked_env = worker_env()
+            let panel_env = worker_env()
+            let panels = fork { if ext_open(config) { ext_workers(config, pages, queue, reports, panel_env, bells) } }
+            let duty_zone = report_zone(reports)
+            let duties = fork { if ext_open(config) { ext_duties(config, pages, queue, reports, panel_env, duty_zone, bells) } }
+            let asked = fork { if ext_open(config) { ext_calls_serve(config, pages, queue, asked_env, callers) } }
             let environments = fork { environment_loop(config, pages, bells) }
             let restarts = fork { opencode_loop(config, pages, children, handle, bells) }
             let share_stop = std.sync.Channel.new<u8>(1)
@@ -166,6 +182,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             // A wait can read a pull request with the account gh or glab is signed in to.
             let agent_env = so_cli_env()
             let tree_env = tree_host_env()
+            let lead_reviews = fork { lead_review_loop(config,pages,queue,links,share_stop) }
             let duplex = fork {
                 provide { std.sys.Env.Fixed(agent_env.clone()) } { duplex_loop(config,children,pages,queue,agent_quota,answers,reg) }
             }
@@ -300,12 +317,17 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     local_squad_tick(config,pages,queue,mut squads)
                 }
             }
+            let scheduled = fork { task_lanes(config, tree_env, pages, queue, task_ready, task_sweep) }
+            let waits = fork { waits_lanes(config, pages, queue, waits_ready) }
             let dispatch = fork {
                 let next = boot
                 let away:Vec<str> = []
                 if config.writer_pin.path == "schedule.lock" { dispatch_import(config) }
                 while !queue.with_mutex({ mut q => q.stopped }) {
                     queue_tick(config, queue,pages)
+                    let (results, trees_left) = queue.with_mutex { mut q => (queue_has_results(q), q.tasks.sweepable(task_clock())) }
+                    if results { let _ = task_ready.try_send(1) }
+                    if trees_left { let _ = task_sweep.try_send(1) }
                     let hurry = queue.with_mutex { mut q => std.mem.replace(mut q.hurry,false) }
                     if config.writer_pin.path == "schedule.lock" && (hurry || machine_time() >= next) {
                         if pages.with_mutex({ mut p => !p.cron_timers.is_empty() }) ||
@@ -314,7 +336,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                         }
                         let _ = pull_ready.try_send(1)
                         if config.local_guests { let _ = guest_ready.try_send(1) }
-                        local_timer_pass(config,pages,queue,boot,mut away)
+                        local_timer_pass(config,pages,queue)
+                        task_tick(config, queue, task_ready, task_sweep)
                         if queue.with_mutex({ mut q => q.team_due <= machine_time() }) {
                             let _ = quota_ready.try_send(1)
                         }
@@ -325,9 +348,10 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                         }
                         next = machine_time() + 1000
                     }
-                    let quiet = queue.with_mutex { mut q => !queue_calls(q,queue_now()) }
+                    let quiet = queue.with_mutex { mut q => !queue_calls(q,queue_now()) && !lanes_call(q,task_clock()) }
                     let clock = machine_time()
                     let left = if config.writer_pin.path != "schedule.lock" { BELL_NS } else if next > clock { (next - clock) * 1000000 } else { 1000000 }
+                    left = std.num.min(left, std.num.max(waits_tick(config, queue, waits_ready), 1) * 1000000)
                     bells_rest(bells,.Queue,quiet,50000000,left)
                 }
             }
@@ -357,6 +381,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 links.with_mutex { mut owner => children_stop(mut owner) }
                 queue.with_mutex { mut q => queue_stop(mut q) }
                 cron_ready.close()
+                task_ready.close()
+                task_sweep.close()
+                waits_ready.close()
                 pull_ready.close()
                 guest_ready.close()
                 squad_ready.close()
@@ -389,11 +416,16 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     p.opencode.stopped = true
                 }
                 bells_close(bells)
+                callers.close()
+                std.tasks.Task.join_ok<()>(move asked)
+                std.tasks.Task.join_ok<()>(move duties)
+                std.tasks.Task.join_ok<()>(move panels)
                 std.tasks.Task.join_ok<()>(move restarts)
                 std.tasks.Task.join_ok<()>(move duplex)
                 std.tasks.Task.join_ok<()>(move shares)
                 std.tasks.Task.join_ok<()>(move relays)
                 std.tasks.Task.join_ok<()>(move dreams)
+                std.tasks.Task.join_ok<()>(move lead_reviews)
                 std.tasks.Task.join_ok<()>(move monitoring)
                 uploads.close()
                 std.tasks.Task.join_ok<()>(move lanes)
@@ -434,6 +466,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move trees)
                 std.tasks.Task.join_ok<()>(move inside)
                 std.tasks.Task.join_ok<()>(move renames)
+                std.tasks.Task.join_ok<()>(move scheduled)
+                std.tasks.Task.join_ok<()>(move waits)
                 std.tasks.Task.join_ok<()>(move workers)
                 std.tasks.Task.join_ok<()>(move downloads)
                 std.tasks.Task.join_ok<()>(move running)
@@ -759,7 +793,8 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                 plugin.hostname = config.opencode_hostname.clone()
                 launch_place(config, mut plugin)
                 if !team_plugin(config,mut plugin) { return 78 }
-                let .Some(switches) = switch_install(config) else {
+                let shared_news = provide { http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { ext_first_share(config) }
+                let .Some(switches) = switch_install(config, shared_news) else {
                     std.sys.Stdio.eprintln("Plugin switches could not be prepared")
                     return 78
                 }
@@ -1050,7 +1085,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                         fallback.guest_failed = config.local_guests
                         if config.local_guests { std.sys.Stdio.eprintln("Saved extensions could not be opened") }
                         provide { NoGuestWait, SessionWorker(pages,fallback) } {
-                            serve(spaces_hub, wake, port, fallback, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
+                            serve(spaces_hub, wake, port, fallback, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)?
                         }
                         return true
                     }
@@ -1071,11 +1106,11 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                     defer { service_db.into_inner().drain_with { move host => host.shutdown() } }
                     if !ready { return false }
                     serve_guests(spaces_hub, wake, state, service_db, guests, access, port, config, children, answers, todos, queue, skills,
-                        theme_change, links, output, pages, search)?
+                        theme_change, links, output, pages, search, reports)?
                 }
             } else {
                 provide { NoGuestWait, SessionWorker(pages,config) } {
-                    serve(spaces_hub, wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
+                    serve(spaces_hub, wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)?
                 }
             }
             true
@@ -1088,7 +1123,8 @@ priv fn serve_guests(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake
     todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     skills: std.sync.Shared<std.sync.Mutex<Skills>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>)
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>,
+    reports: std.sync.Shared<std.sync.Mutex<Reports>>)
     needs { occrypt.Crypto, ocsqueeze.Native, ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, SyncIO, VoiceProcs, IndexProcess, PushDisk, PushWire, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, GuestFiles, ActionWire, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native,
         std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random,
         std.sys.TlsRoots, tls.Tls, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable, MoveWriters, WatchProbe, ocorchestrator.Native, ocsquad.Files, DesktopChannel, DuplexIO, ExternalCore, ModelCollation, LaunchImage }
@@ -1104,10 +1140,10 @@ priv fn serve_guests(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake
                             if active { close_account_guests() }
                             std.tasks.Task.join_ok<()>(move bridge)
                         }
-                        serve(spaces_hub, wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
+                        serve(spaces_hub, wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)?
                     }
                 } else {
-                    serve(spaces_hub, wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
+                    serve(spaces_hub, wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)?
                 }
             }
         }

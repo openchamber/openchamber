@@ -315,8 +315,6 @@ priv layer InstalledAt(program: str): std.sys.Fs needs { std.sys.Fs } {
 
 test "parity settings" {
     if !(std.os.target() is .Linux) { return }
-    let apart = provide { std.sys.Host } { std.sys.Env.var("OC_TEST_OWN_TMP") is .Some(_) }
-    if apart { std.test.skip("run it with parity/daily.sh settings"); return }
     provide { Heap } { let _ = Heap.fixed() }
     provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
         // daily.sh keeps this program and runs it again while the code is the same.
@@ -386,8 +384,6 @@ test "parity settings" {
 
 test "parity signin" {
     if !(std.os.target() is .Linux) { return }
-    let apart = provide { std.sys.Host } { std.sys.Env.var("OC_TEST_OWN_TMP") is .Some(_) }
-    if apart { std.test.skip("run it with parity/daily.sh signin"); return }
     provide { Heap } { let _ = Heap.fixed() }
     provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
         // daily.sh keeps this program and runs it again while the code is the same.
@@ -396,9 +392,11 @@ test "parity signin" {
             std.sys.Fs.write("$keep.args",std.sys.Fs.read("/proc/self/cmdline")?)?
         }
         let play = ParityPlay {}
+        // The old answers name the machine they came from, and ours name this one.
+        let machine = std.sys.Env.hostname() ?? ""
         for line in std.sys.Fs.read_text("parity/cases/signin.jsonl")?.lines() {
             if line.is_empty() { continue }
-            let value = std.json.Value.parse(line)?
+            let value = std.json.Value.parse(line.replace("\"<host>\"","\"$machine\""))?
             if value.is_array() { play.cases.push(value); continue }
             play.base = parity_field(value,"base")
             if parity_field(value,"version").as_str() is .Some(found) { play.version = found.clone() }

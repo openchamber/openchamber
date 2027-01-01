@@ -1,0 +1,234 @@
+namespace octasks
+
+pub const MAX_NAME: u64 = 80
+pub const MAX_PROMPT: u64 = 20000
+pub const MAX_CHECK: u64 = 4000
+priv const MAX_BRANCH: u64 = 200
+
+pub fn clock(raw: str) -> bool {
+    let b = std.bytes.of_str(raw)
+    if b.len() != 5 || b[2] != 58 { return false }
+    for i in [0u64, 1, 3, 4] { if b[i] < 48 || b[i] > 57 { return false } }
+    (b[0] < 50 || b[0] == 50 && b[1] < 52) && b[3] < 54
+}
+
+priv fn day(raw: str) -> bool {
+    let b = std.bytes.of_str(raw)
+    if b.len() != 10 || b[4] != 45 || b[7] != 45 { return false }
+    for i in [0u64, 1, 2, 3, 5, 6, 8, 9] { if b[i] < 48 || b[i] > 57 { return false } }
+    let at = std.time.parse_rfc3339("${raw}T00:00:00Z") ?? return false
+    std.time.format_rfc3339(at)[0..10] == raw
+}
+
+// Luxon takes any IANA name in any letter case.
+priv fn zone_known(zone: str) -> bool { ocschedule.known_zone(zone) || zone == "UTC" || zone == "Etc/UTC" || zone == "GMT" }
+
+priv fn times_of(given: std.json.Value, old: std.json.Value) -> Vec<str> fails { Invalid } {
+    let out: Vec<str> = []
+    for item in rows(get(given, "times")) {
+        let value = trim(item.as_str() ?? "")
+        if !clock(value) { fail Invalid { message: "schedule.times is invalid: every entry must be HH:mm" } }
+        if !out.contains(value) { out.push(value) }
+    }
+    let single = text(given, "time")
+    if clock(single) && !out.contains(single) { out.push(single) }
+    if out.is_empty() {
+        for item in rows(get(old, "times")) {
+            let value = trim(item.as_str() ?? "")
+            if clock(value) && !out.contains(value) { out.push(value) }
+        }
+    }
+    out.sort()
+    out
+}
+
+priv fn strings(items: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for item in items { out.push(.Str(item.clone())) }
+    list(out)
+}
+
+pub fn schedule(given: std.json.Value, old: std.json.Value, zone: str, now: u64) -> std.json.Value fails { Invalid } {
+    if !given.is_object() && !given.is_array() { fail Invalid { message: "schedule is required" } }
+    let kind = text(given, "kind")
+    if kind != "daily" && kind != "weekly" && kind != "once" && kind != "cron" {
+        fail Invalid { message: "schedule.kind is invalid: use daily, weekly, once, or cron" }
+    }
+    let place = text(given, "timezone")
+    if place.is_empty() {
+        let kept = get(old, "timezone").as_str() ?? ""
+        place = if kept.is_empty() { zone.clone() } else { kept }
+    } else if !zone_known(place) { fail Invalid { message: "schedule.timezone is invalid: use an IANA timezone name" } }
+    if kind == "daily" || kind == "weekly" {
+        let times = times_of(given, old)?
+        if times.is_empty() { fail Invalid { message: "schedule.times is invalid: a $kind schedule needs at least one HH:mm value" } }
+        if kind == "daily" { return fields([("kind", .Str(kind)), ("times", strings(times)), ("timezone", .Str(place))]) }
+        let days: Vec<u64> = []
+        for item in rows(get(given, "weekdays")) {
+            let n = item.as_u64() ?? 9
+            if n > 6 { days = []; break }
+            if !days.contains(n) { days.push(n) }
+        }
+        if days.is_empty() { fail Invalid { message: "schedule.weekdays is invalid: a weekly schedule needs values from 0 to 6" } }
+        days.sort()
+        let chosen: Vec<std.json.Value> = []
+        for n in days { chosen.push(.from_u64(n)) }
+        return fields([("kind", .Str(kind)), ("times", strings(times)), ("weekdays", list(chosen)), ("timezone", .Str(place))])
+    }
+    if kind == "once" {
+        let date = text(given, "date")
+        if !day(date) { fail Invalid { message: "schedule.date is invalid: a once schedule needs YYYY-MM-DD" } }
+        let at = text(given, "time")
+        if !clock(at) { fail Invalid { message: "schedule.time is invalid: a once schedule needs HH:mm" } }
+        return fields([("kind", .Str(kind)), ("date", .Str(date)), ("time", .Str(at)), ("timezone", .Str(place))])
+    }
+    let cron = clip(text(given, "cron"), 200)
+    if cron.is_empty() { fail Invalid { message: "schedule.cron is required for cron schedule" } }
+    let out = fields([("kind", .Str(kind)), ("cron", .Str(cron)), ("timezone", .Str(place))])
+    if ocschedule.next(out, now).is_none() { fail Invalid { message: "schedule.cron is invalid" } }
+    out
+}
+
+pub fn execution(given: std.json.Value, target: str) -> std.json.Value fails { Invalid } {
+    if !given.is_object() && !given.is_array() { fail Invalid { message: "execution is required" } }
+    let prompt = clip(text(given, "prompt"), MAX_PROMPT)
+    let raw = get(given, "check")
+    if !raw.is_null() && !raw.is_str() { fail Invalid { message: "execution.check is invalid: expected a shell command string" } }
+    let check = clip(text(given, "check"), MAX_CHECK)
+    let provider = text(given, "providerID")
+    let model = text(given, "modelID")
+    let defaults = yes(given, "useDefaults")
+    if prompt.is_empty() { fail Invalid { message: "execution.prompt is required" } }
+    if !defaults && target.is_empty() && provider.is_empty() { fail Invalid { message: "execution.providerID is required" } }
+    if !defaults && target.is_empty() && model.is_empty() { fail Invalid { message: "execution.modelID is required" } }
+    if !target.is_empty() && provider.is_empty() != model.is_empty() { fail Invalid { message: "execution providerID and modelID are required together" } }
+    let out = std.json.object()
+    out.push("prompt", .Str(prompt))
+    if !check.is_empty() {
+        out.push("check", .Str(check))
+        if yes(given, "checkOnChange") { out.push("checkOnChange", .Bool(true)) }
+    }
+    if !provider.is_empty() && !model.is_empty() {
+        out.push("providerID", .Str(provider))
+        out.push("modelID", .Str(model))
+    }
+    if defaults { out.push("useDefaults", .Bool(true)) }
+    for key in ["variant", "agent"] { if !text(given, key).is_empty() { out.push(key, .Str(text(given, key))) } }
+    if yes(given, "goalEnabled") {
+        out.push("goalEnabled", .Bool(true))
+        if get(given, "goalTokenBudget").as_f64() is .Some(n) && n >= 1.0 && n < 9007199254740992.0 {
+            out.push("goalTokenBudget", .from_u64(n.to_u64()))
+        }
+    }
+    if yes(given, "permissionAutoAccept") { out.push("permissionAutoAccept", .Bool(true)) }
+    out.finish()
+}
+
+pub fn state(given: std.json.Value, old: std.json.Value, now: u64) -> std.json.Value {
+    let src = if given.is_object() || given.is_array() { given.clone() } else { old.clone() }
+    let status = get(src, "lastStatus").as_str() ?? ""
+    let known: Vec<str> = ["running", "success", "error", "idle", "queued", "sent", "skipped", "failed", "cancelled"]
+    if !known.contains(status) { status = "idle" }
+    let out = std.json.object()
+    out.push("createdAt", .from_u64(moment(src, "createdAt") ?? now))
+    out.push("updatedAt", .from_u64(moment(src, "updatedAt") ?? now))
+    out.push("lastStatus", .Str(status.clone()))
+    for key in ["lastRunAt", "lastDurationMs", "nextRunAt", "lastScheduledFor", "waitingForFolder"] {
+        if moment(src, key) is .Some(n) { out.push(key, .from_u64(n)) }
+    }
+    let retry = get(src, "sendRetry")
+    if moment(retry, "due") is .Some(due) && get(retry, "attempts").as_f64() is .Some(n) && n >= 1.0 {
+        out.push("sendRetry", fields([("due", .from_u64(due)), ("attempts", .from_u64((n + 0.5).to_u64()))]))
+    }
+    if !text(src, "lastCheckDigest").is_empty() { out.push("lastCheckDigest", .Str(text(src, "lastCheckDigest"))) }
+    let owner = get(src, "runningOwner")
+    if status == "running" && get(owner, "pid").as_u64() is .Some(pid) && pid > 0 {
+        let who = std.json.object()
+        who.push("pid", .from_u64(pid))
+        if !text(owner, "instance").is_empty() { who.push("instance", .Str(text(owner, "instance"))) }
+        out.push("runningOwner", who.finish())
+    }
+    if !text(src, "lastSessionId").is_empty() { out.push("lastSessionId", .Str(text(src, "lastSessionId"))) }
+    if !text(src, "lastError").is_empty() { out.push("lastError", .Str(clip(text(src, "lastError"), 2000))) }
+    if yes(src, "lastRunIsolated") { out.push("lastRunIsolated", .Bool(true)) }
+    if !text(src, "lastRunBranch").is_empty() { out.push("lastRunBranch", .Str(clip(text(src, "lastRunBranch"), MAX_BRANCH))) }
+    out.finish()
+}
+
+pub fn within_limits(task: std.json.Value) fails { Invalid } {
+    let work = get(task, "execution")
+    for (name, value, limit) in [("task.name", text(task, "name"), MAX_NAME),
+        ("execution.prompt", text(work, "prompt"), MAX_PROMPT), ("execution.check", text(work, "check"), MAX_CHECK)] {
+        let n = units(value)
+        if n > limit { fail Invalid { message: "$name is invalid: at most $limit characters, got $n" } }
+    }
+}
+
+priv fn target_fits(id: str) -> bool {
+    if id.len() < 4 || id.len() > 128 { return false }
+    for c in id.chars() {
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95 || c == 45) { return false }
+    }
+    true
+}
+
+pub struct Rules {
+    pub zone: str,
+    pub now: u64,
+    // Used when neither the task nor the stored one has an ID.
+    pub id: str,
+    pub create: bool = true,
+    pub touch: bool = true,
+}
+
+/// The stored form of a task, or why it cannot be saved.
+pub fn normalize(given: std.json.Value, old: std.json.Value, rules: Rules) -> std.json.Value fails { Invalid } {
+    if !given.is_object() && !given.is_array() { fail Invalid { message: "task is required" } }
+    let incoming = text(given, "id")
+    let existing = text(old, "id")
+    if !old.is_null() && !incoming.is_empty() && incoming != existing { fail Invalid { message: "task.id is immutable" } }
+    if old.is_null() && !incoming.is_empty() && !rules.create { fail Invalid { message: "task.id does not exist" } }
+    let name = clip(text(given, "name"), MAX_NAME)
+    if name.is_empty() { fail Invalid { message: "task.name is required" } }
+    let enabled = get(given, "enabled").as_bool() ?? (get(old, "enabled").as_bool() ?? true)
+    let plan = schedule(get(given, "schedule"), get(old, "schedule"), rules.zone, rules.now)?
+    let target = text(given, "targetSessionId")
+    let asked = get(given, "targetSessionId")
+    if (!asked.is_null() && asked != .Str("") && target.is_empty()) || (!target.is_empty() && !target_fits(target)) {
+        fail Invalid { message: "targetSessionId is invalid" }
+    }
+    let work = execution(get(given, "execution"), target)?
+    let isolated = get(given, "runInWorktree").as_bool() ?? yes(old, "runInWorktree")
+    let branch = ""
+    if !(given.get_view("baseBranch").is_some() && (get(given, "baseBranch").is_null() || get(given, "baseBranch") == .Str(""))) {
+        branch = text(given, "baseBranch")
+        if branch.is_empty() { branch = text(old, "baseBranch") }
+    }
+    if units(branch) > MAX_BRANCH { fail Invalid { message: "baseBranch is invalid: at most $MAX_BRANCH characters, got ${units(branch)}" } }
+    for c in branch.chars() {
+        if c < 32 || std.text.is_whitespace(c) { fail Invalid { message: "baseBranch is invalid: a branch name cannot contain spaces or control characters" } }
+    }
+    let cleanup = get(given, "cleanupWorktree").as_bool() ?? (get(old, "cleanupWorktree") != .Bool(false))
+    let file = text(given, "loopFile")
+    if file.is_empty() { file = text(old, "loopFile") }
+    let status = state(get(given, "state"), get(old, "state"), rules.now)
+    let made = get(get(old, "state"), "createdAt")
+    if !made.is_null() { set(mut status, "createdAt", made) }
+    if rules.touch { set(mut status, "updatedAt", .from_u64(rules.now)) }
+    let out = std.json.object()
+    out.push("id", .Str(if !existing.is_empty() { existing } else if !incoming.is_empty() { incoming } else { rules.id.clone() }))
+    out.push("name", .Str(name))
+    out.push("enabled", .Bool(enabled))
+    out.push("schedule", plan)
+    out.push("execution", work)
+    out.push("state", status)
+    if !file.is_empty() { out.push("loopFile", .Str(file)) }
+    if isolated { out.push("runInWorktree", .Bool(true)) }
+    if !branch.is_empty() { out.push("baseBranch", .Str(branch)) }
+    if !cleanup { out.push("cleanupWorktree", .Bool(false)) }
+    if !target.is_empty() { out.push("targetSessionId", .Str(target)) }
+    if get(given, "runsOn").is_str() { out.push("runsOn", get(given, "runsOn")) }
+    if get(given, "syncEnabled").is_bool() { out.push("syncEnabled", get(given, "syncEnabled")) }
+    if yes(given, "takenOver") { out.push("takenOver", .Bool(true)) }
+    out.finish()
+}

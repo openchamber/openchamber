@@ -1,0 +1,165 @@
+namespace octasks
+
+// What `JSON.parse` of Node says about a text it cannot read. People see it
+// when the file of a project is damaged.
+
+priv enum Broken { At(str, u64), End, Token(u64) }
+
+priv struct Reader { text: str, at: u64 = 0 }
+
+priv fn Reader.peek(r: Reader) -> u64 { if r.at < r.text.len() { r.text.byte(r.at).to_u64() } else { 0 } }
+
+priv fn Reader.skip(mut r: Reader) -> bool {
+    while r.at < r.text.len() {
+        let c = r.peek()
+        if c != 32 && c != 9 && c != 10 && c != 13 { return true }
+        r.at += 1
+    }
+    false
+}
+
+priv fn Reader.string(mut r: Reader) fails { Broken } {
+    r.at += 1
+    while r.at < r.text.len() {
+        let c = r.peek()
+        if c == 34 { r.at += 1; return }
+        if c < 32 { fail .At("Bad control character in string literal", r.at) }
+        if c == 92 {
+            r.at += 1
+            if r.at >= r.text.len() { break }
+            let e = r.peek()
+            if e == 117 {
+                for _ in 0..4 {
+                    r.at += 1
+                    if r.at >= r.text.len() { fail .At("Bad Unicode escape", r.at) }
+                    let h = r.peek()
+                    if !(h >= 48 && h <= 57 || h >= 65 && h <= 70 || h >= 97 && h <= 102) { fail .At("Bad Unicode escape", r.at) }
+                }
+            } else if !(e == 34 || e == 92 || e == 47 || e == 98 || e == 102 || e == 110 || e == 114 || e == 116) { fail .At("Bad escaped character", r.at) }
+        }
+        r.at += 1
+    }
+    fail .At("Unterminated string", r.at)
+}
+
+priv fn Reader.digits(mut r: Reader) -> bool {
+    let from = r.at
+    while r.peek() >= 48 && r.peek() <= 57 { r.at += 1 }
+    r.at > from
+}
+
+priv fn Reader.number(mut r: Reader) fails { Broken } {
+    if r.peek() == 45 {
+        r.at += 1
+        if r.peek() < 48 || r.peek() > 57 { fail .At("No number after minus sign", r.at) }
+    }
+    if r.peek() == 48 {
+        r.at += 1
+        if r.peek() >= 48 && r.peek() <= 57 { fail .At("Unexpected number", r.at) }
+    } else { let _ = r.digits() }
+    if r.peek() == 46 {
+        r.at += 1
+        if !r.digits() { fail .At("Unterminated fractional number", r.at) }
+    }
+    if r.peek() == 101 || r.peek() == 69 {
+        r.at += 1
+        if r.peek() == 43 || r.peek() == 45 { r.at += 1 }
+        if !r.digits() { fail .At("Exponent part is missing a number", r.at) }
+    }
+}
+
+priv fn Reader.value(mut r: Reader) fails { Broken } {
+    if !r.skip() { fail .End }
+    let c = r.peek()
+    if c == 34 { r.string()?; return }
+    if c == 45 || c >= 48 && c <= 57 { r.number()?; return }
+    if c == 91 { r.list()?; return }
+    if c == 123 { r.object()?; return }
+    for word in ["true", "false", "null"] {
+        if r.text.byte(r.at) != word.byte(0) { continue }
+        for i in 0..word.len() {
+            if r.at >= r.text.len() { fail .End }
+            if r.text.byte(r.at) != word.byte(i) { fail .Token(r.at) }
+            r.at += 1
+        }
+        return
+    }
+    fail .Token(r.at)
+}
+
+priv fn Reader.list(mut r: Reader) fails { Broken } {
+    r.at += 1
+    if r.skip() && r.peek() == 93 { r.at += 1; return }
+    loop {
+        r.value()?
+        let _ = r.skip()
+        if r.peek() == 44 { r.at += 1; continue }
+        if r.peek() == 93 { r.at += 1; return }
+        fail .At("Expected ',' or ']' after array element", r.at)
+    }
+}
+
+priv fn Reader.object(mut r: Reader) fails { Broken } {
+    r.at += 1
+    let _ = r.skip()
+    if r.peek() == 125 { r.at += 1; return }
+    if r.peek() != 34 { fail .At("Expected property name or '}'", r.at) }
+    loop {
+        r.string()?
+        let _ = r.skip()
+        if r.peek() != 58 { fail .At("Expected ':' after property name", r.at) }
+        r.at += 1
+        r.value()?
+        let _ = r.skip()
+        if r.peek() == 125 { r.at += 1; return }
+        if r.peek() != 44 { fail .At("Expected ',' or '}' after property value", r.at) }
+        r.at += 1
+        let _ = r.skip()
+        if r.peek() != 34 { fail .At("Expected double-quoted property name", r.at) }
+    }
+}
+
+priv fn place(text: str, at: u64) -> str {
+    let line: u64 = 1
+    let from: u64 = 0
+    for i in 0..at { if text.byte(i) == 10 { line += 1; from = i + 1 } }
+    "in JSON at position ${units(text[0..at].clone())} (line $line column ${units(text[from..at].clone()) + 1})"
+}
+
+/// The message of Node's SyntaxError. Empty when the text is fine.
+pub fn json_fault(text: str) -> str {
+    let r = Reader { text: text.clone() }
+    let fault: Broken = .End
+    let failed = false
+    match try r.value() {
+        .Ok(_) => { if r.skip() { return "Unexpected non-whitespace character after JSON at position ${units(text[0..r.at].clone())} (line ${place(text, r.at).split("(line ")[1]}" } },
+        .Err(why) => { failed = true; fault = why.clone() },
+    }
+    if !failed { return "" }
+    match fault {
+        .End => "Unexpected end of JSON input",
+        .At(what, at) => "$what ${place(text, at)}",
+        .Token(at) => token_fault(text, at),
+    }
+}
+
+// A long text is shown only around the place.
+priv fn token_fault(text: str, at: u64) -> str {
+    let size = std.text.decode_char(text, at).len
+    let sign = text[at..at + size].clone()
+    let whole = units(text)
+    if whole <= 40 { return "Unexpected token '$sign', \"$text\" is not valid JSON" }
+    let before = units(text[0..at].clone())
+    let from = at
+    let back: u64 = 0
+    while from > 0 && back < 10 {
+        from -= 1
+        while from > 0 && text.byte(from) >= 128 && text.byte(from) < 192 { from -= 1 }
+        back += 1
+    }
+    let tail = text[at..text.len()].clone()
+    let shown = clip(tail, 10)
+    let head = if before > 10 { "..." } else { "" }
+    let rest = if units(tail) > 10 { "..." } else { "" }
+    "Unexpected token '$sign', $head\"${text[from..at]}$shown\"$rest is not valid JSON"
+}
