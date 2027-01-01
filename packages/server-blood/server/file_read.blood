@@ -33,7 +33,7 @@ priv fn raw_headers(path: str, download: bool) -> str {
 }
 
 // Up to FILE_LIMIT goes out whole with its length. A longer span streams from
-// this descriptor, which the reactor closes.
+// this descriptor, which the reactor closes, and names its length too.
 priv fn file_send(move fd: std.os.Fd, kind: str, headers: str, size: u64, range: str, head_only: bool, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome needs { std.sys.Fs, std.os.Libc } {
     let span = if size == 0 { ChatRange { end: 0 } } else { chat_range(range, size) }
@@ -62,6 +62,7 @@ priv fn file_send(move fd: std.os.Fd, kind: str, headers: str, size: u64, range:
     }
     let head = http.ResponseHead.new(status)
     head.headers.set("content-type", kind) ?? ()
+    head.headers.set("content-length", "$length") ?? ()
     for line in fields.split("\r\n") {
         let at = line.find(": ") ?? continue
         let name = line[0..at].clone()

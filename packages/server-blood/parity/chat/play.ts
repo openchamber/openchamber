@@ -117,6 +117,8 @@ export class Names {
       .replace(/attachment-(\d{13}|queued|<queued)[-a-z0-9 >]*/g, (all) => this.name('attachment', all))
       .replace(/\b(msg|ses|frm|per|evt|prt)_(?!stub|scene)[A-Za-z0-9]{12,}\b/g, (all, kind: string) => this.name(kind, all))
       .replace(/\bevt_stub\d+/g, (all) => this.name('event', all))
+      // A start of a process, written down with the boot of this computer.
+      .replace(/\blinux:[0-9a-f-]{36}:\d+/g, '<process>')
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (all) => this.name('uuid', all))
       .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
       .replace(/(?<!\d)1[789]\d{11}(?!\d)/g, (all) => (Math.abs(Number(all) - Date.now()) < 86_400_000 ? '<now>' : all));

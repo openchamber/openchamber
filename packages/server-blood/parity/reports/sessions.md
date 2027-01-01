@@ -91,7 +91,8 @@ Results of child sessions that an old server still held when it stopped stay in 
 |---|---|
 | A new session from a pull request answers 501. It needs the connected accounts of the code hosting group | `session.create` with `pullRequest` |
 | The lead panel does not open to another computer, `lead.overview` answers 403 | Group of leads and squads |
-| Actions over the agent address: claims of render, secret, workflow and squad, and a lead review | They go through the private channel of the built-in OpenCode |
+| Private reviews of a lead's work never start. `/api/openchamber/agent-tool/lead-review` therefore always answers 403, as the old server does without an active review; a review in progress was not compared | Nothing creates sessions of the kind `lead-review`. The old code is `session-lead/review-session.ts`. Group of leads and squads |
+| Render, secret, workflow and squad over the agent address | The group of the OpenCode launch has them ready and pushes them with its own part |
 | A method other than POST to `/api/openchamber/node/agent-action` is forwarded even when the owner turned agents off | The old server answers 403, no client sends it |
 
 ## Not compared

@@ -488,29 +488,40 @@ priv fn exchange_write_sse_head(
 }
 
 /// Like [[exchange_write_sse_head]] for an [[Outcome.Pull]] `head`, leaving `tx` ready for frames from
-/// [[exchange_pull_chunks]]: chunked on HTTP/1.1 and close-delimited on HTTP/1.0.
+/// [[exchange_pull_chunks]]: chunked on HTTP/1.1 and close-delimited on HTTP/1.0. A handler that knows
+/// how much it will send names `Content-Length`, and then the bytes follow as they are. The flag says
+/// whether frames are chunked.
 priv fn exchange_write_pull_head(
     meta: RequestMeta,
     move head: ResponseHead,
     date: [u8],
     minor: u8,
     mut tx: std.bytes.Bytes,
-) -> u16 needs { Exchange } {
+) -> (u16, bool) needs { Exchange } {
     Exchange.on_send(meta, mut head)
     let status: u16 = valid_status(head.status)
+    let length: Option<u64> = match head.headers.get("content-length") {
+        .Some(text) => try std.num.parse_u64(text),
+        .None => .None,
+    }
     if has_representation(status) {
         let rw: ResponseWriter = http.begin_response_minor(mut tx, status, date, minor)
         let _ = exchange_push_head_bytes(mut tx, head.headers, false, false)
         if minor >= 1u8 {
             tx.push_str("Connection: close\r\n")
         }
-        let cw: ChunkWriter = http.begin_chunks(mut tx, move rw)
-        abort_chunks(move cw)
+        if length is .Some(size) {
+            tx.push_str("Content-Length: $size\r\n")
+            http.finish_headers(mut tx, move rw)
+        } else {
+            let cw: ChunkWriter = http.begin_chunks(mut tx, move rw)
+            abort_chunks(move cw)
+        }
     } else {
         exchange_write_bodyless_head(mut tx, status, date, minor, head.headers, .Close)
     }
     client_headers_zeroize(mut head.headers)
-    status
+    (status, minor >= 1u8 && length.is_none())
 }
 
 @derive(Copy)
@@ -816,10 +827,9 @@ priv layer ExchangeDispatchOps(session: ExchangeSession, reactor_id: u64): Servi
                 StreamAction.UpgradeDetach
             },
             Outcome.Pull { head, flight } => {
-                let status: u16 = exchange_write_pull_head(meta, move head, date, minor, mut tx)
+                let (status, chunked) = exchange_write_pull_head(meta, move head, date, minor, mut tx)
                 let close_reason: StreamCloseReason = StreamCloseReason.Closed
                 if !head_only && has_representation(status) {
-                    let chunked: bool = minor >= 1u8
                     let cw: ChunkWriter = exchange_pull_chunks(chunked)
                     let is_live: bool = id != NO_CONN_ID
                     let start_tx: u64 = tx.len()
@@ -1395,14 +1405,13 @@ priv fn exchange_apply_worker_outcome(
         }
         .Pull { head, flight } => {
             buf.clear()
-            let status: u16 = exchange_write_pull_head(meta, move head, now.date, act.minor, mut buf)
+            let (status, chunked) = exchange_write_pull_head(meta, move head, now.date, act.minor, mut buf)
             if exchange_finish_worker_head(act, status, buf.view_of(), host) { return false }
             if !expect_stream_flag(host(.UpdateConfig { id: conn, config: exchange_pull_stream_config(), role: .Pull }, b"")) { return false }
             match expect_stream_push(host(.PushHead { id: conn, finish: .Open }, buf.view_of())) {
                 .Sent | .Queued => ()
                 .Overflow | .Stale | .Closed => return false
             }
-            let chunked: bool = act.minor >= 1u8
             std.sync.Mutex.with<ExchangeState, ()>(session.state, { mut st: ExchangeState =>
                 let _ = st.streams.put(raw_id, ActiveExchange { meta, flight })
                 let _ = st.pulls.put(raw_id, ActivePull { id: conn, meta, flight, chunked })

@@ -112,7 +112,7 @@ priv layer FixtureReader: Reader {
     }
 }
 
-test "bound PR file, empty diff, changed binding and unavailable provider" {
+test "bound PR file, empty diff, refused binding and unavailable provider" {
     provide { std.sys.MemFs, FixtureReader } {
         let e = Engine.new("/test")
         let auth = fixture()
@@ -139,9 +139,9 @@ test "bound PR file, empty diff, changed binding and unavailable provider" {
             if path.ends_with("pr-diff") { assert(r.mime == "text/plain" && r.body == "") }
             else { assert(r.status == 404 && raw(parse(r.body),"code") == "empty-diff") }
         }
-        auth.binding = parse("{${fields.replace(":1,",":2,")}}")
+        auth.denied = .Some(error(409,"changed","SOURCE_CONTROL_BINDING_STALE"))
         let .Done(stale) = e.begin(auth,"GET","/api/walkthrough/progress",query) else { assert(false); return }
-        assert(stale.status == 400)
+        assert(stale.status == 409)
     }
 }
 

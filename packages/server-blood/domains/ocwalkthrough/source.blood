@@ -3,12 +3,17 @@ namespace ocwalkthrough
 priv fn q(s: str) -> str { std.json.encode(s) }
 priv fn parse(s: str) -> std.json.Value { std.json.Value.parse(s) ?? .Null }
 priv fn get(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? .Null }
+priv fn field(v: std.json.Value, k: str) -> Option<std.json.Value> {
+    let found = v.get(k) ?? return .None
+    .Some(found)
+}
 priv fn raw(v: std.json.Value, k: str) -> str { get(v,k).as_str() ?? "" }
 priv fn text(v: std.json.Value, k: str) -> str { raw(v,k).trim() }
 priv fn yes(v: std.json.Value, k: str) -> bool { get(v,k).as_bool() ?? false }
 priv fn number(v: std.json.Value, k: str) -> u64 {
     let n = get(v,k)
     if n is .Str(s) { return std.num.parse_u64(s.trim()) ?? 0 }
+    if n == .Bool(true) { return 1 }
     n.as_u64() ?? 0
 }
 priv fn rows(v: std.json.Value, k: str) -> Vec<std.json.Value> {
@@ -62,7 +67,7 @@ priv struct Source {
 
 priv fn source(v: std.json.Value) -> Result<Source,str> {
     if !v.is_object() && !v.is_array() { return .Err("source is required") }
-    let kind = get(v,"kind").as_str() ?? "undefined"
+    let kind = js(field(v,"kind"))
     if kind == "working-tree" {
         let scope = get(v,"scope").as_str() ?? "all"
         if scope != "all" && scope != "working" && scope != "staged" { return .Err("Unknown working-tree scope \"$scope\"") }
@@ -120,31 +125,23 @@ pub struct Authority {
     pub label: str = "Pull request #"
     pub saved_model: str = ""
     pub variant: str = ""
+    // Why a pull request cannot be read here. Nothing else of the request counts then.
+    pub denied: Option<Reply> = .None
     // Why the folder has no readable repository. A valid source reports it.
     pub unreadable: Option<Reply> = .None
 }
 
-priv fn binding(auth: Authority, input: std.json.Value, src: std.json.Value) -> Result<str,Reply> {
+priv fn binding(auth: Authority, src: std.json.Value) -> Result<str,Reply> {
     if raw(src,"kind") != "pr" { return .Ok("") }
+    if auth.denied is .Some(r) { return .Err(r.clone()) }
     let b = auth.binding
     if b.is_null() { return .Err(error(501,"Bound source control reads are unavailable","SOURCE_CONTROL_BINDING_UNAVAILABLE")) }
     let invalid = error(400,"A trusted source control read context is required for pull request walkthroughs","INVALID_SOURCE_CONTROL_READ_CONTEXT")
     let fields: Vec<str> = []
     for k in ["provider","instance","accountId","repositoryId","bindingRevision","directory","primaryRemote"] {
-        if k == "bindingRevision" {
-            let revision = get(b,k).as_u64() ?? return .Err(invalid.clone())
-            let candidate = get(input,k)
-            let value = if candidate is .Str(s) { std.num.parse_u64(s.trim()) ?? return .Err(invalid.clone()) }
-                else { candidate.as_u64() ?? return .Err(invalid.clone()) }
-            if value != revision { return .Err(invalid.clone()) }
-            fields.push("\"bindingRevision\":$revision")
-        } else {
-            let value = get(b,k).as_str() ?? return .Err(invalid.clone())
-            if k == "directory" {
-                if auth.directory != value { return .Err(invalid.clone()) }
-            } else if get(input,k) != .Str(value.clone()) { return .Err(invalid.clone()) }
-            fields.push("\"$k\":${q(value)}")
-        }
+        // The host checked the request against these before it named them.
+        if k == "bindingRevision" { fields.push("\"bindingRevision\":${get(b,k).as_u64() ?? return .Err(invalid.clone())}") }
+        else { fields.push("\"$k\":${q(get(b,k).as_str() ?? return .Err(invalid.clone()))}") }
     }
     if !auth.patch { return .Err(error(422,"This source control provider does not offer change request walkthroughs","UNSUPPORTED_WALKTHROUGH_PROVIDER")) }
     if !auth.top_level && get(get(src,"sourceRepo"),"owner") == .Str("") { return .Err(error(400,"pr sources require a valid repository","")) }

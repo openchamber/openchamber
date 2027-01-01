@@ -1,0 +1,716 @@
+// What people do with an account. Scenes of a chain follow one another on the same two computers.
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { tokens } from '../fixtures.ts';
+import type { Machine, Play } from './play.ts';
+import type { Phone } from './core.ts';
+
+export type Scene = (play: Play) => Promise<void>;
+type Chain = { [name: string]: Scene };
+const ACCOUNT = '/accounts/acc_first';
+const settle = (ms = 1500) => Bun.sleep(ms);
+const checkOf = (kit: string) => kit.replaceAll('-', '').slice(-4);
+const data = (at: Machine, name: string) => path.join(at.server.dir, 'data', name);
+const mine = (body: any, account = 'acc_first') => body?.accounts?.find((item: any) => item.accountId === account);
+const store = (play: Play, step: string, at: Machine) => { play.file(step, at, 'openchamber-account.json'); play.file(step, at, 'account-keys.json'); };
+const client = async (play: Play, at: Machine, body: any) => (await play.send(at, 'POST', '/api/client-auth/clients', { body })).body?.token as string ?? 'none';
+
+const all: [string, string, any?][] = [
+  ['GET', '/status'], ['POST', '/refresh', {}], ['POST', '/sign-in', {}], ['DELETE', '/sign-in'], ['GET', '/keys'], ['POST', '/keys/refresh', {}], ['GET', '/sign-ins'],
+  ['GET', `${ACCOUNT}/avatar`], ['GET', `${ACCOUNT}/machines`], ['POST', `${ACCOUNT}/connect-grant`, { instanceId: 'inst_0001', machineDeviceId: 'device-invented-0001' }], ['POST', '/wake', { instanceId: 'inst_0001' }],
+  ['POST', `${ACCOUNT}/sign-out`, {}], ['POST', `${ACCOUNT}/keys/setup`, {}], ['POST', `${ACCOUNT}/keys/new-kit`, {}], ['GET', `${ACCOUNT}/keys/draft`], ['DELETE', `${ACCOUNT}/keys/draft`],
+  ['POST', `${ACCOUNT}/keys/draft/confirm`, { check: 'AAAA' }], ['POST', `${ACCOUNT}/keys/enrol`, {}], ['DELETE', `${ACCOUNT}/keys/enrol`], ['POST', `${ACCOUNT}/keys/enrol/match-seen`, {}],
+  ['POST', `${ACCOUNT}/keys/invitation`, {}], ['DELETE', `${ACCOUNT}/keys/invitation`], ['POST', `${ACCOUNT}/keys/restore`, { kit: 'nonsense' }], ['POST', `${ACCOUNT}/keys/rejoin`, {}],
+  ['POST', `${ACCOUNT}/keys/enrolments/one/approve`, { code: 'AAAA-AAAA-AAAA' }], ['POST', `${ACCOUNT}/keys/enrolments/one/check`, { code: 'AAAA-AAAA-AAAA' }], ['POST', `${ACCOUNT}/keys/enrolments/one/match`, {}],
+  ['POST', `${ACCOUNT}/keys/enrolments/one/match/confirm`, { code: '123456' }], ['POST', `${ACCOUNT}/keys/enrolments/one/deny`, {}],
+  ['GET', '/sync/status'], ['PUT', '/sync/kinds', { snippets: true }], ['POST', '/sync/first-sync', { choice: 'local' }], ['POST', '/sync/resolve', { namespace: 'snippets', key: 'x', token: 'y' }],
+  ['POST', '/sync/retire', { namespace: 'snippets', retired: true }], ['POST', '/sync/confirm-deletes', { namespace: 'snippets', token: 'x' }], ['GET', '/sync/conflict?namespace=snippets&key=x'],
+  ['GET', '/sync/plan-conflict?key=x'], ['POST', '/sync/plan-resolve', { key: 'x', token: 'y', local: 'z', text: 'w' }], ['POST', '/sync/now', {}], ['POST', '/sync/export', { includeSecrets: false }],
+];
+const every = async (play: Play, at: Machine, who: string, label: string, kept = all) => { for (const [method, target, body] of kept) await play.ask(`${label}: ${method} ${target}`, at, method, target, { who, body: method === 'GET' ? undefined : body }); };
+
+const signin: Chain = {
+  'nobody is signed in': async (play) => {
+    await every(play, play.a, 'owner', 'owner');
+    await play.told('owner', play.a);
+    play.passed('owner');
+    store(play, 'after', play.a);
+  },
+  'who may ask': async (play) => {
+    const phone = await client(play, play.a, { label: 'Phone' });
+    const hub = await client(play, play.a, { label: 'Hub', clientKind: 'hub', hubServerId: play.b.server.serverId });
+    await every(play, play.a, 'none', 'nobody');
+    await every(play, play.a, tokens.unknown, 'unknown key');
+    await every(play, play.a, hub, 'another computer');
+    await every(play, play.a, phone, 'phone');
+    await every(play, play.a, 'owner', 'foreign page', all.filter(([method]) => method !== 'GET').slice(0, 3));
+    await play.ask('foreign origin', play.a, 'POST', '/sign-in', { body: {}, headers: { origin: 'https://evil.invalid', 'sec-fetch-site': 'cross-site' } });
+    await play.ask('foreign origin reads', play.a, 'GET', '/status', { headers: { origin: 'https://evil.invalid', 'sec-fetch-site': 'cross-site' } });
+    await play.ask('broken text without sign-in', play.a, 'POST', '/sign-in', { raw: '{"a":', who: 'none' });
+  },
+  'addresses written another way': async (play) => {
+    for (const target of ['/status/', '/STATUS', '/api/OpenChamber-Account/status', '/status?x=1', '/nothing', '', '/']) await play.ask(`GET ${target}`, play.a, 'GET', target);
+    for (const method of ['HEAD', 'OPTIONS', 'PUT', 'PATCH', 'DELETE', 'POST']) await play.ask(`${method} /status`, play.a, method, '/status');
+    for (const method of ['HEAD', 'PUT', 'GET']) await play.ask(`${method} /sign-in`, play.a, method, '/sign-in');
+  },
+  'bodies of a sign-in': async (play) => {
+    const bodies: [string, any][] = [['nothing', { raw: '' }], ['a list', { raw: '[]' }], ['a number', { raw: '1' }], ['null', { raw: 'null' }], ['broken', { raw: '{"installId":' }], ['short id', { body: { installId: 'abc' } }],
+      ['long id', { body: { installId: 'x'.repeat(129) } }], ['good id', { body: { installId: '  invented-install-id  ' } }], ['number id', { body: { installId: 5 } }], ['extra', { body: { installId: 'invented-install-id', other: 1 } }],
+      ['twice', { raw: '{"installId":"invented-one-id","installId":"invented-two-id"}' }], ['too big', { body: { installId: 'x'.repeat(5000) } }], ['plain text', { raw: '{"installId":"invented-install-id"}', headers: { 'content-type': 'text/plain' } }],
+      ['form', { raw: 'installId=invented-install-id', headers: { 'content-type': 'application/x-www-form-urlencoded' } }], ['charset', { raw: '{"installId":"invented-install-id"}', headers: { 'content-type': 'application/json; charset=latin9' } }]];
+    for (const [name, options] of bodies) { await play.ask(name, play.a, 'POST', '/sign-in', options); play.passed(name); }
+    await play.ask('status', play.a, 'GET', '/status');
+    await play.ask('cancel', play.a, 'DELETE', '/sign-in');
+    await play.ask('cancel again', play.a, 'DELETE', '/sign-in');
+    await play.told('after', play.a);
+  },
+  'a sign-in that ends without an account': async (play) => {
+    const first = await play.ask('start', play.a, 'POST', '/sign-in', { body: {} });
+    play.service.answer(first.body.userCode, 'denied');
+    await play.until('denied', play.a, '/status', (body) => body.signIn?.state !== 'waiting', 15);
+    await play.told('denied', play.a);
+    await play.ask('start over', play.a, 'POST', '/sign-in', { body: {} });
+    const again = await play.ask('start twice', play.a, 'POST', '/sign-in', { body: {} });
+    play.service.answer(again.body.userCode, 'expired');
+    await play.until('expired', play.a, '/status', (body) => body.signIn?.state !== 'waiting', 15);
+    play.service.set({ expiresIn: 3 });
+    await play.ask('short lived', play.a, 'POST', '/sign-in', { body: {} });
+    await play.until('ran out', play.a, '/status', (body) => body.signIn?.state !== 'waiting', 15);
+    play.service.set({ expiresIn: 600 });
+    await play.ask('cancel', play.a, 'DELETE', '/sign-in');
+    await play.told('after', play.a);
+    play.passed('after');
+  },
+  'the service does not let a sign-in start': async (play) => {
+    const start = /POST \/v1\/auth\/device\/start/;
+    for (const [name, fault] of [['500', { status: 500 }], ['503', { status: 503 }], ['429', { status: 429 }], ['401', { status: 401 }], ['page', { status: 200, text: '<html>' }], ['cut', { status: 200, cut: true }], ['other answer', { status: 200, body: { deviceCode: 'x' } }],
+      ['bad address', { status: 200, body: { deviceCode: 'oc_device_x', userCode: 'ABCD', verificationUri: 'nowhere', expiresIn: 5 } }], ['redirect', { status: 302, text: '' }]] as const) {
+      play.service.fail(start, fault);
+      await play.ask(name, play.a, 'POST', '/sign-in', { body: {} });
+      await play.ask(`${name}: status`, play.a, 'GET', '/status');
+      play.service.heal();
+    }
+    play.service.set({ enabled: false });
+    await play.ask('not enabled', play.a, 'POST', '/sign-in', { body: {} });
+    play.service.set({ enabled: true });
+    await play.told('after', play.a);
+  },
+  'the service is slow while a person confirms': async (play) => {
+    const token = /POST \/v1\/auth\/device\/token/;
+    play.service.fail(token, { status: 503 });
+    const started = await play.ask('start', play.a, 'POST', '/sign-in', { body: {} });
+    play.service.answer(started.body.userCode, 'acc_first');
+    await play.until('signed in after an error', play.a, '/status', (body) => body.accounts?.length === 1, 20);
+    await settle();
+    await play.told('after', play.a);
+    play.passed('after');
+    store(play, 'after', play.a);
+  },
+  'a second account': async (play) => {
+    await play.signIn(play.a, 'acc_second', true);
+    await settle();
+    await play.ask('keys', play.a, 'GET', '/keys');
+    await play.ask('sync', play.a, 'GET', '/sync/status');
+    await play.told('after', play.a);
+    play.passed('after');
+    store(play, 'after', play.a);
+  },
+  'the same account again': async (play) => {
+    await play.signIn(play.a, 'acc_first');
+    await settle();
+    await play.ask('status', play.a, 'GET', '/status');
+    await play.ask('keys', play.a, 'GET', '/keys');
+    await play.told('after', play.a);
+    play.passed('after');
+    await play.ask('refresh', play.a, 'POST', '/refresh');
+    play.passed('refresh');
+    store(play, 'after', play.a);
+  },
+  'another name and picture': async (play) => {
+    const person = play.service.accounts.acc_first;
+    await play.ask('no picture', play.a, 'GET', `${ACCOUNT}/avatar`);
+    await play.send(play.a, 'PUT', '/api/config/settings', { body: { outboundProxyUrl: play.outside.url } });
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    play.outside.pictures.set('/one.png', { status: 200, type: 'image/png; charset=binary', body: png });
+    play.outside.pictures.set('/page', { status: 200, type: 'text/html', body: png });
+    play.outside.pictures.set('/large', { status: 200, type: 'image/png', body: Buffer.alloc(2 * 1024 * 1024 + 1) });
+    play.outside.pictures.set('/empty', { status: 200, type: 'image/png', body: Buffer.alloc(0) });
+    for (const [name, url] of [['picture', 'https://pictures.test/one.png'], ['a page instead', 'https://pictures.test/page'], ['too large', 'https://pictures.test/large'], ['empty', 'https://pictures.test/empty'], ['gone', 'https://pictures.test/gone'], ['no https', 'http://pictures.test/one.png'], ['none', null]] as const) {
+      Object.assign(person, { avatarUrl: url, firstName: `First ${name}`, lastName: null });
+      const before = play.outside.asked.length;
+      await play.ask(`${name}: refresh`, play.a, 'POST', '/refresh');
+      const reply = await play.ask(`${name}: avatar`, play.a, 'GET', `${ACCOUNT}/avatar`);
+      play.note(`${name}: same picture`, reply.text === png.toString('latin1'));
+      play.note(`${name}: asked`, play.outside.asked.slice(before));
+      play.files(name, play.a, 'openchamber-account-avatars');
+    }
+    Object.assign(person, { avatarUrl: 'https://pictures.test/one.png' });
+    await play.ask('back: refresh', play.a, 'POST', '/refresh');
+    await play.ask('avatar of nobody', play.a, 'GET', '/accounts/acc_other/avatar');
+    await play.ask('avatar of a bad name', play.a, 'GET', '/accounts/a.b/avatar');
+    store(play, 'after', play.a);
+  },
+  'the service cannot be reached': async (play) => {
+    play.service.fail(/GET \/v1\/account/, { status: 503, times: 99 });
+    await play.ask('refresh', play.a, 'POST', '/refresh');
+    await play.ask('status', play.a, 'GET', '/status');
+    play.service.heal();
+    await play.ask('back', play.a, 'POST', '/refresh');
+    play.service.fail(/GET \/v1\/account/, { status: 200, times: 99, body: { account: { id: 'acc_first' } } });
+    await play.ask('half an answer', play.a, 'POST', '/refresh');
+    play.service.heal();
+    await play.ask('back again', play.a, 'POST', '/refresh');
+    await play.told('after', play.a);
+  },
+  'signed out': async (play) => {
+    await play.ask('unknown account', play.a, 'POST', '/accounts/acc_other/sign-out');
+    await play.ask('bad name', play.a, 'POST', '/accounts/a.b/sign-out');
+    play.service.fail(/DELETE \/v1\/devices\/self/, { status: 503, times: 99 });
+    await play.ask('the service is down', play.a, 'POST', `${ACCOUNT}/sign-out`);
+    await settle(500);
+    store(play, 'the service is down', play.a);
+    play.files('the service is down', play.a, 'openchamber-account-avatars');
+    await play.told('the service is down', play.a);
+    play.service.heal();
+    await play.ask('refresh sends it later', play.a, 'POST', '/refresh');
+    play.passed('later');
+    store(play, 'later', play.a);
+    await play.ask('signed out', play.a, 'POST', '/accounts/acc_second/sign-out');
+    await settle(500);
+    await play.ask('status', play.a, 'GET', '/status');
+    await play.ask('keys', play.a, 'GET', '/keys');
+    await play.told('signed out', play.a);
+    play.passed('signed out');
+    store(play, 'signed out', play.a);
+  },
+  'removed on the website': async (play) => {
+    const first = await play.signIn(play.a, 'acc_first');
+    await play.signIn(play.a, 'acc_second');
+    await settle();
+    await play.told('before', play.a);
+    play.service.remove(first);
+    await play.until('noticed', play.a, '/status', (body) => body.accounts?.length === 1, 20);
+    await settle();
+    await play.ask('keys', play.a, 'GET', '/keys');
+    await play.told('after', play.a);
+    store(play, 'after', play.a);
+    play.passed('after');
+  },
+  'started again': async (play) => {
+    await play.again(play.a);
+    await play.ask('status', play.a, 'GET', '/status');
+    await play.until('keys', play.a, '/keys', (body) => body.accounts?.[0]?.keys !== 'checking', 15);
+    store(play, 'after', play.a);
+    await play.wait(() => play.service.log.slice(-40).some((item) => item.path === '/v1/instances/heartbeat'), 15);
+    play.passed('after', (item) => item.path !== '/v1/account');
+  },
+  'damaged files': async (play) => {
+    for (const [name, text] of [['not json', '{"version":1,'], ['another version', '{"version":2,"accounts":[],"pendingRevocations":[]}'], ['no accounts', '{"version":1}'], ['empty', '']] as const) {
+      writeFileSync(data(play.a, 'openchamber-account.json'), text, { mode: 0o600 });
+      await play.ask(`${name}: status`, play.a, 'GET', '/status');
+      await play.ask(`${name}: keys`, play.a, 'GET', '/keys');
+    }
+    await play.signIn(play.a, 'acc_first', true);
+    play.file('a sign-in replaces it', play.a, 'openchamber-account.json');
+    await play.keysAre(play.a, 'needs-setup');
+    await settle(3000);
+    writeFileSync(data(play.a, 'account-keys.json'), '{"version":1,', { mode: 0o600 });
+    await play.ask('keys: refresh', play.a, 'POST', '/keys/refresh');
+    await play.ask('keys: setup', play.a, 'POST', `${ACCOUNT}/keys/setup`);
+    await play.ask('sign-out', play.a, 'POST', `${ACCOUNT}/sign-out`);
+    await settle(500);
+    store(play, 'after', play.a);
+  },
+};
+
+const keys: Chain = {
+  'first keys': async (play) => {
+    await play.signIn(play.a);
+    await play.keysAre(play.a, 'needs-setup');
+    await play.ask('needs keys', play.a, 'GET', '/keys');
+    for (const account of ['acc_other', 'a.b']) { await play.ask(`${account}: setup`, play.a, 'POST', `/accounts/${account}/keys/setup`); await play.ask(`${account}: draft`, play.a, 'GET', `/accounts/${account}/keys/draft`); }
+    await play.ask('not ready: new kit', play.a, 'POST', `${ACCOUNT}/keys/new-kit`);
+    await play.ask('not ready: invitation', play.a, 'POST', `${ACCOUNT}/keys/invitation`);
+    await play.ask('not ready: enrol', play.a, 'POST', `${ACCOUNT}/keys/enrol`, { body: {} });
+    await play.ask('no draft', play.a, 'GET', `${ACCOUNT}/keys/draft`);
+    await play.ask('no draft: confirm', play.a, 'POST', `${ACCOUNT}/keys/draft/confirm`, { body: { check: 'AAAA' } });
+    const draft = await play.ask('setup', play.a, 'POST', `${ACCOUNT}/keys/setup`);
+    await play.ask('setup again', play.a, 'POST', `${ACCOUNT}/keys/setup`);
+    await play.ask('draft', play.a, 'GET', `${ACCOUNT}/keys/draft`);
+    await play.ask('keys with a draft', play.a, 'GET', '/keys');
+    store(play, 'draft', play.a);
+    await play.ask('thrown away', play.a, 'DELETE', `${ACCOUNT}/keys/draft`);
+    await play.ask('thrown away twice', play.a, 'DELETE', `${ACCOUNT}/keys/draft`);
+    await play.told('draft', play.a);
+    play.passed('draft');
+    const second = await play.ask('a new draft', play.a, 'POST', `${ACCOUNT}/keys/setup`);
+    play.note('another kit', draft.body.kit !== second.body.kit);
+    for (const [name, check] of [['empty', ''], ['wrong', 'ZZZZ'], ['long', 'x'.repeat(17)], ['number', 5]] as const) await play.ask(`check ${name}`, play.a, 'POST', `${ACCOUNT}/keys/draft/confirm`, { body: { check } });
+    await play.ask('check broken', play.a, 'POST', `${ACCOUNT}/keys/draft/confirm`, { raw: '{' });
+    play.service.fail(/POST \/v1\/keys\/setup/, { status: 503 });
+    await play.ask('the service is down', play.a, 'POST', `${ACCOUNT}/keys/draft/confirm`, { body: { check: checkOf(second.body.kit) } });
+    await play.ask('keys after it', play.a, 'GET', '/keys');
+    store(play, 'after it', play.a);
+    await play.ask('confirmed', play.a, 'POST', `${ACCOUNT}/keys/draft/confirm`, { body: { check: checkOf(second.body.kit).toLowerCase() } });
+    await settle();
+    await synced(play, play.a);
+    await play.ask('ready', play.a, 'GET', '/keys');
+    await play.ask('setup when ready', play.a, 'POST', `${ACCOUNT}/keys/setup`);
+    await play.ask('enrol when ready', play.a, 'POST', `${ACCOUNT}/keys/enrol`, { body: {} });
+    await play.ask('sync', play.a, 'GET', '/sync/status');
+    store(play, 'ready', play.a);
+    await play.told('ready', play.a, /account-keys/);
+    play.passed('ready', (item) => !item.path.startsWith('/v1/sync'));
+    play.files('ready', play.a, 'account-sync');
+  },
+  'a phone reads what this computer made': async (play) => {
+    const phone = await play.core.phone(play.service);
+    play.note('phone', phone.state().keys);
+    const started = await phone.runtime.startEnrolment('acc_first');
+    const shown = await play.until('the request', play.a, '/keys', (body) => Boolean(mine(body)?.pendingEnrolments[0]?.deviceName), 15);
+    const id = mine(shown.body)?.pendingEnrolments[0]?.id;
+    await play.told('the request', play.a, /account-keys/);
+    for (const [name, code] of [['bad', 'abc'], ['wrong', 'AAAA-AAAA-AAAA'], ['good', started.code], ['good without lines', started.code.replaceAll('-', '').toLowerCase()], ['number', 5], ['none', undefined]] as const) await play.ask(`check ${name}`, play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/check`, { body: { code } });
+    play.note('the phone shows the same', (await play.send(play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/check`, { body: { code: started.code } })).body?.check === started.check);
+    await play.ask('check of nothing', play.a, 'POST', `${ACCOUNT}/keys/enrolments/nothing/check`, { body: { code: started.code } });
+    await play.ask('approve of nothing', play.a, 'POST', `${ACCOUNT}/keys/enrolments/nothing/approve`, { body: { code: started.code } });
+    await play.ask('approve wrong', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/approve`, { body: { code: 'AAAA-AAAA-AAAA' } });
+    await play.ask('approve', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/approve`, { body: { code: started.code } });
+    await phone.runtime.refresh();
+    play.note('the phone', { ...phone.state(), devices: phone.state().devices.length });
+    await play.ask('keys', play.a, 'GET', '/keys');
+    store(play, 'after', play.a);
+    play.passed('after', (item) => !item.path.startsWith('/v1/sync'));
+    const again = await play.core.phone(play.service);
+    await again.runtime.startEnrolment('acc_first');
+    const next = await play.until('another request', play.a, '/keys', (body) => mine(body)?.pendingEnrolments.length > 0, 15);
+    const other = mine(next.body)?.pendingEnrolments[0]?.id;
+    for (let n = 1; n <= 3; n += 1) await play.ask(`three mistakes: ${n}`, play.a, 'POST', `${ACCOUNT}/keys/enrolments/${other}/approve`, { body: { code: 'AAAA-AAAA-AAAA' } });
+    await play.ask('a fourth', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${other}/approve`, { body: { code: 'AAAA-AAAA-AAAA' } });
+    await again.runtime.startEnrolment('acc_first');
+    const last = await play.until('and another', play.a, '/keys', (body) => mine(body)?.pendingEnrolments.length > 0 && mine(body).pendingEnrolments[0].id !== other, 15);
+    await play.ask('denied', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${mine(last.body)?.pendingEnrolments[0]?.id}/deny`);
+    await play.ask('denied twice', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${mine(last.body)?.pendingEnrolments[0]?.id}/deny`);
+    await again.runtime.refresh();
+    play.note('the refused phone', again.state());
+    play.service.remove(again.id);
+    await play.told('after', play.a, /account-keys/);
+  },
+  'numbers compared on both screens': async (play) => {
+    const phone = await play.core.phone(play.service);
+    await phone.runtime.startEnrolment('acc_first');
+    const shown = await play.until('the request', play.a, '/keys', (body) => Boolean(mine(body)?.pendingEnrolments[0]?.deviceName), 15);
+    const id = mine(shown.body)?.pendingEnrolments[0]?.id;
+    await play.ask('confirm before it starts', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/match/confirm`, { body: { code: '123456' } });
+    await play.ask('match of nothing', play.a, 'POST', `${ACCOUNT}/keys/enrolments/nothing/match`);
+    await play.ask('match', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/match`);
+    await play.ask('match again', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/match`);
+    for (let n = 0; n < 20 && !phone.state().enrolment?.match; n += 1) { await phone.runtime.refresh(); await Bun.sleep(200); }
+    const choose = await play.until('choices', play.a, '/keys', (body) => mine(body)?.pendingEnrolments[0]?.match?.state === 'choose', 15);
+    const choices = mine(choose.body)?.pendingEnrolments[0]?.match?.choices ?? [];
+    play.note('three numbers, one of them on the phone', [choices.length, choices.includes(phone.state().enrolment?.match)]);
+    await play.ask('bad number', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/match/confirm`, { body: { code: '12' } });
+    await play.ask('right number', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/match/confirm`, { body: { code: phone.state().enrolment?.match ?? '000000' } });
+    await phone.runtime.confirmMatchHere('acc_first').catch((error: Error) => play.note('the phone refused', error.message));
+    await phone.runtime.refresh();
+    play.note('the phone', phone.state().keys);
+    await play.told('after', play.a, /account-keys/);
+    const wrong = await play.core.phone(play.service);
+    await wrong.runtime.startEnrolment('acc_first');
+    const next = (await play.until('another request', play.a, '/keys', (body) => mine(body)?.pendingEnrolments.length > 0, 15)).body;
+    const other = mine(next)?.pendingEnrolments[0]?.id;
+    await play.send(play.a, 'POST', `${ACCOUNT}/keys/enrolments/${other}/match`);
+    for (let n = 0; n < 20 && !wrong.state().enrolment?.match; n += 1) { await wrong.runtime.refresh(); await Bun.sleep(200); }
+    const offered = mine((await play.until('', play.a, '/keys', (body) => mine(body)?.pendingEnrolments[0]?.match?.state === 'choose', 15)).body)?.pendingEnrolments[0]?.match?.choices ?? [];
+    await play.ask('wrong number', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${other}/match/confirm`, { body: { code: offered.find((item: string) => item !== wrong.state().enrolment?.match) ?? '000000' } });
+    await wrong.runtime.refresh();
+    play.note('the other phone', wrong.state().enrolmentEnded);
+    play.service.remove(wrong.id);
+  },
+  'an invitation': async (play) => {
+    await play.ask('open', play.a, 'POST', `${ACCOUNT}/keys/invitation`);
+    await play.ask('open again', play.a, 'POST', `${ACCOUNT}/keys/invitation`);
+    await play.ask('close', play.a, 'DELETE', `${ACCOUNT}/keys/invitation`);
+    await play.ask('close again', play.a, 'DELETE', `${ACCOUNT}/keys/invitation`);
+    const opened = await play.ask('open for a phone', play.a, 'POST', `${ACCOUNT}/keys/invitation`);
+    const link = mine(opened.body)?.invitation?.link ?? '';
+    const code = /[?&#]c(?:ode)?=([^&]+)/.exec(link)?.[1] ?? link.split(/[^0-9A-Z-]/i).find((part: string) => /^[0-9A-Z]{4}-?[0-9A-Z]{4}-?[0-9A-Z]{4}$/.test(part)) ?? '';
+    const phone = await play.core.phone(play.service);
+    await phone.runtime.startEnrolment('acc_first', decodeURIComponent(code)).catch((error: Error) => play.note('the phone refused', error.message));
+    await play.until('joined', play.a, '/keys', (body) => Boolean(mine(body)?.joined), 15);
+    await phone.runtime.refresh();
+    play.note('the phone', phone.state().keys);
+    await play.told('after', play.a, /account-keys/);
+  },
+  'a new kit': async (play) => {
+    const made = await play.ask('new kit', play.a, 'POST', `${ACCOUNT}/keys/new-kit`);
+    await play.ask('draft', play.a, 'GET', `${ACCOUNT}/keys/draft`);
+    await play.ask('setup beside it', play.a, 'POST', `${ACCOUNT}/keys/setup`);
+    await play.ask('wrong check', play.a, 'POST', `${ACCOUNT}/keys/draft/confirm`, { body: { check: 'ZZZZ' } });
+    await play.ask('confirmed', play.a, 'POST', `${ACCOUNT}/keys/draft/confirm`, { body: { check: checkOf(made.body.kit ?? '') } });
+    await settle();
+    await play.ask('keys', play.a, 'GET', '/keys');
+    store(play, 'after', play.a);
+    play.passed('after', (item) => !item.path.startsWith('/v1/sync'));
+    play.note('heads', play.service.keysOf('acc_first').heads.map((head) => { const { at, keyCommit, keyringDigest, prev, ...rest } = JSON.parse(Buffer.from(head.bytes, 'base64url').toString()); return rest; }));
+  },
+  'a device is taken away': async (play) => {
+    const phone = await play.core.phone(play.service);
+    const code = (await phone.runtime.startEnrolment('acc_first')).code;
+    const shown = (await play.until('', play.a, '/keys', (body) => mine(body)?.pendingEnrolments.length > 0, 15)).body;
+    await play.send(play.a, 'POST', `${ACCOUNT}/keys/enrolments/${mine(shown)?.pendingEnrolments[0]?.id}/approve`, { body: { code } });
+    const before = play.service.keysOf('acc_first').generation;
+    play.passed('before');
+    await play.told('before', play.a);
+    play.service.remove(phone.id);
+    await play.wait(() => play.service.keysOf('acc_first').generation > before, 20);
+    await settle();
+    await play.ask('keys', play.a, 'GET', '/keys');
+    await play.told('after', play.a, /account-keys/);
+    play.passed('after', (item) => item.path.startsWith('/v1/keys'));
+    store(play, 'after', play.a);
+  },
+  'restored with the kit': async (play) => {
+    const kit = (await play.send(play.a, 'POST', `${ACCOUNT}/keys/new-kit`)).body.kit as string ?? '';
+    await play.send(play.a, 'POST', `${ACCOUNT}/keys/draft/confirm`, { body: { check: checkOf(kit) } });
+    await play.signIn(play.b);
+    await play.keysAre(play.b, 'needs-enrolment');
+    await play.ask('needs to join', play.b, 'GET', '/keys');
+    await play.ask('setup there', play.b, 'POST', `${ACCOUNT}/keys/setup`);
+    for (const [name, body] of [['nothing', {}], ['nonsense', { kit: 'nonsense' }], ['long', { kit: 'x'.repeat(129) }], ['another kit', { kit: `${kit.slice(0, -1)}${kit.endsWith('0') ? '1' : '0'}` }]] as const) await play.ask(name, play.b, 'POST', `${ACCOUNT}/keys/restore`, { body });
+    play.service.fail(/POST \/v1\/keys\/recovery\/open/, { status: 503 });
+    await play.ask('the service is down', play.b, 'POST', `${ACCOUNT}/keys/restore`, { body: { kit } });
+    await play.ask('restored', play.b, 'POST', `${ACCOUNT}/keys/restore`, { body: { kit: kit.toLowerCase() } });
+    await play.ask('restored twice', play.b, 'POST', `${ACCOUNT}/keys/restore`, { body: { kit } });
+    await settle();
+    await play.ask('keys', play.b, 'GET', '/keys');
+    await play.until('the first computer sees it', play.a, '/keys', (body) => mine(body)?.devices.length >= 2, 15);
+    store(play, 'after', play.b);
+    await play.told('after', play.b, /account-keys/);
+    play.passed('after', (item) => item.path.startsWith('/v1/keys'));
+  },
+  'joined again': async (play) => {
+    await play.ask('rejoin', play.b, 'POST', `${ACCOUNT}/keys/rejoin`);
+    await play.ask('keys', play.b, 'GET', '/keys');
+    store(play, 'after', play.b);
+    await play.ask('sign out', play.b, 'POST', `${ACCOUNT}/sign-out`);
+    await settle();
+    store(play, 'signed out', play.b);
+    play.files('signed out', play.b, 'account-sync');
+    await play.told('after', play.b, /account-keys/);
+  },
+  'the account storage was reset': async (play) => {
+    const before = play.service.keysOf('acc_first');
+    Object.assign(before, { incarnation: '', generation: 0, heads: [], keyring: '', wraps: new Map(), recovery: { box: '', wrap: '', hash: '' }, revocations: new Set(), enrolments: [], spaces: new Map(), blobs: new Map() });
+    await play.ask('refresh', play.a, 'POST', '/keys/refresh');
+    await play.ask('setup', play.a, 'POST', `${ACCOUNT}/keys/setup`);
+    await play.ask('thrown away', play.a, 'DELETE', `${ACCOUNT}/keys/draft`);
+    await play.ask('rejoin', play.a, 'POST', `${ACCOUNT}/keys/rejoin`);
+    await play.setUp(play.a);
+    await settle();
+    await play.ask('a new storage', play.a, 'GET', '/keys');
+    await play.ask('sync', play.a, 'GET', '/sync/status');
+    store(play, 'after', play.a);
+    await play.told('after', play.a, /account-keys/);
+  },
+};
+
+const snippets = (at: Machine) => path.join(at.server.dir, 'home/.config/opencode/snippet');
+const seed = (at: Machine, files: { [name: string]: string }) => { for (const [name, text] of Object.entries(files)) { const file = path.join(at.server.dir, 'home/.config/opencode', name); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); } };
+const synced = (play: Play, at: Machine, seconds = 30) => play.until('', at, '/sync/status', (body) => body.configured && body.status.state === 'idle' && Object.values(body.status.namespaces).every((item: any) => item.lastSyncedAt !== null || ['disabled', 'retired', 'needs-choice', 'blocked-by-policy'].includes(item.state)), seconds);
+const board = (play: Play, step: string, at: Machine) => play.ask(step, at, 'GET', '/sync/status');
+const held = async (play: Play, step: string, phone: Phone) => {
+  const out: { [name: string]: any } = {};
+  for (const name of [...play.service.keysOf('acc_first').spaces.keys()].sort()) out[name] = (await play.core.items(play.service, phone, name)).map((item: any) =>
+    // The list that guards a change of keys names every object by a random looking id.
+    (item?.body?.objects ? { ...item, body: { ...item.body, objects: Object.values(item.body.objects).map(([q]: any) => q).sort() } } : item));
+  play.note(`${step}: what the account holds`, out);
+};
+let member: Phone | null = null;
+
+const sync: Chain = {
+  'before there are keys': async (play) => {
+    await play.signIn(play.a);
+    await play.keysAre(play.a, 'needs-setup');
+    await board(play, 'status', play.a);
+    for (const [method, target, body] of all.filter(([, target]) => target.startsWith('/sync'))) await play.ask(`${method} ${target}`, play.a, method, target, { body: method === 'GET' ? undefined : body });
+    await play.ask('sign-ins', play.a, 'GET', '/sign-ins');
+    play.file('kinds', play.a, 'account-sync/kinds.json');
+    play.file('devices', play.a, 'account-sync/devices.json');
+  },
+  'the first computer': async (play) => {
+    seed(play.a, { 'snippet/hello.md': 'Hello there\n', 'snippet/long.md': 'A long line of text that repeats.\n'.repeat(900), 'commands/review.md': '---\ndescription: Review\n---\nReview this\n', 'agents/helper.md': '---\ndescription: Helps\nmode: subagent\n---\nHelp\n',
+      'skills/one/SKILL.md': '---\nname: one\ndescription: First skill\n---\nDo it\n' });
+    play.a.code.add('invented-provider', { type: 'key', key: 'invented-provider-key-one' });
+    play.a.code.add('invented-login', { type: 'oauth', methodID: 'x', access: 'invented-access', refresh: 'invented-refresh', expires: 1 }, 'Login');
+    await play.send(play.a, 'PUT', '/api/config/settings', { body: { themeVariant: 'dark', showReasoningTraces: true } });
+    await play.setUp(play.a);
+    await synced(play, play.a);
+    await board(play, 'status', play.a);
+    member = await play.core.phone(play.service);
+    const code = (await member.runtime.startEnrolment('acc_first')).code;
+    const shown = (await play.until('', play.a, '/keys', (body) => mine(body)?.pendingEnrolments.length > 0, 15)).body;
+    await play.send(play.a, 'POST', `${ACCOUNT}/keys/enrolments/${mine(shown)?.pendingEnrolments[0]?.id}/approve`, { body: { code } });
+    await member.runtime.refresh();
+    await held(play, 'after', member);
+    play.passed('after', (item) => item.path.startsWith('/v1/sync') && item.method === 'GET');
+    play.files('after', play.a, 'account-sync');
+    play.file('devices', play.a, 'account-sync/devices.json');
+    await play.told('after', play.a, /account-sync-changed/);
+  },
+  'the second computer reads it': async (play) => {
+    await play.signIn(play.b);
+    await play.join(play.b, play.a);
+    await synced(play, play.b);
+    await board(play, 'status', play.b);
+    const read = (name: string) => { try { return readFileSync(path.join(play.b.server.dir, 'home/.config/opencode', name), 'utf8'); } catch { return '<missing>'; } };
+    play.note('files', Object.fromEntries(['snippet/hello.md', 'snippet/long.md', 'commands/review.md', 'agents/helper.md', 'skills/one/SKILL.md'].map((name) => [name, read(name).slice(0, 80)])));
+    play.note('provider keys', play.b.code.list.map(({ integrationID, label, active, value }) => ({ integrationID, label, active, value })));
+    play.file('devices', play.b, 'account-sync/devices.json');
+    await play.ask('sign-ins', play.b, 'GET', '/sign-ins');
+    await held(play, 'after', member as Phone);
+  },
+  'a change goes across': async (play) => {
+    seed(play.a, { 'snippet/hello.md': 'Hello again\n' });
+    await play.ask('now', play.a, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+    await play.wait(() => { try { return readFileSync(path.join(snippets(play.b), 'hello.md'), 'utf8') === 'Hello again\n'; } catch { return false; } }, 20);
+    play.note('there', readFileSync(path.join(snippets(play.b), 'hello.md'), 'utf8'));
+    rmSync(path.join(snippets(play.a), 'long.md'));
+    await play.ask('now after a delete', play.a, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+    await play.ask('now there', play.b, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+    play.note('deleted there', await Bun.file(path.join(snippets(play.b), 'long.md')).exists());
+    await play.ask('everything', play.a, 'POST', '/sync/now');
+    await play.ask('unknown kind', play.a, 'POST', '/sync/now', { body: { namespace: 'nothing' } });
+    await play.ask('bad body', play.a, 'POST', '/sync/now', { body: { namespace: 5 } });
+    await held(play, 'after', member as Phone);
+  },
+  'changes travel by themselves': async (play) => {
+    const arrives = (at: Machine, name: string, text: string, seconds = 30) => play.wait(() => { try { return readFileSync(path.join(snippets(at), name), 'utf8') === text; } catch { return false; } }, seconds);
+    await play.told('before', play.a);
+    await play.told('before', play.b);
+    seed(play.a, { 'snippet/alone.md': 'Nobody pressed anything\n' });
+    play.note('a new file arrives', await arrives(play.b, 'alone.md', 'Nobody pressed anything\n'));
+    seed(play.b, { 'snippet/alone.md': 'And back\n' });
+    play.note('its change comes back', await arrives(play.a, 'alone.md', 'And back\n'));
+    rmSync(path.join(snippets(play.a), 'alone.md'));
+    play.note('its end arrives', await play.wait(() => !existsSync(path.join(snippets(play.b), 'alone.md')), 30));
+    play.service.fail(/PUT \/v1\/sync\/snippets/, { status: 503, times: 2 });
+    seed(play.a, { 'snippet/later.md': 'After two errors\n' });
+    play.note('it is sent again after errors', await arrives(play.b, 'later.md', 'After two errors\n', 45));
+    play.service.heal();
+    play.a.code.add('invented-alone', { type: 'key', key: 'invented-key-alone' });
+    play.a.server.stub.send([{ type: 'credential.updated', data: {} }, { type: 'integration.updated', data: {} }]);
+    play.note('a provider key arrives', await play.wait(() => play.b.code.list.some((item) => item.integrationID === 'invented-alone'), 30));
+    await settle(3000);
+    await play.told('after', play.a, /account-sync-changed/);
+    await play.told('after', play.b, /account-sync-changed/);
+  },
+  'both changed the same': async (play) => {
+    await play.ask('pause there', play.b, 'PUT', '/sync/kinds', { body: { snippets: false } });
+    seed(play.a, { 'snippet/hello.md': 'From the first\n' });
+    seed(play.b, { 'snippet/hello.md': 'From the second\n' });
+    await play.send(play.a, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+    await play.ask('go on there', play.b, 'PUT', '/sync/kinds', { body: { snippets: true } });
+    play.file('kinds', play.b, 'account-sync/kinds.json');
+    const found = await play.ask('now there', play.b, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+    const key = found.body?.status?.namespaces?.snippets?.conflicts?.[0]?.key ?? 'global/hello.md';
+    const shown = await play.ask('conflict', play.b, 'GET', `/sync/conflict?namespace=snippets&key=${encodeURIComponent(key)}`);
+    await play.ask('conflict of nothing', play.b, 'GET', '/sync/conflict?namespace=snippets&key=nothing');
+    await play.ask('conflict without a name', play.b, 'GET', '/sync/conflict');
+    await play.ask('conflict of secrets', play.b, 'GET', '/sync/conflict?namespace=secrets&key=x');
+    await play.ask('resolve with another token', play.b, 'POST', '/sync/resolve', { body: { namespace: 'snippets', key, token: 'other' } });
+    await play.ask('resolve without a body', play.b, 'POST', '/sync/resolve', { body: {} });
+    await play.ask('resolved', play.b, 'POST', '/sync/resolve', { body: { namespace: 'snippets', key, token: shown.body?.token ?? '' } });
+    await play.ask('resolved twice', play.b, 'POST', '/sync/resolve', { body: { namespace: 'snippets', key, token: shown.body?.token ?? '' } });
+    await synced(play, play.b);
+    await play.send(play.a, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+    play.note('both now', [readFileSync(path.join(snippets(play.a), 'hello.md'), 'utf8'), readFileSync(path.join(snippets(play.b), 'hello.md'), 'utf8')]);
+    await board(play, 'status', play.b);
+  },
+  'a provider key changes': async (play) => {
+    const at = play.b.code.list.find((item) => item.integrationID === 'invented-provider');
+    if (at) at.value = { type: 'key', key: 'invented-provider-key-two' };
+    await play.ask('now there', play.b, 'POST', '/sync/now', { body: { namespace: 'secrets' } });
+    await play.ask('now here', play.a, 'POST', '/sync/now', { body: { namespace: 'secrets' } });
+    play.note('here', play.a.code.list.map(({ integrationID, active, value }) => ({ integrationID, active, value })));
+    await play.ask('secrets off', play.a, 'PUT', '/sync/kinds', { body: { secrets: false } });
+    play.a.code.add('invented-other', { type: 'key', key: 'invented-other-key' });
+    await play.ask('now while off', play.a, 'POST', '/sync/now', { body: { namespace: 'secrets' } });
+    await held(play, 'while off', member as Phone);
+    await play.ask('secrets on', play.a, 'PUT', '/sync/kinds', { body: { secrets: true } });
+    await play.ask('now while on', play.a, 'POST', '/sync/now', { body: { namespace: 'secrets' } });
+    await held(play, 'while on', member as Phone);
+  },
+  'many deletes wait for a yes': async (play) => {
+    seed(play.a, Object.fromEntries(Array.from({ length: 20 }, (_, n) => [`snippet/many-${n}.md`, `Number ${n}\n`])));
+    await play.send(play.a, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+    for (let n = 0; n < 20; n += 1) rmSync(path.join(snippets(play.a), `many-${n}.md`));
+    const asked = await play.ask('now', play.a, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+    const token = asked.body?.status?.namespaces?.snippets?.pendingDeletes?.token ?? '';
+    await play.ask('a wrong yes', play.a, 'POST', '/sync/confirm-deletes', { body: { namespace: 'snippets', token: 'other' } });
+    await play.ask('no body', play.a, 'POST', '/sync/confirm-deletes', { body: {} });
+    await play.ask('yes', play.a, 'POST', '/sync/confirm-deletes', { body: { namespace: 'snippets', token } });
+    await play.ask('now again', play.a, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+    await board(play, 'status', play.a);
+  },
+  'a kind leaves the account': async (play) => {
+    for (const [name, body] of [['no body', {}], ['unknown', { namespace: 'nothing', retired: true }], ['commands', { namespace: 'commands', retired: true }], ['commands again', { namespace: 'commands', retired: true }]] as const) await play.ask(name, play.a, 'POST', '/sync/retire', { body });
+    await play.ask('now', play.a, 'POST', '/sync/now');
+    await play.ask('now there', play.b, 'POST', '/sync/now');
+    await play.ask('off as well', play.a, 'PUT', '/sync/kinds', { body: { commands: false } });
+    await play.ask('back', play.a, 'POST', '/sync/retire', { body: { namespace: 'commands', retired: false } });
+    await play.ask('now after it', play.a, 'POST', '/sync/now');
+    play.file('kinds', play.a, 'account-sync/kinds.json');
+    play.service.fail(/PUT \/v1\/sync/, { status: 503, times: 9 });
+    await play.ask('the service is down', play.a, 'POST', '/sync/retire', { body: { namespace: 'agents', retired: true } });
+    play.service.heal();
+    await held(play, 'after', member as Phone);
+  },
+  'bodies': async (play) => {
+    for (const [name, options] of [['a list', { raw: '[]' }], ['broken', { raw: '{' }], ['text', { raw: 'x', headers: { 'content-type': 'text/plain' } }], ['not yes or no', { body: { snippets: 'yes' } }], ['empty', { body: {} }], ['a new name', { body: { invented: false } }], ['nothing', { raw: '' }]] as const) await play.ask(`kinds: ${name}`, play.a, 'PUT', '/sync/kinds', options);
+    for (const body of [{}, { choice: 'both' }, { choice: 'account' }, { choice: 'local' }]) await play.ask(`first sync ${JSON.stringify(body)}`, play.a, 'POST', '/sync/first-sync', { body });
+    for (const body of [{}, { key: 'x', token: 'y', local: 'z' }, { key: 'x', token: 'y', local: 'z', text: 'w' }]) await play.ask(`plan ${JSON.stringify(body)}`, play.a, 'POST', '/sync/plan-resolve', { body });
+    await play.ask('a megabyte', play.a, 'PUT', '/sync/kinds', { body: { snippets: true, [`x${'y'.repeat(1_100_000)}`]: true } });
+    await synced(play, play.a);
+    await board(play, 'status', play.a);
+  },
+  'export': async (play) => {
+    for (const [name, body] of [['without secrets', { includeSecrets: false }], ['with secrets', { includeSecrets: true }], ['as it is', undefined], ['bad', { includeSecrets: 'yes' }]] as const) {
+      const reply = await play.ask(name, play.a, 'POST', '/sync/export', { body });
+      if (reply.status !== 200) continue;
+      const tar = Buffer.from(Bun.gunzipSync(Buffer.from(reply.text, 'latin1')));
+      const files: { [name: string]: string } = {};
+      for (let at = 0; at + 512 <= tar.length && tar[at];) { const field = (from: number, size: number) => tar.toString('utf8', at + from, at + from + size).replace(/\0.*$/s, ''); const size = Number.parseInt(field(124, 12), 8); files[`${field(345, 155) ? `${field(345, 155)}/` : ''}${field(0, 100)}`] = `${field(100, 8)} ${tar.toString('utf8', at + 512, at + 512 + Math.min(size, 3000))}`; at += 512 + Math.ceil(size / 512) * 512; }
+      play.note(`${name}: files`, files);
+    }
+    play.service.fail(/GET \/v1\/sync/, { status: 503, times: 99 });
+    await play.ask('the service is down', play.a, 'POST', '/sync/export', { body: {} });
+    play.service.heal();
+  },
+  'the service fails in the middle': async (play) => {
+    for (const [name, match, fault] of [['offline', /GET \/v1\/sync\/snippets/, { status: 503, times: 99 }], ['too often', /\/v1\/sync\/snippets/, { status: 429, times: 99, body: { error: 'rate_limited', retryAfter: 1 } }], ['not a member', /\/v1\/sync\/snippets/, { status: 403, times: 99, body: { error: 'not_enrolled' } }],
+      ['nonsense', /GET \/v1\/sync\/snippets/, { status: 200, times: 99, body: { version: 'x' } }], ['no room', /PUT \/v1\/sync\/snippets/, { status: 413, times: 99, body: { error: 'quota_exceeded', used: 10, limit: 5 } }]] as const) {
+      seed(play.a, { 'snippet/trouble.md': `${name}\n` });
+      play.service.fail(match, fault);
+      await play.ask(name, play.a, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+      play.service.heal();
+      await play.ask(`${name}: after`, play.a, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+    }
+  },
+  'a device is taken away while data is there': async (play) => {
+    const before = play.service.keysOf('acc_first').generation;
+    const extra = await play.core.phone(play.service);
+    const code = (await extra.runtime.startEnrolment('acc_first')).code;
+    const shown = (await play.until('', play.a, '/keys', (body) => mine(body)?.pendingEnrolments.length > 0, 15)).body;
+    await play.send(play.a, 'POST', `${ACCOUNT}/keys/enrolments/${mine(shown)?.pendingEnrolments[0]?.id}/approve`, { body: { code } });
+    play.service.remove(extra.id);
+    await play.wait(() => play.service.keysOf('acc_first').generation > before, 25);
+    await settle(3000);
+    seed(play.a, { 'snippet/hello.md': 'After the change of keys\n' });
+    await play.ask('now', play.a, 'POST', '/sync/now');
+    await play.ask('now there', play.b, 'POST', '/sync/now');
+    play.note('there', readFileSync(path.join(snippets(play.b), 'hello.md'), 'utf8'));
+    await (member as Phone).runtime.refresh();
+    await held(play, 'after', member as Phone);
+  },
+  'started again': async (play) => {
+    await play.again(play.a);
+    await synced(play, play.a);
+    await play.ask('keys', play.a, 'GET', '/keys');
+    await board(play, 'status', play.a);
+    play.file('kinds', play.a, 'account-sync/kinds.json');
+  },
+  'signed out': async (play) => {
+    await play.ask('sign out', play.b, 'POST', `${ACCOUNT}/sign-out`);
+    await settle();
+    await board(play, 'status', play.b);
+    play.files('signed out', play.b, 'account-sync');
+    play.file('devices', play.b, 'account-sync/devices.json');
+    play.note('files stay', readFileSync(path.join(snippets(play.b), 'hello.md'), 'utf8'));
+  },
+};
+
+const machines: Chain = {
+  'two computers of one person': async (play) => {
+    const a = await play.signIn(play.a);
+    const b = await play.signIn(play.b);
+    await play.setUp(play.a);
+    await play.join(play.b, play.a);
+    await play.wait(() => Boolean(play.service.beat(a)?.endpoints && play.service.beat(b)), 20);
+    await settle(3000);
+    await play.ask('machines', play.a, 'GET', `${ACCOUNT}/machines`);
+    await play.ask('machines there', play.b, 'GET', `${ACCOUNT}/machines`);
+    await play.ask('machines of nobody', play.a, 'GET', '/accounts/acc_other/machines');
+    await play.ask('machines of a bad name', play.a, 'GET', '/accounts/a.b/machines');
+    play.note('beats', [play.service.beat(a), play.service.beat(b)]);
+    play.passed('after', (item) => /instances|devices|push/.test(item.path));
+    store(play, 'after', play.a);
+    for (const fault of [{ status: 503 }, { status: 500 }, { status: 200, text: 'x' }, { status: 403 }]) {
+      play.service.fail(/GET \/v1\/instances/, fault);
+      await play.ask(`machines: ${JSON.stringify(fault)}`, play.a, 'GET', `${ACCOUNT}/machines`);
+      play.service.heal();
+    }
+  },
+  'a way to the other one': async (play) => {
+    const other = (play.read(play.b, 'openchamber-account.json')?.accounts ?? [])[0];
+    const body = { instanceId: other?.machine?.instanceId ?? 'inst_0000', machineDeviceId: other?.deviceId ?? 'x' };
+    await play.ask('grant', play.a, 'POST', `${ACCOUNT}/connect-grant`, { body });
+    const phone = await client(play, play.a, { label: 'Phone' });
+    await play.ask('grant for a phone', play.a, 'POST', `${ACCOUNT}/connect-grant`, { body, who: phone });
+    for (const wrong of [{}, { instanceId: 'a b', machineDeviceId: 'x' }, { ...body, machineDeviceId: 'device-invented-9999' }, { ...body, instanceId: 'inst_9999' }]) await play.ask(`grant ${JSON.stringify(Object.keys(wrong))} ${(wrong as any).instanceId === body.instanceId}`, play.a, 'POST', `${ACCOUNT}/connect-grant`, { body: wrong });
+    play.passed('grant', (item) => /grant/.test(item.path));
+  },
+  'waking': async (play) => {
+    const other = (play.read(play.b, 'openchamber-account.json')?.accounts ?? [])[0]?.machine?.instanceId ?? 'inst_0000';
+    const wake = (name: string, body: any) => play.ask(name, play.a, 'POST', '/wake', { body });
+    await wake('the other one', { instanceId: other });
+    await wake('unknown', { instanceId: 'inst_9999' });
+    await wake('bad name', { instanceId: 'a b' });
+    await wake('nothing', {});
+    await play.ask('broken', play.a, 'POST', '/wake', { raw: '{' });
+    for (const status of [429, 503, 500, 404, 401]) { play.service.fail(/POST \/v1\/instances\/.*\/wake/, { status }); await wake(`the service says ${status}`, { instanceId: other }); play.service.heal(); }
+    await play.ask('status', play.a, 'GET', '/status');
+    play.passed('waking', (item) => /wake/.test(item.path));
+    await play.told('after', play.a, /account\.changed/);
+  },
+};
+
+// The same disk under the other server: nobody signs in, makes keys or sends everything again.
+const moved: Chain = {
+  'made by one server, opened by the other': async (play) => {
+    seed(play.a, { 'snippet/hello.md': 'Hello there\n', 'snippet/stays.md': 'This stays\n' });
+    play.a.code.add('invented-provider', { type: 'key', key: 'invented-provider-key-one' });
+    await play.signIn(play.a);
+    await play.signIn(play.b);
+    await play.setUp(play.a);
+    await synced(play, play.a);
+    await play.join(play.b, play.a);
+    await synced(play, play.b);
+    await play.ask('b', play.b, 'GET', '/sync/status');
+    const own = play.read(play.a, 'openchamber-account.json')?.accounts?.[0];
+    play.passed('before');
+    const [first, second] = [play.a.kind, play.b.kind];
+    await play.again(play.a, second);
+    await synced(play, play.a);
+    await play.ask('status', play.a, 'GET', '/status');
+    await play.ask('keys', play.a, 'GET', '/keys');
+    await board(play, 'sync', play.a);
+    play.note('the same sign-in', [own?.token, own?.deviceId].every((value, i) => value === [play.read(play.a, 'openchamber-account.json')?.accounts?.[0]?.token, play.read(play.a, 'openchamber-account.json')?.accounts?.[0]?.deviceId][i]));
+    play.passed('first look', (item) => item.method !== 'GET' && !/heartbeat|claim/.test(item.path));
+    seed(play.a, { 'snippet/hello.md': 'Changed after the move\n' });
+    await play.ask('now', play.a, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+    await play.ask('now there', play.b, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+    play.note('there', readFileSync(path.join(snippets(play.b), 'hello.md'), 'utf8'));
+    await play.again(play.a, first);
+    await synced(play, play.a);
+    await play.ask('keys back', play.a, 'GET', '/keys');
+    await board(play, 'sync back', play.a);
+    seed(play.a, { 'snippet/hello.md': 'Changed after moving back\n' });
+    await play.ask('now back', play.a, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+    await play.ask('now there again', play.b, 'POST', '/sync/now', { body: { namespace: 'snippets' } });
+    play.note('there again', readFileSync(path.join(snippets(play.b), 'hello.md'), 'utf8'));
+    play.note('keys there', play.b.code.list.map(({ integrationID, value }) => ({ integrationID, value })));
+  },
+};
+
+export const chains: { [name: string]: Chain } = { signin, keys, sync, machines, moved };

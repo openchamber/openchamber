@@ -173,7 +173,8 @@ const ended = JSON.stringify({ claudeAiOauth: { accessToken: 'invented', refresh
 const link = (id: string, ...names: string[]) => ({ id, name: id, connections: names.map((name) => ({ type: 'env', name })) });
 const KEYS = { '/api/credential': { data: [{ id: 'cred_1', integrationID: 'deepseek', label: 'Work', active: true, value: { type: 'key', key: 'stored' } }] },
   '/api/integration': { data: [link('openrouter', 'OPENROUTER_API_KEY'), link('deepseek', 'DEEPSEEK_API_KEY'), link('zai-coding-plan', 'NONE', 'ZAI_KEY'), link('mistral', 'BLANK_KEY'), link('nano-gpt', 'NO_SUCH_KEY'), { id: 'kilo', name: 'kilo', connections: [{ type: 'credential', id: 'x' }] }] } };
-const usage = (run: Run, id: string) => run.get(`/api/quota/${id}`);
+// The time of the reading is the server's own clock.
+const usage = async (run: Run, id: string) => JSON.parse(JSON.stringify(await run.get(`/api/quota/${id}`)).replaceAll(/"fetchedAt":\d+/g, '"fetchedAt":0')) as unknown;
 const lives: Life[] = [
   { name: 'logins of the environment', env: { OPENROUTER_API_KEY: ' one ', DEEPSEEK_API_KEY: 'two', ZAI_KEY: 'three', BLANK_KEY: ' ' }, plan: { answers: KEYS }, steps: async (run) => {
     run.note('running', await run.until(run.up));
