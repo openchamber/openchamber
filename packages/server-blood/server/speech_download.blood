@@ -282,7 +282,9 @@ priv fn voice_private(root: str, stage: str) -> str needs { std.os.Libc } {
     let none = "The models folder is not available"
     let parent = std.path.parent(root) ?? ""
     let name = std.path.file_name(root) ?? ""
-    if parent.is_empty() || name.is_empty() { return "$none: $root is not a full path" }
+    // "D:" alone is the current folder of that drive, not its top.
+    if std.os.target() is .Windows && parent.ends_with(":") { parent = "$parent/" }
+    if parent.is_empty() || name.is_empty() { return "$none: its path is not a full one" }
     let profile = std.os.DirFd.open_dir_nofollow(parent) catch { e => return "$none: ${os_fault("open of the profile folder", e)}" }
     defer profile.close_quiet()
     let leaf = std.bytes.of_str(name)

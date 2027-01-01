@@ -29,6 +29,11 @@ test "a bzip2 archive unpacks to the same bytes and a damaged one is refused" {
         bunzip_put("$base/good.bz2", packed)
         assert speech_bunzip("$base/good.bz2", "$base/good") == ""
         assert std.sys.Fs.read_text("$base/good")? == bunzip_plain()
+        let twice = packed.clone()
+        for byte in packed { twice.push(byte) }
+        bunzip_put("$base/twice.bz2", twice)
+        assert speech_bunzip("$base/twice.bz2", "$base/twice") == ""
+        assert std.sys.Fs.read_text("$base/twice")? == "${bunzip_plain()}${bunzip_plain()}"
         // One changed byte in the block, then a cut file, then no archive at all.
         let changed = packed.clone()
         changed[packed.len() / 2] = changed[packed.len() / 2] ^ 1

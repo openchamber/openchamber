@@ -98,16 +98,18 @@ priv fn speech_data(tree: SpeechTree) -> Vec<SpeechAsset> {
 }
 
 priv fn speech_sha256(path: str, bytes: u64) -> str needs { std.sys.Fs } fails { SpeechTreeError } {
-    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch { e => fail .Io(io_fault("open of $path", e)) }
+    // The text reaches the page, so it does not say where the profile is.
+    let name = std.path.file_name(path) ?? "a file"
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch { e => fail .Io(io_fault("open of $name", e)) }
     defer std.sys.Fs.close_quiet(move fd)
-    let stat = std.sys.Fs.stat_fd(fd) catch { e => fail .Io(io_fault("stat of $path", e)) }
+    let stat = std.sys.Fs.stat_fd(fd) catch { e => fail .Io(io_fault("stat of $name", e)) }
     if stat.kind != std.sys.FileKind.File || stat.len != bytes { fail .Changed(path.clone()) }
     let hash = std.crypto.Sha256.new()
     let chunk = std.bytes.Bytes.with_capacity(1048576)
     let at: u64 = 0
     loop {
         chunk.clear()
-        let count = std.sys.Fs.read_at(fd, at, 1048576, mut chunk) catch { e => fail .Io(io_fault("read of $path", e)) }
+        let count = std.sys.Fs.read_at(fd, at, 1048576, mut chunk) catch { e => fail .Io(io_fault("read of $name", e)) }
         if count == 0 { break }
         at += count
         if at > bytes { fail .Changed(path.clone()) }
@@ -352,7 +354,7 @@ priv fn speech_unpack(tree: SpeechTree, downloads: str, root: str) needs { std.s
 /// A previous `target` is replaced only by a tree that passed every check.
 priv fn speech_tree_install(tree: SpeechTree, downloads: str, target: str) needs { std.sys.Fs } fails { SpeechTreeError } {
     let place = std.path.normalize(target)
-    let parent = std.path.parent(place) ?? fail .Io("$place is not a full path")
+    let parent = std.path.parent(place) ?? fail .Io("the folder of the voice is not a full path")
     let (pid, nonce) = std.sys.Fs.temp_seed(place)
     let staging = "$parent/.staging-${tree.dir}-$pid-$nonce"
     std.sys.Fs.create_dir_mode(staging, 0x1c0) catch { e => fail .Io(io_fault("mkdir", e)) }

@@ -41,6 +41,20 @@ priv fn BunzipBits.take(mut b: BunzipBits, file: std.os.Fd, count: u64) -> u64 n
     value
 }
 
+// The first bytes of a stream. Returns the largest size of its blocks.
+priv fn BunzipBits.head(mut b: BunzipBits, file: std.os.Fd) -> u64 needs { std.sys.Fs } fails { BunzipError } {
+    if b.take(file, 24)? != 0x425a68 { fail .Damaged }
+    let level = b.take(file, 8)?
+    if level < 0x31 || level > 0x39 { fail .Damaged }
+    (level - 0x30) * 100000
+}
+
+priv fn BunzipBits.ended(mut b: BunzipBits, file: std.os.Fd) -> bool needs { std.sys.Fs } fails { BunzipError } {
+    if b.count > 0 || b.at < b.chunk.len() { return false }
+    let next = std.bytes.Bytes.new()
+    (std.sys.Fs.read_at(file, b.from, 1, mut next) catch { e => fail .Io(io_fault("read of the archive", e)) }) == 0
+}
+
 priv fn bunzip_table(lengths: Vec<u64>) -> BunzipTable fails { BunzipError } {
     let table = BunzipTable { fast: Vec.filled(1u64 << BUNZIP_FAST, 0u32), limit: Vec.filled(22, 0u64), base: Vec.filled(22, 0u64), order: [], longest: 0 }
     let code: u64 = 0
@@ -181,16 +195,19 @@ priv fn bunzip_into(file: std.os.Fd, into: std.os.Fd) needs { std.sys.Fs } fails
     let b = BunzipBits { from: 0, chunk: std.bytes.Bytes.with_capacity(1048576), at: 0, held: 0, count: 0 }
     let table = bunzip_crc()
     let out = std.bytes.Bytes.with_capacity(1048576)
-    if b.take(file, 24)? != 0x425a68 { fail .Damaged }
-    let level = b.take(file, 8)?
-    if level < 0x31 || level > 0x39 { fail .Damaged }
-    let limit = (level - 0x30) * 100000
-    let cells: Vec<u32> = Vec.filled(limit, 0u32)
+    let limit = b.head(file)?
+    let cells: Vec<u32> = Vec.filled(900000, 0u32)
     loop {
         if std.tasks.scope_cancelled() { fail .Io("The download was stopped") }
         let mark = b.take(file, 48)?
-        // The archives of the models are one stream, so its end is the end of the file.
-        if mark == 0x177245385090 { break }
+        if mark == 0x177245385090 {
+            // Programs that pack in parallel write one stream after another.
+            let _sum = b.take(file, 32)?
+            let _rest = b.take(file, b.count % 8)?
+            if b.ended(file)? { break }
+            limit = b.head(file)?
+            continue
+        }
         if mark != 0x314159265359 { fail .Damaged }
         let wanted = b.take(file, 32)?
         if b.take(file, 1)? != 0 { fail .Damaged }
