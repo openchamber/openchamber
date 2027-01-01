@@ -1,7 +1,7 @@
 namespace server
 
 priv layer QueueApp(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>): http.App
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/api/message-queue", 110)?
     }
@@ -30,7 +30,7 @@ priv fn queue_saved(config: Access, root: str, id: str) -> bool needs { std.sys.
 }
 
 priv fn queue_seen(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, token: str) -> (u64, Vec<str>)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native, std.test.Asserts } {
+    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native, std.test.Asserts } {
     let res = provide { QueueApp(config, owner) } {
         http.call_req(http.TestReq.get("/api/message-queue").host("localhost:4321").bearer(token))
     }
@@ -50,7 +50,7 @@ priv fn queue_seen(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOw
 
 // The revision that reaches clients when the queue of one folder changes.
 priv fn queue_next(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, root: str, id: str) -> u64
-    needs { std.sys.Fs, std.os.Libc } {
+    needs { ocrepo.Native, std.sys.Fs, std.os.Libc } {
     let scope = queue_scope(config, root)
     owner.with_mutex { mut q =>
         let _ = queue_in(mut q, scope) { mut child => queue_commit_run(mut child, scope, child.queue.clone(), id, 0) }
@@ -67,7 +67,7 @@ test "one snapshot holds every confirmed project and never outranks its next cha
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
-        provide { std.sys.Env.Fixed(move env) } {
+        provide { ocrepo.Native, std.sys.Env.Fixed(move env) } {
             let home = std.r#test.TempDir.with_prefix("queue-profile")?
             defer home.close_quiet()
             let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"

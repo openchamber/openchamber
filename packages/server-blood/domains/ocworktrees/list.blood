@@ -135,6 +135,26 @@ pub fn list(root: str) -> Listing needs { std.sys.Fs, std.sys.Env } fails { Erro
     read_registry(root, true)?
 }
 
+pub fn top_level(root: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    if !ocdirlock.absolute(root) || !ocdirlock.below_root(root) { return .None }
+    let repo = git.discover(root) catch { _ => return .None }
+    let top = ocdirlock.wire(repo.root)
+    if top.is_empty() { return .None }
+    .Some(top)
+}
+
+pub fn list_directory(root: str) -> Listing needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    let top = top_level(root) ?? return Listing { rows: [] }
+    read_registry(top, true)?
+}
+
+pub fn linked(root: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let repo = git.discover(root) catch { _ => return false }
+    let git_dir = ocdirlock.wire(repo.git_dir)
+    let common = ocdirlock.wire(repo.common_dir)
+    !git_dir.is_empty() && git_dir != common
+}
+
 /// Let the caller's reachability service distinguish missing files from offline mounts.
 pub fn registry(root: str) -> Listing needs { std.sys.Fs, std.sys.Env } fails { Error } {
     read_registry(root, false)?

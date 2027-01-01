@@ -44,7 +44,7 @@ priv fn session_project_json(req: http.Request) -> bool {
 priv fn session_project_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>,
     reader: std.sync.Mutex<ocsettings.Reader>, metadata: std.sync.Mutex<u64>) -> http.Response
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     match meta.route_id {
         1748 => json(410, r#"{"error":"This OpenChamber route has been retired"}"#),
         1741 => session_directory(req, meta, config, pages, writes, reader),
@@ -233,7 +233,7 @@ priv fn knowledge_refusal(config: Access, id: str, directory: str) -> Option<htt
 // Resolve tool access from the same authoritative session as the pins.
 priv fn knowledge_sync(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let missing = problem(400, "sessionId and directory are required")
     if !session_project_json(req) { return missing }
     let ask = ocknowledge.sync_request(req.body_bytes()) ?? return missing
@@ -250,7 +250,7 @@ priv fn knowledge_sync(req: http.Request, meta: http.RequestMeta, config: Access
 }
 
 priv fn knowledge_write(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    ask: ocknowledge.SyncRequest, row: std.json.Value) -> bool needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    ask: ocknowledge.SyncRequest, row: std.json.Value) -> bool needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let standing = team_sync(config,row)
     let owner = knowledge_owner(config, ask.session)
     let stored = ocknowledge.Metadata.Read { scope:owner.clone(),json:(row.get("metadata") ?? std.json.object().finish()).encode() }

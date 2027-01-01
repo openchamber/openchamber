@@ -91,7 +91,7 @@ priv fn entry(id: str, commit: str, head: str, rec: Record, found: bool) -> Arch
 }
 
 priv fn archive(ctx: Context, target: ocrepo.Checkout, row: ocworktrees.Worktree, b: std.json.Value, book: Book,
-    run: (Command) -> Option<Output>) -> ocrepo.Reply needs { std.sys.Fs, std.sys.Env, ocrepo.Native } fails { Failure } {
+    run: (Command) -> Option<Output>) -> ocrepo.Reply needs { std.os.Libc, std.sys.Fs, std.sys.Env, ocrepo.Native } fails { Failure } {
     let id = archive_id(b)?
     let path = target.root.clone()
     let unsupported_module = Failure { status: 409, code: "WORKTREE_ARCHIVE_SUBMODULE", message: "Worktree submodules require a separate archive" }

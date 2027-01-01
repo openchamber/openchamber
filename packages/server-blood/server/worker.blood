@@ -49,7 +49,8 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
         url_strip(mut req)
         credential_strip(mut req, meta, pages)
         visitor_cookie(mut req, config)
-        if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
+        // The credential helper signs in with its own secret, in the handler.
+        if meta.route_id != 404 && !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
         let remote_wait = node_wait(req) && request_folder(req).starts_with("/nodes/")
         if node_wait(req) && !remote_wait && paired_wait_ended(req,config,pages) { return .Reply(problem(401,"Authentication required")) }
         let result = if meta.route_id >= 310 && meta.route_id <= 313 && !remote_wait {
@@ -66,7 +67,7 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
         } else { http.WorkerHandler.handle(meta, mut req, body) }
         // The change stands even when the client left before its answer.
         if result is .Reply(reply) { request_notices(req, config, pages, reply) }
-        if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
+        if meta.route_id != 404 && !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
         archive_done(pages, meta)
         move result
     }
@@ -392,7 +393,15 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 http.Outcome.Reply(branch_counts(req, meta, config, pages, state))
             }
         }
+        if meta.route_id == 391 {
+            let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
+            provide { std.sys.Env.Fixed(move env) } {
+                return .Reply(git_write(req, meta, config, home, pages, repo))
+            }
+        }
         if git_net_route(meta.route_id) {
+            let own = provide { std.sys.Env.Fixed(scm_env.clone()) } { net_request(req, git_binding_scope(config), pages) }
+            if own is .Some(answer) { return .Reply(answer) }
             // A cancel goes before the operations that have not started. Behind
             // them it would answer only after the next silent peer.
             let cancel = meta.route_id == 399
@@ -407,7 +416,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                     let current = config.clone()
                     if !owner.config_pin.is_empty() { current.git_live.pin = owner.config_pin.clone() }
                     if !config.durable.home.is_empty() && config.git_live.url.is_empty() &&
-                        (meta.route_id == 393 || meta.route_id == 398 || meta.route_id == 399 || meta.route_id == 400 || meta.route_id == 403) {
+                        (git_net_route_id(meta.route_id) == 393 || git_net_route_id(meta.route_id) == 398 || meta.route_id == 399 || meta.route_id == 400 || meta.route_id == 403) {
                         current = git_binding_scope(config)
                     }
                     provide { RepositoryNet(current, meta, pages, scm_env.clone()) } {
@@ -428,7 +437,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 return .Reply(git_write(req, meta, config, home, pages, repo))
             }
         }
-        if git_init_route(meta.route_id) { return git_init(req, meta, config, home, pages) }
         if repo_route(meta.route_id) { return .Reply(repo_request(req, meta, config, home, pages, repo)) }
         if provider_config_route(meta.route_id) {
             return writes.with { mut _guard =>

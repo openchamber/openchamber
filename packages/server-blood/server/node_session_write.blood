@@ -94,7 +94,7 @@ priv fn node_session_admit(req: http.Request, config: Access, fields: http.Clien
 
 // The key can be revoked while the request waits for a worker.
 priv fn node_session_ended(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
     let auth = req.header("authorization") ?? return false
     if !auth.starts_with("Bearer oc_client_") || local_client_token(auth, config, pages) ||
         device_key(auth, config, relayed(req,config)).is_some() { return false }

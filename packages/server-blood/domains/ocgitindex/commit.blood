@@ -1,5 +1,13 @@
 namespace ocgitindex
 
+priv fn truthy(value: std.json.Value) -> bool {
+    if value.is_null() { return false }
+    if value.as_bool() is .Some(flag) { return flag }
+    if value.as_f64() is .Some(number) { return number != 0.0 }
+    if value.as_str() is .Some(text) { return !text.is_empty() }
+    true
+}
+
 priv fn identity(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, scope: str) -> bool needs { ocrepo.Native } fails { Failure } {
     for key in ["user.name", "user.email"] {
         let result = execute(repo, run, ["config", scope.clone(), "--get", key.clone()])?
@@ -73,7 +81,7 @@ priv fn commit(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix: 
     if !identity(repo, run, "--local")? && !identity(repo, run, "--global")? {
         fail .Reject(500, "No Git author is configured. Choose an identity for this repository, or set user.name and user.email on this computer.")
     }
-    let all = field(body, "addAll").as_bool() ?? false
+    let all = truthy(field(body, "addAll"))
     let files = field(body, "files")
     let stage_files = field(body, "stageFiles")
     let temporary = false
@@ -98,8 +106,9 @@ priv fn commit(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix: 
             args = specs(args.clone(), chosen.names)
         }
     }
-    let output = checked(execute(repo, run, args, "", temporary)?)?
-    commit_reply(output)
+    let output = execute(repo, run, args, "", temporary)?
+    if output.code != 0 && !output.err.is_empty() { fail .Reject(500, "${output.out}${output.err}") }
+    commit_reply(output.out)
 }
 
 priv fn commit_reply(output: str) -> ocrepo.Reply {
@@ -110,13 +119,20 @@ priv fn commit_reply(output: str) -> ocrepo.Reply {
     let deletions: u64 = 0
     for line in output.lines() {
         if line.starts_with("[") {
-            // A branch can contain ']' but never a space.
-            let separator = line.find(" ") ?? continue
-            let end = line.find_from("]", separator) ?? 0
+            // simple-git takes the branch token and strips one "(root-commit)".
+            let end = line.find("]") ?? continue
             if end > 1 {
-                let fields = line[1..end].clone().split(" ")
+                let content = line[1..end].clone()
+                let fields = content.clone().split(" ")
                 branch = fields[0].clone()
-                hash = fields[fields.len() - 1].clone()
+                let at = content.clone().find(" (") ?? content.len()
+                let rest = if at < content.len() {
+                    let close = content.clone().find_from(")", at) ?? (content.len() - 1)
+                    content[close + 2..content.len()].clone().trim()
+                } else {
+                    content[branch.len() + 1..content.len()].clone().trim()
+                }
+                hash = rest.clone()
             }
         }
         if line.contains(" changed") {

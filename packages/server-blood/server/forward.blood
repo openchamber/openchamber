@@ -486,7 +486,7 @@ priv fn forward_tree_writing(common_dir: str) -> bool needs { std.os.Libc } {
     busy
 }
 
-priv fn forward_bootstrap_status(config: Access, folder: str) -> ForwardFolderStatus
+priv fn forward_bootstrap_status(config: Access, folder: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ForwardFolderStatus
     needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
     let ready = ForwardFolderStatus { status: "ready", phase: "setup-ready", error: "" }
     if config.profile.path.is_empty() { return ready }
@@ -509,7 +509,7 @@ priv fn forward_bootstrap_status(config: Access, folder: str) -> ForwardFolderSt
             let phase = field_text(row, "phase")
             let error = field_text(row, "error")
             if status == "pending" {
-                if forward_tree_writing(common_dir.clone()) {
+                if pages.with_mutex({ mut p => p.tree_busy.contains(canonical) }) || forward_tree_writing(common_dir.clone()) {
                     return ForwardFolderStatus { status: "pending", phase, error: "" }
                 }
                 return ForwardFolderStatus {
@@ -541,7 +541,7 @@ priv fn forward_wait_worktrees(folders: [str], meta: http.RequestMeta, config: A
         let failure_error = ""
         let all_ready = true
         for folder in folders {
-            let state = forward_bootstrap_status(config, folder)
+            let state = forward_bootstrap_status(config, folder, pages)
             if state.status == "failed" && !failed {
                 failed = true
                 failure_error = state.error

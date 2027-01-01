@@ -260,7 +260,7 @@ priv fn notice_owner(session: std.json.Value, parent: bool = false) -> str {
 }
 
 // A workflow agent's parent is its run, not the chat that started it.
-priv fn notice_working(config: Access, id: str, active: std.json.Value) -> bool needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn notice_working(config: Access, id: str, active: std.json.Value) -> bool needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Object { keys, .. } = active else { return false }
     let until = std.sys.Clock.now() + 2000000000
     for i in 0..keys.len() {
@@ -286,7 +286,7 @@ priv fn notice_working(config: Access, id: str, active: std.json.Value) -> bool 
 
 // A turn that ended to wait for its own subagents is not finished. With `since`,
 // neither is one that waits for a command it started less than half an hour ago.
-priv fn notice_paused(config: Access, id: str, since: u64 = std.u64.MAX) -> bool needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn notice_paused(config: Access, id: str, since: u64 = std.u64.MAX) -> bool needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let active = queue_read(config,"/api/session/active",2000) ?? std.json.Value.Null
     if !active.is_object() { active = .Null }
     let jobs = queue_read(config,"/api/experimental/job?sessionID=$id&descendants=true&status=running",2000) ?? .Null
@@ -472,7 +472,7 @@ priv fn notice_clear(config: Access, wanted: Vec<PushTag>, queue: std.sync.Share
 }
 
 priv fn notice_after(config: Access, job: PushJob, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
+    needs { ocrepo.Native, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
     if job.kind == "settled" {
         let .Some(notice) = job.notice else { return }
         notice_clear(config,[PushTag { tag: notice.tag.clone(), nid: 0, phone: 0, cause: notice.cause.clone() }],queue)
@@ -500,7 +500,7 @@ priv fn notice_tag_session(row: PushTag) -> str {
 // Viewing a chat also clears its subagents' notices, and those of sessions
 // that no longer exist.
 priv fn notice_descendants(config: Access, id: str) -> Vec<PushTag>
-    needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { ocrepo.Native, PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let dir = push_lock(config)
     if dir < 0 { return [] }
     let doc = push_load(dir,false) ?? std.json.Value.Null

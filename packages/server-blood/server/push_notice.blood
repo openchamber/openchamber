@@ -92,7 +92,7 @@ priv fn notice_cut(text: str) -> str {
 }
 
 priv fn push_plugin(config: Access, job: PushJob, clients: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocuisecret.Native, ocpairing.Native } {
+    needs { ocrepo.Native, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocuisecret.Native, ocpairing.Native } {
     let .Some(notice) = job.notice else { return }
     let session = if work_id(notice.session) { queue_target(config,notice.session) } else { Option<std.json.Value>.None }
     let dir = push_lock(config)

@@ -103,7 +103,7 @@ priv fn contributor_pin(config: Access, index: ContributorIndex, common: str, ad
     if directory(admin).is_empty() || directory(common).is_empty() ||
         (admin != common && (std.path.parent(admin) ?? "") != "$common/worktrees") { return .None }
     let info = std.os.lstat(admin) ?? return .None
-    let repository = contributor_repository(common,config.profile.path) ?? return .None
+    let repository = contributor_repository(common,config.profile.path,false) ?? return .None
     contributor_match(index,repository,admin,std.sys.stat_dev(info),std.sys.stat_ino(info))
 }
 
@@ -167,7 +167,7 @@ priv fn contributor_listing(config: Access, move listing: ocworktrees.Listing)
     if index.records.is_empty() || listing.rows.is_empty() { return .Some(move listing) }
     let common = listing.rows[0].admin.clone()
     if directory(common).is_empty() { return .None }
-    let repository = contributor_repository(common,config.profile.path) ?? return .None
+    let repository = contributor_repository(common,config.profile.path,false) ?? return .None
     let result = ocworktrees.Listing { rows: [] }
     for row in listing.rows {
         if directory(row.admin).is_empty() ||
@@ -178,7 +178,7 @@ priv fn contributor_listing(config: Access, move listing: ocworktrees.Listing)
         if pin.revision > 0 { item.contributor_revision = .Some(pin.revision) }
         result.rows.push(move item)
     }
-    if contributor_repository(common,config.profile.path) != .Some(repository.clone()) { return .None }
+    if contributor_repository(common,config.profile.path,false) != .Some(repository.clone()) { return .None }
     .Some(result)
 }
 

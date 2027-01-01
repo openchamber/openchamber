@@ -26,7 +26,7 @@ priv fn remote_status(name: str, answer: http.TestRes, wanted: u16, mut wrong: u
 
 test "the desktop window opens a machine it did not start, with that machine's own login only" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
+    provide { ocrepo.Native, tls.Unaudited, AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-remote")? }

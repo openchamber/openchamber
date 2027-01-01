@@ -647,6 +647,74 @@ int ocrepo_identity(request *r,const char *global) {
     return rc==GIT_ITEROVER;
 }
 
+#ifndef _WIN32
+// libgit2 keeps an empty section header after its last entry is deleted.
+// Git removes it; drop sections that hold no entries.
+static int prune_empty_sections(const char *path) {
+    struct stat st;
+    int fd=open(path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if (fd<0 || fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size<=0 || st.st_size>1048576) {
+        if (fd>=0) close(fd);
+        return 0;
+    }
+    size_t n=(size_t)st.st_size, got=0;
+    char *src=malloc(n+1), *dst=malloc(n+1);
+    if (!src || !dst) { free(src); free(dst); close(fd); return 0; }
+    while (got<n) {
+        ssize_t k=read(fd,src+got,n-got);
+        if (k<=0) break;
+        got+=(size_t)k;
+    }
+    close(fd);
+    if (got!=n) { free(src); free(dst); return 0; }
+    src[n]=0;
+    size_t out=0, pos=0, pending=0;
+    int in_section=0, has_key=0;
+    while (pos<n) {
+        size_t end=pos;
+        while (end<n && src[end]!='\n') end++;
+        if (end<n) end++;
+        size_t t=pos;
+        while (t<end && (src[t]==' ' || src[t]=='\t')) t++;
+        int header=t<end && src[t]=='[';
+        if (header) {
+            if (in_section && !has_key) out=pending;
+            pending=out;
+            in_section=1;
+            has_key=0;
+        } else if (in_section) {
+            int blank=1;
+            for (size_t i=pos;i<end;i++) {
+                char c=src[i];
+                if (c!=' ' && c!='\t' && c!='\r' && c!='\n') { blank=0; break; }
+            }
+            if (!blank && src[t]!='#' && src[t]!=';') has_key=1;
+        }
+        memcpy(dst+out,src+pos,end-pos);
+        out+=end-pos;
+        pos=end;
+    }
+    if (in_section && !has_key) out=pending;
+    char temp[4200];
+    if (snprintf(temp,sizeof temp,"%s.ocprune.%ld",path,(long)getpid())>=(int)sizeof temp) {
+        free(src); free(dst); return 0;
+    }
+    int w=open(temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+    if (w<0) { free(src); free(dst); return 0; }
+    int good=!(fchmod(w,st.st_mode & 0777));
+    size_t done=0;
+    while (good && done<out) {
+        ssize_t wr=write(w,dst+done,out-done);
+        if (wr<=0) { good=0; break; }
+        done+=(size_t)wr;
+    }
+    good = good && done==out && !fsync(w);
+    if (close(w) || !good || rename(temp,path)) { unlink(temp); good=0; }
+    free(src); free(dst);
+    return good;
+}
+#endif
+
 int ocrepo_set(request *r,const char *root,const char *name,const char *email,const char *key) {
     char path[4096];
     if (!config_path(r,path,sizeof path)) return 0;
@@ -654,8 +722,8 @@ int ocrepo_set(request *r,const char *root,const char *name,const char *email,co
     git_transaction *tx=NULL;
     if (git_config_open_ondisk(&config,path)) return 0;
     int ok=!git_config_lock(&tx,config);
-    const char *keys[]={"user.name","user.email","user.signingkey","commit.gpgsign","gpg.format"};
-    const char *values[]={name,email,key,"true","ssh"};
+    const char *keys[]={"user.name","user.email","gpg.format","user.signingkey","commit.gpgsign"};
+    const char *values[]={name,email,"ssh",key,"true"};
     for (int i=0;ok && i<5;i++) {
         if (!*name) {
             int rc=git_config_delete_multivar(config,keys[i],".*");
@@ -669,6 +737,9 @@ int ocrepo_set(request *r,const char *root,const char *name,const char *email,co
     ocrepo_free(check);
     git_transaction_free(tx);
     git_config_free(config);
+#ifndef _WIN32
+    if (ok && !*name) ok=prune_empty_sections(path);
+#endif
     return ok;
 }
 

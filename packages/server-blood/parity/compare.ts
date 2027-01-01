@@ -27,14 +27,14 @@ const near = (value: number) => Math.abs(value - Date.now()) < 86_400_000;
 // - events: the diagnostic journal holds each server's own request history and timing;
 // - signature: ECDSA signs the same message differently every time;
 // - single-use tokens, secrets, challenges, request ids, random client/pairing ids and pairing fingerprints.
-const calm = (value: Json, own: Server): Json => {
+export const calm = (value: Json, own: Server): Json => {
   // A port of this stand differs between its servers, like the server URL did in strings.
   if (typeof value === 'number') return near(value) ? '<now ms>' : near(value * 1000) ? '<now s>' : value;
   if (typeof value === 'string') {
     if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) && near(Date.parse(value))) return '<now iso>';
     // Rate-limit headers and dates in seconds move with the clock.
     if (/^\d{10}$/.test(value) && near(Number(value) * 1000)) return '<now s>';
-    return value.replaceAll(own.url, '<server>').replaceAll(new URL(own.url).port, '<port>').replaceAll(/run\/instances\/\d+-[0-9a-f-]{36}/g, 'run/instances/<id>').replaceAll(/linux:[0-9a-f-]{36}:\d+/g, 'linux:<process>').replaceAll(/damaged-\d{4}-[\dTZ-]+/g, 'damaged-<now>')
+    return value.replaceAll(own.url, '<server>').replace(new RegExp(`(?<![0-9a-f])${new URL(own.url).port}(?![0-9a-f])`, 'g'), '<port>').replaceAll(/run\/instances\/\d+-[0-9a-f-]{36}/g, 'run/instances/<id>').replaceAll(/linux:[0-9a-f-]{36}:\d+/g, 'linux:<process>').replaceAll(/damaged-\d{4}-[\dTZ-]+/g, 'damaged-<now>')
       .replaceAll(/pair_[0-9a-f]{24}/g, '<pairing id>').replaceAll(/\b[0-9a-f]{24}\b/g, '<client id>');
   }
   if (Array.isArray(value)) return value.map((item) => calm(item, own));
@@ -54,13 +54,13 @@ const calm = (value: Json, own: Server): Json => {
       : calm(item, own)]));
   return value;
 };
-const parse = (text: string): { value: Json; text: boolean } => {
+export const parse = (text: string): { value: Json; text: boolean } => {
   try { return { value: JSON.parse(text), text: false }; } catch { return { value: text, text: true }; }
 };
-const kind = (value: Json | undefined) => (value === undefined ? 'nothing' : value === null ? 'null' : Array.isArray(value) ? 'list' : typeof value);
-const brief = (value: Json | undefined) => { const text = value === undefined ? 'nothing' : JSON.stringify(value); return text.length > 160 ? `${text.slice(0, 160)}…` : text; };
+export const kind = (value: Json | undefined) => (value === undefined ? 'nothing' : value === null ? 'null' : Array.isArray(value) ? 'list' : typeof value);
+export const brief = (value: Json | undefined) => { const text = value === undefined ? 'nothing' : JSON.stringify(value); return text.length > 160 && !process.env.PARITY_FULL ? `${text.slice(0, 160)}…` : text; };
 
-const form = (reply: Reply) => (!reply.text ? 'JSON' : /^<!doctype/i.test(String(reply.body)) ? 'a page' : 'plain text');
+export const form = (reply: Reply) => (!reply.text ? 'JSON' : /^<!doctype/i.test(String(reply.body)) ? 'a page' : 'plain text');
 
 export function differences(where: string, old: Json | undefined, now: Json | undefined, out: Diff[] = [], at = '', key = ''): Diff[] {
   if (old === now) return out;
@@ -78,7 +78,7 @@ export function differences(where: string, old: Json | undefined, now: Json | un
   return out;
 }
 
-const walk = (root: string, at = '', out = new Map<string, string>()) => {
+export const walk = (root: string, at = '', out = new Map<string, string>()) => {
   let entries;
   try { entries = readdirSync(path.join(root, at), { withFileTypes: true }); } catch { return out; }
   for (const entry of entries) {

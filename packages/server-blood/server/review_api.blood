@@ -267,7 +267,7 @@ priv fn review_current(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 
 priv fn review_ready(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, probe: ocgoals.ReviewProbe) -> ocgoals.ReviewRead
-    needs { std.sys.Fs, std.os.Libc, http.Client } {
+    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client } {
     let pair = probe.pair
     if !review_current(config, pages, reviews, probe) || !review_link(config, pair.original, pair.reviewer, false, true) ||
         !review_current(config, pages, reviews, probe) || !review_link(config, pair.reviewer, pair.original, true, true) ||
@@ -294,7 +294,7 @@ priv fn review_ready(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
 
 priv fn review_post(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, probe: ocgoals.ReviewProbe,
-    message: ocgoals.ReviewMessage, context: bool) -> u16 needs { std.sys.Fs, std.os.Libc, http.Client } {
+    message: ocgoals.ReviewMessage, context: bool) -> u16 needs { ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client } {
     if !(review_ready(config, pages, reviews, probe) is .Idle(_)) || !review_current(config, pages, reviews, probe) { return 0 }
     let route = if context { "synthetic" } else { "prompt" }
     let extra = if context { ",\"resume\":false" } else { "" }
@@ -304,7 +304,7 @@ priv fn review_post(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 }
 
 priv fn review_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Random } {
+    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Random } {
     if !review_enabled(config) { return }
     let probe = reviews.with_mutex { mut owner => review_step(config, pages, queue, mut owner) }
     let .Some(job) = probe else { return }

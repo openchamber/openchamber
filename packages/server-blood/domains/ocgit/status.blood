@@ -18,7 +18,7 @@ priv fn non_repository(op: Read) -> Response {
     let body = match op {
         .Check => r#"{"isGitRepository":false}"#,
         .Top(directory) => "{\"root\":${std.json.encode(directory)}}",
-        .Branches(_) => return Response { code: 500, body: r#"{"error":"fatal: not a git repository (or any of the parent directories): .git\n"}"# },
+        .Branches(_) => return Response { code: 500, body: "{\"error\":\"fatal: not a git repository (or any parent up to mount point /)\\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\\n\"}" },
         .Batch(_) => "{\"isGitRepository\":false,\"status\":$empty}",
         .Status(_) => "{\"isGitRepository\":false,${empty[1..empty.len()]}",
     }
@@ -30,8 +30,9 @@ pub fn non_repository_status() -> Response {
 }
 
 /// The caller authorizes the canonical working tree root before invoking this read.
-pub fn status(directory: str, light: bool) -> Response needs { std.sys.Fs, std.sys.Env } {
-    read_root(directory, .Status(light))
+/// `admin` replaces the Git folder of the checkout: a copy whose index can be read here.
+pub fn status(directory: str, light: bool, admin: str = "") -> Response needs { std.sys.Fs, std.sys.Env } {
+    read_root(directory, .Status(light), admin)
 }
 
 pub fn check(root: str) -> Response needs { std.sys.Fs, std.sys.Env } {
@@ -63,16 +64,20 @@ priv fn without_files(repo: git.Repo) -> bool needs { std.sys.Fs } {
     }
 }
 
-priv fn read_root(directory: str, op: Read) -> Response needs { std.sys.Fs, std.sys.Env } {
+priv fn read_root(directory: str, op: Read, admin: str = "") -> Response needs { std.sys.Fs, std.sys.Env } {
     if !ocdirlock.absolute(directory) {
         return Response { code: 400, body: r#"{"error":"Invalid repository root"}"# }
     }
     let result: Result<str, str> = try {
-        if directory.ends_with("/") || directory == home() { return non_repository(op) }
-        let nested = std.sys.Fs.exists(std.path.join(directory, ".git"))?
-        // A bare clone and a .git folder are repositories themselves.
-        let repo = if nested { git.discover(directory)? } else { git.open_bare(directory)? }
-        if (nested && ocdirlock.wire(repo.root) != directory) || !std.sys.Fs.exists(std.path.join(repo.common_dir, "objects"))? ||
+        let dir = if directory.len > 1 && directory.ends_with("/") { directory[0..directory.len() - 1].clone() } else { directory.clone() }
+        if dir == home() { return non_repository(op) }
+        let nested = std.sys.Fs.exists(std.path.join(dir, ".git"))?
+        // A bare clone and a .git folder are repositories themselves; a subfolder discovers its parent.
+        let repo = if nested { git.discover(dir)? } else {
+            let opened: Option<git.Repo> = try git.open_bare(dir)
+            if opened is .Some(found) { found } else { git.discover(dir)? }
+        }
+        if (nested && ocdirlock.wire(repo.root) != dir) || !std.sys.Fs.exists(std.path.join(repo.common_dir, "objects"))? ||
             !std.sys.Fs.exists(std.path.join(repo.common_dir, "refs"))? {
             return non_repository(op)
         }
@@ -85,13 +90,18 @@ priv fn read_root(directory: str, op: Read) -> Response needs { std.sys.Fs, std.
         if head.target is .Symbolic { target } {
             if !target.starts_with("refs/") { return non_repository(op) }
         }
+        if op is .Branches(_) && without_files(repo) {
+            return Response { code: 500, body: "{\"error\":\"fatal: this operation must be run in a work tree\\n\"}" }
+        }
         let readable = !(op is .Status(_) || op is .Batch(_) || op is .Top(_))
         if !readable && without_files(repo) { return refused(op, NO_WORKTREE) }
+        if !admin.is_empty() { repo.git_dir = admin.clone() }
         let body = match op {
             .Check => r#"{"isGitRepository":true}"#,
             .Top(path) => {
-                let prefix = if path == directory { "" } else { path[directory.len() + 1..path.len()].clone() }
-                "{\"root\":${std.json.encode(directory)},\"prefix\":${std.json.encode(prefix)}}"
+                let top = ocdirlock.wire(repo.root)
+                let prefix = if path == top { "" } else if path.starts_with("${top}/") { path[top.len() + 1..path.len()].clone() } else { "" }
+                "{\"root\":${std.json.encode(top)},\"prefix\":${std.json.encode(prefix)}}"
             },
             .Branches(heads) => branch_list(repo, heads)?,
             .Status(light) => snapshot(repo, light)?,
@@ -164,6 +174,11 @@ priv fn operations(repo: git.Repo, mut w: std.json.Writer) needs { std.sys.Fs } 
 
 priv fn snapshot(repo: git.Repo, light: bool) -> str needs { std.sys.Fs } fails { git.Error, std.sys.IoError, git.index.Error } {
     let entries = git.status.status(repo, git.status.Options.default())?
+    let modules = entries.is_empty() && std.sys.Fs.exists(std.path.join(repo.root, ".gitmodules"))?
+    let ix = if entries.is_empty() && !modules { git.index.Index.empty() } else {
+        git.index.read_with(repo.git_dir, git.index.Options.all_with_oids())?
+    }
+    submodules(repo, ix, mut entries)
     let head = git.refs.resolve_head(repo)?
     let current = git.refs.head_branch(repo)? ?? "HEAD"
     let store = git.object.Store.open(repo)?
@@ -171,10 +186,11 @@ priv fn snapshot(repo: git.Repo, light: bool) -> str needs { std.sys.Fs } fails 
     w.begin_object()
     w.field_str("current", current)
     w.field_bool("unborn", head.is_none())
+    if head is .Some(id) { w.field_str("headCommit", id.to_hex()) } else { w.field_null("headCommit") }
     w.field_bool("isClean", entries.is_empty())
     operations(repo, mut w)
     tracking_status(repo, current, head, light, mut store, mut w)?
-    changes(repo, entries, head, light, mut store, mut w)?
+    changes(repo, ix, entries, head, light, mut store, mut w)?
     w.end_object()
     std.json.Writer.finish(move w)
 }

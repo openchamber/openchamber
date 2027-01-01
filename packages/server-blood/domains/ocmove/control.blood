@@ -123,7 +123,7 @@ priv fn creation_input(req: Request, start: str, preview: bool) -> std.json.Valu
 }
 
 priv fn intent(scope: Scope, req: Request, run: (octree.Command) -> Option<octree.Output>) -> Record
-    needs { std.sys.Fs, std.sys.Env, std.sys.Random, ocrepo.Native } fails { Failure } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Random, ocrepo.Native } fails { Failure } {
     let start = if req.start.is_empty() { scope.default_ref.clone() } else { req.start.clone() }
     let ctx = scope.tree.clone()
     ctx.generated = []
@@ -171,7 +171,7 @@ priv fn binding(rec: Record) -> Binding needs { std.sys.Fs, ocrepo.Native } fail
 }
 
 priv fn establish(scope: Scope, rec: Record, run: (octree.Command) -> Option<octree.Output>) -> Record
-    needs { std.sys.Fs, std.sys.Env, ocrepo.Native } fails { Failure } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, ocrepo.Native } fails { Failure } {
     if git(rec.root,["rev-parse","HEAD"],false,"",run)?.trim() != rec.source_head ||
         git(rec.root,["rev-parse","--symbolic-full-name","HEAD"],false,"",run)?.trim() != rec.source_ref { fail conflict() }
     if !(std.sys.Fs.exists(rec.target) ?? fail problem()) {
@@ -191,7 +191,7 @@ priv fn establish(scope: Scope, rec: Record, run: (octree.Command) -> Option<oct
 }
 
 priv fn ready(scope: Scope, rec: Record, run: (octree.Command) -> Option<octree.Output>)
-    needs { std.sys.Fs, std.sys.Env, ocrepo.Native } fails { Failure } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, ocrepo.Native } fails { Failure } {
     if rec.root != scope.source.root || rec.admin != scope.source.git_dir || rec.source != scope.directory ||
         rec.target != "${scope.tree.worktree_root}/${rec.name}" { fail denied() }
     let proof = binding(rec)?
@@ -230,7 +230,7 @@ priv fn receipt(scope: Scope, rec: Record) -> std.json.Value {
 }
 
 priv fn transfer(scope: Scope, call: occaller.Call, run: (octree.Command) -> Option<octree.Output>) -> std.json.Value
-    needs { std.sys.Fs, std.sys.Env, std.sys.Random, ocrepo.Native } fails { Failure } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Random, ocrepo.Native } fails { Failure } {
     let req = request(scope,call)?
     if !ocdirlock.accepted(scope.journal) || scope.journal == scope.tree.journal || scope.source.common_dir != req.common ||
         scope.journal == "${scope.tree.journal}.pending" || scope.tree.journal == "${scope.journal}.pending" ||
@@ -335,7 +335,7 @@ priv fn cleanup(rec: Record, run: (octree.Command) -> Option<octree.Output>) fai
 // Only the host can authenticate an interrupted agent operation. Never enter
 // transfer here: no creation, copying or location write is legal on startup.
 pub fn recover(scope: Scope, raw: str, run: (octree.Command) -> Option<octree.Output>) -> Option<std.json.Value>
-    needs { std.sys.Fs, std.sys.Env, ocrepo.Native } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, ocrepo.Native } {
     let rec = std.json.decode<Record>(raw) ?? return .None
     let req = rec.request
     if (rec.phase != "relocate" && rec.phase != "done") || rec.directory != rec.target || req.session != scope.session ||
@@ -358,7 +358,7 @@ pub fn recover(scope: Scope, raw: str, run: (octree.Command) -> Option<octree.Ou
 }
 
 pub fn apply(scope: Scope, call: occaller.Call, run: (octree.Command) -> Option<octree.Output>) -> occaller.Outcome
-    needs { std.sys.Fs, std.sys.Env, std.sys.Random, ocrepo.Native } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Random, ocrepo.Native } {
     try { occaller.Outcome.Success(transfer(scope,call,run)?) } catch {
         Failure { status, message } => .Error(occaller.Failure { status, message })
     }

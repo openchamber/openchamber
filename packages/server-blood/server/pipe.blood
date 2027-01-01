@@ -31,6 +31,16 @@ priv struct Pages {
     priv label_key: Vec<u8> = [],
     priv notice_window: NoticeWindow = NoticeWindow {},
     priv tree_releasing: bool = false,
+    // New worktrees still waiting for their files, and the folders being set up.
+    priv tree_jobs: Vec<TreeJob> = [],
+    priv tree_busy: Vec<str> = [],
+    // Failed checkouts looked at lately: the failure, and when to look again.
+    priv tree_checked: Map<str,(u64, u64)> = Map.new(),
+    // Network operations that run with the person's own Git, see net_run.blood.
+    priv net_ops: Map<str,NetOp> = Map.new(),
+    priv net_fresh: Map<str,NetFresh> = Map.new(),
+    priv net_flights: Set<str> = Set.new(),
+    priv net_recovered: bool = false,
     priv session_folders: Map<str, ForwardFolder> = Map.new(),
     priv forward_waiting: u64 = 0,
     priv forward_conns: Map<u64, ForwardConn> = Map.new(),

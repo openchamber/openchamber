@@ -17,7 +17,7 @@ priv fn mail_jobs(jobs:std.json.Value) -> std.json.Value {
 }
 
 priv fn mail_activity(config:Access,id:str) -> Option<std.json.Value>
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
     let jobs = mail_jobs(queue_read(config,"/api/experimental/job?sessionID=$id&descendants=true&status=running")?)
     if !jobs.is_array() { return .None }
     let active = dispatch_active(config)?.get_view(id).is_some()

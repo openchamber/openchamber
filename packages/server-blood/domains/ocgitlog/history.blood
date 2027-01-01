@@ -90,8 +90,13 @@ priv fn start(reader: std.ffi.MutPtr<u8>, options: Options, head: str) -> bool n
     if options.to.is_empty() {
         if head.is_empty() { return false }
         if !push(reader, "HEAD", false)? { fail .Read }
-    } else if !push(reader, options.to, false)? {
-        fail .RevisionNotFound(options.to.clone())
+    } else {
+        let unborn = text(reader, 14)?
+        let short = unborn.replace("refs/heads/", "")
+        if !unborn.is_empty() && (options.to == "HEAD" || options.to == unborn || options.to == short) { return false }
+        if !push(reader, options.to, false)? {
+            fail .RevisionNotFound(options.to.clone())
+        }
     }
     let base = options.from.trim()
     if base.is_empty() && options.file.is_empty() && !options.to.is_empty() && !options.to.split("/").contains("..") {

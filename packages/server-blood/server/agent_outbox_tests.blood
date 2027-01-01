@@ -31,13 +31,13 @@ priv fn remote_entries(config: Access) -> std.json.Value needs { std.sys.Fs,std.
     queue_value(std.json.Value.parse(return_body(outbox_list(config,RETURN_HUB,"",true,true))) ?? .Null,"entries")
 }
 
-priv fn remote_run(config: Access, stub: http.ClientStubConfig) needs { std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
+priv fn remote_run(config: Access, stub: http.ClientStubConfig) needs { ocrepo.Native, std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
     let watch = RemoteWatch {}
     provide { ReturnGate,http.Client.Stub(stub.clone()) } { remote_pass(config,mut watch) }
 }
 
 test "a finished remote turn enters its hub's outbox once, even if the journal lost the acknowledgement" {
-    provide { std.sys.Host,std.os.Libc } {
+    provide { ocrepo.Native, std.sys.Host,std.os.Libc } {
         return_pair() { _hub,node =>
             let work = RemoteWork { owner:ocdispatch.Remote { hub:RETURN_HUB.clone(),label:"Desk",session:"ses_parent" } }
             assert(remote_start(node,work))
@@ -65,7 +65,7 @@ test "a finished remote turn enters its hub's outbox once, even if the journal l
 }
 
 test "a requested single answer ends its follower and an owned child keeps reporting" {
-    provide { std.sys.Host,std.os.Libc } {
+    provide { ocrepo.Native, std.sys.Host,std.os.Libc } {
         return_pair() { _hub,node =>
             let work = RemoteWork { owner:ocdispatch.Remote { hub:RETURN_HUB.clone(),label:"",session:"ses_parent" },own:false }
             assert(remote_start(node,work))
@@ -77,7 +77,7 @@ test "a requested single answer ends its follower and an owned child keeps repor
 }
 
 test "a child taken over or deleted on its machine sends one last notice, and an unreadable one sends none" {
-    provide { std.sys.Host,std.os.Libc } {
+    provide { ocrepo.Native, std.sys.Host,std.os.Libc } {
         for (status,taken) in [(200u16,true),(404,false)] {
             return_pair() { _hub,node =>
                 let work = RemoteWork { owner:ocdispatch.Remote { hub:RETURN_HUB.clone(),label:"",session:"ses_parent" } }
