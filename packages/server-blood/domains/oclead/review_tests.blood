@@ -1,0 +1,68 @@
+namespace oclead
+
+priv fn review_story() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("lead")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    review_toggle(db,"ses_lead",true,1000)?
+    assert(review_due(db)?.is_empty())
+    db.run("UPDATE lead_strategy SET elapsed=?",[.Integer(10800000)])?
+    let due = review_due(db)?
+    assert(due.len() == 1 && due[0] == ("ses_lead",false))
+    assert(review_no_brief(db,"ses_lead")?)
+    assert(!review_no_brief(db,"ses_lead")?)
+    review_started(db,"ses_lead",0)?
+    let plan = review_state(db,"ses_lead",0)?
+    assert(plan.left == REVIEW_MS && plan.reason == "")
+    let state = parsed(r#"{"result":{"recommendations":[{"kind":"method","evidenceIds":["board:1"]}]},"ids":["board:1"],"sources":[{"id":"board:1","kind":"board"}],"until":2000}"#)
+    let advice = review_finished(db,"ses_lead","msg_1",3000,"p/m","",state)?
+    assert(review_due(db)?.len() == 1)
+    let (message,review,text) = review_letter(review_renamed(db,"ses_lead",advice,"msg_2")?) ?? ("","","")
+    assert(message == "msg_2" && review == "msg_1" && text == advice)
+    review_delivered(db,"ses_lead",advice)?
+    assert(review_due(db)?.is_empty())
+    assert(review_finished(db,"ses_lead","msg_3",4000,"p/m","",state)? == "")
+    review_failed(db,"ses_lead","failed",true)?
+    assert(review_state(db,"ses_lead",0)?.reason == "no-response")
+    review_toggle(db,"ses_lead",false,5000)?
+    let off = review_state(db,"ses_lead",0)?
+    assert(!off.enabled && off.error == "" && off.reason == "" && off.advice == "")
+}
+
+test "a review asks, saves its advice and is not repeated" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try review_story()
+        assert(result.is_some())
+    }
+}
+
+priv fn direction_story() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("lead")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    let record = parsed(r#"{"id":"api","title":"API","line":"","results":[],"assignmentIds":["msg_a"],"reportIds":[],"sessionIds":["ses_a"],"poolIds":[],"updatedAt":5,"closedAt":null}"#)
+    db.run("INSERT INTO lead_directions VALUES('ses_lead','api',?)",[.Text(record.encode())])?
+    db.run("INSERT INTO lead_assignments(owner,id,member,sent) VALUES('ses_lead','msg_a','ses_a',100)",[])?
+    db.run("INSERT INTO lead_intervals VALUES('ses_lead','ses_a',100,300),('ses_lead','ses_sub',200,400)",[])?
+    db.run("INSERT INTO lead_facts(owner,id,body) VALUES('ses_lead','msg_r',?)",[.Text(r#"{"id":"msg_r","at":410,"source":"session","state":"done","text":"ok","sessionId":"ses_a","assignment":{"id":"msg_a","started":100,"ended":400,"tokens":30,"cost":0.5}}"#)])?
+    let sight = parsed(r#"{"complete":true,"sessions":[{"id":"ses_lead","parentID":"","tokens":10,"cost":1},{"id":"ses_a","parentID":"ses_lead","title":"A","created":50,"tokens":99,"cost":9},{"id":"ses_sub","parentID":"ses_a","created":150,"idle":390,"tokens":7,"cost":0},{"id":"ses_other","parentID":"ses_x","tokens":1000}]}"#)
+    let (rows,stats) = direction_view(db,"ses_lead",.Null,parsed("[]"),sight,700,true,"",1000)?
+    assert(rows.len() == 1)
+    let own = field(rows[0],"stats")
+    assert(count(own,"activeMs") == 300)
+    assert(count(own,"tokens") == 37)
+    assert(count(own,"agents") == 2)
+    assert(count(stats,"tokens") == 116)
+    assert(count(stats,"agents") == 2 && count(stats,"activeMs") == 700)
+    let (full,_) = direction_view(db,"ses_lead",.Null,parsed("[]"),sight,700,false,"api",1000)?
+    assert(field(full[0],"evidence").len() == 1)
+}
+
+test "a direction counts its worker, the subagent under it and overlapping time once" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try direction_story()
+        assert(result.is_some())
+    }
+}

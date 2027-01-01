@@ -1,0 +1,618 @@
+namespace oclead
+
+// What each direction of a lead cost: who worked on it, how long and for how
+// much. Everything is counted anew from the saved history for each answer.
+
+priv struct Usage {
+    tokens: Option<u64> = .None,
+    cost: Option<f64> = .None,
+    cache: Option<u64> = .None,
+}
+
+priv struct Worker {
+    key: str,
+    session: str,
+    title: std.json.Value = .Null,
+    machine: std.json.Value = .Null,
+    parent: str,
+    pool: str = "",
+    born: u64 = 0,
+    idle: u64 = 0,
+    settled: bool = false,
+    usage: Usage = Usage {},
+}
+
+priv struct Interval {
+    member: str,
+    started: u64,
+    ended: u64,
+    running: bool = false,
+}
+
+// One assignment a lead sent, with what was measured when the member reported.
+priv struct Sent {
+    id: str,
+    member: str,
+    direction: str,
+    sent: u64,
+    superseded: bool,
+}
+
+priv struct Measured {
+    started: u64,
+    ended: u64,
+    waiting: bool,
+    usage: Usage,
+}
+
+priv struct Waiting { since: u64, children: Vec<str> }
+
+// Everything about one lead the directions are counted from.
+priv struct Crew {
+    workers: Vec<Worker> = [],
+    at: Map<str,u64> = Map.new(),
+    children: Map<str,Vec<u64>> = Map.new(),
+    lead: Option<Usage> = .None,
+    closed: Set<str> = Set.new(),
+    live: Map<str,u64> = Map.new(),
+    continuing: Map<str,str> = Map.new(),
+    complete: bool = false,
+    intervals: Map<str,Vec<Interval>> = Map.new(),
+    sent: Vec<Sent> = [],
+    latest: Map<str,str> = Map.new(),
+    measured: Map<str,Vec<Measured>> = Map.new(),
+    now: u64 = 0,
+}
+
+priv fn money(v: std.json.Value) -> Option<f64> {
+    let n = v.as_f64() ?? return .None
+    if n < 0.0 { .None } else { .Some(n) }
+}
+
+priv fn usage_of(v: std.json.Value, cache: str) -> Usage {
+    Usage { tokens:field(v,"tokens").as_u64(),cost:money(field(v,"cost")),cache:field(v,cache).as_u64() }
+}
+
+priv fn cell_text(row: Vec<ocorchestrator.Value>, at: u64) -> str {
+    if row.get_view(at) is .Some(.Text(value)) { value.clone() } else { "" }
+}
+
+priv fn cell_count(row: Vec<ocorchestrator.Value>, at: u64) -> u64 {
+    match row.get_view(at) {
+        .Some(.Integer(n)) => if n > 0 { n.to_u64() } else { 0 },
+        .Some(.Real(n)) => if n > 0.0 { n.to_u64() } else { 0 },
+        _ => 0,
+    }
+}
+
+priv fn Crew.attach(mut c: Crew, owner: str, w: Worker) {
+    if w.key == owner || c.at.contains(w.key) { return }
+    let n = c.workers.len()
+    c.at.insert(w.key.clone(),n)
+    let list = c.children.lookup(w.parent) ?? []
+    list.push(n)
+    c.children.insert(w.parent.clone(),list)
+    c.workers.push(w.clone())
+}
+
+priv fn Crew.worker(c: Crew, key: str) -> Option<Worker> {
+    let n = c.at.lookup(key)?
+    .Some(c.workers[n].clone())
+}
+
+// The given keys and everyone under them, nearest first.
+priv fn Crew.under(c: Crew, roots: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for key in roots { if seen.insert(key.clone()) { out.push(key.clone()) } }
+    let i: u64 = 0
+    while i < out.len() {
+        for n in c.children.lookup(out[i]) ?? [] {
+            let key = c.workers[n].key.clone()
+            if seen.insert(key.clone()) { out.push(key) }
+        }
+        i += 1
+    }
+    out
+}
+
+// `input` carries what the server sees now: the sessions under the lead with
+// their usage, the chats it opened on other computers and who works.
+priv fn crew(db: ocorchestrator.Db, owner: str, input: std.json.Value, now: u64) -> Crew
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let c = Crew { now,complete:flag(input,"complete") }
+    for row in rows(field(input,"sessions")) {
+        let id = text(row,"id")
+        if id == owner { c.lead = .Some(usage_of(row,"cacheReadTokens")); continue }
+        if text(row,"parentID") == "" { continue }
+        let title = text(row,"title")
+        c.attach(owner,Worker { key:id.clone(),session:id,title:if title == "" { .Null } else { .Str(title) },parent:text(row,"parentID"),
+            pool:text(row,"poolId"),born:count(row,"created"),idle:count(row,"idle"),settled:flag(row,"archived"),usage:usage_of(row,"cacheReadTokens") })
+    }
+    for row in db.all("SELECT json_object('member',member,'session',session,'parent',parent,'machine',machine,'title',title,'pool',pool,'settled',settled,'tokens',tokens,'cost',cost,'born',born) FROM lead_workers WHERE owner=?",[.Text(owner.clone())])? {
+        let v = parsed(string_cell(row,0)?)
+        c.attach(owner,Worker { key:text(v,"member"),session:text(v,"session"),title:field(v,"title"),machine:field(v,"machine"),parent:text(v,"parent"),
+            pool:text(v,"pool"),born:count(v,"born"),settled:count(v,"settled") != 0,usage:usage_of(v,"cacheReadTokens") })
+    }
+    for row in rows(field(input,"delegations")) {
+        let key = "${text(row,"node")}:${text(row,"id")}"
+        let parent = text(row,"parentID")
+        if parent != owner && !c.at.contains(parent) { continue }
+        let closed = flag(row,"closed")
+        if closed {
+            let _ = c.closed.insert(key.clone())
+            if c.at.lookup(key) is .Some(n) { c.workers[n].settled = true }
+        }
+        c.attach(owner,Worker { key,session:text(row,"id"),title:field(row,"title"),machine:field(row,"node"),parent,settled:closed })
+    }
+    // Only those under this lead stay.
+    let team = c.under([owner.clone()])
+    let all = c.workers
+    c.workers = []
+    let places = c.at
+    c.at = Map.new()
+    c.children = Map.new()
+    for key in team { if places.lookup(key) is .Some(n) { c.attach(owner,all[n].clone()) } }
+    let live = field(input,"live")
+    if live is .Object { keys, values } { for i in 0..keys.len() { c.live.insert(keys.get(i).clone(),values.get(i).as_u64() ?? 0) } }
+    let going = field(input,"continuing")
+    if going is .Object { keys, values } { for i in 0..keys.len() { c.continuing.insert(keys.get(i).clone(),values.get(i).as_str() ?? "") } }
+    for row in db.all("SELECT member,started,ended FROM lead_intervals WHERE owner=? ORDER BY started",[.Text(owner.clone())])? {
+        let member = string_cell(row,0)?
+        let list = c.intervals.lookup(member) ?? []
+        list.push(Interval { member:member.clone(),started:cell_count(row,1),ended:cell_count(row,2) })
+        c.intervals.insert(member,list)
+    }
+    for row in db.all("SELECT id,member,direction,sent,superseded IS NOT NULL FROM lead_assignments WHERE owner=? ORDER BY sent DESC,rowid DESC",[.Text(owner.clone())])? {
+        let one = Sent { id:string_cell(row,0)?,member:string_cell(row,1)?,direction:cell_text(row,2),sent:cell_count(row,3),superseded:cell_count(row,4) != 0 }
+        if !c.latest.contains(one.member) { c.latest.insert(one.member.clone(),one.id.clone()) }
+        c.sent.push(one)
+    }
+    let found = db.all("""
+        SELECT json_extract(body,'$.assignment'),json_extract(body,'$.state'),json_extract(body,'$.sessionId'),json_extract(body,'$.machineId')
+        FROM lead_facts WHERE owner=? AND json_extract(body,'$.assignment') IS NOT NULL
+        ORDER BY json_extract(body,'$.assignment.ended') DESC,sequence DESC
+        """,[.Text(owner.clone())])?
+    for row in found {
+        let v = parsed(string_cell(row,0)?)
+        let machine = cell_text(row,3)
+        let key = "${if machine == "" { "" } else { "$machine:" }}${cell_text(row,2)}/${text(v,"id")}"
+        let list = c.measured.lookup(key) ?? []
+        list.push(Measured { started:count(v,"started"),ended:count(v,"ended"),waiting:cell_text(row,1) == "waiting",usage:usage_of(v,"cacheReadTokens") })
+        c.measured.insert(key,list)
+    }
+    c
+}
+
+priv fn Crew.timed(c: Crew, key: str) -> bool {
+    c.intervals.contains(key) || c.intervals.contains("job:$key") || c.live.contains(key) || c.live.contains("job:$key")
+}
+
+priv fn Crew.times(c: Crew, key: str) -> Vec<Interval> {
+    let out: Vec<Interval> = []
+    for member in [key.clone(),"job:$key"] {
+        for one in c.intervals.lookup(member) ?? [] { out.push(one.clone()) }
+        if c.live.lookup(member) is .Some(since) { out.push(Interval { member:member.clone(),started:since,ended:c.now,running:true }) }
+    }
+    out
+}
+
+// Chats on other computers are known only while their computer reports them.
+priv fn Crew.known(c: Crew, key: str) -> bool { c.complete && !key.contains(":") }
+
+priv fn bare(member: str) -> str { if member.starts_with("job:") { member[4..member.len()].clone() } else { member.clone() } }
+
+// A list of keys that keeps the order they came in.
+priv struct Keys { list: Vec<str> = [], held: Set<str> = Set.new() }
+priv fn Keys.add(mut k: Keys, key: str) { if k.held.insert(key.clone()) { k.list.push(key.clone()) } }
+
+// Work done for one direction.
+priv struct Effort {
+    members: Keys = Keys {},
+    usage: Map<str,Usage> = Map.new(),
+    gaps: Map<str,str> = Map.new(),
+    active: Keys = Keys {},
+    unsettled: Set<str> = Set.new(),
+    waits: Map<str,Waiting> = Map.new(),
+    reports: Vec<str> = [],
+    times: Vec<Interval> = [],
+}
+
+priv fn sum_counts(values: Vec<Option<u64>>) -> (Option<u64>,u64) {
+    let total: u64 = 0
+    let missing: u64 = 0
+    for v in values { if v is .Some(n) { total += n } else { missing += 1 } }
+    (if missing == values.len() { .None } else { .Some(total) },missing)
+}
+
+priv fn sum_costs(values: Vec<Option<f64>>) -> (Option<f64>,u64) {
+    let total = 0.0
+    let missing: u64 = 0
+    for v in values { if v is .Some(n) { total += n } else { missing += 1 } }
+    (if missing == values.len() { .None } else { .Some(total) },missing)
+}
+
+priv fn work_span(mut e: Effort, mut windows: Map<str,Vec<Interval>>, mut spent: Map<str,Vec<Usage>>, key: str, span: Interval, value: Usage) {
+    e.members.add(key)
+    let list = windows.lookup(key) ?? []
+    list.push(span.clone())
+    windows.insert(key.clone(),list)
+    let values = spent.lookup(key) ?? []
+    values.push(value.clone())
+    spent.insert(key.clone(),values)
+}
+
+priv fn Crew.effort(c: Crew, item: std.json.Value, pools: Vec<str>) -> Effort {
+    let e = Effort {}
+    let id = text(item,"id")
+    let open = field(item,"closedAt").is_null()
+    let until = if open { c.now } else { count(item,"closedAt") }
+    let extra = strings(field(item,"assignmentIds"))
+    // Newest first already.
+    let jobs: Vec<Sent> = []
+    for one in c.sent { if one.direction == id || extra.contains(one.id) { jobs.push(one.clone()) } }
+    let pooled: Set<str> = Set.new()
+    for key in pools { let _ = pooled.insert(key.clone()) }
+    let windows: Map<str,Vec<Interval>> = Map.new()
+    let spent: Map<str,Vec<Usage>> = Map.new()
+    for job in jobs {
+        let key = job.member.clone()
+        let last = (c.latest.lookup(key) ?? "") == job.id
+        let value: Option<Measured> = .None
+        if c.measured.lookup("$key/${job.id}") is .Some(records) {
+            for m in records { if value.is_none() && m.ended <= until { value = .Some(m.clone()) } }
+            if value.is_none() { value = .Some(records[records.len()-1].clone()) }
+        }
+        let done = if value is .Some(m) { !m.waiting } else { false }
+        if open && !job.superseded && last && !done {
+            let _ = e.unsettled.insert(key.clone())
+            let since = if value is .Some(m) { m.started } else { job.sent }
+            let edge = if value is .Some(m) { m.ended } else { c.now }
+            let branch: Vec<str> = [key.clone()]
+            let i: u64 = 0
+            while i < branch.len() {
+                for n in c.children.lookup(branch[i]) ?? [] {
+                    let child = c.workers[n].clone()
+                    if child.born != 0 && child.born >= since && child.born <= edge && !c.latest.contains(child.key) && !branch.contains(child.key) { branch.push(child.key.clone()) }
+                }
+                i += 1
+            }
+            e.waits.insert(key.clone(),Waiting { since,children:branch.slice(1,branch.len()) })
+        }
+        e.reports.push("$key/${job.id}")
+        let current = !job.superseded || (c.continuing.lookup(key) ?? "") == job.id
+        let running = false
+        if current && open && last && c.live.lookup(key) is .Some(since) && since >= job.sent {
+            if value is .Some(m) { running = m.waiting } else {
+                running = (if c.worker(key) is .Some(w) { w.idle } else { 0 }) < job.sent
+                for i in c.times(key) { if i.member == key && i.started >= job.sent && i.ended < since { running = false } }
+            }
+        }
+        if running { e.active.add(key) }
+        let span = Interval { member:key.clone(),running,started:if value is .Some(m) { m.started } else { job.sent },
+            ended:std.num.min(if running { c.now } else if value is .Some(m) { m.ended } else { job.sent },until) }
+        if !pooled.contains(key) { work_span(mut e,mut windows,mut spent,key,span.clone(),if value is .Some(m) && m.ended <= until { m.usage.clone() } else { Usage {} }) }
+        if span.ended <= span.started { continue }
+        let branch: Vec<(str,bool)> = [(key.clone(),running)]
+        let seen: Set<str> = Set.new()
+        let _ = seen.insert(key.clone())
+        let i: u64 = 0
+        while i < branch.len() {
+            let (parent,owns) = branch[i].clone()
+            for n in c.children.lookup(parent) ?? [] {
+                let child = c.workers[n].clone()
+                if child.born == 0 || child.born < span.started || child.born >= span.ended || !seen.insert(child.key.clone()) { continue }
+                let inherited = owns && !c.latest.contains(child.key)
+                branch.push((child.key.clone(),inherited))
+                let works = c.live.contains(child.key)
+                if inherited && works { e.active.add(child.key) }
+                let contained = child.idle != 0 && child.idle <= span.ended && !works
+                let own = span.clone()
+                own.started = child.born
+                if !pooled.contains(child.key) { work_span(mut e,mut windows,mut spent,child.key,own,if contained { child.usage.clone() } else { Usage {} }) }
+            }
+            i += 1
+        }
+    }
+    for key in e.members.list {
+        let values = spent.lookup(key) ?? []
+        let works = e.active.held.contains(key)
+        let tokens: Vec<Option<u64>> = []
+        let cache: Vec<Option<u64>> = []
+        let costs: Vec<Option<f64>> = []
+        for u in values { tokens.push(u.tokens); cache.push(u.cache); costs.push(u.cost) }
+        let (t,no_tokens) = sum_counts(tokens)
+        let (r,no_cache) = sum_counts(cache)
+        let (m,no_cost) = sum_costs(costs)
+        let gaps = ""
+        if no_tokens > 0 || works { gaps.push(" tokens") }
+        if no_cost > 0 || works { gaps.push(" cost") }
+        if no_cache > 0 || works { gaps.push(" cache") }
+        e.usage.insert(key.clone(),Usage { tokens:t,cost:m,cache:r })
+        e.gaps.insert(key.clone(),gaps)
+    }
+    let all: Vec<str> = []
+    for key in pools { all.push(key.clone()) }
+    for key in e.members.list { all.push(key.clone()) }
+    for id in strings(field(item,"poolIds")) { all.push("pool:$id") }
+    for key in all {
+        for one in c.times(key) {
+            let member = bare(one.member)
+            if pooled.contains(member) || member.starts_with("pool:") { e.times.push(one.clone()); continue }
+            for span in windows.lookup(member) ?? [] {
+                let started = std.num.max(span.started,one.started)
+                let ended = std.num.min(span.ended,one.ended)
+                if ended > started { e.times.push(Interval { member:one.member.clone(),started,ended }) }
+            }
+        }
+    }
+    e.times.sort_by_key { one => one.started }
+    e
+}
+
+priv fn optional_count(v: Option<u64>) -> std.json.Value { if v is .Some(n) { number(n) } else { .Null } }
+priv fn optional_cost(v: Option<f64>) -> std.json.Value { if v is .Some(n) { parsed(std.json.encode(n)) } else { .Null } }
+
+priv fn completeness(known: bool, partial: bool) -> std.json.Value { .Str(if !known { "unknown" } else if partial { "partial" } else { "complete" }) }
+
+// Numbers of the whole team without an item, or of one direction. Returns who
+// works on it now as well.
+priv fn Crew.stats(c: Crew, owner: str, keys: Vec<str>, item: std.json.Value, work: Effort, pools: std.json.Value, elapsed: u64) -> (std.json.Value,Vec<str>) {
+    let whole = item.is_null()
+    let closed = !whole && !field(item,"closedAt").is_null()
+    let pool_ids = strings(field(item,"poolIds"))
+    let linked: u64 = 0
+    for pool in rows(pools) { if whole || pool_ids.contains(text(pool,"poolId")) { linked += 1 } }
+    let links: u64 = 0
+    if !whole {
+        links = pool_ids.len() - std.num.min(linked,pool_ids.len())
+        for id in strings(field(item,"sessionIds")) {
+            let found = false
+            for key in keys { if c.worker(key) is .Some(w) && w.session == id { found = true } }
+            if !found { links += 1 }
+        }
+    }
+    let incomplete = !c.complete || c.lead.is_none() || links > 0 || !whole && keys.is_empty() && linked == 0
+    let active: Vec<str> = []
+    let unknown: u64 = 0
+    let away: u64 = 0
+    let untimed: u64 = 0
+    let observed: Set<str> = Set.new()
+    for one in work.times { let _ = observed.insert(bare(one.member)) }
+    for key in keys {
+        let scoped = !whole && work.usage.contains(key)
+        let works = c.live.contains(key)
+        let member = c.worker(key)
+        if !closed && (if scoped { work.active.held.contains(key) } else { works }) { active.push(key.clone()) }
+        if !closed && (!scoped || work.unsettled.contains(key)) && !works && !(if member is .Some(w) { w.settled } else { false }) && !c.known(key) {
+            unknown += 1
+            if key.contains(":") { away += 1 }
+        }
+        let quiet = if member is .Some(w) { w.usage.tokens == .Some(0) } else { false }
+        if !(if whole { c.timed(key) } else { observed.contains(key) }) && !quiet { untimed += 1 }
+    }
+    if whole && c.lead is .Some(lead) && !c.timed(owner) && lead.tokens != .Some(0) { untimed += 1 }
+    let totals: Vec<Usage> = []
+    if whole && c.lead is .Some(lead) { totals.push(lead.clone()) }
+    for key in keys {
+        if !whole && work.usage.lookup(key) is .Some(u) { totals.push(u) }
+        else if c.worker(key) is .Some(w) { totals.push(w.usage.clone()) }
+        else { totals.push(Usage {}) }
+    }
+    let tokens: Vec<Option<u64>> = []
+    let cache: Vec<Option<u64>> = []
+    let costs: Vec<Option<f64>> = []
+    let free: u64 = 0
+    for u in totals {
+        tokens.push(u.tokens)
+        cache.push(u.cache)
+        costs.push(u.cost)
+        if u.cost is .Some(n) && n == 0.0 { free += 1 }
+    }
+    let (token_sum,no_tokens) = sum_counts(tokens)
+    let (cache_sum,no_cache) = sum_counts(cache)
+    let (cost_sum,no_cost) = sum_costs(costs)
+    if !whole {
+        for key in keys {
+            let gaps = work.gaps.lookup(key) ?? continue
+            let u = work.usage.lookup(key) ?? continue
+            if gaps.contains("tokens") && u.tokens.is_some() { no_tokens += 1 }
+            if gaps.contains("cost") && u.cost.is_some() { no_cost += 1 }
+            if gaps.contains("cache") && u.cache.is_some() { no_cache += 1 }
+        }
+    }
+    let worked = if whole { elapsed } else { 0 }
+    if !whole {
+        let held: Set<str> = Set.new()
+        for key in keys { let _ = held.insert(key.clone()) }
+        let edge = if closed { count(item,"closedAt") } else { c.now }
+        let end: u64 = 0
+        for one in work.times {
+            let member = bare(one.member)
+            if !held.contains(member) && !(member.starts_with("pool:") && pool_ids.contains(member[5..member.len()].clone())) { continue }
+            let until = std.num.min(one.ended,edge)
+            let from = std.num.max(one.started,end)
+            if until > from { worked += until - from }
+            end = std.num.max(end,until)
+        }
+    }
+    let gaps = std.json.object()
+    gaps.push("indexIncomplete",.Bool(!c.complete))
+    gaps.push("leadMissing",.Bool(c.lead.is_none()))
+    gaps.push("missingLinks",number(links))
+    gaps.push("unknownActive",number(unknown))
+    gaps.push("unknownRemoteActive",number(away))
+    gaps.push("missingTime",number(untimed))
+    gaps.push("missingTokens",number(no_tokens))
+    gaps.push("missingCost",number(no_cost))
+    gaps.push("usageSessions",number(totals.len()))
+    gaps.push("cacheReadTokens",optional_count(cache_sum))
+    gaps.push("missingCacheRead",number(no_cache))
+    gaps.push("zeroCostSessions",number(free))
+    let people = completeness(!incomplete || !keys.is_empty(),incomplete)
+    let coverage = std.json.object()
+    coverage.push("agents",people.clone())
+    coverage.push("activeAgents",if closed { .Str("complete") } else if unknown > 0 { .Str(if unknown == keys.len() { "unknown" } else { "partial" }) } else { people })
+    coverage.push("activeMs",completeness(!(incomplete || unknown > 0 || untimed > 0) || worked > 0,incomplete || unknown > 0 || untimed > 0))
+    coverage.push("tokens",completeness(token_sum.is_some(),incomplete || no_tokens > 0))
+    coverage.push("cost",completeness(cost_sum.is_some(),incomplete || no_cost > 0))
+    let out = std.json.object()
+    out.push("agents",number(keys.len()))
+    out.push("activeAgents",number(active.len()))
+    out.push("activeMs",number(worked))
+    out.push("tokens",optional_count(token_sum))
+    out.push("cost",optional_cost(cost_sum))
+    out.push("gaps",gaps.finish())
+    out.push("coverage",coverage.finish())
+    (out.finish(),active)
+}
+
+// The saved directions with what the last digest added, open ones first.
+priv fn direction_records(db: ocorchestrator.Db, owner: str, digest: std.json.Value) -> Vec<std.json.Value>
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let found: Vec<std.json.Value> = []
+    for row in db.all("SELECT body FROM lead_directions WHERE owner=?",[.Text(owner.clone())])? { found.push(std.json.Value.parse(string_cell(row,0)?) ?? fail .Invalid) }
+    for track in rows(field(digest,"tracks")) {
+        let place: Option<u64> = .None
+        for i in 0..found.len() { if text(found[i],"id") == text(track,"id") { place = .Some(i) } }
+        let old = if place is .Some(i) { found[i].clone() } else { std.json.Value.Null }
+        if place.is_some() && count(old,"updatedAt") >= count(digest,"updatedAt") { continue }
+        let next = merged_track(old,track,count(digest,"updatedAt"))
+        if place is .Some(i) { found[i] = next } else { found.push(next) }
+    }
+    let out: Vec<std.json.Value> = []
+    for open in [true,false] {
+        let part: Vec<std.json.Value> = []
+        for item in found { if field(item,"closedAt").is_null() == open { part.push(item.clone()) } }
+        part.sort_by_key { item => 9007199254740991 - count(item,"updatedAt") }
+        for item in part { out.push(item.clone()) }
+    }
+    out
+}
+
+// Reports, squads and sources that belong to each direction, 40 newest.
+priv fn direction_evidence(db: ocorchestrator.Db, owner: str, links: Vec<Vec<str>>) -> Map<str,Vec<std.json.Value>>
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let pages: Map<str,Vec<std.json.Value>> = Map.new()
+    if links.is_empty() { return pages }
+    let who: ocorchestrator.Value = .Text(owner.clone())
+    let found = db.all("""
+        WITH links AS MATERIALIZED (
+        SELECT json_extract(value,'$[0]') AS track,json_extract(value,'$[1]') AS kind,
+          json_extract(value,'$[2]') AS link,json_extract(value,'$[3]') AS target FROM json_each(?)
+        ), matches AS (
+        SELECT track,sequence FROM links l JOIN lead_facts f ON f.owner=? AND f.id=l.target WHERE l.kind='id'
+        UNION SELECT track,sequence FROM links l JOIN lead_facts f ON f.owner=? AND json_extract(f.body,'$.poolId')=l.target WHERE l.kind='pool'
+        UNION SELECT track,sequence FROM links l JOIN lead_facts f ON f.owner=? AND json_extract(f.body,'$.sessionId')=l.target
+          WHERE l.kind IN ('member','report') AND l.link=COALESCE(json_extract(f.body,'$.machineId')||':','')||l.target||
+            CASE WHEN l.kind='report' THEN '/'||json_extract(f.body,'$.assignment.id') ELSE '' END
+        ), ranked AS (SELECT track,sequence,ROW_NUMBER() OVER(PARTITION BY track ORDER BY sequence DESC) AS position FROM matches)
+        SELECT track,body FROM ranked JOIN lead_facts USING(sequence) WHERE position<=40 ORDER BY sequence DESC
+        """,[.Text(std.json.encode(links)),who.clone(),who.clone(),who])?
+    for row in found {
+        let track = string_cell(row,0)?
+        let item = std.json.Value.parse(string_cell(row,1)?) ?? fail .Invalid
+        let list = pages.lookup(track) ?? []
+        list.push(put(item,"text",.Str(report_text(item))))
+        pages.insert(track,list)
+    }
+    pages
+}
+
+priv fn after_colon(key: str) -> str {
+    let at = key.find(":") ?? return key.clone()
+    key[at + 1..key.len()].clone()
+}
+
+priv fn direction_row(c: Crew, owner: str, item: std.json.Value, pools: std.json.Value, compact: bool, mut links: Vec<Vec<str>>) -> std.json.Value {
+    let id = text(item,"id")
+    let pool_ids = strings(field(item,"poolIds"))
+    let session_ids = strings(field(item,"sessionIds"))
+    let roots: Vec<str> = []
+    let direct: Vec<str> = []
+    for w in c.workers {
+        if w.pool != "" && pool_ids.contains(w.pool) { roots.push(w.key.clone()) }
+        if session_ids.contains(w.session) { direct.push(w.key.clone()) }
+    }
+    let pooled = c.under(roots)
+    let work = c.effort(item,pooled)
+    let keys = Keys {}
+    for key in pooled { keys.add(key) }
+    for key in work.members.list { keys.add(key) }
+    let (stats,active) = c.stats(owner,keys.list,item,work,pools,0)
+    let order = Keys {}
+    for list in [active.clone(),keys.list.clone(),direct] { for key in list { order.add(key) } }
+    let sessions: Vec<std.json.Value> = []
+    for key in order.list {
+        let w = c.worker(key) ?? continue
+        let machine: std.json.Value = if key == w.session { .Null } else { .Str(key[0..key.len() - w.session.len() - 1].clone()) }
+        let row = std.json.object()
+        row.push("sessionId",.Str(w.session.clone()))
+        row.push("title",w.title.clone())
+        if !compact { row.push("machine",w.machine.clone()) }
+        row.push("machineId",machine.clone())
+        if !compact {
+            row.push("active",.Bool(active.contains(key)))
+            if work.waits.lookup(key) is .Some(wait) {
+                if machine.is_null() {
+                    let local: Vec<str> = []
+                    for child in wait.children { if !child.contains(":") { local.push(child.clone()) } }
+                    row.push("wait",parsed("{\"since\":${wait.since},\"children\":${std.json.encode(local)}}"))
+                } else {
+                    let busy = false
+                    for child in wait.children { if c.live.contains(child) { busy = true } }
+                    if busy { row.push("remoteWait",.Str("subagent")) }
+                }
+            }
+        }
+        sessions.push(row.finish())
+    }
+    let out = std.json.object()
+    out.push("id",.Str(id.clone()))
+    out.push("title",.Str(text(item,"title")))
+    out.push("goal",field(item,"goal"))
+    out.push("line",.Str(text(item,"line")))
+    out.push("state",.Str(if field(item,"closedAt").is_null() { "active" } else { "closed" }))
+    out.push("closedAt",field(item,"closedAt"))
+    out.push("updatedAt",field(item,"updatedAt"))
+    out.push("results",parsed(std.json.encode(strings(field(item,"results")))))
+    out.push("stats",stats)
+    if compact { out.push("poolIds",parsed(std.json.encode(pool_ids))) } else {
+        let linked: Vec<std.json.Value> = []
+        for pool in rows(pools) { if pool_ids.contains(text(pool,"poolId")) { linked.push(pool.clone()) } }
+        out.push("pools",parsed(std.json.encode(linked)))
+        for fact in strings(field(item,"reportIds")) { links.push([id.clone(),"id",fact.clone(),fact.clone()]) }
+        for pool in pool_ids { links.push([id.clone(),"pool",pool.clone(),pool.clone()]) }
+        for key in pooled { links.push([id.clone(),"member",key.clone(),after_colon(key)]) }
+        for report in work.reports {
+            let key = report[0..report.rfind("/") ?? 0].clone()
+            links.push([id.clone(),"report",report.clone(),after_colon(key)])
+        }
+    }
+    out.push("sessions",parsed(std.json.encode(sessions)))
+    out.finish()
+}
+
+// `{directions,stats}`. With an id only that direction, with everything about it.
+priv fn direction_view(db: ocorchestrator.Db, owner: str, digest: std.json.Value, pools: std.json.Value, input: std.json.Value,
+    elapsed: u64, compact: bool, only_id: str, now: u64) -> (Vec<std.json.Value>,std.json.Value) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let c = crew(db,owner,input,now)?
+    let brief = compact && only_id == ""
+    let links: Vec<Vec<str>> = []
+    let shown: Vec<std.json.Value> = []
+    for item in direction_records(db,owner,digest)? {
+        if only_id == "" || text(item,"id") == only_id { shown.push(direction_row(c,owner,item,pools,brief,mut links)) }
+    }
+    let keys: Vec<str> = []
+    for w in c.workers { keys.push(w.key.clone()) }
+    let (stats,_) = c.stats(owner,keys,.Null,Effort {},pools,elapsed)
+    if brief { return (shown,stats) }
+    let evidence = direction_evidence(db,owner,links)?
+    let out: Vec<std.json.Value> = []
+    for item in shown {
+        let id = text(item,"id")
+        let full = put(item,"evidence",parsed(std.json.encode(evidence.lookup(id) ?? [])))
+        out.push(put(full,"decisions",field(parsed(page(db,owner,9007199254740991,false,id)?),"decisions")))
+    }
+    (out,stats)
+}

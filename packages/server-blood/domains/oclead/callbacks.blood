@@ -55,7 +55,8 @@ priv fn review_page(db: ocorchestrator.Db, state: std.json.Value, source: str, o
     if history {
         let table = if source == "advice" { "lead_reviews" } else { "lead_decisions" }
         let stamp = if source == "advice" { "at" } else { "json_extract(body,'$.at')" }
-        sql = "SELECT body,id,$stamp FROM $table WHERE owner=? AND $stamp<=? ORDER BY $stamp $direction,rowid $direction"
+        let body = if source == "advice" { "body" } else { "json_remove(body,'$$.directionId')" }
+        sql = "SELECT $body,id,$stamp FROM $table WHERE owner=? AND $stamp<=? ORDER BY $stamp $direction,rowid $direction"
     } else {
         let filter = if source == "evidence" { "" } else if source == "waiting" { " AND json_extract(body,'$.source')='session' AND json_extract(body,'$.state')='waiting'" } else { " AND json_extract(body,'$.source')='session'" }
         sql = "SELECT body FROM lead_facts WHERE owner=? AND sequence<=? AND json_extract(body,'$.at') BETWEEN ? AND ?$filter ORDER BY json_extract(body,'$.at') $direction,sequence $direction"
@@ -92,8 +93,14 @@ priv fn review_page(db: ocorchestrator.Db, state: std.json.Value, source: str, o
         }
     }
     let next = if records.len() > 5 { "${offset + 5}" } else { "null" }
-    if history { return parsed("{\"source\":\"$source\",\"rows\":${std.json.encode(items)},\"next\":$next,\"reports\":[]}") }
-    parsed("{\"source\":\"$source\",\"reports\":${std.json.encode(items)},\"next\":$next}")
+    loop {
+        let list = std.json.encode(items)
+        let out = if history { "{\"source\":\"$source\",\"rows\":$list,\"next\":$next,\"reports\":[]}" }
+            else { "{\"source\":\"$source\",\"reports\":$list,\"next\":$next}" }
+        if items.is_empty() || units(out) <= 6500 { return parsed(out) }
+        items = items.slice(0,items.len()-1)
+        next = if items.is_empty() { "null" } else { "${offset + items.len()}" }
+    }
 }
 
 priv fn review(db: ocorchestrator.Db, s: Scope, v: std.json.Value, io: Request -> Reply) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
@@ -128,6 +135,7 @@ priv fn review(db: ocorchestrator.Db, s: Scope, v: std.json.Value, io: Request -
             known.push(text(report,"id"))
             reports.push(report.clone())
         }
+        if source == "decisions" { for row in rows(field(page,"rows")) { known.push(text(row,"id")) } }
         state = put(state,"ids",parsed(std.json.encode(known)))
         state = put(state,"reports",parsed(std.json.encode(reports)))
         state = put(state,"spent",number(spent + units(page.encode())))
