@@ -347,6 +347,8 @@ priv fn pipe_remove_conn(
 priv fn pipe_error_status(err: ClientError) -> u16 {
     if err is ClientError.Request { kind: RequestError.Timeout { .. }, .. } {
         504u16
+    } else if err is ClientError.Request { kind: RequestError.Connect { .. }, .. } {
+        503u16
     } else {
         502u16
     }

@@ -1,0 +1,108 @@
+namespace http
+
+priv fn rest_compile(move b: RouterBuilder) -> Router {
+    try {
+        b.compile()?
+    } catch {
+        RouteConflict.Duplicate { .. } => { assert false; empty_router() },
+        RouteConflict.AmbiguousParam { .. } => { assert false; empty_router() },
+        RouteConflict.AmbiguousAffix { .. } => { assert false; empty_router() },
+        RouteConflict.DuplicateRouteId { .. } => { assert false; empty_router() },
+        RouteConflict.InvalidPattern { .. } => { assert false; empty_router() },
+        RouteConflict.BacktrackLimitExceeded { .. } => { assert false; empty_router() },
+    }
+}
+
+priv fn rest_router() -> Router {
+    let b: RouterBuilder = RouterBuilder.new()
+    try {
+        b.add(Method.Get, "/static", 1)?
+        b.add(Method.Get, "/api/config", 2)?
+        b.add(Method.Get, "/api/{id}/meta", 3)?
+        b.add(Method.Get, "/api/{id}", 4)?
+        b.add(Method.Get, "/api/*path", 10)?
+        b.add(Method.Post, "/api/*path", 11)?
+        b.add(Method.Options, "/api/*path", 12)?
+    } catch {
+        _ => assert false,
+    }
+    b.take_the_rest(10)
+    b.take_the_rest(11)
+    b.take_the_rest(12)
+    rest_compile(move b)
+}
+
+priv fn rest_spans() -> [ParamSpan; 16] {
+    [ParamSpan { off: 0, len: 0 }; 16]
+}
+
+priv fn rest_span_is(path: [u8], sp: ParamSpan, want: [u8]) -> bool {
+    let off: u64 = sp.off.to_u64()
+    std.bytes.eq(path[off..off + sp.len.to_u64()], want)
+}
+
+test "router rest: a method missing on a static or param path goes to the wildcard" {
+    let r: Router = rest_router()
+    let spans: [ParamSpan; 16] = rest_spans()
+    assert r.match_bytes(Method.Post, b"/api/config", mut spans) is MatchResult.Found { index: 11, param_count: 1 }
+    assert rest_span_is(b"/api/config", spans[0], b"config")
+    let spans2: [ParamSpan; 16] = rest_spans()
+    assert r.match_bytes(Method.Post, b"/api/7/meta", mut spans2) is MatchResult.Found { index: 11, param_count: 1 }
+    assert rest_span_is(b"/api/7/meta", spans2[0], b"7/meta")
+    // A static path outside the wildcard still answers with its own Allow list.
+    let spans3: [ParamSpan; 16] = rest_spans()
+    assert r.match_bytes(Method.Post, b"/static", mut spans3) is MatchResult.WrongMethod { allow: "GET, HEAD" }
+}
+
+test "router rest: HEAD falls back to GET on the matching leaf" {
+    let r: Router = rest_router()
+    let spans: [ParamSpan; 16] = rest_spans()
+    assert r.match_bytes(Method.Head, b"/api/config", mut spans) is MatchResult.Found { index: 2, param_count: 0 }
+    let spans2: [ParamSpan; 16] = rest_spans()
+    assert r.match_bytes(Method.Head, b"/api/other/more", mut spans2) is MatchResult.Found { index: 10, param_count: 1 }
+    assert rest_span_is(b"/api/other/more", spans2[0], b"other/more")
+}
+
+test "router rest: raw encoded slashes and blank segments reach the wildcard untouched" {
+    let r: Router = rest_router()
+    let spans: [ParamSpan; 16] = rest_spans()
+    assert r.match_bytes(Method.Get, b"/api/a%2Fb", mut spans) is MatchResult.Found { index: 10, param_count: 1 }
+    assert rest_span_is(b"/api/a%2Fb", spans[0], b"a%2Fb")
+    let spans2: [ParamSpan; 16] = rest_spans()
+    assert r.match_bytes(Method.Post, b"/api//x", mut spans2) is MatchResult.Found { index: 11, param_count: 1 }
+    assert rest_span_is(b"/api//x", spans2[0], b"/x")
+    let spans3: [ParamSpan; 16] = rest_spans()
+    assert r.match_target_bytes(Method.Post, b"/api/a%zz", mut spans3) is TargetMatch.BadTarget
+}
+
+test "router rest: several registrations of one route share its id" {
+    let b: RouterBuilder = RouterBuilder.new()
+    try {
+        b.add(Method.Get, "/api", 10)?
+        b.add(Method.Get, "/api/*path", 10)?
+        b.add(Method.Post, "/api/*path", 10)?
+    } catch {
+        _ => assert false,
+    }
+    b.take_the_rest(10)
+    let r: Router = rest_compile(move b)
+    let spans: [ParamSpan; 16] = rest_spans()
+    assert r.match_bytes(Method.Get, b"/api", mut spans) is MatchResult.Found { index: 10, param_count: 0 }
+    let spans2: [ParamSpan; 16] = rest_spans()
+    assert r.match_bytes(Method.Post, b"/api/x", mut spans2) is MatchResult.Found { index: 10, param_count: 1 }
+}
+
+test "router rest: without take_the_rest nothing changes and a missing method is WrongMethod" {
+    let b: RouterBuilder = RouterBuilder.new()
+    try {
+        b.add(Method.Get, "/api/config", 1)?
+        b.add(Method.Get, "/api/*path", 2)?
+    } catch {
+        _ => assert false,
+    }
+    let r: Router = rest_compile(move b)
+    let spans: [ParamSpan; 16] = rest_spans()
+    assert r.match_bytes(Method.Post, b"/api/config", mut spans) is MatchResult.WrongMethod { allow: "GET, HEAD" }
+    let spans2: [ParamSpan; 16] = rest_spans()
+    assert r.match_target_bytes(Method.Get, b"/api/a%2Fb", mut spans2) is TargetMatch.BadTarget
+}

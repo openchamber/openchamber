@@ -445,6 +445,7 @@ pub struct RouterBuilder {
     priv trimmed_tail: Set<u32> = Set.new(),
     priv blank_tail: Set<u32> = Set.new(),
     priv rejection_json: Map<u32, str> = Map.new(),
+    priv rest: Set<u32> = Set.new(),
     priv entries: Vec<BuilderEntry>,
     priv prefix_stack: Vec<str>,
     priv prefix: str,
@@ -573,10 +574,11 @@ pub fn RouterBuilder.add_prefixed_stream(
 /// Compiles all routes queued in `b` into an immutable [[Router]], rejecting duplicate `id`
 /// registrations via [[RouteConflict.DuplicateRouteId]].
 pub fn RouterBuilder.compile(move b: RouterBuilder) -> Router fails { RouteConflict } {
-    let router = compile_entries(b.entries)?
+    let router = compile_entries(b.entries, b.rest)?
     router.rejection_json = move b.rejection_json
     router.blank_tail = move b.blank_tail
     router.trimmed_tail = move b.trimmed_tail
+    router.rest = move b.rest
     move router
 }
 
@@ -604,6 +606,26 @@ priv fn blank_rejection(r: Router, method: Method, leaf: u32) -> u32 {
     NO_ROUTE
 }
 
+/// Makes the wildcard `route` take every path below it as it was sent, and every method that a more
+/// specific path lacks. Matching goes on past a path without the method, as Express does.
+pub fn RouterBuilder.take_the_rest(mut b: RouterBuilder, route: u32) {
+    let _ = b.rest.insert(route)
+}
+
+// The route of `leaf` for `method`, where HEAD falls back to GET.
+@inline
+priv fn leaf_route(r: Router, leaf: u32, method: Method) -> u32 {
+    let found: Leaf = r.leaves[leaf.to_u64()]
+    let direct: u32 = found.routes[method_index(method)]
+    if direct == NO_ROUTE && method is Method.Head && found.allow_head { found.routes[0] } else { direct }
+}
+
+// Whether matching ends at `leaf`. Without [[RouterBuilder.take_the_rest]] a path without the method is a 405.
+@inline
+priv fn leaf_takes(r: Router, leaf: u32, method: Method) -> bool {
+    r.rest.is_empty() || leaf_route(r, leaf, method) != NO_ROUTE
+}
+
 pub fn RouterBuilder.invalid_encoded_tail_json(mut b: RouterBuilder, route: u32, body: str) {
     b.rejection_json.insert(route, body.clone())
 }
@@ -611,6 +633,7 @@ pub fn RouterBuilder.invalid_encoded_tail_json(mut b: RouterBuilder, route: u32,
 /// Compiled flat radix/prefix trie router with static fast paths and zero-allocation matching via
 /// [[Router.match_bytes]].
 pub struct Router {
+    priv rest: Set<u32> = Set.new(),
     priv trimmed_tail: Set<u32> = Set.new(),
     priv blank_tail: Set<u32> = Set.new(),
     priv rejection_json: Map<u32, str> = Map.new(),
@@ -1364,7 +1387,7 @@ priv fn empty_router() -> Router {
     }
 }
 
-priv fn compile_entries(entries: [BuilderEntry]) -> Router fails { RouteConflict } {
+priv fn compile_entries(entries: [BuilderEntry], shared: Set<u32>) -> Router fails { RouteConflict } {
     let n: u64 = entries.len()
     if n == 0 {
         return empty_router()
@@ -1661,7 +1684,7 @@ priv fn compile_entries(entries: [BuilderEntry]) -> Router fails { RouteConflict
             if a.id == b.id { a.slot.cmp(b.slot) } else { a.id.cmp(b.id) }
         })
         for i in 1..id_to_slot.len() {
-            if id_to_slot[i].id == id_to_slot[i - 1].id {
+            if id_to_slot[i].id == id_to_slot[i - 1].id && !shared.contains(id_to_slot[i].id) {
                 fail RouteConflict.DuplicateRouteId { id: id_to_slot[i].id }
             }
         }
@@ -1729,7 +1752,7 @@ pub fn Router.compile(routes: [Endpoint]) -> Router fails { RouteConflict } {
             policy: RoutePolicy { max_body: routes[i].max_body, ..DEFAULT_POLICY },
         })
     }
-    compile_entries(entries)?
+    compile_entries(entries, Set.new())?
 }
 
 /// Number of endpoints compiled into `r`.
@@ -2075,14 +2098,20 @@ priv fn match_path_leaf(
     mut spans: [ParamSpan; 16],
 ) -> (u32, u8) {
     let plen: u64 = path.len()
+    // A path without the method, kept for the 405 when nothing else takes the request.
+    let other: u32 = NO_LEAF
+    let other_count: u8 = 0
     if !path_has_enc_slash && r.has_literal_pct {
         let static_leaf: u32 = static_lookup(r, path)
         if static_leaf != NO_LEAF {
-            return (static_leaf, 0)
+            if leaf_takes(r, static_leaf, method) {
+                return (static_leaf, 0)
+            }
+            other = static_leaf
         }
     }
     if !r.has_dynamic {
-        return (NO_LEAF, 0)
+        return (other, other_count)
     }
     let cur: u32 = 0
     let pos: u64 = 0
@@ -2118,7 +2147,8 @@ priv fn match_path_leaf(
             if pos == plen && node.leaf_idx != NO_LEAF
                 && (encoded_slots == 0u16 || r.leaves[node.leaf_idx.to_u64()].allow_encoded_slash)
             {
-                return (node.leaf_idx, param_count.to_u8())
+                if leaf_takes(r, node.leaf_idx, method) { return (node.leaf_idx, param_count.to_u8()) }
+                if other == NO_LEAF { other = node.leaf_idx; other_count = param_count.to_u8() }
             }
         }
         if stage <= STAGE_AFFIX && node.affix_len > 0 && pos < plen && param_count < MAX_ROUTER_PARAMS {
@@ -2210,13 +2240,20 @@ priv fn match_path_leaf(
             }
         }
         if stage <= STAGE_WILDCARD && node.wildcard_child != NO_TRIE_NODE && param_count < MAX_ROUTER_PARAMS {
-            let wc_ok: bool = !(path_has_enc_slash && scan_percent(path, pos, plen) != PCT_OK)
-                && takes_catchall_bytes(path, pos, plen)
-            if wc_ok {
-                let wc_leaf: u32 = r.nodes[node.wildcard_child.to_u64()].leaf_idx
-                if wc_leaf != NO_LEAF && (encoded_slots == 0u16 || r.leaves[wc_leaf.to_u64()].allow_encoded_slash) {
+            let wc_leaf: u32 = r.nodes[node.wildcard_child.to_u64()].leaf_idx
+            let raw: bool = wc_leaf != NO_LEAF && r.rest.contains(leaf_route(r, wc_leaf, method))
+            let wc_ok: bool = raw || (!(path_has_enc_slash && scan_percent(path, pos, plen) != PCT_OK)
+                && takes_catchall_bytes(path, pos, plen))
+            if wc_ok && wc_leaf != NO_LEAF {
+                if leaf_takes(r, wc_leaf, method)
+                    && (raw || encoded_slots == 0u16 || r.leaves[wc_leaf.to_u64()].allow_encoded_slash)
+                {
                     spans[param_count] = ParamSpan { off: pos.to_u32(), len: (plen - pos).to_u32() }
                     return (wc_leaf, (param_count + 1).to_u8())
+                }
+                if other == NO_LEAF {
+                    other = wc_leaf
+                    other_count = (param_count + 1).to_u8()
                 }
             }
         }
@@ -2259,10 +2296,10 @@ priv fn match_path_leaf(
             }
         }
         if !resumed {
-            return (NO_LEAF, 0)
+            return (other, other_count)
         }
     }
-    (NO_LEAF, 0)
+    (other, other_count)
 }
 
 @cold
@@ -2276,7 +2313,7 @@ priv fn match_bytes_pct_slow(
     mut spans: [ParamSpan; 16],
 ) -> MatchResult from { r } {
     let pct_state: u8 = if first_pct < plen { scan_percent(path, first_pct, plen) } else { PCT_OK }
-    if pct_state == PCT_MALFORMED || (!r.has_encoded_param && pct_state == PCT_ENCODED_SLASH) {
+    if pct_state == PCT_MALFORMED || (!r.has_encoded_param && r.rest.is_empty() && pct_state == PCT_ENCODED_SLASH) {
         return MatchResult.NotFound
     }
     let ignored = NO_LEAF
@@ -2306,7 +2343,7 @@ priv fn match_bytes_slow(
     plen: u64,
     mut spans: [ParamSpan; 16],
 ) -> MatchResult from { r } {
-    if r.has_literal_pct || r.affixes.len() != 0 {
+    if r.has_literal_pct || r.affixes.len() != 0 || !r.rest.is_empty() {
         let first_pct: u64 = std.bytes.find_byte(path, 0, plen, 37)
         return match_bytes_pct_slow(r, method, path, first_pct, plen, mut spans)
     }
@@ -2420,7 +2457,7 @@ pub fn Router.match_bytes(
     }
     if !r.has_literal_pct {
         let static_leaf: u32 = static_lookup(r, path)
-        if static_leaf != NO_LEAF {
+        if static_leaf != NO_LEAF && leaf_takes(r, static_leaf, method) {
             return dispatch_leaf(r, static_leaf, method, 0)
         }
         if !r.has_dynamic {
@@ -2515,13 +2552,13 @@ priv fn match_checked(r: Router, method: Method, target: [u8], mut spans: [Param
     let path: [u8] = target[0..path_len]
     if !r.has_literal_pct {
         let static_leaf: u32 = static_lookup(r, path)
-        if static_leaf != NO_LEAF {
+        if static_leaf != NO_LEAF && leaf_takes(r, static_leaf, method) {
             return dispatch_target_leaf(r, static_leaf, method, 0, query, has_query)
         }
     }
     let first_pct: u64 = std.bytes.find_byte(path, 0, path_len, 37)
     let pct_state: u8 = if first_pct < path_len { scan_percent(path, first_pct, path_len) } else { PCT_OK }
-    if pct_state == PCT_MALFORMED || (!r.has_encoded_param && pct_state == PCT_ENCODED_SLASH) {
+    if pct_state == PCT_MALFORMED || (!r.has_encoded_param && r.rest.is_empty() && pct_state == PCT_ENCODED_SLASH) {
         return TargetMatch.BadTarget
     }
     if r.route_count == 0 {
