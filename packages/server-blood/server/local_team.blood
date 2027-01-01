@@ -472,7 +472,6 @@ priv fn local_team_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         }
         for id in recipients { let _ = parents.insert(id.clone()) }
         local_team_replay(config,pages,move parents,db,timer)
-        true
     }
 }
 
@@ -502,8 +501,9 @@ priv fn archived_replay(config: Access, parent: str)
 }
 
 priv fn local_team_replay(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, move parents: Set<str>, db: std.sync.Mutex<Vec<ocorchestrator.Host>>,
-    timer: std.sync.Mutex<WatchTimer>)
+    timer: std.sync.Mutex<WatchTimer>) -> bool
     needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, occapabilities.Idna } {
+    let reached: Vec<bool> = []
     provide { WatchDatabase(db,timer) } {
         for due in WatchStore.due(machine_time()) ?? [] {
             if due.provider.is_empty() { let _ = parents.insert(due.owner.clone()) }
@@ -527,10 +527,11 @@ priv fn local_team_replay(config: Access, pages: std.sync.Shared<std.sync.Mutex<
                 }
             }
             let told: Vec<str> = []
-            let _ = watch_replay(scoped,pages.with_mutex({ mut p => p.heard.clone() }),mut told)
+            reached.push(watch_replay(scoped,pages.with_mutex({ mut p => p.heard.clone() }),mut told))
             pages.with_mutex { mut p =>
                 for kind in told { p.routing_events.push("{\"type\":\"$kind\",\"properties\":{\"sessionId\":${std.json.encode(parent)}}}") }
             }
         }
     }
+    !reached.contains(false)
 }

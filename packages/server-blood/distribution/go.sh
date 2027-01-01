@@ -5,7 +5,7 @@ mkdir "$work/git"
 cp server/external_core.go server/git_ssh.go "$work/git/"
 cp -R integration/transport/plat "$work/git/plat"
 printf 'module ocplace\n\ngo 1.27\n\nrequire golang.org/x/sys v0.0.0\nreplace golang.org/x/sys => ./sys\n' > "$work/git/go.mod"
-cp integration/git-live-sdk/transport.go server/git_fetch.go server/theme_http.go server/push_*.go server/space_io.go server/space_notes.go server/project_context.go "$work/git/"
+cp integration/git-live-sdk/transport.go server/git_fetch.go server/theme_http.go server/push_*.go server/space_io.go server/node_carry.go server/realtime_proxy.go server/space_notes.go server/project_context.go "$work/git/"
 if [[ -n $account ]]; then cp integration/native-account-runtime/account_lease.go "$work/git/"; fi
 if [[ -n $account ]]; then cp integration/native-client-registry/registry.go "$work/git/"; fi
 if [[ -n $account ]]; then cp integration/native-account-pages/*.go "$work/git/"; fi
