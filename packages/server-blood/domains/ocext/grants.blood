@@ -196,3 +196,9 @@ priv fn same_service(a: std.json.Value, b: std.json.Value) -> bool {
     for key in ["sourceControl", "sessionEvents", "notifications", "tracker", "quota", "sessionControl"] { if !same_part(a, b, key) { return false } }
     is_true(a, "keepRunning") == is_true(b, "keepRunning") && is_true(a, "mentions") == is_true(b, "mentions")
 }
+
+// Whether the extension shows any page of its own.
+pub fn has_frame(guest: std.json.Value) -> bool {
+    for key in ["entry", "backgroundEntry", "pageEntry", "statusEntry"] { if !text(guest, key).is_empty() { return true } }
+    field(guest, "fileEditors").len() > 0 || field(guest, "blocks").len() > 0
+}

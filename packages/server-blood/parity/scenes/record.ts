@@ -1,12 +1,14 @@
-// Records git scenes played to the old server a for the daily check.
+// Records git scenes played to the old servers a and b, half of them each, for the daily check.
 //   bun scenes/record.ts <state.json> cases/git.jsonl [--only regexp]
 import { spawn } from 'bun';
 import { gzipSync } from 'node:zlib';
+import { hostname } from 'node:os';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { calm, parse, walk, quietFiles } from '../compare.ts';
 import type { Server } from '../stand.ts';
+import { randomNames } from './random-names.ts';
 import type { Canon, CanonEntry, Json, Scene, Step } from './types.ts';
 
 const HERE = path.dirname(import.meta.dir);
@@ -24,12 +26,16 @@ type Tokens = { device: string; hub: string };
 const rawArgs = process.argv.slice(2);
 const positional: string[] = [];
 let only: RegExp | undefined;
+let half: 0 | 1 | undefined;
 for (let i = 0; i < rawArgs.length; i += 1) {
   const arg = rawArgs[i] as string;
   if (arg === '--only') {
     const value = rawArgs[i + 1];
     if (!value) { console.error('record: --only needs a regexp'); process.exit(2); }
     try { only = new RegExp(value); } catch { console.error('record: bad --only regexp'); process.exit(2); }
+    i += 1;
+  } else if (arg === '--half') {
+    half = rawArgs[i + 1] === '1' ? 1 : 0;
     i += 1;
   } else if (arg.startsWith('--')) { console.error(`record: unknown option ${arg}`); process.exit(2); }
   else positional.push(arg);
@@ -39,9 +45,22 @@ if (positional.length !== 2) {
   process.exit(2);
 }
 const [statePath, outPath] = positional as [string, string];
+if (half === undefined) {
+  const parts = [0, 1].map((n) => `${outPath}.${n}`);
+  const codes = await Promise.all(parts.map((part, n) => spawn([process.execPath, import.meta.path, ...rawArgs.map((arg) => arg === outPath ? part : arg), '--half', String(n)], { stdout: 'inherit', stderr: 'inherit' }).exited));
+  if (codes.some((code) => code !== 0)) process.exit(1);
+  const [first = [], second = []] = parts.map((part) => readFileSync(part, 'utf8').trimEnd().split('\n'));
+  const head = JSON.parse(first[0] ?? '{}');
+  const other = JSON.parse(second[0] ?? '{}');
+  Object.assign(head.fixtures, other.fixtures);
+  head.skipped = [...new Map([...head.skipped, ...other.skipped].map((item) => [item.scene, item])).values()];
+  writeFileSync(outPath, `${[JSON.stringify(head), ...first.slice(1), ...second.slice(1)].join('\n')}\n`);
+  for (const part of parts) rmSync(part);
+  process.exit(0);
+}
 const state = JSON.parse(readFileSync(statePath, 'utf8')) as { old: string; servers: Server[] };
-const server = state.servers.find((item) => item.name === 'a');
-if (!server) { console.error('record: no server a in state'); process.exit(2); }
+const server = state.servers.find((item) => item.name === (half === 0 ? 'a' : 'b'));
+if (!server) { console.error('record: no old server a or b in state'); process.exit(2); }
 
 const scratch = mkdtempSync(path.join(process.env.TMPDIR || tmpdir(), 'parity-record-'));
 const wrapperPath = path.join(scratch, 'git');
@@ -69,6 +88,11 @@ const expandStep = (step: Step, vars: Record<string, string>): Step => {
   if (step.sh !== undefined) out.sh = templateText(step.sh, vars);
   return out;
 };
+// The player asks one request at a time, so a request answered later is recorded as an ordinary one.
+const inOrder = (steps: Step[]): Step[] => steps.filter((step) => step.join === undefined).map(({ start, ...step }) => {
+  const keep = { ...step.keep, ...steps.find((other) => start !== undefined && other.join === start)?.keep };
+  return Object.keys(keep).length > 0 ? { ...step, keep } : step;
+});
 const fieldValue = (value: Json, field: string): Json | undefined => {
   const parts = field.replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean);
   let current: Json | undefined = value;
@@ -414,12 +438,14 @@ const prepareFixture = async (name: string, sceneId: string): Promise<FixtureInf
 };
 
 // --- normalization (same as run.ts) ---
-const uuidPattern = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
-const normalizeStringExtra = (text: string): string => text.replace(uuidPattern, '<uuid>');
+const uuidPattern = /(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const normalizeStringExtra = (text: string): string => (text.startsWith('<!DOCTYPE html>') ? text.split('<br>')[0] as string : text).replace(uuidPattern, '<uuid>').replace(randomNames, '<random-name>')
+  .replace(/oc-integrate-[A-Za-z0-9]{6}(?![A-Za-z0-9])/g, 'oc-integrate-<tmp>')
+  .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g, (time) => Math.abs(Date.parse(time) - Date.now()) < 86_400_000 ? '<now iso>' : time);
 const normalizeJsonExtra = (value: Json): Json => {
   if (typeof value === 'string') return normalizeStringExtra(value);
   if (Array.isArray(value)) return value.map(normalizeJsonExtra);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalizeJsonExtra(item)]));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === 'expiresAt' && typeof item === 'number' ? '<later ms>' : key === 'host' && item === hostname() ? '<host>' : normalizeJsonExtra(item)]));
   return value;
 };
 const normalizeValue = (value: Json): Json => normalizeJsonExtra(calm(value, server));
@@ -446,27 +472,39 @@ const normalizeDataValue = (name: string, value: Json): Json => {
   return { ...(normalized as Record<string, Json>), clients: mapped };
 };
 const extraQuietData = new Set(['project-identities.json']);
-const readDataFile = (name: string): Json | undefined => {
-  if (extraQuietData.has(name)) return undefined;
-  const file = path.join(server.dir, 'data', name);
-  if (!existsSync(file)) return undefined;
-  try {
-    const parsed = parse(readFileSync(file, 'utf8'));
-    return normalizeDataValue(name, parsed.value);
-  } catch { return undefined; }
-};
-const changedData = (before: Map<string, string>, after: Map<string, string>): Record<string, Json> => {
-  const changed: Record<string, Json> = {};
-  for (const [name, mark] of after) {
-    if (before.get(name) === mark || extraQuietData.has(name)) continue;
-    const value = readDataFile(name);
-    changed[normalizeStringExtra(name)] = value === undefined ? '<removed>' : value;
+// The state files hold what every earlier scene left there. A scene is judged by its own part: for each list or
+// map in a file, what it added or changed and how much it took away. server/parity_git_tests.blood does the same.
+const ownPart = (before: Json | undefined, after: Json): Json => {
+  if (!after || typeof after !== 'object' || Array.isArray(after)) return after;
+  const old = before && typeof before === 'object' && !Array.isArray(before) ? before as Record<string, Json> : {};
+  const out: Record<string, Json> = {};
+  for (const [field, value] of Object.entries(after)) {
+    if (field === 'revision' || field === 'updatedAt') continue;
+    if (!value || typeof value !== 'object') { out[field] = value; continue; }
+    const was = old[field] && typeof old[field] === 'object' ? old[field] as Json[] | Record<string, Json> : [];
+    const list = Array.isArray(value);
+    const known = new Set(Object.values(was).map((item) => JSON.stringify(item)));
+    const added = list ? value.filter((item) => !known.has(JSON.stringify(item)))
+      : Object.entries(value).filter(([key, item]) => JSON.stringify((was as Record<string, Json>)[key]) !== JSON.stringify(item)).map(([, item]) => item);
+    const gone = Object.keys(was).filter((key) => list ? !value.some((item) => JSON.stringify(item) === JSON.stringify((was as Json[])[Number(key)])) : !Object.hasOwn(value, key)).length;
+    if (added.length > 0 || gone > 0) out[field] = { added, gone };
   }
-  for (const name of before.keys()) if (!after.has(name)) changed[normalizeStringExtra(name)] = '<removed>';
-  return changed;
+  return out;
+};
+const rawData = (name: string): Json | undefined => {
+  try { return parse(readFileSync(path.join(server.dir, 'data', name), 'utf8')).value; } catch { return undefined; }
+};
+// A worktree is finished in the background after its answer.
+const settled = async (): Promise<void> => {
+  const file = path.join(server.dir, 'data', 'git-worktree-bootstrap.json');
+  for (let i = 0; i < 100; i += 1) {
+    if (!existsSync(file) || !/"status":\s*"pending"/.test(readFileSync(file, 'utf8'))) return;
+    await Bun.sleep(50);
+  }
 };
 
 // --- snapshot and delta ---
+const calmTemp = (text: string): string => text.replace(/oc-integrate-[A-Za-z0-9]{6}(?![A-Za-z0-9])/g, 'oc-integrate-<tmp>');
 const snapshot = async (sceneId: string, hostSafe: boolean): Promise<string> => {
   const hostRoot = hostSceneRoot(sceneId);
   const gitDir = path.join(hostRoot, 'repo', '.git');
@@ -481,11 +519,11 @@ const snapshot = async (sceneId: string, hostSafe: boolean): Promise<string> => 
       new Response(proc.stderr as ReadableStream).text(),
       proc.exited,
     ]);
-    if (code === 0) return stdout;
+    if (code === 0) return calmTemp(stdout);
     return `@@ snapshot-error\n${code}\n${stdout}\n${stderr}`;
   }
   const result = await runBwrap({ cwd: '/p', args: [snapshotScript, pSceneRoot(sceneId)], timeoutMs: 20_000 });
-  if (result.code === 0) return result.stdout;
+  if (result.code === 0) return calmTemp(result.stdout);
   return `@@ snapshot-error\n${result.code}\n${result.stdout}\n${result.stderr}`;
 };
 const hashText = (text: string): string => new Bun.CryptoHasher('sha256').update(text).digest('hex');
@@ -613,25 +651,31 @@ await Bun.sleep(200);
 const outputScenes: Record<string, unknown>[] = [];
 const skippedExtra: { scene: string; why: string }[] = [];
 let totalRequests = 0;
-for (const scene of recordable) {
+for (const [index, scene] of recordable.entries()) {
+  if (index % 2 !== half) continue;
+  if (scene.live) { skippedExtra.push({ scene: scene.id, why: 'answered by OpenCode' }); continue; }
+  // A stand nobody asks for a while stops itself.
+  await fetch(server.stub);
   let info: FixtureInfo;
   try { info = await prepareFixture(scene.repo, scene.id); }
   catch (error) { skippedExtra.push({ scene: scene.id, why: `fixture failed: ${error instanceof Error ? error.message : String(error)}` }); continue; }
   const hostSafe = !info.rebuild;
+  // What an earlier scene left here would change the answers of this one.
+  for (const left of ['data/git-identities.json', 'home/.local/share/opencode/worktree']) rmSync(path.join(server.dir, left), { recursive: true, force: true });
   const vars: Record<string, string> = { repo: pSceneRoot(scene.id) + '/repo', root: pSceneRoot(scene.id), remote: pSceneRoot(scene.id) + '/remote.git' };
   const keep: Record<string, string> = {};
   let prevSnap = await snapshot(scene.id, hostSafe);
   let prevHash = hashText(prevSnap);
-  let dataMarks = walk(path.join(server.dir, 'data'));
+  const marks = walk(path.join(server.dir, 'data'));
+  const before = new Map([...marks.keys()].filter((name) => !extraQuietData.has(name)).map((name) => [name, rawData(name)]));
   const stepsOut: Record<string, unknown>[] = [];
   try {
-    for (const rawStep of scene.steps) {
+    for (const rawStep of inOrder(scene.steps)) {
       const step = expandStep(rawStep, vars);
-      const beforeData = dataMarks;
       let reply: SideReply | undefined;
       let stepJson: Record<string, unknown> = {};
       if (step.sh !== undefined) {
-        stepJson = { sh: step.sh };
+        stepJson = { sh: rawStep.sh };
         await runBwrap({ cwd: pSceneRoot(scene.id) + '/repo', shell: step.sh, timeoutMs: 30_000 });
       } else {
         const built = buildRequest(step);
@@ -651,6 +695,7 @@ for (const scene of recordable) {
         }
         stepJson.status = reply.status;
         stepJson.replyType = reply.type;
+        if (/\/archives(\?|$)/.test(pathname) && !reply.text) reply.body = JSON.parse(JSON.stringify(reply.body, (key, item) => key === 'commit' && /^[0-9a-f]{40}$/.test(item) ? '<commit>' : item)) as Json;
         if (reply.text) stepJson.text = reply.body;
         else stepJson.json = compactJson(reply.body, 8192);
         if (rawStep.keep) {
@@ -660,6 +705,7 @@ for (const scene of recordable) {
           }
         }
       }
+      await settled();
       const afterSnap = await snapshot(scene.id, hostSafe);
       const afterHash = hashText(afterSnap);
       if (afterHash !== prevHash) {
@@ -667,16 +713,26 @@ for (const scene of recordable) {
         prevSnap = afterSnap;
         prevHash = afterHash;
       }
-      const afterData = walk(path.join(server.dir, 'data'));
-      const changed = changedData(beforeData, afterData);
-      if (Object.keys(changed).length > 0) stepJson.data = Object.fromEntries(Object.entries(changed).map(([name, value]) => [name, compactJson(value, 1500)]));
-      dataMarks = afterData;
       stepsOut.push(stepJson);
     }
   } finally {
     try { rmSync(hostSceneRoot(scene.id), { recursive: true, force: true }); } catch { /* gone */ }
   }
+  // Only a live OpenCode gives these answers, and the player has none. The live scenes compare them.
+  const live = stepsOut.find((step) => /"The stand-in takes no writes"|"sessionsHeld"/.test(JSON.stringify(step.json ?? '')));
+  if (live) { skippedExtra.push({ scene: scene.id, why: 'answered by OpenCode' }); continue; }
   const sceneJson: Record<string, unknown> = { id: scene.id, repo: scene.repo, steps: stepsOut };
+  const data: Record<string, Json> = {};
+  const now = walk(path.join(server.dir, 'data'));
+  for (const [name, mark] of now) {
+    if (marks.get(name) === mark || extraQuietData.has(name)) continue;
+    const value = rawData(name);
+    if (value !== undefined) data[name] = compactJson(normalizeDataValue(name, ownPart(before.get(name), value)), 1500);
+  }
+  for (const name of marks.keys()) if (!now.has(name) && !extraQuietData.has(name)) data[name] = '<removed>';
+  if (Object.keys(data).length > 0) sceneJson.data = data;
+  // The same worktree gets another name each time, so the files of such a scene cannot be compared.
+  if (JSON.stringify(sceneJson).includes('<random-name>')) for (const step of stepsOut) delete step.snap;
   if (scene.open === false) sceneJson.open = false;
   outputScenes.push(sceneJson);
 }

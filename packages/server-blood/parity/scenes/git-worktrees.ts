@@ -451,6 +451,8 @@ const scenes: Scene[] = [
   {
     // A file was missing from the repository; the person brings it back in a terminal.
     id: 'wt_damaged_repaired',
+    // OpenCode is asked whether the project has commands left to run.
+    live: true,
     repo: 'wt_plain',
     steps: [
       sh('echo only > only.txt; git add only.txt; git commit -qm only; id=$(git rev-parse HEAD:only.txt); mv .git/objects/$(echo $id | cut -c1-2)/$(echo $id | cut -c3-) "{{root}}/kept"; echo $id > "{{root}}/kept-id"'),

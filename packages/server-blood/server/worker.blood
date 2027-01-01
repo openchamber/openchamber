@@ -87,10 +87,9 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
     let models_turn: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
     let hooks: std.sync.Mutex<HookOwner> = std.sync.Mutex.new(HookOwner {})
     let network: std.sync.Mutex<GitNetOwner> = std.sync.Mutex.new(GitNetOwner {})
-    let cancelling: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let repo: std.sync.Mutex<RepoOwner> = std.sync.Mutex.new(RepoOwner {})
     let answers: std.sync.Mutex<AnswerOwner> = std.sync.Mutex.new(AnswerOwner {})
-    let builtins: std.sync.Mutex<BuiltinOwner> = std.sync.Mutex.new(BuiltinOwner {})
+    let builtins: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let reader: std.sync.Mutex<ocsettings.Reader> = settings_reader(config)
     let routing: std.sync.Mutex<Routing> = std.sync.Mutex.new(new_routing())
     let rewind: std.sync.Mutex<RewindProbe> = std.sync.Mutex.new(RewindProbe {})
@@ -148,9 +147,11 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if node_view(req) { return node_view_send(req,meta,config,pages) }
         if meta.route_id == NODE_VERSION { return .Reply(problem(404,"Not found")) }
         if view_route(meta.route_id) && meta.route_id != 290 { return view_here(req,meta,config,pages) }
-        if meta.route_id == 828 {
+        // These were asked about the trust of a folder before they did anything.
+        if meta.route_id == 828 || meta.route_id == 35 || (meta.route_id == 33 && hub(req, config).is_some()) || meta.route_id == 1720 ||
+            meta.route_id == 1721 || (meta.route_id >= 1750 && meta.route_id <= 1753) {
             for folder in forward_folder_names(req) {
-                if folder_trust(config, folder, false, "") is .Some(answer) { return .Reply(answer) }
+                if folder_trust(config, folder, false, "") is .Some(answer) { return .Reply(settings_plain(answer, true)) }
             }
         }
         if meta.route_id == 828 { return .Reply(limit_activate(req,meta,config,pages)) }
@@ -169,7 +170,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             if auth.starts_with("Bearer oc_client_") && !local_client_token(auth,config,pages) &&
                 device_key(auth,config,relayed(req,config)).is_none() {
                 if hub(req,config).is_none() { return .Reply(problem(401,"Authentication required")) }
-                if node_background(meta.route_id) && !node_background_allowed(req,config) { return .Reply(transit()) }
+                if node_background(meta.route_id) && !git_group_route(meta.route_id) && !node_background_allowed(req,config) { return .Reply(transit()) }
                 paired_read = true
             }
         }
@@ -229,6 +230,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             .Err(answer) => return .Reply(answer),
         }
         provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+            if git_trouble(req, config) is .Some(answer) { return .Reply(answer) }
             if git_folder_bound(meta.route_id, mut config) is .Some(answer) { return .Reply(answer) }
         }
         if meta.route_id == 22 {
@@ -347,7 +349,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 // A gh binding verifies the selected login against the forge, not the local Core.
                 provide { tls.Unaudited, std.sys.Env.Fixed(scm_env.clone()), http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
                     repo.with { mut _state =>
-                        if paired_read && !node_background_allowed(req,current) { return http.Outcome.Reply(transit()) }
+                        if paired_read && !git_group_route(meta.route_id) && !node_background_allowed(req,current) { return http.Outcome.Reply(transit()) }
                         http.Outcome.Reply(sb_http(req, meta, current, pages, mut owner.config_pin, paired_read))
                     }
                 }
@@ -398,27 +400,8 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if git_net_route(meta.route_id) {
             let own = provide { std.sys.Env.Fixed(scm_env.clone()) } { net_request(req, git_binding_scope(config), pages) }
             if own is .Some(answer) { return .Reply(answer) }
-            // A cancel goes before the operations that have not started. Behind
-            // them it would answer only after the next silent peer.
-            let cancel = meta.route_id == 399
-            if cancel { cancelling.with { mut n => n += 1 } }
-            defer { if cancel { cancelling.with { mut n => n -= 1 } } }
-            while !cancel && cancelling.with({ mut n => n != 0 }) { std.sys.Clock.sleep(NATIVE_WAIT) }
-            provide { tls.Unaudited, std.sys.Env.Fixed(scm_env.clone()), http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
-                provide { RepositoryNet(config, meta, pages, scm_env.clone()) } {
-                    git_net_interrupt(req, meta, config, pages)
-                }
-                return network.with { mut owner =>
-                    let current = config.clone()
-                    if !owner.config_pin.is_empty() { current.git_live.pin = owner.config_pin.clone() }
-                    if !config.durable.home.is_empty() && config.git_live.url.is_empty() &&
-                        (git_net_route_id(meta.route_id) == 393 || git_net_route_id(meta.route_id) == 398 || meta.route_id == 399 || meta.route_id == 400 || meta.route_id == 403) {
-                        current = git_binding_scope(config)
-                    }
-                    provide { RepositoryNet(current, meta, pages, scm_env.clone()) } {
-                        http.Outcome.Reply(git_net_request(req, meta, current, pages, home, repo, mut owner))
-                    }
-                }
+            provide { std.sys.Env.Fixed(scm_env.clone()) } {
+                return network.with { mut owner => http.Outcome.Reply(git_net_request(req, git_binding_scope(config), pages, mut owner)) }
             }
         }
         if git_write_route(meta.route_id) {
@@ -571,8 +554,8 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                     else { behavior_settings(req, meta, config, pages, reader) })
             }
         }
-        if builtin_route(meta.route_id) && builtin_host(config) {
-            return builtins.with { mut owner => http.Outcome.Reply(builtin_request(req, meta, config, pages, mut owner)) }
+        if ext_route(meta.route_id) && ext_open(config) {
+            return .Reply(ext_request(req, meta, config, pages, builtins, scm_env))
         }
         if static_route(meta.route_id) { return .Reply(static_response(req, config)) }
         if meta.route_id >= 110 && meta.route_id <= 117 { return queue_answer(output, meta, queue_api(req, config, queue)) }

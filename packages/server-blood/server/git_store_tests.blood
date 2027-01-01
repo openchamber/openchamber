@@ -1,0 +1,24 @@
+namespace server
+
+priv fn git_store_row(state: str, at: u64) -> std.json.Value {
+    std.json.Value.parse("{\"state\":\"$state\",\"finishedAt\":$at,\"expiresAt\":${at + 100}}") ?? .Null
+}
+
+test "a state file is pruned like the old one and a damaged one is left alone" {
+    provide { Natives, std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-store")?
+        defer tmp.close_quiet()
+        let file = "${tmp.path()}/git-network-operations.json"
+        for i in 0..256 { assert octree.store_put(file,"k$i",.Some(git_store_row(if i == 0 { "running" } else { "succeeded" },1000 + i)),500) }
+        // Full: the oldest finished record makes room, a running one never does.
+        assert octree.store_put(file,"more",.Some(git_store_row("succeeded",2000)),500)
+        let text = std.sys.Fs.read_text(file)?
+        assert text.contains("\"k0\"") && !text.contains("\"k1\"") && text.contains("\"k2\"") && text.contains("\"more\"")
+        // Expired records leave with the next change.
+        assert octree.store_put(file,"last",.Some(git_store_row("succeeded",9000)),8000)
+        assert !std.sys.Fs.read_text(file)?.contains("\"k2\"")
+        std.sys.write_text(file,"{\"version\":1,\"records\":{\"a\":")?
+        assert !octree.store_put(file,"b",.Some(git_store_row("succeeded",9000)),8000)
+        assert std.sys.Fs.read_text(file)? == "{\"version\":1,\"records\":{\"a\":"
+    }
+}

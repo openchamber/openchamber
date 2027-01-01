@@ -1,19 +1,9 @@
 namespace server
 
-priv fn tree_config_file(path: str, common: i32) -> i32 needs { IndexProcess, std.sys.Fs, std.os.Libc } {
-    if repo_missing(path) { return 1 }
-    let .Some(text) = repo_text(path) else { return 0 }
-    provide { std.mem.Arena } {
-        let value = std.ffi.CStr.from_str(text) ?? return 0
-        IndexProcess.tree_config(value, common)
-    }
-}
-
-// Tree commands disable system and global config. Only an enabled
-// extensions.worktreeConfig adds the selected checkout's own file.
-priv fn tree_config_safe(common: str, admin: str) -> bool needs { IndexProcess, std.sys.Fs, std.os.Libc } {
-    let mode = tree_config_file("$common/config", 1)
-    mode == 1 || (mode == 2 && tree_config_file("$admin/config.worktree", 0) == 1)
+// Git itself reads the settings of a checkout, whatever they hold, as long as they belong to this user.
+priv fn tree_config_safe(common: str, admin: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    (repo_missing("$common/config") || repo_file("$common/config").is_some()) &&
+        (repo_missing("$admin/config.worktree") || repo_file("$admin/config.worktree").is_some())
 }
 
 priv fn tree_safe(run: TreeRun, co: ocrepo.Checkout, config: Access, meta: http.RequestMeta,
@@ -55,7 +45,7 @@ priv fn tree_remove(run: TreeRun, cmd: octree.Command, config: Access, meta: htt
     let discard = force && (meta.route_id == 285 || meta.route_id == 286)
     if run.session_hold && !pages.with_mutex({ mut p => p.tree_releasing }) { return .Some(refused) }
     if !tree_idle(co.root, run.deadline) || !tree_clean(run, co, config, meta, pages, force, discard) { return .Some(refused) }
-    let .Some(pointer) = repo_text("${co.root}/.git") else { return .Some(refused) }
+    let .Some(pointer) = repo_file("${co.root}/.git") else { return .Some(refused) }
     let .Some(back) = repo_text("${co.git_dir}/gitdir") else { return .Some(refused) }
     let (pid, nonce) = std.sys.Fs.temp_seed(co.root)
     let parked = "${config.profile.path}/removal-$pid-$nonce"
@@ -208,40 +198,8 @@ priv fn tree_network_now() -> u64 needs { std.sys.Clock } {
     (std.sys.Clock.wall().ns / 1000000).to_u64()
 }
 
-// Requests and worktree setups write these files at the same time.
 priv fn tree_store_merge(file: str, key: str, value: std.json.Value) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let lock = "$file.lock"
-    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC
-    let end = std.sys.Clock.now() + 2000000000
-    while true {
-        let fd: Option<std.os.Fd> = .Some(std.os.open(lock, flags, 0o600) catch { std.os.Errno { code } => {
-            if code != std.os.EEXIST { return false }
-            // No writer needs two seconds. A server that died here left it.
-            if std.sys.Clock.now() >= end { std.os.unlink_quiet(lock); end += 2000000000 }
-            std.sys.Clock.sleep(NATIVE_WAIT)
-            continue
-        } })
-        if move fd is .Some(held) { std.os.close_quiet(move held) }
-        break
-    }
-    defer std.os.unlink_quiet(lock)
-    let records = std.json.object()
-    if repo_text(file) is .Some(raw) {
-        let doc = std.json.Value.parse(raw) ?? return false
-        let rows = doc.get("records") ?? return false
-        if rows is .Object { keys, values } {
-            for i in 0..keys.len() {
-                if keys[i] == key { continue }
-                records.push(keys[i], values[i])
-            }
-        } else { return false }
-    }
-    records.push(key, value)
-    let out = std.json.object()
-    out.push("version", std.json.Value.from_u64(1))
-    out.push("records", records.finish())
-    let _ = std.sys.Fs.write_atomic(file, out.finish().encode()) ?? return false
-    true
+    octree.store_put(file, key, .Some(value.clone()), machine_time())
 }
 
 priv fn tree_record_hydration(common: str, config: Access, parts: Vec<ocgitnet.Hydrated>, now: u64)
@@ -457,7 +415,7 @@ priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.R
         if (std.path.parent(path) ?? "") != scope.root || directory(scope.root).is_empty() ||
             !repo_missing(path) { return .None }
         if cmd.args.contains("--no-checkout") {
-            let ran = tree_call(std.path.parent(co.common_dir) ?? co.root, cmd.args.clone())
+            let ran = tree_call(repo_primary(co), cmd.args.clone())
             if ran.code != 0 { return .Some(octree.Output { code: 1, out: ran.message.clone() }) }
         } else {
             let .Some(out) = tree_git(run, co, cmd, config, meta, pages) else { return .None }
@@ -591,7 +549,7 @@ priv fn tree_remote(run: TreeRun, cmd: octree.Command, config: Access, meta: htt
     let remote = args[2]
     let branch = args[3]
     let local = args[4]
-    let raw = repo_text("${co.common_dir}/config") ?? return .Some(denied)
+    let raw = repo_file("${co.common_dir}/config") ?? return .Some(denied)
     let urls = fetch_config(raw) ?? return .Some(denied)
     let next = raw.clone()
     if !name.is_empty() {

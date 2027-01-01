@@ -7,6 +7,8 @@ pub struct Query {
     pub previous: str = ""
     pub context: u64 = 3
     pub worktree: bool = false
+    // The folder the request named. Paths are looked up from the root first, then from here.
+    pub directory: str = ""
 }
 
 // Two complete responses must fit in the HTTP owner's 320 MiB pool.
@@ -173,13 +175,18 @@ priv fn diff_once(root: str, query: Query) -> str needs { Native } fails { Error
     let path = ""
     let previous = ""
     if !query.path.is_empty() {
-        let .Some(name) = candidate(root, query.path) else { fail .Missing(query.path.clone()) }
-        let kind = provide { std.mem.Arena } { Native.probe(r, cstr(name)?) }
-        if kind < 0 { fail .Read }
-        if kind == 0 { fail .Missing(query.path.clone()) }
-        if kind == 1 { fail .Nested(query.path.clone()) }
-        if kind == 2 { fail .Directory(query.path.clone()) }
-        path = name.clone()
+        let worst: i32 = 0
+        for name in candidates(root, query.directory, query.path) {
+            let kind = provide { std.mem.Arena } { Native.probe(r, cstr(name)?) }
+            if kind < 0 { fail .Read }
+            if kind > 2 { path = name.clone(); break }
+            if kind == 1 || (kind == 2 && worst == 0) { worst = kind }
+        }
+        if path.is_empty() {
+            if worst == 1 { fail .Nested(query.path.clone()) }
+            if worst == 2 { fail .Directory(query.path.clone()) }
+            fail .Missing(query.path.clone())
+        }
         if !query.previous.is_empty() {
             let .Some(old) = candidate(root, query.previous) else { fail .Missing(query.previous.clone()) }
             previous = old.clone()

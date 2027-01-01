@@ -89,6 +89,22 @@ A scene in `chat/scenes/` starts chats in `chat/opencode.ts`, an OpenCode stand-
 
 Events are compared in order. Two kinds are compared as sets, because their order against the turn is chance in the old server too: notes about a chat (`aside`) and writes of such notes (`marks`).
 
+## OpenCode: configuration, sign-ins, start and restart
+
+Addresses that read and write the configuration of OpenCode are played as scenes: files before the first request, answers of OpenCode, requests. Compared are status, body, headers, files with their modes and links, and what OpenCode was asked.
+
+```sh
+parity/daily.sh opencode                                   # recorded old answers against a new build
+PARITY_RECORD=<old checkout> parity/daily.sh opencode      # compares both servers and writes the answers again
+./stands.sh 1 "$OLD" blood="$BLOOD" && bun opencode/run.ts out/state-1.json blood out/routes.json --only '^oauth'
+bun opencode/life.ts "$OLD" "$BLOOD" out/life.json --only 'background service'
+bun opencode/report.ts out/routes.json reports/opencode.md # one row per address
+```
+
+- `opencode/run.ts` plays the scenes of `opencode/*.ts` against running servers. Target `old` with a second old server on the stand shows what is noise. It also stands in for the outside world at `127.0.0.1:45871`: lists of models, a page a sign-in returns to, a classifier.
+- `opencode/life.ts` starts both servers in a namespace without OpenCode, puts `opencode/program.mjs` there as the program and watches it: how it is found, with which arguments, environment and configuration it starts, what happens when it exits, hangs, is too old or is killed, the shared service, chats left over from OpenCode 1.
+- There is no list of accepted differences. Scenes never ask a model or a public service.
+
 ## Sign-in
 
 Access depends on who asks and from where, so `signin` is compared as a full table, not only by search. All of it uses invented accounts from `fixtures.ts` and runs without a network (`unshare -rn`, then `ip link set lo up`).
@@ -110,6 +126,25 @@ bun stand.ts out/door.json "$OLD" --tunnel blood="$BLOOD" & bun doors.ts out/doo
 
 Without a password the Blood server on a stand has no OpenCode: an already running one is taken only together with a password. So `signin-open` leaves out addresses that go on to OpenCode.
 
+## Git
+
+Git answers depend on a repository, so `git` is compared as scenes: a fresh repository, then steps against it. Every scene has its own repository and local remotes in the folder of each server. Nothing leaves the machine.
+
+```sh
+PARITY_FIXED_GIT=1 bun stand.ts out/state.json "$OLD" blood="$BLOOD" &
+bun scenes/run.ts out/state.json a,b out/calm.json                          # old against old, must find nothing
+bun scenes/run.ts out/state.json a,blood out/git.json                       # the written scenes
+bun scenes/run.ts out/state.json a,blood out/broken.json --derived          # each address with missing and broken fields
+bun scenes/run.ts out/state.json a,blood out/walk.json --walk 200 --seed 1  # random sequences, shrunk on a difference
+bun scenes/record.ts out/state.json cases/git.jsonl                         # expectations of the daily check, a stand without Blood
+```
+
+After another recording with another Git, put its version and the scenes that differ under a second Git into `cases/git.version.txt`.
+
+`--only <regex>` picks scenes. After each step the runner compares the answer, the refs, index, settings and files of the repository and its remotes, the state files and the events. `PARITY_FIXED_GIT` gives every commit the same date, so hashes are equal on both sides.
+
+`daily.sh git` plays the recorded scenes in up to eight processes at once, each with its own folders. A scene is judged by what it changed in the state files itself. What needs an HTTP remote, a paired key or the event stream is not recorded, only the live run compares it.
+
 ## How it works
 
 | File | Owns |
@@ -121,6 +156,7 @@ Without a password the Blood server on a stand has no OpenCode: an already runni
 | `compare.ts` | Status, body, headers, files, requests to OpenCode, and the name of a difference |
 | `scenes.ts`, `scenes/`, `world.ts`, `world.mjs`, `unseal.ts` | The scenes of `quota`, the stand-in for public services and the keys that open its pushes |
 | `matrix.ts`, `scenarios.ts`, `doors.ts` | The table, the sequences and the tunnel and socket doors of `signin` |
+| `scenes/` | The Git scenes, their repositories, the HTTP remote, the runner and the recorder |
 | `hunt.ts` | The loop: find, shrink, collect other symptoms of the same cause, switch it off, go on |
 | `cover.mjs`, `report.ts` | Coverage of the old handlers and the table |
 | `record.ts`, `accept.ts`, `cases/` | Data of the daily check |

@@ -31,6 +31,11 @@ forged_session_taken	signin	domains/ocuisecret/session.blood	    if !std.crypto.
 machine_work_for_device	signin	server/machine_actions.blood	        if valid || restricted { return .Reply(json(403,r#"{"error":"Only another OpenChamber that added this one as a machine may do this","code":"hub_only"}"#)) }	        if valid { return .Proceed }
 foreign_write_taken	signin	server/access_image.blood	    if writing && !sc_inbound_webhook(	    if writing && config.ui_password.is_empty() && !sc_inbound_webhook(
 key_beats_session	signin	server/login.blood	{ "authorization" } else { "cookie" }	{ "cookie" } else { "authorization" }
+git_deleted_lines_lost	git	domains/ocgit/changes.blood	deletions: diff.stats.deleted }	deletions: 0 }
+git_unmerged_branch_deleted	git	domains/ocgitrefs/refs.blood	["branch",if force(body) { "-D" } else { "-d" }	["branch","-D"
+git_stash_index_lost	git	domains/ocgitrefs/stash.blood	let _ = git(root, ["stash","apply","--index",name.clone()], run)?	let _ = git(root, ["stash","apply",name.clone()], run)?
+git_subfolder_forgotten	git	server/git_trouble.blood	{ if config.git_from.is_empty() { config.root.clone() } else { config.git_from.clone() } }	{ config.root.clone() }
+git_relative_folder_refused	git	server/git.blood	if !path_rooted(canonical) || managed_chat_root(	if managed_chat_root(
 squad_worker_runs_free	sessions	server/agent_callbacks.blood	field_text(link, "kind") != "workflow-agent"	field_text(link, "kind") == "workflow-agent"
 moved_queue_left_behind	sessions	server/queue_api.blood	    owner.with_mutex { mut q => queue_moves(mut q, config) }	    owner.with_mutex { mut q => if false { queue_moves(mut q, config) } }
 chat_state_twice	quota	server/activity.blood	        notice_share(mut p, heard.changed)	        notice_share(mut p, heard.changed); notice_share(mut p, heard.each)
@@ -53,3 +58,6 @@ program_path	opencode	server/opencode_program.blood	let folders: Vec<str> = [std
 workflow_answer_allowed	opencode	server/login_shell.blood	"openchamber_workflow_answer","resource":"*","effect":"deny"	"openchamber_workflow_answer","resource":"*","effect":"allow"
 lost_wait_not_asked	sessions	domains/ocdispatch/standing.blood	now >= at && now - at >= 30000	now >= at && now - at >= 3000000
 takeover_untold	sessions	server/session_marks.blood	if changed { remote_taken(	if !changed { remote_taken(
+own_question_untrusted	opencode	server/opencode_restart.blood	if answer.status == 403 { return .Some(std.text	if answer.status == 499 { return .Some(std.text
+agent_runs_outlive_chat	sessions	server/local_actions.blood	if gone { octerminal.stop_runs(reg, id) }	if !gone { octerminal.stop_runs(reg, id) }
+agent_stops_foreign_run	sessions	server/local_actions.blood	if by != "you" { return dispatch_failure(403	if by == "nobody" { return dispatch_failure(403

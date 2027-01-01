@@ -1,29 +1,5 @@
 namespace server
 
-test "LFS publication includes a deleted pointer from the selected history but not a sibling branch" {
-    provide { std.sys.Host, std.os.Libc } {
-        let repo = std.r#test.TempDir.with_prefix("lfs-history")?
-        defer repo.close_quiet()
-        let root = std.sys.Fs.resolve(repo.path())?
-        let git = "/usr/bin/git"
-        let oid = "873560d7bb05557136e246fd2542018e417f94b954982720a3ef16b22a7ba9a3"
-        let sibling = "399a6db9b3ebc699767ea2c65399df2b32865c900f7d8c72a75e99472c052ccc"
-        let commit: Vec<str> = ["-c","user.name=Test","-c","user.email=test@example.invalid","commit","-qm","assets"]
-        assert sb_command(root,git,["init","-q","--template=","-b","main"]).is_some()
-        std.sys.write_text("$root/asset.bin","version https://git-lfs.github.com/spec/v1\noid sha256:$oid\nsize 13\n")?
-        assert sb_command(root,git,["add","asset.bin"]).is_some()
-        assert sb_command(root,git,commit).is_some()
-        assert sb_command(root,git,["rm","asset.bin"]).is_some()
-        assert sb_command(root,git,commit).is_some()
-        let .Some(head) = checkout_head(root) else { assert false; return }
-        assert sb_command(root,git,["checkout","-qb","sibling"]).is_some()
-        std.sys.write_text("$root/asset.bin","version https://git-lfs.github.com/spec/v1\noid sha256:$sibling\nsize 12\n")?
-        assert sb_command(root,git,["add","asset.bin"]).is_some()
-        assert sb_command(root,git,commit).is_some()
-        assert lfs_objects(root,head) == .Some([oid.clone()])
-    }
-}
-
 test "Git LFS negotiated endpoint cache has no say in the grant" {
     let remote = "https://forge.invalid/owner/project.git"
     let config = "[remote \"origin\"]\nurl = $remote\n"

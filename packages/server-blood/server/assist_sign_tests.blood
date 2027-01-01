@@ -39,7 +39,8 @@ priv fn sign_due(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwne
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let next = queue.with_mutex { mut q => q.assist.jobs = Map.new(); assist_next(mut q,1) }
     let .Some(job) = next else { return false }
-    let _ = assist_run(config,job)
+    let told: Vec<str> = []
+    let _ = assist_run(config,job,mut told)
     true
 }
 
@@ -95,7 +96,10 @@ priv fn sign_turn(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     queue.with_mutex { mut q => q.assist.asked = [] }
     sign_event(config,queue,"session.execution.succeeded")
     let next = queue.with_mutex { mut q => assist_next(mut q,1) }
-    if next is .Some(job) { let _ = assist_classify(config,queue,job) }
+    if next is .Some(job) {
+        let told: Vec<str> = []
+        let _ = assist_classify(config,queue,job,mut told)
+    }
     sign_saved()
 }
 

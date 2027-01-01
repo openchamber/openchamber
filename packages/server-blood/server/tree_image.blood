@@ -69,6 +69,14 @@ priv fn tree_random_name() -> str needs { std.sys.Random } {
     "${adjectives[a]}-${nouns[b]}"
 }
 
+// Only the server itself may say that a worktree comes from a fork.
+priv fn tree_claims_fork(body: std.json.Value, store: bool) -> bool {
+    let pull = !(body.get("changeRequestSource") ?? .Null).is_null()
+    body.get_view("contributorFork").is_some() || body.get_view("changeRequestTransfer").is_some() ||
+        body.get_view("contributorTransferComplete").is_some() || (pull && body.get_view("ensureRemoteUrl").is_some()) ||
+        (pull && store && body.get_view("directory").is_some())
+}
+
 priv fn tree_apply(scope: TreeScope, body: std.json.Value, config: Access, home: str, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64, mut pin: str, naming: bool = false, creating: bool = false) -> http.Response
     needs { FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
@@ -80,13 +88,8 @@ priv fn tree_apply(scope: TreeScope, body: std.json.Value, config: Access, home:
     }
     let op = if creating { octree.Operation.Create } else if naming { octree.Operation.Name } else { tree_op(meta.route_id) }
     // Reject client-supplied contributor authority before preparing the checkout directory.
-    if op is .Create || op is .Validate {
-        let pull = !(body.get("changeRequestSource") ?? .Null).is_null()
-        if body.get_view("contributorFork").is_some() || body.get_view("changeRequestTransfer").is_some() ||
-            body.get_view("contributorTransferComplete").is_some() || (pull && body.get_view("ensureRemoteUrl").is_some()) ||
-            (pull && config.git_store && body.get_view("directory").is_some()) {
-            return json(400,r#"{"code":"INVALID_CONTRIBUTOR_WORKTREE","error":"Invalid contributor worktree request"}"#)
-        }
+    if (op is .Create || op is .Validate) && tree_claims_fork(body,config.git_store) {
+        return json(400,r#"{"code":"INVALID_CONTRIBUTOR_WORKTREE","error":"Invalid contributor worktree request"}"#)
     }
     let creation: Option<SessionTree> = .None
     if creating {

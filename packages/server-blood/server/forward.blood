@@ -119,10 +119,8 @@ priv fn forward_admission(
             if forward_another_upstream(folder) { return .Reply(transit()) }
         }
         if (req.method() == http.Method.Get || req.method() == http.Method.Head) {
-            // The list holds every stored key, and no client of a paired machine reads it.
-            if forward_hub_config_read(path) || forward_address(path) == "/api/credential" {
-                return .Reply(web_send_status(403))
-            }
+            // After the question of trust, as the old server had it.
+            if forward_hub_config_read(path) && forward_folder_names(req).is_empty() { return .Reply(web_send_status(403)) }
         }
         return .Proceed
     }
@@ -495,10 +493,7 @@ priv fn forward_bootstrap_status(config: Access, folder: str, pages: std.sync.Sh
     if repo_bind(canonical) is .Some(co) && !co.common_dir.is_empty() { common_dir = co.common_dir.clone() }
     else if repo_bind(config.root) is .Some(origin) { common_dir = origin.common_dir.clone() }
     if common_dir.is_empty() { return ready }
-    let key = std.enc.hex_32(std.crypto.sha256(common_dir.clone()))
-    let state = tree_state(config)
-    if state.is_empty() { return ready }
-    let journal = "$state/$key.json"
+    let journal = tree_journal(config, common_dir)
     let raw = std.sys.Fs.read_text(journal) ?? return ready
     let doc = std.json.Value.parse_bytes(std.bytes.of_str(raw)) ?? return ready
     let entries = doc.get("entries") ?? return ready
@@ -1069,9 +1064,10 @@ priv fn forward(req: http.Request, meta: http.RequestMeta, config: Access, pages
         let activation = server_opt.is_some()
         let server_name = server_opt ?? ""
         for dir in unique {
-            if folder_trust(config, dir, activation, server_name) is .Some(answer) { return .Reply(answer) }
+            if folder_trust(config, dir, activation, server_name) is .Some(answer) { return .Reply(settings_plain(answer, true)) }
         }
     }
+    if hub(req, config).is_some() && (method == http.Method.Get || method == http.Method.Head) && forward_hub_config_read(path.clone()) { return .Reply(web_send_status(403)) }
     let query = forward_canonical_query(raw_query)
     if forward_enterprise(req, config, path.clone()) is .Some(answer) { return .Reply(answer) }
     let url = "http://127.0.0.1:${config.upstream}$path"

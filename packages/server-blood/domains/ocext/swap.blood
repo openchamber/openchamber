@@ -1,0 +1,228 @@
+namespace ocext
+
+// A checkout is replaced by two renames. The record beside them lets the next read finish or undo a swap
+// that was cut short, whichever server began it.
+priv struct Journal { root: str, identity: str, parked: Vec<str> }
+
+priv fn swap_token(name: str) -> str {
+    if !name.starts_with(".swap-") || !name.ends_with(".json") || name.len() <= 11 { return "" }
+    let token = name[6..name.len() - 5].clone()
+    if worded(token, "._-") { token } else { "" }
+}
+
+priv fn detached_token(name: str) -> str {
+    let token = if name.starts_with(".old-") { name[5..name.len()].clone() } else if name.starts_with(".parked-") { name[8..name.len()].clone() } else { "" }
+    let id = token_id(token)
+    if valid_id(id) { token } else { "" }
+}
+
+priv fn token_id(token: str) -> str {
+    if token.len() < 14 || token.byte(token.len() - 13) != '-' || !lower_hex(token[token.len() - 12..token.len()].clone(), 12) { return "" }
+    token[0..token.len() - 13].clone()
+}
+
+priv fn identity_of(path: str) -> Option<str> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { kind, .. } => return if kind is .NotFound { .Some("") } else { .None } }
+    .Some("${st.dev}:${st.inode}")
+}
+
+priv fn read_journal(path: str) -> Option<Journal> needs { std.sys.Fs } {
+    let v = std.json.Value.parse(read_text(path)?) ?? return .None
+    let parked = field(v, "parked")
+    if text(v, "root").is_empty() || text(v, "identity").is_empty() || !parked.is_array() || strings(parked).len() != parked.len() { return .None }
+    .Some(Journal { root: text(v, "root"), identity: text(v, "identity"), parked: strings(parked) })
+}
+
+priv fn write_journal(path: str, j: Journal) -> bool needs { std.sys.Fs } {
+    let out = std.json.object()
+    out.push("root", .Str(j.root.clone()))
+    out.push("identity", .Str(j.identity.clone()))
+    out.push("parked", string_list(j.parked))
+    std.sys.Fs.remove("$path.tmp") ?? ()
+    let done = put_new("$path.tmp", out.finish().encode(), 0o644) && (try std.sys.Fs.rename("$path.tmp", path)).is_ok()
+    if !done { std.sys.Fs.remove("$path.tmp") ?? () }
+    done
+}
+
+// Puts the previous checkout back unless the new one is complete. False leaves the record for a later read.
+priv fn settle_swap(copies: str, token: str, j: Journal) -> bool needs { std.sys.Fs } {
+    let old = "$copies/.old-$token"
+    let .Some(current) = identity_of(j.root) else { return false }
+    let .Some(kept) = identity_of(old) else { return false }
+    if current.is_empty() && !kept.is_empty() {
+        if (try std.sys.Fs.rename(old, j.root)).is_err() { return false }
+        current = identity_of(j.root) ?? return false
+        kept = ""
+    }
+    if !current.is_empty() && current != j.identity && !kept.is_empty() && !exists("${j.root}/package.json") { return false }
+    if current == j.identity {
+        let recreated: Vec<str> = []
+        for i in 0..j.parked.len() {
+            let held = "$copies/.parked-$token/$i"
+            let original = std.path.normalize(std.path.join(j.root, j.parked[i]))
+            if !inside(j.root, original) || (identity_of(held) ?? return false).is_empty() { continue }
+            let below = false
+            for parent in recreated { if inside(parent, original) { below = true } }
+            if below { continue }
+            if (identity_of(original) ?? return false).is_empty() {
+                if (try std.sys.Fs.rename(held, original)).is_err() { return false }
+            } else { recreated.push(original) }
+        }
+        if !recreated.is_empty() { return false }
+    }
+    std.sys.Fs.remove("$copies/.swap-$token.json") ?? ()
+    true
+}
+
+priv fn copies_names(place: Place) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for entry in std.sys.Fs.list(place.copies()) ?? return out { out.push(entry.name.clone()) }
+    out
+}
+
+priv fn pending_swaps(place: Place) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for name in copies_names(place) { if !swap_token(name).is_empty() { out.push(swap_token(name)) } }
+    out
+}
+
+pub fn has_pending_swap(place: Place, id: str, root: str) -> bool needs { std.sys.Fs } {
+    for token in pending_swaps(place) {
+        if read_journal("${place.copies()}/.swap-$token.json") is .Some(j) {
+            if j.root == root { return true }
+        } else if token_id(token) == id { return true }
+    }
+    false
+}
+
+pub fn is_restored(place: Place, id: str, root: str) -> bool needs { std.sys.Fs } {
+    for token in pending_swaps(place) {
+        if token_id(token) != id { continue }
+        let .Some(j) = read_journal("${place.copies()}/.swap-$token.json") else { continue }
+        if j.root == root && !j.parked.is_empty() && (identity_of(root) ?? "") == j.identity { return true }
+    }
+    false
+}
+
+pub fn is_swap_artifact(place: Place, root: str) -> bool needs { std.sys.Fs } {
+    let .Some(copies) = real(place.copies()) else { return false }
+    if !inside(copies, root) { return false }
+    !detached_token(root[copies.len() + 1..root.len()].clone().split("/")[0].clone()).is_empty()
+}
+
+// The leftovers of finished swaps that no installation points into.
+pub fn detached(place: Place) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let pending = pending_swaps(place)
+    let names: Vec<str> = []
+    for name in copies_names(place) {
+        let token = detached_token(name)
+        if !token.is_empty() && !pending.contains(token) { names.push(name.clone()) }
+    }
+    if names.is_empty() { return out }
+    let .Some(canonical) = real(place.copies()) else { return out }
+    let .Some(store) = read_store(place.file) else { return out }
+    for name in names {
+        let used = false
+        for entry in strings(field(store, "paths")) {
+            if within("${place.copies()}/$name", entry) || within("$canonical/$name", real(entry) ?? entry) { used = true }
+        }
+        if !used { out.push("${place.copies()}/$name") }
+    }
+    out
+}
+
+pub fn discard(paths: Vec<str>) needs { std.sys.Fs, Host } {
+    for path in paths {
+        if path.is_empty() { continue }
+        if (try std.sys.Fs.remove_tree(path)).is_err() { Host.warn("[guests] Could not remove ${base_of(path)}") }
+    }
+}
+
+// Called with the checkout lock held.
+pub fn recover_checkouts(place: Place, repair: bool) -> Vec<str> needs { std.sys.Fs, std.sys.Random, Host } {
+    let out: Vec<str> = []
+    let tokens = pending_swaps(place)
+    let registered = if tokens.is_empty() { [] } else { strings(field(read_store(place.file) ?? empty(), "paths")) }
+    for token in tokens {
+        let file = "${place.copies()}/.swap-$token.json"
+        let .Some(j) = read_journal(file) else { continue }
+        if !registered.contains(j.root) {
+            std.sys.Fs.remove(file) ?? ()
+            continue
+        }
+        if settle_swap(place.copies(), token, j) { out.push(base_of(j.root)) }
+        else { Host.warn("[guests] Could not restore the previous checkout in ${base_of(j.root)}") }
+    }
+    discard(detached(place))
+    if repair { for id in repair_pins(place) { if !out.contains(id) { out.push(id.clone()) } } }
+    out
+}
+
+priv fn recover_idle(place: Place, repair: bool) -> Vec<str> needs { std.sys.Fs, std.sys.Random, Host } {
+    if !repair {
+        let work = false
+        for name in copies_names(place) { if !swap_token(name).is_empty() || !detached_token(name).is_empty() { work = true } }
+        if !work { return [] }
+    }
+    let path = "${place.file}.checkouts.lock"
+    let token = Host.lock(path, 0)
+    if token.is_empty() { return [] }
+    let out = recover_checkouts(place, repair)
+    Host.unlock(path, token)
+    out
+}
+
+// The source an installed checkout can be fetched from again on another machine.
+pub fn git_source(root: str, url: str, name: str) -> std.json.Value needs { std.sys.Fs, Host } {
+    if !portable_git_url(url) { return .Null }
+    let st = std.sys.Fs.stat("$root/.git") ?? return .Null
+    if st.kind != .Dir { return .Null }
+    let head = Host.git(["-C", root.clone(), "rev-parse", "--verify", "HEAD"], 60000)
+    let out = std.json.object()
+    out.push("type", .Str("git"))
+    out.push("url", .Str(url.clone()))
+    out.push("ref", if name.is_empty() { .Null } else { .Str(name.clone()) })
+    out.push("commit", if head.ok { .Str(head.out.trim()) } else { .Null })
+    source_of(out.finish()) ?? .Null
+}
+
+pub fn pinned(store: std.json.Value, root: str, id: str, source: std.json.Value) -> std.json.Value needs { std.sys.Fs } {
+    let digest = if is_true(section(store, "importedApprovals"), id) { package_digest(root) ?? "" } else { "" }
+    with_pin(store, root, id, source, digest)
+}
+
+pub fn repair_pins(place: Place) -> Vec<str> needs { std.sys.Fs, std.sys.Random, Host } {
+    let out: Vec<str> = []
+    if !pending_swaps(place).is_empty() { return out }
+    let .Some(turn) = store_open(place.file) else { return out }
+    let next = turn.store.clone()
+    for root in names(section(turn.store, "portableSources")) {
+        let entry = field(field(turn.store, "portableSources"), root)
+        let origin = field(section(turn.store, "gitOrigins"), root)
+        if !is_true(entry, "pinPending") || !origin.is_object() { continue }
+        let source = git_source(root, text(origin, "url"), text(origin, "ref"))
+        if !source.is_object() { continue }
+        next = pinned(next, root, text(entry, "id"), source)
+        out.push(text(entry, "id"))
+    }
+    let _ = store_close(turn, if out.is_empty() { .None } else { .Some(next) })
+    out
+}
+
+// Replaces a checkout by a staged one. False when the previous one stays.
+pub fn swap_checkout(place: Place, id: str, root: str, staged: str) -> bool needs { std.sys.Fs, std.sys.Random, Host } {
+    let token = "$id-${random_hex(6)}"
+    let copies = place.copies()
+    let identity = identity_of(root) ?? ""
+    if identity.is_empty() { return false }
+    let j = Journal { root: root.clone(), identity, parked: [] }
+    let file = "$copies/.swap-$token.json"
+    if !write_journal(file, j) { return false }
+    if (try std.sys.Fs.rename(root, "$copies/.old-$token")).is_err() || (try std.sys.Fs.rename(staged, root)).is_err() {
+        if !settle_swap(copies, token, j) { Host.warn("[guests] Could not restore the previous checkout for $id; the next catalog read retries") }
+        return false
+    }
+    std.sys.Fs.remove(file) ?? Host.warn("[guests] Could not remove the swap record for $id")
+    true
+}

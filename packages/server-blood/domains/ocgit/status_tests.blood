@@ -22,9 +22,7 @@ priv fn check_repo(root: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.
     assert(branches_live(root, heads).body.contains("remotes/origin/new"))
     let child = status("$root/subdir", false)
     assert(child.code == 200)
-    let payload = std.json.Cursor.new(child.body)
-    assert(!payload.field("isGitRepository")?.as_bool()?)
-    assert(!child.body.contains("outside-subdir"))
+    assert(child.body.contains("outside-subdir"))
     let full = status(root, false)
     assert(full.code == 200)
     let data = std.json.Cursor.new(full.body)
@@ -59,7 +57,8 @@ priv fn check_bare() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError }
     }
     assert(status("$root/one", false).code == 200)
     std.sys.Fs.make_dir_all("$root/plain/objects")?
-    assert(check("$root/plain").body == r#"{"isGitRepository":false}"#)
+    // A folder inside the repository belongs to it, whatever it holds.
+    assert(check("$root/plain").body == r#"{"isGitRepository":true}"#)
 }
 
 test "a repository without a working tree says so and its worktrees still read" {

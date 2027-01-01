@@ -45,6 +45,18 @@ priv fn tree_owned(scope: TreeScope, path: str) -> Option<ocrepo.Checkout>
     .Some(co)
 }
 
+// Every checkout of a repository shares one journal.
+priv fn tree_journal(config: Access, common: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    "${tree_state(config)}/${std.enc.hex_32(std.crypto.sha256(common))}.json"
+}
+
+// A linked worktree this server made. Anyone else's has no owner file.
+priv fn tree_ours(config: Access, path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let primary = worktree_primary(path)
+    if primary.is_empty() || config.profile.path.is_empty() { return false }
+    !repo_missing("${tree_journal(config, "$primary/.git")}.${std.enc.hex_32(std.crypto.sha256(path))}.owner")
+}
+
 priv fn tree_state(config: Access) -> str needs { std.sys.Fs, std.os.Libc } {
     let state = if !config.durable.state.is_empty() { config.durable.state.clone() } else { config.profile.path.clone() }
     let dir = "$state/openchamber-worktrees"
@@ -100,7 +112,7 @@ priv fn tree_contents(co: ocrepo.Checkout) -> str needs { std.sys.Fs, std.os.Lib
 priv fn tree_worktree_root(config: Access, origin: ocrepo.Checkout) -> Option<str>
     needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
     let .Some(id) = ocrepo.project_id(origin.clone()) else { return .None }
-    let primary = std.path.parent(origin.common_dir) ?? return .None
+    let primary = repo_primary(origin)
     if !config.options.global_dirs.is_empty() {
         let paths = config_paths(config, false)
         paths.directory = primary.clone()
@@ -127,7 +139,13 @@ priv fn tree_worktree_root(config: Access, origin: ocrepo.Checkout) -> Option<st
 priv fn tree_identity(config: Access, origin: ocrepo.Checkout) -> Option<TreeScope>
     needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
     // Every checkout of a repository shares one journal, so its owner is the main one.
-    let main = if origin.git_dir == origin.common_dir { origin.clone() } else { repo_bind(std.path.parent(origin.common_dir) ?? "") ?? origin.clone() }
+    let main = origin.clone()
+    if origin.git_dir != origin.common_dir {
+        for place in [std.path.parent(origin.common_dir) ?? "", origin.common_dir.clone()] {
+            let .Some(found) = repo_bind(place) else { continue }
+            if found.common_dir == origin.common_dir { main = found.clone(); break }
+        }
+    }
     let stamp = refs_stamp(main)
     if stamp.is_empty() || !valid_profile(config) { return .None }
     let key = std.enc.hex_32(std.crypto.sha256(origin.common_dir))

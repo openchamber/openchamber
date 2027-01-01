@@ -1,5 +1,14 @@
 namespace server
 
+// A page further on, or a list for one folder, names no machines. `location[directory]` is a matter of OpenCode alone.
+priv fn chat_list_whole(req: http.Request, query: str) -> bool {
+    if directory_present(req) && !request_folder(req).is_empty() { return false }
+    for (name, value) in request_query(query) ?? [] {
+        if (name == "directory" || name == "cursor") && !value.is_empty() { return false }
+    }
+    true
+}
+
 priv fn shell_projection(value: str) -> bool {
     !value.is_empty() && value.split(",")[0].trim() == "v1"
 }
@@ -121,7 +130,7 @@ priv fn projected_read(req: http.Request, meta: http.RequestMeta, config: Access
         if !pages.with_mutex({ mut p => p.buffers.begin(id, ocproxy.Projection { path: path.clone(), query: query.clone(), shells: shells.clone(), data_dir: data_dir.clone(), roots_only }) }) {
             return .Reply(problem(503, "Too many pending reads"))
         }
-        if req.route_id == 19 && request_folder(req).is_empty() && !query.contains("cursor=") {
+        if req.route_id == 19 && chat_list_whole(req, query) {
             if node_page_marks(req, config, pages) is .Some(marks) {
                 pages.with_mutex { mut p => p.node_marks.insert(id, marks.clone()) }
             }

@@ -727,6 +727,28 @@ const scenes: Scene[] = [
     ],
   },
   {
+    id: 'write_integrate_two',
+    repo: 'write_integrate',
+    steps: [
+      sh('git branch other main && git branch third main'),
+      post('/api/git/integrate/run', {
+        plan: { repoRoot: '{{repo}}', sourceBranch: 'task', targetBranch: 'main', commits: [INTEGRATE_TASK_ONE, INTEGRATE_TASK_TWO] },
+      }, {}, { keep: { temp: 'state.tempWorktreePath' } }),
+      post('/api/git/integrate/run', {
+        plan: { repoRoot: '{{repo}}', sourceBranch: 'task', targetBranch: 'other', commits: [INTEGRATE_TASK_ONE, INTEGRATE_TASK_TWO] },
+      }, {}, { keep: { second: 'state.tempWorktreePath' } }),
+      post('/api/git/integrate/run', {
+        plan: { repoRoot: '{{repo}}', sourceBranch: 'clean', targetBranch: 'third', commits: [INTEGRATE_CLEAN] },
+      }),
+      // A list of both would come in the order of their random folder names.
+      post('/api/git/integrate/abort', { state: { repoRoot: '{{repo}}', tempWorktreePath: '{{temp}}', revision: 1 } }),
+      // Two folders with random names have no fixed order, so only one stays.
+      sh('git worktree remove --force "{{temp}}"; printf "resolved\\n" > "{{second}}/shared.txt" && git -C "{{second}}" add shared.txt'),
+      post('/api/git/integrate/continue', { state: { repoRoot: '{{repo}}', tempWorktreePath: '{{second}}', revision: 1 } }),
+      get('/api/git/branches'),
+    ],
+  },
+  {
     id: 'write_integrate_abort',
     repo: 'write_integrate',
     steps: [
