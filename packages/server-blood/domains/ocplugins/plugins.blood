@@ -154,10 +154,28 @@ pub fn encode_id(prefix: str, value: str) -> str {
     std.enc.base64_str(std.bytes.of_str("$prefix:$value"), .UrlNoPad)
 }
 
+// Node skips what is not base64 and ends at the first "=".
+priv fn loose_base64(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let bits: u32 = 0
+    let held: u32 = 0
+    for c in std.bytes.of_str(text) {
+        let digit: u32 = if c >= 'A' && c <= 'Z' { (c - 65).to_u32() } else if c >= 'a' && c <= 'z' { (c - 71).to_u32() }
+            else if c >= '0' && c <= '9' { (c + 4).to_u32() } else if c == '+' || c == '-' { 62 } else if c == '/' || c == '_' { 63 }
+            else if c == '=' { break } else { continue }
+        bits = ((bits << 6) | digit) & 0xffff
+        held += 6
+        if held >= 8 {
+            held -= 8
+            out.push(((bits >> held) & 255).to_u8())
+        }
+    }
+    out
+}
+
 pub fn decode_id(id: str) -> Id fails { Error } {
     let invalid = bad("Invalid plugin id", "INVALID_SPEC")
-    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(id), .UrlNoPad) ?? fail invalid
-    let text = std.text.from_utf8(bytes) ?? fail invalid
+    let text = std.text.from_utf8_lossy(loose_base64(id))
     let at = text.find(":") ?? fail invalid
     Id { prefix: text[0..at].clone(), value: text[at + 1..text.len()].clone() }
 }
@@ -206,18 +224,22 @@ priv fn saved(layer: Layer, list_of: Vec<std.json.Value>, prune: bool) -> Edit {
     Edit { path: layer.path.clone(), doc: put(doc, "plugins", next) }
 }
 
-pub fn create(layers: Vec<Layer>, target: Layer, body: std.json.Value, located: bool) -> Edit fails { Error } {
+// What a new entry asks for: the plugin and whether it goes into the project.
+pub fn wanted(layers: Vec<Layer>, body: std.json.Value, located: bool) -> Named fails { Error } {
     let spec = loadable_spec(valid_spec(field(body, "spec"))?)?
-    let project = project_scope(field(body, "scope"), located)?
+    let project = project_scope(field(body, "scope"), true)?
     for layer in layers {
         if layer.project == project && contains(layer.doc, spec) {
             fail Error { status: 409, message: "Plugin \"$spec\" already exists" }
         }
     }
-    let added = serialized(spec, field(body, "options"))?
-    if target.invalid { fail Error { status: 500, message: "Failed to create plugin entry" } }
+    if project && !located { fail bad("Project scope requires working directory", "INVALID_SCOPE") }
+    Named { project, name: spec }
+}
+
+pub fn create(target: Layer, spec: str, body: std.json.Value) -> Edit fails { Error } {
     let next = writable(target.doc)
-    next.push(added)
+    next.push(serialized(spec, field(body, "options"))?)
     saved(target, next, false)
 }
 
@@ -227,26 +249,28 @@ priv struct Target {
     index: u64
 }
 
-priv fn located_entry(layers: Vec<Layer>, id: str, located: bool) -> Target fails { Error } {
-    let key = scoped(decode_id(id)?.value, located)?
+priv fn located_entry(layers: Vec<Layer>, id: str) -> Target fails { Error } {
+    let key = scoped(decode_id(id)?.value, true)?
     let i = layers.len()
     while i > 0 {
         i -= 1
         if layers[i].project != key.project || !contains(layers[i].doc, key.name) { continue }
         let list_of = writable(layers[i].doc)
         for j in 0..list_of.len() {
-            let .Some(entry) = item(list_of[j]) else {
-                fail bad("Plugin spec must be a string, [string, object], or {package, options}", "INVALID_SPEC")
-            }
+            let .Some(entry) = item(list_of[j]) else { continue }
             if entry.spec == key.name { return Target { layer: layers[i].clone(), list: list_of.clone(), index: j } }
         }
     }
     fail Error { status: 404, message: "Plugin entry not found" }
 }
 
-pub fn update(layers: Vec<Layer>, id: str, body: std.json.Value, located: bool) -> Edit fails { Error } {
-    let target = located_entry(layers, id, located)?
+// Another machine never sees the options here, so it may not write over them.
+pub fn update(layers: Vec<Layer>, id: str, body: std.json.Value, paired: bool) -> Edit fails { Error } {
+    let target = located_entry(layers, id)?
     let .Some(old) = item(target.list[target.index]) else { fail Error { status: 404, message: "Plugin entry not found" } }
+    if paired && !old.options.is_null() && (body.get_view("options").is_some() || (body.get("spec") ?? .Str(old.spec.clone())) != .Str(old.spec.clone())) {
+        fail Error { status: 409, message: "Edit this plugin on the machine that stores its options." }
+    }
     let spec = old.spec.clone()
     if body.get_view("spec") is .Some(value) {
         spec = valid_spec(value)?
@@ -258,9 +282,20 @@ pub fn update(layers: Vec<Layer>, id: str, body: std.json.Value, located: bool) 
     saved(target.layer, next, false)
 }
 
-pub fn remove(layers: Vec<Layer>, id: str, located: bool) -> Edit fails { Error } {
-    let target = located_entry(layers, id, located)?
+pub fn remove(layers: Vec<Layer>, id: str) -> Edit fails { Error } {
+    let target = located_entry(layers, id)?
     let next: Vec<std.json.Value> = []
     for i in 0..target.list.len() { if i != target.index { next.push(target.list[i].clone()) } }
     saved(target.layer, next, true)
+}
+
+/// The list without the entries named here, or nothing when it has none of them.
+pub fn prune(layer: Layer, specs: Vec<str>) -> Option<Edit> {
+    let next: Vec<std.json.Value> = []
+    let all = writable(layer.doc)
+    for raw in all {
+        let named = if item(raw) is .Some(entry) { specs.contains(entry.spec) } else { false }
+        if !named { next.push(raw.clone()) }
+    }
+    if next.len() == all.len() { .None } else { .Some(saved(layer, next, true)) }
 }

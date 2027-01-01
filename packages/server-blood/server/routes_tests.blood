@@ -36,7 +36,7 @@ test "health and desktop preflights are live before OpenCode is ready" {
         defer uploads.close_drain(|move job: UploadJob| { upload_drop(move job, pages) })
         let bells = bells_new(.None)
         defer bells_release(move bells)
-        let skills = std.sync.Shared.new_mutex(Skills { reader: ocskills.Reader.new() })
+        let skills = std.sync.Shared.new_mutex(new_skills())
         defer skills.release_mutex()
         provide { http.SseHub.None, Routes("1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged, WebAnswer(web_rules(config)) } {
             let app = http.TestServer.new()?

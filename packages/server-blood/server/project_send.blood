@@ -8,7 +8,7 @@ priv fn project_source_current(config: Access, root: ocfiles.Root) -> bool needs
     let launch = config.clone()
     launch.root = config.queue_root.clone()
     launch.queue_root = ""
-    project_paths(launch).contains(root.path) && root.current()
+    folder_open(launch, root.path) && root.current()
 }
 
 // Keep file contents on the native side. Only the envelope crosses HTTP.

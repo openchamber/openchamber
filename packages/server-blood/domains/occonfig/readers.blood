@@ -1,0 +1,75 @@
+namespace occonfig
+
+priv fn merged(base: std.json.Value, over: std.json.Value) -> std.json.Value {
+    if !base.is_object() || !over.is_object() { return over.clone() }
+    let result = base.clone()
+    for key in names(over) {
+        let value = field(over, key)
+        result = assign(result, key, if field(base, key).is_object() && value.is_object() { merged(field(base, key), value) } else { value })
+    }
+    result
+}
+
+// One config of the user's files, the file of the folder and the custom file.
+pub fn merged_config(p: Paths) -> std.json.Value needs { std.sys.Fs } fails { Failure } {
+    let layers = read_layers(p)?
+    merged(merged(merged(layers.user.config, layers.other.config), layers.project.config), layers.custom.config)
+}
+
+// The folder for worktrees. Git asks for it, and one broken file stops it.
+pub fn worktree_directory(p: Paths) -> Option<str> needs { std.sys.Fs } {
+    let config = std.json.object().finish()
+    let files: Vec<str> = ["${p.config}/opencode.json", "${p.config}/opencode.jsonc", p.custom.clone()]
+    for path in folder_files(p) { files.push(path.clone()) }
+    for path in files { config = merged(config, read_config(path) ?? return .None) }
+    .Some(text(field(config, "worktree"), "directory"))
+}
+
+pub fn skill_paths(p: Paths) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let section = field(merged_config(p) ?? return .None, "skills")
+    let list = if section.is_object() { field(section, "paths") } else { section }
+    let result: Vec<str> = []
+    if !list.is_array() { return .Some(result) }
+    for i in 0..list.len() {
+        let path = (list.at(i) ?? .Null).as_str() ?? continue
+        let plain = std.text.ascii_lower_str(js_trim(path))
+        if !plain.is_empty() && !plain.starts_with("http://") && !plain.starts_with("https://") { result.push(path) }
+    }
+    .Some(result)
+}
+
+pub fn user_mcp(p: Paths) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let result: Vec<str> = []
+    for source in mcp_sources(p) ?? return .None {
+        if !source.project { result.push(source.name.replace("/", "%2F").replace("\\", "%5C")) }
+    }
+    .Some(result)
+}
+
+// Warming needs only the presence of an explicit cost, never provider credentials.
+priv fn price_markers(root: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for key in ["providers", "provider"] {
+        let models = field(field(field(root, key), "claude-agent"), "models")
+        let entries = std.json.object()
+        for id in names(models) {
+            let cost = field(field(models, id), "cost")
+            if cost.is_object() || cost.is_array() { entries.push(id, one("cost", std.json.object().finish())) }
+        }
+        let markers = entries.finish()
+        if markers.len() > 0 { out.push(key, one("claude-agent", one("models", markers))) }
+    }
+    out.finish()
+}
+
+priv fn one(key: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push(key, value)
+    out.finish()
+}
+
+pub fn warming_layers(p: Paths) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let rows: Vec<std.json.Value> = []
+    for file in mcp_files(p) ?? return .None { if file.layer.broken.is_empty() { rows.push(price_markers(file.layer.config)) } }
+    .Some(.List { items: rows.items })
+}

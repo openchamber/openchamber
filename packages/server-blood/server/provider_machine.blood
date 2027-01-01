@@ -1,0 +1,402 @@
+namespace server
+
+// Providers this machine gets or changes from a paired editor: a new one with
+// its key, another address for one that exists, and removal together with the
+// accounts. Each step checks that nothing moved since the previous one.
+priv struct ProviderAsk {
+    method: http.Method = http.Method.Get
+    path: str
+    body: str = ""
+    // The only status that counts as success.
+    wanted: u16 = 200
+}
+
+// .Some with what OpenCode answered. An error carries the message it gave.
+priv fn provider_ask(call: ProviderCall, ask: ProviderAsk) -> std.json.Value needs { http.Client } fails { FolderWrong } {
+    let asked = call.config.clone()
+    if !call.named { asked.root = "" }
+    let body: Option<str> = if ask.body.is_empty() { .None } else { .Some(ask.body.clone()) }
+    let req = signed_request(asked, ask.path, body, ask.method == http.Method.Delete) ?? fail FolderWrong { why: "Transport" }
+    let limit: u64 = 8000
+    let reply = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+        connect_ms: limit, headers_ms: limit, idle_ms: limit, total_ms: limit
+    })) ?? fail FolderWrong { why: "Transport" }
+    let doc: std.json.Value = if (try std.json.Value.parse_bytes(reply.body)) is .Ok(value) { value.clone() } else { .Null }
+    if reply.status != ask.wanted {
+        let message = field_text(doc, "message")
+        if message.is_empty() { message = field_text(occonfig.field(doc, "data"), "message") }
+        fail FolderWrong { why: if message.is_empty() { "UnexpectedStatus: ${reply.status}" } else { message } }
+    }
+    if ask.wanted == 200 && doc.is_null() { fail FolderWrong { why: "MalformedResponse" } }
+    doc
+}
+
+priv fn provider_path(id: str) -> str {
+    let part = ""
+    std.enc.push_percent(mut part, id, .Component)
+    part
+}
+
+priv fn provider_connect(call: ProviderCall, id: str, key: str) needs { http.Client } fails { FolderWrong } {
+    let body = std.json.object()
+    body.push("key", .Str(key.clone()))
+    let _ = provider_ask(call, ProviderAsk { method: http.Method.Post, path: "/api/integration/${provider_path(id)}/connect/key", body: body.finish().encode(), wanted: 204 })?
+}
+
+priv fn provider_forget(config: Access, account: str) needs { http.Client } fails { FolderWrong } {
+    let req = signed_request(ProviderCall.bare(config), "/api/credential/${provider_path(account)}", .None, true) ?? fail FolderWrong { why: "Transport" }
+    let reply = opencode_execute(req.with_max_response_bytes(65536)) ?? fail FolderWrong { why: "Transport" }
+    if reply.status != 204 { fail FolderWrong { why: "UnexpectedStatus: ${reply.status}" } }
+}
+
+priv fn ProviderCall.bare(config: Access) -> Access {
+    let plain = config.clone()
+    plain.root = ""
+    plain
+}
+
+// Every config file of every folder OpenCode or this server knows.
+priv fn provider_all_files(call: ProviderCall) -> Vec<str> needs { http.Client, std.sys.Fs, std.os.Libc } fails { FolderWrong } {
+    let folders: Vec<str> = []
+    if call.named { folders.push(call.paths.directory.clone()) }
+    let saved = occonfig.field(limit_settings(call.config), "projects")
+    for i in 0..saved.len() { folders.push(field_text(saved.at(i) ?? .Null, "path")) }
+    let projects = provider_ask(call, ProviderAsk { path: "/api/project?archived=true" })?
+    if !projects.is_array() { fail FolderWrong { why: "projects.flatMap is not a function or its return value is not iterable" } }
+    for i in 0..projects.len() {
+        let project = projects.at(i) ?? .Null
+        folders.push(field_text(project, "canonical"))
+        let more = occonfig.field(project, "sandboxes")
+        for j in 0..more.len() { folders.push((more.at(j) ?? .Null).as_str() ?? "") }
+    }
+    let files: Vec<str> = []
+    let plain = config_paths(call.config, false)
+    folders.push("")
+    for folder in folders {
+        let paths = occonfig.Paths { config: plain.config.clone(), custom: plain.custom.clone(), directory: folder.clone() }
+        for file in ocproviderconfig.source_files(paths) { if !files.contains(file) { files.push(file.clone()) } }
+    }
+    files
+}
+
+// None when the provider is gone.
+priv fn provider_remove_machine(call: ProviderCall, id: str, writes: std.sync.Mutex<u64>) -> Option<http.Response>
+    needs { occapabilities.Idna, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { FolderWrong } {
+    if call.named {
+        let gone: Result<bool, occonfig.Failure> = writes.with { mut _guard =>
+            try { ocproviderconfig.removable(call.paths, id)? && ocproviderconfig.remove(call.paths, id, "project")? }
+        }
+        return match gone {
+            .Ok(done) => if done { .None } else { .Some(problem(409, "No removable configuration in the selected checkout.")) },
+            .Err(failure) => fail FolderWrong { why: failure.message.clone() },
+        }
+    }
+    let accounts: Vec<str> = []
+    for row in provider_credentials(call.config)? { if field_text(row, "integrationID") == id { accounts.push(field_text(row, "id")) } }
+    let own = ocproviderconfig.source_files(call.paths)
+    let foreign: Vec<str> = []
+    for file in provider_all_files(call)? { if !own.contains(file) { foreign.push(file.clone()) } }
+    let taken = ocproviderconfig.defined_in(foreign, id) catch { occonfig.Failure { message, .. } => fail FolderWrong { why: message } }
+    if taken { return .Some(problem(409, "Another checkout uses this provider ID. Its configuration and accounts were kept.")) }
+    let step: Result<(str, Vec<ocproviderconfig.Original>), occonfig.Failure> = writes.with { mut _guard =>
+        try {
+            if !ocproviderconfig.removable(call.paths, id)? { return .Ok(("The provider configuration changed before removal.", [])) }
+            let rows = ocproviderconfig.originals(own, id)?
+            if !ocproviderconfig.remove(call.paths, id, "all")? || ocproviderconfig.removable(call.paths, id)? {
+                return .Ok(("The provider configuration was not fully removed. Its accounts were kept.", []))
+            }
+            ("", rows)
+        }
+    }
+    let (wrong, rows) = match step {
+        .Ok((wrong, rows)) => (wrong.clone(), rows.clone()),
+        .Err(failure) => fail FolderWrong { why: failure.message.clone() },
+    }
+    if !wrong.is_empty() { return .Some(problem(409, wrong)) }
+    for account in accounts {
+        if !provider_locked(call.config) && (try provider_forget(call.config, account)).is_ok() { continue }
+        let back = writes.with { mut _guard => try ocproviderconfig.restore_originals(rows, id) }
+        if back is .Err(failure) { fail FolderWrong { why: failure.message.clone() } }
+        return .Some(problem(409, "Account cleanup did not finish. Retry Remove to clear the remaining accounts."))
+    }
+    .None
+}
+
+priv fn provider_edit(call: ProviderCall, body: std.json.Value, connection: bool, pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>)
+    -> http.Response needs { occapabilities.Idna, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let id = field_text(body, "providerID")
+    if connection && ocproviderconfig.machine_endpoint(body) {
+        let first = writes.with { mut _guard => pages.with_mutex { mut p => p.provider_moves.insert(id.clone()) } }
+        if !first { return json(409, r#"{"code":"changed"}"#) }
+        let said = try provider_move(call, body, pages, writes)
+        pages.with_mutex { mut p => let _ = p.provider_moves.remove(id) }
+        let .Ok(code) = said else { return web_send_status(409) }
+        return if code == "saved" { web_send_status(204) } else { json(if code == "forbidden" { 403 } else { 409 }, "{\"code\":\"$code\"}") }
+    }
+    if !ocproviderconfig.label_edit(body, connection) { return web_send_status(400) }
+    let key = provider_label_key(pages)
+    // Asked under the lock: a move that began may be deleting the accounts already.
+    let edited: Option<Result<bool, occonfig.Failure>> = writes.with { mut _guard =>
+        if pages.with_mutex({ mut p => p.provider_moves.contains(id) }) { .None } else {
+            .Some(try ocproviderconfig.edit_labels(call.paths, id, body) { data => provider_seal(key, data) })
+        }
+    }
+    if edited is .Some(.Ok(true)) { web_send_status(204) } else { web_send_status(409) }
+}
+
+priv fn provider_version(call: ProviderCall, id: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ocproviderconfig.LabelView>
+    needs { std.sys.Random, std.sys.Fs } fails { FolderWrong } {
+    let key = provider_label_key(pages)
+    ocproviderconfig.labels(call.paths, id, { data => provider_seal(key, data) }) catch { occonfig.Failure { message, .. } => fail FolderWrong { why: message } }
+}
+
+priv fn provider_layer(path: str) -> std.json.Value needs { std.sys.Fs } fails { FolderWrong } {
+    let layer = occonfig.read_layer(path) catch { occonfig.Failure { message, .. } => fail FolderWrong { why: message } }
+    if !layer.broken.is_empty() { fail FolderWrong { why: layer.broken.clone() } }
+    layer.config.clone()
+}
+
+// Whether OpenCode reads this provider from a file, from `path` or from any other one.
+priv fn provider_known(documents: std.json.Value, path: str, id: str, here: bool) -> bool {
+    for i in 0..documents.len() {
+        let document = documents.at(i) ?? .Null
+        if field_text(document, "type") != "document" || (field_text(document, "path") == path) != here { continue }
+        if occonfig.has(occonfig.field(occonfig.field(document, "info"), "providers"), id) { return true }
+    }
+    false
+}
+
+// Gives a provider another address with a new key. Returns the code for the editor.
+priv fn provider_move(call: ProviderCall, body: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>)
+    -> str needs { occapabilities.Idna, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { FolderWrong } {
+    let id = field_text(body, "providerID")
+    let copy = field_text(body, "copyID")
+    let key = field_text(body, "key")
+    let revision = field_text(body, "version")
+    let address = occonfig.js_trim(field_text(body, "baseURL"))
+    let .Some(view) = provider_version(call, id, pages)? else { return "changed" }
+    if !view.writable || view.version != revision { return "changed" }
+    let conflict = false
+    for file in provider_all_files(call)? {
+        let doc = provider_layer(file)?
+        if !copy.is_empty() && occonfig.read_entry(doc, "providers", copy).is_some() { return "changed" }
+        if file != view.path && ocproviderconfig.adds_connection(doc, id) { conflict = true }
+    }
+    let .Some(next) = ocproviderconfig.move_endpoint(provider_layer(view.path)?, id, view.json, address) catch {
+        ocproviderconfig.Refusal { message, .. } => fail FolderWrong { why: message },
+        FolderWrong { why } => fail FolderWrong { why },
+    } else { return "changed" }
+    if conflict && copy.is_empty() { return "conflict" }
+    let documents = provider_ask(call, ProviderAsk { path: "/api/config" })?
+    if !documents.is_array() { fail FolderWrong { why: "MalformedResponse" } }
+    if provider_locked(call.config) { return "forbidden" }
+    if !copy.is_empty() {
+        if provider_known(documents, view.path, copy, false) { return "changed" }
+        let made = provider_create(call, copy, field_text(body, "attempt"), key, next.config, pages, writes)
+        return match made { .Made => "saved", .Taken => "changed", _ => fail FolderWrong { why: "Not created" } }
+    }
+    if provider_known(documents, view.path, id, false) || !provider_known(documents, view.path, id, true) { return "conflict" }
+    let current = occonfig.field(provider_ask(call, ProviderAsk { path: "/api/provider/${provider_path(id)}" })?, "data")
+    let owner = field_text(current, "integrationID")
+    if !owner.is_empty() && owner != id { return "conflict" }
+    let integration = provider_integration(call, id)?
+    if integration.is_null() { return "conflict" }
+    let methods = occonfig.field(integration, "methods")
+    for i in 0..methods.len() { if field_text(methods.at(i) ?? .Null, "type") != "key" { return "conflict" } }
+    let accounts: Vec<str> = []
+    let connections = occonfig.field(integration, "connections")
+    for i in 0..connections.len() {
+        let row = connections.at(i) ?? .Null
+        if field_text(row, "type") != "credential" { return "conflict" }
+        accounts.push(field_text(row, "id"))
+    }
+    occonfig.refuse_read_only(view.path) catch { occonfig.Failure { message, .. } => fail FolderWrong { why: message } }
+    if provider_revision(call, id, pages)? != revision { return "changed" }
+    let broken = if accounts.is_empty() { "changed" } else { "interrupted" }
+    for account in accounts {
+        if provider_locked(call.config) { return "forbidden" }
+        let _ = provider_ask(call, ProviderAsk { method: http.Method.Delete, path: "/api/credential/${provider_path(account)}", wanted: 204 }) ?? return broken
+    }
+    if provider_locked(call.config) { return "forbidden" }
+    let entry = next.config.clone()
+    if !next.compatibility.is_null() { entry = occonfig.assign(entry, "compatibility", next.compatibility) }
+    let wrote: bool = writes.with { mut _guard =>
+        let latest = provider_layer(view.path) ?? return false
+        if (provider_revision(call, id, pages) ?? return false) != revision { return false }
+        (try occonfig.write_config(view.path, occonfig.write_entry(latest, "providers", id, entry))).is_ok()
+    }
+    if !wrote { return broken }
+    let until = std.sys.Clock.now() + 15000000000
+    loop {
+        let seen = provider_ask(call, ProviderAsk { path: "/api/provider/${provider_path(id)}" }) ?? return "disconnected"
+        if field_text(occonfig.field(occonfig.field(seen, "data"), "settings"), "baseURL") == address {
+            if provider_locked(call.config) { return "forbidden" }
+            return if (try provider_connect(call, id, key)).is_ok() { "saved" } else { "disconnected" }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 200000000 })
+        if std.sys.Clock.now() >= until { return "disconnected" }
+    }
+}
+
+priv fn provider_revision(call: ProviderCall, id: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str
+    needs { std.sys.Random, std.sys.Fs } fails { FolderWrong } {
+    if provider_version(call, id, pages)? is .Some(view) { view.version.clone() } else { "" }
+}
+
+// How OpenCode lists the provider among its sign-ins, or null.
+priv fn provider_integration(call: ProviderCall, id: str) -> std.json.Value needs { http.Client } fails { FolderWrong } {
+    let rows = occonfig.field(provider_ask(call, ProviderAsk { path: "/api/integration" })?, "data")
+    if !rows.is_array() { fail FolderWrong { why: "MalformedResponse" } }
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if field_text(row, "id") == id { return row }
+    }
+    .Null
+}
+
+// A new provider is a file entry and a key, saved one after the other. The
+// receipt tells a repeated attempt how far the first one came.
+priv struct ProviderReceipt {
+    dir: str
+    id: str
+}
+
+priv struct ProviderPending { attempt: str, request: str, entry: str, completed: bool }
+
+priv fn provider_digest(value: std.json.Value) -> str { std.enc.hex_32(std.crypto.sha256(occonfig.plain(value).encode())) }
+
+priv fn ProviderReceipt.file(r: ProviderReceipt) -> str { "${r.dir}/${r.id}.json" }
+priv fn ProviderReceipt.retired_file(r: ProviderReceipt, attempt: str) -> str { "${r.dir}/retired/${r.id}/$attempt" }
+
+priv fn ProviderReceipt.read(r: ProviderReceipt) -> Option<ProviderPending> needs { std.sys.Fs } fails { FolderWrong } {
+    if !occonfig.exists(r.file()) { return .None }
+    let broken = FolderWrong { why: "Invalid receipt" }
+    let doc = std.json.Value.parse(occonfig.read_text(r.file()) ?? fail broken) ?? fail broken
+    let done = occonfig.field(doc, "completed")
+    if !occonfig.field(doc, "request").is_str() || !occonfig.field(doc, "entry").is_str() || !ocproviderconfig.attempt_id(occonfig.field(doc, "attempt")) ||
+        (occonfig.has(doc, "completed") && !done.is_bool()) { fail broken }
+    .Some(ProviderPending { attempt: field_text(doc, "attempt"), request: field_text(doc, "request"), entry: field_text(doc, "entry"), completed: done == .Bool(true) })
+}
+
+priv fn ProviderReceipt.retire(r: ProviderReceipt, attempt: str) needs { std.sys.Fs, std.os.Libc } fails { FolderWrong } {
+    private_folder("${r.dir}/retired/${r.id}") ?? fail FolderWrong { why: "Receipt not saved" }
+    let fd = std.os.open(r.retired_file(attempt), std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC, 0o600) ?? fail FolderWrong { why: "Receipt not saved" }
+    std.os.close_quiet(move fd)
+}
+
+// Folders that only the owner can open, as far down as they are missing.
+priv fn private_folder(path: str) needs { std.sys.Fs, std.os.Libc } fails { std.os.Errno } {
+    if occonfig.exists(path) { return }
+    let above = std.path.parent(path) ?? ""
+    if !above.is_empty() { private_folder(above)? }
+    std.os.mkdir(path, 0o700) catch { std.os.Errno { code } => { if code != std.os.EEXIST { fail std.os.Errno { code } } } }
+}
+
+priv fn ProviderReceipt.save(r: ProviderReceipt, attempt: str, request: str, entry: std.json.Value, completed: bool)
+    needs { std.sys.Fs, std.os.Libc } fails { FolderWrong } {
+    if r.read()? is .Some(old) && old.attempt != attempt { r.retire(old.attempt)? }
+    private_folder(r.dir) ?? fail FolderWrong { why: "Receipt not saved" }
+    let out = std.json.object()
+    out.push("attempt", .Str(attempt.clone()))
+    out.push("request", .Str(request.clone()))
+    out.push("entry", .Str(provider_digest(entry)))
+    out.push("completed", .Bool(completed))
+    if !occonfig.write_atomic(r.file(), out.finish().encode(), true) { fail FolderWrong { why: "Receipt not saved" } }
+}
+
+priv fn ProviderReceipt.clear(r: ProviderReceipt) needs { std.sys.Fs, std.os.Libc } fails { FolderWrong } {
+    if r.read()? is .Some(old) { r.retire(old.attempt)? }
+    std.sys.Fs.remove(r.file()) ?? ()
+}
+
+priv enum ProviderMade {
+    Made,
+    // Somebody else has this name, or it is being created.
+    Taken,
+    // This attempt was ended before.
+    Removed,
+    RolledBack,
+    Failed,
+}
+
+priv fn provider_create(call: ProviderCall, id: str, attempt: str, key: str, config: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>) -> ProviderMade needs { occapabilities.Idna, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if !pages.with_mutex({ mut p => p.provider_makes.insert(id.clone()) }) { return .Taken }
+    let made = try provider_create_steps(call, id, attempt, key, config, writes)
+    pages.with_mutex { mut p => let _ = p.provider_makes.remove(id) }
+    match made { .Ok(what) => what, .Err(_) => .Failed }
+}
+
+priv fn provider_create_steps(call: ProviderCall, id: str, attempt: str, key: str, config: std.json.Value, writes: std.sync.Mutex<u64>) -> ProviderMade
+    needs { occapabilities.Idna, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { FolderWrong } {
+    let listed = !provider_integration(call, id)?.is_null()
+    let account = provider_account(call.config, id)?
+    let receipt = ProviderReceipt { dir: "${call.config.profile.path}/pending-providers", id: id.clone() }
+    let stored = ocproviderconfig.stored_entry(call.paths, id) catch { occonfig.Failure { message, .. } => fail FolderWrong { why: message } }
+    if occonfig.exists(receipt.retired_file(attempt)) { return .Removed }
+    let pending = receipt.read()?
+    let asked = std.json.object()
+    asked.push("config", config.clone())
+    asked.push("checkout", if call.named { .Str(call.paths.directory.clone()) } else { .Null })
+    let request = provider_digest(asked.finish())
+    let same_key = if account is .Some(value) { field_text(value, "type") == "key" && field_text(value, "key") == key } else { false }
+    let again = false
+    let resuming = false
+    let ended = false
+    if pending is .Some(old) && old.attempt == attempt {
+        again = true
+        ended = old.completed
+        if stored is .Some(entry) { resuming = old.request == request && occonfig.truthy(entry) && provider_digest(entry) == old.entry }
+    }
+    if resuming && same_key { return .Made }
+    if again && stored.is_none() && account.is_none() && !listed { return .Removed }
+    if ended { return .Taken }
+    if account.is_some() || (!resuming && (stored.is_some() || listed)) { return .Taken }
+    if provider_locked(call.config) { return .Failed }
+    let saved = writes.with { mut _guard =>
+        try ocproviderconfig.save(config_paths(call.config, false), id, config, "user", true) { entry => (try receipt.save(attempt, request, entry, false)).is_ok() }
+    }
+    let .Ok(created) = saved else { return .Failed }
+    let until = std.sys.Clock.now() + 30000000000
+    let connected = false
+    loop {
+        if provider_locked(call.config) { break }
+        let said = try provider_connect(call, id, key)
+        match said {
+            .Ok(_) => { connected = true; break },
+            .Err(wrong) => if !std.text.ascii_lower_str(wrong.why).contains("integration not found") || std.sys.Clock.now() >= until { break },
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 500000000 })
+    }
+    if !connected {
+        // The answer may have been lost after OpenCode kept the key.
+        let now = provider_account(call.config, id)?
+        if now is .Some(value) {
+            if field_text(value, "type") != "key" || field_text(value, "key") != key { return .Failed }
+        } else {
+            return writes.with { mut _guard =>
+                let doc = provider_layer(created.path) ?? return .Failed
+                let found = occonfig.read_entry(doc, "providers", id) ?? return .Failed
+                if !occonfig.same(found.value, created.config) { return .Failed }
+                let rest = occonfig.delete_entry(doc, "providers", id) ?? return .Failed
+                if (try occonfig.write_config(created.path, rest)).is_err() || (try receipt.clear()).is_err() { return .Failed }
+                .RolledBack
+            }
+        }
+    }
+    receipt.save(attempt, request, created.config, true)?
+    .Made
+}
+
+priv fn provider_create_answer(call: ProviderCall, body: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>)
+    -> http.Response needs { occapabilities.Idna, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let id = field_text(body, "providerID")
+    let config = ocproviderconfig.connection_value(occonfig.field(body, "config"))
+    let made = provider_create(call, id, field_text(body, "attempt"), field_text(body, "key"), config, pages, writes)
+    if made is .Made { return json(200, "{\"providerId\":${std.json.encode(id)}}") }
+    if made is .Taken { return problem(409, "This provider ID is already in use.") }
+    let back = made is .RolledBack
+    if provider_locked(call.config) { return json(403, "${PROVIDER_LOCKED[0..PROVIDER_LOCKED.len() - 1]},\"attemptRetired\":$back}") }
+    if made is .Removed { return problem(410, "This save attempt is no longer current. Save again to start a new attempt.") }
+    json(400, "{\"error\":\"Could not create the provider configuration on the selected machine.\",\"attemptRetired\":$back}")
+}

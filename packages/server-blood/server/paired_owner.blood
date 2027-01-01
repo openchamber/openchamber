@@ -234,7 +234,7 @@ priv fn paired_wait_current(local: Access, gate: std.sync.Shared<std.sync.Mutex<
 priv layer ManagedZipOwner(access: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mutex<LocalCatalog>,
     db: std.sync.Mutex<Vec<ocservicehost.Host>>, portable: bool): ManagedZip
-    needs { GuestFiles, FetchNative, std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Clock,
+    needs { http.Client, GuestFiles, FetchNative, std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Clock,
         occapabilities.Idna, ochandoff.Channel, LaunchImage, ocruntimebinding.Wire } {
     fn catalog() -> bool {
         access.image.guests.is_empty() && managed_clock_config(access).is_some()

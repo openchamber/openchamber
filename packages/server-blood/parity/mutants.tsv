@@ -22,7 +22,7 @@ todo_cancelled_lost	sessions	domains/octodos/schema.blood	if status != "in_progr
 archive_event_lost	sessions	server/session_marks.blood	openchamber:session-archived	openchamber:session-stored
 create_title_lost	sessions	server/session_service.blood	if !title.is_empty() && by_user { notes.push("workTitle"	if title.is_empty() && by_user { notes.push("workTitle"
 hub_refusal_code_lost	sessions	domains/occaller/call.blood	"refused_by_policy"	"refused"
-status_reminder_lost	sessions	server/dispatch_live.blood	if owner.file.journal.reminder(entry.parent,entry.child) is .Some(id) && dispatch_allowed(config) {	if owner.file.journal.reminder(entry.parent,entry.child) is .Some(id) && !dispatch_allowed(config) {
+status_reminder_lost	sessions	server/dispatch_live.blood	if owner.file.journal.reminder(entry.parent,entry.child) is .Some(ask) && dispatch_allowed(config) {	if owner.file.journal.reminder(entry.parent,entry.child) is .Some(ask) && !dispatch_allowed(config) {
 review_does_not_hold	sessions	server/review_api.blood	if !q.holds.contains(id) { queue_hold(mut q, id, true) }	if q.holds.contains(id) { queue_hold(mut q, id, true) }
 rename_not_followed	sessions	server/session_trees.blood	linked != "$id $current"	linked == "$id $current"
 revoked_key_taken	signin	domains/ocpairing/devices.blood	!issuer_valid(store, rows, row, at) || !absent(row, "revokedAt") ||	!issuer_valid(store, rows, row, at) ||
@@ -33,3 +33,18 @@ foreign_write_taken	signin	server/access_image.blood	    if writing && !sc_inbou
 key_beats_session	signin	server/login.blood	{ "authorization" } else { "cookie" }	{ "cookie" } else { "authorization" }
 squad_worker_runs_free	sessions	server/agent_callbacks.blood	field_text(link, "kind") != "workflow-agent"	field_text(link, "kind") == "workflow-agent"
 moved_queue_left_behind	sessions	server/queue_api.blood	    owner.with_mutex { mut q => queue_moves(mut q, config) }	    owner.with_mutex { mut q => if false { queue_moves(mut q, config) } }
+config_backup_lost	opencode	domains/occonfig/files.blood	if backup && !has_secrets(before)	if !backup && !has_secrets(before)
+plugin_conflict_code	opencode	server/plugin_config.blood	return problem(409, "Plugin file \"${target.name}\" already exists")	return problem(400, "Plugin file \"${target.name}\" already exists")
+plugin_source_open_to_hub	opencode	server/plugin_config.blood	if route == 1644 || (route == 1637 && paired)	if route == 1644 && paired
+skill_path_escape	opencode	server/skills.blood	if skill_child_unsafe(child) { fail	if false && skill_child_unsafe(child) { fail
+provider_id_taken	opencode	server/provider_machine.blood	return problem(409, "This provider ID is already in use.")	return problem(410, "This provider ID is already in use.")
+trust_gate_open	opencode	server/trust.blood	return .Some(json(403, "{\"error\":\"OpenCode is paused	return .Some(json(409, "{\"error\":\"OpenCode is paused
+oauth_port_order	opencode	server/mcp_oauth.blood	    ports.sort()	    
+oauth_public_origin	opencode	server/mcp_oauth.blood	req.header("x-forwarded-proto") ?? ""	req.header("x-forwarded-scheme") ?? ""
+chat_list_machines	opencode	server/node_oauth.blood	return .Some("[]")	return .None
+chat_list_tag	opencode	server/web_answer.blood	"W/\"${web_hex(body.len())}-	"\"${web_hex(body.len())}-
+restart_pause	opencode	server/opencode_restart.blood	match step { 0 => 5000000000, 1 => 15000000000,	match step { 0 => 15000000000, 1 => 15000000000,
+program_path	opencode	server/opencode_program.blood	let folders: Vec<str> = [std.path.parent(binary) ?? ""]	let folders: Vec<str> = []
+workflow_answer_allowed	opencode	server/login_shell.blood	"openchamber_workflow_answer","resource":"*","effect":"deny"	"openchamber_workflow_answer","resource":"*","effect":"allow"
+lost_wait_not_asked	sessions	domains/ocdispatch/standing.blood	now >= at && now - at >= 30000	now >= at && now - at >= 3000000
+takeover_untold	sessions	server/session_marks.blood	if changed { remote_taken(	if !changed { remote_taken(

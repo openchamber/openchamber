@@ -1,0 +1,361 @@
+namespace occonfig
+
+// Port of agents.ts, agent-files.ts and agent-override.ts.
+priv struct AgentFile {
+    id: str
+    path: str
+}
+
+priv fn declared_name(path: str) -> str needs { std.sys.Fs } {
+    text(read_markdown(read_open(path) ?? return "").fields, "name")
+}
+
+priv fn add_agents(mut list: Vec<AgentFile>, dir: str, prefix: str, open: Vec<str>) needs { std.sys.Fs } {
+    let here = std.sys.Fs.resolve(dir) ?? return
+    if open.contains(here) { return }
+    let entries = std.sys.Fs.list(here) ?? return
+    let inside = open.clone()
+    inside.push(here)
+    for entry in entries {
+        let path = "$dir/${entry.name}"
+        let st = std.sys.Fs.lstat(path) ?? continue
+        let linked = st.kind is .Symlink
+        if entry.name.ends_with(".md") && (st.kind is .File || (linked && is_file(path))) {
+            let name = declared_name(path)
+            list.push(AgentFile { id: if name.is_empty() { "$prefix${entry.name[0..entry.name.len() - 3]}" } else { name }, path })
+        } else if st.kind is .Dir || linked { add_agents(mut list, path, "$prefix${entry.name}/", inside) }
+    }
+}
+
+priv fn agent_files(dir: str) -> Vec<AgentFile> needs { std.sys.Fs } {
+    let list: Vec<AgentFile> = []
+    add_agents(mut list, dir, "", [])
+    list.sort_by { a, b => b.path.cmp(a.path) }
+    list
+}
+
+priv fn user_agent_dirs(p: Paths) -> Vec<str> {
+    let result: Vec<str> = []
+    for name in ["agents", "agent", "modes", "mode"] { result.push("${p.config}/$name") }
+    result
+}
+
+priv fn project_agent_dirs(p: Paths) -> Vec<str> needs { std.sys.Fs } {
+    let result: Vec<str> = []
+    if p.directory.is_empty() { return result }
+    for folder in ancestors(p.directory, worktree_of(p.directory)) {
+        for name in ["agents", "agent", "modes", "mode"] { result.push(std.path.join(folder, ".opencode/$name")) }
+    }
+    result
+}
+
+// A place for the agent's file, and whether a file there is this agent.
+priv struct Spot {
+    path: str = ""
+    here: bool = false
+}
+
+priv fn agent_place(dirs: Vec<str>, first: str, name: str) -> Spot needs { std.sys.Fs } {
+    for dir in dirs { for file in agent_files(dir) { if file.id == name { return Spot { path: file.path.clone(), here: true } } } }
+    let path = "$first/$name.md"
+    if !exists(path) { return Spot { path } }
+    let declared = declared_name(path)
+    Spot { path, here: declared.is_empty() || declared == name }
+}
+
+priv fn project_agent(p: Paths, name: str) -> Spot needs { std.sys.Fs } {
+    if p.directory.is_empty() { return Spot {} }
+    agent_place(project_agent_dirs(p), std.path.join(p.directory, ".opencode/agents"), name)
+}
+
+priv fn user_agent(p: Paths, name: str) -> Spot needs { std.sys.Fs } { agent_place(user_agent_dirs(p), "${p.config}/agents", name) }
+
+// An agent or a command as its files define it.
+priv struct Defined {
+    source: str = "none"
+    scope: str = ""
+    path: str = ""
+    legacy: bool = false
+    config: std.json.Value
+    revision: str = "none"
+    entry: Entry = Entry {}
+}
+
+priv fn digest(kind: str, path: str, value: std.json.Value) -> str {
+    std.enc.hex_32(std.crypto.sha256("[${std.json.encode(kind)},${std.json.encode(path)},${value.encode()}]"))
+}
+
+priv fn scope_of(layers: Layers, path: str) -> str { if path == layers.project.path { "project" } else { "user" } }
+
+priv fn agent_config(p: Paths, name: str) -> Defined needs { std.sys.Fs } fails { Failure } {
+    let project = project_agent(p, name)
+    let user = if project.here { Spot {} } else { user_agent(p, name) }
+    if project.here || user.here {
+        let path = if project.here { project.path.clone() } else { user.path.clone() }
+        let raw = read_open(path)?
+        let md = read_markdown(raw)
+        return Defined {
+            source: "md", scope: if project.here { "project" } else { "user" }, path: path.clone(),
+            legacy: !only(md.fields, ["name", "variant", "model", "request", "system", "description", "mode", "hidden", "color", "steps", "disabled", "permissions"]),
+            config: agent_entity(md.fields, md.body), revision: digest("md", path, .Str(raw)),
+        }
+    }
+    let layers = read_layers(p)?
+    let .Some(entry) = find_entry(layers, "agents", name)? else { return Defined { config: std.json.object().finish() } }
+    Defined {
+        source: "json", scope: scope_of(layers, entry.path), path: entry.path.clone(), legacy: entry.legacy,
+        config: agent_entity(entry.value, ""), revision: digest("json", entry.path, entry.value), entry,
+    }
+}
+
+priv fn built_in_mode(p: Paths, name: str) -> str needs { std.sys.Fs } fails { Failure } {
+    let mode = match name { "build" => "primary", "plan" => "primary", "general" => "subagent", "explore" => "subagent", _ => return "" }
+    let count: u64 = 0
+    let dirs = project_agent_dirs(p)
+    for dir in user_agent_dirs(p) { dirs.push(dir.clone()) }
+    for dir in dirs { for file in agent_files(dir) { if file.id == name { count += 1 } } }
+    let layers = read_layers(p)?
+    for layer in [layers.user.clone(), layers.other.clone(), layers.project.clone(), layers.custom.clone()] {
+        if read_entry(layer.config, "agents", name).is_some() { count += 1 }
+    }
+    if count > 1 { "" } else { mode }
+}
+
+pub fn agent_config_reply(p: Paths, name: str) -> Reply needs { std.sys.Fs } fails { Failure } {
+    let mode = built_in_mode(p, name)?
+    let found = agent_config(p, name)?
+    let out = std.json.object()
+    out.push("revision", .Str(found.revision.clone()))
+    if !mode.is_empty() { out.push("builtInMode", .Str(mode)) }
+    push_defined(mut out, found)
+    Reply { json: out.finish().encode() }
+}
+
+priv fn push_defined(mut out: std.json.ObjectBuilder, found: Defined) {
+    out.push("source", .Str(found.source.clone()))
+    out.push("scope", known(found.scope))
+    out.push("path", known(found.path))
+    out.push("legacy", .Bool(found.legacy))
+    out.push("config", found.config.clone())
+}
+
+pub fn agent_permissions(p: Paths, name: str) -> Reply needs { std.sys.Fs } fails { Failure } {
+    let layers = read_layers(p)?
+    let global: Vec<std.json.Value> = []
+    for layer in [layers.user.clone(), layers.other.clone(), layers.project.clone(), layers.custom.clone()] { global_rules(mut global, layer.config) }
+    let found = agent_config(p, name)?
+    let _ = built_in_mode(p, name)?
+    let agent: Vec<std.json.Value> = []
+    add_rules(mut agent, field(found.config, "permissions"))
+    let effective: Vec<std.json.Value> = []
+    for rule in global { effective.push(assign(rule, "source", .Str("global"))) }
+    for rule in agent { effective.push(assign(rule, "source", .Str("agent"))) }
+    let out = std.json.object()
+    out.push("global", .List { items: global.items })
+    out.push("agent", .List { items: agent.items })
+    out.push("effective", .List { items: effective.items })
+    out.push("source", .Str(found.source.clone()))
+    out.push("path", known(found.path))
+    out.push("revision", .Str(found.revision.clone()))
+    Reply { json: out.finish().encode() }
+}
+
+priv fn file_info(place: Spot) -> std.json.Value {
+    let out = std.json.object()
+    out.push("exists", .Bool(place.here))
+    out.push("path", known(place.path))
+    out.finish()
+}
+
+// `{ name, sources, scope, isBuiltIn }` of an agent or a command.
+priv fn sources_reply(name: str, project: Spot, user: Spot, md: Defined, layers: Layers, entry: Option<Entry>, fields: std.json.Value) -> Reply {
+    let written = std.json.object()
+    let here = project.here || user.here
+    written.push("exists", .Bool(here))
+    written.push("path", if here { known(md.path) } else { .Null })
+    written.push("scope", if here { known(md.scope) } else { .Null })
+    written.push("legacy", .Bool(here && md.legacy))
+    written.push("fields", name_list(if here { md.config.clone() } else { .Null }))
+    let stored = std.json.object()
+    let scope = ""
+    stored.push("exists", .Bool(entry.is_some()))
+    if entry is .Some(found) {
+        scope = scope_of(layers, found.path)
+        stored.push("path", .Str(found.path.clone()))
+        stored.push("scope", .Str(scope.clone()))
+        stored.push("sectionKey", .Str(found.key.clone()))
+        stored.push("legacy", .Bool(found.legacy))
+    } else {
+        let path = if !layers.custom.path.is_empty() { layers.custom.path.clone() } else if !layers.project.path.is_empty() { layers.project.path.clone() } else { layers.user.path.clone() }
+        stored.push("path", .Str(path))
+        stored.push("scope", .Null)
+        stored.push("sectionKey", .Null)
+        stored.push("legacy", .Bool(false))
+    }
+    stored.push("fields", name_list(fields))
+    let sources = std.json.object()
+    sources.push("md", written.finish())
+    sources.push("json", stored.finish())
+    sources.push("projectMd", file_info(project))
+    sources.push("userMd", file_info(user))
+    let out = std.json.object()
+    out.push("name", .Str(name.clone()))
+    out.push("sources", sources.finish())
+    out.push("scope", if here { known(md.scope) } else { known(scope) })
+    out.push("isBuiltIn", .Bool(!here && entry.is_none()))
+    Reply { json: out.finish().encode() }
+}
+
+pub fn agent_sources(p: Paths, name: str) -> Reply needs { std.sys.Fs } fails { Failure } {
+    let project = project_agent(p, name)
+    let user = user_agent(p, name)
+    let layers = read_layers(p)?
+    let entry = find_entry(layers, "agents", name)?
+    let md = if project.here || user.here { agent_config(p, name)? } else { Defined { config: .Null } }
+    let fields = if entry is .Some(found) { agent_entity(found.value, "") } else { std.json.Value.Null }
+    sources_reply(name, project, user, md, layers, entry, fields)
+}
+
+priv fn write_agent(path: str, entity: std.json.Value) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let canonical = agent_entity(entity, "")
+    let fields = without(canonical, "system")
+    let name = declared_name(path)
+    if !name.is_empty() {
+        let first = std.json.object()
+        first.push("name", .Str(name))
+        fields = spread(first.finish(), fields)
+    }
+    write_note(path, fields, text(canonical, "system"))?
+}
+
+pub fn create_agent(p: Paths, name: str, body: std.json.Value, in_project: bool) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    ensure_dirs(p.config)?
+    let project = project_agent(p, name)
+    let user = user_agent(p, name)
+    if !project.path.is_empty() && exists(project.path) { fail Failure { message: "Agent $name already exists as project-level .md file" } }
+    if exists(user.path) { fail Failure { message: "Agent $name already exists as user-level .md file" } }
+    if find_entry(read_layers(p)?, "agents", name)?.is_some() { fail Failure { message: "Agent $name already exists in opencode.json" } }
+    let path = if in_project { project.path } else { user.path }
+    write_agent(path, without(body, "scope"))?
+    done("Agent $name created successfully.", placed("", if in_project { "project" } else { "user" }, path))
+}
+
+priv fn placed(source: str, scope: str, path: str) -> std.json.Value {
+    let out = std.json.object()
+    if !source.is_empty() { out.push("source", .Str(source.clone())) }
+    out.push("scope", known(scope))
+    out.push("path", known(path))
+    out.finish()
+}
+
+pub fn update_agent(p: Paths, name: str, body: std.json.Value) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let verdict = "Agent $name updated successfully."
+    let clear = field(body, "removeIfEmpty") == .Bool(true)
+    let guard = str_field(body, "overrideRevision")
+    let patch = without(without(body, "removeIfEmpty"), "overrideRevision")
+    ensure_dirs(p.config)?
+    let now = agent_config(p, name)?
+    let _ = built_in_mode(p, name)?
+    let entity = agent_updated(now.config, patch)
+    let matched = guard == .Some(now.revision.clone())
+    let empty = clear && entity.len() == 0
+    let gone = assign(placed("none", "", ""), "revision", .Str("none"))
+    if now.source != "none" && empty && !matched {
+        return Reply { status: 409, json: r#"{"success":false,"conflict":true,"path":null,"error":"The agent configuration changed on disk"}"# }
+    }
+    let target = now.path.clone()
+    let scope = now.scope.clone()
+    let source = now.source.clone()
+    if source == "md" {
+        if empty {
+            remove(target)?
+            return done(verdict, gone)
+        }
+        write_agent(target, entity)?
+    } else if source == "json" {
+        let value = now.entry.value.clone()
+        let raw = if field(value, "system").is_null() { text(value, "prompt") } else { text(value, "system") }
+        let file = prompt_file(raw, p.config)
+        if !file.is_empty() {
+            if field(entity, "system") != field(now.config, "system") { write_prompt(file, text(entity, "system"))? }
+            entity = assign(entity, "system", .Str(raw))
+        }
+        if empty && file.is_empty() {
+            if delete_entry(now.entry.config, "agents", name) is .Some(config) { write_config(target, config)? }
+            return done(verdict, gone)
+        }
+        write_config(target, write_entry(now.entry.config, "agents", name, entity))?
+    } else {
+        if entity.len() == 0 { return done(verdict, gone) }
+        let place = user_agent(p, name)
+        if exists(place.path) { fail Failure { message: "${place.path} defines another agent: ${declared_name(place.path)}" } }
+        target = place.path
+        scope = "user"
+        source = "md"
+        write_agent(target, entity)?
+    }
+    let revision: std.json.Value = if matched { .Str(agent_config(p, name)?.revision) } else { .Null }
+    done(verdict, assign(placed(source, scope, target), "revision", revision))
+}
+
+priv fn drop_from(layer: Layer, name: str) -> bool needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    if layer.path.is_empty() { return false }
+    sound(layer)?
+    let .Some(config) = delete_entry(layer.config, "agents", name) else { return false }
+    write_config(layer.path, config)?
+    true
+}
+
+pub fn delete_agent(p: Paths, name: str, scope: str) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let verdict = done("Agent $name deleted successfully.", .Null)
+    for (kind, place) in [("project", project_agent(p, name)), ("user", user_agent(p, name))] {
+        if (!scope.is_empty() && scope != kind) || !place.here { continue }
+        remove(place.path)?
+        return verdict
+    }
+    let layers = read_layers(p)?
+    if scope == "project" {
+        if layers.project.broken.is_empty() && drop_from(layers.project, name)? { return verdict }
+        fail Failure { message: "Project agent $name not found" }
+    }
+    if scope == "user" {
+        if drop_from(layers.custom, name)? || drop_from(layers.other, name)? || drop_from(layers.user, name)? { return verdict }
+        fail Failure { message: "User agent $name not found" }
+    }
+    let .Some(entry) = find_entry(layers, "agents", name)? else { fail Failure { message: "Agent $name is built-in or not deletable" } }
+    if delete_entry(entry.config, "agents", name) is .Some(config) { write_config(entry.path, config)? }
+    verdict
+}
+
+pub fn disabled_agents(p: Paths, order: (str, str) -> Ordering) -> Reply needs { std.sys.Fs } fails { Failure } {
+    let found: Vec<str> = []
+    let dirs = user_agent_dirs(p)
+    for dir in project_agent_dirs(p) { dirs.push(dir.clone()) }
+    for dir in dirs {
+        for file in agent_files(dir) {
+            let md = read_markdown(read_open(file.path)?)
+            if field(agent_entity(md.fields, md.body), "disabled") == .Bool(true) && !found.contains(file.id) { found.push(file.id.clone()) }
+        }
+    }
+    let layers = read_layers(p)?
+    for layer in [layers.user.clone(), layers.other.clone(), layers.project.clone(), layers.custom.clone()] {
+        for key in ["agents", "agent", "mode"] {
+            for name in names(field(layer.config, key)) { if !found.contains(name) { found.push(name.clone()) } }
+        }
+    }
+    found.sort_by { a, b => order(a, b) }
+    let rows: Vec<std.json.Value> = []
+    for name in found {
+        let entry = agent_config(p, name)?
+        if field(entry.config, "disabled") != .Bool(true) { continue }
+        let row = std.json.object()
+        row.push("name", .Str(name.clone()))
+        row.push("scope", known(entry.scope))
+        row.push("path", known(entry.path))
+        if has(entry.config, "description") { row.push("description", field(entry.config, "description")) }
+        rows.push(row.finish())
+    }
+    let out = std.json.object()
+    out.push("agents", .List { items: rows.items })
+    Reply { json: out.finish().encode() }
+}

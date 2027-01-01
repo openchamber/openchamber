@@ -1,6 +1,6 @@
 namespace server
 
-priv fn trust_route(id: u32) -> bool { id >= 38 && id <= 40 }
+priv fn trust_route(id: u32) -> bool { (id >= 38 && id <= 40) || id == 1873 || id == 1874 }
 
 // OpenCode reads administrator configuration from here.
 priv fn machine_config() -> str needs { std.sys.Env } {
@@ -41,21 +41,82 @@ priv struct Recorded {
 @derive(std.Json)
 priv struct TrustStore {
     pub version: u64 = 1,
-    pub repositories: Map<str, Recorded>,
     pub seeded: bool = false,
+    pub repositories: Map<str, Recorded>,
 }
 
+// The approvals. The projects already known when they are read for the first
+// time count as approved, so an update does not stop anybody's work.
 priv fn load_store(config: Access) -> Option<TrustStore> needs { std.sys.Fs, std.os.Libc } {
-    if !valid_profile(config) { return .None }
-    let bytes = std.sys.Fs.read_regular_bounded_nofollow("${config.profile.path}/opencode-trust.json", 8388608) catch {
-        std.sys.IoError { kind, .. } => {
-            if kind is .NotFound { return .Some(TrustStore { repositories: Map.new() }) }
-            return .None
-        }
+    let .Some(store) = read_store(config) else { return .None }
+    if store.seeded || folder_fixed(config) || trust_touched(config) { return .Some(store) }
+    let known: Vec<(str, str)> = []
+    for (_, path) in saved_projects(config) {
+        let .Some(report) = assess_folder(config, path) else { continue }
+        if report.scan.activation is .Some(key) { known.push((report.scan.repository.clone(), key.clone())) }
     }
-    let doc: TrustStore = std.json.decode(bytes.to_str() ?? return .None) ?? return .None
-    if doc.version != 1 { return .None }
-    .Some(move doc)
+    let .Some(turn) = trust_turn(config) else { return .Some(store) }
+    defer ocdirlock.release(move turn)
+    store = read_store(config) ?? return .None
+    if store.seeded { return .Some(store) }
+    for (repository, key) in known { trust_add(mut store, repository, key) }
+    store.seeded = true
+    let _ = save_store(config, store)
+    .Some(store)
+}
+
+// The old server seeded once per run: a file somebody broke or deleted meanwhile approves nothing.
+// The lock file tells when this server last wrote.
+priv fn trust_touched(config: Access) -> bool needs { std.os.Libc } {
+    trust_since(config, "opencode-trust.json") || trust_since(config, "opencode-trust.json.lock")
+}
+
+priv fn trust_since(config: Access, name: str) -> bool needs { std.os.Libc } {
+    let fd = std.os.open("${config.profile.path}/$name", std.os.O_RDONLY | std.os.O_CLOEXEC, 0) ?? return false
+    defer std.os.close_quiet(move fd)
+    let info = fd.fstat() ?? return false
+    let time = std.sys.stat_mtime(info)
+    let .Some(at) = context_iso(time.sec.to_f64() * 1000.0 + (time.nsec / 1000000).to_f64()) else { return false }
+    !config.started.is_empty() && at > config.started
+}
+
+// Requests and background work both approve. The holder reads the file again before it writes.
+priv fn trust_turn(config: Access) -> Option<std.os.Fd> needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return .None }
+    let fd = std.os.open("${config.profile.path}/opencode-trust.json.lock", std.os.O_RDWR | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC, 0o600) ?? return .None
+    if (try std.os.flock(fd, .Exclusive)).is_err() { std.os.close_quiet(move fd); return .None }
+    std.os.write_all(fd, "1") ?? ()
+    .Some(move fd)
+}
+
+priv fn trust_add(mut store: TrustStore, repository: str, print: str) {
+    let list: Vec<str> = [print.clone()]
+    for old in answers(store, repository).fingerprints { if old != print && list.len() < 100 { list.push(old.clone()) } }
+    let _ = store.repositories.put(repository.clone(), Recorded { fingerprints: list })
+}
+
+priv fn trust_record(config: Access, repository: str, prints: Vec<str>) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if load_store(config).is_none() { return false }
+    let .Some(turn) = trust_turn(config) else { return false }
+    defer ocdirlock.release(move turn)
+    let .Some(store) = read_store(config) else { return false }
+    for print in prints { if !print.is_empty() { trust_add(mut store, repository, print) } }
+    save_store(config, store)
+}
+
+priv fn save_store(config: Access, store: TrustStore) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return false }
+    let text = std.json.format_pretty(std.json.encode(store)) ?? return false
+    occonfig.write_atomic("${config.profile.path}/opencode-trust.json", "$text\n", false)
+}
+
+// A file nobody can read holds no approvals, and the next one replaces it.
+priv fn read_store(config: Access) -> Option<TrustStore> needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return .None }
+    let empty = TrustStore { repositories: Map.new() }
+    let text = occonfig.read_text("${config.profile.path}/opencode-trust.json") ?? return .Some(empty)
+    let doc: TrustStore = std.json.decode(text) ?? return .Some(empty)
+    .Some(if doc.version == 1 { doc } else { empty })
 }
 
 priv fn answers(doc: TrustStore, repo: str) -> ocprojects.Approvals {
@@ -73,30 +134,9 @@ priv fn checked_path(config: Access, path: str) -> Option<str> needs { std.sys.F
     .Some(move canonical)
 }
 
-priv fn assessment(config: Access, path: str) -> Option<octrust.Report> needs { std.sys.Fs } {
-    let .Some(canonical) = checked_path(config, path) else { return .None }
-    if config.options.home.is_empty() { return .None }
-    let .Some(report) = octrust.assess(path, config.options) else { return .None }
-    if report.scan.location.requested != path || report.scan.location.canonical != canonical { return .None }
-    .Some(move report)
-}
-
-priv fn nearest_folder(path: str) -> str needs { std.sys.Fs } {
-    let probe = if ocdirlock.absolute(path) { path.clone() } else { std.path.normalize(path) }
-    loop {
-        let found: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(probe)?) } catch { std.sys.IoError { .. } => .None }
-        if found is .Some(info) && info.kind is .Dir { return probe }
-        let parent = std.path.parent(probe) ?? ""
-        if parent.is_empty() || parent == probe { return "" }
-        probe = parent
-    }
-}
-
 priv fn assess_folder(config: Access, path: str) -> Option<octrust.Report> needs { std.sys.Fs } {
     if config.options.home.is_empty() || !ocdirlock.absolute(path) { return .None }
-    let probe = nearest_folder(path)
-    if probe.is_empty() { return .None }
-    octrust.assess(probe, config.options)
+    octrust.assess(path, config.options)
 }
 
 priv fn folder_trust(config: Access, path: str, activation: bool, server_name: str) -> Option<http.Response>
@@ -110,6 +150,7 @@ priv fn folder_trust(config: Access, path: str, activation: bool, server_name: s
         let scan = report.scan
         let approvals = answers(doc, scan.repository)
         let trust = ocprojects.evaluate(scan.location, .Some(scan.clone()), approvals, [chats_root(config)])
+        if trust.renew is .Some(key) { let _ = trust_record(config, scan.repository, [key.clone()]) }
         let disabled = activation && report.disabled_mcp.contains(server_name)
         let allowed = trust.opening
         if disabled {
@@ -153,49 +194,95 @@ priv fn trust_guard(req: http.Request, config: Access) -> Option<http.Response> 
     refusal(config, config.root, false)
 }
 
+// The folder a question is about, from the query or the body, never from the header.
+priv fn trust_path(raw: str, config: Access) -> str {
+    let path = occonfig.js_trim(raw)
+    if path.is_empty() || ocdirlock.absolute(path) { return path }
+    std.path.normalize("${occapabilities.found(config.shell_env, "PWD") ?? "/"}/$path")
+}
+
+priv fn trust_problem(status: u16, why: str) -> http.Response { json(status, std.json.encode(Failure { error: why.clone() })) }
+
 priv fn trust_request(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
-    let .Some(pairs) = parameters(req) else { return problem(400, "Invalid query") }
-    let path = ""
-    let activation = false
-    for (name, value) in pairs {
-        if name == "directory" { path = value.clone() }
-        else if name == "activation" { activation = value == "true" }
-        else { return problem(400, "Invalid query") }
-    }
+    let activation = query_values(req, "activation") == ["true"]
+    let named = query_values(req, "directory")
+    let path = if named.len() == 1 { trust_path(named[0], config) } else { "" }
     let shown: Option<str> = .None
     if req.route_id == 39 {
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return problem(415, "Expected application/json")
-        }
         let input = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null)
-        path = field_text(input, "directory")
-        let .Some(fp) = input.get_view("fingerprint") else { return problem(400, "directory and fingerprint are required") }
-        if !fp.is_null() {
-            let .Some(text) = fp.as_str() else { return problem(400, "Invalid fingerprint") }
-            shown = .Some(text.clone())
+        path = trust_path(field_text(input, "directory"), config)
+        let print = occonfig.field(input, "fingerprint")
+        if path.is_empty() || !occonfig.has(input, "fingerprint") || (!print.is_null() && !print.is_str()) {
+            return trust_problem(400, "directory and fingerprint are required")
+        }
+        if print.as_str() is .Some(text) { shown = .Some(text.clone()) }
+    } else if req.route_id != 38 { return trust_problem(405, "Method not allowed") }
+    if path.is_empty() { return trust_problem(400, "directory is required") }
+    let failed = "Failed to check the folder configuration"
+    let .Some(store) = load_store(config) else { return trust_problem(500, failed) }
+    let .Some(report) = assess_folder(config, std.path.normalize(path)) else { return trust_problem(500, failed) }
+    let scan = report.scan
+    let found = ocprojects.evaluate(scan.location, .Some(scan.clone()), answers(store, scan.repository), [chats_root(config)])
+    if found.renew is .Some(key) { let _ = trust_record(config, scan.repository, [key.clone()]) }
+    let print = if activation { scan.activation.clone() } else { scan.opening.clone() }
+    let trusted = if activation { found.activation } else { found.opening }
+    let status: u16 = 200
+    let error = ""
+    if req.route_id == 39 {
+        if print != shown {
+            status = 409
+            error = "\"error\":\"The configuration changed since it was shown\","
+        } else {
+            if !trusted && !trust_record(config, scan.repository, [if activation { scan.opening.clone() ?? "" } else { "" }, print.clone() ?? ""]) {
+                return trust_problem(500, failed)
+            }
+            trusted = true
         }
     }
-    if path.is_empty() { return problem(400, "directory is required") }
-    let config = project_for_folder(config, path)
-    let .Some(store) = load_store(config) else { return problem(503, "Trust store unavailable") }
-    let .Some(report) = assessment(config, path) else { return problem(403, "Could not assess project configuration") }
-    let scan = report.scan
-    let old = answers(store, scan.repository)
-    let status: u16 = 200
-    if req.route_id != 38 {
-        let changed = if req.route_id == 40 { Option.Some(ocprojects.withdraw(scan, old)) }
-            else { ocprojects.approve(scan, shown, activation, old, []) }
-        if changed is .Some(next) {
-            let _ = store.repositories.put(scan.repository.clone(), Recorded { fingerprints: next.fingerprints.clone() })
-            if !valid_profile(config) { return problem(503, "Trust store unavailable") }
-            let data = std.json.encode(store)
-            std.sys.Fs.write_atomic("${config.profile.path}/opencode-trust.json", data) ?? return problem(500, "Trust update failed")
-        } else { status = 409 }
-    }
-    let result = ocprojects.evaluate(scan.location, .Some(scan.clone()), answers(store, scan.repository), [])
-    let error = if status == 409 { "\"error\":\"The configuration changed since it was shown\"," } else { "" }
-    let trusted = if activation { result.activation } else { result.opening }
-    let fingerprint = if activation { std.json.encode(scan.activation) } else { std.json.encode(scan.opening) }
     let items = if activation { std.json.encode(report.activation_items) } else { std.json.encode(report.items) }
-    json(status, "{$error\"directory\":${std.json.encode(path)},\"trusted\":$trusted,\"fingerprint\":$fingerprint,\"items\":$items}")
+    json(status, "{$error\"directory\":${std.json.encode(scan.location.requested)},\"trusted\":$trusted,\"fingerprint\":${std.json.encode(print)},\"items\":$items}")
+}
+
+// What was approved before Settings saves an MCP server, and the content the entry will get.
+priv struct TrustWrite {
+    name: str
+    hash: str
+    before: octrust.Report
+}
+
+priv fn trust_write(config: Access, paths: occonfig.Paths, name: str, change: std.json.Value) -> Option<TrustWrite> needs { std.sys.Fs } {
+    let .Some(before) = assess_folder(config, config.root) else { return .None }
+    let source = occonfig.mcp_source(paths, name) ?? return .None
+    let old = if source is .Some(entry) { occonfig.mcp_entity(entry.value) } else { std.json.Value.Null }
+    let entry = occonfig.mcp_entity(occonfig.spread(old, change))
+    .Some(TrustWrite { name: name.clone(), hash: octrust.entry_hash(occonfig.plain(entry)), before })
+}
+
+// Only a server that is off now can be switched on.
+priv fn trust_disabled(config: Access, name: str) -> bool needs { std.sys.Fs } {
+    let .Some(report) = assess_folder(config, config.root) else { return false }
+    report.disabled_mcp.contains(name)
+}
+
+priv fn trust_others(report: octrust.Report, name: str) -> Vec<str> {
+    let result: Vec<str> = []
+    for mark in report.marks { if mark.kind != "mcp" || mark.name != name { result.push(mark.text.clone()) } }
+    result.sort()
+    result
+}
+
+// A server saved in Settings of a trusted folder does not ask for trust again.
+// Anything else that changed meanwhile still does.
+priv fn trust_follow(config: Access, write: TrustWrite) needs { std.sys.Fs, std.os.Libc } {
+    let .Some(after) = assess_folder(config, config.root) else { return }
+    let known: Vec<str> = []
+    for mark in write.before.marks { known.push(mark.text.clone()) }
+    let added: u64 = 0
+    for mark in after.marks {
+        if mark.kind != "mcp" || mark.name != write.name || known.contains(mark.text) { continue }
+        if mark.hash != write.hash { return }
+        added += 1
+    }
+    if added != 1 || trust_others(after, write.name) != trust_others(write.before, write.name) { return }
+    let _ = trust_record(config, after.scan.repository, [after.scan.opening.clone() ?? "", after.disabled_fingerprints.get(write.name) ?? ""])
 }

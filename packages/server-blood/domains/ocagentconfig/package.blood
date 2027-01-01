@@ -1,4 +1,0 @@
-Package {
-    name: "ocagentconfig"
-    deps: [Dep { name: "occomposer", caps: [.Fs] }]
-}

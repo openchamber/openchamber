@@ -1,0 +1,121 @@
+namespace occonfig
+
+priv struct Unreadable {}
+
+priv fn whole_number(s: str) -> bool {
+    let digits = if s.starts_with("-") || s.starts_with("+") { s[1..s.len()] } else { s }
+    if digits.is_empty() { return false }
+    for c in digits.chars() { if c < 48 || c > 57 { return false } }
+    true
+}
+
+priv fn yaml_value(doc: yaml.Doc, id: yaml.NodeId, depth: u64, mut budget: u64) -> std.json.Value fails { Unreadable } {
+    if depth > 64 || budget == 0 { fail Unreadable {} }
+    budget -= 1
+    let node = doc.resolve(id) ?? fail Unreadable {}
+    if doc.kind(node) is .Scalar {
+        if doc.is_null(node) { return .Null }
+        if doc.as_bool(node) is .Some(b) { return .Bool { value: b } }
+        if doc.as_i64(node) is .Some(n) { return std.json.Value.from_i64(n) }
+        if doc.as_f64(node) is .Some(n) { return std.json.Value.from_f64(n) }
+        let s = doc.as_str(node) ?? fail Unreadable {}
+        // An integer beyond 64 bits is still a number, rounded as JavaScript rounds it.
+        if doc.scalar_style(node) is .Plain && doc.tag(node).is_none() && whole_number(s) {
+            return std.json.Value.from_f64(std.num.parse_f64_bytes(std.bytes.of_str(s)) ?? fail Unreadable {})
+        }
+        if s.len() > budget { fail Unreadable {} }
+        budget -= s.len()
+        return .Str(s)
+    }
+    let child = doc.first_child(node)
+    if doc.kind(node) is .Seq {
+        let items: Vec<std.json.Value> = []
+        while child is .Some(current) {
+            items.push(yaml_value(doc, current, depth + 1, mut budget)?)
+            child = doc.next_child(node, current)
+        }
+        return .List { items: items.items }
+    }
+    if !(doc.kind(node) is .Map) { fail Unreadable {} }
+    let fields = std.json.object()
+    while child is .Some(key) {
+        let name = doc.as_str(key) ?? fail Unreadable {}
+        if name.len() > budget { fail Unreadable {} }
+        budget -= name.len()
+        let value = doc.next_child(node, key) ?? fail Unreadable {}
+        fields.push(name, yaml_value(doc, value, depth + 1, mut budget)?)
+        child = doc.next_child(node, value)
+    }
+    fields.finish()
+}
+
+priv fn yaml_root(raw: str) -> std.json.Value fails { Unreadable } {
+    let options = yaml.Options { allow_duplicate_keys: false, validate_aliases: true }
+    let doc = yaml.Doc.parse(raw, options) catch { yaml.Error { .. } => fail Unreadable {} }
+    if doc.doc_count() > 1 { fail Unreadable {} }
+    let .Some(root) = doc.doc_root(0) else { return .Null }
+    let budget: u64 = 16777216
+    yaml_value(doc, root, 0, mut budget)?
+}
+
+pub fn read_yaml(raw: str) -> Option<std.json.Value> { .Some(yaml_root(raw) ?? return .None) }
+
+priv fn plain_key(key: str) -> bool {
+    if key.is_empty() { return false }
+    for i in 0..key.len() {
+        let c = key.byte(i)
+        if c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (i > 0 && digit(c)) { continue }
+        return false
+    }
+    true
+}
+
+// A description with a colon in it is not YAML, but people write it.
+priv fn repaired(raw: str) -> str {
+    let lines: Vec<str> = []
+    for line in raw.split("\n") {
+        if !line.is_empty() && !space(line.byte(0)) {
+            if (try line.find(":")) is .Ok(i) {
+                let value = js_trim(line[i + 1..line.len()].clone())
+                if plain_key(js_trim(line[0..i].clone())) && value.contains(":") && !value.starts_with("\"") && !value.starts_with("'") {
+                    lines.push("${js_trim(line[0..i].clone())}: |-\n  $value")
+                    continue
+                }
+            }
+        }
+        lines.push(line.clone())
+    }
+    std.text.join(lines, "\n")
+}
+
+pub struct Markdown {
+    // `yaml.parse(...) || {}`: an array or a scalar stays what it is.
+    pub fields: std.json.Value
+    pub body: str
+}
+
+priv fn header_end(content: str) -> Option<(u64, u64)> {
+    let from: u64 = if content.byte(3) == '\n' { 4 } else { 5 }
+    while (try content.find_from("\n---", from)) is .Ok(end) {
+        let after = end + 4
+        if after == content.len() { return .Some((end, after)) }
+        if content.byte(after) == '\n' { return .Some((end, after + 1)) }
+        if content.byte(after) == '\r' && after + 1 < content.len() && content.byte(after + 1) == '\n' { return .Some((end, after + 2)) }
+        from = after
+    }
+    .None
+}
+
+pub fn read_markdown(raw: str) -> Markdown {
+    let content = if raw.starts_with("\u{feff}") { raw[3..raw.len()].clone() } else { raw.clone() }
+    let none = std.json.object().finish()
+    if !content.starts_with("---\n") && !content.starts_with("---\r\n") { return Markdown { fields: none, body: js_trim(content) } }
+    let .Some((end, after)) = header_end(content) else { return Markdown { fields: none, body: js_trim(content) } }
+    let start: u64 = if content.byte(3) == '\n' { 4 } else { 5 }
+    let stop = if end > start && content.byte(end - 1) == '\r' { end - 1 } else { end }
+    // The YAML parser of the web server closes a block scalar at the end of the text with a line break.
+    let header = "${content[start..stop].clone().replace("\r\n", "\n")}\n"
+    let fields = read_yaml(header) ?? read_yaml(repaired(header)) ?? none.clone()
+    let empty = fields.is_null() || fields == .Bool(false) || fields == .Str("") || fields.as_f64() == .Some(0.0)
+    Markdown { fields: if empty { none } else { plain(fields) }, body: js_trim(content[after..content.len()].clone()) }
+}

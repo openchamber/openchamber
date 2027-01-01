@@ -229,9 +229,8 @@ priv fn web_sign_in(rules: WebRules, ask: WebAsk, move res: http.Response) -> ht
 }
 
 priv fn web_tagged(move res: http.Response) -> http.Response {
-    let hash = std.enc.base64_str(std.crypto.sha1(res.body.as_bytes()), .StandardNoPad)
-    let size = res.body.len()
-    res.with_header("ETag", "W/\"${web_hex(size)}-$hash\"")
+    let tag = web_tag(res.body.as_bytes())
+    res.with_header("ETag", tag)
 }
 
 // Everything that needs the whole body: res.send() of Express, then compression.
@@ -261,6 +260,10 @@ priv fn web_reply(rules: WebRules, ask: WebAsk, move given: http.Response, gzip_
     res
 }
 
+priv fn web_tag(body: [u8]) -> str {
+    "W/\"${web_hex(body.len())}-${std.enc.base64_str(std.crypto.sha1(body), .StandardNoPad)}\""
+}
+
 priv fn web_hex(value: u64) -> str {
     let digits = "0123456789abcdef"
     let out = ""
@@ -284,11 +287,11 @@ priv fn web_uncached(route: u32) -> bool {
 priv fn web_private(path: str) -> bool {
     for prefix in ["/api/openchamber-account", "/api/openchamber/nodes", "/api/openchamber/node/", "/api/client-auth/", "/api/quota/",
         "/api/fs/directory-stat", "/api/fs/search", "/api/fs/find-in-files", "/api/fs/raw", "/api/fs/preview/", "/api/git/", "/api/source-control/", "/api/guests", "/api/guest-files/", "/api/browser-control/", "/api/desktop/",
-        "/api/config/themes/", "/api/provider/", "/api/integration/", "/api/mcp/", "/api/session-drafts/", "/api/preview/",
+        "/api/config/themes/", "/api/integration/", "/api/mcp/", "/api/session-drafts/", "/api/preview/",
         "/api/secrets"] {
         if path.starts_with(prefix) { return path != "/api/openchamber/node/agent-action" }
     }
-    path == "/api/push/delivery" || path == "/api/openchamber/update-shells" || path == "/api/permission-auto-accept" || !path.starts_with("/api/")
+    path == "/api/push/delivery" || path == "/api/openchamber/update-shells" || path == "/api/opencode/trust" || path == "/api/permission-auto-accept" || !path.starts_with("/api/")
 }
 
 priv fn web_vary(mut headers: http.ClientHeaders, name: str) {
@@ -393,7 +396,9 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 // joins once its handlers were compared: some refuse a body they do not expect.
 priv fn web_json(route: u32) -> bool {
     (file_free_route(route) && route != 1705) || (terminal_route(route) && route != 9) || (page_route(route) && route >= 650 && route <= 655) ||
-    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775 || agent_callback(route) || chat_json(route) ||
+    route == 851 || route == 1653 || route == 1673 || route == 1674 || route == 1677 || route == 151 || route == 1773 || route == 1775 || trust_route(route) ||
+        route == 1601 || classification_body(route) ||
+        entity_route(route) || skill_write_route(route) || config_switch_route(route) || plugin_config_route(route) || provider_body_route(route) || agent_callback(route) || chat_json(route) ||
         (route >= 1541 && route <= 1546) || (route >= 1761 && route <= 1764) || route == 1298 || route == CREDENTIAL_SAVE || route == GIFT_USE ||
         route == 42 || route == 43 || route == 47 || route == 50 || (route >= 202 && route <= 205) || route == 207 || route == 1800 ||
         route == 1806 || route == 1808 || route == 1901 || route == 1908 || route == 1931 || route == 1910 || route == 1929 ||
@@ -495,30 +500,37 @@ priv fn web_charset(kind: str) -> str {
     ""
 }
 
-// The fields of a form as express.urlencoded names them. No handler here takes a nested one.
-priv fn web_form(text: str) -> str {
-    let names: Vec<str> = []
-    let out = std.json.object()
-    let pairs = forward_query(text)
-    for (name, _) in pairs {
-        if names.contains(name) { continue }
-        names.push(name.clone())
-        let values: Vec<std.json.Value> = []
-        for (other, value) in pairs { if other == name { values.push(.Str(value.clone())) } }
-        out.push(name, if values.len() == 1 { values[0].clone() } else { .List { items: values.items } })
+// express.urlencoded for plain names. Nested ones, a[b]=c, stay names.
+priv fn web_form(req: http.Request) -> str {
+    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/x-www-form-urlencoded") { return "null" }
+    let fields = std.json.object().finish()
+    for part in std.text.from_utf8_lossy(req.body_bytes()).split("&") {
+        if part.is_empty() { continue }
+        let at = part.find("=") ?? part.len()
+        let value: std.json.Value = .Str(if at < part.len() { query_text(part[at + 1..part.len()]) } else { "" })
+        let name = query_text(part[0..at])
+        let old = occonfig.field(fields, name)
+        if !old.is_null() {
+            let list: Vec<std.json.Value> = []
+            if old.is_array() { for i in 0..old.len() { list.push(old.at(i) ?? .Null) } } else { list.push(old) }
+            list.push(value)
+            value = .List { items: list.items }
+        }
+        fields = occonfig.assign(fields, name, value)
     }
-    out.finish().encode()
+    fields.encode()
 }
 
-// The limits of express.json. The server itself reads a little further, or it would answer in its own words.
+// How much express.json read for an address of the group.
 priv fn web_limit(route: u32) -> u64 {
     if terminal_route(route) { return 1048576 }
     match route {
-        294 | 650 | 651 => 4096,
+        294 | 650 | 651 | 1683 | 1686 | 1693 | 1696 => 4096,
+        1681 | 1684 | 1687 | 1689 | 1691 | 1694 | 1697 | 1699 => 16384,
+        655 | 1601 => 262144,
         // These had their own limit.
         172 | 302 | 1298 | CREDENTIAL_SAVE | GIFT_USE => 16384,
         292 => 65536,
-        655 => 262144,
         293 => 524288,
         652 => 2097152,
         182 | 183 | 301 | 303 | 304 | 305 | 306 | 307 | 308 | 61 | 1743 | 1744 => 1048576,
@@ -533,16 +545,14 @@ priv fn web_body(mut req: http.Request) -> Option<http.Response> {
     if !web_json(req.route_id) { return .None }
     if (terminal_route(req.route_id) || page_route(req.route_id)) && req.body_bytes().len > web_limit(req.route_id) { return .Some(web_error_page(413, "PayloadTooLargeError: request entity too large")) }
     let kind = req.header("content-type") ?? ""
-    if kind.split(";")[0].trim().eq_ignore_ascii_case("application/x-www-form-urlencoded") {
-        web_put_body(mut req, web_form(std.text.from_utf8_lossy(req.body_bytes())))
-        return .None
-    }
     if !web_json_typed(kind) {
-        web_put_body(mut req, if req.route_id == 851 { "{}" } else { "null" })
+        web_put_body(mut req, if req.route_id == 851 { "{}" } else { web_form(req) })
         return .None
     }
     if req.body_bytes().is_empty() {
-        web_put_body(mut req, "{}")
+        // body-parser leaves a request that announces no body without one.
+        let none = req.route_id != 851 && req.header("content-length").is_none() && req.header("transfer-encoding").is_none()
+        web_put_body(mut req, if none { "null" } else { "{}" })
         return .None
     }
     let charset = web_charset(kind)

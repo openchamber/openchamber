@@ -194,6 +194,31 @@ priv fn catalog_rows(custom: std.json.Value, curated: bool) -> Vec<std.json.Valu
     rows
 }
 
+/// The GitHub repositories of a catalog, each once.
+pub fn catalog_repositories(custom: std.json.Value, curated: bool) -> Vec<str> {
+    let names: Vec<str> = []
+    for entry in catalog_rows(custom, curated) {
+        if (try repository(text(entry, "source"))) is .Ok(repo) { if repo.github && !names.contains(repo.name) { names.push(repo.name.clone()) } }
+    }
+    names
+}
+
+/// Whether the saved GitHub cache still answers for a repository.
+pub fn catalog_fresh(metadata: str, name: str, now_ms: u64) -> bool {
+    let entry = (std.json.Value.parse(metadata) ?? .Null).get(name) ?? return false
+    (entry.get("value") ?? .Null).is_object() && ((entry.get("expiresAt") ?? .Null).as_f64() ?? 0.0) > now_ms.to_f64()
+}
+
+/// What GitHub said about a repository, or no stars for a failure.
+pub fn catalog_meta(payload: std.json.Value) -> std.json.Value {
+    let row = std.json.object()
+    let stars = payload.get("stargazers_count") ?? .Null
+    let pushed = payload.get("pushed_at") ?? .Null
+    row.push("stars", if stars.is_number() { stars } else { .Null })
+    row.push("repoUpdatedAt", if text(payload, "pushed_at").is_empty() { .Null } else { pushed })
+    row.finish()
+}
+
 /// custom is the normalized skillCatalogs setting. metadata is the web server's
 /// saved GitHub cache. Only unexpired entries count; a miss has unknown stars.
 pub fn catalog(custom: std.json.Value, curated: bool, metadata: Option<str>, now_ms: u64) -> Reply {

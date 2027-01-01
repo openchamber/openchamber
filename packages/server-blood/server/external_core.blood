@@ -59,29 +59,88 @@ priv fn external_close() needs { ExternalCore } {
     ExternalCore.disconnect()
 }
 
-priv fn external_open(mut config: Access) -> bool needs { ExternalCore, std.sys.Env, std.sys.Random, std.sys.Fs, occapabilities.Idna } {
-    if !docker_launch(config) { return true }
-    // The Windows desktop SDK does not include the Docker loopback proxy.
-    if std.os.target() is .Windows { return false }
-    let origin = (std.sys.Env.var("OPENCODE_HOST") ?? "").trim()
-    let skip = std.sys.Env.var("OPENCODE_SKIP_START") == .Some("true") || std.sys.Env.var("OPENCHAMBER_SKIP_OPENCODE_START") == .Some("true")
-    if origin.is_empty() && !skip { return true }
-    if !config.opencode_binary.is_empty() || config.ui_password.is_empty() || config.upstream != 0 ||
-        config.policy.is_none() || tunnel_enterprise(config) { return false }
-    if origin.is_empty() {
-        let port = (std.sys.Env.var("OPENCODE_PORT") ?? "").trim()
-        if !decimal(port) { return false }
-        origin = "http://127.0.0.1:$port"
+// web: env-config.ts. The address of an OpenCode that already runs, or nothing when the value cannot be one.
+priv fn external_origin() -> str needs { std.sys.Env, std.sys.Stdio } {
+    let raw = occonfig.js_trim(std.sys.Env.var("OPENCODE_HOST") ?? "")
+    if raw.is_empty() { return "" }
+    let lower = std.text.ascii_lower_str(raw)
+    let from: u64 = if lower.starts_with("http://") { 7 } else if lower.starts_with("https://") { 8 } else { 0 }
+    let why = if !raw.contains("://") { "not a valid URL" } else if from == 0 { "must use http or https scheme" } else { "" }
+    if why.is_empty() {
+        let rest = raw[from..raw.len()].clone()
+        let end = rest.find("/") ?? rest.len()
+        let host = rest[0..end].clone()
+        let colon = host.rfind(":") ?? 0
+        let port = std.num.parse_u64(if colon == 0 { "" } else { host[colon + 1..host.len()].clone() }) ?? 0
+        if port == 0 || port > 65535 { why = "must include an explicit port (example: http://hostname:4096)" }
+        else if rest.contains("?") || rest.contains("#") || (end < rest.len() && rest[end..rest.len()] != "/") { why = "must not include path, query, or hash" }
+        else { return "${lower[0..from]}$host" }
     }
+    std.sys.Stdio.eprintln("[config] Ignoring OPENCODE_HOST=${std.json.encode(raw)}: $why")
+    ""
+}
+
+// The first of these names that is set counts, as parseInt reads it.
+priv fn opencode_port_env() -> u16 needs { std.sys.Env } {
+    for name in ["OPENCODE_PORT", "OPENCHAMBER_OPENCODE_PORT", "OPENCHAMBER_INTERNAL_PORT"] {
+        let raw = std.sys.Env.var(name) ?? ""
+        if raw.is_empty() { continue }
+        let text = occonfig.js_trim(raw)
+        let digits: u64 = 0
+        while digits < text.len() && text.byte(digits) >= '0' && text.byte(digits) <= '9' { digits += 1 }
+        let port = std.num.parse_u64(text[0..digits]) ?? 0
+        return if port <= 65535 { port.to_u16() } else { 0 }
+    }
+    0
+}
+
+// Why an external OpenCode cannot be used, or nothing.
+priv fn external_why(config: Access) -> str needs { http.Client } {
+    let .Some(reply) = info(config, 5000) else { return "fetch failed" }
+    if !reply.is_ok() { return "OpenCode info endpoint responded with status ${reply.status}" }
+    let version = field_text(std.json.Value.parse_bytes(reply.body) ?? .Null, "version")
+    if version.is_empty() { return "The server did not identify itself as OpenCode 2.x. OpenChamber requires OpenCode 2.x; if the server runs an older OpenCode, upgrade it." }
+    if version_supported(version) { "" } else { version_refusal(version) }
+}
+
+priv fn external_open(mut config: Access) -> bool needs { ExternalCore, http.Client, std.sys.Env, std.sys.Random, std.sys.Stdio } {
+    if !config.cli_ui || config.durable.home.is_empty() { return true }
+    let origin = external_origin()
+    if origin.is_empty() && config.opencode_port == 0 {
+        if config.skip_opencode_start { config.opencode_nowhere = true }
+        return true
+    }
+    config.external_named = true
+    // The Windows desktop SDK does not include the loopback proxy.
+    if (std.os.target() is .Windows) || config.upstream != 0 { return origin.is_empty() && !config.skip_opencode_start }
+    if origin.is_empty() { origin = "http://127.0.0.1:${config.opencode_port}" }
     let password = (std.sys.Env.var("OPENCODE_PASSWORD") ?? "").trim()
     if password.is_empty() { password = (std.sys.Env.var("OPENCODE_SERVER_PASSWORD") ?? "").trim() }
     let random = std.sys.Random.bytes(32) ?? return false
     let auth = "Basic ${std.enc.base64_str(random,.Standard)}"
     let port = ExternalCore.connect(std.bytes.of_str(origin),std.bytes.of_str(auth),std.bytes.of_str(password))
     if port <= 0 { return false }
+    if !config.skip_opencode_start {
+        // Nobody there: this server starts one of its own. An unsupported one is not replaced.
+        let probe = config.clone()
+        probe.upstream = port.to_u16()
+        probe.upstream_auth = auth.clone()
+        let seen = if info(probe, 3000) is .Some(reply) && reply.status == 200 { field_text(std.json.Value.parse_bytes(reply.body) ?? .Null, "version") } else { "" }
+        if seen.is_empty() { ExternalCore.disconnect(); return true }
+        if !version_supported(seen) { config.external_fault = version_refusal(seen) }
+    }
+    config.opencode_binary = ""
     config.external_core = true
+    config.external_remote = true
+    if config.limit_token.is_empty() {
+        config.limit_token = std.enc.hex_str(std.sys.Random.bytes(32) ?? return false)
+        config.limit_generation = std.enc.hex_str(std.sys.Random.bytes(16) ?? return false)
+    }
+    for host in ["http://localhost", "http://127.0.0.1", "http://[::1]", "https://localhost", "https://127.0.0.1", "https://[::1]"] {
+        if origin == host || origin.starts_with("$host:") || origin.starts_with("$host/") { config.external_remote = false }
+    }
     config.external_password = !password.is_empty()
-    config.opencode_public_port = if origin.starts_with("http://127.0.0.1:") { (std.num.parse_u64(origin["http://127.0.0.1:".len()..origin.len()]) ?? 0).to_u16() } else { 0 }
+    config.opencode_public_port = (std.num.parse_u64(origin[(origin.rfind(":") ?? 0) + 1..origin.len()]) ?? 0).to_u16()
     config.upstream = port.to_u16()
     config.upstream_auth = auth
     true

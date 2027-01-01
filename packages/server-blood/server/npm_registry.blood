@@ -1,0 +1,193 @@
+namespace server
+
+// What the npm registry says about a package, for the list of plugins.
+// The registry and the login come from the .npmrc of the user and the environment, as npm reads them.
+priv struct NpmInfo {
+    // 0 is no answer at all.
+    status: u16 = 0,
+    error: str = "",
+    latest: std.json.Value = .Null,
+    versions: Vec<str> = [],
+}
+
+priv struct NpmSaved {
+    at: u64,
+    info: NpmInfo,
+}
+
+priv const NPM_FRESH_NS: u64 = 3600000000000
+
+priv struct NpmBroken { why: str }
+
+priv struct NpmRequest {
+    url: str,
+    authorization: str = "",
+}
+
+priv fn npm_env(config: Access, names: Vec<str>) -> str {
+    for name in names {
+        let value = occonfig.js_trim(occapabilities.found(config.shell_env, name) ?? "")
+        if !value.is_empty() { return value }
+    }
+    ""
+}
+
+priv fn npm_values(config: Access) -> Map<str, str> needs { std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    let path = npm_env(config, ["npm_config_userconfig", "NPM_CONFIG_USERCONFIG"])
+    if path.is_empty() { path = "${occapabilities.found(config.shell_env, "HOME") ?? config.options.home}/.npmrc" }
+    let raw = occonfig.read_text(path) ?? return out
+    for whole in raw.split("\n") {
+        let line = occonfig.js_trim(whole)
+        if line.is_empty() || line.starts_with("#") || line.starts_with(";") { continue }
+        let at = line.find("=") ?? continue
+        if at == 0 { continue }
+        let value = occonfig.js_trim(line[at + 1..line.len()].clone())
+        if value.len() >= 2 && (value.starts_with("\"") || value.starts_with("'")) && value.byte(0) == value.byte(value.len() - 1) {
+            value = value[1..value.len() - 1].clone()
+        }
+        out.insert(occonfig.js_trim(line[0..at].clone()), value)
+    }
+    out
+}
+
+// A value of the .npmrc with its NAME references filled in.
+priv fn npm_value(config: Access, values: Map<str, str>, key: str) -> str fails { NpmBroken } {
+    let rest = values.get(key) ?? return ""
+    let out = ""
+    loop {
+        let at = rest.find("$${") ?? break
+        let end = rest.find_from("}", at) ?? break
+        if end == at + 2 { break }
+        out.push(rest[0..at])
+        out.push(occapabilities.found(config.shell_env, rest[at + 2..end]) ?? fail NpmBroken { why: "Missing npm configuration environment variable" })
+        rest = rest[end + 1..rest.len()].clone()
+    }
+    out.push(rest)
+    out
+}
+
+priv fn npm_address(config: Access, values: Map<str, str>, name: str) -> str fails { NpmBroken } {
+    if name.starts_with("@") {
+        let scope = name.split("/")[0].clone()
+        let own = npm_env(config, ["npm_config_$scope:registry", "NPM_CONFIG_$scope:REGISTRY"])
+        if own.is_empty() { own = npm_value(config, values, "$scope:registry")? }
+        if !own.is_empty() { return own }
+    }
+    let common = npm_env(config, ["npm_config_registry", "NPM_CONFIG_REGISTRY"])
+    if common.is_empty() { common = npm_value(config, values, "registry")? }
+    if common.is_empty() { "https://registry.npmjs.org" } else { common }
+}
+
+priv fn npm_login(config: Access, values: Map<str, str>, scope: str) -> str fails { NpmBroken } {
+    let best = ""
+    for key in values.keys() {
+        let at = key.rfind(":") ?? continue
+        let prefix = key[0..at].clone()
+        let kind = key[at + 1..key.len()].clone()
+        if kind != "_authToken" && kind != "_auth" && kind != "username" && kind != "_password" { continue }
+        if prefix.starts_with("//") && prefix.ends_with("/") && prefix.len() > 2 && scope.starts_with(prefix) && prefix.len() > best.len() { best = prefix }
+    }
+    if best.is_empty() { return "" }
+    let token = npm_value(config, values, "$best:_authToken")?
+    if !token.is_empty() { return "Bearer $token" }
+    let whole = npm_value(config, values, "$best:_auth")?
+    if !whole.is_empty() { return "Basic $whole" }
+    let user = npm_value(config, values, "$best:username")?
+    let password = npm_value(config, values, "$best:_password")?
+    if user.is_empty() || password.is_empty() { return "" }
+    let plain = std.text.from_utf8_lossy(std.enc.base64_decode_vec(password, .Standard) ?? [])
+    "Basic ${std.enc.base64_str(std.bytes.of_str("$user:$plain"), .Standard)}"
+}
+
+priv fn npm_request(config: Access, name: str) -> NpmRequest needs { std.sys.Fs } fails { NpmBroken } {
+    let broken = NpmBroken { why: "Invalid npm registry URL" }
+    let values = npm_values(config)
+    let address = npm_address(config, values, name) catch { NpmBroken { .. } => fail broken }
+    let at = address.find("://") ?? fail broken
+    let scheme = std.text.ascii_lower_str(address[0..at].clone())
+    let rest = address[at + 3..address.len()].clone()
+    if (scheme != "http" && scheme != "https") || rest.is_empty() || rest.contains("?") || rest.contains("#") || rest.contains(" ") { fail broken }
+    let slash = rest.find("/") ?? rest.len()
+    let host = rest[0..slash].clone()
+    let path = rest[slash..rest.len()].clone()
+    while path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let login = ""
+    if (try host.rfind("@")) is .Ok(mark) {
+        std.enc.push_percent_decode(mut login, host[0..mark]) ?? fail broken
+        if !login.contains(":") { login.push(":") }
+        host = host[mark + 1..host.len()].clone()
+    }
+    host = std.text.ascii_lower_str(host)
+    let standard = if scheme == "https" { ":443" } else { ":80" }
+    if host.ends_with(standard) { host = host[0..host.len() - standard.len()].clone() }
+    if host.is_empty() { fail broken }
+    let authorization = npm_login(config, values, "//$host$path/")?
+    if authorization.is_empty() && !login.is_empty() && login != ":" { authorization = "Basic ${std.enc.base64_str(std.bytes.of_str(login), .Standard)}" }
+    let part = ocproxy.encode_directory(name, false)
+    if part.starts_with("%40") { part = "@${part[3..part.len()]}" }
+    NpmRequest { url: "$scheme://$host$path/$part", authorization }
+}
+
+// What a public service answers, through the proxy of the settings. Status 0 when nothing came, 1 when it came too late.
+priv fn npm_fetch(config: Access, url: str, authorization: str, accept: str, ms: u64) -> (u16, str)
+    needs { FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    match outbound_proxy_target(config, url) {
+        .Proxy(proxy) => {
+            let (scheme, key) = if (try authorization.find(" ")) is .Ok(at) { (authorization[0..at].clone(), authorization[at + 1..authorization.len()].clone()) } else { ("", "") }
+            let answer = quota_native(QuotaAsk { url: url.clone(), key: key.clone(), scheme, authorize: !key.is_empty(), headers: [("Accept", accept.clone()), ("User-Agent", "openchamber-server/dev")] }, ms, proxy)
+            match answer.read {
+                .Answer { status, body } => (status, body.clone()),
+                .Timeout => (1, ""),
+                _ => (0, ""),
+            }
+        },
+        .Direct => {
+            let req = http.ClientRequest.get(url)
+            for (key, value) in [("Accept", accept.clone()), ("User-Agent", "openchamber-server/dev"), ("Accept-Encoding", "identity"), ("Authorization", authorization.clone())] {
+                if !value.is_empty() { req = req.with_header(key, value) ?? return (0, "") }
+            }
+            // A company registry is often on the private network and without TLS.
+            let reply = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+                http.Client.execute(req.with_max_response_bytes(134217728).with_timeout(http.ClientTimeout {
+                    total_ms: ms, connect_ms: ms, headers_ms: ms, idle_ms: ms
+                })) catch {
+                    http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => return (1, ""),
+                    http.ClientError.Request { .. } | http.ClientError.Response { .. } => return (0, ""),
+                }
+            }
+            (reply.status, std.text.from_utf8_lossy(reply.body))
+        },
+    }
+}
+
+priv fn npm_lookup(config: Access, name: str) -> NpmInfo
+    needs { FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    let ask = npm_request(config, name) catch { NpmBroken { why } => return NpmInfo { error: why } }
+    let (status, body) = npm_fetch(config, ask.url, ask.authorization, "application/json", 5000)
+    if status == 0 { return NpmInfo { error: "fetch failed" } }
+    if status == 1 { return NpmInfo { error: "The operation was aborted due to timeout" } }
+    if status == 404 { return NpmInfo { status, error: "Package not found" } }
+    if status < 200 || status >= 300 { return NpmInfo { status, error: "Registry returned $status" } }
+    let doc = std.json.Value.parse(body) ?? .Null
+    let latest = occonfig.field(occonfig.field(doc, "dist-tags"), "latest")
+    NpmInfo { status: 200, latest: if latest.is_str() { latest } else { .Null }, versions: occonfig.names(occonfig.field(doc, "versions")) }
+}
+
+// The answers for `names`, in the same order. Each is kept for an hour unless the registry failed.
+priv fn npm_infos(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, names: Vec<str>, refresh: bool) -> Vec<NpmInfo>
+    needs { std.tasks.Tasks, FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    std.tasks.par_map(names, { name =>
+        let now = std.sys.Clock.now()
+        let kept: Option<NpmInfo> = pages.with_mutex { mut p =>
+            let saved = p.npm.get(name) ?? return .None
+            if now - saved.at < NPM_FRESH_NS { .Some(saved.info.clone()) } else { .None }
+        }
+        if !refresh { if kept is .Some(info) { return info.clone() } }
+        let info = npm_lookup(config, name)
+        if info.status == 200 || info.status == 404 {
+            pages.with_mutex { mut p => p.npm.insert(name.clone(), NpmSaved { at: std.sys.Clock.now(), info: info.clone() }) }
+        }
+        info
+    })
+}

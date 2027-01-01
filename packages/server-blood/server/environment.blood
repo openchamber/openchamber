@@ -26,8 +26,9 @@ priv fn environment_routes(mut b: http.RouterBuilder) fails { http.RouteConflict
 priv fn environment_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if req.route_id != 1747 { return session_project_admit(req, fields, config, valid) }
-    if config.shell_token.len() < 32 || config.shell_token == config.token { return .Reply(problem(404, "Not found")) }
-    if fields.get("cookie").is_some() || fields.get("origin").is_some() || !authorized(fields, config.shell_token) {
+    if (config.shell_token.len() < 32 && config.limit_token.len() < 32) || (config.shell_token == config.token && !config.token.is_empty()) { return .Reply(problem(404, "Not found")) }
+    if fields.get("cookie").is_some() || fields.get("origin").is_some() ||
+        (!authorized(fields, config.shell_token) && !(config.limit_token.len() >= 32 && authorized(fields, config.limit_token))) {
         return .Reply(problem(401, "Unauthorized"))
     }
     .Proceed
@@ -454,7 +455,7 @@ priv layer EnvironmentLane(slow: http.WorkerPool): http.WorkerLane needs { http.
     }
     fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
         -> Result<(), (http.Overloaded, http.Request)> {
-        if environment_slow(meta.route_id) {
+        if environment_slow(meta.route_id) || opencode_upgrade_slow(meta.route_id) {
             return provide { http.WorkerLane.FromPool(slow) } { http.WorkerLane.try_submit(id, conn, meta, move req, move body) }
         }
         http.WorkerLane.try_submit(id, conn, meta, move req, move body)
@@ -566,14 +567,24 @@ priv fn environment_plugin(config: Access, move plugin: ocprocess.RetryPlugin) -
     let next = move plugin
     let assets: Vec<str> = [std.json.encode("${config.profile.path}/$SHELL_PLUGIN")]
     if !config.limit_generation.is_empty() {
-        if !permission_plugin(config) { return .None }
-        assets.push(std.json.encode("${config.profile.path}/$PERMISSION_PLUGIN"))
+        // The plugin of an OpenCode without our tool channel answers permissions itself.
+        if managed_tool_host(config) {
+            if !permission_plugin(config) { return .None }
+            assets.push(std.json.encode("${config.profile.path}/$PERMISSION_PLUGIN"))
+        }
         // Every launch learns the token: the permission hook and the other callbacks use it.
         next.token = config.limit_token.clone()
         next.generation = config.limit_generation.clone()
         next.binding = "${config.profile.path}/$LIMIT_BINDING"
     }
     if !next.config.is_empty() { assets.push(std.json.encode("${config.profile.path}/$LIMIT_PLUGIN")) }
+    // The plugin of an OpenCode without our tool channel brings these two itself.
+    if managed_tool_host(config) {
+        for (name, source) in own_plugins() {
+            if !plugin_folder(config, name, source) { return .None }
+            assets.push(std.json.encode("${config.profile.path}/$name"))
+        }
+    }
     next.config = "{\"plugins\":[${std.text.join(assets, ",")}]}"
     next.extra = ["OPENCHAMBER_AGENT_SHELL_TOKEN=${config.shell_token}", "OPENCHAMBER_AGENT_SHELL_GENERATION=${config.shell_generation}",
         "OPENCHAMBER_AGENT_SHELL_BINDING=${config.profile.path}/$SHELL_BINDING"]
@@ -581,7 +592,13 @@ priv fn environment_plugin(config: Access, move plugin: ocprocess.RetryPlugin) -
     next.extra.push("OPENCHAMBER_AGENT_TOOL_URL=http://127.0.0.1:${config.port}/api/openchamber/agent-tool")
     // One process serves every project, so it gets the user's variables only.
     if !environment_enterprise(config) {
-        if environment_load(config) is .Some(file) { next.variables = environment_pairs(file.user.variables) }
+        if environment_load(config) is .Some(file) {
+            // A list such as PATH goes in front of the inherited one.
+            let given: Vec<occapabilities.Variable> = []
+            for (name, value) in config.opencode_env { occapabilities.put(mut given, name, value) }
+            let all = occapabilities.overlay(given, file.user.variables)
+            for (name, value) in environment_pairs(file.user.variables) { next.variables.push((name.clone(), occapabilities.found(all, name) ?? value.clone())) }
+        }
     }
     .Some(next)
 }

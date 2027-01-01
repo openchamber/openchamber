@@ -1,0 +1,241 @@
+namespace occonfig
+
+// Port of snippets.ts. p.config is OpenCode's own folder.
+@derive(Eq)
+priv struct Snippet {
+    name: str
+    path: str
+    project: bool
+    content: str
+    aliases: Vec<str>
+    description: Option<str>
+}
+
+priv struct Registry {
+    items: Vec<Snippet> = []
+    triggers: Map<str, u64> = Map.new()
+    canonical: Set<str> = Set.new()
+}
+
+priv fn snippet_json(s: Snippet) -> std.json.Value {
+    let out = std.json.object()
+    out.push("name", .Str(s.name.clone()))
+    out.push("content", .Str(s.content.clone()))
+    out.push("aliases", str_list(s.aliases))
+    if s.description is .Some(description) { out.push("description", .Str(description.clone())) }
+    out.push("filePath", .Str(s.path.clone()))
+    out.push("source", .Str(if s.project { "project" } else { "global" }))
+    out.finish()
+}
+
+priv fn str_list(list: Vec<str>) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for s in list { items.push(.Str(s.clone())) }
+    .List { items: items.items }
+}
+
+priv fn trigger(c: u8) -> bool { c == '_' || c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+priv fn snippet_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 80 || name.starts_with("_") || name.starts_with("-") { return false }
+    for i in 0..name.len() { if !trigger(name.byte(i)) { return false } }
+    true
+}
+
+priv fn checked_name(name: str) fails { Failure } {
+    if !snippet_name(name) { fail Failure { message: "Snippet name must use letters, numbers, dashes, or underscores" } }
+}
+
+priv fn alias_list(raw: std.json.Value) -> Vec<str> {
+    let result: Vec<str> = []
+    if raw.is_null() || raw == .Bool(false) || raw == .Str("") || raw.as_f64() == .Some(0.0) { return result }
+    let count: u64 = if raw.is_array() { raw.len() } else { 1 }
+    for i in 0..count {
+        let alias = js_trim(stringify(if raw.is_array() { raw.at(i) ?? .Null } else { raw.clone() }))
+        if !alias.is_empty() { result.push(alias) }
+    }
+    result
+}
+
+// The first `---` on a line of its own start ends the header, whatever follows it there.
+priv fn load_snippet(path: str, name: str, project: bool) -> Option<Snippet> needs { std.sys.Fs } {
+    let raw = read_text(path) ?? return .None
+    let fields: std.json.Value = .Null
+    let body = raw.clone()
+    let start: u64 = if raw.starts_with("---\n") { 4 } else if raw.starts_with("---\r\n") { 5 } else { 0 }
+    if start > 0 && (try raw.find_from("\n---", start)) is .Ok(end) {
+        let stop = if end > start && raw.byte(end - 1) == '\r' { end - 1 } else { end }
+        let .Some(header) = read_yaml("${raw[start..stop].clone().replace("\r\n", "\n")}\n") else { return .None }
+        fields = header
+        body = raw[end + 4..raw.len()].clone()
+    }
+    let aliases = field(fields, "aliases")
+    if aliases.is_null() { aliases = field(fields, "alias") }
+    .Some(Snippet { name: name.clone(), path: path.clone(), project, content: js_trim(body), aliases: alias_list(aliases),
+        description: field(fields, "description").as_str() })
+}
+
+priv fn register(mut r: Registry, move item: Snippet) {
+    let key = std.text.ascii_lower_str(item.name)
+    if r.triggers.lookup(key) is .Some(old) && std.text.ascii_lower_str(r.items[old].name) == key {
+        for alias in r.items[old].aliases {
+            let name = std.text.ascii_lower_str(alias)
+            if !r.canonical.contains(name) && r.triggers.lookup(name) == .Some(old) { let _ = r.triggers.remove(name) }
+        }
+    }
+    let index = r.items.len()
+    r.triggers.insert(key.clone(), index)
+    r.canonical.insert(key)
+    for alias in item.aliases {
+        let name = std.text.ascii_lower_str(alias)
+        if snippet_name(alias) && !r.canonical.contains(name) { r.triggers.insert(name, index) }
+    }
+    r.items.push(move item)
+}
+
+priv fn registry(p: Paths) -> Registry needs { std.sys.Fs } {
+    let r = Registry {}
+    for (base, project) in [(p.config.clone(), false), (if p.directory.is_empty() { "" } else { std.path.join(p.directory, ".opencode") }, true)] {
+        if base.is_empty() { continue }
+        for name in ["snippets", "snippet"] {
+            let dir = "$base/$name"
+            let files: Vec<str> = []
+            for entry in std.sys.Fs.list(real(dir)) ?? continue { files.push(entry.name.clone()) }
+            files.sort()
+            for file in files {
+                if !file.ends_with(".md") { continue }
+                let id = file[0..file.len() - 3].clone()
+                if snippet_name(id) && load_snippet("$dir/$file", id, project) is .Some(item) { register(mut r, item) }
+            }
+        }
+    }
+    r
+}
+
+priv fn snippet_at(r: Registry, name: str) -> std.json.Value {
+    let .Some(i) = r.triggers.lookup(std.text.ascii_lower_str(name)) else { return .Null }
+    snippet_json(r.items[i])
+}
+
+pub fn snippet_list(p: Paths, order: (str, str) -> Ordering) -> Reply needs { std.sys.Fs } {
+    let r = registry(p)
+    let visible: Vec<u64> = []
+    for i in 0..r.items.len() {
+        for key in r.triggers.keys_view() {
+            if r.triggers.lookup(key) == .Some(i) {
+                visible.push(i)
+                break
+            }
+        }
+    }
+    visible.sort_by { a, b => order(r.items[a].name, r.items[b].name) }
+    let rows: Vec<std.json.Value> = []
+    for i in visible { rows.push(snippet_json(r.items[i])) }
+    let list: std.json.Value = .List { items: rows.items }
+    Reply { json: list.encode() }
+}
+
+pub fn read_snippet(p: Paths, name: str) -> Reply needs { std.sys.Fs } fails { Failure } {
+    checked_name(name)?
+    let found = snippet_at(registry(p), name)
+    if found.is_null() { said(404, "Snippet \"$name\" not found") } else { Reply { json: found.encode() } }
+}
+
+priv fn snippet_dir(p: Paths, project: bool) -> str needs { std.sys.Fs } fails { Failure } {
+    if project && p.directory.is_empty() { fail Failure { message: "Project directory is required for project snippets" } }
+    let base = if project { std.path.join(p.directory, ".opencode") } else { p.config.clone() }
+    if exists("$base/snippets") && !exists("$base/snippet") { "$base/snippets" } else { "$base/snippet" }
+}
+
+// What `value.trim()` says about a value that is not text.
+priv fn described(body: std.json.Value) -> str fails { Failure } {
+    let value = field(body, "description")
+    if !value.is_null() && !value.is_str() { fail Failure { message: "description2?.trim is not a function" } }
+    js_trim(value.as_str() ?? "")
+}
+
+priv fn received(v: std.json.Value) -> str {
+    if v.is_array() { return "an instance of Array" }
+    if v.is_object() { return "an instance of Object" }
+    "type ${if v.is_bool() { "boolean" } else { "number" }} (${stringify(v)})"
+}
+
+priv fn save_snippet(path: str, config: std.json.Value) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let raw = field(config, "aliases")
+    if has(config, "aliases") && raw.is_null() { fail Failure { message: "Cannot read properties of null (reading 'map')" } }
+    if has(config, "aliases") && !raw.is_array() { fail Failure { message: "aliases2.map is not a function" } }
+    let aliases = alias_list(raw)
+    let description = described(config)?
+    let fields = std.json.object()
+    if !aliases.is_empty() { fields.push("aliases", str_list(aliases)) }
+    if !description.is_empty() { fields.push("description", .Str(description)) }
+    let header = fields.finish()
+    let content = if field(config, "content").is_null() { "" } else { stringify(field(config, "content")) }
+    let raw_content = field(config, "content")
+    if header.len() == 0 && !raw_content.is_null() && !raw_content.is_str() {
+        make_dirs(folder_of(path))?
+        fail Failure { message: "The \"data\" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received ${received(raw_content)}" }
+    }
+    let output = if header.len() == 0 { content } else if content.is_empty() { "---\n${write_yaml(header)}---\n" } else { "---\n${write_yaml(header)}---\n\n$content" }
+    make_dirs(folder_of(path))?
+    if !write_atomic(path, output, false) { fail Failure { message: "Could not write $path" } }
+}
+
+priv fn saved_snippet(p: Paths, name: str) -> Reply needs { std.sys.Fs } {
+    let out = std.json.object()
+    out.push("success", .Bool(true))
+    out.push("snippet", snippet_at(registry(p), name))
+    Reply { json: out.finish().encode() }
+}
+
+pub fn create_snippet(p: Paths, name: str, body: std.json.Value) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    checked_name(name)?
+    let taken = Failure { message: "Snippet \"$name\" already exists" }
+    if registry(p).triggers.lookup(std.text.ascii_lower_str(name)).is_some() { fail taken }
+    let path = "${snippet_dir(p, text(body, "scope") == "project")?}/$name.md"
+    if exists(path) { fail taken }
+    save_snippet(path, body)?
+    saved_snippet(p, name)
+}
+
+priv fn snippet_known(r: Registry, name: str) -> Snippet fails { Failure } {
+    checked_name(name)?
+    let .Some(i) = r.triggers.lookup(std.text.ascii_lower_str(name)) else { fail Failure { message: "Snippet \"$name\" not found" } }
+    r.items[i].clone()
+}
+
+pub fn update_snippet(p: Paths, name: str, body: std.json.Value) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let r = registry(p)
+    let old = snippet_known(r, name)?
+    let next = js_trim(if field(body, "name").is_null() { "" } else { stringify(field(body, "name")) })
+    if next.is_empty() { next = old.name.clone() }
+    let project = match text(body, "scope") { "project" => true, "global" => false, _ => old.project }
+    checked_name(next)?
+    let path = old.path.clone()
+    if next != old.name || project != old.project {
+        path = "${snippet_dir(p, project)?}/$next.md"
+        let taken = Failure { message: "Snippet \"$next\" already exists" }
+        if path != old.path {
+            if r.triggers.lookup(std.text.ascii_lower_str(next)) is .Some(i) && r.items[i].path != old.path { fail taken }
+            if exists(path) && real(path) != real(old.path) { fail taken }
+        }
+    }
+    save_snippet(old.path, spread(snippet_json(old), body))?
+    if path != old.path {
+        make_dirs(folder_of(path))?
+        std.sys.Fs.rename(old.path, path) catch { std.sys.IoError { kind, .. } => fail reason(kind, "rename", old.path) }
+    }
+    saved_snippet(p, next)
+}
+
+pub fn delete_snippet(p: Paths, name: str) -> Reply needs { std.sys.Fs } fails { Failure } {
+    remove(snippet_known(registry(p), name)?.path)?
+    Reply { json: r#"{"success":true}"# }
+}
+
+// Close to localeCompare, for callers without a collation.
+pub fn name_order(a: str, b: str) -> Ordering {
+    let x = std.text.lower(a).replace("_", "!")
+    let y = std.text.lower(b).replace("_", "!")
+    if x == y { b.cmp(a) } else { x.cmp(y) }
+}

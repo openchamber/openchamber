@@ -190,6 +190,8 @@ export function startOpenCode(known: string[] = ['/p/project']) {
       return new Response(new ReadableStream<Uint8Array>({
         start: (reader) => { mine = reader; readers.add(reader); reader.enqueue(text.encode('data: {"id":"evt_connected","type":"server.connected","data":{}}\n\n')); },
         cancel: () => { readers.delete(mine); },
+        // The old server drops a feed that says nothing for 20 seconds.
+        pull: async (reader) => { await Bun.sleep(10_000); if (readers.has(reader)) reader.enqueue(text.encode(': still here\n\n')); },
       }), { headers: { 'content-type': 'text/event-stream' } });
     }
     if (fixed.has(path) && method === 'GET') return answer(200, fixed.get(path));
@@ -235,6 +237,7 @@ export function startOpenCode(known: string[] = ['/p/project']) {
   };
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0, idleTimeout: 0,
+    error: () => answer(500, { _tag: 'UnknownError', message: 'The stand-in could not read the request' }),
     async fetch(request) {
       const url = new URL(request.url);
       const raw = request.method === 'GET' ? '' : await request.text();

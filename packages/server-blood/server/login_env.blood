@@ -68,7 +68,7 @@ priv fn login_merged(env: Vec<occapabilities.Variable>, said: str) -> Vec<occapa
     out
 }
 
-priv fn login_environment(env: Vec<occapabilities.Variable>) -> Vec<occapabilities.Variable> needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+priv fn terminal_environment(env: Vec<occapabilities.Variable>) -> Vec<occapabilities.Variable> needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
     if std.os.windows() { return env.clone() }
     for shell in [occapabilities.found(env, "SHELL") ?? "", "/bin/zsh", "/bin/bash", "/bin/sh"] {
         if shell.is_empty() { continue }

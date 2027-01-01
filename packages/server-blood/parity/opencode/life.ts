@@ -1,0 +1,363 @@
+// Starts, breaks and restarts the OpenCode program under both servers and compares what each of them did.
+//   bun opencode/life.ts <old checkout> <server binary> <out.json> [--only <regexp>] [--record <cases.json>] [--replay <cases.json>]
+// `--record` keeps what the old server did, `--replay` plays only the new one against that.
+import { spawn } from 'bun';
+import { Database } from 'bun:sqlite';
+import { createHash, randomBytes } from 'node:crypto';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { PASSWORD, seedFiles, SERVER_ID } from '../fixtures.ts';
+
+const [checkout = '', binary = '', out = '', ...rest] = process.argv.slice(2);
+if (!out) throw new Error('Usage: life.ts <old checkout> <server binary> <out.json> [--only <regexp>]');
+process.umask(0o077);
+// The two servers keep the same guides and plugins under different folders.
+const placed = (text: string) => text.replaceAll(/\/p\/data\/[^"'\s]*?(openchamber-(extensions|themes))\//g, '<guides>/$1/');
+// Blood gives an OpenCode of the user one plugin with the tools, the titles and the shell descriptions.
+const NAMED: Record<string, string[]> = { 'openchamber-tools': ['openchamber-agent-tool', 'openchamber-permission-hook', 'openchamber-session-title', 'openchamber-shell-description'] };
+const configOf = (dir: string, row: Row | undefined) => {
+  const docs = [row?.env.OPENCODE_CONFIG ? readFileSync(path.join(dir, row.env.OPENCODE_CONFIG.slice(3)), 'utf8') : '{}', row?.content ?? '{}'].map((text) => Bun.JSONC.parse(text) as Record<string, unknown>);
+  const all = (key: string) => docs.flatMap((doc) => (Array.isArray(doc[key]) ? doc[key] as unknown[] : []));
+  const guides = all('skills').flatMap((folder) => readdirSync(path.join(dir, String(folder).slice(3)), { recursive: true }).map(String).filter((name) => name.endsWith('SKILL.md')).sort()
+    .map((name) => [name, createHash('sha256').update(readFileSync(path.join(dir, String(folder).slice(3), name), 'utf8').replaceAll('/p/data/', '')).digest('hex').slice(0, 12)]));
+  return { plugins: all('plugins').flatMap((entry) => { const name = typeof entry === 'string' ? path.basename(entry) : JSON.stringify(entry); return NAMED[name] ?? [name]; }).sort(), guides, commands: JSON.parse(placed(JSON.stringify(docs.map((doc) => doc.commands).find(Boolean) ?? null))) as unknown,
+    agents: docs.map((doc) => doc.agents).find(Boolean) ?? null, permissions: all('permissions'), policies: all('policies').filter((rule) => !JSON.stringify(rule).includes('speech-models')) };
+};
+const option = (name: string) => { const at = rest.indexOf(name); return at < 0 ? undefined : rest[at + 1]; };
+const only = new RegExp(option('--only') ?? '.');
+const [record, replay] = [option('--record'), option('--replay')];
+const saved = (replay ? JSON.parse(readFileSync(replay, 'utf8')) : {}) as Record<string, Record<string, unknown>>;
+const old = realpathSync(checkout);
+const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-life-'));
+const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
+for (const [name, text] of Object.entries({ 'resolv.conf': '', 'nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files\n' })) writeFileSync(path.join(root, name), text, { mode: 0o644 });
+const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version: string }).version;
+const freePort = () => new Promise<number>((done) => {
+  const probe = createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); });
+});
+type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; sick?: boolean; mute?: boolean; stop?: string; ahead?: boolean };
+type Life = { name: string; plan?: Plan; chats?: string; settings?: Record<string, unknown>; env?: Record<string, string>; project?: Record<string, string>; shell?: string; variables?: Record<string, string>; absent?: boolean; service?: string; fixed?: string; steps: (run: Run) => Promise<void> };
+type Row = { name: string; pid: number; args: string[]; env: Record<string, string | null>; secret: boolean; path: string; content?: string; asked?: boolean; cwd?: string; all?: Record<string, string> };
+type Run = {
+  chats: () => unknown; leftovers: () => string[];  note: (label: string, value: unknown) => void; get: (at: string) => Promise<[number, unknown]>; post: (at: string, body?: unknown) => Promise<[number, unknown]>;
+  put: (at: string, body: unknown) => Promise<[number, unknown]>; plan: (plan: Plan) => void; started: () => Row[]; until: (done: () => Promise<boolean> | boolean, seconds?: number) => Promise<boolean>;
+  file: (name: string, text: string, mode?: number) => void; kill: () => void; health: () => Promise<unknown>; seen: (name: string) => string; managed: () => unknown; bridge: () => unknown; remove: (at: string) => Promise<[number, unknown]>; up: () => Promise<boolean>;
+};
+const brief = (rows: Row[]) => rows.map(({ name, args, env, secret, path: search }) => ({ name, args, env, secret: secret && args[0] !== 'upgrade', tools: search.split(':').includes('/p/tools') }));
+const resolution = async (run: Run) => { const [status, body] = await run.get('/api/config/opencode-resolution'); return [status, body]; };
+const first = async (run: Run) => {
+  run.note('running', await run.until(run.up));
+  run.note('health', await run.health());
+  run.note('started', brief(run.started()));
+  run.note('resolution', await resolution(run));
+  run.note('version', await run.get('/api/opencode/version'));
+};
+const failed = async (run: Run) => {
+  await run.until(async () => Boolean((await run.health() as Record<string, unknown>).lastOpenCodeError));
+  run.note('health', await run.health());
+  run.note('answer', await run.get('/api/opencode/health'));
+  run.note('version', await run.get('/api/opencode/version'));
+  run.note('compatibility', await run.get('/api/opencode/compatibility'));
+  run.note('resolution', await resolution(run));
+};
+const EXTERNAL = '/api/config/external-opencode-plugin';
+const plugin = async (run: Run) => {
+  run.note('plugin', [await run.get(EXTERNAL), await run.get(`${EXTERNAL}?directory=/p/project`)]);
+  run.note('plugin add', await run.post(`${EXTERNAL}/global-config`));
+  run.note('plugin add again', await run.post(`${EXTERNAL}/global-config`));
+  run.note('plugin listed', [run.seen('home/.config/opencode/opencode.json'), run.seen('home/.config/opencode/opencode.jsonc'), await run.get(EXTERNAL)]);
+  run.note('plugin remove', await run.remove(`${EXTERNAL}/global-config`));
+  run.note('plugin remove again', await run.remove(`${EXTERNAL}/global-config`));
+  run.note('plugin gone', [run.seen('home/.config/opencode/opencode.json'), run.seen('home/.config/opencode/opencode.jsonc')]);
+  run.file('home/.config/opencode/opencode.json', '{ broken');
+  run.note('plugin broken', [await run.get(EXTERNAL), await run.post(`${EXTERNAL}/global-config`), await run.remove(`${EXTERNAL}/global-config`)]);
+  run.file('home/.config/opencode/opencode.json', '{}');
+  run.note('bridge', run.bridge());
+};
+const outside = async (run: Run) => {
+  run.note('running', await run.until(run.up));
+  run.note('health', await run.health());
+  run.note('resolution', await resolution(run));
+  run.note('version', await run.get('/api/opencode/version'));
+  run.note('compatibility', await run.get('/api/opencode/compatibility'));
+  run.note('reload', await run.post('/api/config/reload'));
+  run.note('install', await run.post('/api/opencode/install-v2'));
+  run.note('started', run.started().length);
+};
+const own = async (run: Run) => {
+  await first(run);
+  const row = run.started().at(-1);
+  run.note('environment', { all: row?.all, cwd: row?.cwd, config: row?.env.OPENCODE_CONFIG?.replace(/run\/instances\/[^/]+\//, '') });
+  run.note('managed config', run.managed());
+  run.note('content', { ...Bun.JSONC.parse(row?.content ?? '{}') as Record<string, unknown>, plugins: 'seen above', skills: 'seen above', commands: 'seen above', policies: 'seen above' });
+};
+const care = async (run: Run) => {
+  run.note('compatibility', await run.get('/api/opencode/compatibility'));
+  run.note('upgrade status', await run.get('/api/opencode/upgrade-status'));
+  run.note('install', await run.post('/api/opencode/install-v2'));
+  run.note('upgrade', await run.post('/api/opencode/upgrade'));
+  run.note('programs run', brief(run.started()));
+};
+// A database where OpenCode 2 already moved its chats, and OpenCode 1 wrote two more.
+const CHATS = `CREATE TABLE migration (id TEXT PRIMARY KEY); CREATE TABLE project (id TEXT PRIMARY KEY, name TEXT); CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT, time_created INTEGER, time_updated INTEGER);
+CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT, time_updated INTEGER); CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT); CREATE TABLE part (id TEXT PRIMARY KEY, session_id TEXT, data BLOB); CREATE INDEX by_session ON message (session_id);
+CREATE TABLE session_v2 (id TEXT PRIMARY KEY, title TEXT, time_updated INTEGER); CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT); CREATE TABLE event_sequence (aggregate_id TEXT PRIMARY KEY, seq INTEGER);
+INSERT INTO migration VALUES ('first'); INSERT INTO project VALUES ('p1', 'One'); INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}', 1, 100);
+INSERT INTO session VALUES ('ses_a', 'Moved', 50), ('ses_b', 'Later', 150), ('ses_c', 'Last', 160), ('ses_d', 'Left out on purpose', 90); INSERT INTO message VALUES ('m1', 'ses_b', 'hello'), ('m2', 'ses_c', 'there'); INSERT INTO part VALUES ('x1', 'ses_b', x'00ff'); INSERT INTO session_v2 VALUES ('ses_a', 'Moved', 50);`;
+const moved = async (run: Run) => {
+  run.note('running', await run.until(run.up));
+  run.note('runs', run.started().filter((row) => row.args[0] !== '--version').map(({ args, secret }) => ({ args, secret })));
+  run.note('chats', run.chats());
+  run.note('left behind', run.leftovers());
+};
+const lives: Life[] = [
+  { name: 'chats of OpenCode 1', chats: CHATS, steps: moved },
+  { name: 'chats of OpenCode 1 stop halfway', chats: CHATS, plan: { stop: 'ses_c' }, steps: moved },
+  { name: 'chats of OpenCode 1 and a newer program', chats: CHATS, plan: { ahead: true }, steps: moved },
+  { name: 'chats still being moved', chats: CHATS.replace('"completed"', '"sessions"'), steps: moved },
+  { name: 'chats all moved', chats: CHATS.replace("', 1, 100)", "', 1, 200)"), steps: moved },
+  { name: 'chats in a database of another name', chats: CHATS, env: { OPENCODE_DB: 'named.db' }, steps: moved },
+  { name: 'chats in a broken database', chats: '', steps: moved },
+  { name: 'found on the PATH', steps: async (run) => {
+    await first(run);
+    run.note('reload', await run.post('/api/config/reload'));
+    run.note('after', [run.started().length, await run.health()]);
+    const before = run.started().length;
+    run.kill();
+    run.note('killed', await run.until(async () => run.started().length > before && await run.up(), 30));
+    run.note('last', await run.health());
+    run.note('managed config', run.managed());
+    await plugin(run);
+    run.note('settings', (await run.put('/api/config/settings', { agentWebToolEnabled: false, agentImageToolEnabled: true, agentScheduleToolEnabled: false, agentControlToolEnabled: false, agentWorkflowToolEnabled: true, titleModelOverride: 'one/two', titleModelVariant: 'high' }))[0]);
+    await Bun.sleep(1000);
+    run.note('managed config after', run.managed());
+    await care(run);
+    run.plan({ upgrade: 3 });
+    run.note('upgrade fails', await run.post('/api/opencode/upgrade'));
+  } },
+  { name: 'hangs', env: { OPENCHAMBER_OPENCODE_HEALTH_INTERVAL_MS: '400', OPENCHAMBER_OPENCODE_HEALTH_CONSECUTIVE_FAILURES: '3', OPENCHAMBER_OPENCODE_HEALTH_TIMEOUT_MS: '300' }, steps: async (run) => {
+    run.note('running', await run.until(run.up));
+    await Bun.sleep(1500);
+    const before = run.started().length;
+    run.plan({ sick: true });
+    run.note('waits', before);
+    await run.until(() => run.started().length > before, 20);
+    run.plan({});
+    run.note('replaced', await run.until(async () => run.started().length > before && await run.up(), 40));
+  } },
+  { name: 'shared service starts', settings: { useGlobalOpenCodeService: true }, steps: async (run) => {
+    await first(run);
+    await care(run);
+    run.note('reload', await run.post('/api/config/reload'));
+    run.note('off', (await run.put('/api/config/settings', { useGlobalOpenCodeService: false }))[0]);
+    run.note('reload off', await run.post('/api/config/reload'));
+    run.note('health off', await run.health());
+    run.note('started off', brief(run.started()));
+    run.note('on', (await run.put('/api/config/settings', { useGlobalOpenCodeService: true }))[0]);
+    run.note('reload on', await run.post('/api/config/reload'));
+    run.note('health on', await run.health());
+    run.note('started on', run.started().length);
+  } },
+  { name: 'shared service is older', service: '2.5.0', settings: { useGlobalOpenCodeService: true }, steps: async (run) => { await first(run); run.note('handoff', run.seen('handoff.log')); } },
+  { name: 'shared service is newer', service: '2.9.0', settings: { useGlobalOpenCodeService: true }, steps: async (run) => {
+    await first(run);
+    await plugin(run);
+    run.note('settings', (await run.put('/api/config/settings', { agentWebToolEnabled: false, agentMemoryToolEnabled: true, agentRenderToolEnabled: false }))[0]);
+    await Bun.sleep(1000);
+    run.note('bridge after', run.bridge());
+  } },
+  { name: 'shared service is unsupported', service: '2.1.0', plan: { version: '2.1.0' }, settings: { useGlobalOpenCodeService: true }, steps: failed },
+  { name: 'shared service is kept apart', service: '2.9.0', steps: first },
+  { name: 'shared service breaks', plan: { exit: 4 }, settings: { useGlobalOpenCodeService: true }, steps: failed },
+  { name: 'shared service without a program', absent: true, settings: { useGlobalOpenCodeService: true }, steps: failed },
+  { name: 'own settings files', env: { OPENCODE_CONFIG: '/p/home/mine.jsonc', OPENCODE_CONFIG_DIR: '/p/home/cfg', OPENCODE_DB: '/p/home/x.db', OPENCODE_EXPERIMENTAL: '1', FOO_KEY: 'kept', OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugin: ['theirs'], plugins: [['tuple', { a: 1 }]], model: 'a/b', skills: ['/p/folder'], commands: { 'new-theme': { description: 'mine', template: 'x' } }, permissions: [{ action: 'bash', resource: '*', effect: 'ask' }] }) },
+    steps: async (run) => { await own(run); run.note('agents', await run.get('/api/config/agents/disabled')); run.note('mcp', await run.get('/api/config/mcp')); run.note('plugins', await run.get('/api/config/plugins')); await plugin(run); } },
+  { name: 'own settings in the environment', env: { OPENCODE_CONFIG_CONTENT: '{ "plugins": ["theirs"], "model": "a/b", }' }, steps: async (run) => { await own(run); } },
+  { name: 'own settings broken', env: { OPENCODE_CONFIG: '/p/home/mine.jsonc', OPENCODE_CONFIG_CONTENT: '{ broken' }, steps: failed },
+  { name: 'own settings of a wrong kind', env: { OPENCODE_CONFIG: '/p/home/mine.jsonc', OPENCODE_CONFIG_CONTENT: '{"plugins":{}}' }, steps: failed },
+  { name: 'login shell', env: { SHELL: '/bin/bash', BOTH: 'server' }, shell: 'export FROM_SHELL=one BOTH=shell HTTPS_PROXY=http://127.0.0.1:9 PATH=/p/other:$PATH\n', steps: own },
+  { name: 'saved variables', env: { BOTH: 'server' }, variables: { SAVED: 'two', BOTH: 'saved', PATH: '/p/own/bin' }, steps: own },
+  { name: 'port is set', env: { OPENCODE_PORT: '45631', ASKED_PORT: '45631' }, steps: async (run) => { await own(run); run.note('port asked', run.started().at(-1)?.asked); } },
+  { name: 'external by host', service: '2.9.0', fixed: '45633', env: { OPENCODE_HOST: 'http://127.0.0.1:45633', OPENCODE_SERVER_PASSWORD: 'outside' }, steps: async (run) => { await outside(run); await plugin(run); } },
+  { name: 'external by port', service: '2.9.0', fixed: '45634', env: { OPENCODE_PORT: '45634', OPENCODE_SERVER_PASSWORD: 'outside' }, steps: outside },
+  { name: 'external without starting', service: '2.9.0', fixed: '45635', env: { OPENCODE_SKIP_START: 'true', OPENCODE_HOST: 'http://127.0.0.1:45635', OPENCODE_SERVER_PASSWORD: 'outside' }, steps: outside },
+  { name: 'external is unsupported', service: '2.1.0', fixed: '45636', env: { OPENCODE_HOST: 'http://127.0.0.1:45636', OPENCODE_SERVER_PASSWORD: 'outside' }, steps: failed },
+  { name: 'external is absent', env: { OPENCODE_HOST: 'http://127.0.0.1:45637' }, steps: first },
+  { name: 'works elsewhere', env: { OPENCHAMBER_OPENCODE_CWD: '/p/folder' }, steps: own },
+  { name: 'host is not a URL', env: { OPENCODE_HOST: 'nonsense' }, steps: first },
+  { name: 'host without a port', env: { OPENCODE_HOST: 'http://127.0.0.1' }, steps: first },
+  { name: 'host with a path', env: { OPENCODE_HOST: 'http://127.0.0.1:4096/x' }, steps: first },
+  { name: 'start is skipped', env: { OPENCODE_SKIP_START: 'true' }, steps: failed },
+  { name: 'start is skipped with a port', env: { OPENCODE_SKIP_START: 'true', OPENCODE_PORT: '45632' }, steps: failed },
+  { name: 'environment names it', env: { OPENCODE_PATH: '"/p/other/mine"' }, steps: first },
+  { name: 'environment names a missing one', env: { OPENCODE_BINARY: '/p/none' }, steps: first },
+  { name: 'setting names a file', settings: { opencodeBinary: '/p/other/mine' }, steps: first },
+  { name: 'setting names a folder in quotes', settings: { opencodeBinary: '"/p/folder"' }, steps: first },
+  { name: 'setting names the home', settings: { opencodeBinary: '~/own/opencode' }, steps: first },
+  { name: 'setting names nothing', settings: { opencodeBinary: '/p/none' }, steps: async (run) => {
+    await failed(run);
+    run.note('reload', await run.post('/api/config/reload'));
+    await Bun.sleep(7000);
+    run.note('no retry', run.started().length);
+    run.note('saved', (await run.put('/api/config/settings', { opencodeBinary: '/p/other/mine' }))[0]);
+    run.note('reload good', await run.post('/api/config/reload'));
+    run.note('started', brief(run.started()));
+    run.note('health', await run.health());
+    run.note('resolution', await resolution(run));
+    run.note('saved empty', (await run.put('/api/config/settings', { opencodeBinary: '' }))[0]);
+    run.note('reload empty', await run.post('/api/config/reload'));
+    run.note('started empty', brief(run.started()));
+    run.note('resolution empty', await resolution(run));
+    run.note('saved bad', (await run.put('/api/config/settings', { opencodeBinary: '/p/plain' }))[0]);
+    run.note('reload bad', await run.post('/api/config/reload'));
+    run.note('health bad', await run.health());
+  } },
+  { name: 'setting names an empty folder', settings: { opencodeBinary: '/p/data' }, steps: failed },
+  { name: 'setting names a plain file', settings: { opencodeBinary: '/p/plain' }, steps: failed },
+  { name: 'too old', plan: { version: '1.4.0' }, steps: async (run) => { await failed(run); await Bun.sleep(7000); run.note('tries', run.started().length); } },
+  { name: 'older than the minimum', plan: { version: '2.2.3' }, steps: failed },
+  { name: 'exits at once and recovers', plan: { exit: 4 }, steps: async (run) => {
+    await failed(run);
+    run.plan({});
+    run.note('recovered', await run.until(run.up, 40));
+    run.note('last', await run.health());
+  } },
+  { name: 'no program', absent: true, steps: async (run) => {
+    await failed(run);
+    run.note('reload', await run.post('/api/config/reload'));
+    run.file('home/.opencode/bin/opencode', readFileSync(path.join(import.meta.dir, 'program.mjs'), 'utf8'), 0o755);
+    run.note('found later', await run.until(run.up, 60));
+    run.note('resolution later', await resolution(run));
+  } },
+  { name: 'bun program', env: { OPENCODE_BINARY: '/p/other/bunny' }, steps: async (run) => { run.note('resolution', await resolution(run)); } },
+  { name: 'untrusted project', project: { 'opencode.json': JSON.stringify({ mcp: { servers: { one: { type: 'local', command: ['true'] } } } }) }, steps: first },
+];
+
+async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, unknown>> {
+  const dir = path.join(root, `${kind}-${life.name.replaceAll(' ', '-')}`);
+  for (const part of ['home/own', 'data', 'project', 'tmp', 'tools', 'other', 'folder']) mkdirSync(path.join(dir, part), { recursive: true });
+  const program = readFileSync(path.join(import.meta.dir, 'program.mjs'), 'utf8');
+  const file = (name: string, text: string, mode = 0o600) => { mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); writeFileSync(path.join(dir, name), text); chmodSync(path.join(dir, name), mode); };
+  if (!life.absent) file('tools/opencode', program, 0o755);
+  for (const name of ['other/mine', 'folder/opencode', 'home/own/opencode']) file(name, program, 0o755);
+  file('other/bunny', program.replace('env node', 'env bun'), 0o755);
+  file('plain', 'plain');
+  file('home/mine.jsonc', '{ "plugins": ["in-the-file"], "mcp": { "servers": { "one": { "type": "local", "command": ["true"] } } } }');
+  if (life.shell) for (const name of ['home/.profile', 'home/.bash_profile', 'home/.bashrc']) file(name, life.shell);
+  if (life.variables) file('data/environment.json', JSON.stringify({ version: 1, user: { variables: life.variables }, projects: {} }));
+  file('program.json', JSON.stringify(life.plan ?? {}));
+  for (const [name, text] of Object.entries({ 'opencode.json': '{}', ...life.project })) file(`project/${name}`, text);
+  const id = `path_${Buffer.from('/p/project').toString('base64url')}`;
+  file('data/settings.json', JSON.stringify({ projects: [{ id, path: '/p/project', label: 'Lab', addedAt: 1700000000000 }], activeProjectId: id, lastDirectory: '/p/project', ...life.settings }));
+  for (const [name, text] of Object.entries(seedFiles(PASSWORD))) file(`data/${name}`, text);
+  const book = path.join(dir, 'home/.local/share/opencode', life.env?.OPENCODE_DB ?? 'opencode.db');
+  if (life.chats) { mkdirSync(path.dirname(book), { recursive: true }); const db = new Database(book, { create: true }); db.exec(life.chats); db.close(); }
+  else if (life.chats === '') file('home/.local/share/opencode/opencode.db', 'not a database');
+  const port = await freePort();
+  const env: Record<string, string> = {
+    PATH: '/p/tools:/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp', SHELL: '/bin/sh',
+    XDG_CONFIG_HOME: '/p/home/.config', XDG_DATA_HOME: '/p/home/.local/share', XDG_CACHE_HOME: '/p/home/.cache', XDG_STATE_HOME: '/p/home/.local/state',
+    OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', ...life.env,
+  };
+  // The two servers run at the same time, so each has its own fixed port.
+  const own = (text: string) => (kind === 'old' ? text : text.replace(/\b456(\d\d)\b/, '457$1'));
+  for (const [key, value] of Object.entries(env)) env[key] = own(value);
+  let command: string[];
+  if (kind === 'blood') {
+    const place = path.join(root, 'package');
+    if (!existsSync(place)) {
+      cpSync(path.dirname(realpathSync(binary)), path.join(place, 'libexec'), { recursive: true });
+      cpSync(realpathSync(binary), path.join(place, 'libexec/server'));
+      mkdirSync(path.join(place, 'dist'));
+      writeFileSync(path.join(place, 'dist/index.html'), '<!doctype html><title>parity</title>');
+    }
+    command = [path.join(place, 'libexec/server'), '--port', String(port)];
+    Object.assign(env, { OPENCHAMBER_VERSION: version, LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_OPENCODE_DISCOVER: '1',
+      OPENCHAMBER_LOCAL_SERVER_ID: SERVER_ID, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: PASSWORD, OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist` });
+  } else {
+    // The command line refuses to start without a program, the server itself does not.
+    command = ['/usr/bin/node', ...(life.absent ? [path.join(old, 'packages/web/build/server/index.js')] : [path.join(old, 'packages/web/build/bin/cli.js'), 'serve', '--foreground']), '--host', '127.0.0.1', '--port', String(port)];
+    env.OPENCHAMBER_UI_PASSWORD = PASSWORD;
+  }
+  // A service that runs before the server comes.
+  if (life.service) command = ['/bin/sh', '-c', `STUB_VERSION=$1 STUB_PORT=${own(life.fixed ?? '')} /p/other/mine serve --service </dev/null >/dev/null 2>&1 & shift; for i in $(seq 150); do [ -s /p/home/.local/state/opencode/service.json ] && break; sleep 0.1; done; exec "$@"`, 'sh', life.service, ...command];
+  const child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
+    ...['resolv.conf', 'nsswitch.conf'].flatMap((name) => ['--ro-bind', path.join(root, name), `/etc/${name}`]),
+    ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old,
+    // The machine may have an OpenCode of its own there.
+    '--tmpfs', '/usr/local/bin', '--ro-bind', realpathSync('/usr/bin/node'), '/usr/local/bin/node',
+    // Neither server has a bundled OpenCode here, so both search for the program.
+    ...(existsSync(path.join(old, 'packages/web/build/opencode-server')) ? ['--tmpfs', path.join(old, 'packages/web/build/opencode-server')] : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
+    '--ro-bind', path.join(root, 'package'), path.join(root, 'package'), '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
+    ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command],
+  { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });
+  const url = `http://127.0.0.1:${port}`;
+  const notes: Record<string, unknown> = {};
+  try {
+    let cookie = '';
+    let refused = '';
+    for (let i = 0; i < 600 && !cookie && child.exitCode === null; i += 1) {
+      const login = await fetch(`${url}/auth/session`, { method: 'POST', body: JSON.stringify({ password: PASSWORD }), headers: { origin: url, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' } }).catch(() => null);
+      if (login?.ok) cookie = login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; '); else { refused = login ? `${login.status} ${await login.text()}` : ''; await Bun.sleep(100); }
+    }
+    if (!cookie) return { server: `did not start: ${refused} ${readFileSync(path.join(dir, 'err.txt'), 'utf8').slice(-400)}` };
+    const ask = async (method: string, at: string, body?: unknown): Promise<[number, unknown]> => {
+      const reply = await fetch(url + at, { method, headers: { cookie, origin: url, 'sec-fetch-site': 'same-origin', ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      const text = await reply.text();
+      try { return [reply.status, JSON.parse(text)]; } catch { return [reply.status, text]; }
+    };
+    const started = (): Row[] => existsSync(path.join(dir, 'program.log')) ? readFileSync(path.join(dir, 'program.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Row) : [];
+    const health = async () => {
+      const [, body] = await ask('GET', '/health') as [number, Record<string, unknown>];
+      return Object.fromEntries(['openCodeRunning', 'isOpenCodeReady', 'lastOpenCodeError', 'openCodeAuthSource', 'openCodeSecureConnection', 'openCodeWatchShortage'].map((key) => [key, body[key] ?? null]));
+    };
+    const until: Run['until'] = async (done, seconds = 40) => { const end = Date.now() + seconds * 1000; while (Date.now() < end) { if (await done()) return true; await Bun.sleep(150); } return false; };
+    const chats = () => { try { const db = new Database(book, { readonly: true }); try { return Object.fromEntries(['session', 'session_v2', 'session_message', 'event_sequence', 'kv', 'project', 'migration'].map((name) => [name, db.query(`SELECT * FROM ${name} ORDER BY 1`).all()])); } finally { db.close(); } } catch { return 'unreadable'; } };
+    const leftovers = () => ['tmp', 'data'].flatMap((name) => readdirSync(path.join(dir, name)).filter((entry) => entry.includes('v1-import')));
+    await life.steps({ chats, leftovers, note: (label, value) => { notes[label] = value; }, get: (at) => ask('GET', at), post: (at, body) => ask('POST', at, body), put: (at, body) => ask('PUT', at, body),
+      plan: (plan) => file('program.json', JSON.stringify(plan)), started, until, file, health, managed: () => configOf(dir, started().at(-1)), remove: (at) => ask('DELETE', at),
+      bridge: () => { const at = path.join(dir, 'data/runtime-bridge.json'); if (!existsSync(at)) return null; const text = readFileSync(at, 'utf8'); const doc = JSON.parse(placed(text)) as Record<string, unknown>;
+        const plugin = path.join(dir, 'data/plugins/openchamber');
+        // The functions after the cut are the same source, minified by the build of the old server.
+        return { ...doc, mode: statSync(at).mode & 0o777, pid: typeof doc.pid, instance: String(doc.instance).replace(/[\da-f-]{36}:\d+/, '<run>'), token: /^[\w-]{43,64}$/.test(String(doc.token)), url: String(doc.url).replace(String(port), '<port>'),
+          keys: Object.keys(doc), files: readdirSync(plugin).sort().map((name) => [name, createHash('sha256').update(readFileSync(path.join(plugin, name), 'utf8').split('const withSquadNames')[0]!).digest('hex').slice(0, 12)]) }; }, seen: (name) => existsSync(path.join(dir, name)) ? readFileSync(path.join(dir, name), 'utf8') : '',
+      up: async () => (await health()).openCodeRunning === true,
+      kill: () => { Bun.spawnSync(['pkill', '-9', '-P', String(child.pid), '-f', 'x^']); const inside = Bun.spawnSync(['pgrep', '-f', 'tools/opencode serve']).stdout.toString().trim().split('\n').filter((pid) => { try { return realpathSync(`/proc/${pid}/root/p`) !== '' && readFileSync(`/proc/${pid}/mountinfo`, 'utf8').includes(path.basename(dir)); } catch { return false; } }); for (const pid of inside) process.kill(Number(pid), 'SIGKILL'); } });
+  } catch (error) { notes.broke = String(error); }
+  finally { child.kill('SIGTERM'); await Promise.race([child.exited, Bun.sleep(8000)]); child.kill('SIGKILL'); await child.exited; }
+  return notes;
+}
+mkdirSync(path.join(root, 'package'), { recursive: true });
+rmSync(path.join(root, 'package'), { recursive: true });
+cpSync(path.dirname(realpathSync(binary)), path.join(root, 'package/libexec'), { recursive: true });
+cpSync(realpathSync(binary), path.join(root, 'package/libexec/server'));
+mkdirSync(path.join(root, 'package/dist'));
+writeFileSync(path.join(root, 'package/dist/index.html'), '<!doctype html><title>parity</title>');
+const calm = (value: unknown) => JSON.stringify(sorted(value))?.replaceAll(/\b1\d{12}\b/g, '<now>').replaceAll(/\b45[67]\d\d\b/g, '<fixed>').replaceAll(/(\\?"expiresAt\\?":)\d+/g, '$1<time>').replaceAll(/\/p\/data\/(run\/instances\/[^/"]+\/)?opencode\.managed\.json/g, '<managed config>');
+const sorted = (value: unknown): unknown => (Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, item]) => [key, sorted(item)])) : value);
+const found: { life: string; note: string; old: unknown; now: unknown }[] = [];
+let notes = 0;
+try {
+  const waiting = lives.filter((life) => only.test(life.name));
+  const work = async () => { for (let life = waiting.shift(); life; life = waiting.shift()) {
+    const [before, now] = await Promise.all([replay ? saved[life.name] ?? {} : play('old', life), play('blood', life)]);
+    if (record) saved[life.name] = Object.fromEntries(Object.entries(before).filter(([, note]) => note !== undefined).map(([name, note]) => [name, JSON.parse(calm(note) ?? 'null') as unknown]));
+    if (process.env.LIFE_SHOW) console.log(JSON.stringify(before, null, 1));
+    for (const note of new Set([...Object.keys(before), ...Object.keys(now)])) {
+      notes += 1;
+      if (calm(before[note]) !== calm(now[note])) found.push({ life: life.name, note, old: before[note] ?? null, now: now[note] ?? null });
+    }
+  } };
+  await Promise.all([work(), work(), work(), work()]);
+} finally { rmSync(root, { recursive: true, force: true }); }
+writeFileSync(out, JSON.stringify(found, null, 1));
+if (record) writeFileSync(record, `{\n${lives.filter((life) => saved[life.name]).map((life) => `${JSON.stringify(life.name)}: ${JSON.stringify(saved[life.name])}`).join(',\n')}\n}\n`);
+console.log(`${notes} observations, ${found.length} differ`);
+const leaves = (value: unknown, at = ''): [string, string][] => (value && typeof value === 'object' ? Object.entries(value).flatMap(([key, item]) => leaves(item, `${at}.${key}`)) : [[at, calm(value) ?? '']]);
+for (const row of found) {
+  const [before, now] = [new Map(leaves(row.old)), new Map(leaves(row.now))];
+  console.log(`\n${row.life} | ${row.note}`);
+  for (const at of new Set([...before.keys(), ...now.keys()])) if (before.get(at) !== now.get(at)) console.log(`  ${at}\n    OLD ${before.get(at)?.slice(0, 500)}\n    NEW ${now.get(at)?.slice(0, 500)}`);
+}

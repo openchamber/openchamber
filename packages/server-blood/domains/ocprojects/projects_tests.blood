@@ -113,17 +113,17 @@ test "a linked checkout needs matching live repository and separate configuratio
     assert(identify(sibling, "/tree/lib", evidence.checkout).is_none())
 }
 
-test "invalid answers cannot grant access and only the latest twenty approvals remain" {
+test "invalid answers cannot grant access and only the latest hundred approvals remain" {
     let scan = config("/app")
     let answers = Approvals { repository: "repo", fingerprints: ["open", ""] }
     assert(!evaluate(scan.location, .Some(scan.clone()), answers, []).opening)
-    for i in 0..21 {
+    for i in 0..101 {
         scan.opening = .Some("plugin$i")
         scan.activation = scan.opening.clone()
         let .Some(next) = approve(scan, scan.opening, false, answers, []) else { assert(false); return }
         answers = next
     }
-    assert(answers.fingerprints.len() == 20 && answers.fingerprints[0] == "plugin20")
+    assert(answers.fingerprints.len() == 100 && answers.fingerprints[0] == "plugin100")
     assert(!answers.fingerprints.contains("plugin0"))
     scan.activation = .Some("")
     assert(approve(scan, scan.opening, false, answers, []).is_none())
