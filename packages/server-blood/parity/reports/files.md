@@ -1,6 +1,6 @@
 # files, terminal and preview: old server at ee5b826bb2 against Blood
 
-655 scenes, 5282 steps. Old against old: 5282 steps, 0 differences. Old against new: 0 differences. Another 62 requests went to neighbouring addresses.
+656 scenes, 5286 steps. Old against old: 5286 steps, 2 differences. Old against new: 2 differences. Another 62 requests went to neighbouring addresses.
 
 | Address | Result | Requests | Answered | Statuses of the old server |
 |---|---|---|---|---|
@@ -16,13 +16,13 @@
 | `POST /api/fs/delete` | same | 113 | 56 | 200 400 401 403 500 |
 | `GET /api/fs/directory-stat` | same | 101 | 19 | 200 400 401 403 404 500 |
 | `POST /api/fs/directory-stats` | same | 91 | 62 | 200 400 401 403 |
-| `POST /api/fs/exec` | same | 122 | 39 | 200 400 401 403 500 |
-| `GET /api/fs/exec/{}` | same | 12 | 8 | 200 401 404 |
+| `POST /api/fs/exec` | 1 requests differ | 123 | 40 | 200 400 401 403 500 |
+| `GET /api/fs/exec/{}` | 1 requests differ | 13 | 9 | 200 401 404 |
 | `GET /api/fs/find-by-name` | same | 122 | 36 | 200 400 401 500 |
 | `GET /api/fs/find-in-files` | same | 184 | 106 | 200 400 401 500 |
 | `GET /api/fs/git-dirs` | same | 88 | 12 | 200 400 401 404 500 |
 | `GET /api/fs/home` | same | 10 | 7 | 200 401 |
-| `GET /api/fs/list` | same | 119 | 51 | 200 400 401 403 404 500 |
+| `GET /api/fs/list` | same | 120 | 52 | 200 400 401 403 404 500 |
 | `POST /api/fs/mkdir` | same | 117 | 29 | 200 400 401 403 500 |
 | `POST /api/fs/preview` | same | 160 | 69 | 200 400 401 403 404 500 |
 | `GET /api/fs/preview/{}/{}` | same | 63 | 39 | 200 206 400 403 404 416 500 |
@@ -48,3 +48,8 @@
 | `GET /api/terminal/shells` | same | 10 | 7 | 200 401 |
 | `POST /api/terminal/touch` | same | 18 | 12 | 200 400 401 403 |
 | `WS /api/terminal/ws` | same | 69 | 50 | 101 401 403 |
+
+## What differs
+
+- `POST /api/fs/exec {"commands":["echo before; (sleep 4; echo late > late.txt) & sleep 30","echo after"],"cwd":"/p/project`, answer.body.results.0.error: old `"Command timed out after 2500ms"`, new `"Command timed out after 2500.0ms"`
+- `GET /api/fs/exec/{{slow}}`, answer.body.results.0.error: old `"Command timed out after 2500ms"`, new `"Command timed out after 2500.0ms"`
