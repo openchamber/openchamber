@@ -100,7 +100,11 @@ priv fn node_guest_ask(config: Access, link: NodeGuestLink, path: str, body: Opt
     let .Ok(signed) = try call.with_header("Authorization", "Bearer ${peer.token}") else { return .Err(lost) }
     let sent = signed.with_max_response_bytes(limit)
         .with_timeout(http.ClientTimeout { total_ms: wait, headers_ms: wait, idle_ms: wait })
-    let .Ok(reply) = try http.Client.execute(sent) else { return .Err(lost) }
+    let large = node_guest_error("node_answer_too_large", "The machine sent more than the hub reads")
+    let reply = match try http.Client.execute(sent) {
+        .Ok(found) => found,
+        .Err(fault) => return .Err(if fault is .Response { kind: .BodyTooLarge { .. }, .. } { large } else { lost }),
+    }
     if reply.body.len() > limit { return .Err(node_guest_error("node_answer_too_large", "The machine sent more than the hub reads")) }
     .Ok(NodeGuestReply { status: reply.status, kind: reply.headers.get("content-type") ?? "", bytes: reply.body.clone() })
 }

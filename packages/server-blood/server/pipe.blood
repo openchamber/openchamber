@@ -95,7 +95,6 @@ priv struct Pages {
     priv diagnostic_routes: Map<u64,(str,str)> = Map.new(),
     priv chat_grants: occhatassets.Grants = occhatassets.Grants.new(),
     priv chat_streams: Map<u64, ChatStream> = Map.new(),
-    priv speech: SpeechLease = SpeechLease {},
     priv voice_files: VoiceFiles = VoiceFiles {},
     priv node_events: NodeEvents = NodeEvents {},
     priv node_previews: NodePreviews = NodePreviews {},
@@ -226,9 +225,8 @@ priv fn compact_unmark(meta: http.RequestMeta, pages: std.sync.Shared<std.sync.M
     }
 }
 
-priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO, SherpaCancellation } {
+priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO } {
     if browser != 0 { SpaceIO.revoke(browser) }
-    if p.speech.browser == browser { speech_cancel(mut p) }
     let slots: Vec<u32> = []
     p.calls.for_each { slot, ticket => if ticket.browser == browser { slots.push(slot) } }
     for slot in slots {
@@ -238,9 +236,8 @@ priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO, SherpaCancella
         if p.browser_commands.beats.remove(ticket.id) is .Some(beat) {
             p.revoked.insert(beat.conn.raw(), beat.conn)
         }
-        if p.notice_streams.remove(ticket.id) is .Some(stream) {
-            p.revoked.insert(stream.conn.raw(), stream.conn)
-        }
+        // Its next pull finds nothing and closes the connection.
+        let _ = p.notice_streams.remove(ticket.id)
     }
     let kept: Vec<u64> = []
     p.archiving.for_each { conn, ticket => if ticket.browser == browser { kept.push(conn) } }

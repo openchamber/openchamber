@@ -172,7 +172,7 @@ test "the server lets chat writes through its Relay gate and leaves them to a wo
     if !(std.os.target() is .Linux) { return }
     // An installed server keeps its profile. Compaction waits for a worker there.
     let config = Access { port: 4321, token: "owner", relay_proof: RELAY_TEST_PROOF, root: "", upstream: 0, durable: Durable { home: "/home/test" } }
-    provide { ocrepo.Native, octls.Sys, octls.Live, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
+    provide { ocrepo.Native, octls.Sys, octls.Live, PreviewIO, SpaceIO, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
         let reg = octerminal.init([])
         defer octerminal.release(move reg)
         let pages = std.sync.Shared.new_mutex(pages_new())
@@ -195,7 +195,7 @@ test "the server lets chat writes through its Relay gate and leaves them to a wo
         defer bells_release(move bells)
         let skills = std.sync.Shared.new_mutex(new_skills())
         defer skills.release_mutex()
-        provide { http.SseHub.None, Routes(web_rules(config), "1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
+        provide { MoveFree, http.SseHub.None, Routes(web_rules(config), "1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
             let compiled = http.compile_exchange()?
             let app = http.TestServer.new()?
             let draft = compiled.policy(55) ?? fail std.NotFound {}

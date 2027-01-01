@@ -148,7 +148,7 @@ priv fn review_publish(pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std
 }
 
 priv fn review_enabled(config: Access) -> bool {
-    config.managed && config.supervised.is_none() && config.writer_pin.path == "schedule.lock" &&
+    config.supervised.is_none() && config.writer_pin.path == "schedule.lock" &&
         config.upstream != 0 && config.satellite.is_empty() && config.move_session.is_empty()
 }
 

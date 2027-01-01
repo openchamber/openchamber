@@ -20,7 +20,7 @@ priv fn fork_command(text: str) -> Option<str> {
 }
 
 priv fn dispatch_local(config: Access, call: occaller.Call, session_http: bool = false, settings: std.json.Value = .Null,
-    goal_id: str = "", lead_assignment: bool = false, remote: Option<RemoteWork> = .None) -> ocdispatch.Reply
+    goal_id: str = "", lead_assignment: bool = false, remote: Option<RemoteWork> = .None, running: std.json.Value = .Null) -> ocdispatch.Reply
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let denied = dispatch_failure(403, "Dispatch denied")
     let unavailable = dispatch_failure(503, "Dispatch unavailable")
@@ -42,7 +42,7 @@ priv fn dispatch_local(config: Access, call: occaller.Call, session_http: bool =
         return dispatch_failure(503, "Fork cleanup required")
     }
     let scope = ocdispatch.Scope { caller, caller_lead: lead_assignment, session: call.session.clone(), directory: config.root.clone(),
-        project: ocknowledge.project_id(config.root), target: target.clone(), allowed: true, now: machine_time() }
+        project: ocknowledge.project_id(config.root), target: target.clone(), allowed: true, now: machine_time(), running: running.clone() }
     if call.action == "report.send" { return dispatch_report(config, call, scope, mut owner) }
     let create = call.action == "session.create"
     let forked = call.action == "session.fork"

@@ -238,19 +238,21 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     cpSync(clockLibrary(), path.join(root, 'tmp/clock.so'));
     Object.assign(env, { LD_PRELOAD: '/p/tmp/clock.so', PARITY_CLOCK: '/p/tmp/clock' });
   }
-  let command: string[];
   const mounts: string[] = [];
-  if (binary) {
+  const launch = (binary: string): string[] => {
+    if (!binary) {
+      env.OPENCHAMBER_UI_PASSWORD = password;
+      return ['/usr/bin/node', path.join(old, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];
+    }
     const libexec = path.dirname(realpathSync(binary));
     const place = packageOf(binary);
     mounts.push('--ro-bind', libexec, libexec, '--ro-bind', place, place);
-    command = [path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, { LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_OPENCODE_BINARY: `/p/${door}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_SERVER_ID: 'parity-server-blood',
       OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: password, OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist` });
-  } else {
-    command = ['/usr/bin/node', path.join(old, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];
-    Object.assign(env, { OPENCHAMBER_UI_PASSWORD: password });
-  }
+    return [path.join(place, 'libexec/server'), '--port', String(port)];
+  };
+  // With PARITY_MOVED the old server works until the first restart, and the new one goes on with what it left.
+  let command = launch(process.env.PARITY_MOVED ? '' : binary);
   const world = scene.world ? outside : undefined;
   if (scene.world && !world) throw new Error('This scene needs the stand-in for public services');
   const setWorld = async (answers: World) => { if (world) await fetch(world.world.control(world.number), { method: 'PUT', body: JSON.stringify(answers) }); };
@@ -493,6 +495,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         await settle();
       } else if ('restart' in step) {
         await halt(step.restart === 'kill' ? 'SIGKILL' : 'SIGTERM');
+        command = launch(binary);
         if (step.clock) timeline?.set(step.clock);
         for (const item of step.before ?? []) { const file = path.join(root, 'data', item.file); if (item.text === null) rmSync(file, { force: true }); else writeFileSync(file, item.text, { mode: 0o600 }); }
         await start();

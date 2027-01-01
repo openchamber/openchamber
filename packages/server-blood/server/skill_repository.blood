@@ -179,7 +179,7 @@ priv fn skill_wait(job: u64) -> i64 needs { FetchNative, std.sys.Clock } {
     FetchNative.skill_result(job)
 }
 
-priv fn skill_clone(repo: ocskills.Repository, account: SkillAccount, path: str, seconds: u64, files: u64, commit: str) -> i64
+priv fn skill_clone(repo: ocskills.Repository, account: SkillAccount, path: str, seconds: u64, files: u64, commit: str, own: bool = false) -> i64
     needs { FetchNative, std.sys.Clock } {
     provide { std.mem.Arena } {
         let dir = std.ffi.CStr.from_str(path) ?? return -1
@@ -189,14 +189,54 @@ priv fn skill_clone(repo: ocskills.Repository, account: SkillAccount, path: str,
         let proxy = std.ffi.CStr.from_str(account.proxy) ?? return -1
         let branch = std.ffi.CStr.from_str(repo.branch) ?? return -1
         let wanted = std.ffi.CStr.from_str(commit) ?? return -1
-        skill_wait(FetchNative.skill_open(dir, url, user, token, proxy, branch, wanted, if account.ssh { 2 } else if account.system { 1 } else { 0 }, seconds, files))
+        skill_wait(FetchNative.skill_open(dir, url, user, token, proxy, branch, wanted, if own { 3 } else if account.ssh { 2 } else if account.system { 1 } else { 0 }, seconds, files))
     }
+}
+
+// Git of this machine, with the sign-ins, mirrors and keys of the user, for a
+// repository the server itself could not read. Empty when it worked.
+priv fn skill_own_git(config: Access, repo: ocskills.Repository, account: SkillAccount, place: str, seconds: u64, commit: str) -> str
+    needs { std.sys.Process, std.sys.Clock } {
+    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0"]
+    for item in config.shell_env { if item.name != "GIT_TERMINAL_PROMPT" { env.push("${item.name}=${item.value}") } }
+    let lead: Vec<str> = []
+    if !account.proxy.is_empty() { for item in ["http.proxy", "remote.origin.proxy"] { lead.push("-c"); lead.push("$item=${account.proxy}") } }
+    let steps: Vec<Vec<str>> = []
+    if commit.is_empty() {
+        let args: Vec<str> = ["clone", "--bare", "--depth", "1"]
+        if !repo.branch.is_empty() { args.push("--branch"); args.push(repo.branch.clone()) }
+        args.push(repo.address())
+        args.push("$place/own")
+        steps.push(args)
+    } else {
+        steps.push(["init", "--bare", "$place/own"])
+        steps.push(["-C", "$place/own", "fetch", "--depth=1", "--", repo.address(), commit.clone()])
+        steps.push(["-C", "$place/own", "update-ref", "--no-deref", "HEAD", commit.clone()])
+    }
+    for step in steps {
+        let args = lead.clone()
+        for arg in step { args.push(arg.clone()) }
+        let ran = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { tree_call(place, args, [], "", seconds, .Some(env.clone())) }
+        if ran.code != 0 {
+            let said = "${ran.err}\n${ran.message}".trim()
+            return if said.is_empty() { "Failed to clone repository" } else { said }
+        }
+    }
+    ""
+}
+
+priv fn skill_sign_in(text: str) -> bool {
+    let low = std.text.ascii_lower_str(text)
+    for part in ["permission denied", "publickey", "could not read from remote repository", "authentication failed", "selected git identity", "fatal: could not"] {
+        if low.contains(part) { return true }
+    }
+    false
 }
 
 // handle 0 is a repository without a commit. Always call skill_close.
 // commit is read instead of the branch when it is given.
 priv fn skill_download(config: Access, repo: ocskills.Repository, account: SkillAccount, purpose: str, seconds: u64, files: u64, commit: str = "") -> SkillDownload
-    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { http.Response } {
+    needs { std.sys.Process, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { http.Response } {
     let failed = skill_failure(500, "networkError", "Failed to clone repository")
     let seed = std.enc.hex_str(std.sys.Random.bytes(12) ?? fail failed)
     let folder = "$SKILL_TEMP$purpose-$seed"
@@ -209,6 +249,15 @@ priv fn skill_download(config: Access, repo: ocskills.Repository, account: Skill
         ocdirlock.make_private(dir, folder) ?? fail failed
     }
     let handle = skill_clone(repo, account, "$root/$folder", seconds, files, commit)
+    if handle < 0 && account.system && purpose != "extension" {
+        let said = skill_own_git(config, repo, account, "$root/$folder", seconds, commit)
+        if said.is_empty() { handle = skill_clone(repo, account, "$root/$folder", seconds, files, commit, true) }
+        else {
+            skill_drop(folder, root)
+            if skill_sign_in(said) { fail skill_denied(config, "Authentication required to access this repository") }
+            fail skill_failure(500, "networkError", said)
+        }
+    }
     if handle < 0 {
         skill_drop(folder, root)
         if handle == -2 { fail skill_denied(config, "Authentication required to access this repository") }
@@ -295,7 +344,7 @@ priv fn skill_scan(config: Access, d: SkillDownload, source: str, subpath: str) 
 }
 
 priv fn skill_read_scan(config: Access, repo: ocskills.Repository, account: SkillAccount, source: str, subpath: str) -> Vec<std.json.Value>
-    needs { FetchNative, ModelCollation, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { http.Response } {
+    needs { std.sys.Process, FetchNative, ModelCollation, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { http.Response } {
     let download = skill_download(config, repo, account, "scan", 60, SCAN_FILES)?
     defer skill_close(download)
     if download.handle == 0 { return [] }

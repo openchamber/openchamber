@@ -6,10 +6,14 @@ priv const NOTICE_BEAT: u64 = 20000000000
 // 1760 stream, 1761 emit, 1762 retired auto-accept, 1763 and 1764 channel account.
 priv fn notice_route(id: u32) -> bool { id >= 1760 && id <= 1764 }
 
-@derive(Copy)
+priv const NOTICE_HELD: u64 = 4194304
+
+// The library's event stream writes data frames only, and this one shows that
+// it lives with a comment, so it writes its bytes itself.
 priv struct NoticeStream {
-    conn: http.ConnId,
     due: u64,
+    pos: u64 = 0,
+    pending: std.bytes.Bytes = std.bytes.Bytes.new(),
 }
 
 // The token this server gives plugins of the OpenCode it started.
@@ -49,35 +53,36 @@ priv fn notice_open(meta: http.RequestMeta, req: http.Request, config: Access, p
     let full = pages.with_mutex { mut p =>
         if p.notice_streams.len() >= NOTICE_STREAMS { return true }
         // Ready goes first: a notification can follow as soon as the lock opens.
-        if !http.SseHub.push_to(meta.conn_id,http.SseFrame.data(ready)) { return true }
-        p.notice_streams.insert(meta.request_id,NoticeStream { conn: meta.conn_id, due: now + NOTICE_BEAT })
+        let stream = NoticeStream { due: now + NOTICE_BEAT }
+        stream.pending.push_str("data: $ready\n\n")
+        p.notice_streams.insert(meta.request_id,move stream)
         false
     }
     if full { return .Reply(problem(503,"Too many notification streams")) }
-    .Sse { head: http.ResponseHead.sse() }
+    .Pull { head: http.ResponseHead.sse(), flight: http.FlightId.new(meta.request_id) }
 }
 
-// Sends to streams whose access is still valid. Closes the others.
-priv fn notice_write(mut p: Pages, request: u64, frame: str, now: u64) -> bool needs { http.SseHub } {
-    let .Some(stream) = p.notice_streams.lookup(request) else { return false }
-    let .Some(ticket) = p.calls.lookup(stream.conn.slot) else { return false }
-    if ticket.id != request { return false }
-    if (ticket.until == 0 || now < ticket.until) && http.SseHub.push_to(stream.conn,http.SseFrame.data(frame.clone())) { return true }
-    p.revoked.insert(stream.conn.raw(),stream.conn)
-    false
+// A reader that fell too far behind is closed and reads everything again.
+priv fn notice_write(mut p: Pages, request: u64, frame: str) {
+    let .Some(stream) = p.notice_streams.remove(request) else { return }
+    if stream.pending.len() + frame.len() > NOTICE_HELD { return }
+    stream.pending.push_str("data: $frame\n\n")
+    p.notice_streams.insert(request,move stream)
 }
 
-priv fn notice_tick(mut p: Pages) needs { http.SseHub, std.sys.Clock } {
-    if p.notice_streams.is_empty() { return }
-    let now = std.sys.Clock.now()
-    let due: Vec<u64> = []
-    p.notice_streams.for_each { request, stream => if now >= stream.due { due.push(request) } }
-    for request in due {
-        let beat = "{\"type\":\"openchamber:heartbeat\",\"properties\":{\"timestamp\":${machine_time()}}}"
-        let sent = notice_write(mut p,request,beat,now)
-        let .Some(stream) = p.notice_streams.remove(request) else { continue }
-        if sent { p.notice_streams.insert(request,NoticeStream { conn: stream.conn, due: now + NOTICE_BEAT }) }
+priv fn notice_pull(mut p: Pages, request: u64, now: u64, mut out: std.bytes.Bytes) -> http.PullStep {
+    let .Some(stream) = p.notice_streams.remove(request) else { return .Abort }
+    if now >= stream.due {
+        stream.pending.push_str(":heartbeat\n\n")
+        stream.due = now + NOTICE_BEAT
     }
+    let end = std.num.min(stream.pos + 32768,stream.pending.len())
+    if end > stream.pos { out.push_bytes(stream.pending.view_range(stream.pos,end)) }
+    stream.pos = end
+    let more = end < stream.pending.len()
+    if !more { stream.pending.clear(); stream.pos = 0 }
+    p.notice_streams.insert(request,move stream)
+    if more { .More } else { .Wait }
 }
 
 // One rate window for plugins and the agent's notify tool. Returns the
@@ -100,23 +105,20 @@ priv fn notice_broadcast(mut p: Pages, source: str, now: u64) needs { http.SseHu
     }
     let open: Vec<u64> = []
     p.notice_streams.for_each { request, _stream => open.push(request) }
-    for request in open {
-        if !notice_write(mut p,request,frame,now) { let _ = p.notice_streams.remove(request) }
-    }
+    for request in open { notice_write(mut p,request,frame) }
 }
 
-// The notification stream carries everything windows hear.
-priv fn notice_share(mut p: Pages, frames: Vec<str>) needs { http.SseHub, std.sys.Clock } {
+priv const NOTICE_CHATS: Vec<str> = ["openchamber:session-activity","openchamber:session-status","session.error"]
+
+// The notification stream carries what chats are doing. OpenChamber's other
+// events go to /api/openchamber/events.
+priv fn notice_share(mut p: Pages, frames: Vec<str>) {
     if frames.is_empty() || p.notice_streams.is_empty() { return }
-    let now = std.sys.Clock.now()
     let open: Vec<u64> = []
     p.notice_streams.for_each { request, _stream => open.push(request) }
     for request in open {
         for frame in frames {
-            if !notice_write(mut p,request,frame,now) {
-                let _ = p.notice_streams.remove(request)
-                break
-            }
+            if NOTICE_CHATS.any({ kind => frame.starts_with("{\"type\":\"$kind\"") }) { notice_write(mut p,request,frame) }
         }
     }
 }

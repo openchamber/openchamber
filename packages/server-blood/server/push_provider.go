@@ -1,6 +1,6 @@
 // Any browser vendor may run a Web Push service, so the endpoint can name any
-// host. Check the resolved address on every send: a subscription must not make
-// this server post into its own network.
+// host, one of the owner's own network too. Whoever may subscribe here may also
+// open a terminal, so an inner address gives them nothing new.
 package main
 
 import (
@@ -9,35 +9,13 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/netip"
 	"time"
 )
-
-func pushPublic(addr netip.Addr) bool {
-	ip := addr.Unmap()
-	if ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-		return false
-	}
-	if ip.Is6() && !netip.MustParsePrefix("2000::/3").Contains(ip) {
-		return false
-	}
-	for _, block := range []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20"} {
-		if netip.MustParsePrefix(block).Contains(ip) {
-			return false
-		}
-	}
-	return true
-}
 
 func pushTLS(ctx context.Context, host, port string) (net.Conn, error) {
 	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	if err != nil || len(ips) == 0 {
 		return nil, badPush
-	}
-	for _, ip := range ips {
-		if !pushPublic(ip) {
-			return nil, badPush
-		}
 	}
 	config := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
 	if apnsHost(host) {

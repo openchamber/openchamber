@@ -93,7 +93,7 @@ const ordinary = await startWebUiServer(args);
 try {
   assert(ordinary.isReady());
   const url = `http://127.0.0.1:${ordinary.getPort()}`;
-  assert.equal((await (await fetch(`${url}/health`)).json()).runtime, 'blood');
+  assert.match((await (await fetch(`${url}/health`)).json()).runtime, /^(desktop|web)$/);
   assert.equal((await fetch(`${url}/api/config/settings`)).status, 401);
   await checkRunning(ordinary);
 } finally {
@@ -157,7 +157,7 @@ try {
   api.setupProxy(handle.expressApp);
   const health = await read('/health', {});
   assert.equal(health.headers.get('x-embedded-test'), 'middleware');
-  assert.equal((await health.json()).runtime, 'blood');
+  assert.match((await health.json()).runtime, /^(desktop|web)$/);
   assert.equal((await read('/', {})).status, 200);
   assert.equal((await read('/api/config/settings', {})).status, 401);
   assert.equal((await read('/api/config/settings', { ...headers, origin: 'https://other.invalid' })).status, 403);

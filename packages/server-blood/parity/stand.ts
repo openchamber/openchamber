@@ -1,6 +1,6 @@
 // Starts every server of a comparison once and keeps them until Ctrl+C, or until nobody used them
 // for 15 minutes: three servers hold over 1 GB of memory.
-//   bun stand.ts <state.json> <old checkout> [--world] [--env=NAME=value ...] [name=server binary ...]
+//   bun stand.ts <state.json> <old checkout> [--world] [--managed] [--seed=scenes/pulls.ts] [--env=NAME=value ...] [name=server binary ...]
 // `a` and `b` are the old server twice, what differs between them is noise.
 // Each server sees the same paths, because bwrap mounts its own folders at /p.
 import { spawn, type Subprocess } from 'bun';
@@ -23,9 +23,14 @@ const tunnel = rest.includes('--tunnel');
 const binaries = rest.filter((item) => !item.startsWith('--'));
 // The daily check compares with a recording and needs no old server.
 const alone = rest.includes('--alone');
+// With --managed each server starts its own OpenCode, which hands every question to the stand-in.
+const managed = rest.includes('--managed');
 // With --world every public host leads to world.mjs on this machine.
 const outside = rest.includes('--world') ? await openWorld(2 + binaries.length) : null;
 const here = import.meta.dir;
+// --seed=<scenes file> lets that file prepare each server's folder before the start.
+const seedFrom = rest.find((item) => item.startsWith('--seed='))?.slice(7);
+const seed = seedFrom ? (await import(path.resolve(seedFrom)) as { seed: (dir: string) => void }).seed : null;
 const old = realpathSync(checkout);
 const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version?: string }).version ?? '0.0.0';
 const fixedGit = process.env.PARITY_FIXED_GIT === '1';
@@ -33,7 +38,8 @@ const fixedGit = process.env.PARITY_FIXED_GIT === '1';
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-'));
 const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
 // No name resolves inside a stand: both servers look up public services on their own.
-const offline = { 'resolv.conf': '', 'nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files\n' };
+// PARITY_NET=1 leaves the names of the real network, for a model that a server fetches itself.
+const offline: Record<string, string> = process.env.PARITY_NET ? {} : { 'resolv.conf': '', 'nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files\n' };
 for (const [name, text] of Object.entries(offline)) writeFileSync(path.join(root, name), text, { mode: 0o644 });
 const gitWrap = fixedGit ? path.join(root, 'git-wrap') : '';
 if (gitWrap) { mkdirSync(gitWrap); writeFileSync(path.join(gitWrap, 'git'), '#!/bin/sh\n[ -n "${GIT_AUTHOR_DATE:-}" ] || export GIT_AUTHOR_DATE=2026-01-02T03:04:05Z\n[ -n "${GIT_COMMITTER_DATE:-}" ] || export GIT_COMMITTER_DATE=2026-01-02T03:04:05Z\nexec /usr/lib/git-core/git "$@"\n', { mode: 0o755 }); }
@@ -56,6 +62,7 @@ async function start(name: string, binary: string): Promise<Server> {
   const project = `path_${Buffer.from('/p/project').toString('base64url')}`;
   writeFileSync(path.join(dir, 'data/settings.json'), JSON.stringify({ projects: [{ id: project, path: '/p/project', label: 'Lab', addedAt: 1700000000000 }], activeProjectId: project, lastDirectory: '/p/project' }));
   for (const [name, text] of Object.entries(seedFiles(password))) writeFileSync(path.join(dir, 'data', name), text, { mode: 0o600 });
+  seed?.(dir);
   if (tunnel) {
     mkdirSync(path.join(dir, 'tools'));
     writeFileSync(path.join(dir, 'tools/cloudflared'), `#!/bin/bash
@@ -79,6 +86,13 @@ exec sleep 3600
     ...(process.env.PARITY_PERSON ? { OPENCHAMBER_FS_EXEC_TIMEOUT_MS: '2500' } : {}),
     ...Object.fromEntries(rest.filter((item) => item.startsWith('--env=')).map((item) => { const [key = '', ...value] = item.slice(6).split('='); return [key, value.join('=')]; })),
   };
+  if (managed) {
+    for (const key of ['OPENCODE_SKIP_START', 'OPENCODE_PORT', 'OPENCHAMBER_DOCKER']) delete env[key];
+    mkdirSync(path.join(dir, 'tools'), { recursive: true });
+    writeFileSync(path.join(dir, 'tools/opencode'), readFileSync(path.join(here, 'opencode/program.mjs')), { mode: 0o755 });
+    writeFileSync(path.join(dir, 'program.json'), JSON.stringify({ forward: stub.port }));
+    env.OPENCODE_BINARY = '/p/tools/opencode';
+  }
   const number = names.indexOf(name);
   if (outside) Object.assign(env, { NODE_EXTRA_CA_CERTS: outside.ca, GIT_SSL_CAINFO: outside.ca });
   let command: string[];
@@ -103,6 +117,7 @@ exec sleep 3600
       // The OpenCode the old server carries beside itself.
       OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: path.join(place, 'opencode-server'),
     });
+    if (managed) env.OPENCHAMBER_LOCAL_OPENCODE_DISCOVER = '1';
     if (!open) env.OPENCHAMBER_LOCAL_UI_PASSWORD = password;
     // Docker mode refuses an empty UI password; without it the server starts open, with no upstream.
     if (open) delete env.OPENCHAMBER_DOCKER;
@@ -118,7 +133,7 @@ exec sleep 3600
   const child = spawn(['bwrap', '--die-with-parent', ...(process.env.PARITY_PERSON ? ['--cap-drop', 'ALL'] : []), '--tmpfs', '/', '--ro-bind', '/usr', '/usr', ...(gitWrap ? ['--ro-bind', path.join(gitWrap, 'git'), '/usr/bin/git'] : []), '--ro-bind', '/etc', '/etc',
     ...Object.keys(offline).flatMap((name) => ['--ro-bind', path.join(root, name), `/etc/${name}`]),
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
-    '--ro-bind', old, old, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
+    '--ro-bind', old, old, '--ro-bind', here, here, ...(process.env.PARITY_MODELS ? ['--ro-bind', realpathSync(process.env.PARITY_MODELS), '/models'] : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
     ...(outside ? outside.binds(number) : []), '--bind', root, root, '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
     ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...(process.env.PARITY_PERSON ? ['/bin/sh', '-c', 'umask 022; exec "$0" "$@"'] : []), ...command],
   { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });

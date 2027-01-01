@@ -143,6 +143,12 @@ priv fn review(db: ocorchestrator.Db, s: Scope, v: std.json.Value, io: Request -
     }
     let invalid = parsed("{\"accepted\":false,\"error\":[{\"path\":[\"recommendations\"],\"message\":\"Invalid review recommendations\"}]}")
     let list = field(input,"recommendations")
+    if list.is_array() && !only(input,"recommendations") && input is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if key != "recommendations" { return save_review(io,id,state,parsed("{\"accepted\":false,\"error\":[{\"path\":[],\"message\":${quoted("Unrecognized key: \"$key\"")}}]}")) }
+        }
+    }
     if !only(input,"recommendations") || !list.is_array() || list.len() > 4 { return save_review(io,id,state,invalid) }
     let accepted: Vec<std.json.Value> = []
     for entry in rows(list) {

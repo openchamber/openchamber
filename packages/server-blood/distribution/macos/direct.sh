@@ -82,7 +82,7 @@ sign() {
   local file=$1
   shift
   if [[ ${OC_MAC_DRY_RUN:-0} == 1 ]]; then
-    codesign --force --sign - --timestamp=none --options runtime,hard,kill "$@" "$file"
+    codesign --force --sign - --timestamp=none --options hard,kill "$@" "$file"
   else
     codesign --force --sign "$OC_MAC_IDENTITY" --timestamp --options runtime,hard,kill "$@" "$file"
   fi
