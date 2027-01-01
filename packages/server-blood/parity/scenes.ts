@@ -36,12 +36,12 @@ const wide = Number(process.env.WIDE ?? 220);
 const brief = (value: Json | undefined) => { const text = value === undefined ? 'nothing' : JSON.stringify(value); return text.length > wide ? `${text.slice(0, wide)}…` : text; };
 // Seconds left move between two requests. Everything else has to match.
 // Times of a recording move with the clock. Both sides name them by what may stay the same:
-// seconds from now, the moment itself, and days and seconds from this midnight.
-const timed = /<t (-?\d+) (\d+) (-?\d+)>/g;
+// seconds from now, the moment itself, and seconds from this midnight.
+const timed = /<([ts]) (-?\d+) (-?\d+) (-?\d+)>/g;
 function sameTimes(old: string, now: string) {
-  if (old.replace(timed, '<t>') !== now.replace(timed, '<t>')) return false;
-  const [x, y] = [old, now].map((text) => [...text.matchAll(timed)].map((item) => item.slice(1).map(Number)));
-  return (x ?? []).every((left, i) => left.some((value, k) => Math.abs(value - (y?.[i]?.[k] ?? Infinity)) <= (k === 0 ? 8 : 0)));
+  if (old.replace(timed, '<$1>') !== now.replace(timed, '<$1>')) return false;
+  const [x, y] = [old, now].map((text) => [...text.matchAll(timed)].map((item) => item.slice(2).map(Number)));
+  return (x ?? []).every((left, i) => left.some((value, k) => Math.abs(value - (y?.[i]?.[k] ?? Infinity)) <= (k === 0 || old.includes('<s ') && k === 1 ? 8 : 0)));
 }
 export function moving(value: Json, began: number): Json {
   const day = 86_400_000, midnight = Math.floor(began / day) * day;
@@ -52,7 +52,7 @@ export function moving(value: Json, began: number): Json {
     if (typeof item === 'string') return text(item);
     if (typeof item === 'number') { const at = item > 1e12 ? item : item * 1000; return at > 1.6e12 && at < 2e12 ? mark(at, String(item)) === String(item) ? item : mark(at, '') : item; }
     if (Array.isArray(item)) return item.map(walk);
-    return item && typeof item === 'object' ? Object.fromEntries(Object.entries(item).map(([key, inner]) => [text(key), walk(inner)])) : item;
+    return item && typeof item === 'object' ? Object.fromEntries(Object.entries(item).map(([key, inner]) => [text(key), typeof inner === 'number' && key.endsWith('AfterSeconds') ? `<s ${Math.round(inner)} ${Math.round(began / 1000 + inner)} 0>` : walk(inner)])) : item;
   };
   const out = walk(value) as { [key: string]: Json };
   // The player sorted these by text, and the times were part of it.
@@ -63,7 +63,7 @@ const loose = /\.(resetAfterSeconds|retryAfter|windowSeconds)$/;
 export function compare(at: string, old: Json | undefined, now: Json | undefined, out: [string, string, string][] = []) {
   if (old === now) return out;
   if (typeof old === 'number' && typeof now === 'number' && (loose.test(at) ? Math.abs(old - now) <= 3 : Math.abs(old - now) <= Math.abs(old) * 1e-12)) return out;
-  if (typeof old === 'string' && typeof now === 'string' && old.includes('<t ') && sameTimes(old, now)) return out;
+  if (typeof old === 'string' && typeof now === 'string' && /<[ts] /.test(old) && sameTimes(old, now)) return out;
   if (Array.isArray(old) && Array.isArray(now) && old.length === now.length) { old.forEach((item, i) => compare(`${at}[${i}]`, item, now[i], out)); return out; }
   if (old && now && typeof old === 'object' && typeof now === 'object' && !Array.isArray(old) && !Array.isArray(now)) {
     const [a, b] = [Object.keys(old), Object.keys(now)];

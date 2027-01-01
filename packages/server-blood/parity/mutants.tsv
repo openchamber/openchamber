@@ -9,7 +9,7 @@ queue_stop_ignored	sessions	domains/ocqueue/dispatch.blood	let hold = remaining(
 draft_time_lost	sessions	domains/ocdrafts/save.blood	fields.insert("updatedAt", std.json.Value.from_u64(at))	fields.insert("updatedAt", std.json.Value.from_u64(0))
 quiet_compaction_heard	sessions	server/events.blood	if !admission.forward { return }	if false { return }
 hub_rules_lost	sessions	server/hub_children.blood	if work.own && !work.rules.is_empty() && !peer_rules(config, service_session(config, id)?, work.rules) {	if work.own && work.rules.is_empty() && !peer_rules(config, service_session(config, id)?, work.rules) {
-goal_abort_runs_on	sessions	domains/ocgoals/evaluation.blood	if (report.tail is .Aborted) && g.reason != "resumed" {	if (report.tail is .Aborted) && g.reason == "resumed" {
+goal_budget_ignored	sessions	domains/ocgoals/evaluation.blood	g.used >= limit { return	g.used < limit { return
 search_count_off	sessions	domains/ocsearch/search.blood	matchCount: count,	matchCount: count + 1,
 todo_cancelled_lost	sessions	domains/octodos/schema.blood	if status != "in_progress" && status != "completed" && status != "cancelled" { status = "pending" }	if status != "in_progress" && status != "completed" { status = "pending" }
 archive_event_lost	sessions	server/session_marks.blood	openchamber:session-archived	openchamber:session-stored

@@ -61,3 +61,13 @@ priv fn web_skill_write(_req: http.Request, _meta: http.RequestMeta, _config: Ac
     _writes: std.sync.Mutex<u64>, _skills: std.sync.Shared<std.sync.Mutex<Skills>>) -> http.Response {
     problem(404,"Not found")
 }
+
+// Push notices ask for the phones of an account. Here there is none.
+priv service AccountOffers {
+    fn ask(input: str) -> std.json.Value
+}
+priv layer NativeOffers: AccountOffers {
+    fn ask(_input: str) -> std.json.Value { .Null }
+}
+priv fn account_blocked(_config: Access) -> bool { true }
+priv fn account_service(_config: Access, _op: str, _fields: Vec<(str,std.json.Value)>) -> std.json.Value { .Null }
