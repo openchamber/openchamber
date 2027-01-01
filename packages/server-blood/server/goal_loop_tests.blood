@@ -374,7 +374,8 @@ test "each end of a goal gives one notice in the user's language, and each setti
             (r#"{"nativeNotificationsEnabled":true}"#,"","",false,"Goal complete|Do both parts","goal_complete"),
             ("{$native,\"notifyOnCompletion\":false}","","",false,"",""),
             (r#"{"locale":"uk"}"#,"","",false,"","goal_complete"),
-            ("{$native}","","",true,"",""),
+            // An open window gets no second notice. Whether a device rings is settled when the push is sent.
+            ("{$native}","","",true,"","goal_complete"),
             ("{$native,\"notificationMode\":\"always\"}","","",true,"Ціль завершена|Do both parts","goal_complete"),
             ("{$native}","",",\"poolId\":\"pool_a\"",false,"",""),
             ("{$native,\"notifyOnSubtasks\":false}","",",\"kind\":\"operator-child\",\"parentID\":\"ses_lead\"",false,"",""),

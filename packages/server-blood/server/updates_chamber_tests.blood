@@ -83,8 +83,8 @@ test "a local update stub and npm registry feed the update check" {
             assert update_field(feed,"remote").get_view("nextSuggestedCheckInSec").is_some()
             let sent = http.ClientStubCtrl.requests()
             assert sent.len() == 2
-            let .Json { data } = sent[0].body else { assert false; return }
-            let posted = std.json.Value.parse(data) ?? .Null
+            let .Bytes { data } = sent[0].body else { assert false; return }
+            let posted = std.json.Value.parse(std.text.from_utf8_lossy(data.view_of())) ?? .Null
             let id = field_text(posted, "installId")
             assert id.len() == 36
             assert field_text(posted, "appType") == "web" && field_text(posted, "platform") == "linux" &&
@@ -116,8 +116,8 @@ test "the update payload trusts a client app type and its platform, arch and ins
             let _ = update_network_feed("Mozilla/5.0 (iPhone)", config, host, 801, query)
             let sent = http.ClientStubCtrl.requests()
             assert sent.len() == 2
-            let .Json { data } = sent[0].body else { assert false; return }
-            let posted = std.json.Value.parse(data) ?? .Null
+            let .Bytes { data } = sent[0].body else { assert false; return }
+            let posted = std.json.Value.parse(std.text.from_utf8_lossy(data.view_of())) ?? .Null
             assert field_text(posted, "appType") == "vscode" && field_text(posted, "deviceClass") == "mobile" &&
                 field_text(posted, "platform") == "windows" && field_text(posted, "arch") == "arm64" &&
                 field_text(posted, "installId") == "11111111-2222-4333-8444-555555555555" &&
@@ -135,8 +135,8 @@ test "the update payload trusts a client app type and its platform, arch and ins
             let _ = update_network_feed("", config, host, 801, query, false)
             let sent = http.ClientStubCtrl.requests()
             assert sent.len() == 2
-            let .Json { data } = sent[0].body else { assert false; return }
-            let posted = std.json.Value.parse(data) ?? .Null
+            let .Bytes { data } = sent[0].body else { assert false; return }
+            let posted = std.json.Value.parse(std.text.from_utf8_lossy(data.view_of())) ?? .Null
             assert posted.get_view("installId").is_none() && (posted.get("reportUsage") ?? .Null) == .Bool(false)
             assert field_text(posted, "arch") == update_host_arch() && field_text(posted, "platform") == "linux"
             assert !(std.sys.Fs.exists("${folder2.path()}/.config/openchamber/install-id-web") ?? true)
