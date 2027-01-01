@@ -1,0 +1,301 @@
+namespace server
+
+// Whether the app a project action started answers, as action-readiness.ts tells it.
+
+priv const READY_LIMIT_NS: u64 = 120000000000
+priv const READY_POLL_NS: u64 = 1000000000
+
+priv struct ReadyUrl { scheme: str, host: str, port: str, rest: str, tail: bool }
+
+priv fn ready_digits(text: str, from: u64, least: u64, most: u64) -> str {
+    let end = from
+    while end < text.len() && end - from < most && text.byte(end) >= 48 && text.byte(end) <= 57 { end += 1 }
+    if end - from < least { "" } else { text[from..end].clone() }
+}
+
+priv fn ready_scheme(text: str) -> bool {
+    let low = std.text.ascii_lower_str(text)
+    for i in 0..low.len() {
+        let c = low.byte(i)
+        if !((c >= 97 && c <= 122) || (i > 0 && ((c >= 48 && c <= 57) || c == '+' || c == '.' || c == '-'))) { return false }
+    }
+    !low.is_empty()
+}
+
+// The parts of an http(s) address. A default port is none, as in the URL class.
+priv fn ready_parse(url: str) -> Option<ReadyUrl> {
+    let mark = url.find("://") ?? return .None
+    let scheme = std.text.ascii_lower_str(url[0..mark].clone())
+    if scheme != "http" && scheme != "https" { return .None }
+    let start = mark + 3
+    let end = start
+    while end < url.len() && url.byte(end) != 47 && url.byte(end) != 63 && url.byte(end) != 35 && url.byte(end) != 92 { end += 1 }
+    let users = url[start..end].clone().split("@")
+    let server = users[users.len() - 1].clone()
+    let cut = if server.starts_with("[") { (server.find("]") ?? return .None) + 1 } else { server.find(":") ?? server.len() }
+    let host = std.text.ascii_lower_str(server[0..cut].clone())
+    let port = if cut < server.len() { server[cut + 1..server.len()].clone() } else { "" }
+    if host.is_empty() || (!port.is_empty() && ready_digits(port, 0, port.len(), 5) != port) { return .None }
+    let number = std.num.parse_u64(port) ?? 0
+    if number > 65535 { return .None }
+    port = if port.is_empty() || (scheme == "http" && number == 80) || (scheme == "https" && number == 443) { "" } else { "$number" }
+    let rest = url[end..url.len()].clone()
+    if !rest.starts_with("/") { rest = "/$rest" }
+    .Some(ReadyUrl { scheme, host, port, rest: rest.clone(), tail: rest.contains("?") || rest.contains("#") })
+}
+
+priv fn ready_text(url: ReadyUrl) -> str {
+    let port = if url.port.is_empty() { "" } else { ":${url.port}" }
+    "${url.scheme}://${url.host}$port${url.rest}"
+}
+
+priv fn ready_loopback(host: str) -> bool {
+    let names: Vec<str> = ["localhost", "127.0.0.1", "0.0.0.0", "::1", "::", "[::1]", "[::]"]
+    names.contains(host)
+}
+
+priv fn ready_private(host: str) -> bool {
+    let parts = host.split(".")
+    if parts.len() != 4 { return false }
+    for part in parts { if part.is_empty() || ready_digits(part, 0, part.len(), part.len()) != part { return false } }
+    let two = std.num.parse_u64(parts[1]) ?? 0
+    parts[0] == "10" || (parts[0] == "172" && two >= 16 && two <= 31) ||
+        (parts[0] == "192" && parts[1] == "168") || (parts[0] == "169" && parts[1] == "254")
+}
+
+priv fn ready_local(raw: str) -> bool {
+    let host = if raw.starts_with("[") && raw.ends_with("]") { raw[1..raw.len() - 1].clone() } else { raw.clone() }
+    if ready_loopback(host) || host.ends_with(".localhost") || host.ends_with(".local") || ready_private(host) { return true }
+    // Private and link-local IPv6.
+    host.contains(":") && (host.starts_with("fe80:") || host.starts_with("fc") || host.starts_with("fd"))
+}
+
+// An address in a sentence ends before its punctuation, and a closing bracket stays only when it was opened inside.
+priv fn ready_trim(raw: str) -> str {
+    let url = raw.clone()
+    while !url.is_empty() {
+        let cut = url.floor_char_boundary(url.len() - 1)
+        let last = url[cut..url.len()].clone()
+        let opener = match last { ")" => "(", "]" => "[", "}" => "{", ">" => "<", _ => "" }
+        let head = url[0..cut].clone()
+        if !opener.is_empty() {
+            if head.split(opener).len() > head.split(last).len() { break }
+        } else if !".,;:!?".contains(last) { break }
+        url = head
+    }
+    url
+}
+
+priv fn ready_plain(raw: str) -> str {
+    let url = ready_trim(raw)
+    for name in ["0.0.0.0", "[::1]", "[::]"] {
+        if (try url.find(name)) is .Ok(at) { url = "${url[0..at]}127.0.0.1${url[at + name.len()..url.len()]}" }
+    }
+    url
+}
+
+// Every http(s) address in a text, up to a space or a quote.
+priv fn ready_addresses(text: str) -> Vec<str> {
+    let low = std.text.ascii_lower_str(text)
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while (try low.find_from("http", at)) is .Ok(found) {
+        at = found + 4
+        let skip: u64 = if low[at..low.len()].starts_with("://") { 3 } else if low[at..low.len()].starts_with("s://") { 4 } else { 0 }
+        if skip == 0 { continue }
+        let end = at + skip
+        while end < text.len() {
+            let c = text.byte(end)
+            if c <= 32 || c == '<' || c == '>' || c == 39 || c == 34 || c == 96 { break }
+            end += 1
+        }
+        if end == at + skip { continue }
+        out.push(text[found..end].clone())
+        at = end
+    }
+    out
+}
+
+// The part of an address that names this machine, up to a port of two digits or more and a path.
+priv fn ready_own(url: str) -> str {
+    let start = (url.find("://") ?? return "") + 3
+    let low = std.text.ascii_lower_str(url)
+    for host in ["localhost", "127.0.0.1", "0.0.0.0", "[::1]", "[::]"] {
+        if !low[start..low.len()].starts_with(host) { continue }
+        let end = start + host.len()
+        if end < url.len() && url.byte(end) == ':' {
+            let port = ready_digits(url, end + 1, 2, 5)
+            if !port.is_empty() { end += port.len() + 1 }
+        }
+        return if end < url.len() && url.byte(end) == '/' { url.clone() } else { url[0..end].clone() }
+    }
+    ""
+}
+
+priv fn ready_word(c: u8) -> bool { (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 }
+
+// A line that tells where something is served.
+priv fn ready_announces(line: str) -> bool {
+    let low = std.text.ascii_lower_str(line)
+    for word in ["local", "network", "loopback", "serving", "listening", "available", "ready", "started", "running", "server", "vite", "webpack",
+        "next.js", "astro", "sveltekit", "nuxt"] {
+        let at: u64 = 0
+        while (try low.find_from(word, at)) is .Ok(found) {
+            let end = found + word.len()
+            if (found == 0 || !ready_word(low.byte(found - 1))) && (end == low.len() || !ready_word(low.byte(end))) { return true }
+            at = found + 1
+        }
+    }
+    false
+}
+
+// Portless prints the port behind its own address. That port is not the address to open.
+priv fn ready_hidden(lines: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in lines {
+        let line = raw.trim()
+        if !line.starts_with("--") || line.len() < 3 || line.byte(2) > 32 { continue }
+        let rest = line[2..line.len()].trim()
+        if !rest.starts_with("Using port ") { continue }
+        let port = ready_digits(rest, 11, 2, 5)
+        let low = std.text.ascii_lower_str(rest)
+        let end = 11 + port.len()
+        if port.is_empty() || (end < low.len() && ready_word(low.byte(end))) { continue }
+        let number = std.num.parse_u64(port) ?? 0
+        if number > 0 && number <= 65535 { out.push("$number") }
+    }
+    out
+}
+
+priv fn ready_python(lines: Vec<str>) -> str {
+    for raw in lines {
+        let low = std.text.ascii_lower_str(raw)
+        let at = (low.find("serving http on ") ?? continue) + 15
+        while (try low.find_from(" port ", at)) is .Ok(found) {
+            let port = ready_digits(low, found + 6, 2, 5)
+            if !port.is_empty() {
+                let number = std.num.parse_u64(port) ?? 0
+                return if number > 0 && number <= 65535 { "http://127.0.0.1:$number/" } else { "" }
+            }
+            at = found + 1
+        }
+    }
+    ""
+}
+
+// The address a dev server printed, or "".
+priv fn ready_url(output: str) -> str {
+    let lines = output.split("\n")
+    let hidden = ready_hidden(lines)
+    let found: Vec<str> = []
+    let python = ready_python(lines)
+    if !python.is_empty() { found.push(python) }
+    for line in lines {
+        let bare = line.trim()
+        if bare.starts_with("->") && bare.len() > 2 && bare.byte(2) <= 32 {
+            let rest = bare[2..bare.len()].trim()
+            let only = ready_addresses(rest)
+            if rest.starts_with("http") && only.len() == 1 && only[0] == rest { found.push(ready_trim(rest)); continue }
+        }
+        if !ready_announces(line) { continue }
+        let first = ""
+        let chosen = ""
+        for raw in ready_addresses(line) {
+            let own = ready_own(raw)
+            if own.is_empty() { continue }
+            let url = ready_plain(own)
+            if first.is_empty() { first = url.clone() }
+            if chosen.is_empty() && ready_parse(url) is .Some(parsed) && !parsed.port.is_empty() { chosen = url.clone() }
+        }
+        if chosen.is_empty() { chosen = first.clone() }
+        if !chosen.is_empty() { found.push(chosen) }
+    }
+    for url in found {
+        let parsed = ready_parse(url) ?? continue
+        if ready_local(parsed.host) && !(ready_loopback(parsed.host) && hidden.contains(parsed.port)) { return url.clone() }
+    }
+    let best = ""
+    let score: i64 = -1000
+    for raw in ready_addresses(output) {
+        let parsed = ready_parse(ready_trim(raw)) ?? continue
+        if parsed.port.is_empty() || !ready_local(parsed.host) || (ready_loopback(parsed.host) && hidden.contains(parsed.port)) { continue }
+        let points: i64 = (if ready_loopback(parsed.host) { 50 } else { 0 }) - (if parsed.tail { 10 } else { 0 })
+        if points > score { score = points; best = ready_text(parsed) }
+    }
+    if best.is_empty() { "" } else { ready_plain(best) }
+}
+
+// The address the action itself names, or "".
+priv fn ready_configured(value: str) -> str {
+    let url = value.trim()
+    if url.is_empty() { return "" }
+    let named = if (try url.find("://")) is .Ok(mark) { ready_scheme(url[0..mark].clone()) } else { false }
+    if !named { url = "http://$url" }
+    if ready_parse(url).is_some() { url } else { "" }
+}
+
+// A dev server that still builds answers 404 or 5xx.
+priv fn ready_building(url: str, status: u64) -> bool {
+    let host = if ready_parse(url) is .Some(parsed) { parsed.host.clone() } else { "" }
+    (ready_loopback(host) || host.ends_with(".localhost")) && (status == 404 || status >= 500)
+}
+
+priv fn ready_next(target: ReadyUrl, location: str) -> Option<ReadyUrl> {
+    if location.starts_with("//") { return ready_parse("${target.scheme}:$location") }
+    if location.contains("://") { return ready_parse(location) }
+    let next = target.clone()
+    let path = target.rest.split("#")[0].split("?")[0].clone()
+    next.rest = if location.starts_with("/") { location.clone() }
+        else if location.starts_with("?") { "$path$location" }
+        else { "${path[0..(path.rfind("/") ?? 0) + 1]}$location" }
+    .Some(next)
+}
+
+// One look at the address, two seconds at most. None when nothing answered.
+priv fn ready_probe(url: str) -> Option<u64> needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots } {
+    let until = std.sys.Clock.now() + 2000000000
+    let target = ready_parse(url)?
+    for hop in 0..4 {
+        let now = std.sys.Clock.now()
+        if now >= until { return .None }
+        let (status, location) = ready_ask(target, (until - now) / 1000000 + 1)?
+        if status < 300 || status >= 400 || location.is_empty() || hop == 3 { return .Some(status) }
+        let next = ready_next(target, location)?
+        if next.scheme != target.scheme || next.host != target.host || next.port != target.port { return .Some(status) }
+        target = next
+    }
+    .None
+}
+
+priv fn ready_ask(target: ReadyUrl, ms: u64) -> Option<(u64, str)> needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots } {
+    let port = std.num.parse_u64(target.port) ?? (if target.scheme == "https" { 443 } else { 80 })
+    if probe_blocked(port) { return .None }
+    if target.scheme == "https" && ["localhost", "127.0.0.1", "[::1]"].any({ name => name == target.host }) { return ready_ask_self_signed(target, ms) }
+    let place = target.clone()
+    place.rest = target.rest.split("#")[0].clone()
+    let ask = http.ClientRequest.get(ready_text(place)).with_timeout(http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms })
+    provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let opened: Result<http.OpenedResponse, http.ClientError> = try http.Client.open(ask)
+        match move opened {
+            .Ok(reply) => {
+                let (status, headers, handle) = http.OpenedResponse.into_parts(move reply)
+                let _ = try http.Client.close_body(move handle)
+                .Some((status.to_u64(), headers.get("location") ?? ""))
+            },
+            .Err(_) => .None,
+        }
+    }
+}
+
+// A dev server on this machine signs its own certificate, which our TLS has no way to accept. curl has.
+priv fn ready_ask_self_signed(target: ReadyUrl, ms: u64) -> Option<(u64, str)> needs { std.sys.Process, std.sys.Clock } {
+    let place = target.clone()
+    place.rest = target.rest.split("#")[0].clone()
+    let sink = if std.os.target() is .Windows { "NUL" } else { "/dev/null" }
+    let text = claude_output("curl", ["-q", "-k", "-s", "-g", "--noproxy", "*", "--max-time", "2", "-o", sink, "-w", "%{http_code} %{redirect_url}\n", "--", ready_text(place)],
+        ["PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"], ms)
+    let parts = text.split(" ")
+    let status = std.num.parse_u64(parts[0]) ?? 0
+    if status == 0 { return .None }
+    .Some((status, if parts.len() > 1 { parts[1].clone() } else { "" }))
+}

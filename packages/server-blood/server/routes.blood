@@ -744,6 +744,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         // A scheduled run can create or remove its worktree.
         if !scheduled.is_empty() { tree_notice(config, pages, config.root, false) }
         // Not kept for a reconnect: a client reads the list again then.
+        action_tick(pages, reg)
         for _ in 0..octerminal.take_changes(reg) {
             notices.push(TERMINALS_CHANGED.clone())
             shown.push(TERMINALS_CHANGED.clone())

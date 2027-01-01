@@ -95,7 +95,7 @@ scenes.push(
   ]),
   scene('hub-owned-chat', [
     hub('session.create', { directory: '/p/project', title: 'Part', prompt: 'Do a part', remoteOwner: { ...far, authority: 'You decide: all', teamRules: 'Be kind' }, requireSlot: true }, mine),
-    hub('session.status', { sessionId: '{{id}}', remoteOwner: far }), hub('session.status', { sessionId: '{{id}}' }), { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Done' } }, { sleep: 1500 },
+    hub('session.status', { sessionId: '{{id}}', remoteOwner: far }), hub('session.status', { sessionId: '{{id}}' }), { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Done' } }, { sleep: 4000 },
     hub('session.send', { sessionId: '{{id}}', prompt: 'More', remoteOwner: far }),
     hub('session.send', { sessionId: '{{id}}', prompt: 'Quietly', remoteOwner: { ...far, returnResult: false } }), hub('session.send', { sessionId: '{{id}}', prompt: 'Not mine', remoteOwner: { sessionId: 'ses_other001' } }),
     hub('session.send', { sessionId: '{{id}}', remoteOwner: { ...far, teamRules: 'New', rulesOnly: true } }), hub('session.send', { sessionId: '{{id}}', prompt: 'Loose', remoteOwner: { sessionId: 'ses_other001', returnResult: false } }),

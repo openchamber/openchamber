@@ -158,7 +158,7 @@ priv fn assist_verdict(id: str, message: str, answers: std.json.Value, ask: Assi
 
 // Decides which fields are worth the small model. Everything short of an answer
 // leaves both to the quiet wait, and assist_run checks the session again.
-priv fn assist_classify(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, job: AssistJob) -> Option<AssistJob>
+priv fn assist_classify(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, job: AssistJob, mut told: Vec<str>) -> Option<AssistJob>
     needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     let settings = assist_settings(config)?
     if !assist_wanted(settings) { return .None }
@@ -190,7 +190,7 @@ priv fn assist_classify(config: Access, queue: std.sync.Shared<std.sync.Mutex<Qu
             queue.with_mutex { mut q => if assist_current(q, job) { notice_verdict(mut q, job.id, known.message, kind) } }
         }
         if verdict is .Some(known) && known.waits {
-            let _ = assist_keep_sign(config, job.id, context, metadata)
+            let _ = assist_keep_sign(config, job.id, context, metadata, mut told)
             // A second report of the same end replaces this job. It tries again.
             if dispatch_allowed(config) {
                 let settled = known.clone()
