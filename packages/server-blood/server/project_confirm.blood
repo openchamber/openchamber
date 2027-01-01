@@ -8,7 +8,6 @@ priv enum ProjectConfirmed { Done, Missing, Private, Full, Busy, Failed }
 
 // Servers whose folders are chosen by their launcher keep that choice.
 priv fn project_confirms(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
-    if std.os.target() is .Windows { return false }
     config.supervised.is_none() && config.move_session.is_empty() && config.satellite.is_empty() &&
         config.queue_root.is_empty() && valid_profile(config)
 }
@@ -17,6 +16,11 @@ priv fn project_confirms(config: Access) -> bool needs { std.sys.Fs, std.os.Libc
 priv fn project_grants_change(config: Access, add: Vec<str>, drop: Vec<str>) -> ProjectConfirmed
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !project_confirms(config) { return .Failed }
+    if std.os.target() is .Windows {
+        // There project_paths takes the saved list alone, so no grants are kept.
+        for path in add { if !separate(path, config.profile.path) { return .Private } }
+        return .Done
+    }
     let dir = std.os.DirFd.open_dir_nofollow(config.profile.path) ?? return .Failed
     defer dir.close_quiet()
     let turn = dir.open_at_bytes(std.bytes.of_str("project-access.lock"), std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_RDWR | std.os.O_CREAT, 0o600) ?? return .Failed

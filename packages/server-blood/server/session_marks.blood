@@ -251,7 +251,7 @@ priv fn marks_extension_store(config: Access) -> std.json.Value needs { std.sys.
 
 priv fn marks_extension_manifest(config: Access, raw_path: str) -> Option<ocsession.ExtManifest> needs { std.sys.Fs } {
     if raw_path.is_empty() || raw_path.contains("\0") || !ocdirlock.absolute(raw_path) { return .None }
-    let root = std.sys.Fs.resolve(raw_path) ?? return .None
+    let root = ocdirlock.resolve(raw_path) ?? return .None
     let info = std.sys.Fs.stat(root) catch { std.sys.IoError { .. } => return .None }
     if !(info.kind is .Dir) { return .None }
     let raw = std.sys.Fs.read_text("$root/package.json") catch { std.sys.IoError { .. } => return .None, std.Malformed { .. } => return .None }

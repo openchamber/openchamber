@@ -85,7 +85,7 @@ priv fn record(repo: git.Repo, ix: git.index.Index, entry: git.status.Entry, old
     if entry.worktree is .Untracked {
         if stats.estimated >= 200 { return }
         // A new link counts the lines of the file it points to.
-        let target = std.sys.Fs.resolve(abs) catch { _ => return }
+        let target = ocdirlock.resolve(abs) catch { _ => return }
         let st = std.sys.Fs.stat(target) catch { std.sys.IoError { .. } => return }
         if !(st.kind is .File) { return }
         let data = std.sys.Fs.read_regular_bounded(target, 1048576) catch { std.sys.IoError { .. } => return }

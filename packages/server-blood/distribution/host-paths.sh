@@ -37,7 +37,7 @@ done < <(counts <<<"$now")
 
 These lines work on Linux only. Instead use
   absolute  ocdirlock.rooted(path), or ocdirlock.joined(base, path)
-  resolve   ocdirlock.wire(std.sys.Fs.resolve(path) ?? ...), or resolved_path(path) in server
+  resolve   ocdirlock.resolve(path), or resolved_path(path) in server
   home      host_home(), and git_home() for Git
   linux     host_ready(command) for Git and other programs, ocdirlock.program() for this
             program, or a branch on std.os.target() in the same line

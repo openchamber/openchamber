@@ -47,7 +47,7 @@ pub fn toplevel(root: str, directory: str) -> Response needs { std.sys.Fs, std.s
 }
 
 priv fn home() -> str needs { std.sys.Env } {
-    if std.os.target() is .Windows { return ocdirlock.wire(std.sys.Env.var("USERPROFILE") ?? "") }
+    if std.os.target() is .Windows { return ocdirlock.wire(std.sys.Env.var("USERPROFILE") ?? std.sys.Env.var("HOME") ?? "") }
     std.sys.Env.var("HOME") ?? ""
 }
 

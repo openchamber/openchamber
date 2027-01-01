@@ -5,6 +5,7 @@ namespace ocdirlock
 priv fn native_trusted(_handle: u64, _exclusive: i32) -> i32 { 0 }
 priv fn native_named(_handle: u64, _path: [u8]) -> i32 { 0 }
 priv fn native_canonical(_path: [u8], mut _out: [u8]) -> i64 { -1 }
+priv fn native_target(_path: [u8], mut _out: [u8]) -> i64 { -1 }
 priv fn native_access(_path: [u8], _directory: i32, _exclusive: i32) -> i32 { 0 }
 priv fn native_temporary(mut _out: [u8]) -> i64 { -1 }
 priv fn native_installed(_path: [u8], mut _out: [u8]) -> i64 { -1 }

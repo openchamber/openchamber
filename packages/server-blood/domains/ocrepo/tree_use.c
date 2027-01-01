@@ -170,11 +170,14 @@ static int processes(search *s) {
     return -1;
 }
 
-// Takes the spelling the server keeps, C:/dir/name, and never a whole drive.
+// Takes the spelling the server keeps, C:/dir/name or //server/share/dir, and never
+// a whole drive.
 static HANDLE start(search *s, const char *root) {
-    memcpy(s->full, L"\\\\?\\", 4 * sizeof(wchar_t));
-    if (!root[0] || root[1] != ':' || root[2] != '/' || !root[3] || strchr(root, '\\') ||
-        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, root, -1, s->full + 4, NAME - 4)) return NULL;
+    int share = root[0] == '/' && root[1] == '/' && root[2] && root[2] != '?' && root[2] != '.';
+    size_t at = share ? 7 : 4;
+    memcpy(s->full, share ? L"\\\\?\\UNC" : L"\\\\?\\", at * sizeof(wchar_t));
+    if (!root[0] || (!share && (root[1] != ':' || root[2] != '/' || !root[3])) || strchr(root, '\\') ||
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, root + share, -1, s->full + at, (int)(NAME - at))) return NULL;
     for (wchar_t *p = s->full + 4; *p; ++p) if (*p == L'/') *p = L'\\';
     HANDLE dir = CreateFileW(s->full, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,

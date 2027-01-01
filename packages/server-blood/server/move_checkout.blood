@@ -59,15 +59,15 @@ priv fn move_inside(root: str, name: str) -> str fails { ProjectRefusal } {
 
 priv fn move_nearest(path: str) -> str needs { std.sys.Fs } {
     let at = path.clone()
-    while at != "/" {
-        if (try std.sys.Fs.resolve(at)) is .Ok(real) { return ocdirlock.wire(real) }
-        at = std.path.parent(at) ?? "/"
+    while !at.is_empty() {
+        if (try ocdirlock.resolve(at)) is .Ok(real) { return ocdirlock.wire(real) }
+        at = ocdirlock.above(at)
     }
-    at
+    "/"
 }
 
 priv fn move_real_inside(root: str, target: str, name: str) needs { std.sys.Fs } fails { ProjectRefusal } {
-    let real = ocdirlock.wire(std.sys.Fs.resolve(root) ?? fail move_unsaved())
+    let real = ocdirlock.wire(ocdirlock.resolve(root) ?? fail move_unsaved())
     let parent = move_nearest(std.path.parent(target) ?? "/")
     if parent != real && !parent.starts_with("$real/") { fail project_refusal("invalid_path", "$name leads out of the project through a link there") }
 }

@@ -3,9 +3,7 @@ namespace server
 // Fs.resolve follows links but keeps the given spelling. Windows writes its
 // separators back as "/" so an admitted path compares equal to itself.
 priv fn resolved_path(path: str) -> str needs { std.sys.Fs } {
-    let resolved = std.sys.Fs.resolve(path) ?? ""
-    if std.os.target() is .Windows { return resolved.replace("\\", "/") }
-    resolved
+    ocdirlock.resolve(path) ?? ""
 }
 
 priv fn directory(path: str) -> str needs { std.sys.Fs } {
