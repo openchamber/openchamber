@@ -15,4 +15,4 @@ git_deleted_lines_lost	git	domains/ocgit/changes.blood	deletions: diff.stats.del
 git_unmerged_branch_deleted	git	domains/ocgitrefs/refs.blood	["branch",if force(body) { "-D" } else { "-d" }	["branch","-D"
 git_stash_index_lost	git	domains/ocgitrefs/stash.blood	let _ = git(root, ["stash","apply","--index",name.clone()], run)?	let _ = git(root, ["stash","apply",name.clone()], run)?
 git_subfolder_forgotten	git	server/git_trouble.blood	{ if config.git_from.is_empty() { config.root.clone() } else { config.git_from.clone() } }	{ config.root.clone() }
-git_bare_unnamed	git	server/net_plan.blood	.Bool(rows[2].trim() == "true")	.Bool(false)
+git_relative_folder_refused	git	server/git.blood	if !path_rooted(canonical) || managed_chat_root(	if managed_chat_root(
