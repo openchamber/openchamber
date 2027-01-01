@@ -319,11 +319,9 @@ priv struct AutomationFile {
     catalog: std.json.Value
 }
 
-// The public policy omits the private allowWebhooks override.
 priv fn automation_blocked(config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {
     let .Some(env) = config.policy else { return true }
-    let policy = env.policy()
-    policy.enterpriseMode || policy.policyError.is_some() || !config.satellite.is_empty()
+    env.webhooks_blocked() || !config.satellite.is_empty()
 }
 
 priv fn automation_delivery(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,

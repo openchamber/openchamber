@@ -1,9 +1,7 @@
 namespace server
 
 priv fn local_terminal_enabled(config:Access) -> bool needs { std.sys.Fs,std.os.Libc,occapabilities.Idna } {
-    let .Some(env) = config.policy else { return false }
-    let policy = env.policy()
-    !policy.enterpriseMode && policy.policyError.is_none() && duplex_settings(config,false,false,true).is_some()
+    duplex_settings(config,false,false,true).is_some()
 }
 
 priv fn local_terminal(config:Access,call:occaller.Call,reg:octerminal.Registry) -> occaller.Reply

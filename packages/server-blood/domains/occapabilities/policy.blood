@@ -37,6 +37,7 @@ pub struct PolicyEnv {
     priv machines: bool,
     priv files: bool,
     priv relay: bool,
+    priv hooks: bool,
     priv dnt: bool,
     priv skip: bool,
 }
@@ -59,6 +60,7 @@ pub fn PolicyEnv.capture() -> PolicyEnv needs { std.sys.Env, Idna } {
         machines: flag("OPENCHAMBER_ALLOW_REMOTE_MACHINES"),
         files: flag("OPENCHAMBER_ALLOW_REMOTE_MACHINE_FILES"),
         relay: relay_valid(trim(std.sys.Env.var("OPENCHAMBER_RELAY_URL") ?? "")),
+        hooks: flag("OPENCHAMBER_ALLOW_WEBHOOKS"),
         dnt: !dnt.is_empty() && dnt != "0" && dnt != "false",
         skip: skip == "1" || (dev && skip != "0"),
     }

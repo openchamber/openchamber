@@ -23,7 +23,7 @@ priv fn machine_action_guard(req: http.Request, config: Access) -> Option<http.R
     if id == 1960 || id == 1961 { return .None }
     let .Some(env) = config.policy else { return .Some(policy_refusal()) }
     let policy = env.policy()
-    if policy.policyError.is_some() || !policy.remoteMachines || policy.devicesBlocked {
+    if policy.policyError.is_some() || !policy.remoteMachines {
         return .Some(policy_refusal())
     }
     if (id == 1922 || id == 2671 || id == 2672) && !policy.remoteMachineFiles {

@@ -61,8 +61,8 @@ priv fn account_policy_of(path: str, found: Found, env: PolicyEnv) -> AccountPol
         .Text(text) => text.clone(),
     }
     let s = if raw.starts_with("\u{feff}") { raw[3..raw.len()].clone() } else { raw.clone() }
-    let value = std.json.Value.parse(s) ?? return AccountPolicy { policy: closed(env, "$path: not valid JSON") }
-    let policy = resolve(value, env) ?? return AccountPolicy { policy: closed(env, "$path: invalid policy") }
+    let value = std.json.Value.parse(s) ?? return AccountPolicy { policy: closed(env, "$path: ${json_words(s)}") }
+    let policy = resolve(value, env) ?? return AccountPolicy { policy: closed(env, "$path: ${policy_fault(value)}") }
     // resolve has already validated both optional booleans.
     let file = policy.source == .Some("policy-file")
     let sync = (boolean(value, "accountSync") ?? .Some(false)) ?? (!file && (!env.enterprise || env.sync))
@@ -93,6 +93,23 @@ priv fn hides(found: Found, env: PolicyEnv) -> bool needs { Idna } {
 
 priv fn catalogs_hidden(path: str, env: PolicyEnv) -> bool needs { std.sys.Fs, Idna } {
     hides(read_file(path), env)
+}
+
+priv fn hooks_blocked(found: Found, env: PolicyEnv) -> bool needs { Idna } {
+    let raw = match found {
+        .Absent => "{}",
+        .Broken(_) => return true,
+        .Text(text) => text.clone(),
+    }
+    let start: u64 = if raw.starts_with("\u{feff}") { 3 } else { 0 }
+    let value = std.json.Value.parse(raw[start..raw.len()].clone()) ?? return true
+    let policy = resolve(value, env) ?? return true
+    policy.enterpriseMode && !((boolean(value, "allowWebhooks") ?? .Some(false)) ?? (policy.source != .Some("policy-file") && env.hooks))
+}
+
+/// Whether the administrator keeps workflows from starting on a webhook. The public policy does not say it.
+pub fn PolicyEnv.webhooks_blocked(env: PolicyEnv) -> bool needs { std.sys.Fs, Idna } {
+    hooks_blocked(system_file().1, env)
 }
 
 /// The public policy does not carry this flag. An unreadable policy hides them.
