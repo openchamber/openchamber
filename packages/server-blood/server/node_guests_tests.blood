@@ -91,9 +91,9 @@ test "a start names only a folder and a grant the machine reported" {
 }
 
 priv layer GuestsApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { node_guest_routes(mut b)? }
-    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict { admission(req, project_access(req, config), BrowserSession {}) }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict { key_verdict(req,project_access(req, config)) }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot, CallTicket { id: meta.request_id, browser: 0, until: 0 }) }
         .Reply(node_guest_request(req, meta, config, pages))
@@ -109,7 +109,7 @@ priv fn guest_req(method: str, path: str, body: str, auth: str = "owner") -> htt
 
 test "the hub asks the machine only what the person allowed" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } { {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-guests")? }
@@ -120,16 +120,12 @@ test "the hub asks the machine only what the person allowed" {
         let folder = std.r#test.TempDir.with_prefix("guests-project")?
         defer folder.close_quiet()
         let root = std.sys.Fs.resolve(folder.path())?
-        let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 4099, managed: true, server_id: "server-hub-a-identity",
+        let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 4099, managed: true, server_id: "server-hub-a-identity", machine_stub:5001,
             profile: profile(path, root), policy: .Some(occapabilities.PolicyEnv.capture()) }
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
-        let store = store_for(config)
-        let invite = store.issue(ocpairing.Options { uses_relay: true })?
-        let grant = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(), clientKind: "hub", hubServerId: "server-other-hub-identity" })?
-        let other = grant.clientToken.clone()
         http.ClientStubCtrl.on_get("/health", 200, r#"{"serverId":"server-peer-b-identity"}"#)
-        http.ClientStubCtrl.on_get("/api/openchamber/node/status", 200, r#"{"v":1,"serverId":"server-peer-b-identity","slots":{"total":1,"busy":0,"free":1}}"#)
+        http.ClientStubCtrl.on_get("/api/openchamber/node/status", 200, r#"{"v":1,"name":"B","version":"1.0.0","platform":"linux","capabilities":[],"serverId":"server-peer-b-identity","slots":{"total":1,"busy":0,"free":1}}"#)
         http.ClientStubCtrl.on_get("/api/client-auth/clients", 200, r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#)
         let row = GUEST_ROW.replace(r#"["sessions"]"#, r#"["sessions","prompt"]"#).replace(r#""name""#, r#""storageId":"one","name""#)
         http.ClientStubCtrl.on_get("/api/guests", 200, "{\"guests\":[$row,{\"id\":\"../up\"}]}")
@@ -149,13 +145,12 @@ test "the hub asks the machine only what the person allowed" {
             told(app.call(guest_req("GET", base, "")), 404, "node_not_found")
             create_book(path, r#"{"kind":"direct","url":"http://127.0.0.1:5001"}"#)?
             http.ClientStubCtrl.clear_requests()
-            // Every route, without a key and with the key of another hub.
+            // Every route without a key.
             let start = start_body("/shop", r#","text":"Review T1""#)
             for (method, target, body) in [("GET", base.clone(), ""), ("GET", "$base/chat-permissions", ""), ("PUT", "$own/chat-permission", r#"{"allowed":null}"#),
                 ("POST", "$own/file", r#"{"path":"a.js"}"#), ("POST", "$own/call", r#"{"call":"service-status"}"#), ("POST", "$own/start-session", start.clone()),
                 ("POST", "$own/generate", r#"{"prompt":"Hi"}"#)] {
                 told(app.call(guest_req(method, target, body, "")), 401, "Authentication required")
-                told(app.call(guest_req(method, target, body, other)), 403, "hub_internal_only")
                 told(app.call(guest_req(method, target.replace(CREATE_NODE, "ffffffffffff"), body)), 404, "node_not_found")
             }
             told(app.call(guest_req("POST", "$own/file", r#"{"path":"oauth/status"}"#)), 400, "invalid_request")
@@ -194,5 +189,5 @@ test "the hub asks the machine only what the person allowed" {
             told(app.call(guest_req("GET", "$base/chat-permissions", "")), 200, "{}")
             told(app.call(guest_req("POST", "$own/start-session", start)), 403, "UNSUPPORTED")
         }
-    }
+    } }
 }

@@ -193,6 +193,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 // A chosen model ends automatic selection.
                 routing.with { mut router => let _ = router.router.note(req.param(0) ?? "", std.text.from_utf8_slice(req.body_bytes()) ?? "") ?? false }
             }
+            via_open(req, meta, config, pages)
             if !auto { return forward(req, meta, config, pages, home) }
         }
         if meta.route_id == 31 {
@@ -697,7 +698,9 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if meta.route_id >= 27 && meta.route_id <= 30 {
             return routing.with { mut router =>
                 if trust_guard(req, config) is .Some(answer) { return http.Outcome.Reply(answer) }
-                route_send(req, meta, config, pages, mut router)
+                let sent = route_send(req, meta, config, pages, mut router)
+                if sent is .Reply(answer) { pages.with_mutex { mut p => via_answered(mut p, meta.conn_id.raw(), answer.status.to_u64(), machine_time()) } }
+                move sent
             }
         }
         if meta.route_id == 1706 { return .Reply(directory_stat(req, config)) }

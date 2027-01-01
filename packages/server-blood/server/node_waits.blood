@@ -256,7 +256,7 @@ priv fn node_control_type(kind: str) -> bool {
         "openchamber:message-queue.updated" | "openchamber:auto-review.updated" | "openchamber:terminal-sessions-changed" |
         "openchamber:node.status" | "openchamber:dispatch.outbox" | "openchamber:worktree-changed" | "openchamber:project-context-changed" |
         "openchamber:settings-changed" | "openchamber:lead-overview-changed" | "openchamber:lead-brief-changed" |
-        "openchamber:routing.safety-skipped" => true,
+        "openchamber:routing.safety-skipped" | "openchamber:node.turn-end" => true,
         _ => false,
     }
 }
@@ -296,6 +296,11 @@ priv fn node_control_import(mut p: Pages, node: str, payload: std.json.Value, he
             let error = queue_value(data,"error").as_str() ?? return
             if session.is_empty() || p.node_events.claims.lookup(session) != .Some(node.clone()) { return }
             .Some(node_notice(kind,[("sessionId",.Str(session)),("error",.Str(enroll_cut(error,300)))]))
+        }
+        "openchamber:node.turn-end" => {
+            let session = field_text(data,"sessionID")
+            if !session.is_empty() && !node_session_foreign(p,node,session,here) { via_heard(mut p,node,data,machine_time()) }
+            return
         }
         "openchamber:node.status" => { node_status_accept(mut p,node,binding,data); return }
         "openchamber:dispatch.outbox" => { let _ = p.node_events.outboxes.insert(node.clone()); return }

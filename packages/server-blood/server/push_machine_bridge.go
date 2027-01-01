@@ -20,6 +20,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -92,6 +93,8 @@ func machineBridgeCall(in relayFrame) ([]byte, error) {
 		return machineRun(in)
 	case "machine-key":
 		return machineKey(in)
+	case "machine-addresses":
+		return json.Marshal(map[string]any{"url": machineLanURL(), "addresses": machineAddresses()})
 	}
 	var request struct{ Route bridgeRoute }
 	if !controlAllowed(in.Content) || json.Unmarshal(in.Body, &request) != nil {
@@ -602,3 +605,30 @@ func (c *commandConn) RemoteAddr() net.Addr             { return &net.TCPAddr{} 
 func (c *commandConn) SetDeadline(time.Time) error      { return nil }
 func (c *commandConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *commandConn) SetWriteDeadline(time.Time) error { return nil }
+
+// The IPv4 addresses of this machine that another device could use.
+func machineAddresses() []string {
+	found := []string{}
+	rows, err := net.InterfaceAddrs()
+	if err != nil {
+		return found
+	}
+	for _, row := range rows {
+		if network, ok := row.(*net.IPNet); ok {
+			if ip := network.IP.To4(); ip != nil && !ip.IsLoopback() {
+				found = append(found, ip.String())
+			}
+		}
+	}
+	return found
+}
+
+// An address the owner set, such as the host's one for a container.
+func machineLanURL() string {
+	raw := strings.TrimSpace(os.Getenv("OPENCHAMBER_LAN_URL"))
+	u, err := url.Parse(raw)
+	if raw == "" || err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}

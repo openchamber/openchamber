@@ -1,12 +1,12 @@
 // What the key of another computer opens, at every address of the old server. The key of a
 // paired device goes along, so a difference that belongs to the address itself stays out.
-//   unshare -rn sh -c 'ip link set lo up; bun machines/gate.ts <old checkout> <blood binary> [regexp]'
+//   unshare -rn sh -c 'ip link set lo up; bun machines/gate.ts <old checkout> <blood binary> [regexp] [all]'
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { hubIdentity, peerIdentity, serverIdOf, startServer, stopAll, type Server } from './world.ts';
 
-const [old = '', blood = '', only = '.'] = process.argv.slice(2);
-if (!old || !blood) throw new Error('Usage: gate.ts <old checkout> <blood binary> [regexp]');
+const [old = '', blood = '', only = '.', all = ''] = process.argv.slice(2);
+if (!old || !blood) throw new Error('Usage: gate.ts <old checkout> <blood binary> [regexp] [all]');
 const wanted = new RegExp(only);
 // They end the server, install something, take a key away or talk to the world.
 const never = /shutdown|restart|relaunch|\/update|upgrade|install|client-auth|auth\/(reset|session)|tunnel\/start|relay\/enable|sign-?out|logout|\/reload|managed|opencode\/(stop|start)|dictation|speech|tts|voice|factory/i;
@@ -46,8 +46,8 @@ try {
     for (const server of servers) for (const who of ['hub', 'device'] as const) row.push(await ask(server, who, route.method, target, folder));
     const [oldHub = '', oldDevice = '', bloodHub = '', bloodDevice = ''] = row;
     const same = oldHub === bloodHub || ((oldHub === oldDevice) && (bloodHub === bloodDevice));
-    if (same) continue;
-    count += 1;
+    if (!same) count += 1;
+    if (same && !all) continue;
     console.log(`${route.group} ${route.method} ${route.address}${folder ? ' +folder' : ''} | hub ${oldHub} -> ${bloodHub} | device ${oldDevice} -> ${bloodDevice}`);
   }
   console.log(`${routes.length * 2} requests, ${count} differences`);

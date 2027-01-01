@@ -175,6 +175,10 @@ priv fn machine_choose(config: Access, routes: Vec<std.json.Value>, expected: Ve
         }
     }
     if wires.is_empty() { return choice }
+    if config.machine_stub != 0 {
+        choice.way = .Some(MachineWay { index: places[0], port: config.machine_stub, pass: "pass", server: expected.get_cloned(0) ?? "", version: "1.0.0" })
+        return choice
+    }
     let ask = std.json.object()
     ask.push("routes",.List { items: wires.items })
     ask.push("expected",machine_texts(expected))

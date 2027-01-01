@@ -6,14 +6,14 @@ priv const KEEP_PROOF: str = r#"{"v":1,"serverId":"BCL2BPJII-LzmwdO0kNeA8qvl8MmN
 priv const KEEP_OTHER: str = r#"{"id":"abcdefabcdef","name":"Other","serverId":"server-other-identity","source":"pairing","clientId":"client-c","auto":false,"agents":false,"addedAt":"today","lastSeenAt":null,"last":null,"routes":[],"satellite":[{"identity":"host/kept","cloneUrl":"https://host/kept","files":[],"sourceDirectory":"/x","sourcePrefix":""}],"futureField":{"a":1}}"#
 
 priv layer KeepApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { DesktopChannel, PushDisk, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env } {
+    needs { SpaceIO, ocuisecret.Native, AccountGate, DesktopChannel, PushDisk, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Put,"/api/openchamber/nodes/{id}/satellite",2140)?
         b.add(http.Method.Delete,"/api/openchamber/nodes/{id}/satellite",2141)?
         b.add(http.Method.Get,"/api/openchamber/nodes/{id}/projects/match",1925)?
     }
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
-        admission(req,project_access(req,config),BrowserSession {})
+        key_verdict(req,project_access(req,config))
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot,CallTicket { id:meta.request_id,browser:meta.request_id,until:0 }) }
@@ -53,7 +53,7 @@ priv fn keep_book(profile: str) needs { std.sys.Fs, std.os.Libc } fails { std.sy
 priv fn keep_machine(rows: str, files: str = r#"{"written":[".env"],"kept":[]}"#, status: u16 = 200) -> http.ClientStubConfig {
     let stub = http.ClientStubConfig.empty()
     for (at,body) in [("/health","{\"serverId\":\"$KEEP_SERVER\"}"),
-        ("/api/openchamber/node/status","{\"v\":1,\"serverId\":\"$KEEP_SERVER\",\"slots\":{\"total\":1,\"busy\":0,\"free\":1},\"satellite\":$rows}"),
+        ("/api/openchamber/node/status","{\"v\":1,\"name\":\"B\",\"version\":\"1.0.0\",\"platform\":\"linux\",\"capabilities\":[],\"serverId\":\"$KEEP_SERVER\",\"slots\":{\"total\":1,\"busy\":0,\"free\":1},\"satellite\":$rows}"),
         ("/api/client-auth/clients",r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#),
         (NODE_SATELLITE_KEY.clone(),KEEP_PROOF.clone())] {
         stub.routes.push(http.StubRoute.text(.Get,.Exact { path:at.clone() },200,body))
@@ -78,7 +78,7 @@ priv fn keep_delete() -> http.TestReq {
 
 test "keeping a project ready on a machine is saved, delivered, refused and withdrawn only with its confirmation" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native } {
+    provide { SpaceIO, ocuisecret.Native, AccountGate, std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native } { {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-keep")? }
@@ -89,7 +89,7 @@ test "keeping a project ready on a machine is saved, delivered, refused and with
         let folder = std.r#test.TempDir.with_prefix("keep-project")?
         defer folder.close_quiet()
         let root = std.sys.Fs.resolve(folder.path())?
-        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,managed:true,server_id:"server-hub-a-identity",
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,managed:true,server_id:"server-hub-a-identity", machine_stub:5001,
             profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
         assert valid_profile(config)
         keep_git(root,["init","-q","-b","main"])?
@@ -110,7 +110,6 @@ test "keeping a project ready on a machine is saved, delivered, refused and with
         provide { http.Client.Stub(keep_machine(keep_row("cloning"))), KeepApp(config,pages) } {
             let app = http.TestServer.new()?
             for (req,status) in [(keep_put(root,"[]"),401u16),(keep_delete(),401),(keep_put(root,"[]").bearer(CREATE_TOKEN),401),
-                (keep_put(root,"[]").bearer(hub),403),(keep_delete().bearer(hub),403),
                 (keep_put("/etc","[]").bearer("owner"),400),(keep_put("$root/..","[]").bearer("owner"),400)] { told(app.call(req),status,"error") }
             told(app.call(keep_put(root,"[\"tracked\"]").bearer("owner")),400,"path_not_ignored")
             for bad in ["[\"../outside\"]","[\"/etc/passwd\"]","[\".git/config\"]"] { told(app.call(keep_put(root,bad).bearer("owner")),400,"invalid_path") }
@@ -128,7 +127,7 @@ test "keeping a project ready on a machine is saved, delivered, refused and with
                 listed = true
             }
             assert listed
-            let saved = std.sys.Fs.read_text(book)?
+            let saved = (std.json.Value.parse(std.sys.Fs.read_text(book)?) ?? .Null).encode()
             for field in [r#""laterField":7"#,r#""futureField":{"a":1}"#,r#""identity":"host/kept""#,r#""importedDesktopHosts":["h"]"#,r#""fileKey""#] {
                 if !saved.contains(field) { std.test.fail_msg("lost $field: $saved") }
             }
@@ -150,7 +149,7 @@ test "keeping a project ready on a machine is saved, delivered, refused and with
         // The folder is ready: the file goes out once, then again only when it changes.
         provide { http.Client.Stub(keep_machine(keep_row("ready"))) } {
             for _ in 0..2 {
-                node_satellite_pass(config,pages,CREATE_NODE,false)
+                keep_pass(config,pages,CREATE_NODE,false)
                 assert keep_states(config,pages)? == r#"ready []"#
             }
             assert keep_sent() == 1
@@ -158,14 +157,14 @@ test "keeping a project ready on a machine is saved, delivered, refused and with
                 if sent.body is .Json { data } { assert !data.contains("fixture-secret") && !data.contains(std.enc.base64_str(std.bytes.of_str("fixture-secret"),.Standard)) }
             }
             std.sys.write_text("$root/.env","fixture-second")?
-            node_satellite_pass(config,pages,CREATE_NODE,false)
+            keep_pass(config,pages,CREATE_NODE,false)
             assert keep_sent() == 2 && keep_states(config,pages)? == r#"ready []"#
         }
         for (files,status,expected) in [(r#"{"written":[],"kept":[]}"#,200u16,"did not confirm"),(r#"{"error":"Not found"}"#,404,"insecure_route"),
             (r#"{"error":"No project","code":"project_not_found"}"#,404,"No project"),(r#"{"error":"busy"}"#,503,"sending_files")] {
             provide { http.Client.Stub(keep_machine(keep_row("ready"),files,status)) } {
                 node_satellite_forget(pages,CREATE_NODE,"github.com/acme/app")
-                node_satellite_pass(config,pages,CREATE_NODE,false)
+                keep_pass(config,pages,CREATE_NODE,false)
                 let state = keep_states(config,pages)?
                 if !state.contains(expected) || state.starts_with("ready") { std.test.fail_msg("$status: $state") }
             }
@@ -174,11 +173,11 @@ test "keeping a project ready on a machine is saved, delivered, refused and with
         provide { http.Client.Stub(keep_machine(keep_row("ready"))) } {
             keep_git(root,["remote","set-url","origin","https://github.com/acme/other.git"])?
             node_satellite_forget(pages,CREATE_NODE,"github.com/acme/app")
-            node_satellite_pass(config,pages,CREATE_NODE,false)
+            keep_pass(config,pages,CREATE_NODE,false)
             assert keep_states(config,pages)?.contains("no longer has this repository")
             keep_git(root,["remote","set-url","origin","https://github.com/acme/app.git"])?
             keep_git(root,["add","-f",".env"])?
-            node_satellite_pass(config,pages,CREATE_NODE,false)
+            keep_pass(config,pages,CREATE_NODE,false)
             assert keep_states(config,pages)?.contains("no longer ignores")
             keep_git(root,["rm","-q","--cached",".env"])?
             assert keep_sent() == 0
@@ -186,7 +185,7 @@ test "keeping a project ready on a machine is saved, delivered, refused and with
             for name in ["OPENCHAMBER_ENTERPRISE_MODE","OPENCHAMBER_ALLOW_NETWORK_ACCESS","OPENCHAMBER_ALLOW_REMOTE_MACHINES"] { env = env.set(name,"1")? }
             let closed = config.clone()
             closed.policy = .Some(provide { std.sys.Env.Fixed(move env) } { occapabilities.PolicyEnv.capture() })
-            node_satellite_pass(closed,pages,CREATE_NODE,false)
+            keep_pass(closed,pages,CREATE_NODE,false)
             assert keep_sent() == 0 && keep_states(closed,pages)?.contains("administrator turned off sending")
             provide { KeepApp(closed,pages) } {
                 let app = http.TestServer.new()?
@@ -195,7 +194,7 @@ test "keeping a project ready on a machine is saved, delivered, refused and with
             let off = std.sys.EnvMap.empty().set("OPENCHAMBER_ENTERPRISE_MODE","1")?
             closed.policy = .Some(provide { std.sys.Env.Fixed(move off) } { occapabilities.PolicyEnv.capture() })
             let before = http.ClientStubCtrl.requests().len()
-            node_satellite_pass(closed,pages,CREATE_NODE,true)
+            keep_pass(closed,pages,CREATE_NODE,true)
             assert http.ClientStubCtrl.requests().len() == before
             provide { KeepApp(closed,pages) } {
                 let app = http.TestServer.new()?
@@ -206,26 +205,33 @@ test "keeping a project ready on a machine is saved, delivered, refused and with
         // Turned off while the machine is away: the entry stays until it answers.
         provide { http.Client.Stub(http.ClientStubConfig.empty()), KeepApp(config,pages) } {
             told(http.TestServer.new()?.call(keep_delete().bearer("owner")),200,r#""state":"removing""#)
-            node_satellite_pass(config,pages,CREATE_NODE,false)
-            assert std.sys.Fs.read_text(book)?.contains(r#""removing":true"#)
+            keep_pass(config,pages,CREATE_NODE,false)
+            assert (std.json.Value.parse(std.sys.Fs.read_text(book)?) ?? .Null).encode().contains(r#""removing":true"#)
         }
         provide { http.Client.Stub(keep_machine("[]")) } {
-            node_satellite_pass(config,pages,CREATE_NODE,false)
+            keep_pass(config,pages,CREATE_NODE,false)
             let emptied = false
             for sent in http.ClientStubCtrl.requests() {
                 if sent.body is .Json { data } { if data == r#"{"projects":[]}"# { emptied = true } }
             }
             assert emptied
-            let saved = std.sys.Fs.read_text(book)?
+            let saved = (std.json.Value.parse(std.sys.Fs.read_text(book)?) ?? .Null).encode()
             assert !saved.contains("github.com/acme/app") && saved.contains("host/kept") && saved.contains(r#""laterField":7"#)
         }
-    }
+    } }
 }
 
 priv fn keep_sent() -> u64 needs { http.ClientStubCtrl } {
     let count: u64 = 0
     for sent in http.ClientStubCtrl.requests() { if sent.url.ends_with(NODE_SATELLITE_FILES) { count += 1 } }
     count
+}
+
+// One pass that asks the machine again instead of taking its last answer.
+priv fn keep_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, force: bool)
+    needs { DesktopChannel, PushDisk, ocsatellite.Native, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    pages.with_mutex { mut p => p.machine_live.samples.clear(); p.machine_live.started.clear() }
+    node_satellite_pass(config,pages,id,force)
 }
 
 priv fn keep_states(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str

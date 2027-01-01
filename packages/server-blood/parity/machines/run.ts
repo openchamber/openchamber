@@ -15,6 +15,7 @@ const out = take('--out');
 const [old = '', blood = '', wanted = 'old-old,blood-old,old-blood,blood-blood'] = args;
 if (!old || !blood) throw new Error('Usage: run.ts <old checkout> <blood binary> [pairs] [--only regexp] [--out file]');
 const pairs = ['old-old', ...wanted.split(',')];
+for (const pair of pairs) if (!/^(old|blood)-(old|blood)$/.test(pair)) throw new Error(`No such pair: ${pair}`);
 type Kind = 'old' | 'blood';
 
 const began = performance.now();

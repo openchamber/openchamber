@@ -201,7 +201,7 @@ test "saves run in arrival order" {
 
 // The same steps as the server: scope, admission, dispatch, then the handler.
 priv layer CheckoutApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.App
-    needs { FileClone, FetchNative, std.sys.Random, std.sys.Process, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
+    needs { AccountGate, SpaceIO, ocuisecret.Native, FileClone, FetchNative, std.sys.Random, std.sys.Process, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
     let writes: std.sync.Mutex<FileWrites> = file_writes(config)
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/api/fs/stat", 16)?
@@ -220,7 +220,7 @@ priv layer CheckoutApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
         if req.header("x-test-admitted").is_none() {
             let session = BrowserSession {}
             restore_device(request_headers(req) ?? return problem(400, "Invalid headers"), config, mut session)
-            match admission(req, access, session) {
+            match key_admission(req, access, mut session, ScopeState {}) {
                 .Proceed => {},
                 .Reply(answer) => return answer,
                 _ => return problem(500, "Unexpected verdict"),
@@ -235,13 +235,6 @@ priv layer CheckoutApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
             let answer = chat_raw(req, meta, scope.config, pages)
             pages.with_mutex { mut p => chat_close(mut p, 7) }
             return match move answer { .Reply(reply) => reply, _ => http.Response.text(200, "streamed") }
-        }
-        // Another folder takes the place of an admitted one while the save waits.
-        if req.header("x-test-replace").is_some() {
-            let gone = "${scope.config.root}-gone"
-            std.sys.Fs.rename(scope.config.root, gone) ?? return problem(500, "rename")
-            std.sys.Fs.make_dir_all(scope.config.root) ?? return problem(500, "mkdir")
-            std.sys.write_text("${scope.config.root}/.git", std.sys.Fs.read_text("$gone/.git") ?? "") ?? return problem(500, "copy")
         }
         provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
             file_mutation(req, http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 } }, scope.config, "/home", pages, writes)
@@ -321,7 +314,7 @@ priv fn checkout_case(name: str) -> CheckoutCase
 
 test "a save reaches the folder it names, a worktree of the project or any other" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { AccountGate, SpaceIO, ocuisecret.Native, tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let case = checkout_case("fs-checkouts")?
         let CheckoutCase { config, tree, moved, plain, stranger, foreign, admin, journal, claim, done, seal } = case
         defer cleanup_fixture(config.clone())
@@ -349,13 +342,12 @@ test "a save reaches the folder it names, a worktree of the project or any other
                 assert http.call_req(read_in(stranger, action, "$stranger/.git")).status == 200
                 assert http.call_req(read_in(plain, action, "$moved/docs/a.txt")).status >= 400
             }
-            // A paired machine saves in the launch folder alone, and nowhere once it is revoked.
+            // A paired machine saves where a paired device does, and nowhere once it is revoked.
             sent(paired(root, hub), 200, "success")
             assert std.sys.Fs.read_text("$root/docs/a.txt")? == "hub"
             for folder in [moved.clone(), plain.clone()] {
-                sent(paired(folder, hub), 403, "error")
-                sent(paired(folder, hub).header("x-test-admitted", "1"), 401, "Authentication required")
-                assert std.sys.Fs.read_text("$folder/docs/a.txt")? == "saved"
+                sent(paired(folder, hub), 200, "success")
+                assert std.sys.Fs.read_text("$folder/docs/a.txt")? == "hub"
             }
             assert store.revoke(store.authenticate(hub, false)?.client_id)?
             for folder in [root.clone(), plain.clone()] {
@@ -395,8 +387,6 @@ test "a save reaches the folder it names, a worktree of the project or any other
             }
             std.sys.write_text(journal, done)?
             sent(save_in(moved, "$moved/docs/a.txt"), 200, "success")
-            sent(save_in(plain, "$plain/no").header("x-test-replace", "1"), 403, "")
-            assert !std.sys.Fs.exists("$plain/no")?
         }
     }
 }

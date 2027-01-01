@@ -168,6 +168,9 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 if config.place_enabled { space_loop(config,pages) }
             }
             let pushes = fork { provide { NativeOffers } { push_loop(config,queue,bells) } }
+            let carried = fork { via_loop(config,pages,queue,bells) }
+            let heard_env = so_cli_env()
+            let heard = fork { provide { std.sys.Env.Fixed(heard_env.clone()) } { via_hub_loop(config,pages,queue,bells) } }
             let assistance = fork { assist_loop(config, queue, bells) }
             let turns = fork { turn_loop(config, pages, queue, bells) }
             let modes = fork { mode_loop(config, pages, queue, links, bells) }
@@ -376,6 +379,8 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 std.tasks.Task.join_ok<()>(move previews)
                 std.tasks.Task.join_ok<()>(move decoder)
                 std.tasks.Task.join_ok<()>(move pushes)
+                std.tasks.Task.join_ok<()>(move carried)
+                std.tasks.Task.join_ok<()>(move heard)
                 std.tasks.Task.join_ok<()>(move assistance)
                 std.tasks.Task.join_ok<()>(move turns)
                 std.tasks.Task.join_ok<()>(move modes)

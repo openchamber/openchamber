@@ -92,6 +92,8 @@ priv struct Access {
     window_env: Vec<occapabilities.Variable> = []
     // Lives in memory only. Read it through relay_proof and relayed.
     relay_proof: str = "",
+    // Tests answer as a machine on this port instead of the bridge to one.
+    machine_stub: u16 = 0,
     pub token: str,
     desktop_channel: bool = false,
     embedded_dir: str = "",

@@ -65,6 +65,7 @@ priv struct Pages {
     priv node_marks: Map<u64,NodePage> = Map.new(),
     // Answers of other machines on their way to a window.
     priv node_replies: Map<u64,NodeReply> = Map.new(),
+    priv via: ViaWork = ViaWork {},
     priv tracker: Option<TrackerOwner> = .Some(TrackerOwner {}),
     priv linear_events: Vec<str> = [],
     priv card_job: Option<CardJob> = .None,
@@ -228,6 +229,7 @@ priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO, SherpaCancella
 priv fn Pages.clear(mut p: Pages, id: u64) {
     let _ = p.forward_conns.remove(id)
     let _ = p.node_replies.remove(id)
+    let _ = p.via.carried.remove(id)
     let _ = p.node_marks.remove(id)
     let _ = p.published.remove(id)
     let _ = p.streams.remove(id)
@@ -274,6 +276,7 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
         .OpenedHead { conn, meta, status, headers, head_only, minor, has_body } => {
             let id = conn.raw()
             let _ = p.forward_conns.remove(id)
+            via_answered(mut p,id,status.to_u64(),machine_time())
             if p.compacting.remove(id) is .Some(session) { p.quiet.close(session, true, status) }
             let kind = headers.get("content-type") ?? ""
             if !kind.starts_with("text/event-stream") { let _ = p.places.streams.remove(id) }

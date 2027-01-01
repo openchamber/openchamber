@@ -150,13 +150,12 @@ priv fn origin_of(raw: str) -> str {
     "${if secure { "https" } else { "http" }}://${std.text.ascii_lower_str(url.host)}$port"
 }
 
-priv fn lan_origins(config: Access) -> Vec<str> needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
-    let network = config.desktop_lan || config.foreground_host == "0.0.0.0" || config.embedded_network
-    let one = config.foreground_host.clone()
-    let data = account_ask(config,"addresses",[])
+priv fn lan_origins(config: Access) -> Vec<str> needs { PushDisk } {
+    let network = config.desktop_lan || config.embedded_network || !(config.foreground_host.is_empty() || config.foreground_host == "127.0.0.1")
+    let data = relay_call(-1,"machine-addresses",.Null)
     let set = origin_of(field_text(data,"url"))
     if !set.is_empty() { return [set] }
-    if !network { return if one.is_empty() || one == "127.0.0.1" { [] } else { ["http://$one:${config.port}"] } }
+    if !network { return [] }
     let found: Vec<str> = []
     let rows = sync_get(data,"addresses")
     for i in 0..(if rows.is_array() { rows.len() } else { 0 }) {
@@ -182,7 +181,7 @@ priv fn account_origins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
 
 // The heartbeat carries these. A change asks for the next one at once.
 priv fn account_advertise(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { AccountGate, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    needs { AccountGate, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     let lan = lan_origins(config)
     let callbacks: Vec<str> = []
     for origin in account_origins(config,pages,lan) { if callbacks.len() < 8 { callbacks.push("$origin$ACCOUNT_CALLBACK_PATH") } }

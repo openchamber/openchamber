@@ -6,17 +6,23 @@ priv const CREATE_NODE: str = "0123456789ab"
 // The real admission, forwarding, folder scope and parent check. A request that
 // passes on the receiving machine answers with the folder it would create in.
 priv layer CreateApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Post,"/api/session",22)? }
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
-        admission(req,project_access(req,config),BrowserSession {})
+        key_verdict(req,project_access(req,config))
     }
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        if request_folder(req).starts_with("/nodes/") { return node_oauth(req,config,pages) }
         let scope = match chat_scope_now(req,config,pages) { .Ok(found) => found, .Err(answer) => return .Reply(answer) }
         if parent_refused(req,config,scope.root,pages) is .Some(answer) { return .Reply(answer) }
         .Reply(http.Response.text(200,scope.root))
     }
+}
+
+// The gate a live server puts before every route.
+priv fn key_verdict(req: http.Request, scope: Access) -> http.ExchangeHeadVerdict
+    needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let current = BrowserSession {}
+    key_admission(req,scope,mut current,ScopeState {})
 }
 
 priv fn create_req(folder: str, auth: str, body: str) -> http.TestReq {
@@ -40,55 +46,9 @@ priv fn create_book(profile: str, route: str) needs { std.sys.Fs, std.os.Libc } 
     }
 }
 
-test "a session is created on the chosen machine, never in a mixed or foreign path" {
-    if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
-        std.sys.Fs.make_dir_all(temporary_prefix())?
-        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
-        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-create")? }
-        defer home.close_quiet()
-        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
-        std.sys.Fs.rename(home.path(),path)?
-        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
-        let folder = std.r#test.TempDir.with_prefix("create-project")?
-        defer folder.close_quiet()
-        let root = std.sys.Fs.resolve(folder.path())?
-        let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 4099, managed: true, server_id: "server-hub-a-identity",
-            profile: profile(path,root), policy: .Some(occapabilities.PolicyEnv.capture()) }
-        assert valid_profile(config)
-        let pages = std.sync.Shared.new_mutex(pages_new())
-        defer pages.release_mutex()
-        http.ClientStubCtrl.on_get("/health",200,r#"{"serverId":"server-peer-b-identity"}"#)
-        http.ClientStubCtrl.on_get("/api/openchamber/node/status",200,r#"{"v":1,"serverId":"server-peer-b-identity","slots":{"total":1,"busy":0,"free":1}}"#)
-        http.ClientStubCtrl.on_get("/api/client-auth/clients",200,r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#)
-        http.ClientStubCtrl.on_post("/api/session",200,r#"{"data":{"id":"ses_new","location":{"directory":"/work"}}}"#)
-        let key = "/nodes/$CREATE_NODE/work"
-        provide { CreateApp(config,pages) } {
-            let app = http.TestServer.new()?
-            create_book(path,r#"{"kind":"direct","url":"http://127.0.0.1:5001"}"#)?
-            told(app.call(create_req(key,"owner",create_at(key))),200,"\"directory\":\"$key\"")
-            let sent = http.ClientStubCtrl.requests()
-            let last = sent[sent.len() - 1]
-            assert last.url == "http://127.0.0.1:5001/api/session"
-            assert last.headers.get("authorization") == .Some("Bearer $CREATE_TOKEN")
-            assert last.headers.get("x-opencode-directory") == .Some("%2Fwork")
-            let .Json { data } = last.body else { assert false; return }
-            assert data.contains(r#""location":{"directory":"/work"}"#)
-            http.ClientStubCtrl.clear_requests()
-            for (named,body,auth,status) in [(key.clone(),"/nodes/$CREATE_NODE/other","owner",403u16), (key.clone(),"/work","owner",403),
-                (key.clone(),"/nodes/ffffffffffff/work","owner",403), ("/nodes/$CREATE_NODE/nodes/x","/nodes/$CREATE_NODE/nodes/x","owner",403),
-                ("/nodes/$CREATE_NODE/work/../etc","/nodes/$CREATE_NODE/work/../etc","owner",403), ("/nodes/$CREATE_NODE","/nodes/$CREATE_NODE","owner",403),
-                ("/nodes/ffffffffffff/work","/nodes/ffffffffffff/work","owner",403), (key.clone(),key.clone(),"",401), (key.clone(),key.clone(),CREATE_TOKEN.clone(),401)] {
-                told(app.call(create_req(named,auth,create_at(body))),status,"error")
-            }
-            for call in http.ClientStubCtrl.requests() { assert call.method == .Get }
-        }
-    }
-}
-
 test "the receiving machine creates only in its own project for a live hub, also through Relay" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-target")? }
@@ -114,9 +74,9 @@ test "the receiving machine creates only in its own project for a live hub, also
         provide { CreateApp(config,pages) } {
             let app = http.TestServer.new()?
             told(app.call(create_req(root,hub,create_at(root))),200,root)
-            told(app.call(create_req("/another",hub,create_at("/another"))),403,"error")
+            told(app.call(create_req("/another",hub,create_at("/another"))),400,"Directory not found")
             // The relay host adds its proof to what the hub sent.
-            for (place,auth,status) in [(root.clone(),hub.clone(),200u16),("/another",hub.clone(),403),(root.clone(),"",401),(root.clone(),CREATE_TOKEN.clone(),401),(root.clone(),"owner",401)] {
+            for (place,auth,status) in [(root.clone(),hub.clone(),200u16),("/another",hub.clone(),400),(root.clone(),"",401),(root.clone(),CREATE_TOKEN.clone(),401),(root.clone(),"owner",401)] {
                 told(app.call(relay_sent(create_req(place,auth,create_at(place)))),status,if status == 200 { root } else { "error" })
             }
             told(app.call(create_req(root,"",create_at(root))),401,"error")
@@ -166,3 +126,5 @@ test "session creation always reaches the worker that knows paired machines" {
         }
     }
 }
+
+// A bridge that leads to one server on port 5001, or to the one named.

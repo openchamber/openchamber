@@ -902,6 +902,11 @@ priv fn forward_hub_catalog(method: http.Method, path: str) -> Option<occatalog.
     if key == "/api/provider" { return .Some(occatalog.View.Providers) }
     if key == "/api/model" { return .Some(occatalog.View.Models) }
     if key == "/api/model/default" { return .Some(occatalog.View.Default) }
+    let prefix = "/api/provider/"
+    if key.starts_with(prefix) && key.len() > prefix.len() && !key[prefix.len()..key.len()].contains("/") &&
+        key != "/api/provider/disabled" {
+        return .Some(occatalog.View.Provider)
+    }
     .None
 }
 

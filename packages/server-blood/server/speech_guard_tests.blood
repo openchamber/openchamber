@@ -153,7 +153,7 @@ test "a chat folder inside the profile does not open the voice engine folder" {
 
 test "a worktree inside the profile and a paired machine cannot save voice engine files" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { AccountGate, SpaceIO, ocuisecret.Native, tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let v = voice_case("fs-voice-tree")?
         defer cleanup_fixture(v.config.clone())
         let config = v.config.clone()

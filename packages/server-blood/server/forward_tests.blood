@@ -381,10 +381,11 @@ test "a hub sees only the shown provider and model fields with no invented secre
             match forward(req, forward_test_meta(), config.clone(), pages) {
                 .Reply(answer) => {
                     let body = std.text.from_utf8_lossy(answer.body.as_bytes())
-                    assert answer.status == 200 && body.contains(marker) && body.contains("\"location\":{\"directory\":\"/p\"}")
+                    if answer.status != 200 || !body.contains(marker) || !body.contains("\"location\":{\"directory\":\"/p\"}") { std.test.fail_msg("$target: ${answer.status} $body") }
+                    assert answer.status == 200 && body.contains("\"location\":{\"directory\":\"/p\"}")
                     assert !body.contains("SECRET") && !body.contains("settings") && !body.contains("headers")
                 },
-                _ => assert false,
+                _ => std.test.fail_msg("$target was sent on"),
             }
         }
         let head = forward_test_req("HEAD", "/api/provider/p", "Authorization: Bearer $hub\r\n", "", FORWARD)?

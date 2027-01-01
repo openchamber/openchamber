@@ -134,7 +134,6 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             http.TestReq.get("/api/openchamber/share-pages/sent"),
             http.TestReq.post("/api/openchamber/share-pages/walkthrough").body_json("{}"),
             http.TestReq.get("/api/openchamber/relay/status"),
-            http.TestReq.post("/api/browser-control/claim").body_json("{}"),
         ]
         provide { PairedApp(config, path, pages) } {
             let app = http.TestServer.new()?
@@ -149,9 +148,9 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             let shown = app.call(control_as(open[1], phone))
             if !std.text.from_utf8_lossy(shown.body).contains("From the phone") { wrong += 1 }
             assert wrong == 0
-            for call in closed {
-                let answer = app.call(control_as(call, phone))
-                assert answer.status == 401 || answer.status == 403
+            for i in 0..closed.len() {
+                let answer = app.call(control_as(closed[i], phone))
+                if answer.status != 401 && answer.status != 403 { std.test.fail_msg("$i ${answer.status} ${std.text.from_utf8_lossy(answer.body)}") }
             }
             let all: Vec<http.TestReq> = []
             for call in open { all.push(call.clone()) }

@@ -269,6 +269,7 @@ priv struct PushSend {
     priv about: std.json.Value = .Null,
     priv content: std.json.Value = .Null,
     priv cleared: std.json.Value = .Null,
+    priv gate: Option<PushGate> = .None,
 }
 
 // Hands the sending over when senders run, so a silent service holds up no other notice.
@@ -281,24 +282,30 @@ priv fn push_later(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, item: Pus
 
 priv fn push_send(config: Access, item: PushSend, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
     needs { AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
-    if !push_later(queue,item) { push_sent(config,item) }
+    if !push_later(queue,item) { if push_rang(config,item) { if item.gate is .Some(gate) { push_marked(queue,gate) } } }
 }
 
-priv fn push_sent(config: Access, item: PushSend)
+priv fn push_marked(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, gate: PushGate) {
+    queue.with_mutex { mut q => q.agent.via.told.push(gate.clone()) }
+}
+
+// Whether at least one browser or phone took it.
+priv fn push_rang(config: Access, item: PushSend) -> bool
     needs { AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
-    push_told(config,item.messages)
+    let rang = push_told(config,item.messages)
     if !item.cleared.is_null() { account_push_clear(config,item.cleared) }
-    if item.content.is_null() { return }
+    if item.content.is_null() { return rang }
     let delivered = account_push(config,item.content,push_plan(item.about))
     let invalid = push_invalid(config)
     let dir = push_profile_lock(config)
-    if dir < 0 { return }
+    if dir < 0 { return rang }
+    let accounts = delivered.len() > 0
     let about = item.about.clone()
-    if delivered.len() > 0 { about = push_change(about,"accountBySession",account_by_session(config)) }
+    if accounts { about = push_change(about,"accountBySession",account_by_session(config)) }
     about = push_change(push_change(about,"part",.Str("phones")),"accountDelivered",delivered)
     let phones = push_messages(config,dir,push_load(dir),about,item.content) { id,_phone => !invalid.contains(id) }
     PushDisk.unlock(dir)
-    push_told(config,phones)
+    push_told(config,phones) || rang || accounts
 }
 
 priv const PUSH_SENDERS: u64 = 4
@@ -320,11 +327,11 @@ priv fn push_line_release(move line: PushLine) {
     sends.release()
 }
 
-priv fn push_sender(config: Access, line: PushLine)
+priv fn push_sender(config: Access, line: PushLine, told: PushGate -> ())
     needs { AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     loop {
         let item = line.sends.recv() ?? break
-        push_sent(config,item)
+        if push_rang(config,item) { if item.gate is .Some(gate) { told(gate) } }
         let _ = line.open.fetch_sub(1,.AcqRel)
     }
 }
@@ -352,26 +359,29 @@ priv fn push_finish(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, line: Pu
     }
 }
 
-priv fn push_told(config: Access, messages: Vec<PushMessage>) needs { PushDisk, PushWire, std.sys.Fs, occapabilities.Idna } {
-    if messages.is_empty() { return }
+priv fn push_told(config: Access, messages: Vec<PushMessage>) -> bool needs { PushDisk, PushWire, std.sys.Fs, occapabilities.Idna } {
+    if messages.is_empty() { return false }
+    let sent = false
     let results = push_wire(config,messages)
     let browsers = Set.new<str>()
     let phones = Set.new<str>()
     for i in 0..messages.len() {
         let result = results.at(i) ?? continue
-        if messages[i].relay is .Some(request) { let _ = android_response(request,200,push_get(result,"reply"),mut phones) }
+        if messages[i].relay is .Some(request) { if android_response(request,200,push_get(result,"reply"),mut phones) { sent = true } }
+        else if push_get(result,"code").as_u64() == .Some(1) { sent = true }
         else if push_get(result,"code").as_u64() == .Some(2) {
             if messages[i].phone { let _ = phones.insert(messages[i].address.clone()) } else { let _ = browsers.insert(messages[i].address.clone()) }
         }
     }
-    if browsers.len() == 0 && phones.len() == 0 { return }
+    if browsers.len() == 0 && phones.len() == 0 { return sent }
     let dir = push_profile_lock(config)
-    if dir < 0 { return }
+    if dir < 0 { return sent }
     defer PushDisk.unlock(dir)
     let doc = push_load(dir)
     let left = push_change(doc,"subscriptionsBySession",push_prune(push_get(doc,"subscriptionsBySession"),browsers,"endpoint"))
     left = push_change(left,"tokensBySession",push_prune(push_get(doc,"tokensBySession"),phones,"deviceToken"))
     let _ = push_put(dir,doc,left)
+    sent
 }
 
 priv fn push_wire(config: Access, messages: Vec<PushMessage>) -> std.json.Value needs { PushWire, std.sys.Fs, occapabilities.Idna } {

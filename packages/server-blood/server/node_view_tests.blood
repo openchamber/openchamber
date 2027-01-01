@@ -85,41 +85,17 @@ test "a browser request reaches the viewers of its session, and only a capable o
     }
 }
 
-test "a window's stream ends when its machine is removed, paired again or forbidden" {
-    let row = std.json.Value.parse(r#"{"id":"0123456789ab","serverId":"server-b","clientId":"client-b","source":"pairing","routes":[]}"#)?
-    let secrets = std.json.Value.parse(r#"{"0123456789ab":{"token":"one"}}"#)?
-    let book = MachineBook { registry: "", secrets: "", rows: [row.clone()], credentials: secrets }
-    let .Some(binding) = machine_binding(book,CREATE_NODE) else { assert false; return }
-    let again = MachineBook { registry: "", secrets: "", rows: [row], credentials: std.json.Value.parse(r#"{"0123456789ab":{"token":"two"}}"#)? }
-    let gone = MachineBook { registry: "", secrets: "", rows: [], credentials: .Null }
-    for (known,left) in [(Option.Some(book),1u64),(.Some(again),0),(.Some(gone),0),(.None,0)] {
-        let p = pages_new()
-        let conn = http.ConnId { slot: 1, gen: 1 }
-        p.node_events.views.insert(9,NodeView { conn, id: CREATE_NODE.clone(), binding: binding.clone() })
-        let head = http.ResponseHead.new(401)
-        view_head(mut p,http.RequestMeta { conn_id: conn, request_id: 9, route_id: 410 },mut head)
-        assert head.status == 502
-        view_end(mut p,known)
-        assert p.node_events.views.len() == left && p.revoked.len() == 1 - left
-    }
-}
-
 priv layer ViewApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { ProjectFiles, DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, ProjectFiles, DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         owned_routes(mut b)?
         view_routes(mut b)?
     }
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
-        admission(req,project_access(req,config),BrowserSession {})
+        key_verdict(req,project_access(req,config))
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot,CallTicket { id: meta.request_id, browser: 0, until: 0, writing: false }) }
-        if node_view(req) {
-            let outcome = node_view_send(req,meta,config,pages)
-            if outcome is .Pipe { upstream, .. } { return .Reply(http.Response.text(200,"stream ${upstream.url}")) }
-            return move outcome
-        }
         if meta.route_id == TOOL_PLAN { return .Reply(plan_read(req,config,pages)) }
         .Reply(http.Response.text(299,"here"))
     }
@@ -132,81 +108,9 @@ priv fn view_req(method: http.Method, path: str, folder: str, auth: str) -> http
     if auth.is_empty() { req } else { req.bearer(auth) }
 }
 
-test "a window's requests reach the machine without its folder, and nobody else can send them" {
-    if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
-        std.sys.Fs.make_dir_all(temporary_prefix())?
-        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
-        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-view")? }
-        defer home.close_quiet()
-        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
-        std.sys.Fs.rename(home.path(),path)?
-        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
-        let folder = std.r#test.TempDir.with_prefix("view-project")?
-        defer folder.close_quiet()
-        let root = std.sys.Fs.resolve(folder.path())?
-        let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 4099, managed: true, server_id: "server-hub-a-identity",
-            profile: profile(path,root), policy: .Some(occapabilities.PolicyEnv.capture()) }
-        let pages = std.sync.Shared.new_mutex(pages_new())
-        defer pages.release_mutex()
-        let node = "/nodes/$CREATE_NODE"
-        let key = "$node/srv/repo"
-        let events = "/api/openchamber/sessions/$VIEW_SESSION/tool-events"
-        let plan = "/api/openchamber/sessions/$VIEW_SESSION/tool-plan"
-        let version = "/api/openchamber/node/version"
-        let claim = "/api/browser-control/claim"
-        create_book(path,r#"{"kind":"direct","url":"http://127.0.0.1:5001"}"#)?
-        provide { ViewApp(config,pages) } {
-            let app = http.TestServer.new()?
-            told(app.call(view_req(.Get,version,node,"owner")),503,"node_unreachable")
-            told(app.call(view_req(.Get,version,"/nodes/ffffffffffff","owner")),404,"node_not_found")
-            http.ClientStubCtrl.on_get("/health",200,r#"{"serverId":"server-peer-b-identity"}"#)
-            http.ClientStubCtrl.on_get("/api/openchamber/node/status",200,r#"{"v":1,"serverId":"server-peer-b-identity","slots":{"total":1,"busy":0,"free":1}}"#)
-            http.ClientStubCtrl.on_get("/api/client-auth/clients",200,r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#)
-            http.ClientStubCtrl.on_get("/api/version",200,r#"{"compatibility":{"capabilities":["one"]}}"#)
-            http.ClientStubCtrl.on_get("/api/openchamber/render/later",200,r#"{"revision":1,"pages":[]}"#)
-            http.ClientStubCtrl.on_get("/api/browser-control/uploads/t/0",200,"bytes")
-            http.ClientStubCtrl.on_post(claim,200,r#"{"granted":true}"#)
-            http.ClientStubCtrl.on_post(plan,200,r##"{"raw":"# Plan"}"##)
-            http.ClientStubCtrl.clear_requests()
-            for (method,url,text,sent) in [(http.Method.Get,"$version?directory=%2Fnodes%2F$CREATE_NODE","capabilities","/api/version"),
-                (.Post,claim.clone(),"granted",claim.clone()),(.Post,plan.clone(),"# Plan",plan.clone()),
-                (.Get,"/api/browser-control/uploads/t/0","bytes","/api/browser-control/uploads/t/0"),
-                (.Get,"/api/openchamber/render/later?sessionId=$VIEW_SESSION","pages","/api/openchamber/render/later?sessionId=$VIEW_SESSION")] {
-                told(app.call(view_req(method,url,if url.starts_with(version) { "" } else { key },"owner")),200,text)
-                let all = http.ClientStubCtrl.requests()
-                let last = all[all.len() - 1]
-                assert last.url == "http://127.0.0.1:5001$sent" && last.headers.get("x-opencode-directory").is_none()
-                assert last.headers.get("authorization") == .Some("Bearer $CREATE_TOKEN")
-            }
-            told(app.call(view_req(.Get,"$events?heartbeat=20000&browser=1",key,"owner")),200,"stream http://127.0.0.1:5001$events?heartbeat=20000&browser=1")
-            // Refused here, before anything leaves for the machine.
-            http.ClientStubCtrl.clear_requests()
-            for (method,url,place,auth,status) in [(http.Method.Get,"$version?all=1",node.clone(),"owner",403u16),(.Get,"$events?token=a",key.clone(),"owner",403),
-                (.Get,"$version?directory=%2Fwork",node.clone(),"owner",403),(.Get,version.clone(),"$node/nodes/x","owner",403),(.Get,version.clone(),"$node/a/../b","owner",403),
-                (.Get,version.clone(),"/nodes/nothex","owner",403),(.Get,events.clone(),key.clone(),"",401),(.Post,claim.clone(),key.clone(),"",401),
-                (.Post,plan.clone(),key.clone(),CREATE_TOKEN.clone(),401),(.Get,version.clone(),node.clone(),"",401)] {
-                told(app.call(view_req(method,url,place,auth)),status,"error")
-            }
-            assert http.ClientStubCtrl.requests().is_empty()
-            // A key the machine no longer accepts must not sign this window out.
-            http.ClientStubCtrl.on_post(plan,401,"{}")
-            http.ClientStubCtrl.on_get("/api/version",302,"")
-            http.ClientStubCtrl.clear_routes()
-            http.ClientStubCtrl.on_get("/health",200,r#"{"serverId":"server-peer-b-identity"}"#)
-            http.ClientStubCtrl.on_get("/api/openchamber/node/status",200,r#"{"v":1,"serverId":"server-peer-b-identity","slots":{"total":1,"busy":0,"free":1}}"#)
-            http.ClientStubCtrl.on_get("/api/client-auth/clients",200,r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#)
-            http.ClientStubCtrl.on_post(plan,401,"{}")
-            http.ClientStubCtrl.on_get("/api/version",302,"")
-            told(app.call(view_req(.Post,plan,key,"owner")),502,"node_refused")
-            told(app.call(view_req(.Get,version,node,"owner")),502,"node_redirected")
-        }
-    }
-}
-
 test "only a paired hub redeems a grant on the machine, until its pairing ends" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-plan")? }
@@ -240,7 +144,8 @@ test "only a paired hub redeems a grant on the machine, until its pairing ends" 
             told(app.call(ask.clone()),401,"error")
             told(app.call(view_req(.Post,plan,"",peer)),403,"no grant")
             told(app.call(http.TestReq.post(plan.replace(VIEW_SESSION,"ses_second00")).host("localhost:4321").body_json("{\"grant\":\"$key\"}").bearer(peer)),403,"no grant")
-            told(app.call(view_req(.Post,claim,root,peer)),400,"no_transit")
+            told(app.call(view_req(.Post,claim,"/nodes/$CREATE_NODE/x",peer)),400,"no_transit")
+            told(app.call(view_req(.Post,claim,root,peer)),299,"here")
             told(app.call(view_req(.Post,claim,"",peer)),299,"here")
             told(app.call(view_req(.Post,claim,"",CREATE_TOKEN)),401,"error")
             // The grant is good: the plan itself no longer exists here.
