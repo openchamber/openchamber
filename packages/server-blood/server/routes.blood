@@ -348,7 +348,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/link", 1900, .Worker { max_bytes: .Some(8192) })?
         b.add_with_plan(http.Method.Post, "/api/client-auth/clients/hub-exchange", 1901, .Worker { max_bytes: .Some(8192) })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/nodes", 1902, .Worker { max_bytes: .Some(65536) })?
-        b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/{id}/retry", 1903, read)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/{id}/retry", 1903, .Worker { max_bytes: .Some(65536) })?
         b.add_with_plan(http.Method.Delete, "/api/openchamber/nodes/{id}", 1904, read)?
         node_guest_routes(mut b)?
         b.add_with_plan(http.Method.Put, "/api/openchamber/nodes/{id}/satellite", 2140, .Worker { max_bytes: .Some(65536) })?
@@ -370,8 +370,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             http.RoutePolicy { max_body: .Some(12582912), body_plan: .Worker { max_bytes: .Some(12582912) } })?
         b.add(http.Method.Post, "/api/openchamber/node/projects/files/copy", 2672,
             http.RoutePolicy { max_body: .Some(12582912), body_plan: .Worker { max_bytes: .Some(12582912) } })?
-        b.add_with_plan(http.Method.Post, "/api/openchamber/node/projects/register", 1926, .Worker { max_bytes: .Some(4096) })?
-        b.add_with_plan(http.Method.Post, "/api/openchamber/node/projects/clone", 1927, .Worker { max_bytes: .Some(12288) })?
+        b.add(http.Method.Post, "/api/openchamber/node/projects/register", 1926,
+            http.RoutePolicy { max_body: .Some(16777216), body_plan: .Worker { max_bytes: .Some(16777216) } })?
         b.add_with_plan(http.Method.Get, "/api/openchamber/nodes/{id}/sessions/{sessionId}/move", 1940, read)?
         b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/{id}/sessions/{sessionId}/move", 1941, .Worker { max_bytes: .Some(8192) })?
         b.add(http.Method.Post, "/api/openchamber/node/session-move/v3", 1942,
@@ -828,6 +828,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
 
     fn intercept(meta: http.RequestMeta, req: http.Request) -> http.Intercept {
         if meta.route_id == NODE_PREVIEW { return node_preview_intercept(meta,req,config,session,pages) }
+        if node_dispatched(req) { return .Pass }
         if !config.place_enabled && !config.local_spaces && !upload_route(meta.route_id) { return .Pass }
         let scope = config.clone()
         desktop_refresh(mut scope,pages)
@@ -923,19 +924,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             key = if scope_state.scope is .Local { url_pass(req, config, mut current) } else { .None }
             current.keyed = key
             current.tunnel = scope_state.tunnel_session
-            let first = admission(req, scope, current, false, scope_state)
-            // The old server had one gate for every client key. The rules above name what only
-            // another machine may ask; the rest is open to it as to a paired device.
-            if machine_refused(first) && key_read(req.route_id, std.text.from_utf8_slice(req.path()) ?? "") && !machine_transit(req) && hub(req, scope).is_some() {
-                current.machine = true
-                first = admission(req, scope, current, false, scope_state)
-                current.machine = false
-            }
-            // Whatever rule turned it away, the old server named the real reason.
-            // And it never let a machine name a third one, whatever the address does with the folder.
-            let passes = if first is .Reply(answer) { (answer.status == 401 || answer.status == 403) && answer.header("x-oc-frame").is_none() } else { true }
-            if passes && req.method() != .Options &&
-                key_read(req.route_id, std.text.from_utf8_slice(req.path()) ?? "") && machine_transit(req) && hub(req, scope).is_some() { first = .Reply(settings_plain(transit(), trust_route(req.route_id))) }
+            let first = key_admission(req, scope, mut current, scope_state)
             let settled = account_settling(req, scope, move first)
             let answer = match move settled {
                 http.ExchangeHeadVerdict.Reply(response) => {
@@ -966,10 +955,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             }
             if !surplus.is_empty() { let _ = fields.remove(surplus) }
             let grant = session.with { mut current => browser_grant(fields, current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832, started) }
-            if grant.is_none() && key.is_none() && (_meta.route_id == 9 || _meta.route_id == 442 || event_socket(_meta.route_id)) {
+            if grant.is_none() && key.is_none() {
                 if hub(req, scope) is .Some(peer) {
                     grant = session.with { mut current => .Some(remember_machine(peer.client_id.clone(), mut current)) }
-                } else if scope_state.tunnel_session {
+                } else if scope_state.tunnel_session && (_meta.route_id == 9 || _meta.route_id == 442 || event_socket(_meta.route_id)) {
                     grant = session.with { mut current => .Some(remember_visit(scope_state.tunnel_digest.clone(), scope_state.tunnel_until, mut current)) }
                 }
             }
@@ -1030,7 +1019,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if meta.route_id == 1760 { let _ = p.notice_streams.remove(meta.request_id) }
             if meta.route_id == 410 {
                 let _ = p.tool_streams.remove(meta.request_id)
-                let _ = p.node_events.views.remove(meta.request_id)
             }
             if meta.route_id == 2 || meta.route_id == 407 {
                 let _ = p.node_events.exports.remove(meta.request_id)
@@ -1053,7 +1041,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             p.calls.lookup(_meta.conn_id.slot) is .Some(ticket) && ticket.id == _meta.request_id && ticket.surplus == "authorization" }) {
             head.headers.set("x-oc-visitor", "1") ?? ()
         }
-        pages.with_mutex { mut p => view_head(mut p,_meta,mut head) }
         let status = head.status.to_u64()
         if status >= 400 && status < 600 {
             pages.with_mutex { mut p =>
@@ -1078,6 +1065,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if (_meta.route_id == 341 || _meta.route_id == 343 || (_meta.route_id == 1783 && (status < 300 || status == 416 || (head.headers.get("content-security-policy") ?? "").contains("sandbox")))) && head.headers.get("content-security-policy").is_some() {
             head.headers.set("access-control-allow-origin", "null") ?? ()
         }
+        // The answer of another machine keeps what that machine said about caching.
+        if head.headers.get("x-oc-machine").is_some() { return }
         if machine_action(_meta.route_id) {
             // A refusal before the hub helper keeps its plain response.
             if status != 401 { head.headers.set("cache-control", "no-store") ?? () }
@@ -1108,12 +1097,14 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         if node_event_request(req) {
             if request_folder(req).starts_with("/nodes/") { return node_event_subscribe(req,meta,config,pages) }
-            if node_event_own(req) && req.header("authorization") is .Some(auth) &&
+            // Another machine gets the events of this one only, asked for or not.
+            if req.header("authorization") is .Some(auth) &&
                 !local_client_token(auth,config,pages) && device_key(auth,config,relayed(req,config)).is_none() {
                 let peer = hub(req,config) ?? return .Reply(problem(401,"Authentication required"))
                 return node_event_export(req,meta,config,pages,peer.client_id)
             }
         }
+        if node_dispatched(req) && node_dispatch_now(req,meta,config,pages) is .Some(answer) { return move answer }
         if meta.route_id == 1800 {
             let scope = config.clone()
             desktop_refresh(mut scope,pages)
@@ -1177,7 +1168,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             let response = session.with { mut current =>
                 let fields = request_headers(req) ?? return problem(400, "Invalid headers")
                 if meta.route_id == 47 { return login(req, config, mut current, peer_text.clone()) }
-                if config.web_session && browser != 0 {
+                // Signing in with a passkey never asks who the caller was before.
+                if config.web_session && browser != 0 && meta.route_id != 204 && meta.route_id != 205 {
                     if !restore_browser(fields, config, mut current, false) { return problem(401, "Authentication required") }
                     let .Some(grant) = browser_grant(fields, current, false, std.sys.Clock.now()) else {
                         return problem(401, "Authentication required")

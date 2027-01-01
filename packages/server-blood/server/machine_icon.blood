@@ -151,7 +151,7 @@ priv fn machine_set_icon(config: Access, book: MachineBook, id: str, icon: str) 
     let peer = machine_probe(config,book,id,mut seen) ?? return .Some(failed)
     if !machine_current(config,book) { return .Some(problem(409,"Machine registry changed")) }
     let body = "{\"icon\":${std.json.encode(icon)}}"
-    let reply = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,MACHINE_ICON,.Some(body)) ?? return .Some(failed)
+    let reply = machine_request(peer,MACHINE_ICON,.Some(body)) ?? return .Some(failed)
     if reply.status != 200 || field_text(reply.data,"icon") != icon { return .Some(failed) }
     .None
 }

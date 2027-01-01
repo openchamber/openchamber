@@ -1,3 +1,4 @@
+import { machines } from './groups/machines.ts';
 import { settings } from './groups/settings.ts';
 import { signin, signinOpen } from './groups/signin.ts';
 import { roles } from './fixtures.ts';
@@ -12,8 +13,12 @@ export type Group = { name: string; sources: string[]; registry?: string; state:
   // Roles and frames this group exercises. Left out, settings keeps its first five roles and the plain frame.
   auths?: string[]; frames?: string[];
   // How to look at a state file, so that one setting has one name in every place.
-  view?: (file: string, content: Json) => Json };
-export const groups: Record<string, Group> = { settings, signin, 'signin-open': signinOpen };
+  view?: (file: string, content: Json) => Json;
+  // Extra state files and their content, seeded before every server starts.
+  seed?: (password: string) => Record<string, string>;
+  // Requests kept out of automatic sending, with the reason.
+  excluded?: string[] };
+export const groups: Record<string, Group> = { machines, settings, signin, 'signin-open': signinOpen };
 
 // What the search needs to know about one group, prepared once by prepare.ts.
 export type Catalog = { keys: string[]; values: Record<string, Json[]>; bodies: Record<string, Json[]>; schemas: number; background: string[]; ignored: Record<string, number[]>; baseline: Record<string, string> };

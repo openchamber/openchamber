@@ -87,9 +87,8 @@ func projectTransfer(dir int, in relayFrame) ([]byte, error) {
 	var request struct {
 		Dev, Inode                uint64
 		Origin, Directory, Sealed string
-		Files, To                 []string
+		Files, To, Excluded       []string
 		Nested                    bool
-		Folders                   []projectSubfolder
 		Proof                     projectProof
 	}
 	if in.Op == "project-write" {
@@ -118,7 +117,26 @@ func projectTransfer(dir int, in relayFrame) ([]byte, error) {
 		}
 		return json.Marshal(request.Proof.Encryption)
 	}
-	if in.Op == "project-origin" || in.Op == "project-seal" || in.Op == "project-candidates" || in.Op == "project-check" {
+	if in.Op == "project-take" {
+		plain, taken, err := projectTake(in.Path, request.Directory, request.Files, request.Excluded)
+		if err != nil {
+			return nil, err
+		}
+		if taken != nil {
+			return json.Marshal(taken)
+		}
+		defer clear(plain)
+		recipient, err := request.Proof.verify(in.ServerID)
+		if err != nil {
+			return nil, err
+		}
+		sealed, err := projectSeal(recipient, plain, aad)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]string{"sealed": sealed})
+	}
+	if in.Op == "project-origin" || in.Op == "project-seal" || in.Op == "project-check" {
 		open := openProject
 		if request.Nested {
 			open = openSource
@@ -128,9 +146,6 @@ func projectTransfer(dir int, in relayFrame) ([]byte, error) {
 			return nil, err
 		}
 		defer repo.close()
-		if in.Op == "project-candidates" {
-			return repo.candidates()
-		}
 		if in.Op == "project-origin" && request.Nested {
 			return json.Marshal(map[string]string{"url": repo.url, "remote": repo.remote, "prefix": strings.TrimSuffix(repo.prefix, "/")})
 		}
@@ -172,20 +187,14 @@ func projectTransfer(dir int, in relayFrame) ([]byte, error) {
 		proof.Signature = result["sig"]
 		return json.Marshal(proof)
 	}
-	if in.Op != "project-copy" {
+	if in.Op != "project-unseal" {
 		return nil, badPush
 	}
 	plain, err := projectOpen(key, request.Sealed, aad)
-	if err != nil {
-		return nil, err
+	if err != nil || !json.Valid(plain) {
+		return nil, badPush
 	}
-	defer clear(plain)
-	repo, err := openProject(in.Path, request.Dev, request.Inode)
-	if err != nil {
-		return nil, err
-	}
-	defer repo.close()
-	return repo.receive(plain, request.Folders)
+	return plain, nil
 }
 
 func projectSeal(recipient *ecdh.PublicKey, plain, aad []byte) (string, error) {

@@ -46,7 +46,7 @@ priv fn provision_admit(req: http.Request, fields: http.ClientHeaders, config: A
     let known = (!relayed(req, config) && authorized(fields, config.token)) || browser_authorized(fields, session, false)
     let peer = !known && hub(req, config).is_some()
     if session.keyed.is_some() || (!known && !peer) { return .Some(.Reply(problem(401, "Authentication required"))) }
-    if directory_present(req) { return .Some(.Reply(transit())) }
+    if peer && machine_transit(req) { return .Some(.Reply(transit())) }
     if req.route_id == 2664 {
         if !peer { return .Some(.Reply(claim_hub_only())) }
     } else if peer {
@@ -113,7 +113,7 @@ priv fn claim_request(req: http.Request, config: Access, pages: std.sync.Shared<
 
 /// One request to a machine with the hub's key for it. The route that answered
 /// last is used again until the registry changes.
-priv fn provision_call(config: Access, id: str, mut held: Option<(str, MachinePeer)>, method: str, path: str, body: str, wait: u64)
+priv fn provision_call(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, mut held: Option<(str, MachinePeer)>, method: str, path: str, body: str, wait: u64)
     -> Option<MachineAnswer>
     needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let book = machine_book(config)?
@@ -121,12 +121,11 @@ priv fn provision_call(config: Access, id: str, mut held: Option<(str, MachinePe
     let kept = if held is .Some((key, _)) { key == binding } else { false }
     if !kept {
         held = .None
-        held = .Some((binding, verified_machine(config, id)?))
+        held = .Some((binding, verified_machine(config,pages,id)?))
     }
     let .Some((_, peer)) = held else { return .None }
-    if peer.port != 0 && !machine_answers(peer.port, peer.server_id) { held = .None; return .None }
     let sent: Option<str> = if method == "POST" { .Some(if body.is_empty() { "{}" } else { body.clone() }) } else { .None }
-    let answer = machine_deliver(config, peer.port, peer.relay, peer.server_id, peer.token, path, sent, method == "DELETE", false, "", wait)
+    let answer = machine_request(peer, path, sent, method == "DELETE", false, "", wait)
     if answer.is_none() { held = .None }
     move answer
 }
@@ -203,7 +202,7 @@ priv fn claim_sweep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         ask.push("accountId", .Str(account.clone()))
         ask.push("nonce", .Str(nonce.clone()))
         let held: Option<(str, MachinePeer)> = .None
-        let reply = provision_call(config, field_text(row, "id"), mut held, "POST", CLAIM_PATH, ask.finish().encode(), 15000) ?? continue
+        let reply = provision_call(config, pages, field_text(row, "id"), mut held, "POST", CLAIM_PATH, ask.finish().encode(), 15000) ?? continue
         if reply.status != 200 { continue }
         let args = std.json.object()
         args.push("account", .Str(account.clone()))
@@ -252,7 +251,7 @@ priv layer ProvisionPeer(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let held: std.sync.Mutex<Option<(str, MachinePeer)>> = std.sync.Mutex.new(.None)
     fn call(method: str, path: str, body: str) -> Option<MachineAnswer> {
-        held.with { mut peer => provision_call(config, node, mut peer, method, path, body, PROVISION_WAIT) }
+        held.with { mut peer => provision_call(config, pages, node, mut peer, method, path, body, PROVISION_WAIT) }
     }
     fn later(path: str) { let _ = tickets.try_send("$node $path") }
     fn cancelled() -> bool {
@@ -274,10 +273,10 @@ priv layer ProvisionPeer(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     fn now() -> u64 { machine_time() }
 }
 
-priv fn provision_take_back(config: Access, node: str, paths: Vec<str>, wait: u64)
+priv fn provision_take_back(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, node: str, paths: Vec<str>, wait: u64)
     needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let held: Option<(str, MachinePeer)> = .None
-    for path in paths { let _ = provision_call(config, node, mut held, "DELETE", path, "", wait) }
+    for path in paths { let _ = provision_call(config, pages, node, mut held, "DELETE", path, "", wait) }
 }
 
 priv fn provision_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>, tickets: std.sync.Channel<str>)
@@ -296,7 +295,7 @@ priv fn provision_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
         if ticket.contains(" ") {
             // The machine syncs on its own after this. Nobody reads the answer.
             let held: Option<(str, MachinePeer)> = .None
-            let _ = provision_call(config, ticket[0..12].clone(), mut held, "POST", ticket[13..ticket.len()].clone(), "", PROVISION_WAIT)
+            let _ = provision_call(config, pages, ticket[0..12].clone(), mut held, "POST", ticket[13..ticket.len()].clone(), "", PROVISION_WAIT)
             continue
         }
         let undo: Vec<str> = []
@@ -307,12 +306,12 @@ priv fn provision_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
             .Some(move run)
         }
         // A new run may already wait behind a cancelled one.
-        provision_take_back(config, ticket, undo, PROVISION_WAIT)
+        provision_take_back(config, pages, ticket, undo, PROVISION_WAIT)
         if taken is .Some(found) && found.job.state == "running" {
             let run = found.clone()
             provide { ProvisionPeer(config, pages, turn, tickets, ticket, run.id) } { provision_step(mut run) }
             let left = pages.with_mutex { mut p => provision_keep(mut p.provision, ticket, run) }
-            provision_take_back(config, ticket, left, PROVISION_WAIT)
+            provision_take_back(config, pages, ticket, left, PROVISION_WAIT)
         }
         pages.with_mutex { mut p => let _ = p.provision.busy.remove(ticket) }
     }
@@ -357,5 +356,5 @@ priv fn provision_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
     pages.with_mutex { mut p =>
         p.provision.runs.for_each { node, run => if run.job.state == "running" { left.push((node.clone(), provision_undo(run))) } }
     }
-    for (node, paths) in left { provision_take_back(config, node, paths, 1500) }
+    for (node, paths) in left { provision_take_back(config, pages, node, paths, 1500) }
 }

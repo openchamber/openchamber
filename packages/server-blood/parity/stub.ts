@@ -55,7 +55,8 @@ export type Sent = {
 
 export type Scene = Record<string, { status?: number; body?: unknown; json?: unknown; wait?: number; events?: unknown[]; headers?: Record<string, string> } | undefined>;
 
-export function startStub() {
+// `more` answers reads of this stand beside the common ones.
+export function startStub(more: Record<string, unknown> = {}) {
   const log: Sent[] = [];
   // Answers of the running scene, "GET /api/credential" to what it says.
   let scene: Scene = {};
@@ -182,7 +183,7 @@ export function startStub() {
         return new Response(connected, { headers: { 'content-type': 'text/event-stream' } });
       }
 
-      const answer = answers[url.pathname];
+      const answer = more[url.pathname] ?? answers[url.pathname];
       if (answer !== undefined && request.method === 'GET') return finish(json(answer));
       if (request.method === 'GET') return finish(json({ location, data: [] }));
 

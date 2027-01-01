@@ -306,6 +306,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     desktop_change(mut e.desk,field_text(payload,"type"))
     pages.with_mutex { mut p => output_heard(mut p.heard,payload,machine_time()) }
     pages.with_mutex { mut p => search_event(mut p.indexing, accepted.directory, payload) }
+    pages.with_mutex { mut p => node_event_publish(mut p,payload) }
     pages.with_mutex { mut p => action_event(mut p, payload) }
     let happened = field_text(payload, "type")
     if happened.starts_with("session.execution.") || happened == "session.deleted" || happened == "session.moved" {
@@ -348,9 +349,6 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     if admission.settled is .Some(end) { lead_sleep_settled(pages, queue, end) }
     if !admission.forward { return }
     let .Some(delivery) = e.hub.accept(.Host, block, placement) else { return }
-    if delivery.audience == config.root {
-        pages.with_mutex { mut p => node_event_publish(mut p,config.root,payload) }
-    }
     let heard = observe_event(pages, payload)
     pages.with_mutex { mut p => goal_observe(mut p,payload) }
     // The folder of the chat, whichever project it is in.

@@ -6,8 +6,6 @@ import "C"
 import (
 	"context"
 	"encoding/json"
-	"net"
-	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -488,8 +486,6 @@ type browserCall struct {
 func browserExchange(q browserCall) any {
 	setLoginProxy(q.Proxy)
 	switch q.Op {
-	case "addresses":
-		return map[string]any{"url": browserLanURL(), "addresses": browserAddresses()}
 	case "callbacks":
 		next := slices.Clone(q.Callbacks)
 		if old := browserCallbacks.Swap(&next); old == nil && len(next) != 0 || old != nil && !slices.Equal(*old, next) {
@@ -565,33 +561,6 @@ func browserExchange(q browserCall) any {
 		})
 	}
 	return nil
-}
-
-// The IPv4 addresses of this machine that another device could use.
-func browserAddresses() []string {
-	found := []string{}
-	rows, err := net.InterfaceAddrs()
-	if err != nil {
-		return found
-	}
-	for _, row := range rows {
-		if network, ok := row.(*net.IPNet); ok {
-			if ip := network.IP.To4(); ip != nil && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() {
-				found = append(found, ip.String())
-			}
-		}
-	}
-	return found
-}
-
-// An address the owner set, such as the host's one for a container.
-func browserLanURL() string {
-	raw := strings.TrimSpace(os.Getenv("OPENCHAMBER_LAN_URL"))
-	u, err := url.Parse(raw)
-	if raw == "" || err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
-		return ""
-	}
-	return u.Scheme + "://" + u.Host
 }
 
 // The caller holds loginMu.

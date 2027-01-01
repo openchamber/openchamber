@@ -133,6 +133,17 @@ priv fn notice_parts(content: std.json.Value) -> str {
 
 priv fn notice_reply(config: Access, session: str, message: str) -> str needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     let .Some(page) = queue_read(config,"/api/session/$session/message?limit=5",3000) else { return "" }
+    notice_reply_of(page,message)
+}
+
+// What a notice says about a session of another machine.
+priv struct NoticeAway {
+    priv reply: str,
+    priv project: str = "",
+    priv machine: str = "",
+}
+
+priv fn notice_reply_of(page: std.json.Value, message: str) -> str {
     let rows = if page.is_array() { page } else { push_get(page,"data") }
     let stopped = std.json.Value.Null
     for i in 0..rows.len() {
@@ -151,7 +162,7 @@ priv fn notice_template(templates: std.json.Value, kind: str, title: str, messag
     (if plain_trim(own_title).is_empty() { title.clone() } else { own_title }, if plain_trim(own_message).is_empty() { message.clone() } else { own_message })
 }
 
-priv fn notice_compose(config: Access, event: NoticeEvent, session: std.json.Value, settings: std.json.Value, owner: str) -> PushNotice
+priv fn notice_compose(config: Access, event: NoticeEvent, session: std.json.Value, settings: std.json.Value, owner: str, away: Option<NoticeAway> = .None) -> PushNotice
     needs { http.Client, std.sys.Fs, std.os.Libc, ocrepo.Native } {
     let texts = notice_texts(notice_locale(push_text(settings,"locale")))
     let templates = push_get(settings,"notificationTemplates")
@@ -196,7 +207,7 @@ priv fn notice_compose(config: Access, event: NoticeEvent, session: std.json.Val
     let (head,text) = notice_template(templates,key,default_title,preset)
     let last = if !turn { if event.kind == "permission" { body.clone() } else if event.text.is_empty() { event.header.clone() } else { event.text.clone() } }
         else {
-            let raw = if event.text.is_empty() { notice_reply(config,event.session,event.step.id) } else { event.text.clone() }
+            let raw = if event.text.is_empty() { if away is .Some(far) { far.reply.clone() } else { notice_reply(config,event.session,event.step.id) } } else { event.text.clone() }
             let limit = push_get(settings,"maxLastMessageLength").as_f64() ?? 250.0
             notice_short(plain_text(raw),if limit <= 0.0 { 250 } else if limit >= 1000.0 { 1000 } else { limit.to_u64() })
         }
@@ -206,9 +217,12 @@ priv fn notice_compose(config: Access, event: NoticeEvent, session: std.json.Val
     values.insert("agent_name",notice_agent(step))
     values.insert("model_name",if step.model.is_empty() { "Assistant" } else { notice_words(step.model,"-_") })
     values.insert("session_id",if work_id(event.session) { event.session.clone() } else { "" })
-    values.insert("worktree",config.root.clone())
-    if "$head$text".contains("{project_name}") { values.insert("project_name",notice_project(config,settings)) }
-    if "$head$text".contains("{branch}") { values.insert("branch",notice_branch(config)) }
+    if away is .Some(far) {
+        values.insert("project_name",far.project.clone())
+        values.insert("machine_name",far.machine.clone())
+    } else { values.insert("worktree",config.root.clone()) }
+    if away.is_none() && "$head$text".contains("{project_name}") { values.insert("project_name",notice_project(config,settings)) }
+    if away.is_none() && "$head$text".contains("{branch}") { values.insert("branch",notice_branch(config)) }
     let shown = notice_fill(head,values)
     if !shown.is_empty() { title = shown }
     let told = notice_fill(text,values)

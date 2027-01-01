@@ -1,0 +1,349 @@
+namespace server
+
+// Adding a machine: with a pairing link, its password, over SSH, through a
+// window of the desktop app, or with a grant of the account.
+
+priv const ENROLL_MS: u64 = 15000
+priv const ENROLL_UNREACHED: str = "No route to this machine answered"
+
+priv enum MachineKey { Pairing(str,str), Password(str), Device(str), Grant(std.json.Value) }
+
+priv struct MachineNew {
+    name: str,
+    server: str,
+    source: str,
+    port: u16,
+    route: std.json.Value,
+    routes: Vec<std.json.Value>,
+    client: str,
+    token: str,
+    // Null when the machine is too old to have a status.
+    status: std.json.Value,
+    last: std.json.Value,
+    file_key: std.json.Value = .Null,
+}
+
+// A round of the desktop app has no window behind it that could close.
+priv fn enroll_live(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: Option<http.RequestMeta>) -> bool needs { std.sys.Clock } {
+    let .Some(request) = meta else { return true }
+    call_live(pages,request)
+}
+
+// A dead address, or another server on it, does not end the search.
+priv fn enroll_next(code: str) -> bool {
+    code == "node_unreachable" || code == "not_openchamber" || code == "https_required" || code == "server_mismatch" || code == "ssh_not_connected"
+}
+
+priv fn machine_left(until: u64) -> Option<u64> needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now >= until { return .None }
+    .Some((until - now) / 1000000 + 1)
+}
+
+priv fn machine_prepare(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return false }
+    let root = std.os.DirFd.open_dir_nofollow(config.profile.path) ?? return false
+    defer root.close_quiet()
+    root.mkdir_at_bytes(std.bytes.of_str("nodes"), 0o700) catch { std.os.Errno { code } => { if code != std.os.EEXIST { return false } } }
+    let dir = root.open_dir_at_nofollow("nodes") ?? return false
+    defer dir.close_quiet()
+    for (name, initial) in [("nodes.json", r#"{"version":1,"nodes":[]}"#), ("credentials.json", "{}")] {
+        let raw = result_raw(dir, name) ?? return false
+        if raw.is_empty() && !checkpoint(dir, config, name, "", initial) { return false }
+    }
+    true
+}
+
+priv fn enroll_client(reply: MachineSaid, token: str, fault: MachineFault) -> Result<(str,str),MachineFault> {
+    let client = queue_value(reply.data,"client")
+    let id = queue_value(client,"id").as_str() ?? return .Err(fault.clone())
+    let key = field_text(reply.data,token)
+    let kind = queue_value(client,"clientKind")
+    if client.get_view("clientKind").is_none() || (!kind.is_null() && kind.as_str().is_none()) || !key.starts_with("oc_client_") || !safe_id(key) { return .Err(fault.clone()) }
+    if kind.as_str() != .Some("hub") { return .Err(machine_fault("needs_update","That OpenChamber is too old to know hubs; update it first")) }
+    .Ok((id,key))
+}
+
+// Trades what the person gave for a key of this computer's own.
+priv fn enroll_obtain(config: Access, way: MachineWay, key: MachineKey, relay: bool) -> Result<(str,str),MachineFault>
+    needs { http.Client, std.sys.Fs } {
+    let label = server_label()
+    let hub = std.json.Value.Str(config.server_id.clone())
+    match key {
+        .Pairing(id,secret) => {
+            let body = squad_fields([("pairingId",.Str(id.clone())),("secret",.Str(secret.clone())),("clientKind",.Str("hub")),("hubServerId",hub),
+                ("clientLabel",.Str(label.clone())),("deviceName",.Str(label.clone())),("devicePlatform",.Str(match std.os.target() { .Windows => "win32", .MacOs => "darwin", _ => "linux" }))])
+            let reply = match machine_ask(way,"POST","/api/client-auth/pairing/redeem","","",body,ENROLL_MS) { .Ok(value) => value, .Err(fault) => return .Err(fault) }
+            if reply.status == 429 { return .Err(machine_fault("pairing_rate_limited","Too many pairing attempts on that machine; wait a minute and try again")) }
+            let refused = machine_fault("pairing_refused","The machine refused the link: it expired, was used already, or was not made for another OpenChamber")
+            if reply.status != 200 { return .Err(refused) }
+            enroll_client(reply,"clientToken",refused)
+        }
+        .Password(password) => {
+            let cookie = ""
+            if !password.is_empty() {
+                let login = match machine_ask(way,"POST","/auth/session","","",squad_fields([("password",.Str(password.clone()))]),ENROLL_MS) { .Ok(value) => value, .Err(fault) => return .Err(fault) }
+                if login.status == 403 { return .Err(machine_fault("password_refused_here","This address only accepts a pairing link; password login is off for public addresses")) }
+                if login.status == 200 { cookie = login.cookie.clone() }
+                if cookie.is_empty() { return .Err(machine_fault("wrong_password","The machine did not accept the password")) }
+            }
+            let body = squad_fields([("label",.Str(label)),("clientKind",.Str("hub")),("hubServerId",hub)])
+            let reply = match machine_ask(way,"POST","/api/client-auth/clients","",cookie,body,ENROLL_MS) { .Ok(value) => value, .Err(fault) => return .Err(fault) }
+            if reply.status == 401 { return .Err(machine_fault("password_required","This machine has a UI password; enter it to add the machine")) }
+            if reply.status == 403 { return .Err(machine_fault("refused_by_policy","The machine does not accept hubs")) }
+            let failed = machine_fault("enroll_failed","The machine did not issue a token (status ${reply.status})")
+            if reply.status != 201 { return .Err(failed) }
+            enroll_client(reply,"token",failed)
+        }
+        .Device(token) => {
+            let reply = match machine_ask(way,"POST","/api/client-auth/clients/hub-exchange",token,"",squad_fields([("hubServerId",hub),("label",.Str(label))]),ENROLL_MS) {
+                .Ok(value) => value, .Err(fault) => return .Err(fault),
+            }
+            if reply.status == 401 { return .Err(machine_fault("node_refused","The machine no longer accepts the token this computer was paired with; connect it again")) }
+            if reply.status == 403 {
+                let code = field_text(reply.data,"code")
+                if code == "account_access_revoked" { return .Err(machine_fault(code,"The machine revoked this computer's access")) }
+                if code == "hub_held_by_another_device" { return .Err(machine_fault(code,"Another device of yours already connected this computer as a machine there")) }
+                return .Err(machine_fault("refused_by_policy","The machine does not accept hubs"))
+            }
+            let old = machine_fault("needs_update","That OpenChamber is too old to show its sessions here; update it first")
+            if reply.status != 201 { return .Err(old) }
+            enroll_client(reply,"token",old)
+        }
+        .Grant(grant) => {
+            let body = squad_fields([("hubServerId",hub),("grant",.Str(field_text(grant,"grant"))),("proof",queue_value(grant,"proof")),
+                ("clientKind",.Str("hub")),("clientLabel",.Str(label)),("usesRelay",.Bool(relay))])
+            let reply = match machine_ask(way,"POST","/api/client-auth/account-grant/redeem","","",body,ENROLL_MS) { .Ok(value) => value, .Err(fault) => return .Err(fault) }
+            let refused = machine_fault(field_text(reply.data,"code"),"The machine refused the account connection",reply.status)
+            if reply.status != 200 { return .Err(refused) }
+            enroll_client(reply,"clientToken",refused)
+        }
+    }
+}
+
+priv fn enroll_over(config: Access, route: std.json.Value, way: MachineWay, key: MachineKey, source: str, label: str) -> Result<MachineNew,MachineFault>
+    needs { PushDisk, http.Client, std.sys.Fs } {
+    let (client,token) = match enroll_obtain(config,way,key,field_text(route,"kind") == "relay") { .Ok(value) => value, .Err(fault) => return .Err(fault) }
+    let reply = match machine_ask(way,"GET","/api/openchamber/node/status",token,"",.Null,ENROLL_MS) { .Ok(value) => value, .Err(fault) => return .Err(fault) }
+    let status = reply.data.clone()
+    if reply.status == 404 { status = .Null }
+    else if reply.status != 200 || !machine_status_valid(status) {
+        return .Err(machine_fault("node_refused","The machine refused the hub's token (status ${reply.status})"))
+    }
+    if !status.is_null() && field_text(status,"serverId") != way.server { return .Err(machine_fault("server_mismatch","A different OpenChamber answered the status request")) }
+    let name = if !status.is_null() { field_text(status,"name") } else if !label.is_empty() { label.clone() } else { machine_host(route) }
+    let made = MachineNew { name, server: way.server.clone(), source: source.clone(), port: way.port, route: route.clone(), routes: [route.clone()], client, token, status: status.clone(),
+        last: if status.is_null() { squad_fields([("version",.Str(way.version.clone())),("platform",.Str("")),("capabilities",machine_texts([]))]) } else { machine_last(status) } }
+    for i in 0..queue_value(status,"capabilities").len() {
+        if (queue_value(status,"capabilities").at(i) ?? .Null).as_str() != .Some("node.project-files.sealed.v1") { continue }
+        if machine_ask(way,"GET","/api/openchamber/node/projects/files/key",made.token,"",.Null,ENROLL_MS) is .Ok(proof) {
+            if proof.status != 200 { break }
+            made.file_key = relay_call(-1,"project-verify",squad_fields([("serverId",.Str(way.server.clone())),("body",squad_fields([("proof",proof.data.clone())]))]))
+            if !made.file_key.is_object() { return .Err(machine_key_changed(made.name)) }
+        }
+        break
+    }
+    .Ok(move made)
+}
+
+priv fn machine_key_changed(name: str) -> MachineFault {
+    machine_fault("machine_key_changed","$name presents a different key than when it was added. Add it again if it was reinstalled.")
+}
+
+// The name of a machine that cannot tell its own.
+priv fn machine_host(route: std.json.Value) -> str {
+    let kind = field_text(route,"kind")
+    if kind == "ssh" { return "127.0.0.1" }
+    if kind == "forward" { return "openchamber-ssh-forward" }
+    let url = http.parse_url(field_text(route,if kind == "relay" { "relayUrl" } else { "url" }).replace("wss://","https://").replace("ws://","http://")) ?? return "Machine"
+    url.host.clone()
+}
+
+// Tries the ways until one of them gives a key.
+priv fn enroll_verified(config: Access, routes: Vec<std.json.Value>, expected: Vec<str>, key: MachineKey, source: str, label: str) -> Result<MachineNew,MachineFault>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let left = routes.clone()
+    let last: Option<MachineFault> = .None
+    while !left.is_empty() {
+        let choice = machine_choose(config,left,expected,"",true,true)
+        let .Some(way) = choice.way else {
+            let next: Vec<std.json.Value> = []
+            for i in 0..left.len() { if !choice.failed.contains(i) { next.push(left[i].clone()) } }
+            let decisive: Option<MachineFault> = .None
+            for fault in choice.faults { if decisive.is_none() && !enroll_next(fault.code) { decisive = .Some(fault.clone()) } }
+            for fault in choice.faults { if decisive.is_none() && fault.code == "server_mismatch" { decisive = .Some(fault.clone()) } }
+            if decisive.is_some() { last = decisive.clone() }
+            else if last.is_none() && !choice.faults.is_empty() { last = .Some(choice.faults[choice.faults.len() - 1].clone()) }
+            let on = if decisive is .Some(fault) { enroll_next(fault.code) } else { true }
+            if next.is_empty() || next.len() == left.len() || !on { break }
+            left = next
+            continue
+        }
+        match enroll_over(config,left[way.index],way,key,source,label) {
+            .Ok(made) => {
+                let out = made.clone()
+                if field_text(made.route,"kind") == "relay" {
+                    for i in 0..left.len() {
+                        if field_text(left[i],"kind") == "direct" && !choice.failed.contains(i) { out.routes.push(left[i].clone()) }
+                    }
+                }
+                return .Ok(out)
+            }
+            .Err(fault) => {
+                if !enroll_next(fault.code) { return .Err(fault) }
+                last = .Some(fault.clone())
+                let next: Vec<std.json.Value> = []
+                for i in 0..left.len() { if i != way.index { next.push(left[i].clone()) } }
+                left = next
+            }
+        }
+    }
+    .Err(last ?? machine_fault("node_unreachable",ENROLL_UNREACHED))
+}
+
+priv fn enroll_direct(url: str) -> std.json.Value { squad_fields([("kind",.Str("direct")),("url",.Str(url.clone()))]) }
+
+priv fn enroll_expected(link: Invitation) -> Vec<str> { if link.server.is_empty() { link.relay_servers.clone() } else { [link.server.clone()] } }
+
+// The relay of the link stays as the second way to a machine on the same network.
+priv fn enroll_keep_relay(config: Access, mut made: MachineNew, link: Invitation) needs { occapabilities.Idna, std.sys.Fs } {
+    if field_text(made.route,"kind") == "relay" { return }
+    for relay in link.relays {
+        if field_text(relay,"serverId") == made.server && machine_relay_allowed(config,field_text(relay,"relayUrl")) { made.routes.push(relay.clone()); return }
+    }
+}
+
+priv fn enroll_pairing(config: Access, text: str) -> Result<MachineNew,MachineFault>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some(link) = invitation_read(config,text) else { return .Err(machine_fault("invalid_link","This is not a valid or current OpenChamber pairing link")) }
+    let routes: Vec<std.json.Value> = []
+    for url in link.direct { routes.push(enroll_direct(url)) }
+    for relay in link.relays { if machine_relay_allowed(config,field_text(relay,"relayUrl")) { routes.push(relay.clone()) } }
+    if routes.is_empty() {
+        if !link.relays.is_empty() { return .Err(machine_fault("relay_not_allowed","This link reaches the machine only through a relay your administrator does not allow")) }
+        return .Err(machine_fault("invalid_link","This link names no address or relay the hub can use"))
+    }
+    match enroll_verified(config,routes,enroll_expected(link),.Pairing(link.id.clone(),link.secret.clone()),"pairing",link.label) {
+        .Ok(made) => { let out = made.clone(); enroll_keep_relay(config,mut out,link); .Ok(out) }
+        .Err(fault) => .Err(fault),
+    }
+}
+
+// One way, without a second try.
+priv fn enroll_one(config: Access, route: std.json.Value, expected: Vec<str>, key: MachineKey, source: str) -> Result<MachineNew,MachineFault>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let choice = machine_choose(config,[route.clone()],expected,"",true,true)
+    let .Some(way) = choice.way else { return .Err(choice.faults.get_cloned(0) ?? machine_fault("node_unreachable",ENROLL_UNREACHED)) }
+    enroll_over(config,route,way,key,source,"")
+}
+
+priv fn enroll_run(config: Access, destination: str, command: str, ms: u64) -> Result<str,MachineFault> needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    let .Some(args) = machine_ssh(config,destination,[],command) else { return .Err(machine_fault("invalid_destination","Use user@host or host, with an optional :port")) }
+    let out = machine_native(config,"machine-run","","",squad_fields([("args",machine_texts(args)),("ms",std.json.Value.parse("$ms") ?? .Null)]))
+    if queue_value(out,"ok") == .Bool(true) { return .Ok(field_text(out,"out")) }
+    let words: Vec<str> = []
+    for word in field_text(out,"said").replace("\t"," ").replace("\r"," ").replace("\n"," ").split(" ") { if !word.is_empty() { words.push(word.clone()) } }
+    let detail = enroll_cut(std.text.join(words," "),300)
+    let lower = std.text.ascii_lower_str(detail)
+    if lower.contains("unknown option") || lower.contains("unknown argument") || lower.contains("--kind") {
+        return .Err(machine_fault("needs_update","OpenChamber on that machine is too old to be added as a machine; update it first"))
+    }
+    if lower.contains("not found") || lower.contains("no such file") { return .Err(machine_fault("openchamber_missing","OpenChamber was not found on that machine: $detail")) }
+    .Err(machine_fault("ssh_failed",if detail.is_empty() { field_text(out,"error") } else { detail }))
+}
+
+priv fn enroll_cut(text: str, max: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in text.chars() {
+        if n >= max { break }
+        n += 1
+        std.text.push_char(mut out,c)
+    }
+    out
+}
+
+priv fn enroll_command(text: str) -> bool {
+    let space = true
+    for c in text.chars() {
+        if c == ' ' { if space { return false }; space = true; continue }
+        space = false
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '/' || c == '~' ||
+            c == '@' || c == ':' || c == '+' || c == '=' || c == '-') { return false }
+    }
+    !space
+}
+
+priv fn enroll_ssh(config: Access, destination: str, port: u64, command: str, install: bool, spec: str) -> Result<MachineNew,MachineFault>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let program = if command.is_empty() { "openchamber" } else { command.trim() }
+    if install {
+        match remote_ready(config,destination,port,spec) { .Ok(path) => program = path.clone(), .Err(fault) => return .Err(fault) }
+    }
+    if !enroll_command(program) { return .Err(machine_fault("invalid_command","The command may hold letters, digits, spaces and . / ~ @ : + = - _ only")) }
+    let output = match enroll_run(config,destination,"$program connect-url --json --kind hub --port $port",60000) { .Ok(value) => value, .Err(fault) => return .Err(fault) }
+    let start = output.find("{") ?? 0
+    let url = field_text(std.json.Value.parse(output[start..output.len()]) ?? .Null,"connectUrl")
+    if url.is_empty() { return .Err(machine_fault("enroll_failed","The machine did not hand out a pairing link")) }
+    let .Some(link) = invitation_read(config,url) else { return .Err(machine_fault("enroll_failed","The machine handed out a link the hub cannot read")) }
+    let route = squad_fields([("kind",.Str("ssh")),("destination",.Str(destination.trim())),("port",std.json.Value.parse("$port") ?? .Null)])
+    if !command.is_empty() { route = push_change(route,"command",.Str(program.clone())) }
+    match enroll_one(config,route,enroll_expected(link),.Pairing(link.id.clone(),link.secret.clone()),"ssh") {
+        .Ok(made) => { let out = made.clone(); enroll_keep_relay(config,mut out,link); .Ok(out) }
+        .Err(fault) => .Err(fault),
+    }
+}
+
+// Every way a window of the desktop app knows, in its order.
+priv fn window_routes(window: std.json.Value, secrets: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if window.get_view("ssh").is_some() { return [squad_fields([("kind",.Str("forward")),("hostId",.Str(field_text(window,"hostId")))])] }
+    let raw = field_text(window,"url")
+    if !std.text.ascii_lower_str(raw).starts_with("relay://") {
+        let api = field_text(window,"apiUrl")
+        let url = public_origin_url(if api.is_empty() { raw } else { api })
+        if !url.is_empty() {
+            let route = enroll_direct(url)
+            let headers = queue_value(secrets,"requestHeaders")
+            if headers.len() > 0 { route = push_change(route,"headers",headers) }
+            out.push(route)
+        }
+    }
+    let relay = queue_value(window,"relay")
+    if relay.is_object() {
+        let route = invitation_relay(field_text(relay,"serverId"),field_text(relay,"relayUrl"),queue_value(relay,"hostEncPubJwk"))
+        if route.is_object() && !field_text(relay,"serverId").is_empty() { out.push(push_change(route,"relayUrl",.Str(field_text(relay,"relayUrl")))) }
+    }
+    out
+}
+
+priv enum MachineLinked { Made(MachineNew), Joins(str) }
+
+// Connects a saved window as a machine with the key the window holds.
+priv fn enroll_window(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, book: MachineBook, row: std.json.Value) -> Result<MachineLinked,MachineFault>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let last = machine_fault("node_unreachable","This computer has no address it can reach the machine by")
+    let windows = queue_value(row,"windows")
+    let saved = queue_value(queue_value(book.credentials,field_text(row,"id")),"windows")
+    let server = field_text(row,"serverId")
+    for i in 0..windows.len() {
+        let window = windows.at(i) ?? continue
+        let secrets = queue_value(saved,field_text(window,"hostId"))
+        let device = field_text(secrets,"clientToken")
+        for route in window_routes(window,secrets) {
+            if field_text(route,"kind") == "relay" && !machine_relay_allowed(config,field_text(route,"relayUrl")) { continue }
+            let choice = machine_choose(config,[route.clone()],if server.is_empty() { [] } else { [server.clone()] },"",true,true)
+            let fault = choice.faults.get_cloned(0) ?? last.clone()
+            if choice.way is .Some(way) {
+                if machine_twin(pages,book,row,way.server) is .Some(target) { return .Ok(.Joins(target.clone())) }
+                match enroll_over(config,route,way,if device.is_empty() { .Password("") } else { .Device(device.clone()) },"desktop",field_text(row,"name")) {
+                    .Ok(made) => return .Ok(.Made(made.clone())),
+                    .Err(reason) => fault = reason.clone(),
+                }
+            }
+            if !enroll_next(fault.code) { return .Err(fault) }
+            last = fault
+        }
+    }
+    .Err(last)
+}

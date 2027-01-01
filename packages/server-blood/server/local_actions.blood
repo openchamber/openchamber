@@ -218,10 +218,8 @@ priv fn action_start(config: Access, entry: ActionRow, session: str, pages: std.
 }
 
 // None when the call ended first. The run goes on.
-priv fn action_wait(reg: octerminal.Registry, id: str, named: str, until_exit: bool, session: str) -> Option<ActionState>
+priv fn action_wait(reg: octerminal.Registry, wait: u64, id: str, named: str, until_exit: bool, paths: Vec<str>) -> Option<ActionState>
     needs { std.sys.Process, DispatchGate, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots } {
-    let wait = octerminal.wait_begin(reg, session)
-    defer octerminal.wait_end(reg, wait)
     let until = std.sys.Clock.now() + READY_LIMIT_NS
     let configured = ready_configured(named)
     let url = configured.clone()
@@ -240,7 +238,7 @@ priv fn action_wait(reg: octerminal.Registry, id: str, named: str, until_exit: b
         }
         if ended && (url.is_empty() || code != .Some(0)) { return .Some(.Exited { url, status, code }) }
         if !url.is_empty() {
-            if ready_probe(url) is .Some(answer) {
+            if ready_probe(url, paths) is .Some(answer) {
                 status = answer
                 let failed = true
                 if octerminal.run_output(reg, id, 1.0) is .Some(seen) { failed = !seen.running && seen.code != .Some(0) }
@@ -287,6 +285,9 @@ priv fn action_run(config: Access, entry: ActionRow, session: str, pages: std.sy
     if session.is_empty() { return dispatch_failure(400, "actions.run needs the calling session") }
     let url = action_url(config, entry)
     octerminal.run_starting(reg, session)
+    // From here on, so a turn stopped while the terminal still opens does not wait either.
+    let wait = octerminal.wait_begin(reg, session)
+    defer octerminal.wait_end(reg, wait)
     let result = action_start(config, entry, session, pages, reg)
     let gone = octerminal.run_started(reg, session)
     let started = match result { .Err(reason) => return dispatch_failure(400, "Could not start $name: $reason"), .Ok(run) => run }
@@ -297,7 +298,7 @@ priv fn action_run(config: Access, entry: ActionRow, session: str, pages: std.sy
     let known: Option<octerminal.Run> = .None
     if octerminal.action_run(reg, path_here(entry.directory), id) is .Some(found) { if found.id == started.id { known = .Some(found.clone()) } }
     let by = if known is .Some(found) { action_starter(found.agent, session) } else { "" }
-    let .Some(state) = action_wait(reg, started.id, url, started.fresh || by == "you", session) else {
+    let .Some(state) = action_wait(reg, wait, started.id, url, started.fresh || by == "you", ready_paths(config.shell_env)) else {
         return dispatch_failure(499, "actions.run was cancelled while it waited for the run to be ready; the run goes on")
     }
     let outcome = action_outcome(reg, started.id, state)
@@ -387,6 +388,12 @@ priv fn action_reply(config: Access, call: occaller.Call, pages: std.sync.Shared
 // A call of the actions tool that came by the address the plugin of OpenCode was given.
 priv fn action_callback(req: http.Request) -> bool {
     req.route_id == 181 && field_text(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null, "tool") == "openchamber_actions"
+}
+
+// Waits up to two minutes for a dev server. It stays with the calls of agents, which have a pool and a line of their own:
+// terminals still open, and an agent can still stop its run.
+priv fn action_waits(req: http.Request) -> bool {
+    field_text(queue_value(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null, "input"), "action") == "actions.run"
 }
 
 priv fn action_called(req: http.Request, meta: http.RequestMeta, given: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry) -> http.Response

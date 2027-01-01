@@ -58,17 +58,16 @@ priv fn write_req(method: str, path: str, body: str, folder: str, auth: str) -> 
 // Real admission, forwarding, chat scope and session controls. A write that
 // passes on the receiving machine answers with the folder it would work in.
 priv layer WriteApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
+    needs { SpaceIO, ocuisecret.Native, AccountGate, DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         for (id, method, path, _) in write_calls("{id}", "/") {
             b.add(write_verb(method), path.replace("frm_1", "{form}").replace("q-1", "{item}").replace("k-1", "{key}"), id)?
         }
     }
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
-        admission(req, project_access(req, config), BrowserSession {})
+        key_verdict(req,project_access(req, config))
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        if request_folder(req).starts_with("/nodes/") { return node_session_send(req, config) }
         if node_session_ended(req, config, pages) { return .Reply(problem(401, "Authentication required")) }
         pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot, CallTicket { id: meta.request_id, browser: 0, until: 0 }) }
         let forwarded = (forward_copy(meta.route_id) && meta.route_id != 31 && meta.route_id != 32) || meta.route_id == 32
@@ -86,101 +85,9 @@ priv layer WriteApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     }
 }
 
-test "every chat write reaches the chosen machine once, directly and through Relay" {
-    if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
-        std.sys.Fs.make_dir_all(temporary_prefix())?
-        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
-        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-write-hub")? }
-        defer home.close_quiet()
-        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
-        std.sys.Fs.rename(home.path(), path)?
-        defer { let _ = try std.sys.Fs.rename(path, home.path()) }
-        let folder = std.r#test.TempDir.with_prefix("write-project")?
-        defer folder.close_quiet()
-        let root = std.sys.Fs.resolve(folder.path())?
-        let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 4099, managed: true, server_id: "server-hub-a-identity",
-            profile: profile(path, root), policy: .Some(occapabilities.PolicyEnv.capture()) }
-        assert valid_profile(config)
-        let pages = std.sync.Shared.new_mutex(pages_new())
-        defer pages.release_mutex()
-        pages.with_mutex { mut p => p.opencode.port = 4099 }
-        http.ClientStubCtrl.on_get("/health", 200, r#"{"serverId":"server-peer-b-identity"}"#)
-        http.ClientStubCtrl.on_get("/api/openchamber/node/status", 200, r#"{"v":1,"serverId":"server-peer-b-identity","slots":{"total":1,"busy":0,"free":1}}"#)
-        http.ClientStubCtrl.on_get("/api/client-auth/clients", 200, r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#)
-        let base = "http://127.0.0.1:5001"
-        let key = "/nodes/$WRITE_NODE/work"
-        for (_, method, target, _) in write_calls("ses_one", key) {
-            http.ClientStubCtrl.on(write_verb(method), .Url { url: "$base$target" }, 200, r#"{"session":{"directory":"/work"},"data":{"location":{"directory":"/work"}}}"#)
-        }
-        http.ClientStubCtrl.on(.Post, .Url { url: "$base/api/session/ses_one/interrupt?resume=true" }, 200, "{}")
-        http.ClientStubCtrl.on(.Post, .Url { url: "$base/api/session/ses_out/prompt" }, 401, "{}")
-        http.ClientStubCtrl.on(.Post, .Url { url: "$base/api/session/ses_busy/prompt" }, 409, r#"{"error":"busy"}"#)
-        provide { WriteApp(config, pages) } {
-            let app = http.TestServer.new()?
-            create_book(path, r#"{"kind":"direct","url":"http://127.0.0.1:5001"}"#)?
-            for (route, method, target, body) in write_calls("ses_one", key) {
-                http.ClientStubCtrl.clear_requests()
-                let shown = if route >= 111 && route <= 117 || route == 287 { "\"directory\":\"$key\"" } else { "\"directory\":\"/work\"" }
-                told(app.call(write_req(method, target, body, key, "owner")), 200, shown)
-                let writes: u64 = 0
-                for call in http.ClientStubCtrl.requests() {
-                    assert call.url.starts_with(base)
-                    if call.method == .Get { continue }
-                    writes += 1
-                    assert call.method == write_verb(method) && call.url == "$base$target"
-                    assert call.headers.get("authorization") == .Some("Bearer $CREATE_TOKEN")
-                    assert call.headers.get("x-opencode-directory") == .Some("%2Fwork")
-                    if call.body is .Json { data } { assert data == body.replace(key, "/work") } else { assert body.is_empty() }
-                }
-                assert writes == 1
-            }
-            told(app.call(write_req("POST", "/api/session/ses_one/interrupt?resume=true", "", key, "owner")), 200, "{}")
-            // The hub's own key problem must not look like a sign-out, and a refusal keeps its status.
-            told(app.call(write_req("POST", "/api/session/ses_out/prompt", "{}", key, "owner")), 502, "node_refused")
-            told(app.call(write_req("POST", "/api/session/ses_busy/prompt", "{}", key, "owner")), 409, "busy")
-            http.ClientStubCtrl.clear_requests()
-            told(app.call(write_req("POST", "/api/session/ses_lost/prompt", "{}", key, "owner")), 502, "node_unreachable")
-            let tries: u64 = 0
-            for call in http.ClientStubCtrl.requests() { if call.method == .Post { tries += 1 } }
-            assert tries == 1
-
-            http.ClientStubCtrl.clear_requests()
-            for (_, method, target, body) in write_calls("ses_one", key) {
-                for (named, auth, status) in [("/nodes/ffffffffffff/work", "owner", 403u16), ("/nodes/$WRITE_NODE", "owner", 403), ("/nodes/$WRITE_NODE@settings", "owner", 403),
-                    ("/nodes/$WRITE_NODE/work/../etc", "owner", 403), ("/nodes/$WRITE_NODE/nodes/x", "owner", 403), (key.clone(), "", 401), (key.clone(), CREATE_TOKEN.clone(), 401)] {
-                    told(app.call(write_req(method, target, body.replace(key, named), named, auth)), status, "error")
-                }
-                told(app.call(write_req(method, "$target?directory=/work", body, key, "owner")), 403, "error")
-                told(app.call(write_req(method, "$target?directory=/nodes/$WRITE_NODE/other", body, key, "owner")), 403, "error")
-                if body.contains(key) { told(app.call(write_req(method, target, body.replace(key, "/work"), key, "owner")), 403, "error") }
-            }
-            for call in http.ClientStubCtrl.requests() { assert call.method == .Get }
-
-            // An unreachable Relay machine is an error. Nothing goes to an address on this computer instead.
-            let relay = r#"{"kind":"relay","relayUrl":"wss://127.0.0.1:9/ws","serverId":"relay","hostEncPubJwk":{}}"#
-            create_book(path, relay)?
-            http.ClientStubCtrl.clear_requests()
-            for (_, method, target, body) in write_calls("ses_one", key) {
-                told(app.call(write_req(method, target, body, key, "owner")), 403, "Machine not authorized")
-                // Both transports get the same request. This is the one the encrypted channel carries.
-                let local = body.replace(key, "/work")
-                let sent: Option<str> = if body.is_empty() { .None } else { .Some(local.clone()) }
-                let row = machine_frame(std.json.Value.parse(relay)?, CREATE_TOKEN, target, sent, false, "/work", method) ?? fail std.NotFound {}
-                assert field_text(row, "method") == method && field_text(row, "path") == target
-                assert field_text(row, "directory") == "%2Fwork" && field_text(row, "token") == CREATE_TOKEN
-                assert if body.is_empty() { row.get_view("data").is_none() } else { (row.get("data") ?? .Null) == std.json.Value.parse(local)? }
-            }
-            std.sys.write_text("$path/nodes/nodes.json", r#"{"version":1,"nodes":[]}"#)?
-            told(app.call(write_req("POST", "/api/session/ses_one/prompt", "{}", key, "owner")), 403, "Machine not authorized")
-            assert http.ClientStubCtrl.requests().is_empty()
-        }
-    }
-}
-
 test "the receiving machine forwards chat writes of a live hub through the common proxy" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-write-target")? }

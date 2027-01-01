@@ -93,5 +93,9 @@ test "chats show the mode and the metadata an older version kept beside OpenCode
         let page = r#"{"data":[{"id":"a","metadata":{"x":1}},{"id":"b","metadata":{"y":1}},{"id":"c","metadata":{"permissions":{"mode":"ask"}}},{"id":"d"}]}"#
         let body = project(mut state, Projection { path: "/api/session", data_dir: "/profile" }, page) ?? ""
         assert body == r#"{"data":[{"id":"a","metadata":{"x":1,"permissions":{"mode":"safety"}}},{"id":"b","metadata":{"openchamber":{"work":{"state":"open"}},"permissions":{"mode":"auto"}}},{"id":"c","metadata":{"permissions":{"mode":"ask"}}},{"id":"d"}]}"#
+        // An entry from the time of one switch means what the safety net says.
+        std.sys.write_text("/profile/routing.json", r#"{"version":1,"safetyNet":{"enabled":true,"threshold":0.6}}"#)?
+        let guarded = project(mut state, Projection { path: "/api/session", data_dir: "/profile" }, r#"{"data":[{"id":"b"}]}"#) ?? ""
+        assert guarded.contains(r#""permissions":{"mode":"safety"}"#)
     }
 }

@@ -141,31 +141,6 @@ priv fn account_return(path: str, name: str, value: str) -> str {
 
 // ---- Addresses the account service may send a browser back to ----
 
-priv fn origin_of(raw: str) -> str {
-    let value = raw.trim()
-    let url = http.parse_url(value) ?? return ""
-    let secure = std.text.ascii_lower_str(value).starts_with("https://")
-    if !secure && !std.text.ascii_lower_str(value).starts_with("http://") { return "" }
-    let port = if url.port == (if secure { 443 } else { 80 }) { "" } else { ":${url.port}" }
-    "${if secure { "https" } else { "http" }}://${std.text.ascii_lower_str(url.host)}$port"
-}
-
-priv fn lan_origins(config: Access) -> Vec<str> needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
-    let network = config.desktop_lan || config.foreground_host == "0.0.0.0" || config.embedded_network
-    let one = config.foreground_host.clone()
-    let data = account_ask(config,"addresses",[])
-    let set = origin_of(field_text(data,"url"))
-    if !set.is_empty() { return [set] }
-    if !network { return if one.is_empty() || one == "127.0.0.1" { [] } else { ["http://$one:${config.port}"] } }
-    let found: Vec<str> = []
-    let rows = sync_get(data,"addresses")
-    for i in 0..(if rows.is_array() { rows.len() } else { 0 }) {
-        let address = (rows.at(i) ?? .Null).as_str() ?? continue
-        found.push("http://$address:${config.port}")
-    }
-    move found
-}
-
 priv fn account_origins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, lan: Vec<str>) -> Vec<str>
     needs { std.sys.Fs, std.os.Libc } {
     let named: Vec<str> = [field_text(account_settings(config) ?? .Null,"publicOrigin"),
@@ -182,7 +157,7 @@ priv fn account_origins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
 
 // The heartbeat carries these. A change asks for the next one at once.
 priv fn account_advertise(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { AccountGate, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    needs { AccountGate, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     let lan = lan_origins(config)
     let callbacks: Vec<str> = []
     for origin in account_origins(config,pages,lan) { if callbacks.len() < 8 { callbacks.push("$origin$ACCOUNT_CALLBACK_PATH") } }
@@ -231,7 +206,7 @@ priv fn account_take(mut state: AccountLoginState, id: str, now: u64) -> Option<
 }
 
 priv fn account_login_start(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { AccountGate, TunnelIO, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { PushDisk, AccountGate, TunnelIO, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let target = account_login_target(config) ?? return json(404,r#"{"error":"account_login_unavailable"}"#).with_header("Cache-Control","no-store")
     let foreign = json(400,r#"{"error":"account_login_origin_not_advertised"}"#).with_header("Cache-Control","no-store")
     let visit = account_visit(req,meta,config,pages) ?? return foreign
@@ -318,7 +293,7 @@ priv fn account_login_callback(req: http.Request, meta: http.RequestMeta, config
 }
 
 priv fn account_login_page(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { ocpasskey.Native, AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { PushDisk, ocpasskey.Native, AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     if meta.route_id == ACCOUNT_START { return account_login_start(req,meta,config,pages) }
     if meta.route_id == ACCOUNT_CALLBACK { return account_login_callback(req,meta,config,pages) }
     browser_step_page(req,meta,config,pages)

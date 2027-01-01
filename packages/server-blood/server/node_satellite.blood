@@ -57,9 +57,7 @@ priv fn node_satellite_files_blocked(config: Access) -> bool needs { std.sys.Fs,
     !env.policy().remoteMachineFiles
 }
 
-// Only the person at this computer changes what other machines keep. A hub
-// never reaches a second machine through this one.
-priv fn node_satellite_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool, restricted: bool)
+priv fn node_satellite_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool)
     -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404, "Not found"))
@@ -67,9 +65,8 @@ priv fn node_satellite_admit(req: http.Request, config: Access, fields: http.Cli
     if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
         return .Reply(problem(400, "Ambiguous credentials"))
     }
-    if restricted { return .Reply(problem(403, "Owner access required")) }
     if !valid {
-        if hub(req, config).is_some() { return .Reply(json(403, r#"{"code":"no_transit","error":"Owner access required"}"#)) }
+        if hub(req, config).is_some() { return .Reply(problem(403, "Owner access required")) }
         return .Reply(problem(401, "Authentication required"))
     }
     if !valid_profile(config) { return .Reply(problem(503, "Profile unavailable")) }
@@ -175,15 +172,9 @@ priv fn node_satellite_proof(config: Access, peer: MachinePeer, folder: NodeSate
     .Err(changed)
 }
 
-// The peer was verified for this conversation. Ask who answers once more, since
-// a forwarded port can change hands between two slow calls.
 priv fn node_satellite_call(config: Access, peer: MachinePeer, path: str, body: str, method: str, wait: u64) -> Option<MachineAnswer>
     needs { PushDisk, occapabilities.Idna, std.sys.Fs, http.Client } {
     let data: Option<str> = if body.is_empty() { .None } else { .Some(body.clone()) }
-    if peer.port == 0 {
-        return machine_deliver(config, 0, peer.relay, peer.server_id, peer.token, path, data, false, false, "", wait, if method == "PUT" { "PUT" } else { "" })
-    }
-    if !machine_answers(peer.port, peer.server_id) { return .None }
     let url = "http://127.0.0.1:${peer.port}$path"
     let call = if method == "PUT" { http.ClientRequest.put(url) } else if method == "POST" { http.ClientRequest.post(url) } else { http.ClientRequest.get(url) }
     if data is .Some(text) { call = call.with_json_body(text) }
@@ -329,7 +320,7 @@ priv fn node_satellite_deliver(config: Access, pages: std.sync.Shared<std.sync.M
 // after a change here and after the machine came back. The caller holds the turn.
 priv fn node_satellite_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, force: bool)
     needs { DesktopChannel, PushDisk, ocsatellite.Native, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
-    let found = verified_machine(config, id)
+    let found = verified_machine(config,pages,id)
     let reported: Option<Vec<ocsatellite.Kept>> = .None
     let again = pages.with_mutex { mut p =>
         let live = p.node_satellites.machines.remove(id) ?? NodeSatelliteLive {}
@@ -531,7 +522,7 @@ priv fn node_satellite_request(req: http.Request, meta: http.RequestMeta, config
             return node_satellite_error(node_satellite_failure("path_not_ignored", "${field_text(row, "path")} is tracked by git, so the machine gets it from the repository", 400))
         }
         if known.is_none() { return node_satellite_error(node_satellite_missing()) }
-        let peer = verified_machine(config, id) ?? return node_satellite_error(node_satellite_failure("node_unreachable", "The machine cannot be reached right now", 503))
+        let peer = verified_machine(config,pages,id) ?? return node_satellite_error(node_satellite_failure("node_unreachable", "The machine cannot be reached right now", 503))
         if node_satellite_proof(config, peer, folder) is .Err(failure) { return node_satellite_error(failure) }
     }
     if known.is_none() { return node_satellite_error(node_satellite_missing()) }
