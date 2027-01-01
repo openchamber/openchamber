@@ -132,7 +132,14 @@ try {
     let code;
     do {
       const child = spawn(electron, [projectDir], { env, stdio: 'inherit' });
-      const stop = () => child.kill('SIGTERM');
+      // On Windows kill() ends only the app's own process, at once, and its server and OpenCode stay.
+      // Ctrl+C reaches the app by itself there, so it gets time to quit before the whole tree is ended.
+      const stop = () => {
+        if (!windows) return child.kill('SIGTERM');
+        setTimeout(() => {
+          if (child.exitCode === null) spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+        }, 10_000).unref();
+      };
       process.once('SIGINT', stop);
       process.once('SIGTERM', stop);
       try {

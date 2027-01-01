@@ -96,13 +96,14 @@ func Lock(fd int) (*os.File, error) {
 	}
 	return os.NewFile(uintptr(d), "directory lock"), nil
 }
+// The folder can be a container volume of another owner. The files in it are checked one by one.
 func CheckDir(fd int, dev, ino uint64) bool {
 	var st syscall.Stat_t
-	return syscall.Fstat(fd, &st) == nil && Device(&st) == dev && st.Ino == ino && st.Uid == uint32(os.Geteuid()) && Mode(&st)&0022 == 0 && Mode(&st)&syscall.S_IFMT == syscall.S_IFDIR
+	return syscall.Fstat(fd, &st) == nil && Device(&st) == dev && st.Ino == ino && Mode(&st)&syscall.S_IFMT == syscall.S_IFDIR
 }
 func Private(fd int, directory bool) bool {
 	var st syscall.Stat_t
-	if syscall.Fstat(fd, &st) != nil || st.Uid != uint32(os.Geteuid()) || Mode(&st)&0077 != 0 {
+	if syscall.Fstat(fd, &st) != nil || os.Geteuid() != 0 && st.Uid != uint32(os.Geteuid()) || Mode(&st)&0077 != 0 {
 		return false
 	}
 	if directory {
@@ -112,11 +113,10 @@ func Private(fd int, directory bool) bool {
 }
 func PushPrivate(fd int, directory bool) bool {
 	var st syscall.Stat_t
-	want := uint32(0600)
 	if directory {
-		want = 0700
+		return syscall.Fstat(fd, &st) == nil && Mode(&st)&syscall.S_IFMT == syscall.S_IFDIR
 	}
-	return Private(fd, directory) && syscall.Fstat(fd, &st) == nil && Mode(&st)&0777 == want
+	return Private(fd, false) && syscall.Fstat(fd, &st) == nil && Mode(&st)&0777 == 0600
 }
 func SameEntry(dir int, name string, fd int) bool {
 	var a syscall.Stat_t
@@ -129,7 +129,7 @@ func RelayFile(root *os.Root, name string) (*os.File, error) {
 // The old server asked nothing of the rights of these files, and a restored copy leaves 0644.
 func RelayOwner(_ *os.File, info os.FileInfo, _ bool) bool {
 	st := info.Sys().(*syscall.Stat_t)
-	return st.Nlink == 1 && st.Uid == uint32(os.Geteuid())
+	return st.Nlink == 1 && (os.Geteuid() == 0 || st.Uid == uint32(os.Geteuid()))
 }
 
 // Bridge starts cmd and joins its input and output into one stream. `ended`

@@ -29,14 +29,29 @@ Not run: macOS, Windows, a real Docker image (its start script ran in a sandbox 
 | Plugins in the Linux app could not read their secrets | The bundled OpenCode did not count as bundled | `server/health_fields.blood` | `99dce5a5b2` |
 | A program that embeds the npm package gave its OpenCode only `/usr/bin:/bin` and none of its variables | A short list of names | `distribution/npm/api.mjs` | `0d76369beb` |
 | A plugin that appeared in an open project stopped the chat with a trust question at once. The old server asked only after OpenCode closed the folder | Every request looked at the folder again | `server/trust_open.blood` | `5d6325e47f` |
+| On Windows an agent of a server started by the command did not find a program installed since the person signed in. The app already asks the registry itself | No counterpart of `windows-registry-path.ts` | `server/login_shell.blood` | `bedcdefb86`, its parser by a test, not yet seen on Windows |
+| In the desktop app a page that waits for a later answer did not come back after a reload: 400 | The server took the key of the window for a paired machine | `server/local_page_answer.blood` | `32da239cd2` |
+| With network access turned on, the desktop app could not open a site from a linked machine: 401 | The same launch key | `server/node_preview.blood` | `32da239cd2`, from code |
+| In the desktop app an extension could not read, start or answer a session: "Session not found" | The server asked itself with the key from its launch, which the window had replaced | `server/ext_calls.blood`, `server/ext_background.blood` | `01e5dfd672` |
 
 ### Open
 
 | What a person sees | Place | Owner | Proof |
 |---|---|---|---|
 | The desktop app without a password asks a browser on the same computer to sign in. The old one let it in | `server/access_image.blood` | "Прибрати packages/web" | run, group 13 |
-| On Windows a program installed after sign-in may be missing for agents until the next sign-in. The old server added the PATH of the registry | no counterpart of `windows-registry-path.ts` | Windows | from code |
 | On Linux `/snap/bin` is not added to PATH. Only matters when the login shell does not add it | `server/durable.blood` | OpenCode | run |
+
+## Small requests that looked different
+
+Asked with the key of the window of both desktop servers, each with its own OpenCode.
+
+| Request | Verdict |
+|---|---|
+| `GET /api/environment/claude-sign-in` | Fixed by the group of enterprise mode: the same command, with and without `home` |
+| `canSaveSecrets` of `GET /api/environment` | Fixed by the same group |
+| `GET /api/openchamber/render/later` | Was 400 in the app, fixed, see above |
+| `GET /api/desktop/work` | Same: 200 and the same first byte for the window, 403 without its key. The 404 came from a stand that did not start the old server as an app |
+| `models` of `GET /api/openchamber/node/status` | Same: both say none until OpenCode has loaded its plugins, then the same 10 |
 
 ## Differences that are left on purpose
 

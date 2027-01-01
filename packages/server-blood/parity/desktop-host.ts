@@ -88,6 +88,8 @@ async function part(name: Part, kind: string, old: string, blood: string, home: 
   if (name === 'absent') {
     await step('check', 'GET', CHECK);
     await step('install', 'POST', INSTALL);
+    // The window is the owner here, not a paired machine.
+    lines.push({ step: 'pages that wait for an answer', value: (await ask('GET', '/api/openchamber/render/later')).status });
   }
   if (name === 'updates') {
     await step('check', 'GET', CHECK);
