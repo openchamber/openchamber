@@ -41,7 +41,9 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
     if meta.route_id == 182 && call.action.starts_with("knowledge.") && !dir.is_empty() && !ocdirlock.rooted(dir) {
         return call_error(call, 400, "An absolute project or calling-session directory is required")
     }
-    if (!dir.is_empty() && dir != config.root && !(timed && timer_directory(config,dir))) || (!call.directory.is_empty() && call.directory != config.root) ||
+    // A browser works for any folder, and a capture may name where its picture goes.
+    let anywhere = meta.route_id == 182 && call.action.starts_with("browser.") && !folder_fixed(config)
+    if !anywhere && (!dir.is_empty() && dir != config.root && !(timed && timer_directory(config,dir))) || !anywhere && (!call.directory.is_empty() && call.directory != config.root) ||
         (!local_timer && !(call.input.get("target") ?? .Null).is_null()) { return call_error(call, 403, "Directory not authorized") }
     if !dir.is_empty() && !project.is_empty() { return call_error(call, 400, "Provide only one of projectId or directory") }
     if call.caller is .Hub(_) && call.action == "lead.board" {

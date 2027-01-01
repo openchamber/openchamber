@@ -1,7 +1,7 @@
 namespace server
 
-// <profile>/speech-models holds programs the server runs. Nothing that writes
-// files on behalf of a client may reach it.
+// <profile>/speech-models holds programs the server runs. Extensions, spaces and the files of a chat
+// never reach it. A signed-in person does, in a terminal and by /api/fs, as on the old server.
 priv const VOICE_ENGINE: str = "print('trusted')\n"
 
 priv struct VoiceCase { config: Access, models: str, out: str }
@@ -29,79 +29,8 @@ priv fn voice_safe(models: str) needs { std.sys.Fs, std.test.Asserts } fails { s
     assert std.sys.Fs.read_text("$models/engine/run.py")? == VOICE_ENGINE
 }
 
-priv fn voice_refused(req: http.TestReq) needs { http.App, std.test.Asserts } {
-    let answer = http.call_req(req)
-    if answer.status != 400 && answer.status != 403 {
-        std.test.fail_msg("expected a refusal, got ${answer.status} ${std.text.from_utf8_lossy(answer.body)}")
-    }
-}
-
 // Absolute, dotted and linked spellings of the engine folder.
 priv fn voice_folders(folder: str, models: str, out: str) -> Vec<str> { [models.clone(), "$folder/$out", "$folder/voices"] }
-
-test "file routes refuse the voice engine folder by absolute path, dots and links" {
-    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
-        let v = voice_case("fs-voice")?
-        defer cleanup_fixture(v.config.clone())
-        let root = v.config.root.clone()
-        let pages = std.sync.Shared.new_mutex(pages_new())
-        defer pages.release_mutex()
-        live(pages)
-        provide { FileApp(v.config, pages, 0) } {
-            for dir in voice_folders(root, v.models, v.out) {
-                for file in ["$dir/engine/run.py", "$dir/engine/new.py"] {
-                    voice_refused(post("write", "{\"path\":\"$file\",\"content\":\"x\"}"))
-                    voice_refused(post("rename", "{\"oldPath\":\"$root/mine.py\",\"newPath\":\"$file\"}"))
-                }
-                voice_refused(post("create", "{\"path\":\"$dir/engine/new.py\"}"))
-                voice_refused(post("mkdir", "{\"path\":\"$dir/other\"}"))
-                voice_refused(post("rename", "{\"oldPath\":\"$dir/engine\",\"newPath\":\"$root/taken\"}"))
-                voice_refused(post("delete", "{\"path\":\"$dir/engine\"}"))
-                voice_refused(post("delete", "{\"path\":\"$dir/engine/run.py\"}"))
-                voice_refused(post("clone", "{\"remoteUrl\":\"file://$root/none.git\",\"destinationPath\":\"$dir/copy\",\"unverifiedConfirmed\":true}"))
-            }
-            for link in ["run.py", "new.py"] { voice_refused(post("write", "{\"path\":\"$root/$link\",\"content\":\"x\"}")) }
-            voice_refused(post("write", "{\"path\":\"${v.models}/engine/run.py\",\"content\":\"x\"}").header("x-opencode-directory", v.models))
-            voice_safe(v.models)?
-            // The same routes do write in the project, so the refusals above mean something.
-            sent(post("write", "{\"path\":\"$root/ok\",\"content\":\"x\"}"), 200, "success")
-            // Deleting a link removes the link and leaves its target.
-            sent(post("delete", "{\"path\":\"$root/voices\"}"), 200, "success")
-        }
-        voice_safe(v.models)?
-        assert std.sys.Fs.read_text("$root/mine.py")? == "mine"
-    }
-}
-
-test "an upload cannot land in the voice engine folder" {
-    provide { ocrepo.Native, std.sys.Host, std.os.Libc, occapabilities.Idna } {
-        let v = voice_case("fs-voice-upload")?
-        defer cleanup_fixture(v.config.clone())
-        let root = v.config.root.clone()
-        let pinned = ocfiles.Root.pin(root) ?? { assert false; return }
-        let pages = std.sync.Shared.new_mutex(pages_new())
-        defer pages.release_mutex()
-        pages.with_mutex { mut p => p.calls.insert(upload_slot(7), CallTicket { id: 7, browser: 0, until: 0, writing: true }) }
-        let targets: Vec<str> = ["$root/run.py/x"]
-        for dir in voice_folders(root, v.models, v.out) {
-            targets.push("$dir/engine/run.py")
-            targets.push("$dir/engine/new.py")
-        }
-        targets.push("$root/ok")
-        for path in targets {
-            let fd = std.os.open("/dev/null", std.os.O_CLOEXEC, 0)?
-            defer std.os.close_quiet(move fd)
-            let head = UploadHead { id: 7, path: path.clone(), replace: true, octets: true, chunked: false, length: 1, expect: false }
-            let body = UploadBody { chunked: false, left: 0, raw: std.bytes.Bytes.new(), data: std.bytes.Bytes.new(), done: true }
-            let invited = true
-            let .Some(said) = upload_store(fd, head, mut body, mut invited, v.config, 100, pinned, pages) else { assert false; return }
-            if path == "$root/ok" { assert said.status == 200 } else if said.status != 400 && said.status != 403 && said.status != 409 {
-                std.test.fail_msg("$path: ${said.status} ${said.body}")
-            }
-        }
-        voice_safe(v.models)?
-    }
-}
 
 test "the voice engine folder and the profile around it never become the launch folder" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
@@ -128,15 +57,7 @@ test "a chat folder inside the profile does not open the voice engine folder" {
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
         live(pages)
-        provide { FileApp(v.config, pages, 0) } {
-            sent(post("mkdir", "{\"path\":\"$chat\"}"), 200, chat)
-            for path in ["$chats/../speech-models/session-x", "$day/../../speech-models", "$chat/../../../speech-models/engine", "${v.models}/2026-12-30/session-x"] {
-                for action in ["mkdir", "delete"] { voice_refused(post(action, "{\"path\":\"$path\"}")) }
-            }
-            std.os.symlink(v.models, "$chats/2026-12-31")?
-            voice_refused(post("mkdir", "{\"path\":\"$chats/2026-12-31/session-x\"}"))
-            voice_refused(post("delete", "{\"path\":\"$chats/2026-12-31/session-x\"}"))
-        }
+        std.sys.Fs.make_dir_all(chat)?
         // The files a chat saves go through a root pinned to that chat alone.
         voice_links(chat, v.models)?
         let root = ocfiles.Root.pin(chat) ?? { assert false; return }
@@ -146,62 +67,6 @@ test "a chat folder inside the profile does not open the voice engine folder" {
             assert (try ocfiles.make_directory(root, "$dir/other")).is_err()
             assert (try ocfiles.rename(root, "$chat/voices", "$dir/engine/link")).is_err()
             assert (try ocfiles.remove(root, "$dir/engine")).is_err()
-        }
-        voice_safe(v.models)?
-    }
-}
-
-test "a worktree inside the profile and a paired machine cannot save voice engine files" {
-    if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
-        let v = voice_case("fs-voice-tree")?
-        defer cleanup_fixture(v.config.clone())
-        let config = v.config.clone()
-        let root = config.root.clone()
-        let path = config.profile.path.clone()
-        let cmd = std.sys.command("/bin/sh")
-        cmd.cwd = root.clone()
-        cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$path", "GIT_CONFIG_NOSYSTEM=1",
-            "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.invalid"])
-        cmd.args = ["-ec", "umask 077; git init -q -b main; git commit -q --allow-empty -m fixture; mkdir \"$path/worktrees\""]
-        let _ = std.sys.Process.run(cmd)?
-        config.managed = true
-        config.git_writes = true
-        config.git_origin = repo_bind(root)
-        let .Some(origin) = config.git_origin else { assert false; return }
-        let .Some(tree) = tree_identity(config, origin) else { assert false; return }
-        let folder = "${tree.root}/plain"
-        cmd.args = ["-ec", "umask 077; git worktree add -q -b plain \"$folder\""]
-        let _ = std.sys.Process.run(cmd)?
-        let .Some(linked) = repo_bind(folder) else { assert false; return }
-        let head = std.sys.Fs.read_text("$root/.git/refs/heads/main")?.trim()
-        std.sys.write_text(tree_marker(tree, folder), "${tree.owner}:${refs_stamp(linked)}")?
-        std.sys.write_text(tree.journal, "{\"owner\":\"${tree.owner}\",\"common\":\"${origin.common_dir}\",\"entries\":[{\"path\":\"$folder\",\"status\":\"ready\",\"admin\":\"${linked.git_dir}\",\"head\":\"$head\"}]}")?
-        voice_links(folder, v.models)?
-        config.server_id = "server-peer-b-identity"
-        config.policy = .Some(occapabilities.PolicyEnv.capture())
-        let store = store_for(config)
-        let invite = store.issue(ocpairing.Options {})?
-        let grant = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(),
-            clientKind: "hub", hubServerId: "server-hub-a-identity" })?
-        let pages = std.sync.Shared.new_mutex(pages_new())
-        defer pages.release_mutex()
-        live(pages)
-        provide { CheckoutApp(config, pages) } {
-            sent(save_in(folder, "$folder/ok"), 200, "success")
-            let up = "../../../speech-models"
-            for dir in voice_folders(folder, v.models, up) {
-                for name in ["run.py", "new.py"] { voice_refused(save_in(folder, "$dir/engine/$name")) }
-            }
-            for name in ["run.py", "new.py"] { voice_refused(save_in(folder, "$folder/$name")) }
-            // Another machine edits files that exist, so its key gets the same spellings.
-            let key = grant.clientToken.clone()
-            let hub = http.TestReq.post("/api/fs/write").host("localhost:4321").bearer(key).header("x-opencode-directory", root)
-            sent(hub.clone().body_json("{\"path\":\"$root/mine.py\",\"content\":\"hub\"}"), 200, "success")
-            for dir in voice_folders(root, v.models, v.out) {
-                voice_refused(hub.clone().body_json("{\"path\":\"$dir/engine/run.py\",\"content\":\"x\"}"))
-            }
-            voice_refused(hub.clone().body_json("{\"path\":\"$root/run.py\",\"content\":\"x\"}"))
         }
         voice_safe(v.models)?
     }

@@ -1,0 +1,55 @@
+namespace ocext
+
+test "store round trip" {
+    let raw = r#"{"paths":["/a","/b"],"sources":{"/a":"git","/b":"path"},"gitOrigins":{"/a":{"url":"https://x.io/r.git","ref":"v1","zz":1},"/c":{"url":"u"}},"installedIds":{"/a":"one","/c":"gone"},"capabilityGrants":{"one":["network","nope"],"two":[]},"capabilityScopes":{"one":{"apiOrigin":"https://x.io"},"two":{}},"storageIds":{"one":"bad","b":"0b5d1f0e-4a63-4a5f-8a39-1a2b3c4d5e6f"}}"#
+    let store = parse_store(raw) ?? empty_store()
+    assert strings(field(section(store, "capabilityGrants"), "one")) == ["network"]
+    let text = store_text(store)
+    assert text == r#"{
+  "paths": [
+    "/a",
+    "/b"
+  ],
+  "installedIds": {
+    "/a": "one"
+  },
+  "sources": {
+    "/a": "git"
+  },
+  "gitOrigins": {
+    "/a": {
+      "url": "https://x.io/r.git",
+      "ref": "v1"
+    }
+  },
+  "capabilityGrants": {
+    "one": [
+      "network"
+    ]
+  },
+  "capabilityScopes": {
+    "one": {
+      "apiOrigin": "https://x.io"
+    }
+  },
+  "storageIds": {
+    "b": "0b5d1f0e-4a63-4a5f-8a39-1a2b3c4d5e6f"
+  }
+}
+"#
+    assert parse_store(r#"{"paths":[""]}"#).is_none()
+    assert parse_store(r#"{"paths":[],"sources":{"/a":"ftp"}}"#).is_none()
+    assert parse_store("{}").is_none()
+}
+
+test "git addresses" {
+    for good in ["https://github.com/a/b", "https://github.com/a/b.git#v1.0", "git@github.com:a/b.git", "ssh://git@x.io:22/a/b", "SSH://git@x.io/a/b", "https://127.0.0.1:8443/r.git", "https://[::1]/r", "host.io:a/b"] {
+        assert parse_git_url(good).is_some()
+    }
+    for bad in ["http://github.com/a/b", "https://u@github.com/a", "https://169.254.1.1/a", "https://0.0.0.0/a", "https://[fe80::1]/a", "https://[::]/", "https://[::ffff:169.254.1.1]/a", "git@x.io:../a", "host:a", "https://x.io/a#-b", "https://x.io/a#", "file:///etc", "git@x.io:-a", "https://0xa9fe0101/a"] {
+        assert parse_git_url(bad).is_none()
+    }
+    assert https_zip_url("https://x.io/a.ZIP?token=1") && !https_zip_url("https://x.io/a?b.zip")
+    assert repository_key("git@GitHub.com:a/b.git") == repository_key("https://github.com/a/b/")
+    assert allowed_repository("https://github.com/a/b", ["https://github.com/a/"]) && !allowed_repository("https://github.com/ab/b", ["https://github.com/a/"])
+}

@@ -21,7 +21,7 @@ priv fn output(mut t: Terminal, mut clients: Vec<Client>, end: u64) needs { std.
     t.sequence += 1
     t.active = std.sys.Clock.now()
     let extra = if visible == data { "" } else { ",\"r\":${std.json.encode(visible)}" }
-    publish(mut clients, t.id, "{\"t\":\"output\",${identity(t)},\"d\":${std.json.encode(data)}$extra}")
+    publish(mut clients, t.id, "{\"t\":\"output\",\"d\":${std.json.encode(data)}$extra,${identity(t)}}")
 }
 
 // ConPTY can deliver the last lines after the shell has exited. The PTY driver
@@ -36,6 +36,17 @@ priv fn finished(mut child: pty.Pty, count: u64) -> bool needs { pty.PtySys } {
 priv fn exit_parts(status: pty.ExitStatus) -> (Option<u32>, Option<u32>) {
     if std.os.windows() && status.signal() == .Some(2) { return (.Some(3221225786), .None) }
     (status.code(), status.signal())
+}
+
+priv fn read_more(mut child: pty.Pty, mut out: std.bytes.Bytes, mut failed: bool) -> u64 needs { pty.PtySys, std.sys.Clock, std.os.Libc } {
+    child.read_within(mut out, std.time.Duration { ns: 0 }) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => 0,
+        std.sys.IoError { kind: .WouldBlock, .. } => 0,
+        std.sys.IoError { .. } => {
+            failed = true
+            0
+        },
+    }
 }
 
 priv fn drain(mut t: Terminal, mut clients: Vec<Client>) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, ProcessTable } {
@@ -54,13 +65,12 @@ priv fn drain(mut t: Terminal, mut clients: Vec<Client>) needs { pty.PtySys, std
         t.input.consume(n)
     }
     let failed = false
-    let n = child.read_within(mut t.output, std.time.Duration { ns: 0 }) catch {
-        std.sys.IoError { kind: .TimedOut, .. } => 0,
-        std.sys.IoError { kind: .WouldBlock, .. } => 0,
-        std.sys.IoError { .. } => {
-            failed = true
-            0
-        },
+    let n: u64 = 0
+    // The kernel hands out a few KB at a time, and a long output should not wait a tick for each.
+    for _ in 0..64 {
+        let more = read_more(mut child, mut t.output, mut failed)
+        n += more
+        if more == 0 || failed { break }
     }
     if !failed && !finished(mut child, n) {
         let end = std.bytes.utf8_safe_prefix_len(t.output.view_of(), t.output.len())
@@ -70,9 +80,8 @@ priv fn drain(mut t: Terminal, mut clients: Vec<Client>) needs { pty.PtySys, std
         let _ = stale.kill_and_close()
         return
     }
-    let sid = child.process_id().raw()
+    // Jobs the shell left in the background go on without it.
     let status = if failed { child.kill_and_close() } else { child.close() }
-    cleanup_jobs(sid)
     let end = t.output.len()
     output(mut t, mut clients, end)
     t.exited = true
@@ -80,7 +89,7 @@ priv fn drain(mut t: Terminal, mut clients: Vec<Client>) needs { pty.PtySys, std
     t.code = code
     t.signal = signal
     t.sequence += 1
-    publish(mut clients, t.id, "{\"t\":\"exit\",${identity(t)},${outcome(t)}}")
+    publish(mut clients, t.id, "{\"t\":\"exit\",${outcome(t)},${identity(t)}}")
 }
 
 priv fn pump(mut state: State) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, ProcessTable } {

@@ -5,6 +5,13 @@ behavior_prompt_hidden	settings	domains/ocsettings/behavior.blood	if doc.get_vie
 switch_answer_flipped	settings	server/provider_choice.blood	out.push("enabled", .Bool(values.contains(id)))	out.push("enabled", .Bool(!values.is_empty()))
 saved_date_kept	settings	domains/ocsettings/save.blood	    row.insert("updatedAt", "$now")	    if !row.contains("updatedAt") { row.insert("updatedAt", "$now") }
 unknown_behavior_taken	settings	domains/ocsettings/behavior.blood	if !known.contains(key) || !typed { return .None }	if known.contains(key) && !typed { return .None }
+write_escapes_folder	files	server/file_answers.blood	let target = contained_write(place)? ?? return problem(403, "Access denied")	let target = contained_write(FilePlace { base: "/", ..place.clone() })? ?? return problem(403, "Access denied")
+rename_overwrites	files	server/file_answers.blood	if !ocdirlock.same(taken, info) || std.text.lower(source) != std.text.lower(target) {	if false && !ocdirlock.same(taken, info) {
+list_forgets_links	files	server/file_answers.blood	isSymbolicLink: link }	isSymbolicLink: false }
+stats_lose_reason	files	server/file_answers.blood	else if code == std.os.EACCES || code == std.os.EPERM { "denied" } else { "unknown" }	else { "unknown" }
+download_shown_inline	files	server/file_answers.blood	let headers = raw_headers(real, file_query(req, "download") == "true")	let headers = raw_headers(real, false)
+terminal_missing_folder	files	server/terminal.blood	wrong.code = "TERMINAL_CWD_MISSING"	wrong.code = ""
+preview_leaves_folder	files	server/file_preview.blood	if !path_under(real, grant.read_root) { return .Reply(outside) }	if real.is_empty() { return .Reply(outside) }
 queue_stop_ignored	sessions	domains/ocqueue/dispatch.blood	let hold = remaining(gate.now_ms, start, 2000)	let hold = remaining(gate.now_ms, start, 0)
 draft_time_lost	sessions	domains/ocdrafts/save.blood	fields.insert("updatedAt", std.json.Value.from_u64(at))	fields.insert("updatedAt", std.json.Value.from_u64(0))
 quiet_compaction_heard	sessions	server/events.blood	if !admission.forward { return }	if false { return }
@@ -26,6 +33,11 @@ foreign_write_taken	signin	server/access_image.blood	    if writing && !sc_inbou
 key_beats_session	signin	server/login.blood	{ "authorization" } else { "cookie" }	{ "cookie" } else { "authorization" }
 squad_worker_runs_free	sessions	server/agent_callbacks.blood	field_text(link, "kind") != "workflow-agent"	field_text(link, "kind") == "workflow-agent"
 moved_queue_left_behind	sessions	server/queue_api.blood	    owner.with_mutex { mut q => queue_moves(mut q, config) }	    owner.with_mutex { mut q => if false { queue_moves(mut q, config) } }
+chat_state_twice	quota	server/activity.blood	        notice_share(mut p, heard.changed)	        notice_share(mut p, heard.changed); notice_share(mut p, heard.each)
+limit_share_flipped	quota	domains/ocquota/providers.blood	if included > 0.0 { window.used = .Some(share(used, included)) }	if included > 0.0 { window.used = .Some(share(included, used)) }
+spend_tools_unasked	quota	server/usage_sync.blood	            path.push("&tools=${q.tools}")	            path.push("&tools=false")
+visibility_without_session	quota	server/push_runtime.blood	    if route == 1547 && req.header("cookie").is_none() {	    if false && req.header("cookie").is_none() {
+dead_phone_kept	quota	server/push_fanout.blood	    if browsers.len() == 0 && phones.len() == 0 { return }	    if browsers.len() == 0 || phones.len() == 0 { return }
 config_backup_lost	opencode	domains/occonfig/files.blood	if backup && !has_secrets(before)	if !backup && !has_secrets(before)
 plugin_conflict_code	opencode	server/plugin_config.blood	return problem(409, "Plugin file \"${target.name}\" already exists")	return problem(400, "Plugin file \"${target.name}\" already exists")
 plugin_source_open_to_hub	opencode	server/plugin_config.blood	if route == 1644 || (route == 1637 && paired)	if route == 1644 && paired

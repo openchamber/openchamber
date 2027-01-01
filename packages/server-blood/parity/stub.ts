@@ -1,6 +1,7 @@
 // The one stand-in for OpenCode. Every server under test gets its own port, so
 // a request in the log always names the server that sent it.
 import { createHash } from 'node:crypto';
+import { messageAnswer } from './files/messages.ts';
 
 const json = (value: unknown, status = 200, headers?: HeadersInit) => Response.json(value, { status, headers });
 const location = { directory: '/p/project', project: { id: 'project', directory: '/p/project' } };
@@ -159,6 +160,9 @@ export function startStub() {
         }
         return finish(json({ method: request.method, path: rawPath, query: rawQuery, headers, sha256: digest, length: bytes.length }));
       }
+
+      const message = request.method === 'GET' ? messageAnswer(rawPath) : undefined;
+      if (message) return finish(json(message.body, message.status));
 
       if (request.method === 'GET' && Object.hasOwn(SESSION_ANSWERS, rawPath)) {
         const answer = SESSION_ANSWERS[rawPath] as { status: number; body: unknown };

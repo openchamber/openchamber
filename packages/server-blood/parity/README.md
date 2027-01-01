@@ -3,7 +3,7 @@
 Two checks answer one question: does an address of the Blood server do what the same address of `packages/web` did?
 
 - **Search** lives as long as the old server does. [tear](https://github.com/anomalyco/tear) sends any requests in any order to the old server, a second copy of it and a Blood binary, and shrinks each difference to the shortest sequence. What the two old copies disagree about is noise.
-- **Daily check** needs only Blood. It plays recorded requests to the whole server in memory and compares with the recorded old answers. No socket, no second process.
+- **Daily check** needs only Blood. It plays recorded requests to the whole server in memory and compares with the recorded old answers. No socket, no second process. The `quota` group is the exception, see below.
 
 ## Daily check
 
@@ -14,6 +14,8 @@ packages/server-blood/parity/daily.sh settings
 It fails on a difference that is not in `cases/settings.accepted.tsv`, on an accepted one that is gone and on a run without requests. `daily.sh --accept settings` rewrites the list. Every line of it is a place where Blood is not the old server, so accept only what somebody decided or what is waiting for its fix.
 
 The test is `server/parity_tests.blood`. It calls `launch()`, the same start as `main()`, and replaces one service: `Front` in `server/front.blood` hands over requests where a socket would. Admission, routes, workers and files are the real ones. `/api/openchamber/settings/config-view` and `catalog/*` need OpenCode, so only the search compares them.
+
+`daily.sh files` needs `bwrap`: names, links and modes on disk are compared as well, so the server runs where `/p` is a folder of its own. Sockets, folder watching and open event streams are compared only by `files/run.ts`.
 
 ## Signin daily check
 
@@ -60,6 +62,17 @@ To replay one cause, run its requests from the report. The `tpbt1_` token replay
 
 ```sh
 PARITY=$PWD/out/found.json.run-0.json bunx tear test parity.tear.ts --replay <token>
+```
+
+## Files, terminal and preview
+
+Here the order of requests matters and much of the answer is on disk or on a socket, so this group plays written scenes instead of a search. `files/scenes-*.ts` holds them, each on a fresh copy of the same folders, as the owner, a paired device, another machine or without signing in. `files/play.sh` starts the servers in a network namespace without a way out.
+
+```sh
+cd packages/server-blood/parity
+files/play.sh "$OLD" a,b out/files-calm.json -- --record cases/files.jsonl   # old against old, must find nothing
+files/play.sh "$OLD" a,blood out/files.json blood="$BLOOD"                   # --only "<regexp>" after -- picks scenes
+bun files/table.ts out/files-calm.json out/files.json > reports/files.md
 ```
 
 ## Sessions, queue and drafts

@@ -4,34 +4,43 @@ priv fn shell_ids() -> Vec<str> {
     ["bash", "zsh", "sh", "fish", "pwsh", "powershell", "cmd", "dash", "ksh", "nu"]
 }
 
-priv fn default_shells(win: bool) -> Vec<str> needs { std.sys.Env } {
-    let shells: Vec<str> = [
-        std.sys.Env.var_non_empty("OPENCHAMBER_TERMINAL_SHELL") ?? "",
-        std.sys.Env.var_non_empty("SHELL") ?? "",
-    ]
+priv fn default_shells(env: Vec<(str, str)>, win: bool) -> Vec<str> {
+    let shells: Vec<str> = [in_env(env, "OPENCHAMBER_TERMINAL_SHELL"), in_env(env, "SHELL")]
     if !win {
         for shell in ["/bin/zsh", "/bin/bash", "/bin/sh", "zsh", "bash", "sh"] { shells.push(shell.clone()) }
         return shells
     }
-    let system = std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"
-    shells.push(std.sys.Env.var_non_empty("ComSpec") ?? "")
+    let system = in_env(env, "SystemRoot")
+    if system.is_empty() { system = "C:\\Windows" }
+    shells.push(in_env(env, "ComSpec"))
     shells.push(std.path.join_in(.Windows, system, "System32\\WindowsPowerShell\\v1.0\\powershell.exe"))
     for shell in ["pwsh.exe", "powershell.exe", "cmd.exe"] { shells.push(shell.clone()) }
     shells
 }
 
-// Every name here is visible to terminal commands. Windows programs need the
-// system, profile and temp locations: without SystemRoot even sockets fail.
-priv fn inherited_names(win: bool) -> Vec<str> {
-    if !win { return ["HOME", "USER", "LOGNAME", "LANG", "LC_CTYPE", "TMPDIR"] }
-    [
-        "SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "OS", "TEMP", "TMP",
-        "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "USERNAME", "USERDOMAIN", "COMPUTERNAME", "HOME", "LANG",
-        "APPDATA", "LOCALAPPDATA", "ProgramData", "ALLUSERSPROFILE", "PUBLIC", "PSModulePath",
-        "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432",
-        "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432",
-        "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
-    ]
+// Where a shell asked for by name is looked up, and the order of the list clients show.
+priv fn listed_shells(defaults: Vec<str>, win: bool) -> Vec<str> needs { std.sys.Fs } {
+    if win {
+        let shells = defaults.clone()
+        for id in shell_ids() { shells.push(id.clone()) }
+        return shells
+    }
+    let shells: Vec<str> = [defaults[0].clone(), defaults[1].clone()]
+    for shell in configured_shells(win) { shells.push(shell.clone()) }
+    for id in shell_ids() { shells.push(id.clone()) }
+    for shell in ["/bin/zsh", "/bin/bash", "/bin/sh"] { shells.push(shell.clone()) }
+    shells
+}
+
+priv fn runnable(path: str, win: bool) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if win { return std.sys.Fs.exists(path) ?? false }
+    let info = std.os.stat_bytes(std.bytes.of_str(path)) catch { std.os.Errno { .. } => return false }
+    std.sys.stat_meta(info).kind == .File && (std.sys.stat_mode(info) & 0o111) != 0
+}
+
+priv fn shell_present(candidate: str, search: str, win: bool) -> bool needs { std.sys.Fs, std.os.Libc } {
+    for path in shell_paths(candidate, search, win) { if runnable(path, win) { return true } }
+    false
 }
 
 // CreateProcess and cmd.exe reject a verbatim working directory, and clients
@@ -154,31 +163,45 @@ priv fn attempts(state: State, candidates: Vec<str>, args: Options) -> Vec<Attem
     found
 }
 
-priv fn spawn_shell(state: State, cwd: str, cols: u64, rows: u64, args: Options, theme: Theme) -> (pty.Pty, str)
-    needs { pty.PtySys, std.sys.Fs } fails { std.sys.IoError } {
-    let candidates = state.shells.clone()
-    if args.shell != "auto" {
-        for shell in configured_shells(state.win) { candidates.push(shell.clone()) }
-        candidates.push(args.shell.clone())
-    }
+// The line starts with the settings terminals always had here. Without iutf8 a
+// backspace erases half a letter wherever no line editor runs. The shell takes
+// the place of this one, so it never sees another setting.
+priv const LINE: str = "stty iutf8 brkint ixany imaxbel hupcl 2>/dev/null; exec \"$$0\" \"$$@\""
+
+priv fn spawn_shell(state: State, args: Options, theme: Theme, mut why: str) -> (pty.Pty, str)
+    needs { pty.PtySys, std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let candidates = if args.shell == "auto" { state.shells.clone() } else { listed_shells(state.shells, state.win) }
+    // A folder that lets nobody in starts a terminal that ends at once, as node-pty did.
+    let shut = !state.win && (try std.os.stat_bytes(std.bytes.of_str("${args.cwd}/."))) is .Err(_)
     for attempt in attempts(state, candidates, args) {
-        if !(std.sys.Fs.exists(attempt.path) ?? false) { continue }
-        let env = state.env.clone()
-        if !args.env.is_empty() {
-            env = args.env.clone()
-            env.push(("TERM", "xterm-256color"))
-            env.push(("COLORTERM", "truecolor"))
-        }
-        if !state.win { env.push(("SHELL", attempt.path.clone())) }
+        if !runnable(attempt.path, state.win) { continue }
+        let env = if args.env.is_empty() { state.env.clone() } else { args.env.clone() }
+        env.retain { pair => pair.0 != "TERM" && pair.0 != "COLORTERM" && pair.0 != "COLORFGBG" }
+        env.push(("TERM", "xterm-256color"))
+        env.push(("COLORTERM", "truecolor"))
         env.push(("COLORFGBG", if theme.light { "0;15" } else { "15;0" }))
-        let child = pty.Pty.spawn(attempt.path, shell_argv(attempt.family, args, attempt.flag), pty.SpawnOptions {
-            cwd: cwd.clone(), env: .Clear(env),
-            size: pty.WinSize.new(rows.to_u16(), cols.to_u16()),
+        let program = attempt.path.clone()
+        let argv: Vec<str> = []
+        if !state.win {
+            argv = ["-c", LINE, program.clone()]
+            program = "/bin/sh"
+        }
+        for arg in shell_argv(attempt.family, args, attempt.flag) { argv.push(arg.clone()) }
+        if shut { argv = ["-c", "exit 1"] }
+        let child = pty.Pty.spawn(program, argv, pty.SpawnOptions {
+            cwd: if shut { "/" } else { native_dir(args.cwd, state.win) }, env: .Clear(env),
+            size: pty.WinSize.new(args.rows.to_u16(), args.cols.to_u16()),
             raw_win_args: raw_command(attempt.family, args, state.win),
         }) catch {
             std.sys.IoError { .. } => continue,
         }
         return (child, attempt.family.clone())
+    }
+    if args.shell == "auto" { why = "No executable shell found" }
+    else {
+        let found = (candidates.find_index { shell => shell_family(shell, state.win) == args.shell && shell_present(shell, state.path, state.win) }).is_some()
+        why = if found && args.login { "Terminal shell \"${args.shell}\" does not support login mode" }
+            else { "Terminal shell \"${args.shell}\" is not available" }
     }
     fail std.sys.io(.NotFound, "shell")
 }
@@ -187,43 +210,32 @@ priv fn shell_entry(id: str, name: str, login: bool) -> str {
     "{\"id\":\"$id\",\"name\":\"$name\",\"supportsLogin\":$login}"
 }
 
-pub fn shells(reg: Registry) -> Reply needs { std.sys.Fs } {
+pub fn shells(reg: Registry) -> Reply needs { std.sys.Fs, std.os.Libc } {
     // Look for files outside the registry lock.
     let (defaults, search, win) = reg.inner.with_mutex { mut state =>
         (state.shells.clone(), state.path.clone(), state.win)
     }
-    let candidates = defaults.clone()
-    for shell in configured_shells(win) { candidates.push(shell.clone()) }
-    for id in shell_ids() { candidates.push(id.clone()) }
+    let auto_login = false
+    for candidate in defaults {
+        if !shell_present(candidate, search, win) { continue }
+        auto_login = login_flag(shell_family(candidate, win), win).is_some()
+        break
+    }
+    let list: Vec<str> = [shell_entry("auto", "Auto", auto_login)]
     let known = shell_ids()
     let found = Set.new<str>()
-    let entries: Vec<str> = []
-    let auto = false
-    let auto_login = false
-    for i in 0..candidates.len() {
-        let family = shell_family(candidates[i], win)
-        let wanted = !auto && i < defaults.len()
-        if family.is_empty() || (!wanted && (found.contains(family) || !known.contains(family))) { continue }
-        let present = for path in shell_paths(candidates[i], search, win) {
-            if std.sys.Fs.exists(path) ?? false { break true }
-        } else { false }
-        if !present { continue }
-        let login = login_flag(family, win).is_some()
-        if wanted {
-            auto = true
-            auto_login = login
-        }
-        if !known.contains(family) || !found.insert(family.clone()) { continue }
+    for candidate in listed_shells(defaults, win) {
+        let family = shell_family(candidate, win)
+        if !known.contains(family) || found.contains(family) || !shell_present(candidate, search, win) { continue }
+        let _ = found.insert(family.clone())
         let name = match family {
             "pwsh" => "PowerShell",
             "powershell" => "Windows PowerShell",
             "cmd" => "Command Prompt",
             _ => family.clone(),
         }
-        entries.push(shell_entry(family, name, login))
+        list.push(shell_entry(family, name, login_flag(family, win).is_some()))
     }
-    let list: Vec<str> = [shell_entry("auto", "Auto", auto_login)]
-    for entry in entries { list.push(entry.clone()) }
     let body = std.text.join(list, ",")
     Reply { status: 200, body: "[$body]" }
 }

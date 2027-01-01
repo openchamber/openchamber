@@ -15,7 +15,7 @@ priv layer AnswerBase: http.Exchange {
         b.add(http.Method.Get, "/api/small", 3)?
         b.add(http.Method.Get, "/api/locked", 4)?
         b.add(http.Method.Get, "/api/status", 5)?
-        b.add(http.Method.Get, "/api/fs/home", 6)?
+        b.add(http.Method.Get, "/api/fs/search", 6)?
         b.add(http.Method.Put, "/api/config/settings", 851)?
         b.add(http.Method.Put, "/api/config/model-visibility", 151)?
         b.add(http.Method.Put, "/api/config/skills-catalog-settings", 1677)?
@@ -146,7 +146,7 @@ test "WebAnswer writes the sign-in refusal in the old words and ends the cookie"
         assert !json.has_header("x-oc-signed-out")
         let shared = app.call(http.TestReq.get("/api/status").host("localhost:4321"))
         assert !shared.has_header("cache-control")
-        let cached = app.call(http.TestReq.get("/api/fs/home").host("localhost:4321"))
+        let cached = app.call(http.TestReq.get("/api/fs/search").host("localhost:4321"))
         assert cached.header("cache-control") == .Some("no-store")
     }
 }
@@ -226,7 +226,7 @@ test "an upload answer carries the same headers as any other answer" {
         assert text.contains("access-control-allow-credentials: true")
         assert text.contains("x-content-type-options: nosniff")
         assert text.contains("referrer-policy: same-origin")
-        assert text.contains("Cache-Control: no-store")
+        assert !text.contains("\r\nCache-Control:") && !text.contains("\r\ncache-control:")
         assert text.contains("\"error\":\"Directory not authorized\"")
     }
 }

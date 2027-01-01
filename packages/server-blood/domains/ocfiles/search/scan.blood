@@ -1,7 +1,7 @@
 namespace ocfilesearch
 
 pub enum Error {
-    File(ocfiles.Error), Cancelled, Deadline, InvalidQuery, InvalidPattern(str), Failed,
+    File(ocfiles.Error), Cancelled, Deadline, InvalidQuery, InvalidPattern(str), LineBreak, Failed,
 }
 
 pub struct Cancel {
@@ -161,7 +161,8 @@ priv fn whitespace(c: u32) -> bool {
     c == 0xfeff || (c != 0x85 && std.text.is_whitespace(std.text.Char(c)))
 }
 
-priv fn trimmed(text: str) -> str {
+/// What String.prototype.trim() leaves of a text.
+pub fn trimmed(text: str) -> str {
     let result = ""
     let spaces = ""
     for c in text.chars() {

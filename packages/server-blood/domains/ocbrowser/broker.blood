@@ -133,10 +133,11 @@ pub fn Broker.start(mut b: Broker, command: Command, now: u64, aborted: bool)
     p.push("action",.Str(action.clone()))
     p.push("parameters",values)
     p.push("context",context.finish())
+    let seconds: u64 = if action == "browser.open" || action == "browser.upload" { 45 } else { 20 }
+    p.push("timeoutMs",number(seconds * 1000))
     p.push("preferredConnectionId",nullable(current(b)))
     if broadcast("request",p.finish(),action == "browser.open",session) == 0 { return .Err(unavailable()) }
     if aborted { return .Err(failure(499,"Browser action was cancelled")) }
-    let seconds: u64 = if action == "browser.open" || action == "browser.upload" { 45 } else { 20 }
     let deadline = now + seconds * 1000
     b.pending.insert(id.clone(),Pending { session, action, deadline, seconds, directory,
         target: text(command.input,"directory"), label: raw(command.input,"label") })

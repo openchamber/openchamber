@@ -27,9 +27,8 @@ priv struct UploadHead {
     replace: bool = false,
     octets: bool,
     bad_query: bool = false,
-    foreign: bool = false,
-    // The worktree the request named, as admission saw it.
-    pin: Option<FolderPin> = .None,
+    // The folder the request works in, as it says it.
+    place: FolderAsk = FolderAsk {},
     chunked: bool,
     length: u64,
     expect: bool,
@@ -101,7 +100,7 @@ priv fn upload_admit(fields: http.ClientHeaders, config: Access, valid: bool) ->
     .Proceed
 }
 
-priv fn upload_head(meta: http.RequestMeta, req: http.Request, fields: http.ClientHeaders, config: Access) -> UploadHead {
+priv fn upload_head(meta: http.RequestMeta, req: http.Request, fields: http.ClientHeaders) -> UploadHead {
     let head = UploadHead {
         id: meta.request_id,
         ask: web_ask(meta, req),
@@ -142,16 +141,9 @@ priv fn upload_head(meta: http.RequestMeta, req: http.Request, fields: http.Clie
         }
         return head
     }
-    let .Some(query) = parameters(req) else {
-        head.bad_query = true
-        return head
-    }
-    for (name, value) in query {
-        if name == "path" { head.path = wire_path(file_path(value, config.options.home)) }
-        else if name == "overwrite" { head.replace = value == "true" }
-        else if name == "directory" { if value != config.root { head.foreign = true } }
-        else { head.bad_query = true }
-    }
+    head.path = file_query(req, "path")
+    head.replace = file_query(req, "overwrite") == "true"
+    head.place = folder_ask(req)
     head
 }
 
@@ -165,10 +157,6 @@ priv fn upload_intercept(meta: http.RequestMeta, req: http.Request, config: Acce
         p.diagnostic_routes.insert(meta.request_id, ("POST", ocdiagnostics.route(path)))
         p.admission.closed
     }) { return .Reply(problem(503, "Server stopping")) }
-    // A worktree of the project takes files too, but not over Relay: check_head refuses a folder there.
-    // Every other folder keeps the launch rules.
-    let scope = if req.route_id == 1708 { config.clone() } else { project_access(req, config) }
-    if scope.checkout_pin.is_none() || relayed(req, config) { scope = config.clone() }
     let started = std.sys.Clock.now()
     let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
     let state = scope_state(pages, fields.clone(), meta.conn_id)
@@ -178,8 +166,8 @@ priv fn upload_intercept(meta: http.RequestMeta, req: http.Request, config: Acce
             return (http.ExchangeHeadVerdict.Reply(problem(401, "Authentication required")), Option<BrowserGrant>.None)
         }
         if state.scope is .Local && local(fields, config, req.route_id, path) { restore_device(fields, config, mut current) }
-        settle_credentials(mut fields, scope, current, req.route_id, state.tunnel_session)
-        (admission(req, scope, current, false, state), browser_grant(fields, current, false, started))
+        settle_credentials(mut fields, config, current, req.route_id, state.tunnel_session)
+        (admission(req, config, current, false, state), browser_grant(fields, current, false, started))
     }
     match move verdict {
         .Proceed => (),
@@ -201,8 +189,7 @@ priv fn upload_intercept(meta: http.RequestMeta, req: http.Request, config: Acce
     if refusal == 409 { return .Reply(problem(409, "Worktree removal in progress")) }
     // The reactor answers and lets the client finish. Nothing was written.
     if refusal == 429 { return .Reply(problem(503, "Server busy").with_header("Retry-After", "1")) }
-    let head = upload_head(meta, req, fields, scope)
-    head.pin = scope.checkout_pin.clone()
+    let head = upload_head(meta, req, fields)
     waiting.with { mut heads => heads.insert(meta.conn_id.slot, head.clone()) }
     .Take
 }
@@ -315,6 +302,14 @@ priv fn upload_reply(said: UploadAnswer, attachment: bool, rules: WebRules, ask:
         pages.with_mutex { mut p => p.diagnostics.response(diagnostic_clock(), "POST", ocdiagnostics.route(upload_operation(attachment)), said.status.to_u64()) }
     }
     let out = std.bytes.Bytes.new()
+    let said = said
+    if !attachment {
+        let tagged = web_reply(rules, ask, http.Response { status: said.status, content_type: said.kind.clone(), headers: "", body: .Text(said.body.clone()) }, 0)
+        let tag = tagged.header("etag") ?? ""
+        said.headers = if tag.is_empty() { "" } else { "ETag: $tag\r\n" }
+        said.kind = tagged.content_type.clone()
+        if tagged.body is .Text(body) { said.body = body.clone() }
+    }
     let date = http.date_header(std.sys.Clock.wall())
     let parsed: Option<http.ClientHeaders> = try http.from_fetch_headers(said.headers)
     let headers = parsed ?? http.ClientHeaders.new()
@@ -331,37 +326,63 @@ priv fn upload_reply(said: UploadAnswer, attachment: bool, rules: WebRules, ask:
 priv fn upload_allowed(head: UploadHead, config: Access, root: ocfiles.Root, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<UploadAnswer>
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
     if upload_lost(pages, head.id) is .Some(lost) { return .Some(lost) }
-    let scope = config.clone()
-    if head.pin is .Some(pin) {
-        if !checkout_open(config, pin.path, "", false, true) { return .Some(upload_said(403, "Directory not authorized")) }
-        scope = project_scoped(config, pin.path)
-        scope.checkout_pin = .Some(pin.clone())
-    }
-    if !valid_profile(scope) { return .Some(upload_said(403, "Profile unavailable")) }
-    if root.path != scope.root || !root.current() { return .Some(upload_said(403, "Directory not authorized")) }
+    if !head.attachment { return .None }
+    if !valid_profile(config) { return .Some(upload_said(403, "Profile unavailable")) }
+    if root.path != config.root || !root.current() { return .Some(upload_said(403, "Directory not authorized")) }
     if head.attachment {
         for folder in head.folders {
             let normalized = folder.replace("\\", "/")
             if normalized == "/nodes" || normalized.starts_with("/nodes/") { return .Some(upload_said(403, "Directory not authorized")) }
             if folder_trust(config, folder, false, "") is .Some(answer) { return .Some(attachment_answer(move answer)) }
         }
-        return .None
     }
     .None
 }
 
+priv fn upload_fault(fault: FileFault) -> UploadAnswer {
+    let code = fault.code
+    if fault.status != 0 { return upload_said(fault.status, fault.text, if fault.status == 403 { "outside-workspace" } else { "" }) }
+    if code == std.os.EEXIST { return upload_failed(.Exists) }
+    if code == std.os.ENOENT { return upload_failed(.Missing) }
+    if code == std.os.EISDIR || code == std.os.ENOTDIR { return upload_failed(.Folder) }
+    if code == std.os.EACCES || code == std.os.EPERM { return upload_failed(.Permission) }
+    upload_said(500, if fault.text.is_empty() { "Failed to upload file" } else { fault.text })
+}
+
+// The path to answer with and the file it means. A name that exists leads through its links.
+priv fn upload_target(head: UploadHead, config: Access) -> (str, str) needs { std.sys.Fs, std.os.Libc } fails { FileFault } {
+    let place = file_place(workplace_of(head.place, config), config, head.path)?
+    let base = node_realpath(place.base) ?? place.base.clone()
+    let denied = file_refusal(403, "Access denied")
+    let parent = node_realpath(file_above(place.path))?
+    if !path_under(parent, base) { fail denied }
+    let target = match (try node_realpath(place.path)) {
+        .Ok(real) => {
+            if !path_under(real, base) { fail denied }
+            if std.sys.stat_meta(node_stat(real)?).kind is .Dir { fail node_fault(std.os.EISDIR, "open", real) }
+            if !head.replace { fail node_fault(std.os.EEXIST, "open", real) }
+            real.clone()
+        }
+        .Err(fault) => {
+            if fault.code != std.os.ENOENT { fail fault.clone() }
+            file_joined(parent, file_leaf(place.path))
+        }
+    }
+    (place.path.clone(), target)
+}
+
 // None closes the connection without an answer: nobody is left to read one.
 priv fn upload_store(fd: std.os.Fd, head: UploadHead, mut body: UploadBody, mut invited: bool, config: Access, limit: u64,
-    root: ocfiles.Root, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<UploadAnswer>
-    needs { ocrepo.Native, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
-    if head.bad_query { return .Some(upload_said(400, "Invalid query")) }
-    if head.foreign { return .Some(upload_said(403, "Directory not authorized")) }
-    if head.path.is_empty() { return .Some(upload_said(400, "Path is required")) }
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<UploadAnswer>
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    if ocfilesearch.trimmed(head.path).is_empty() { return .Some(upload_said(400, "Path is required")) }
     if !head.octets { return .Some(upload_said(415, "Content-Type must be application/octet-stream")) }
     if !head.chunked && head.length > limit { return .Some(upload_large(limit)) }
-    if upload_allowed(head, config, root, pages) is .Some(refused) { return .Some(refused) }
+    if upload_lost(pages, head.id) is .Some(lost) { return .Some(lost) }
+    let (shown, target) = upload_target(head, config) catch { fault => return .Some(upload_fault(fault)) }
+    let root = file_pin(file_above(target)) catch { fault => return .Some(upload_fault(fault)) }
     let nonce = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Some(upload_said(500, "Failed to upload file")))
-    let upload = ocfiles.Upload.begin(root, head.path, head.replace, nonce) catch { error => return .Some(upload_failed(error)) }
+    let upload = ocfiles.Upload.begin(root, target, head.replace, nonce, true) catch { error => return .Some(upload_failed(error)) }
     if head.expect && body.raw.is_empty() && !upload_invite(fd) {
         upload.discard()
         return .None
@@ -383,12 +404,12 @@ priv fn upload_store(fd: std.os.Fd, head: UploadHead, mut body: UploadBody, mut 
             },
         }
     }
-    if upload_allowed(head, config, root, pages) is .Some(refused) {
+    if upload_lost(pages, head.id) is .Some(lost) {
         upload.discard()
-        return .Some(refused)
+        return .Some(lost)
     }
-    let path = upload.finish() catch { error => return .Some(upload_failed(error)) }
-    .Some(UploadAnswer { status: 200, body: "{\"success\":true,\"path\":${std.json.encode(path)}}" })
+    let _ = upload.finish() catch { error => return .Some(upload_failed(error)) }
+    .Some(UploadAnswer { status: 200, body: "{\"success\":true,\"path\":${std.json.encode(shown)}}" })
 }
 
 // Returns the socket when the client may still be sending.
@@ -397,11 +418,9 @@ priv fn upload_serve(move job: UploadJob, config: Access, rules: WebRules, limit
     let UploadJob { head, fd, early } = move job
     let body = UploadBody { chunked: head.chunked, left: head.length, raw: early }
     let invited = !head.expect
-    let place = if head.pin is .Some(pin) { ocfiles.Root.pin(pin.path) } else { root.clone() }
-    let answer: Option<UploadAnswer> = if place is .Some(pinned) {
-        if head.attachment { upload_relay(fd, head, mut body, mut invited, config, pinned, pages) }
-        else { upload_store(fd, head, mut body, mut invited, config, limit, pinned, pages) }
-    } else { .Some(upload_said(403, "Directory not authorized")) }
+    let answer: Option<UploadAnswer> = if !head.attachment { upload_store(fd, head, mut body, mut invited, config, limit, pages) }
+        else if root is .Some(pinned) { upload_relay(fd, head, mut body, mut invited, config, pinned, pages) }
+        else { .Some(upload_said(403, "Directory not authorized")) }
     let told = if answer is .Some(said) { upload_send(fd, upload_reply(said, head.attachment, rules, head.ask.clone(), pages)) } else { false }
     // A browser reads the answer only after its whole body went out. Closing
     // earlier would turn "already exists" into a network error.

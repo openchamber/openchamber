@@ -1,24 +1,26 @@
 namespace octerminal
 
-@derive(Copy, std.Eq)
-priv enum Operation { Create, Restart, Appearance }
-
-priv struct Options {
+/// What a create or a restart asks for. The server checks the folder and adds the environment.
+pub struct Options {
     id: str = "",
-    cwd: Option<str> = .None,
-    cols: Option<u64> = .None,
-    rows: Option<u64> = .None,
+    /// The folder as the client wrote it.
+    pub cwd: str = "",
+    /// The same folder from the root, which is what two terminals are compared by.
+    pub at: str = "",
+    cols: u64 = 80,
+    rows: u64 = 24,
     shell: str = "auto",
     login: bool = false,
-    mode: str = "interactive",
     command: Option<str> = .None,
     action: str = "",
     execution: str = "",
     theme: str = "",
     background: Option<str> = .None,
     foreground: Option<str> = .None,
-    // The whole inherited environment, with project variables in it.
-    env: Vec<(str, str)> = [],
+    /// The whole inherited environment, with project variables in it.
+    pub env: Vec<(str, str)> = [],
+    /// A refusal that comes only after the folder proved to exist.
+    pub late: str = "",
 }
 
 priv fn units(s: str) -> u64 {
@@ -27,113 +29,140 @@ priv fn units(s: str) -> u64 {
     count
 }
 
-priv fn purpose(mut args: Options, node: std.json.DocNode) -> bool {
-    if node.is_null() { return true }
-    if !node.is_object() { return false }
-    let fields = node.fields()
-    let names: Vec<str> = []
-    let kind = ""
-    while fields.next(node) is .Some(field) {
-        let name = field.key_str()
-        if names.contains(name) { return false }
-        let text = field.value.as_str() ?? ""
-        if name == "type" { kind = text }
-        else if name == "actionId" { args.action = text.trim() }
-        else if name == "executionId" { args.execution = text.trim() }
-        else if name != "agentSessionId" { return false }
-        names.push(move name)
+// JSON.parse keeps the last of two equal names.
+priv fn named(value: std.json.Value, name: str) -> Option<std.json.Value> {
+    let .Object { keys, values } = value else { return .None }
+    let i = keys.len()
+    while i > 0 {
+        i -= 1
+        if keys[i] == name { return .Some(values[i].clone()) }
     }
-    if kind == "terminal" {
-        args.action = ""
-        args.execution = ""
-        return true
-    }
-    kind == "project-action" && !args.action.is_empty() && !args.execution.is_empty() &&
-        units(args.action) <= 128 && units(args.execution) <= 128
+    .None
 }
 
-priv fn parse_request(body: [u8], op: Operation) -> Option<Options> {
-    if body.is_empty() && op != .Create { return .Some(Options {}) }
-    let parsed: Option<std.json.Doc> = try std.json.Doc.parse_bytes(body)
-    let .Some(doc) = parsed else { return .None }
-    let root = doc.root()
-    if !root.is_object() { return .None }
+// A field that is absent or null leaves the value it would replace.
+priv fn given(value: std.json.Value, name: str) -> Option<std.json.Value> {
+    let found = named(value, name)?
+    if found.is_null() { .None } else { .Some(found) }
+}
+
+priv fn size(value: std.json.Value) -> u64 {
+    let n = value.as_f64() ?? return 0
+    if n >= 1.0 && n <= 1000.0 && n.to_u64().to_f64() == n { n.to_u64() } else { 0 }
+}
+
+priv fn known_shell(value: std.json.Value) -> Option<str> {
+    let name = std.text.ascii_lower_str((value.as_str() ?? "").trim())
+    if name == "auto" || shell_ids().contains(name) { .Some(name) } else { .None }
+}
+
+priv fn appearance_of(mut args: Options, body: std.json.Value) {
+    if given(body, "themeMode") is .Some(value) { args.theme = value.as_str() ?? "" }
+    if given(body, "terminalBackground") is .Some(value) { args.background = value.as_str() }
+    if given(body, "terminalForeground") is .Some(value) { args.foreground = value.as_str() }
+}
+
+priv fn purpose_id(value: std.json.Value, name: str) -> str {
+    let id = ((named(value, name) ?? .Null).as_str() ?? "").trim()
+    if units(id) > 128 { "" } else { id }
+}
+
+priv fn purpose(mut args: Options, body: std.json.Value) -> str {
+    let .Some(value) = given(body, "purpose") else { return "" }
+    let kind = (named(value, "type") ?? .Null).as_str() ?? ""
+    if kind == "terminal" { return "" }
+    if kind != "project-action" { return "Invalid terminal purpose" }
+    args.action = purpose_id(value, "actionId")
+    if args.action.is_empty() { return "Terminal project action id is required" }
+    args.execution = purpose_id(value, "executionId")
+    if args.execution.is_empty() { return "Terminal execution id is required" }
+    ""
+}
+
+priv fn launch_mode(mut args: Options, body: std.json.Value) -> str {
+    let mode = if given(body, "mode") is .Some(value) { value.as_str() ?? "" } else { "interactive" }
+    let command = given(body, "command")
+    if mode == "interactive" {
+        return if command.is_some() { "Interactive terminal create does not accept a command" } else { "" }
+    }
+    if mode != "command" { return "Invalid terminal mode" }
+    let text = ((command ?? .Null).as_str() ?? "").trim()
+    if text.is_empty() { return "Terminal command is required" }
+    if units(text) > 65536 { return "Terminal command exceeds the input limit" }
+    args.command = .Some(text)
+    ""
+}
+
+// What path.resolve of Node says about anything but a string.
+priv fn not_a_path(value: Option<std.json.Value>) -> Reply {
+    let shown = match value {
+        .None => "undefined",
+        .Some(found) => if found.is_null() { "null" }
+            else if found.is_array() { "an instance of Array" }
+            else if found.is_object() { "an instance of Object" }
+            else if found.as_bool().is_some() { "type boolean (${found.encode()})" }
+            else { "type number (${found.encode()})" },
+    }
+    let text = std.json.encode("The \"paths[0]\" argument must be of type string. Received $shown")
+    Reply { status: 400, body: "{\"error\":$text,\"code\":\"ERR_INVALID_ARG_TYPE\"}" }
+}
+
+/// Checks a create in the order clients see the refusals.
+pub fn create_ask(body: std.json.Value) -> Result<Options, Reply> needs { std.sys.Random } {
     let args = Options {}
-    let fields = root.fields()
-    let names: Vec<str> = []
-    while fields.next(root) is .Some(field) {
-        let name = field.key_str()
-        if names.contains(name) { return .None }
-        let value = field.value
-        if name == "themeMode" { args.theme = value.as_str() ?? "" }
-        else if name == "terminalBackground" { args.background = value.as_str() }
-        else if name == "terminalForeground" { args.foreground = value.as_str() }
-        else if op == .Appearance { return .None }
-        else if name == "cwd" {
-            args.cwd = value.as_str()
-            if args.cwd.is_none() { return .None }
-        } else if name == "cols" {
-            args.cols = .Some(value.as_u64() ?? 0)
-        } else if name == "rows" {
-            args.rows = .Some(value.as_u64() ?? 0)
-        } else if name == "shell" {
-            let raw = value.as_str() ?? ""
-            args.shell = std.text.ascii_lower_str(raw.trim())
-            let supported: Vec<str> = ["auto", "bash", "zsh", "sh", "fish", "pwsh", "powershell", "cmd", "dash", "ksh", "nu"]
-            if !supported.contains(args.shell) { return .None }
-        } else if name == "loginShell" {
-            let .Some(login) = value.as_bool() else { return .None }
-            args.login = login
-        } else if op != .Create { return .None }
-        else if name == "sessionId" {
-            let .Some(id) = value.as_str() else { return .None }
-            args.id = id.trim()
-            if id.contains("/") || id.contains("\0") || units(args.id) > 128 { return .None }
-        } else if name == "mode" {
-            if !value.is_null() { args.mode = value.as_str() ?? "" }
-        } else if name == "command" {
-            if !value.is_null() {
-                let .Some(command) = value.as_str() else { return .None }
-                args.command = .Some(command.trim())
-            }
-        } else if name == "purpose" {
-            if !purpose(mut args, value) { return .None }
-        } else { return .None }
-        names.push(move name)
+    if named(body, "cols") is .Some(value) { args.cols = size(value) }
+    if named(body, "rows") is .Some(value) { args.rows = size(value) }
+    if invalid(args.cols, args.rows) { return .Err(error_reply(400, "Invalid terminal dimensions")) }
+    if named(body, "loginShell") is .Some(value) {
+        args.login = value.as_bool() ?? return .Err(error_reply(400, "Invalid terminal login mode"))
     }
-    .Some(args)
+    if named(body, "shell") is .Some(value) {
+        args.shell = known_shell(value) ?? return .Err(error_reply(400, "Invalid terminal shell"))
+    }
+    let wrong = launch_mode(mut args, body)
+    if wrong.is_empty() { wrong = purpose(mut args, body) }
+    if !wrong.is_empty() { return .Err(error_reply(400, wrong)) }
+    args.id = ((named(body, "sessionId") ?? .Null).as_str() ?? "").trim()
+    if units(args.id) > 128 { return .Err(error_reply(400, "Invalid terminal session id")) }
+    if args.id.is_empty() {
+        let uuid = std.Uuid.v4() catch { std.os.Errno { .. } => return .Err(error_reply(500, "Failed to allocate terminal id")) }
+        args.id = uuid.text()
+    }
+    let cwd = named(body, "cwd")
+    args.cwd = (cwd ?? .Null).as_str() ?? return .Err(not_a_path(cwd))
+    appearance_of(mut args, body)
+    .Ok(args)
 }
 
-// Resolve an omitted restart directory before loading the project's environment.
-// The caller must authorize the result and pass it back as admitted.
-pub fn launch_directory(reg: Registry, body: [u8], id: str) -> Result<str, Reply> {
-    let .Some(args) = parse_request(body, if id.is_empty() { .Create } else { .Restart }) else {
-        return .Err(error_reply(400, "Invalid terminal request"))
+/// What a restart changes. Everything it leaves out stays as it was.
+pub fn restart_ask(reg: Registry, id: str, body: std.json.Value) -> Result<Options, Reply> {
+    let args = Options { id: id.clone() }
+    let missing: Option<Reply> = reg.inner.with_mutex { mut state =>
+        let .Some(i) = state.terminals.find_index { t => t.id == id } else { return .Some(error_reply(404, "Terminal session not found")) }
+        if state.terminals[i].command.is_some() { return .Some(error_reply(400, "Command-mode terminal sessions cannot be restarted")) }
+        args.cwd = state.terminals[i].cwd.clone()
+        args.cols = state.terminals[i].cols
+        args.rows = state.terminals[i].rows
+        .None
     }
-    if args.cwd is .Some(path) { return .Ok(path.clone()) }
-    if id.is_empty() { return .Err(error_reply(403, "Directory not authorized")) }
-    reg.inner.with_mutex { mut state =>
-        let .Some(i) = state.terminals.find_index { t => t.id == id } else { return .Err(error_reply(404, "Terminal session not found")) }
-        .Ok(client_dir(state, state.terminals[i].cwd))
+    if missing is .Some(reply) { return .Err(reply) }
+    if given(body, "cwd") is .Some(value) { args.cwd = value.as_str() ?? "" }
+    if given(body, "cols") is .Some(value) { args.cols = size(value) }
+    if given(body, "rows") is .Some(value) { args.rows = size(value) }
+    if given(body, "shell") is .Some(value) {
+        if known_shell(value) is .Some(shell) { args.shell = shell } else { args.late = "Invalid terminal shell" }
     }
+    if given(body, "loginShell") is .Some(value) {
+        if value.as_bool() is .Some(login) { args.login = login } else { args.late = "Invalid terminal login mode" }
+    }
+    if invalid(args.cols, args.rows) { args.late = "Invalid terminal dimensions" }
+    appearance_of(mut args, body)
+    .Ok(args)
 }
 
-pub fn create_request(reg: Registry, body: [u8], env: Vec<(str, str)> = [], admitted: str = "") -> Reply
-    needs { std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, ProcessTable } {
-    let .Some(args) = parse_request(body, .Create) else { return error_reply(400, "Invalid terminal request") }
-    if args.cwd.is_none() { return error_reply(403, "Directory not authorized") }
-    args.env = env.clone()
-    if args.mode == "command" {
-        let command = args.command ?? ""
-        if command.is_empty() { return error_reply(400, "Terminal command is required") }
-        if units(command) > 65536 { return error_reply(400, "Terminal command exceeds the input limit") }
-    } else if args.mode != "interactive" { return error_reply(400, "Invalid terminal mode") }
-    else if args.command.is_some() { return error_reply(400, "Interactive terminal create does not accept a command") }
-    start(reg, args, admitted)
-}
-
-pub fn appearance(reg: Registry, id: str, body: [u8]) -> Reply {
-    let .Some(args) = parse_request(body, .Appearance) else { return error_reply(400, "Invalid terminal request") }
+pub fn appearance(reg: Registry, id: str, body: std.json.Value) -> Reply {
+    let args = Options {}
+    appearance_of(mut args, body)
     reg.inner.with_mutex { mut state =>
         let .Some(i) = state.terminals.find_index { t => t.id == id } else { return error_reply(404, "Terminal session not found") }
         apply_theme(mut state.terminals[i], args)
@@ -141,30 +170,32 @@ pub fn appearance(reg: Registry, id: str, body: [u8]) -> Reply {
     }
 }
 
-pub fn restart(reg: Registry, id: str, body: [u8], env: Vec<(str, str)> = [], admitted: str = "") -> Reply
+pub fn restart(reg: Registry, args: Options) -> Reply
     needs { std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, ProcessTable } {
-    let .Some(args) = parse_request(body, .Restart) else { return error_reply(400, "Invalid terminal request") }
-    args.env = env.clone()
-    reg.inner.with_mutex { mut state =>
-        let .Some(i) = state.terminals.find_index { t => t.id == id } else { return error_reply(404, "Terminal session not found") }
-        if state.terminals[i].command.is_some() { return error_reply(400, "Command-mode terminal sessions cannot be restarted") }
-        let cwd = if admitted.is_empty() { state.cwd.clone() } else { native_dir(admitted, state.win) }
-        if !same_directory(state, args.cwd ?? state.terminals[i].cwd.clone(), cwd) { return error_reply(403, "Directory not authorized") }
-        let cols = args.cols ?? state.terminals[i].cols
-        let rows = args.rows ?? state.terminals[i].rows
-        if invalid(cols, rows) { return error_reply(400, "Invalid terminal dimensions") }
+    let reply = error_reply(400, "Terminal session was closed during restart")
+    let replaced = reg.inner.with_mutex { mut state =>
+        let retired = Vec.new_linear<Terminal>()
+        let .Some(i) = state.terminals.find_index { t => t.id == args.id } else { return move retired }
+        if state.stopped { return move retired }
         let theme = updated(state.terminals[i].replay.theme, args)
-        let next = launch(state, cwd, id, cols, rows, args, theme) catch {
-            std.sys.IoError { .. } => return error_reply(400, "Failed to restart terminal"),
+        let why = ""
+        let next = launch(state, args, theme, mut why) catch {
+            std.sys.IoError { .. } => {
+                reply = error_reply(400, if why.is_empty() { "Failed to restart terminal" } else { why.clone() })
+                return move retired
+            },
         }
         next.action = state.terminals[i].action.clone()
         next.execution = state.terminals[i].execution.clone()
         next.created = state.terminals[i].created
         next.sequence = state.terminals[i].sequence + 1
-        let old = std.mem.replace(mut state.terminals[i], move next)
-        publish(mut state.clients, id, "{\"t\":\"restarted\",${identity(state.terminals[i])},\"history\":\"\"}")
-        terminate(move old)
+        retired.push_linear(std.mem.replace(mut state.terminals[i], move next))
+        publish(mut state.clients, args.id, "{\"t\":\"restarted\",\"history\":\"\",${identity(state.terminals[i])}}")
         state.changes += 1
-        Reply { status: 200, body: "{\"sessionId\":${std.json.encode(id)},\"cols\":$cols,\"rows\":$rows,\"status\":\"running\"}" }
+        reply = Reply { status: 200, body: "{\"sessionId\":${std.json.encode(args.id)},\"cols\":${args.cols},\"rows\":${args.rows},\"status\":\"running\"}" }
+        move retired
     }
+    // A shell may take its time to end. Nobody else waits for it.
+    replaced.drain_with { move t => terminate(move t) }
+    reply
 }

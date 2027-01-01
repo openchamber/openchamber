@@ -148,7 +148,7 @@ priv fn relay_parity(part: u32)
         options: octrust.Options { home: path.clone(), global_dirs: [] }, policy: .Some(occapabilities.PolicyEnv.capture()) }
     assert valid_profile(config)
     let keys = relay_keys(config)?
-    let reg = octerminal.init(root)
+    let reg = octerminal.init([])
     defer octerminal.release(move reg)
     let pages = std.sync.Shared.new_mutex(pages_new())
     defer pages.release_mutex()
