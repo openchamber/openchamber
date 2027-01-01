@@ -161,9 +161,17 @@ priv fn peer_scope(config: Access, id: str) -> Access needs { http.Client, std.s
     if home.is_empty() { config.clone() } else { service_scope(config, home) }
 }
 
-priv fn peer_registered(config: Access, owner: HubOwner, id: str) -> bool needs { http.Client, std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+priv fn peer_registered(config: Access, owner: HubOwner, id: str) -> bool needs { std.sys.Clock, http.Client, std.sys.Fs, std.os.Libc } fails { ServiceStop } {
     let scope = peer_scope(config, id)
-    let kept = result_owner(scope) ?? fail ServiceStop { status: 503, message: "Dispatch unavailable" }
+    // Other work writes its results at the same moment, so a taken lock is waited for.
+    let until = std.sys.Clock.now() + 2000000000
+    let kept = loop {
+        break result_owner(scope) ?? {
+            if std.sys.Clock.now() >= until { fail ServiceStop { status: 503, message: "Dispatch unavailable" } }
+            std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+            continue
+        }
+    }
     defer release_results(move kept)
     let key = ocdispatch.Remote { hub: owner.hub.clone(), label: "", session: owner.session.clone() }.key()
     for entry in kept.file.journal.pending() { if entry.parent == key && entry.child == id { return true } }

@@ -781,6 +781,16 @@ func publicIP(ip netip.Addr) bool {
 		!netip.MustParsePrefix("64:ff9b::/96").Contains(ip) && !netip.MustParsePrefix("2002::/16").Contains(ip)
 }
 
+// Where an extension archive may come from. The person names the address, so
+// only link-local and unspecified ones are refused.
+func installIP(ip netip.Addr) bool {
+	if ip.Is4() {
+		b := ip.As4()
+		return b[0] != 0 && !(b[0] == 169 && b[1] == 254)
+	}
+	return !ip.IsUnspecified() && !ip.IsLinkLocalUnicast()
+}
+
 // Resolve once per transfer. A remote DNS name cannot opt into the
 // explicit loopback exception, even on a later RPC. A proxy resolves names
 // itself, so only an address written as a number can be checked there.
@@ -963,8 +973,11 @@ func ocfetch_guest_zip(address *C.char) C.uint64_t {
 
 func guestZip(endpoint string) []byte {
 	const limit = 20 << 20
-	ctx, cancel := context.WithTimeout(modelsLife, 30*time.Second)
+	const silence = 60 * time.Second
+	ctx, cancel := context.WithCancel(modelsLife)
 	defer cancel()
+	timer := time.AfterFunc(silence, cancel)
+	defer timer.Stop()
 	u, err := url.Parse(endpoint)
 	for hop := 0; hop <= 5; hop++ {
 		if err != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" {
@@ -975,7 +988,7 @@ func guestZip(endpoint string) []byte {
 			return nil
 		}
 		for _, ip := range ips {
-			if !publicIP(ip) || ip.Unmap().Is4() && ip.Unmap().As4()[0] == 0 {
+			if !installIP(ip.Unmap()) {
 				return nil
 			}
 		}
@@ -983,6 +996,7 @@ func guestZip(endpoint string) []byte {
 		if err != nil {
 			return nil
 		}
+		req.Header.Set("User-Agent", "openchamber")
 		port := u.Port()
 		if port == "" {
 			port = "443"
@@ -1013,11 +1027,17 @@ func guestZip(endpoint string) []byte {
 		if res.StatusCode < 200 || res.StatusCode >= 300 || res.ContentLength > limit {
 			return nil
 		}
-		body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-		if err != nil || len(body) > limit {
-			return nil
+		var body bytes.Buffer
+		for {
+			timer.Reset(silence)
+			n, err := io.CopyN(&body, res.Body, 64<<10)
+			if body.Len() > limit || err != nil && err != io.EOF {
+				return nil
+			}
+			if err == io.EOF || n == 0 {
+				return body.Bytes()
+			}
 		}
-		return body
 	}
 	return nil
 }

@@ -1,0 +1,694 @@
+namespace ocmanifest
+
+pub struct Segment {
+    pub key: str,
+    pub index: bool = false,
+}
+
+pub struct Issue {
+    pub path: Vec<Segment>,
+    pub code: str,
+    pub message: str,
+    pub abort: bool,
+    pub errors: Vec<Issue> = [],
+}
+
+pub fn key_at(path: Vec<Segment>, key: str) -> Vec<Segment> {
+    let out = path.clone()
+    out.push(Segment { key: key.clone(), index: false })
+    out
+}
+
+pub fn index_at(path: Vec<Segment>, i: u64) -> Vec<Segment> {
+    let out = path.clone()
+    out.push(Segment { key: "${i}", index: true })
+    out
+}
+
+pub fn add_issue(mut issues: Vec<Issue>, path: Vec<Segment>, code: str, message: str, abort: bool) {
+    issues.push(Issue { path: path.clone(), code: code.clone(), message: message.clone(), abort })
+}
+
+pub fn add_seg_issue(mut issues: Vec<Issue>, base: Vec<Segment>, key: str, code: str, message: str, abort: bool) {
+    issues.push(Issue { path: key_at(base, key), code: code.clone(), message: message.clone(), abort })
+}
+
+pub fn add_idx_issue(mut issues: Vec<Issue>, base: Vec<Segment>, i: u64, code: str, message: str, abort: bool) {
+    issues.push(Issue { path: index_at(base, i), code: code.clone(), message: message.clone(), abort })
+}
+
+pub fn add_type_issue(mut issues: Vec<Issue>, path: Vec<Segment>, expected: str, v: Option<std.json.Value>) {
+    add_issue(mut issues, path, "invalid_type", "Invalid input: expected $expected, received ${kind_name(v)}", true)
+}
+
+pub fn add_error_issue(mut issues: Vec<Issue>, path: Vec<Segment>, code: str, v: Option<std.json.Value>) {
+    add_issue(mut issues, path, code, "Invalid input", true)
+}
+
+pub fn kind_name(v: Option<std.json.Value>) -> str {
+    match v {
+        .None => "undefined",
+        .Some(x) => {
+            if x.is_null() { return "null" }
+            if x.is_str() { return "string" }
+            if x.is_bool() { return "boolean" }
+            if x.is_number() {
+                let n = x.as_f64() ?? 0.0
+                if n != n { return "NaN" }
+                if n == std.f64.INFINITY { return "Infinity" }
+                if n == std.f64.NEG_INFINITY { return "-Infinity" }
+                return "number"
+            }
+            if x.is_array() { return "array" }
+            "object"
+        }
+    }
+}
+
+pub fn get_field(obj: std.json.Value, key: str) -> Option<std.json.Value> {
+    match obj.get_view(key) {
+        .Some(v) => .Some(v.to_owned()),
+        .None => .None,
+    }
+}
+
+pub fn has_field(obj: std.json.Value, key: str) -> bool {
+    obj.is_object() && obj.get_view(key).is_some()
+}
+
+pub fn js_space(c: u32) -> bool {
+    c == 0x09 || c == 0x0a || c == 0x0b || c == 0x0c || c == 0x0d || c == 0x20 ||
+        c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 ||
+        c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff
+}
+
+pub fn js_trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in s.chars() {
+        let next = offset + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if !js_space(c) {
+            if start == s.len() { start = offset }
+            end = next
+        }
+        offset = next
+    }
+    if end == 0 { return "" }
+    s[start..end].clone()
+}
+
+pub fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 0xffff { 2 } else { 1 } }
+    n
+}
+
+pub fn as_string(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<str> {
+    let .Some(x) = v else {
+        add_type_issue(mut issues, path, "string", .None)
+        return .None
+    }
+    if x.is_str() { return .Some(x.as_str() ?? "") }
+    add_type_issue(mut issues, path, "string", .Some(x.clone()))
+    .None
+}
+
+pub fn as_bool(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<bool> {
+    let .Some(x) = v else {
+        add_type_issue(mut issues, path, "boolean", .None)
+        return .None
+    }
+    if x.is_bool() { return x.as_bool() }
+    add_type_issue(mut issues, path, "boolean", .Some(x.clone()))
+    .None
+}
+
+pub fn as_number(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<f64> {
+    let .Some(x) = v else {
+        add_type_issue(mut issues, path, "number", .None)
+        return .None
+    }
+    if x.is_number() {
+        let n = x.as_f64() ?? 0.0
+        if n.is_finite() { return .Some(n) }
+    }
+    add_type_issue(mut issues, path, "number", .Some(x.clone()))
+    .None
+}
+
+pub fn as_int(n: f64, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<f64> {
+    if n.floor() != n {
+        add_issue(mut issues, path, "invalid_type", "Invalid input: expected int, received number", true)
+        return .None
+    }
+    if n > 9007199254740991.0 {
+        add_issue(mut issues, path, "too_big", "Too big: expected int to be <=9007199254740991", false)
+        return .None
+    }
+    if n < -9007199254740991.0 {
+        add_issue(mut issues, path, "too_small", "Too small: expected int to be >=-9007199254740991", false)
+        return .None
+    }
+    .Some(n)
+}
+
+pub fn num_text(n: f64) -> str {
+    if n.floor() == n && n <= 9007199254740991.0 && n >= -9007199254740991.0 {
+        return "${n.to_i64()}"
+    }
+    "${n}"
+}
+
+pub fn check_num_min(n: f64, min: f64, inclusive: bool, path: Vec<Segment>, mut issues: Vec<Issue>, abort: bool = false) {
+    let ok = if inclusive { n >= min } else { n > min }
+    if ok { return }
+    let sym = if inclusive { ">=" } else { ">" }
+    add_issue(mut issues, path, "too_small", "Too small: expected number to be $sym${num_text(min)}", abort)
+}
+
+pub fn check_num_max(n: f64, max: f64, inclusive: bool, path: Vec<Segment>, mut issues: Vec<Issue>) {
+    let ok = if inclusive { n <= max } else { n < max }
+    if ok { return }
+    let sym = if inclusive { "<=" } else { "<" }
+    add_issue(mut issues, path, "too_big", "Too big: expected number to be $sym${num_text(max)}", false)
+}
+
+pub fn check_str_min(s: str, min: u64, path: Vec<Segment>, mut issues: Vec<Issue>) -> bool {
+    if units(s) >= min { return true }
+    add_issue(mut issues, path, "too_small", "Too small: expected string to have >=$min characters", false)
+    false
+}
+
+pub fn check_str_max(s: str, max: u64, path: Vec<Segment>, mut issues: Vec<Issue>) -> bool {
+    if units(s) <= max { return true }
+    add_issue(mut issues, path, "too_big", "Too big: expected string to have <=$max characters", false)
+    false
+}
+
+pub fn check_regex(ok: bool, pattern: str, path: Vec<Segment>, mut issues: Vec<Issue>) -> bool {
+    if ok { return true }
+    add_issue(mut issues, path, "invalid_format", "Invalid string: must match pattern $pattern", false)
+    false
+}
+
+pub fn as_array(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<Vec<std.json.Value>> {
+    let .Some(x) = v else {
+        add_type_issue(mut issues, path, "array", .None)
+        return .None
+    }
+    if !x.is_array() {
+        add_type_issue(mut issues, path, "array", .Some(x.clone()))
+        return .None
+    }
+    let out: Vec<std.json.Value> = []
+    if x is .List { items } {
+        for i in 0..items.len() { out.push(items[i].clone()) }
+    }
+    .Some(move out)
+}
+
+pub fn check_arr_min(n: u64, min: u64, path: Vec<Segment>, mut issues: Vec<Issue>) {
+    if n >= min { return }
+    add_issue(mut issues, path, "too_small", "Too small: expected array to have >=$min items", false)
+}
+
+pub fn check_arr_max(n: u64, max: u64, path: Vec<Segment>, mut issues: Vec<Issue>) {
+    if n <= max { return }
+    add_issue(mut issues, path, "too_big", "Too big: expected array to have <=$max items", true)
+}
+
+pub fn as_object(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let .Some(x) = v else {
+        add_type_issue(mut issues, path, "object", .None)
+        return .None
+    }
+    if x.is_object() { return .Some(x.clone()) }
+    add_type_issue(mut issues, path, "object", .Some(x.clone()))
+    .None
+}
+
+pub fn as_record(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let .Some(x) = v else {
+        add_type_issue(mut issues, path, "record", .None)
+        return .None
+    }
+    if x.is_object() { return .Some(x.clone()) }
+    add_type_issue(mut issues, path, "record", .Some(x.clone()))
+    .None
+}
+
+pub fn str_literal(v: Option<std.json.Value>, value: str, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<str> {
+    if v is .Some(x) && x.is_str() && (x.as_str() ?? "") == value { return .Some(value.clone()) }
+    add_issue(mut issues, path, "invalid_value", "Invalid input: expected \"$value\"", true)
+    .None
+}
+
+pub fn true_literal(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<bool> {
+    if v is .Some(x) && x.as_bool() == .Some(true) { return .Some(true) }
+    add_issue(mut issues, path, "invalid_value", "Invalid input: expected true", true)
+    .None
+}
+
+pub fn bool_literal(v: Option<std.json.Value>, value: bool, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<bool> {
+    if v is .Some(x) && x.as_bool() == .Some(value) { return .Some(value) }
+    let word = if value { "true" } else { "false" }
+    add_issue(mut issues, path, "invalid_value", "Invalid input: expected $word", true)
+    .None
+}
+
+pub fn one_literal(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<f64> {
+    if v is .Some(x) && x.is_number() && (x.as_f64() ?? 0.0) == 1.0 { return .Some(1.0) }
+    add_issue(mut issues, path, "invalid_value", "Invalid input: expected 1", true)
+    .None
+}
+
+pub fn str_in(s: str, allowed: [str]) -> bool {
+    for i in 0..allowed.len() { if allowed[i] == s { return true } }
+    false
+}
+
+pub fn as_enum(v: Option<std.json.Value>, allowed: [str], path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<str> {
+    if v is .Some(x) && x.is_str() {
+        let s = x.as_str() ?? ""
+        if str_in(s.clone(), allowed) { return .Some(s.clone()) }
+    }
+    if allowed.len() == 1 {
+        add_issue(mut issues, path, "invalid_value", "Invalid input: expected \"${allowed[0]}\"", true)
+        return .None
+    }
+    let listed: Vec<str> = []
+    for item in allowed { listed.push("\"$item\"") }
+    add_issue(mut issues, path, "invalid_value", "Invalid option: expected one of ${std.text.join(listed, "|")}", true)
+    .None
+}
+
+pub fn unrecognized(obj: std.json.Value, allowed: [str], path: Vec<Segment>, mut issues: Vec<Issue>) {
+    if obj is .Object { keys, .. } {
+        let bad: Vec<str> = []
+        for i in 0..keys.len() {
+            let k = keys[i].clone()
+            if !str_in(k.clone(), allowed) { bad.push(k) }
+        }
+        if bad.is_empty() { return }
+        let quoted: Vec<str> = []
+        for k in bad { quoted.push("\"$k\"") }
+        let plural = if bad.len() > 1 { "s" } else { "" }
+        add_issue(mut issues, path, "unrecognized_keys", "Unrecognized key$plural: ${std.text.join(quoted, ", ")}", false)
+    }
+}
+
+pub fn issue_aborted(list: Vec<Issue>) -> bool {
+    for item in list { if item.abort { return true } }
+    false
+}
+
+pub fn path_starts(path: Vec<Segment>, prefix: str) -> bool {
+    true
+}
+
+pub fn join_path_plain(path: Vec<Segment>, start: u64) -> str {
+    let out = ""
+    let first = true
+    for i in start..path.len() {
+        if !first { out.push(".") }
+        first = false
+        out.push(path[i].key.clone())
+    }
+    out
+}
+
+pub fn fail_path(path: Vec<Segment>, strip_openchamber: bool) -> str {
+    let from: u64 = if strip_openchamber && path.len() > 0 && !path[0].index && path[0].key == "openchamber" { 1 } else { 0 }
+    join_path_plain(path, from)
+}
+
+pub fn field_path(path: Vec<Segment>) -> str {
+    let from: u64 = if path.len() > 0 && !path[0].index && path[0].key == "openchamber" { 1 } else { 0 }
+    let out = ""
+    for i in from..path.len() {
+        let seg = path[i]
+        if seg.index {
+            out.push("[${seg.key}]")
+        } else {
+            if !out.is_empty() { out.push(".") }
+            out.push(seg.key.clone())
+        }
+    }
+    out
+}
+
+pub fn is_ascii_lower(b: u8) -> bool { b >= 'a' && b <= 'z' }
+pub fn is_ascii_upper(b: u8) -> bool { b >= 'A' && b <= 'Z' }
+pub fn is_ascii_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+pub fn is_ascii_alpha(b: u8) -> bool { is_ascii_lower(b) || is_ascii_upper(b) }
+pub fn is_alnum(b: u8) -> bool { is_ascii_alpha(b) || is_ascii_digit(b) }
+
+pub fn panel_id_ok(s: str) -> bool {
+    if s.is_empty() || !is_ascii_lower(s.byte(0)) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(is_ascii_lower(b) || is_ascii_digit(b) || b == '-') { return false }
+    }
+    true
+}
+
+pub fn account_name_ok(s: str) -> bool {
+    if s.is_empty() { return false }
+    let parts = s.split(".")
+    for part in parts {
+        if part.is_empty() || !is_ascii_alpha(part.byte(0)) { return false }
+        for i in 1..part.len() {
+            let b = part.byte(i)
+            if !(is_ascii_alpha(b) || is_ascii_digit(b) || b == '_') { return false }
+        }
+    }
+    true
+}
+
+pub fn chars_in(s: str, extra: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = is_alnum(b)
+        if !ok {
+            for j in 0..extra.len() { if extra.byte(j) == b { ok = true } }
+        }
+        if !ok { return false }
+    }
+    true
+}
+
+pub fn guest_command_ok(s: str) -> bool {
+    if s.is_empty() || units(s) > 24 || !is_ascii_lower(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if !(is_ascii_lower(b) || is_ascii_digit(b) || b == '-') { return false }
+    }
+    true
+}
+
+pub fn block_name_ok(s: str) -> bool {
+    if units(s) < 2 || units(s) > 32 || !is_ascii_upper(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if !is_alnum(b) { return false }
+    }
+    true
+}
+
+pub fn block_arg_name_ok(s: str) -> bool {
+    if s.is_empty() || units(s) > 32 || !is_ascii_lower(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if !is_alnum(b) { return false }
+    }
+    true
+}
+
+pub fn wait_id_ok(s: str) -> bool {
+    if s.is_empty() || units(s) > 32 || !is_ascii_lower(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if !(is_ascii_lower(b) || is_ascii_digit(b) || b == '-') { return false }
+    }
+    true
+}
+
+pub fn wait_param_name_ok(s: str) -> bool {
+    if s.is_empty() || units(s) > 32 || !is_ascii_alpha(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if !(is_alnum(b) || b == '_') { return false }
+    }
+    true
+}
+
+pub fn link_key_ok(s: str) -> bool {
+    if s.is_empty() || units(s) > 32 || !is_ascii_upper(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if !(is_ascii_upper(b) || is_ascii_digit(b) || b == '_') { return false }
+    }
+    true
+}
+
+pub fn provider_id_ok(s: str) -> bool {
+    if s.is_empty() || units(s) > 64 { return false }
+    let first = s.byte(0)
+    if !(is_ascii_lower(first) || is_ascii_digit(first)) { return false }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if !(is_ascii_lower(b) || is_ascii_digit(b) || b == '.' || b == '_' || b == '-') { return false }
+    }
+    true
+}
+
+pub fn icon_key_ok(s: str) -> bool {
+    if s.is_empty() || units(s) > 128 { return false }
+    let first = s.byte(0)
+    if !is_alnum(first) { return false }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if !(is_alnum(b) || b == '.' || b == '_' || b == '-') { return false }
+    }
+    true
+}
+
+pub fn plugin_option_id_ok(s: str) -> bool {
+    if s.is_empty() || units(s) > 64 || !is_ascii_alpha(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if !(is_alnum(b) || b == '_' || b == '.' || b == '-') { return false }
+    }
+    true
+}
+
+pub fn fixed_username_ok(s: str) -> bool {
+    if s.is_empty() || units(s) > 64 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(is_alnum(b) || b == '.' || b == '_' || b == '-') { return false }
+    }
+    true
+}
+
+pub fn prefix_ok(s: str) -> bool {
+    if s.is_empty() || units(s) > 4 { return false }
+    for c in s.chars() { if js_space(c) { return false } }
+    true
+}
+
+pub fn state_filter_ok(s: str) -> bool {
+    if s.is_empty() || units(s) > 32 || !is_ascii_lower(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if !(is_alpha_or_digit(b) || b == '-') { return false }
+    }
+    true
+}
+
+priv fn is_alpha_or_digit(b: u8) -> bool { is_ascii_alpha(b) || is_ascii_digit(b) }
+
+pub fn provider_logo_path_ok(s: str) -> bool {
+    if !safe_asset_path(s) { return false }
+    let low = std.text.ascii_lower_str(s)
+    low.ends_with(".svg") || low.ends_with(".png")
+}
+
+pub fn safe_asset_path(s: str) -> bool {
+    if s.is_empty() || s.contains("\0") || s.contains("\\") || s.starts_with("/") || s.contains("://") { return false }
+    if !is_alnum(s.byte(0)) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(is_alnum(b) || b == '.' || b == '_' || b == '-' || b == '/') { return false }
+    }
+    for part in s.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+    }
+    true
+}
+
+pub fn guest_icon_ok(s: str) -> bool {
+    if panel_id_ok(s) { return true }
+    if !safe_asset_path(s) { return false }
+    std.text.ascii_lower_str(s).ends_with(".svg")
+}
+
+pub fn safe_api_path(s: str) -> bool {
+    if !s.starts_with("/") || s.contains("\0") || s.contains("\\") || s.contains("://") { return false }
+    for part in s.split("/") {
+        if part == "." || part == ".." { return false }
+    }
+    true
+}
+
+pub fn guest_request_path(s: str) -> bool {
+    if !s.starts_with("/") || s.contains("\0") || s.contains("\\") || s.contains("://") { return false }
+    if units(s) > 2000 { return false }
+    for part in s.split("/") {
+        if part == "." || part == ".." { return false }
+    }
+    true
+}
+
+pub fn filesystem_pattern_ok(s: str) -> bool {
+    if s.is_empty() || units(s) > 256 { return false }
+    if s.contains("\0") || s.contains("\\") { return false }
+    if !s.starts_with("/") && !s.starts_with("~/") { return false }
+    let parts = s.split("/")
+    for i in 1..parts.len() {
+        let part = parts[i]
+        if part.is_empty() || part == ".." { return false }
+    }
+    true
+}
+
+pub fn file_editor_pattern_ok(s: str) -> bool {
+    if s.is_empty() || units(s) > 128 { return false }
+    if s.contains("/") || s.contains("\\") || s.contains("\0") { return false }
+    let has_plain = false
+    for c in s.chars() { if c != '*' && c != '?' { has_plain = true } }
+    has_plain
+}
+
+pub fn repository_file_path_ok(s: str) -> bool {
+    if s.is_empty() { return false }
+    for part in s.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            if !(is_alnum(b) || b == '.' || b == '_' || b == '-') { return false }
+        }
+    }
+    true
+}
+
+pub fn url_template_literal(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(is_alnum(b) || b == '.' || b == '_' || b == '~' || b == '-') { return false }
+    }
+    true
+}
+
+pub fn svg_path_data_ok(s: str) -> bool {
+    if s.is_empty() { return false }
+    for c in s.chars() {
+        let allowed = c == 'M' || c == 'm' || c == 'L' || c == 'l' || c == 'H' || c == 'h' ||
+            c == 'V' || c == 'v' || c == 'C' || c == 'c' || c == 'S' || c == 's' ||
+            c == 'Q' || c == 'q' || c == 'T' || c == 't' || c == 'A' || c == 'a' ||
+            c == 'Z' || c == 'z' || (c >= '0' && c <= '9') || c == 'e' || c == 'E' ||
+            c == '.' || c == ',' || c == '+' || c == '-' || js_space(c)
+        if !allowed { return false }
+    }
+    true
+}
+
+pub fn package_version_ok(s: str) -> bool {
+    let plus = s.find("+") ?? s.len()
+    let main = s[0..plus].clone()
+    let dash = main.find("-") ?? main.len()
+    let core = main[0..dash].clone()
+    let core_parts = core.split(".")
+    if core_parts.len() != 3 { return false }
+    for part in core_parts {
+        if part.is_empty() { return false }
+        for i in 0..part.len() { if !is_ascii_digit(part.byte(i)) { return false } }
+    }
+    if dash < main.len() {
+        let pre = main[dash + 1..main.len()].clone()
+        if pre.is_empty() { return false }
+        for i in 0..pre.len() {
+            let b = pre.byte(i)
+            if !(is_alnum(b) || b == '.' || b == '-') { return false }
+        }
+    }
+    if plus < s.len() {
+        let build = s[plus + 1..s.len()].clone()
+        if build.is_empty() { return false }
+        for i in 0..build.len() {
+            let b = build.byte(i)
+            if !(is_alnum(b) || b == '.' || b == '-') { return false }
+        }
+    }
+    true
+}
+
+pub fn engine_pattern_ok(s: str) -> bool {
+    let at: u64 = if s.starts_with(">=") { 2 } else { 0 }
+    let parts = s[at..s.len()].clone().split(".")
+    if parts.len() != 3 { return false }
+    for part in parts {
+        if part.is_empty() { return false }
+        for i in 0..part.len() { if !is_ascii_digit(part.byte(i)) { return false } }
+    }
+    true
+}
+
+pub fn service_cron_ok(s: str) -> bool {
+    if units(s) > 64 || s.is_empty() { return false }
+    let i: u64 = 0
+    let fields: u64 = 0
+    while i < s.len() {
+        let start = i
+        while i < s.len() {
+            let b = s.byte(i)
+            if b == ' ' { break }
+            if !(is_alnum(b) || b == '*' || b == '/' || b == ',' || b == '-' || b == '?') { return false }
+            i += 1
+        }
+        if i == start { return false }
+        fields += 1
+        if fields > 5 { return false }
+        while i < s.len() && s.byte(i) == ' ' { i += 1 }
+        if i == s.len() && fields < 5 { return false }
+    }
+    fields == 5
+}
+
+pub fn plugin_literal_text_ok(s: str) -> bool {
+    !s.contains("{file:") && !s.contains("{env:")
+}
+
+pub fn guest_tone_ok(s: str) -> bool {
+    s == "neutral" || s == "info" || s == "success" || s == "warning" || s == "error"
+}
+
+pub fn icon_ref_ok(s: str) -> bool {
+    if s.is_empty() || units(s) > 64 || !panel_id_ok(s) { return false }
+    true
+}
+
+pub fn valid_widget_icon(s: str) -> bool {
+    if !s.is_empty() && units(s) <= 64 && panel_id_ok(s) { return true }
+    let parts = s.split(":")
+    if parts.len() != 3 { return false }
+    if parts[0].is_empty() || !panel_id_ok(parts[0]) { return false }
+    icon_key_ok(parts[1]) && icon_key_ok(parts[2])
+}
+
+pub fn make_invalid_union(base: Vec<Segment>, branches: Vec<Vec<Issue>>) -> Issue {
+    let errors: Vec<Issue> = []
+    for branch in branches {
+        if branch.len() > 0 {
+            let first = branch[0].clone()
+            let rel = if first.path.len() >= base.len() { first.path.slice(base.len(), first.path.len()) } else { [] }
+            errors.push(Issue { path: rel, code: first.code.clone(), message: first.message.clone(), abort: first.abort, errors: [] })
+        } else {
+            errors.push(Issue { path: [], code: "", message: "", abort: false, errors: [] })
+        }
+    }
+    Issue { path: base.clone(), code: "invalid_union", message: "Invalid input", abort: true, errors }
+}
+
+pub fn value_list(items: Vec<std.json.Value>) -> std.json.Value {
+    let owned = items.clone()
+    .List { items: owned.items }
+}
+
+pub fn cap_array(items: Vec<std.json.Value>, max: u64, path: Vec<Segment>, mut issues: Vec<Issue>) -> bool {
+    if items.len() <= max { return false }
+    check_arr_max(items.len(), max, path, mut issues)
+    true
+}

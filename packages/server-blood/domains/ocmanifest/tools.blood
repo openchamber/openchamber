@@ -1,0 +1,681 @@
+namespace ocmanifest
+
+pub const TOOL_RULE_SUMMARY: str = "contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], \"*\" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output \"auto\" | \"text\" | \"json\" | \"markdown\" | \"code\" | \"table\" | \"card\", language (code only), columns (table only, 1 to 16), and card (card only): { label?, title?, status?: { value, tones?: up to 16 of \"status text\": \"neutral\" | \"info\" | \"success\" | \"warning\" | \"error\" }, fields?: 1 to 8 of { label, value }, link?: { label, url }, open?: { label, item } } with no other keys, where label, title, status.value, fields[].value, link.url and open.item are templates (1 to 200) and the other labels are text (1 to 40)."
+
+pub struct ToolHole {
+    pub start: u64,
+    pub end: u64,
+    pub root: str,
+    pub path: str,
+    pub text: str,
+}
+
+pub fn tool_holes(template: str, roots: [str]) -> Vec<ToolHole> {
+    let out: Vec<ToolHole> = []
+    let at: u64 = 0
+    while at < template.len() {
+        if template.byte(at) != '{' { at += 1; continue }
+        let start = at
+        let matched = false
+        for ri in 0..roots.len() {
+            let root = roots[ri].clone()
+            if template.len() - (start + 1) < root.len() { continue }
+            if template[(start + 1)..(start + 1 + root.len())].clone() != root { continue }
+            let j = start + 1 + root.len()
+            let path_start = j
+            while j < template.len() && template.byte(j) == '.' {
+                let dot = j
+                j += 1
+                let seg_start = j
+                while j < template.len() {
+                    let b = template.byte(j)
+                    if is_alnum(b) || b == '_' || b == '-' { j += 1 } else { break }
+                }
+                if j == seg_start { j = dot; break }
+            }
+            if j < template.len() && template.byte(j) == '}' {
+                let path = template[path_start..j].clone()
+                if path.starts_with(".") { path = path[1..path.len()].clone() }
+                out.push(ToolHole { start, end: j + 1, root: root.clone(), path, text: template[start..j + 1].clone() })
+                matched = true
+                at = j + 1
+                break
+            }
+        }
+        if !matched { at = start + 1 }
+    }
+    out
+}
+
+priv fn tool_match_ok(s: str) -> bool {
+    if s.is_empty() { return false }
+    let last = s.byte(s.len() - 1)
+    let core = if last == '*' { s[0..s.len() - 1].clone() } else { s.clone() }
+    if core.is_empty() { return false }
+    for i in 0..core.len() {
+        let b = core.byte(i)
+        if !(is_alnum(b) || b == '_' || b == '.' || b == ':' || b == '-') { return false }
+    }
+    true
+}
+
+priv fn accent_field_ok(s: str) -> bool {
+    if !s.starts_with("input.") || units(s) > 200 { return false }
+    let rest = s[6..s.len()].clone()
+    if rest.is_empty() { return false }
+    for part in rest.split(".") {
+        if part.is_empty() { return false }
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            if !(is_alnum(b) || b == '_' || b == '-') { return false }
+        }
+    }
+    true
+}
+
+priv fn tool_match_field(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<str> {
+    let raw = as_string(v, path.clone(), mut issues) ?? return .None
+    let s = js_trim(raw)
+    if !check_str_min(s.clone(), 1, path.clone(), mut issues) { return .None }
+    if !check_str_max(s.clone(), 128, path.clone(), mut issues) { return .None }
+    if !check_regex(tool_match_ok(s.clone()), "/^[A-Za-z0-9_.:-]+\\*?$/", path, mut issues) { return .None }
+    .Some(s)
+}
+
+priv fn card_template_ok(s: str, path: Vec<Segment>, mut issues: Vec<Issue>) -> bool {
+    let holes = tool_holes(s.clone(), ["input", "output", "metadata", "settings"])
+    for hole in holes {
+        if hole.root != "output" {
+            add_issue(mut issues, path, "custom", "a card reads the tool's output only: write {output.path} where it says ${hole.text.clone()}.", false)
+            return false
+        }
+    }
+    let count = tool_holes(s, ["input", "output", "metadata", "settings"]).len()
+    if count == 0 {
+        add_issue(mut issues, path, "custom", "needs at least one {output.path} placeholder.", false)
+        return false
+    }
+    true
+}
+
+priv fn card_template_schema(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<str> {
+    let raw = as_string(v, path.clone(), mut issues) ?? return .None
+    let s = js_trim(raw)
+    if !check_str_min(s.clone(), 1, path.clone(), mut issues) { return .None }
+    if !check_str_max(s.clone(), 200, path.clone(), mut issues) { return .None }
+    if !card_template_ok(s.clone(), path.clone(), mut issues) { return .None }
+    .Some(s)
+}
+
+priv fn card_link_url_schema(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<str> {
+    let raw = as_string(v, path.clone(), mut issues) ?? return .None
+    let s = js_trim(raw)
+    if !check_str_min(s.clone(), 1, path.clone(), mut issues) { return .None }
+    if !check_str_max(s.clone(), 200, path.clone(), mut issues) { return .None }
+    let roots = ["input", "output", "metadata", "settings"]
+    let holes = tool_holes(s.clone(), roots.clone())
+    for hole in holes.clone() {
+        if hole.root == "input" || hole.root == "metadata" {
+            add_issue(mut issues, path, "custom", "a card link reads {output.path} and {settings.<id>} only, and it says ${hole.text.clone()}.", false)
+            return .None
+        }
+    }
+    for hole in holes.clone() {
+        if hole.root == "settings" && !panel_id_ok(hole.path.clone()) {
+            add_issue(mut issues, path, "custom", "${hole.text.clone()} must name one contributes.integration.settings field, like {settings.site}.", false)
+            return .None
+        }
+    }
+    let has_output = false
+    for hole in holes.clone() { if hole.root == "output" { has_output = true } }
+    if !has_output {
+        add_issue(mut issues, path, "custom", "needs at least one {output.path} placeholder.", false)
+        return .None
+    }
+    if holes.len() == 1 && holes[0].text == s {
+        return .Some(s)
+    }
+    let replaced: str = ""
+    let at: u64 = 0
+    for hole in holes.clone() {
+        replaced.push(s[at..hole.start].clone())
+        replaced.push("x")
+        at = hole.end
+    }
+    replaced.push(s[at..s.len()].clone())
+    if !is_https_url(replaced) {
+        add_issue(mut issues, path, "custom", "an address written around placeholders starts with https://, has no user name or password, and takes no placeholder as its port.", false)
+        return .None
+    }
+    let stop: u64 = s.len()
+    for mark in ["/", "?", "#", "\\"] {
+        let pos = s.find_from(mark, 8) ?? s.len()
+        if pos < stop { stop = pos }
+    }
+    let host = s[8..stop].clone()
+    for hole in holes.clone() {
+        if hole.start < 8 || hole.end > stop { continue }
+        let rel = hole.start - 8
+        let left = if rel > 0 { host[rel - 1..rel].clone() } else { ".".clone() }
+        let right_rel = rel + hole.text.len()
+        let right = if right_rel < host.len() { host[right_rel..right_rel + 1].clone() } else { ".".clone() }
+        if left != "." || right != "." {
+            add_issue(mut issues, path, "custom", "in the host ${hole.text.clone()} stands between dots or at either end, like https://{settings.site}/… or https://{output.team}.tracker.example/…; start the path with / before a placeholder.", false)
+            return .None
+        }
+    }
+    .Some(s)
+}
+
+priv fn tool_tones_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>, require_nonempty: bool) -> Option<std.json.Value> {
+    let start = issues.len()
+    let rec = as_record(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if rec is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys[i].clone()
+            if key == "__proto__" { continue }
+            let kp = key_at(base.clone(), key.clone())
+            let key_ok = true
+            if units(key.clone()) < 1 || units(key.clone()) > 64 { key_ok = false }
+            if !key_ok {
+                add_issue(mut issues, key_at(base.clone(), key.clone()), "invalid_key", "Invalid key in record", true)
+            } else if as_enum(.Some(values[i].clone()), ["neutral", "info", "success", "warning", "error"], kp.clone(), mut issues) is .Some(tone) {
+                out.push(key, .Str(tone))
+            }
+        }
+        if issues.len() == start {
+            let n = keys.len()
+            if n > 16 || (require_nonempty && n == 0) {
+                add_issue(mut issues, base.clone(), "custom", "Invalid input", false)
+            }
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn tool_status_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "value") is .Some(x) {
+        if card_template_schema(.Some(x), key_at(base, "value"), mut issues) is .Some(s) {
+            out.push("value", .Str(s))
+        }
+    } else { add_type_issue(mut issues, key_at(base, "value"), "string", .None) }
+    if get_field(obj, "tones") is .Some(x) {
+        if tool_tones_schema(.Some(x), key_at(base, "tones"), mut issues, false) is .Some(val) {
+            out.push("tones", val)
+        }
+    }
+    if issues.len() == start { unrecognized(obj, ["value", "tones"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn tool_card_field_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "label") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "label"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "label")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 40, p, mut issues) {
+                out.push("label", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "label"), "string", .None) }
+    if get_field(obj, "value") is .Some(x) {
+        if card_template_schema(.Some(x), key_at(base, "value"), mut issues) is .Some(s) {
+            out.push("value", .Str(s))
+        }
+    } else { add_type_issue(mut issues, key_at(base, "value"), "string", .None) }
+    if issues.len() == start { unrecognized(obj, ["label", "value"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn tool_card_link_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "label") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "label"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "label")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 40, p, mut issues) {
+                out.push("label", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "label"), "string", .None) }
+    if get_field(obj, "url") is .Some(x) {
+        if card_link_url_schema(.Some(x), key_at(base, "url"), mut issues) is .Some(s) {
+            out.push("url", .Str(s))
+        }
+    } else { add_type_issue(mut issues, key_at(base, "url"), "string", .None) }
+    if issues.len() == start { unrecognized(obj, ["label", "url"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn tool_card_open_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "label") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "label"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "label")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 40, p, mut issues) {
+                out.push("label", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "label"), "string", .None) }
+    if get_field(obj, "item") is .Some(x) {
+        if card_template_schema(.Some(x), key_at(base, "item"), mut issues) is .Some(s) {
+            out.push("item", .Str(s))
+        }
+    } else { add_type_issue(mut issues, key_at(base, "item"), "string", .None) }
+    if issues.len() == start { unrecognized(obj, ["label", "item"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+pub fn tool_card_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    let has_any = false
+    if get_field(obj, "label") is .Some(x) {
+        has_any = true
+        if card_template_schema(.Some(x), key_at(base, "label"), mut issues) is .Some(s) {
+            out.push("label", .Str(s))
+        }
+    }
+    if get_field(obj, "title") is .Some(x) {
+        has_any = true
+        if card_template_schema(.Some(x), key_at(base, "title"), mut issues) is .Some(s) {
+            out.push("title", .Str(s))
+        }
+    }
+    if get_field(obj, "status") is .Some(x) {
+        has_any = true
+        if tool_status_schema(.Some(x), key_at(base, "status"), mut issues) is .Some(val) {
+            out.push("status", val)
+        }
+    }
+    if get_field(obj, "fields") is .Some(x) {
+        has_any = true
+        let p = key_at(base, "fields")
+        if as_array(.Some(x), p.clone(), mut issues) is .Some(items) {
+            if items.len() > 8 {
+                check_arr_max(items.len(), 8, p.clone(), mut issues)
+                return .None
+            }
+            let arr_start = issues.len()
+            let list: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                if tool_card_field_schema(.Some(items[i].clone()), index_at(p.clone(), i), mut issues) is .Some(val) {
+                    list.push(val)
+                } else { list.push(.Null) }
+            }
+            if issues.len() == arr_start {
+                check_arr_min(items.len(), 1, p.clone(), mut issues)
+                if issues.len() == arr_start { check_arr_max(items.len(), 8, p.clone(), mut issues) }
+                if issues.len() == arr_start { out.push("fields", value_list(list)) }
+            }
+        }
+    }
+    if get_field(obj, "link") is .Some(x) {
+        if tool_card_link_schema(.Some(x), key_at(base, "link"), mut issues) is .Some(val) {
+            out.push("link", val)
+        }
+    }
+    if get_field(obj, "open") is .Some(x) {
+        if tool_card_open_schema(.Some(x), key_at(base, "open"), mut issues) is .Some(val) {
+            out.push("open", val)
+        }
+    }
+    if issues.len() == start { unrecognized(obj, ["label", "title", "status", "fields", "link", "open"], base.clone(), mut issues) }
+    if issues.len() == start && !has_any {
+        add_issue(mut issues, base.clone(), "custom", "needs label, title, status or fields; a link or an open control alone is not a card.", false)
+    }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn tool_input_code_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "field") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "field"), mut issues) is .Some(s) {
+            let p = key_at(base, "field")
+            let ok = check_str_min(s.clone(), 1, p.clone(), mut issues)
+            if ok { ok = check_str_max(s.clone(), 128, p.clone(), mut issues) }
+            if ok && js_trim(s.clone()).is_empty() {
+                add_issue(mut issues, p.clone(), "custom", "field must not be blank", false)
+                ok = false
+            }
+            if ok && s == "__proto__" {
+                add_issue(mut issues, p.clone(), "custom", "the field name __proto__ is reserved", false)
+                ok = false
+            }
+            if ok { out.push("field", .Str(s)) }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "field"), "string", .None) }
+    if get_field(obj, "language") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "language"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "language")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 32, p, mut issues) {
+                out.push("language", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "language"), "string", .None) }
+    if issues.len() == start { unrecognized(obj, ["field", "language"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+pub fn tool_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "match") is .Some(x) {
+        if tool_match_field(.Some(x), key_at(base, "match"), mut issues) is .Some(s) {
+            out.push("match", .Str(s))
+        }
+    } else { add_type_issue(mut issues, key_at(base, "match"), "string", .None) }
+    if get_field(obj, "name") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "name"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "name")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 40, p, mut issues) {
+                out.push("name", .Str(s))
+            }
+        }
+    }
+    if get_field(obj, "icon") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "icon"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            if guest_icon_ok(s) { out.push("icon", .Str(s)) }
+            else { add_issue(mut issues, key_at(base, "icon"), "custom", "Invalid input", false) }
+        }
+    }
+    if get_field(obj, "title") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "title"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "title")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 200, p, mut issues) {
+                out.push("title", .Str(s))
+            }
+        }
+    }
+    if get_field(obj, "subtitle") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "subtitle"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "subtitle")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 200, p, mut issues) {
+                out.push("subtitle", .Str(s))
+            }
+        }
+    }
+    if get_field(obj, "inputCode") is .Some(x) {
+        if tool_input_code_schema(.Some(x), key_at(base, "inputCode"), mut issues) is .Some(val) {
+            out.push("inputCode", val)
+        }
+    }
+    if get_field(obj, "hideInputPreview") is .Some(x) {
+        if as_bool(.Some(x), key_at(base, "hideInputPreview"), mut issues) is .Some(flag) {
+            out.push("hideInputPreview", .Bool(flag))
+        }
+    }
+    let output_val = ""
+    if get_field(obj, "output") is .Some(x) {
+        if as_enum(.Some(x), ["auto", "text", "json", "markdown", "code", "table", "card"], key_at(base, "output"), mut issues) is .Some(s) {
+            output_val = s.clone()
+            out.push("output", .Str(s))
+        }
+    }
+    let has_language = false
+    if get_field(obj, "language") is .Some(x) {
+        has_language = true
+        if as_string(.Some(x), key_at(base, "language"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "language")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 32, p, mut issues) {
+                out.push("language", .Str(s))
+            }
+        }
+    }
+    let has_columns = false
+    if get_field(obj, "columns") is .Some(x) {
+        has_columns = true
+        let p = key_at(base, "columns")
+        if as_array(.Some(x), p.clone(), mut issues) is .Some(items) {
+            if items.len() > 16 {
+                check_arr_max(items.len(), 16, p.clone(), mut issues)
+                return .None
+            }
+            let arr_start = issues.len()
+            let list: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                let ep = index_at(p.clone(), i)
+                if as_string(.Some(items[i].clone()), ep.clone(), mut issues) is .Some(raw) {
+                    let s = js_trim(raw)
+                    if check_str_min(s.clone(), 1, ep.clone(), mut issues) && check_str_max(s.clone(), 64, ep.clone(), mut issues) {
+                        list.push(.Str(s))
+                    } else { list.push(.Null) }
+                } else { list.push(.Null) }
+            }
+            if issues.len() == arr_start {
+                check_arr_min(items.len(), 1, p.clone(), mut issues)
+                if issues.len() == arr_start { check_arr_max(items.len(), 16, p.clone(), mut issues) }
+                if issues.len() == arr_start { out.push("columns", value_list(list)) }
+            }
+        }
+    }
+    let has_card = false
+    if get_field(obj, "card") is .Some(x) {
+        has_card = true
+        if tool_card_schema(.Some(x), key_at(base, "card"), mut issues) is .Some(val) {
+            out.push("card", val)
+        }
+    }
+    if issues.len() == start {
+        if output_val != "code" && has_language {
+            add_issue(mut issues, key_at(base, "language"), "custom", "Invalid input", false)
+        } else if (output_val == "table") != has_columns {
+            add_issue(mut issues, key_at(base, "columns"), "custom", "Invalid input", false)
+        } else if (output_val == "card") != has_card {
+            add_issue(mut issues, key_at(base, "card"), "custom", "card and output \"card\" come together: declare both or neither.", false)
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+pub fn tools_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let items = as_array(v, base.clone(), mut issues) ?? return .None
+    if items.len() > 16 {
+        check_arr_max(items.len(), 16, base.clone(), mut issues)
+        return .None
+    }
+    let arr_start = issues.len()
+    let list: Vec<std.json.Value> = []
+    for i in 0..items.len() {
+        if tool_schema(.Some(items[i].clone()), index_at(base.clone(), i), mut issues) is .Some(val) {
+            list.push(val)
+        } else { list.push(.Null) }
+    }
+    if issues.len() == arr_start {
+        check_arr_min(items.len(), 1, base.clone(), mut issues)
+        if issues.len() == arr_start { check_arr_max(items.len(), 16, base.clone(), mut issues) }
+    }
+    if issues.len() != start { return .None }
+    .Some(value_list(list))
+}
+
+priv fn tool_accent_agent_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let start = issues.len()
+    let out = std.json.object()
+    if get_field(obj, "match") is .Some(x) {
+        if tool_match_field(.Some(x), key_at(base, "match"), mut issues) is .Some(s) { out.push("match", .Str(s)) }
+    } else { add_type_issue(mut issues, key_at(base, "match"), "string", .None) }
+    if get_field(obj, "agent") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "agent"), mut issues) is .Some(s) {
+            let p = key_at(base, "agent")
+            if check_str_max(s.clone(), 200, p.clone(), mut issues) && check_regex(accent_field_ok(s.clone()), "/^input(?:\\.[A-Za-z0-9_-]+)+$/", p, mut issues) {
+                out.push("agent", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "agent"), "string", .None) }
+    if issues.len() == start { unrecognized(obj, ["match", "agent"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn tool_accent_value_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let start = issues.len()
+    let out = std.json.object()
+    if get_field(obj, "match") is .Some(x) {
+        if tool_match_field(.Some(x), key_at(base, "match"), mut issues) is .Some(s) { out.push("match", .Str(s)) }
+    } else { add_type_issue(mut issues, key_at(base, "match"), "string", .None) }
+    if get_field(obj, "value") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "value"), mut issues) is .Some(s) {
+            let p = key_at(base, "value")
+            if check_str_max(s.clone(), 200, p.clone(), mut issues) && check_regex(accent_field_ok(s.clone()), "/^input(?:\\.[A-Za-z0-9_-]+)+$/", p, mut issues) {
+                out.push("value", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "value"), "string", .None) }
+    if get_field(obj, "tones") is .Some(x) {
+        if tool_tones_schema(.Some(x), key_at(base, "tones"), mut issues, true) is .Some(val) {
+            out.push("tones", val)
+        }
+    } else { add_type_issue(mut issues, key_at(base, "tones"), "object", .None) }
+    if issues.len() == start { unrecognized(obj, ["match", "value", "tones"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+pub fn tool_accent_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let i1: Vec<Issue> = []
+    let r1 = tool_accent_agent_schema(v, base.clone(), mut i1);
+    if r1 is .Some(val) {
+        for it in i1 { issues.push(it.clone()) }
+        return .Some(val)
+    }
+    let i2: Vec<Issue> = []
+    let r2 = tool_accent_value_schema(v, base.clone(), mut i2);
+    if r2 is .Some(val) {
+        for it in i2 { issues.push(it.clone()) }
+        return .Some(val)
+    }
+    let non_count: u64 = 0
+    let chosen: Option<Vec<Issue>> = .None
+    for branch in [i1, i2] {
+        if !issue_aborted(branch) { non_count += 1; chosen = .Some(branch.clone()) }
+    }
+    if non_count == 1 {
+        if chosen is .Some(list) { for it in list { issues.push(it.clone()) } }
+        return .None
+    }
+    add_issue(mut issues, base, "invalid_union", "Invalid input", true)
+    .None
+}
+
+pub fn tool_accents_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let items = as_array(v, base.clone(), mut issues) ?? return .None
+    if items.len() > 16 {
+        check_arr_max(items.len(), 16, base.clone(), mut issues)
+        return .None
+    }
+    let arr_start = issues.len()
+    let list: Vec<std.json.Value> = []
+    for i in 0..items.len() {
+        if tool_accent_schema(.Some(items[i].clone()), index_at(base.clone(), i), mut issues) is .Some(val) {
+            list.push(val)
+        } else { list.push(.Null) }
+    }
+    if issues.len() == arr_start {
+        check_arr_min(items.len(), 1, base.clone(), mut issues)
+        if issues.len() == arr_start { check_arr_max(items.len(), 16, base.clone(), mut issues) }
+    }
+    if issues.len() != start { return .None }
+    .Some(value_list(list))
+}
+
+pub fn tool_rule_issues(contributes: std.json.Value, base: Vec<Segment>, mut issues: Vec<Issue>) {
+    let has_page = has_guest_page(contributes)
+    let setting_ids: Vec<str> = []
+    let setting_secret: Vec<bool> = []
+    if get_field(contributes, "integration") is .Some(integ) {
+        if get_field(integ, "settings") is .Some(settings) {
+            if settings is .List { items } {
+                for i in 0..items.len() {
+                    let field = items[i]
+                    setting_ids.push((field.get("id") ?? .Null).as_str() ?? "")
+                    setting_secret.push((field.get("secret") ?? .Null).as_bool() == .Some(true))
+                }
+            }
+        }
+    }
+    if get_field(contributes, "tools") is .Some(tools) {
+        if tools is .List { items: list } {
+            for ti in 0..list.len() {
+                let tool = list[ti]
+                if get_field(tool, "card") is .Some(card) {
+                    if get_field(card, "link") is .Some(link) {
+                        if get_field(link, "url") is .Some(url_val) {
+                            let url = (url_val.as_str() ?? "").clone()
+                            let holes = tool_holes(url, ["settings"])
+                            let ids: Vec<str> = []
+                            for hole in holes {
+                                if !hole.path.is_empty() && !ids.contains(hole.path.clone()) { ids.push(hole.path.clone()) }
+                            }
+                            for id in ids {
+                                let found = false
+                                let secret = false
+                                for si in 0..setting_ids.len() {
+                                    if setting_ids[si] == id { found = true; secret = setting_secret[si]; break }
+                                }
+                                if found && !secret { continue }
+                                let msg = if found {
+                                    "{settings.$id} names a secret field, and a link reads only a field without \"secret\"."
+                                } else {
+                                    "{settings.$id} names no contributes.integration.settings field."
+                                }
+                                let tp = index_at(key_at(base.clone(), "tools"), ti)
+                                let cp = key_at(tp, "card")
+                                let lp = key_at(cp, "link")
+                                let p = key_at(lp, "url")
+                                add_issue(mut issues, p, "custom", msg, false)
+                            }
+                        }
+                    }
+                    if get_field(card, "open").is_some() && !has_page {
+                        let tp = index_at(key_at(base.clone(), "tools"), ti)
+                        let cp = key_at(tp, "card")
+                        let p = key_at(cp, "open")
+                        add_issue(mut issues, p, "custom", "opens panel.entry with the item the card shows; declare panel.entry.", false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn has_guest_page(contributes: std.json.Value) -> bool {
+    if get_field(contributes, "panel") is .Some(panel) {
+        if get_field(panel, "entry") is .Some(e) { if e.is_str() { return true } }
+    }
+    false
+}

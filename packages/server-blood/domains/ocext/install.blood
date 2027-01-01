@@ -1,0 +1,284 @@
+namespace ocext
+
+pub enum Installed {
+    Done { guest: std.json.Value, replaced: bool },
+    Failed { code: str, id: str, reason: str, required: str, capabilities: Vec<str> },
+}
+
+pub struct Wanted {
+    pub source: str
+    pub replace: bool = false
+    // .Null leaves the folders as they are.
+    pub folders: std.json.Value = .Null
+    pub origin: std.json.Value = .Null
+    // The source for another machine, known before the checkout for an archive.
+    pub portable: std.json.Value = .Null
+}
+
+pub fn failed(code: str, id: str = "") -> Installed {
+    .Failed { code: code.clone(), id: id.clone(), reason: "", required: "", capabilities: [] }
+}
+
+priv fn not_inspected(result: Inspected) -> Installed {
+    match result {
+        .Refused { code, reason, required } => .Failed { code: code.clone(), id: "", reason: reason.clone(), required: required.clone(), capabilities: [] },
+        .Guest { .. } => failed("invalid-manifest"),
+    }
+}
+
+pub fn take_checkouts(place: Place) -> str needs { std.sys.Fs, Host } {
+    std.sys.Fs.make_dir_all(place.folder()) ?? return ""
+    Host.lock("${place.file}.checkouts.lock", 10000)
+}
+pub fn give_checkouts(place: Place, token: str) needs { Host } { Host.unlock("${place.file}.checkouts.lock", token) }
+
+pub fn new_staging(place: Place) -> str needs { std.sys.Fs, std.sys.Random } {
+    std.sys.Fs.make_dir_all(place.copies()) ?? return ""
+    "${place.copies()}/.tmp-${new_uuid() ?? return ""}"
+}
+
+// Publishes what was unpacked or cloned into `staging`, and always removes it. .None is the old server's 500.
+pub fn install_copied(place: Place, mut memory: Memory, staging: str, wanted: Wanted) -> Option<Installed>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
+    let result = install_staged(place, mut memory, staging, wanted)
+    if !staging.is_empty() { std.sys.Fs.remove_tree(staging) ?? () }
+    result
+}
+
+priv fn install_staged(place: Place, mut memory: Memory, staging: str, wanted: Wanted) -> Option<Installed>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
+    let broken = failed(if wanted.source == "git" { "clone-failed" } else { "extract-failed" })
+    let root = unwrap_root(staging)
+    let checked = inspect(root, place.version, true)
+    let .Guest { guest } = checked else { return .Some(not_inspected(checked)) }
+    let id = text(guest, "id")
+    if reserved_id(id) { return .Some(failed("reserved-id")) }
+    let blocked = blocked_by_policy(guest, wanted.source, text(wanted.origin, "url"), place.policy)
+    if !blocked.is_empty() { return .Some(.Failed { code: "enterprise-mode", id: "", reason: "", required: "", capabilities: blocked }) }
+    let wish = wanted.clone()
+    if wanted.source == "git" { wish.portable = git_source(root, text(wanted.origin, "url"), text(wanted.origin, "ref")) }
+    let token = take_checkouts(place)
+    if token.is_empty() { return .Some(broken) }
+    let result = publish(place, mut memory, guest, root, wish)
+    give_checkouts(place, token)
+    .Some(result ?? broken)
+}
+
+priv fn publish(place: Place, mut memory: Memory, guest: std.json.Value, staged: str, wanted: Wanted) -> Option<Installed>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
+    let id = text(guest, "id")
+    let target = "${place.copies()}/$id"
+    let canonical = real(target) ?? "${real(place.copies()) ?? place.copies()}/$id"
+    let registered = false
+    for path in strings(field(read_store(place.file)?, "paths")) {
+        let plain = std.path.normalize(path)
+        if plain == target || plain == canonical { registered = true }
+    }
+    if registered {
+        if !wanted.replace { return .Some(failed("already-installed", id)) }
+        let code = uninstall_locked(place, mut memory, id, true)?
+        if !code.is_empty() { return .Some(failed(code)) }
+    }
+    std.sys.Fs.remove_tree(target) ?? return .None
+    std.sys.Fs.rename(staged, target) ?? return .None
+    let result = register(place, mut memory, guest, real(target) ?? target, wanted)
+    if !(result is .Some(.Done { .. })) { std.sys.Fs.remove_tree(target) ?? () }
+    match result? {
+        .Done { guest: row, replaced } => .Some(.Done { guest: row, replaced: replaced || registered }),
+        other => .Some(other),
+    }
+}
+
+// Installs a folder of the user where it stands.
+pub fn install_folder(place: Place, mut memory: Memory, path: str, wanted: Wanted) -> Option<Installed>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
+    let .Some(root) = package_root(path) else { return .Some(failed("not-found")) }
+    if is_swap_artifact(place, root) { return .Some(failed("not-found")) }
+    let checked = inspect(root, place.version, true)
+    let .Guest { guest } = checked else { return .Some(not_inspected(checked)) }
+    let blocked = blocked_by_policy(guest, "path", "", place.policy)
+    if !blocked.is_empty() { return .Some(.Failed { code: "enterprise-mode", id: "", reason: "", required: "", capabilities: blocked }) }
+    let token = take_checkouts(place)
+    if token.is_empty() { return .None }
+    let result = register(place, mut memory, guest, root, wanted)
+    give_checkouts(place, token)
+    result
+}
+
+// The row of an extension as this install answers it, before the catalog is read again.
+priv fn fresh_row(guest: std.json.Value, root: str, source: str, store: std.json.Value, kept: bool, folders: std.json.Value) -> std.json.Value {
+    let id = text(guest, "id")
+    let row = assign(assign(guest, "source", .Str(source.clone())), "path", .Str(root.clone()))
+    row = assign(row, "capabilityGrants", if kept { string_list(strings(field(section(store, "capabilityGrants"), id))) } else { list([]) })
+    row = assign(row, "enabled", .Bool(!kept || !is_true(section(store, "disabledGuests"), id)))
+    if kept { row = assign(row, "notifyEnabled", .Bool(is_true(section(store, "notifyEnabledGuests"), id))) }
+    if has(section(store, "storageIds"), id) { row = assign(row, "storageId", field(field(store, "storageIds"), id)) }
+    if folders.is_array() { row = assign(row, "folders", folders) }
+    row
+}
+
+priv fn register(place: Place, mut memory: Memory, guest: std.json.Value, root: str, wanted: Wanted) -> Option<Installed>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
+    let id = text(guest, "id")
+    if reserved_id(id) { return .Some(failed("reserved-id")) }
+    let existing = installed(place, mut memory, true)?
+    let store = read_store(place.file)?
+    let owners = section(store, "installedIds")
+    for path in strings(field(store, "paths")) {
+        if (package_root(path) ?? "") != root { continue }
+        if text(owners, path) != id { return .Some(failed("id-taken", id)) }
+        if !wanted.replace { return .Some(failed("already-installed", id)) }
+        if wanted.folders.is_array() && !save_folders(place.file, id, strings(wanted.folders)) { return .None }
+        let folders = if wanted.folders.is_array() { wanted.folders } else { field(section(store, "guestFolders"), id) }
+        return .Some(.Done { guest: fresh_row(guest, root, wanted.source, store, true, folders), replaced: true })
+    }
+    let clash = find(existing.guests, id).is_some()
+    for path in names(owners) { if text(owners, path) == id { clash = true } }
+    if clash {
+        if !wanted.replace { return .Some(failed("id-taken", id)) }
+        let code = uninstall_locked(place, mut memory, id, true)?
+        if code == "not-found" { return .Some(failed("id-taken", id)) }
+        if !code.is_empty() { return .Some(failed(code)) }
+    }
+    let turn = store_open(place.file)?
+    let next = turn.store.clone()
+    let storage = text(section(next, "storageIds"), id)
+    if storage.is_empty() { storage = new_uuid() ?? "" }
+    if wanted.folders.is_array() { next = with_folders(next, id, strings(wanted.folders)) }
+    let paths = strings(field(next, "paths"))
+    if !paths.contains(root) { paths.push(root.clone()) }
+    next = assign(next, "paths", string_list(paths))
+    next = put(next, "installedIds", root, .Str(id.clone()))
+    next = put(next, "sources", root, .Str(wanted.source.clone()))
+    if wanted.origin.is_object() { next = put(next, "gitOrigins", root, wanted.origin) }
+    next = put(next, "storageIds", id, .Str(storage))
+    if wanted.portable.is_object() {
+        let entry = std.json.object()
+        entry.push("id", .Str(id.clone()))
+        entry.push("source", wanted.portable)
+        next = put(next, "portableSources", root, entry.finish())
+    }
+    if !store_close(turn, .Some(next.clone())) { return .None }
+    .Some(.Done { guest: fresh_row(guest, root, wanted.source, next, false, field(section(next, "guestFolders"), id)), replaced: clash })
+}
+
+pub fn save_folders(file: str, id: str, folders: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Random, Host } {
+    let .Some(turn) = store_open(file) else { return false }
+    store_close(turn, .Some(with_folders(turn.store, id, folders)))
+}
+
+priv fn missing_owner(path: str) -> bool needs { std.sys.Fs } {
+    let _ = std.sys.Fs.stat(path) catch { std.sys.IoError { kind, .. } => return kind is .NotFound }
+    false
+}
+
+// Takes an extension out of the store. Gives its folder, empty when that is gone already.
+priv fn unregister(place: Place, mut memory: Memory, id: str, keep: bool) -> Option<Result<str, str>>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
+    let guest = find(installed(place, mut memory, true)?.guests, id) ?? .Null
+    if text(guest, "source") == "bundled" { return .Some(.Err("bundled")) }
+    let turn = store_open(place.file)?
+    let kept: Vec<str> = []
+    let sources = empty()
+    let origins = empty()
+    let removed: Option<str> = .None
+    for entry in strings(field(turn.store, "paths")) {
+        let owner = text(section(turn.store, "installedIds"), entry) == id
+        let root = if owner { package_root(entry) ?? "" } else { "" }
+        let gone = if !root.is_empty() { text(guest, "packageRoot") == root || (guest.is_null() && is_restored(place, id, root)) }
+            else { owner && missing_owner(entry) && !has_pending_swap(place, id, entry) }
+        if gone {
+            removed = .Some(root)
+            continue
+        }
+        kept.push(entry.clone())
+        if has(section(turn.store, "sources"), entry) { sources = assign(sources, entry, field(field(turn.store, "sources"), entry)) }
+        if has(section(turn.store, "gitOrigins"), entry) { origins = assign(origins, entry, field(field(turn.store, "gitOrigins"), entry)) }
+    }
+    let .Some(root) = removed else {
+        let _ = store_close(turn, .None)
+        return .Some(.Err("not-found"))
+    }
+    let next = assign(assign(assign(turn.store, "paths", string_list(kept)), "sources", sources), "gitOrigins", origins)
+    for part in ["capabilityGrants", "capabilityScopes", "disabledGuests", "notifyEnabledGuests", "serviceSocketOverrides", "syncApprovals", "importedApprovals", "pendingSyncRemovals"] { next = drop(next, part, id) }
+    if !keep { for part in ["guestFolders", "storageIds"] { next = drop(next, part, id) } }
+    if !store_close(turn, .Some(next)) { return .None }
+    .Some(.Ok(root))
+}
+
+priv fn finish_uninstall(place: Place, id: str, keep: bool, root: str) -> bool needs { std.sys.Fs, Host } {
+    Host.stop(id)
+    if !keep {
+        std.sys.Fs.remove_tree("${place.folder()}/guest-storage/$id.json") ?? return false
+        std.sys.Fs.remove_tree("${place.folder()}/guest-data/$id") ?? return false
+        Host.forget_options(id)
+    }
+    if !root.is_empty() && is_copied(place, root) { std.sys.Fs.remove_tree(root) ?? return false }
+    true
+}
+
+pub fn is_copied(place: Place, root: str) -> bool needs { std.sys.Fs } {
+    within(real(place.copies()) ?? place.copies(), real(root) ?? root)
+}
+
+// The code of a refusal, empty when it is gone, .None for the old server's 500.
+priv fn uninstall_locked(place: Place, mut memory: Memory, id: str, keep: bool) -> Option<str>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
+    match unregister(place, mut memory, id, keep)? {
+        .Err(code) => .Some(code),
+        .Ok(root) => if finish_uninstall(place, id, keep, root) { .Some("") } else { .None },
+    }
+}
+
+pub fn uninstall(place: Place, mut memory: Memory, id: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
+    let token = take_checkouts(place)
+    if token.is_empty() { return .None }
+    let result = unregister(place, mut memory, id, false)
+    give_checkouts(place, token)
+    match result? {
+        .Err(code) => .Some(code),
+        .Ok(root) => if finish_uninstall(place, id, false, root) { .Some("") } else { .None },
+    }
+}
+
+pub struct Approval { pub status: u16, pub body: std.json.Value = .Null, pub scope: std.json.Value = .Null, pub previous: std.json.Value = .Null }
+
+priv fn refusal(status: u16, error: str) -> Approval { Approval { status, body: one("error", .Str(error.clone())) } }
+
+// Saves what the user allowed. `shown` holds the address schemes the user saw while approving.
+pub fn approve(place: Place, mut memory: Memory, id: str, asked: Vec<str>, shown: std.json.Value) -> Option<Approval>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
+    let token = take_checkouts(place)
+    if token.is_empty() { return .None }
+    let result = approve_locked(place, mut memory, id, asked, shown)
+    give_checkouts(place, token)
+    result
+}
+
+priv fn approve_locked(place: Place, mut memory: Memory, id: str, asked: Vec<str>, shown: std.json.Value) -> Option<Approval>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } {
+    let .Some(guest) = find(installed(place, mut memory, true)?.guests, id) else { return .Some(refusal(404, "not-found")) }
+    let blocked = strings(field(guest, "enterpriseBlocked"))
+    for name in blocked {
+        if !asked.contains(name) { continue }
+        let out = refusal(403, "enterprise-mode")
+        out.body = assign(out.body, "capabilities", string_list(blocked))
+        return .Some(out)
+    }
+    let wants = requested(guest)
+    if !asked.is_empty() {
+        if asked.len() != wants.len() { return .Some(refusal(400, "invalid-request")) }
+        for name in wants { if !asked.contains(name) { return .Some(refusal(400, "invalid-request")) } }
+    }
+    let scope = grant_scope(guest)
+    if asked.contains("urlSchemes") && (!shown.is_array() || sorted_unique(strings(shown)) != strings(field(scope, "urlSchemes"))) {
+        return .Some(refusal(409, "stale-approval"))
+    }
+    let turn = store_open(place.file)?
+    let previous = field(section(turn.store, "capabilityScopes"), id)
+    let root = text(guest, "packageRoot")
+    let digest = if !asked.is_empty() && text(field(section(turn.store, "portableSources"), root), "id") == id { package_digest(root) ?? "" } else { "" }
+    let next = with_capabilities(turn.store, id, asked, if asked.is_empty() { .Null } else { scope }, digest)
+    if !store_close(turn, .Some(next)) { return .None }
+    .Some(Approval { status: 200, scope, previous })
+}

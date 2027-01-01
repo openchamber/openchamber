@@ -1,0 +1,202 @@
+namespace ocmanifest
+
+priv fn has_http_scheme(u: std.url.View) -> bool {
+    std.text.eq_ignore_ascii_case(u.scheme, "http") || std.text.eq_ignore_ascii_case(u.scheme, "https")
+}
+
+pub fn is_https_url(value: str) -> bool {
+    let u: std.url.View = try {
+        std.url.parse_view(value)?
+    } catch {
+        std.Malformed { .. } => return false
+    }
+    std.text.eq_ignore_ascii_case(u.scheme, "https") && u.userinfo.len() == 0
+}
+
+pub fn is_https_origin(value: str) -> bool {
+    let u: std.url.View = try {
+        std.url.parse_view(value)?
+    } catch {
+        std.Malformed { .. } => return false
+    }
+    if !std.text.eq_ignore_ascii_case(u.scheme, "https") { return false }
+    if u.userinfo.len() != 0 { return false }
+    let parsed: std.url.Url = try {
+        std.url.parse(value)?
+    } catch {
+        std.Malformed { .. } => return false
+    }
+    value == parsed.origin()
+}
+
+pub fn approvable_origin_ok(value: str) -> bool {
+    if !is_https_origin(value) { return false }
+    let u: std.url.View = try {
+        std.url.parse_view(value)?
+    } catch {
+        std.Malformed { .. } => return false
+    }
+    let host = "${u.host}"
+    if host.is_empty() { return false }
+    let labels = host.split(".")
+    if labels.len() < 2 { return false }
+    for label in labels {
+        if label.is_empty() { return false }
+        for i in 0..label.len() {
+            let b = label.byte(i)
+            if !(is_ascii_lower(b) || is_ascii_digit(b) || b == '-') { return false }
+        }
+    }
+    true
+}
+
+priv fn ipv4_hostname(host: str) -> bool {
+    let labels = host.split(".")
+    if labels.len() != 4 { return false }
+    for label in labels {
+        if label.is_empty() { return false }
+        for i in 0..label.len() { if !is_ascii_digit(label.byte(i)) { return false } }
+    }
+    true
+}
+
+pub fn link_origin_ok(value: str) -> bool {
+    if !value.starts_with("https://*.") {
+        return approvable_origin_ok(value) && !ipv4_hostname(host_of(value, false))
+    }
+    let apex = "https://${value[10..value.len()]}"
+    if !approvable_origin_ok(apex) || ipv4_hostname(host_of(apex, false)) { return false }
+    let u: std.url.View = try {
+        std.url.parse_view(apex)?
+    } catch {
+        std.Malformed { .. } => return false
+    }
+    match u.port {
+        .None => true,
+        .Some(_) => false,
+    }
+}
+
+priv fn host_of(value: str, with_port: bool) -> str {
+    let u: std.url.View = try {
+        std.url.parse_view(value)?
+    } catch {
+        std.Malformed { .. } => return ""
+    }
+    u.host.clone()
+}
+
+pub fn widget_url_ok(value: str) -> bool {
+    let cleaned: str = ""
+    let start: u64 = 0
+    while start < value.len() && value.byte(start) <= 0x20 { start += 1 }
+    let end: u64 = value.len()
+    let tail = end
+    while tail > start && value.byte(tail - 1) <= 0x20 { tail -= 1 }
+    for k in start..tail {
+        let b = value.byte(k)
+        if b != 0x09 && b != 0x0a && b != 0x0d { cleaned.push(value[k..k + 1].clone()) }
+    }
+    let u: std.url.View = try {
+        std.url.parse_view(cleaned)?
+    } catch {
+        std.Malformed { .. } => return false
+    }
+    has_http_scheme(u) && u.userinfo.len() == 0
+}
+
+pub fn template_url_ok(value: str) -> bool {
+    let replaced: str = ""
+    let i: u64 = 0
+    while i < value.len() {
+        if value.byte(i) == '{' && i + 3 < value.len() {
+            let next = value.byte(i + 1)
+            if next >= 'a' && next <= 'z' {
+                let j = i + 2
+                let count: u64 = 1
+                while j < value.len() && is_alnum(value.byte(j)) && count < 32 {
+                    count += 1
+                    j += 1
+                }
+                if j < value.len() && value.byte(j) == '}' {
+                    replaced.push("https://placeholder.invalid")
+                    i = j + 1
+                    continue
+                }
+            }
+        }
+        replaced.push(value[i..i + 1].clone())
+        i += 1
+    }
+    widget_url_ok(replaced)
+}
+
+pub fn is_url_template(value: str, repository_path: str) -> bool {
+    if !value.starts_with("/") || units(value) > 256 { return false }
+    let segments = value[1..value.len()].clone().split("/")
+    let count_repo: u64 = 0
+    let count_number: u64 = 0
+    let count_owner: u64 = 0
+    let count_namespace: u64 = 0
+    for segment in segments {
+        if segment == "." || segment == ".." { return false }
+        if segment == "{repo}" { count_repo += 1 }
+        else if segment == "{number}" { count_number += 1 }
+        else if segment == "{owner}" { count_owner += 1 }
+        else if segment == "{namespace+}" { count_namespace += 1 }
+        else if !url_template_literal(segment) { return false }
+    }
+    if count_repo != 1 || count_number != 1 { return false }
+    if repository_path == "owner/name" { count_owner == 1 && count_namespace == 0 }
+    else { count_namespace == 1 && count_owner == 0 }
+}
+
+pub fn tracker_url_template(value: str) -> bool {
+    if !value.starts_with("/") || units(value) > 256 { return false }
+    let q = value.find("?") ?? value.len()
+    let path_part = value[0..q].clone()
+    let query_part: Option<str> = if q == value.len() { .None } else { .Some(value[q + 1..value.len()].clone()) }
+    let segments: Vec<str> = if path_part == "/" { [] } else { path_part[1..path_part.len()].clone().split("/") }
+    let multi: u64 = 0
+    let id_count: u64 = 0
+    for segment in segments {
+        if segment == "." || segment == ".." { return false }
+        if segment == "{segments+}" { multi += 1 }
+        else if segment == "{id}" { id_count += 1 }
+        else if segment != "{segment}" && !url_template_literal(segment) { return false }
+    }
+    if multi > 1 { return false }
+    match query_part {
+        .None => id_count == 1,
+        .Some(qp) => {
+            if id_count != 0 { return false }
+            let eq = qp.find("=") ?? return false
+            if qp[eq..qp.len()] != "={id}" { return false }
+            let name = qp[0..eq].clone()
+            if name.is_empty() || name.len() > 64 { return false }
+            for i in 0..name.len() {
+                let b = name.byte(i)
+                if !(is_alnum(b) || b == '_' || b == '.' || b == '-') { return false }
+            }
+            true
+        }
+    }
+}
+
+pub fn buildable_link_template(template: str) -> bool {
+    tracker_url_template(template) && !template.contains("{segment}") && !template.contains("{segments+}")
+}
+
+pub fn app_url_scheme_ok(s: str) -> bool {
+    let n = units(s)
+    if n < 2 || n > 32 || !is_ascii_lower(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if !(is_ascii_lower(b) || is_ascii_digit(b) || b == '+' || b == '.' || b == '-') { return false }
+    }
+    let reserved: Vec<str> = ["http","https","mailto","tel","sms","callto","cid","xmpp","irc","news","nntp","feed","webcal",
+        "javascript","data","vbscript","blob","filesystem","about","chrome","chrome-extension","devtools",
+        "moz-extension","ms-browser-extension","file","ws","wss","ftp","ftps","smb","cifs","intent",
+        "ms-msdt","ms-officecmd","search-ms","search","shell","openchamber","openchamber-ui","capacitor"]
+    !reserved.contains(s.clone())
+}

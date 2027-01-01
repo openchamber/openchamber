@@ -75,6 +75,8 @@ priv struct Pages {
     priv cards_changed: bool = false,
     // What a chat did that may have cost something, with its session. An empty kind is a new connection.
     priv usage_events: Vec<(str, str)> = [],
+    // Chats whose agents may have runs of project actions: true once the chat is gone.
+    priv action_chats: Vec<(str, bool)> = [],
     priv limits: Limits = Limits {},
     priv environment: EnvironmentRuns = EnvironmentRuns {},
     // Results of /api/fs/exec, kept for a client that lost the answer.
@@ -142,6 +144,7 @@ priv struct Pages {
     priv walk_joins: WalkJoins = WalkJoins {},
     priv global_memory_changed: bool = false,
     priv guests_changed: bool = false,
+    priv extensions: ExtState = ExtState {},
     // For the replayed global stream, see space_events.blood.
     priv space_frames: Vec<str> = [],
     priv space_making: Option<SpaceMaking> = .None,
