@@ -54,6 +54,29 @@ static bool within(const char *path, const char *folder) {
     return !strncmp(path, folder, n) && (!path[n] || path[n] == '/');
 }
 
+// The folder a server started in `cwd` works in.
+static void workspace(char cwd[PATH_MAX]) {
+    // A login shell starts in HOME and a service can start in /. Never
+    // grant the entire home or the private profile as a workspace.
+    const char *home = getenv("HOME");
+    char real[PATH_MAX];
+    if (!strcmp(cwd, "/") || (home && realpath(home, real) && !strcmp(real, cwd)) ||
+        within(data_dir, cwd) || within(cwd, data_dir)) {
+        // A service account can have a home that does not exist or is not writable.
+        struct stat s;
+        if (!home || snprintf(cwd, PATH_MAX, "%s/.local/share/openchamber/chats", home) >= PATH_MAX ||
+            !make_folders(cwd) || stat(cwd, &s) || !S_ISDIR(s.st_mode) || access(cwd, W_OK|X_OK)) {
+            if (snprintf(cwd, PATH_MAX, "%s/chats", data_dir) >= PATH_MAX) fail("Data directory path too long");
+            make_tree(cwd, "Cannot create the chats directory");
+        }
+        if (!realpath(cwd, real)) fail("Cannot resolve the chats directory");
+        strcpy(cwd, real);
+    }
+}
+
+// Chosen here and not by the person.
+static bool own_workspace;
+
 static void launch_settings(void) {
     bool persistent = getenv("OPENCHAMBER_LOCAL_PERSISTENT") != NULL;
     if (persistent && (!owner || global_npm)) {
@@ -62,22 +85,8 @@ static void launch_settings(void) {
         char cwd[PATH_MAX], installed[PATH_MAX], dist[PATH_MAX], token[49];
         if (!getenv("OPENCHAMBER_LOCAL_DIRECTORY")) {
             if (!getcwd(cwd, sizeof cwd)) fail("Cannot resolve project directory");
-            // A login shell starts in HOME and a service can start in /. Never
-            // grant the entire home or the private profile as a workspace.
-            const char *home = getenv("HOME");
-            char real[PATH_MAX];
-            if (!strcmp(cwd, "/") || (home && realpath(home, real) && !strcmp(real, cwd)) ||
-                within(data_dir, cwd) || within(cwd, data_dir)) {
-                // A service account can have a home that does not exist or is not writable.
-                struct stat s;
-                if (!home || snprintf(cwd, sizeof cwd, "%s/.local/share/openchamber/chats", home) >= PATH_MAX ||
-                    !make_folders(cwd) || stat(cwd, &s) || !S_ISDIR(s.st_mode) || access(cwd, W_OK|X_OK)) {
-                    if (snprintf(cwd, sizeof cwd, "%s/chats", data_dir) >= PATH_MAX) fail("Data directory path too long");
-                    make_tree(cwd, "Cannot create the chats directory");
-                }
-                if (!realpath(cwd, real)) fail("Cannot resolve the chats directory");
-                strcpy(cwd, real);
-            }
+            workspace(cwd);
+            own_workspace = true;
             if (setenv("OPENCHAMBER_LOCAL_DIRECTORY", cwd, 1)) fail("Cannot resolve project directory");
         }
         if (!getenv("OPENCHAMBER_LOCAL_DIST") &&
@@ -785,11 +794,20 @@ int main(int argc, char **argv) {
         bool failed = false;
         oc_begin(restart);
         // This version starts beside no older server, so all of them have to be gone before the first comes back.
-        for (size_t i = 0; restart && older && i < n; ++i)
+        // Each comes back in its own folder: who replaces it, as the desktop app, was not started there.
+        char (*folders)[PATH_MAX] = calloc(n + 1, sizeof *folders);
+        if (!folders) fail("Cannot prepare local instance list");
+        for (size_t i = 0; restart && older && i < n; ++i) {
+            if (!own_workspace || !process_folder(items[i].pid, folders[i])) *folders[i] = 0;
             if (!stop(&instances[i])) items[i].error = "Could not stop local server";
+        }
         for (size_t i = 0; i < n; ++i) {
             oc_progress(restart, items[i].port, items[i].pid, oc_mode(&items[i]));
             if (restart && !instances[i].foreground) select_password(instances[i].password.value);
+            if (*folders[i]) {
+                workspace(folders[i]);
+                if (chdir(folders[i]) || setenv("OPENCHAMBER_LOCAL_DIRECTORY", folders[i], 1)) fail("Cannot enter project directory");
+            }
             static char slow[64];
             snprintf(slow, sizeof slow, "Timed out stopping pid %d", items[i].pid);
             if (restart && older ? items[i].error != NULL : !stop(&instances[i])) {

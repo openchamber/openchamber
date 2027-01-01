@@ -40,7 +40,22 @@ priv const PICTURE_MS: u64 = 1860000
 @derive(Copy)
 pub enum JobNews { Started, Stopped, Own }
 
+/// An agent on another computer, as its stream last showed it.
+pub struct Remote {
+    pub node: str
+    pub session: str
+    pub parent: str
+    /// Its computer is being followed.
+    pub linked: bool = false
+    pub known: bool = false
+    pub busy: bool = false
+    /// It waits for an answer or an approval.
+    pub held: bool = false
+}
+
 pub struct Team {
+    // Agents on other computers whose state is known, as "computer:chat".
+    priv seen: Set<str> = Set.new(),
     priv kin: Map<str,Kin> = Map.new(),
     priv busy: Set<str> = Set.new(),
     priv held: Map<str,Vec<str>> = Map.new(),
@@ -329,6 +344,7 @@ pub fn Team.lose(mut t: Team, now: u64) {
     for owner in owners { t.stop_clock(owner,now); t.say(owner) }
     t.kin = Map.new()
     t.busy = Set.new()
+    t.seen = Set.new()
     t.held = Map.new()
     t.inside = Set.new()
     t.jobs = Map.new()
@@ -380,6 +396,34 @@ pub fn Team.unsaved(t: Team, owner: str, now: u64) -> u64 {
     for (other,elapsed) in t.spent { if other == owner { total += elapsed } }
     total
 }
+
+/// Takes in where every agent on another computer stands now.
+pub fn Team.remotes(mut t: Team, rows: Vec<Remote>, now: u64) {
+    if !t.ready { return }
+    let open: Set<str> = Set.new()
+    for row in rows {
+        let key = "${row.node}:${row.session}"
+        let _ = open.insert(key.clone())
+        t.kin.insert(key.clone(),Kin { lead:false,parent:row.parent.clone(),archived:false })
+        if row.known { let _ = t.seen.insert(key.clone()) } else if !row.linked { let _ = t.seen.remove(key) }
+        if row.held { t.held.insert(key.clone(),["elsewhere"]) } else { let _ = t.held.remove(key) }
+        if row.busy { let _ = t.busy.insert(key.clone()) } else { let _ = t.busy.remove(key) }
+        t.place(key,now)
+    }
+    let ended: Vec<str> = []
+    for id in t.kin.keys_view() { if id.contains(":") && !open.contains(id) { ended.push(id.clone()) } }
+    for id in ended {
+        t.forget(id,now)
+        let _ = t.seen.remove(id)
+        let _ = t.kin.remove(id)
+    }
+}
+
+/// Whether a chat waits for an answer or an approval.
+pub fn Team.asks(t: Team, key: str) -> bool { t.held.contains(key) }
+
+/// Agents on other computers whose state is known.
+pub fn Team.known(t: Team) -> Set<str> { t.seen.clone() }
 
 /// Chats of a lead with work in the background, and since when.
 pub fn Team.background(t: Team, owner: str) -> Map<str,u64> {
@@ -447,8 +491,9 @@ pub fn save_prompt(db: ocorchestrator.Db, p: Prompt, continued: bool) -> (str,bo
             [.Text(p.owner.clone()),.Text(p.member.clone())])?
         if !open.is_empty() { let id = string_cell(open[0],0)?; if id != p.id { kept = id } }
     }
-    db.run("UPDATE lead_assignments SET superseded=? WHERE member=? AND superseded IS NULL AND id<>?",
-        [.Integer(p.at.to_i64()),.Text(p.member.clone()),.Text(p.id.clone())])?
+    // A message can be looked at after the next assignment was already handed out.
+    db.run("UPDATE lead_assignments SET superseded=? WHERE member=? AND superseded IS NULL AND id<>? AND sent<=?",
+        [.Integer(p.at.to_i64()),.Text(p.member.clone()),.Text(p.id.clone()),.Integer(p.at.to_i64())])?
     (kept,!p.peer && (continued || db.scalar("SELECT changes()")? != 0))
 }
 
@@ -461,6 +506,26 @@ pub fn review_in(db: ocorchestrator.Db, owner: str, unsaved: u64) -> Option<u64>
     let until = reviewed.to_u64() + REVIEW_MS
     let spent = elapsed.to_u64() + unsaved
     .Some(if until > spent { until - spent } else { 0 })
+}
+
+priv fn words(row: std.json.Value, key: str) -> ocorchestrator.Value {
+    let value = text(row,key)
+    if value == "" { .Null } else { .Text(value) }
+}
+
+/// Keeps what an agent on another computer is called and spent.
+pub fn save_worker(db: ocorchestrator.Db, owner: str, row: std.json.Value) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let node = text(row,"node")
+    let id = text(row,"id")
+    if owner == "" || node == "" || id == "" { return }
+    let tokens: ocorchestrator.Value = if field(row,"tokens").as_u64() is .Some(n) { .Integer(n.to_i64()) } else { .Null }
+    let cost: ocorchestrator.Value = if field(row,"cost").as_f64() is .Some(n) { .Real(n) } else { .Null }
+    let machine: ocorchestrator.Value = if text(row,"name") == "" { .Text(node.clone()) } else { .Text(text(row,"name")) }
+    db.run(r#"INSERT INTO lead_workers(owner,member,parent,session,machine,title,pool,settled,tokens,cost,born) VALUES(?,?,?,?,?,?,NULL,?,?,?,NULL)
+        ON CONFLICT(owner,member) DO UPDATE SET parent=excluded.parent,machine=COALESCE(?,lead_workers.machine),title=COALESCE(excluded.title,lead_workers.title),
+        settled=excluded.settled,tokens=COALESCE(excluded.tokens,lead_workers.tokens),cost=COALESCE(excluded.cost,lead_workers.cost)"#,
+        [.Text(owner.clone()),.Text("$node:$id"),.Text(text(row,"parent")),.Text(id),machine,words(row,"title"),.Integer(if flag(row,"settled") { 1 } else { 0 }),
+            tokens,cost,words(row,"name")])?
 }
 
 priv const LEAD_TABLES: str = "board_marks lead_assignments lead_publications lead_chat_replies lead_seen_input lead_objectives lead_directions lead_workers lead_intervals lead_decisions lead_pending_answers lead_facts lead_quota_cursors lead_clocks lead_summaries lead_pool_rows lead_strategy lead_reviews"

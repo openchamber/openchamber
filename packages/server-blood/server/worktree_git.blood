@@ -210,8 +210,8 @@ priv fn tree_let_go(config: Access, path: str) -> bool needs { http.Client, std.
     done
 }
 
-priv fn tree_teardown(config: Access, place: TreePlace, path: str, command: str, guarded: bool = true)
-    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } fails { TreeFault } {
+priv fn tree_teardown(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, place: TreePlace, path: str, command: str, guarded: bool = true)
+    needs { std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } fails { TreeFault } {
     if command.trim().is_empty() || !tree_there(path) || tree_setup(place.journal, tree_real(path)).0 == "failed" { return }
     if guarded && repo_bind(tree_real(path)) is .Some(co) {
         let .Some(pin) = contributor_checkout(config, co) else {
@@ -219,7 +219,7 @@ priv fn tree_teardown(config: Access, place: TreePlace, path: str, command: str,
         }
         if pin.revision > 0 { return }
     }
-    let shell = tree_shell(path, command.trim(), [])
+    let shell = tree_shell(path, command.trim(), tree_environment(config, pages, path))
     if shell.code == 0 { return }
     let shown = tree_shell_detail(shell, command.trim())
     if shown.len() > 2000 {
@@ -439,7 +439,7 @@ priv fn tree_take_out(config: Access, directory: str, order: TreeRemoval, pages:
         tree_orphan(config, place, path, real, false)?
         return
     }
-    tree_teardown(config, place, row.path, order.teardown)?
+    tree_teardown(config, pages, place, row.path, order.teardown)?
     tree_forget(config, place.journal, row.path)?
     let admin = tree_probe(row.path, ["rev-parse", "--absolute-git-dir"])
     let mark = if admin.is_empty() || repo_missing("$admin/$TREE_COMMAND_MARK") { "" } else { "$admin/$TREE_COMMAND_MARK" }
@@ -813,13 +813,13 @@ priv fn tree_throw_away(config: Access, directory: str, body: std.json.Value) ->
     "{\"id\":${std.json.encode(item.id)},\"branchDeleted\":$deleted}"
 }
 
-priv fn tree_only_teardown(config: Access, directory: str, raw: str, command: str)
+priv fn tree_only_teardown(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, directory: str, raw: str, command: str)
     needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } fails { TreeFault } {
     if raw.trim().is_empty() { fail tree_fault("Worktree directory is required") }
     let real = tree_real(tree_target(raw))
     let place = tree_place(config, directory)?
     if real == tree_real(place.primary) { fail tree_fault("Cannot tear down the primary workspace") }
-    if tree_find(place.primary, real)? is .Some(row) { tree_teardown(config, place, row.path, command)? }
+    if tree_find(place.primary, real)? is .Some(row) { tree_teardown(config, pages, place, row.path, command)? }
 }
 
 // Whether an interrupted checkout got all its files.
@@ -906,7 +906,7 @@ priv fn worktree_git(id: u32, raw: str, body: std.json.Value, config: Access, pa
             282 => tree_bring_back(config, directory, body, pages)?,
             283 => tree_throw_away(config, directory, body)?,
             284 => {
-                tree_only_teardown(config, directory, named, field_text(body, "teardownCommand"))?
+                tree_only_teardown(config, pages, directory, named, field_text(body, "teardownCommand"))?
                 r#"{"success":true}"#
             },
             _ => {
