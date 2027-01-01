@@ -2,6 +2,7 @@
 //   bun scenes/record.ts <state.json> cases/git.jsonl [--only regexp]
 import { spawn } from 'bun';
 import { gzipSync } from 'node:zlib';
+import { hostname } from 'node:os';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -444,7 +445,7 @@ const normalizeStringExtra = (text: string): string => (text.startsWith('<!DOCTY
 const normalizeJsonExtra = (value: Json): Json => {
   if (typeof value === 'string') return normalizeStringExtra(value);
   if (Array.isArray(value)) return value.map(normalizeJsonExtra);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === 'expiresAt' && typeof item === 'number' ? '<later ms>' : normalizeJsonExtra(item)]));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === 'expiresAt' && typeof item === 'number' ? '<later ms>' : key === 'host' && item === hostname() ? '<host>' : normalizeJsonExtra(item)]));
   return value;
 };
 const normalizeValue = (value: Json): Json => normalizeJsonExtra(calm(value, server));

@@ -234,6 +234,7 @@ priv fn git_same_value(want: std.json.Value, got: std.json.Value, field: str) ->
                 let .Some(text) = got.as_str() else { return false }
                 return text.len() >= 32
             }
+            if value == "<host>" { return !(got.as_str() ?? "").is_empty() }
             if value == "<commit>" {
                 match got.as_str() {
                     .Some(text) => return git_hex_len(text, 40),
@@ -826,9 +827,18 @@ test "parity git" {
             list.push(parts[1].clone())
             play.accepted.insert(parts[0].clone(),move list)
         }
+        // Another version of Git words its messages and keeps its files differently.
+        let spoken = std.sys.Fs.read_text("$here/parity/cases/git.version.txt")?.lines()
+        let asked = std.sys.command("git")
+        asked.args = ["--version"]
+        let other = !std.sys.Process.run_status(asked)?.stdout.starts_with("${spoken[1]}.")
         for i in 1..lines.len() {
             if lines[i].is_empty() || i % parts != part { continue }
-            play.cases.push(std.json.Value.parse(lines[i])?)
+            let scene = std.json.Value.parse(lines[i])?
+            let id = field_text(scene, "id")
+            let named = if id.starts_with("d") && id.contains("_") && git_digits(id[1..id.split("_")[0].len()]) { id[id.split("_")[0].len() + 1..id.len()].clone() } else { id.clone() }
+            if other && spoken.contains(named) { play.skipped += 1; continue }
+            play.cases.push(scene)
         }
         // Real folders and wrapper for git dates. The kept run inside bwrap has /p directly.
         let root = play.root.clone()

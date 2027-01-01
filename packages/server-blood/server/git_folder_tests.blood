@@ -55,7 +55,6 @@ priv layer GitFolderApp(config: Access, session: BrowserSession, pages: std.sync
         b.add(http.Method.Post, "/api/git/stage", 235)?
         b.add(http.Method.Post, "/api/git/unstage", 236)?
         b.add(http.Method.Post, "/api/git/commit", 239)?
-        b.add(http.Method.Post, "/api/git/unstage", 236)?
         b.add(http.Method.Post, "/api/git/branches", 240)?
     }
     fn handle(mut req: http.Request) -> http.Response {

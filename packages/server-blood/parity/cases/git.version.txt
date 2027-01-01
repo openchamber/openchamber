@@ -1,0 +1,28 @@
+# Scenes that repeat Git's own words or files. They are played only with the Git they were recorded with.
+git version 2.43
+DELETE-api-git-remotes_b-remote-string-long
+POST-api-git-branches_b-name-space
+POST-api-git-branches_b-name-string-dash
+POST-api-git-branches_b-name-string-newline
+POST-api-git-integrate-con_b-tempWorktreePath-path-no
+POST-api-git-integrate-con_b-tempWorktreePath-path-ou
+POST-api-git-rebase-abort_q-directory-missing
+POST-api-git-rebase-contin_q-directory-missing
+POST-api-git-worktrees_b-branchName-string-newlin
+PUT-api-git-branches-renam_b-oldName-space
+PUT-api-git-branches-renam_b-oldName-string-newline
+read_branches_tracking
+read_canonicalize_rebase
+read_conflict_details_rebase
+read_diff_nested
+read_status_rebase
+read_status_tracking_ahead
+read_status_tracking_diverged
+read_status_tracking_gone
+write_branch_delete
+write_branch_rename
+write_branches
+write_checkout_commit
+write_rebase_abort
+write_rebase_continue
+wt_submodule_archive

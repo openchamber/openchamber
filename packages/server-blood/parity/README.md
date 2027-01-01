@@ -110,6 +110,8 @@ bun scenes/run.ts out/state.json a,blood out/walk.json --walk 200 --seed 1  # ra
 bun scenes/record.ts out/state.json cases/git.jsonl                         # expectations of the daily check, a stand without Blood
 ```
 
+After another recording with another Git, put its version and the scenes that differ under a second Git into `cases/git.version.txt`.
+
 `--only <regex>` picks scenes. After each step the runner compares the answer, the refs, index, settings and files of the repository and its remotes, the state files and the events. `PARITY_FIXED_GIT` gives every commit the same date, so hashes are equal on both sides.
 
 `daily.sh git` plays the recorded scenes in up to eight processes at once, each with its own folders. A scene is judged by what it changed in the state files itself. What needs an HTTP remote, a paired key or the event stream is not recorded, only the live run compares it.
