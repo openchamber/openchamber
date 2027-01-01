@@ -143,15 +143,6 @@ for (const file of [server, ...[...libraries.keys()].map(name => join(lib, name)
   }
   assert.doesNotMatch(dynamic, /\/tmp\/opencode\//);
 }
-const transcription = ['liboc_asr.so', 'libtranscribe.so', 'glibc-hwcaps/x86-64-v3/libtranscribe.so'];
-if (voiceLib && transcription.some(name => existsSync(join(voiceLib, name)))) {
-  for (const name of transcription) {
-    const source = join(voiceLib, name);
-    mkdirSync(dirname(join(lib, name)), { recursive: true });
-    copyFileSync(source, join(lib, name));
-    libraries.set(name, source);
-  }
-}
 const files = ['libexec/server', ...[...libraries.keys()].sort().map(name => `lib/${name}`)];
 const tools = profile === undefined ? [] : [...workflows, 'bun', 'guest-packages', 'built-in-extensions'];
 for (const name of tools) {

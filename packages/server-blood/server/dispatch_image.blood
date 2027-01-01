@@ -303,6 +303,7 @@ priv fn dispatch_local(config: Access, call: occaller.Call, session_http: bool =
         let _ = control_fence(owner,config,fence,false)
         return ocdispatch.Reply { status:200,json:saved.body.clone() }
     }
+    make_room(config,mut owner)
     let registered = owner.file.journal.register(plan, record)
     if registered.status == 200 && dispatched && caller == .Plugin && fresh.parent == call.session && !call.session.is_empty() {
         let placement = queue_value(queue_value(fresh.row,"metadata"),"openchamber")

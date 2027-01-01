@@ -30,3 +30,36 @@ test "a full journal gives up the chat that is idle the longest" {
     assert journal.entries.len() == 199 && !journal.full()
     assert journal.entries[0].child == "ses_0" && journal.entries[1].child == "ses_2"
 }
+
+test "answers the old server held are read again from the chat" {
+    let row = std.json.Value.parse(r##"[{"id":"dispatch-1","parentSessionId":"ses_lead","sessionId":"ses_held","dispatchedAt":5,"afterIdleId":"two","follow":true,"reminded":true,
+        "held":{"since":9,"bodies":["One","Two"]},"passed":["Before"],
+        "waiting":{"since":3,"at":4,"minutes":0.5,"waitingFor":"the build","summary":"Builds","checkIns":1,"on":[{"kind":"shell","id":"sh_1","label":"make"}]},
+        "checkIn":{"messageId":"msg_ABCDEFGH12","reason":"no-status","text":"Where do things stand?"}}]"##)?
+    let pages = std.json.Value.parse(r#"[{"type":"idle","id":"two"},{"type":"assistant"},{"type":"idle","id":"one"},{"type":"assistant"},{"type":"idle","id":"zero"}]"#)?
+    let journal = Journal.new()
+    journal.import_old(row)
+    journal = Journal.decode(journal.encode()) ?? fail std.NotFound {}
+    assert journal.pending()[0].rewinds()
+    let lost = journal.clone()
+    journal.rewind("ses_lead","ses_held",pages,false)
+    assert journal.entries[0].cursor == "zero" && !journal.pending()[0].rewinds()
+    let state = journal.entries[0].standing ?? fail std.NotFound {}
+    assert state.held == .Some(9) && state.reminded == "two" && state.reminder == "msg_ABCDEFGH12" && state.passed == ["Before"]
+    assert state.waiting is .Some(wait) && wait.minutes == .Some(1) && wait.checked && wait.on is .Some(items) && items.len() == 1
+    // The page does not reach them, so the copies go out.
+    lost.rewind("ses_lead","ses_held",std.json.Value.parse("[]")?,true)
+    let copy = lost.entries[0].standing ?? fail std.NotFound {}
+    assert lost.entries[0].cursor == "two" && copy.held.is_none() && copy.passed == ["Before","One","Two"]
+}
+
+test "a last message the old server had ready is still sent" {
+    let rows = std.json.Value.parse(r##"[
+        {"id":"dispatch-1","parentSessionId":"ses_lead","sessionId":"ses_a","dispatchedAt":5,"afterIdleId":"one","follow":true,"lastMessage":true,"messageId":"msg_ABCDEFGH12","targetIdleId":"one",
+         "outgoing":{"text":"Bye","description":"Work","metadata":{"source":"openchamber-session","sessionID":"ses_a","state":"completed"}}},
+        {"id":"dispatch-2","parentSessionId":"ses_lead","sessionId":"ses_b","dispatchedAt":5,"afterIdleId":"one","follow":true,"lastMessage":true}]"##)?
+    let journal = Journal.new()
+    journal.import_old(rows)
+    let kept = Journal.decode(journal.encode()) ?? fail std.NotFound {}
+    assert kept.entries.len() == 1 && kept.entries[0].idle == "@end" && !kept.entries[0].follow
+}

@@ -13,18 +13,11 @@ if [[ ${1:-} == --cache ]]; then
     --setenv OC_BUILD_INPUTS /inputs/SHA256SUMS)
   shift 2
 fi
-transcribe=()
 workflow=()
 case ${OC_PRIVATE_WORKFLOW:-paired} in
   native|paired) workflow=(--setenv OC_PRIVATE_WORKFLOW "${OC_PRIVATE_WORKFLOW:-paired}") ;;
   *) echo 'Expected OC_PRIVATE_WORKFLOW=native or paired' >&2; exit 2 ;;
 esac
-if [[ -n ${OC_TRANSCRIBE_SDK:-} ]]; then
-  for file in lib/libtranscribe.so lib/glibc-hwcaps/x86-64-v3/libtranscribe.so include/transcribe/transcribe.h; do
-    transcribe+=(--ro-bind "$OC_TRANSCRIBE_SDK/$file" "/transcribe/$file")
-  done
-  transcribe+=(--setenv OC_TRANSCRIBE_SDK /transcribe)
-fi
 tools=()
 path=/inputs/bin:/usr/bin:/bin
 if [[ ${1:-} == --toolchain ]]; then
@@ -74,4 +67,4 @@ bwrap --die-with-parent --unshare-net --unshare-pid --clearenv \
   --setenv HOME /home/build --setenv TMPDIR /tmp/opencode \
   --setenv XDG_CACHE_HOME /home/build/.cache --setenv XDG_CONFIG_HOME /home/build/.config \
   --setenv XDG_DATA_HOME /home/build/.local/share --setenv XDG_STATE_HOME /home/build/.local/state \
-  "${tools[@]}" "${transcribe[@]}" "${workflow[@]}" "${cache[@]}" --setenv PATH "$path" --chdir /work -- "$@"
+  "${tools[@]}" "${workflow[@]}" "${cache[@]}" --setenv PATH "$path" --chdir /work -- "$@"

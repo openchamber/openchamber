@@ -22,11 +22,6 @@ const cwd = path.join(home, 'project');
 const windows = process.platform === 'win32';
 const speaker = 'kokoro-v1_0';
 const recognition = 'parakeet-uk-v3-int8';
-const ggufDir = process.env.OC_SMOKE_GGUF_DIR;
-const gguf = new Map([
-  ['parakeet-tdt-0.6b-v3-Q8_0', '5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7'],
-  ['whisper-large-v3-turbo-Q8_0', 'd5e65f2b0828802ae2c231673d31982cebe3a778c95d9494a9f3efee6bd17448'],
-]);
 
 async function checkModel(file, sha) {
   const hash = createHash('sha256');
@@ -35,13 +30,6 @@ async function checkModel(file, sha) {
 }
 
 async function prepareModels() {
-  if (ggufDir) {
-    for (const [id, sha] of gguf) {
-      const file = path.join(profile, 'speech-models', `${id}.gguf`);
-      copyFileSync(path.join(ggufDir, `${id}.gguf`), file);
-      await checkModel(file, sha);
-    }
-  }
   const inbox = path.join(profile, 'speech-inbox');
   const pins = readFileSync(new URL('./smoke-models.sha256', import.meta.url), 'utf8');
   for (const line of pins.trim().split(/\r?\n/)) {
@@ -191,14 +179,12 @@ async function speech(base) {
     text: 'The quick brown fox jumps over the lazy dog.', model: speaker,
   });
   const pcm = resample(Buffer.from(await audio.arrayBuffer()));
-  for (const model of ggufDir ? [recognition, ...gguf.keys()] : [recognition]) {
-    const status = await fetch(`${base}/api/dictation/status?localModel=${model}`, { headers: { authorization } });
-    assert.ok(status.ok, `Dictation status: ${status.status}`);
-    const catalog = await status.json();
-    assert.equal(catalog.activeModel, model);
-    assert.equal(catalog.available, true, `${model} not available in packaged server`);
-    await dictate(base, pcm, model);
-  }
+  const status = await fetch(`${base}/api/dictation/status?localModel=${recognition}`, { headers: { authorization } });
+  assert.ok(status.ok, `Dictation status: ${status.status}`);
+  const catalog = await status.json();
+  assert.equal(catalog.activeModel, recognition);
+  assert.equal(catalog.available, true, `${recognition} not available in packaged server`);
+  await dictate(base, pcm, recognition);
 }
 
 async function dictate(base, pcm, model) {
