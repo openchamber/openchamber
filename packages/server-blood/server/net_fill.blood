@@ -530,6 +530,19 @@ priv fn net_needs_json(scan: NetScan) -> std.json.Value {
     .List { items: rows }
 }
 
+// Addresses the operation is going to fetch from.
+priv fn net_sides_json(scan: NetScan) -> std.json.Value {
+    let rows = std.buf.new<std.json.Value>()
+    let seen: Vec<str> = []
+    for need in scan.needs {
+        let key = "${need.kind}\0${need.finger}"
+        if !need.ready || seen.contains(key) { continue }
+        seen.push(key)
+        rows.push(service_replace(net_pair("kind", need.kind), "endpointFingerprint", .Some(.Str(need.finger.clone()))))
+    }
+    .List { items: rows }
+}
+
 // What the audit says about the sign-ins: one entry for every address.
 priv fn net_aux_json(op: NetOp) -> std.json.Value {
     if op.aux.is_empty() { return .Null }
@@ -565,4 +578,10 @@ priv fn net_fill_tree(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Acc
     let done = net_start(pages, op.id) catch { _ => return [gone] }
     if done.hydration is .Some(parts) { return parts }
     [ocgitnet.Hydrated { kind: "lfs", path: ".", code: done.code.clone(), status: if done.state == "cancelled" { "cancelled" } else { "failed" }, text: done.text.clone() }]
+}
+
+priv fn net_fill_drop(turn: NetTurn) {
+    turn.pages.with_mutex { mut p =>
+        if p.net_ops.lookup(turn.id) is .Some(now) { now.hydration = .None; p.net_ops.insert(turn.id.clone(), now) }
+    }
 }

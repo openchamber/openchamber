@@ -189,6 +189,7 @@ priv fn tree_hydration_json(parts: Vec<ocgitnet.Hydrated>, network: bool) -> str
     let files: Vec<str> = []
     for item in parts {
         let part = "{\"path\":${std.json.encode(item.path)},\"status\":${std.json.encode(tree_part_state(item))}"
+        if item.endpoint is .Some(end) { part.push(",\"endpoint\":{\"displayUrl\":${std.json.encode(end.displayUrl)},\"fingerprint\":${std.json.encode(end.fingerprint)}}") }
         if !item.code.is_empty() {
             let message = if network { tree_network_message(item.code) } else { tree_bootstrap_message(item.code) }
             part.push(",\"error\":{\"code\":${std.json.encode(item.code)},\"message\":${std.json.encode(message)}}")
@@ -199,8 +200,7 @@ priv fn tree_hydration_json(parts: Vec<ocgitnet.Hydrated>, network: bool) -> str
     if network && parts.len() == 0 && files.len() == 0 {
         files.push("{\"path\":\".\",\"status\":\"not-needed\"}")
     }
-    let code = tree_hydration_code(parts)
-    let status = if parts.len() == 0 { "not-needed" } else { tree_part_status(code) }
+    let status = ocgitnet.hydration_status(parts)
     "{\"status\":${std.json.encode(status)},\"submodules\":[${std.text.join(modules,",")}],\"lfs\":[${std.text.join(files,",")}]}"
 }
 

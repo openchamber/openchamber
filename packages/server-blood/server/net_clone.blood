@@ -66,7 +66,7 @@ priv fn net_plan_clone(config: Access, body: std.json.Value) -> NetOp
             if key { fail net_bad("Managed SSH credentials require SSH") }
             let chosen = body.get("credentialAccount") ?? .Null
             if !net_keys(chosen, ["provider", "instance", "accountId"]) || !net_provider_known(field_text(chosen, "provider")) { fail net_bad("An explicit credential account is required") }
-            let origin = sa_origin(field_text(chosen, "provider"), field_text(chosen, "instance"), config.port.to_u64(), config.upstream.to_u64()) ?? fail net_bad("Credential account instance is invalid")
+            let origin = sa_origin(field_text(chosen, "provider"), net_instance(chosen), config.port.to_u64(), config.upstream.to_u64()) ?? fail net_bad("Credential account instance is invalid")
             if net_origin(raw) != origin { fail net_bad("Credential account does not match the HTTPS endpoint") }
         }
         let found = clone_credentials(config, body, source) ?? fail net_bad(if ssh { "Selected managed SSH credential is unavailable" } else { "Selected managed HTTPS credential is unavailable" })
@@ -80,7 +80,7 @@ priv fn net_plan_clone(config: Access, body: std.json.Value) -> NetOp
     if (try std.os.lstat(dest)).is_ok() && !repo_missing(dest) { fail net_bad("Clone destination already exists") }
     if net_get(body, "providerAccount") is .Some(chosen) {
         if !net_keys(chosen, ["provider", "instance", "accountId"]) || !net_provider_known(field_text(chosen, "provider")) { fail net_bad("Provider account is invalid") }
-        let origin = sa_origin(field_text(chosen, "provider"), field_text(chosen, "instance"), config.port.to_u64(), config.upstream.to_u64()) ?? fail net_bad("Provider account instance is invalid")
+        let origin = sa_origin(field_text(chosen, "provider"), net_instance(chosen), config.port.to_u64(), config.upstream.to_u64()) ?? fail net_bad("Provider account instance is invalid")
         if net_host_of("${origin.replace("http://", "https://")}/x") != net_host_of(raw.replace("http://", "https://")) { fail net_bad("Provider account does not match the clone endpoint") }
         let _ = net_word(chosen, "accountId", "provider accountId")?
     }
@@ -106,7 +106,11 @@ priv fn net_person(config: Access, id: str) -> Option<(str, str)> needs { std.sy
 priv fn net_run_clone(turn: NetTurn, op: NetOp) -> NetDone
     needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } {
     let (made, placed) = ("", false)
-    let done = net_clone_steps(turn, op, mut made, mut placed) catch { err => net_clone_failed(turn, op, err) }
+    let done = net_clone_steps(turn, op, mut made, mut placed) catch { err => {
+        // What was fetched into the removed folder is no result.
+        net_fill_drop(turn)
+        net_clone_failed(turn, op, err)
+    } }
     if !made.is_empty() {
         let now = net_file_id(op.stage)
         let clean = now.is_empty() || now == made && (try std.sys.Fs.remove_tree(op.stage)).is_ok()
@@ -184,10 +188,77 @@ priv fn net_clone_steps(turn: NetTurn, op: NetOp, mut made: str, mut placed: boo
             if item.kind == field_text(grant, "kind") && item.endpoint is .Some(end) && end.fingerprint == field_text(grant.get("endpoint") ?? .Null, "fingerprint") { used.push(grant.clone()); break }
         }
     }
-    if !clone_bind(op.config, op.body, op.part.endpoint, op.root, auth, .List { items: used }) {
+    if !net_clone_bind(op, .List { items: used }) {
         return NetDone { state: "partial", code: "UNKNOWN", text: "Checkout retained. Open Git setup to finish repository binding; do not clone again." }
     }
     net_step(turn, "updated-local-repository")?
     if filled.state == "succeeded" { return filled }
     NetDone { state: "partial", code: filled.code.clone(), text: filled.text.clone() }
+}
+
+// GitHub accounts name their host, others their whole address.
+priv fn net_instance(account: std.json.Value) -> str {
+    let raw = std.text.ascii_lower_str(field_text(account, "instance").trim())
+    if field_text(account, "provider") == "github" && raw.starts_with("https://") { raw = raw[8..].clone() }
+    if raw.ends_with("/") { raw = raw[0..raw.len() - 1].clone() }
+    raw
+}
+
+// Remembers the sign-in the person chose for the new checkout.
+priv fn net_clone_bind(op: NetOp, grants: std.json.Value) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative } {
+    let repo = net_repository(op.config, op.root) catch { _ => return false }
+    let origin = sb_remote(repo.view, "origin")
+    let point = net_point(op.part.endpoint)
+    for remote in repo.remotes { if remote.name == "origin" && (remote.fetch != op.part.endpoint || remote.push != op.part.endpoint) { return false } }
+    if origin.is_null() || (origin.get("fetch") ?? .Null) != point { return false }
+    let remote = std.json.object()
+    remote.push("name", .Str("origin"))
+    remote.push("fetch", point.clone())
+    remote.push("push", point.clone())
+    remote.push("mode", .Str(op.mode.clone()))
+    remote.push("readiness", .Str("ready"))
+    if !op.credential.is_empty() { remote.push("credentialId", .Str(op.credential.clone())) }
+    let remotes = std.buf.new<std.json.Value>()
+    remotes.push(remote.finish())
+    let providers = std.buf.new<std.json.Value>()
+    if net_get(op.body, "providerAccount") is .Some(chosen) {
+        let account = service_replace(chosen, "instance", .Some(.Str(net_instance(chosen))))
+        providers.push(sb_provider(service_replace(account, "primaryRemote", .Some(.Str("origin"))), point) ?? return false)
+    }
+    let extra = std.buf.new<std.json.Value>()
+    for i in 0..grants.len() {
+        let grant = grants.at(i) ?? return false
+        let row = std.json.object()
+        row.push("kind", grant.get("kind") ?? .Null)
+        row.push("endpoint", grant.get("endpoint") ?? .Null)
+        row.push("mode", grant.get("transportMode") ?? .Null)
+        if net_get(grant, "credentialId") is .Some(key) { row.push("credentialId", key) }
+        row.push("readiness", .Str("ready"))
+        extra.push(row.finish())
+    }
+    let binding = std.json.object()
+    binding.push("repositoryId", .Str(repo.id.clone()))
+    binding.push("configRevision", .Str(repo.config.clone()))
+    binding.push("providers", .List { items: providers })
+    binding.push("remotes", .List { items: remotes })
+    binding.push("auxiliary", .List { items: extra })
+    binding.push("revision", std.json.Value.from_u64(1))
+    let record = sb_record(1, sb_ready(binding.finish(), repo.view))
+    if !stored_git_record(repo.id, record) { return false }
+    let dir = std.os.DirFd.open_dir(op.config.profile.path) ?? return false
+    defer dir.close_quiet()
+    let file = "source-control-bindings.json"
+    let path = "${op.config.profile.path}/$file"
+    for _ in 0..200 {
+        let raw = result_raw(dir, file) ?? return false
+        if raw.is_empty() && !repo_missing(path) { return false }
+        let doc = sb_store(raw) ?? return false
+        let rows = doc.get("repositories") ?? return false
+        if rows.get_view(repo.id).is_some() { return false }
+        if sa_commit(dir, op.config, file, raw, service_replace(doc, "repositories", .Some(service_replace(rows, repo.id, .Some(record.clone())))).encode()) { return true }
+        // Another writer holds the file for a moment.
+        std.sys.Clock.sleep(NATIVE_WAIT)
+    }
+    false
 }

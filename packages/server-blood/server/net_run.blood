@@ -391,7 +391,8 @@ priv fn net_reply_of(status: u16, op: NetOp) -> http.Response { plain_json(statu
 // operation stops once it cannot be saved.
 priv fn net_saved(op: NetOp) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Process } {
     let links: Option<std.json.Value> = if op.action == "checkout-hydration" { .Some(net_aux_json(op)) } else { .None }
-    git_net_record_value(op.config, net_snapshot(op), op.credential, .Some((op.published, op.integrating)), links, if op.bare { op.repository.clone() } else { "" })
+    git_net_record_value(op.config, net_snapshot(op), op.credential, .Some((op.published, op.integrating)),
+        if op.action == "checkout-hydration" { .Some(net_sides_json(op.scan)) } else { .None }, links, if op.bare { op.repository.clone() } else { "" })
 }
 
 priv fn net_update(turn: NetTurn, change: (mut NetOp) -> ()) -> bool
@@ -861,6 +862,9 @@ priv fn net_cancel(pages: std.sync.Shared<std.sync.Mutex<Pages>>, op: NetOp) -> 
         now
     }
     if ended { let _ = net_saved(next) }
+    // The answer keeps the state the cancel met, but waits for Git to stop.
+    let end = std.sys.Clock.now() + 30000000000
+    while !net_final((net_find(pages, op.id) ?? return next).state) && std.sys.Clock.now() < end { std.sys.Clock.sleep(NATIVE_WAIT) }
     next
 }
 

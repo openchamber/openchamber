@@ -526,7 +526,7 @@ priv fn git_net_scrubbed(value: std.json.Value) -> std.json.Value {
 // Answers whether both records were written. `marks` says what the operation
 // itself knows of a started publication and integration.
 priv fn git_net_record_value(config: Access, full: std.json.Value, credential: str, marks: Option<(bool, bool)> = .None,
-    links: Option<std.json.Value> = .None, hidden: str = "") -> bool
+    sides: Option<std.json.Value> = .None, links: Option<std.json.Value> = .None, hidden: str = "") -> bool
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Process } {
     let profile = config.profile.path
     if profile.is_empty() { return true }
@@ -629,7 +629,9 @@ priv fn git_net_record_value(config: Access, full: std.json.Value, credential: s
         audit.push("repositoryId", if owned.is_empty() { .Null } else { .Str(owned) })
         audit.push("providerAccountId", .Null)
         audit.push("transportReference", links ?? git_net_audit_transport(snapshot.clone(), target, credential))
-        audit.push("target", git_net_audit_target(snapshot.clone(), target))
+        let seen = git_net_audit_target(snapshot.clone(), target)
+        if sides is .Some(list) { seen = service_replace(seen, "auxiliaries", .Some(list.clone())) }
+        audit.push("target", seen)
         audit.push("plannedAt", std.json.Value.from_u64(now))
     }
     let audit_started: Option<u64> = if planned { .None }
