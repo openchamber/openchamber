@@ -742,7 +742,8 @@ const scenes: Scene[] = [
       }),
       // A list of both would come in the order of their random folder names.
       post('/api/git/integrate/abort', { state: { repoRoot: '{{repo}}', tempWorktreePath: '{{temp}}', revision: 1 } }),
-      sh('printf "resolved\\n" > "{{second}}/shared.txt" && git -C "{{second}}" add shared.txt'),
+      // Two folders with random names have no fixed order, so only one stays.
+      sh('git worktree remove --force "{{temp}}"; printf "resolved\\n" > "{{second}}/shared.txt" && git -C "{{second}}" add shared.txt'),
       post('/api/git/integrate/continue', { state: { repoRoot: '{{repo}}', tempWorktreePath: '{{second}}', revision: 1 } }),
       get('/api/git/branches'),
     ],

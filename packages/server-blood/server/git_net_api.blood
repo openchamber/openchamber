@@ -580,9 +580,11 @@ priv fn git_net_issue_destination(body: std.json.Value, config: Access, pages: s
     let required: Vec<str> = ["directory","repositoryId","bindingRevision","configRevision","provenanceRevision",
         "remote","sourceRef","destinationRef","transportMode"]
     if !gn_exact(body, required) { return gn_invalid("Contributor destination selection input is invalid") }
-    let directory = match gn_required(gn_string_field(body,"directory"), "directory") {
+    let named = gn_string_field(body,"directory") ?? ""
+    let directory = match gn_required(.Some(named.clone()), "directory") {
         .Ok(value) => value,
-        .Err(error) => return error,
+        // The old server hides the named folder in its answer, even when that is a space.
+        .Err(error) => return if named.is_empty() { error } else { net_refused(net_bad("directory is required".replace(named, "[redacted]"))) },
     }
     let chosen = match git_net_contributor_for(directory, config) {
         .Ok(value) => value,
